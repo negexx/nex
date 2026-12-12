@@ -1,0 +1,120 @@
+# Nex compiler architecture
+
+**Status** · Planned architecture for [Nex Draft 0.1](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. No compiler targets have been implemented yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
+
+The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
+
+## Pipeline
+
+```text
+Nex files → source snapshots → tokens → syntax trees → declarations and imports
+    → typed bodies → control-flow graphs → ownership and origin checks
+                                             ├─ nex check ends here
+                                             └─ cleanup and lowering → typed Nex IR
+                                                                        ├─ test interpreter
+                                                                        └─ LLVM IR → objects → linker
+```
+
+For example, the checker exports the fact that `payload` returns a view into its input. A caller in another module cannot clear that input before the view's last use. For a valid caller, lowering inserts cleanup on both the success and error paths. Both the interpreter and the native backend consume that explicit behavior. Compare them against independent decoder cases to catch mistakes shared by both paths.
+
+## CMake targets and data flow
+
+Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
+
+| Target and location | Direct project dependencies | Input and output |
+|---|---|---|
+| `nex_support` in `compiler/support/` | None | Own UTF-8 snapshots, file IDs, byte ranges, line maps and diagnostics. Render text or versioned JSON |
+| `nex_frontend` in `compiler/frontend/` | `nex_support` | Tokenize, parse declarations and expressions, resolve names and imports. Produce syntax IDs, symbol tables and an import graph |
+| `nex_analysis` in `compiler/analysis/` | `nex_frontend`, `nex_support` | Check types, constraints and patterns. Build control-flow graphs, track moves and borrows, validate every return and export checked origin summaries |
+| `nex_ir` in `compiler/ir/` | `nex_support` | Define typed instructions, blocks, target facts and source spans. Verify and print the representation |
+| `nex_lower` in `compiler/lower/` | `nex_analysis`, `nex_ir` | Convert checked bodies into Nex IR with cleanup edges, traps and concrete operations. Later emit reachable generic instances |
+| `nex_ir_eval` in `tests/ir/` | `nex_ir` | Interpret the supported subset in tests, recording results, traps and cleanup events |
+| `nex_llvm` in `compiler/llvm/` | `nex_ir` and private LLVM libraries | Translate verified Nex IR with LLVM's C++ API, generate debug locations, verify LLVM IR, optimize and emit target objects or assembly |
+| `nex` in `tools/nex/` | Available compiler stages, optionally `nex_llvm` | Select commands, read target settings, coordinate diagnostics and caches, invoke the platform link driver and report exit status |
+
+Keep LLVM headers, compile definitions, handles and library version checks in `nex_llvm`. Pass Nex types, target descriptions, byte buffers and diagnostics across its boundary. The checker uses explicit target facts for integer widths and alignment. Never infer a Nex target layout from the host's `sizeof`. Test the target description against LLVM's data layout and a C compiler once the native backend is enabled.
+
+## Host implementation rules
+
+- **Ownership.** Use RAII for files, resources and phase storage. Keep source snapshots immutable. Use distinct IDs for files, nodes, symbols, types and blocks. Qualify cached IDs by revision or rebuild the affected tables. A vector reallocation must never invalidate a saved compiler reference.
+- **Views.** Treat `std::string_view` and `std::span` as temporary borrows. Store an owning snapshot and a byte range for persistent diagnostics. Keep arena-backed objects within their resource lifetime. Destroy nontrivial objects before releasing a `std::pmr::monotonic_buffer_resource`.
+- **Syntax.** Begin with a handwritten lexer, recursive descent for declarations and statements, and a Pratt parser for expressions. Use typed variant alternatives and explicit visitors. Missing cases should fail compilation where practical. Recover at a declaration or block boundary.
+- **Failures.** Use `std::expected` for operations that can return a value or a diagnostic ID. A separate diagnostic collection allows multiple errors. Convert LLVM errors inside the adapter. Keep C++ exceptions out of the C interface and model Nex traps, overflow and `Result` explicitly.
+- **Optimization.** Attach LLVM attributes only when justified by the exact Nex operation. Preserve source ranges during lowering. Test aliasing, arithmetic edges, cleanup after moves and early returns in debug and release.
+
+## Toolchain
+
+| Area | Baseline | When needed |
+|---|---|---|
+| Compiler build | CMake, Ninja, CTest and a C++23 standard library | Slice 2. Prefer Clang or clang-cl where available. MSVC is the local Windows fallback |
+| Test infrastructure | Register unit and integration programs with CTest. Use GoogleTest for suites that benefit from fixtures | From slice 2. Keep the initial probe small. Consider LLVM lit and FileCheck for native IR regression cases |
+| Dependencies | Prefer target-local CMake configuration. Use a pinned vcpkg manifest for third-party test libraries when introduced | Isolate LLVM as a separately versioned development package. No automatic LLVM download in the checker configuration |
+| Quality tools | clang-format, clang-tidy and supported sanitizer builds | Check host code, especially invalidated views, source revisions and allocation failures |
+| Native output | LLVM C++ API and platform driver with LLD preferred where verified, otherwise the platform linker | Slice 10. Record the SDK, runtime and linker used by each target |
+| Measurement | CTest correctness fixtures and optional Google Benchmark for C++ components | Keep compiler measurements separate from the common C, C++, Rust and Nex application harness |
+
+The commands below are the **planned build interface** once the corresponding slices exist. Run them from the repository root in an initialized developer shell. Use `target_compile_features` with `cxx_std_23`, disable compiler extensions and probe required library features. CMake's host build type controls the compiler binary. Nex's own build profiles control the code that binary emits.
+
+### Checker build
+
+From slice 2, the default `NEX_ENABLE_LLVM=OFF` configuration must skip LLVM discovery entirely. From slice 8, `nex check` performs ownership checking. A checker-only driver should explain how to enable native output when asked to build an executable.
+
+```sh
+cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_ENABLE_LLVM=OFF
+cmake --build build/check
+ctest --test-dir build/check --output-on-failure --no-tests=error
+```
+
+On Windows, verify that the active compiler, standard library headers and x64 libraries come from the same MSVC toolset version. If the debug database service fails with C1902, try `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` in a fresh configuration using CMake 3.25 or newer with policy CMP0141 set to NEW.
+
+**Local probe, 12 December 2026.** A standalone CMake project using MSVC 19.52, CMake 4.3.3 and Ninja 1.13.2 compiled and ran a CTest case exercising `std::expected`, `std::variant`, `std::span` and PMR storage. The temporary developer shell needed matching MSVC header and library paths and embedded debug information. CMake selected MSVC's latest language mode for `cxx_std_23`. Keep source within C++23 and verify portability with a second compiler. At that time CMake did not discover an LLVM package. See the verified toolchain below.
+
+### Verified local toolchain
+
+Recorded 12 December 2026 on Windows 11 x86-64. A throwaway probe outside the repository built a checked 32-bit addition with LLVM's C++ API, passed the LLVM verifier, emitted an x86-64 COFF object (`addl`, `jo`, `ud2`) and linked it into a separately compiled C host. The input `2 + 3` printed `5`. The input `2147483647 + 1` terminated with `0xC000001D` (illegal instruction), the trap. The result held with `clang-cl` 23.1.7 in Release and with MSVC `cl` 19.51 in Debug. No repository tests have run on this setup yet.
+
+| Component | Version | Notes |
+|---|---|---|
+| LLVM development package | 23.1.7, the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc` archive. Its SHA-256 matched the digest published with the release | The standard Windows installer ships only the C API and tools, so it cannot serve `nex_llvm`. The package is a Release build with assertions, RTTI and exceptions off, static libraries and the dynamic release CRT |
+| Clang, `clang-cl`, LLD, clang-tidy, clang-format | 23.1.7 | From the official installer |
+| MSVC | 19.51 (toolset 14.51), with 14.52 also present. Windows SDK 10.0.26100 | Visual Studio Build Tools 2026 18.9 with the C++ workload. The first install had no C++ tools component or `vcvarsall.bat`, which also stopped vcpkg |
+| CMake and Ninja | 4.3.3 and 1.13.2 | |
+| vcpkg | 2026-07-13 | zlib 1.3.2, zstd 1.5.7 and libxml2 2.15.3 for the `x64-windows-static-md` triplet |
+| MinGW `g++` | 15.2.0 | Compiles a C++23 check using `std::expected`, `std::variant`, `std::span` and `std::pmr`. It cannot link the MSVC-built LLVM libraries, so use it only as a third compiler for the LLVM-free checker |
+
+`cl`, `clang-cl` and `g++` all compiled and ran that C++23 check.
+
+The native-backend CMake must handle these findings:
+
+- **Dependencies.** LLVM's exported targets require `ZLIB::ZLIB`, `zstd::libzstd_static`, `LibXml2::LibXml2` and `DIASDK::Diaguids`. Provide the first three from vcpkg. The vcpkg static zlib is named `zs.lib`, which CMake's `FindZLIB` does not search for, so pass `ZLIB_LIBRARY` and `ZLIB_INCLUDE_DIR`. vcpkg names its zstd target `zstd::libzstd`, so define an interface target called `zstd::libzstd_static` before `find_package(LLVM)`. Pass `DIASDK_INCLUDE_DIR` and `DIASDK_LIBRARIES` from the Build Tools `DIA SDK` folder (`diaguids.lib`).
+- **C runtime.** Set `CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreadedDLL` in every configuration that links the LLVM libraries, Debug included.
+- **RTTI and exceptions.** The package was built without them. Do not derive from LLVM polymorphic classes in `nex_llvm` with RTTI enabled.
+- **Assertions.** They are off, so misuse of the LLVM API can fail silently in this package. Slice 10 decides whether to add an assertion-enabled LLVM build for Debug.
+- **Data layout.** For `x86_64-pc-windows-msvc` LLVM reports `e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128`. Test the Nex target description against it.
+
+Keep machine-specific paths out of tracked files. Express the setup as a vcpkg manifest and CMake presets.
+
+### Native build
+
+From slice 10, use a separate build tree. Resolve [LLVM's CMake package](https://llvm.org/docs/CMake.html) with `find_package(LLVM REQUIRED CONFIG)` only when native support is on. If necessary, pass `-DLLVM_DIR=<directory-containing-LLVMConfig.cmake>` to the configure command. Check the selected release, host ABI, runtime library, debug settings and available targets before linking.
+
+```sh
+cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEX_ENABLE_LLVM=ON
+cmake --build build/native
+ctest --test-dir build/native --output-on-failure --no-tests=error
+```
+
+First emit a checked addition function, run the LLVM verifier, produce a Windows COFF object and call it from an independently compiled C program. Run a successful input and a trapping overflow in separate processes. Then test the decoder with generated C headers, including the zero-length input contract. Validate pointer identity and length inside Nex as well as the C return status. Linux adds ELF and System V calling-convention tests.
+
+## Nex modes and cache boundaries
+
+| Mode | Work performed |
+|---|---|
+| `check` | Analyze through ownership and report diagnostics. Skip code generation and linking |
+| `debug` | Emit debuggable native code with the specified arithmetic, trap and cleanup behavior |
+| `release` | Optimize under those same semantics. Compare outputs and cleanup events against debug and interpreter results |
+| `size`, later | Optimize for deployment size and report the resulting throughput cost |
+
+Cache parsed snapshots, exported interfaces, checked functions, specialized bodies and objects separately. Private edits invalidate affected bodies. Changes to exported types, layouts or origin summaries invalidate consumers. Inlined and generic body changes also invalidate their generated callers. Include target, compiler, backend version and relevant flags in artifact keys. Validate incremental results against clean builds before parallelizing.
+
+CTest runs the compiler's own tests. The future `nex test` command, `nex.toml` manifest and `nex.lock` file belong to Nex packages. They remain independent of CMake and the compiler's third-party dependencies.
