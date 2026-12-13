@@ -45,7 +45,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Names, types and matching | [Unresolved names](#unresolved-names) · [Nominal type identity](#nominal-type-identity) · [Struct literals](#struct-literals) · [Exhaustive match](#exhaustive-match) · [Arms must name cases of the scrutinee type](#arms-must-name-cases-of-the-scrutinee-type) · [Private items across modules](#private-items-across-modules) |
 | Numbers and indexing | [Integer types and conversions](#integer-types-and-conversions) · [Mixed integer operand types](#mixed-integer-operand-types) · [Narrowing and sign-changing conversions](#narrowing-and-sign-changing-conversions) · [Integer literals](#integer-literals) · [The width of usize](#the-width-of-usize) · [Overflow and constants](#overflow-and-constants) · [Float literals](#float-literals) · [Bounds-checked indexing and get](#bounds-checked-indexing-and-get) · [For ranges](#for-ranges) · [Conditions and operand types](#conditions-and-operand-types) |
 | Generics | [Ordered and Copy constraints](#ordered-and-copy-constraints) · [Operations a constraint justifies](#operations-a-constraint-justifies) · [Generics over views](#generics-over-views) |
-| Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Duplicate declarations](#duplicate-declarations) |
+| Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Libraries and executables](#libraries-and-executables) · [Duplicate declarations](#duplicate-declarations) |
 | Contracts, syntax and reporting | [Compile-time assertions](#compile-time-assertions) · [Lexical and syntax errors](#lexical-and-syntax-errors) · [Statements](#statements) · [Attributes](#attributes) · [One diagnostic per program](#one-diagnostic-per-program) |
 | Traps and stubs | [Traps and runtime failure](#traps-and-runtime-failure) · [Names usable without an import](#names-usable-without-an-import) · [Described signatures](#described-signatures) |
 
@@ -181,7 +181,7 @@ Assume `read_size` returns `usize` and `requested` fits. `const` requires a comp
 
 ### Scope
 
-Parameters live in the outermost scope of the function body, so they are in scope throughout the body. A local enters scope after its initializer. Blocks restrict visibility to their lexical extent. A name in a nested scope may shadow an outer name, a parameter included. Duplicate bindings in the same scope are rejected (NX0303, see [duplicate declarations](#duplicate-declarations)). That includes a `let`, `var` or `const` in the outermost scope of a body that reuses a parameter's name. A method may use bare fields and distinguish shadowed ones with `self.field`.
+Parameters live in the outermost scope of the function body, so they are in scope throughout the body. A local enters scope after its initializer. Blocks restrict visibility to their lexical extent. A name in a nested scope may shadow an outer name, a parameter included. Duplicate bindings in the same scope are rejected (NX0303, see [duplicate declarations](#duplicate-declarations)). That includes a `let`, `var` or `const` in the outermost scope of a body that reuses a parameter's name. A method may use bare fields and distinguish shadowed ones with `self.field`. Inside a method a bare field name means `self.field`, so a view formed from it has the receiver as its origin (see [origin of a view](#origin-of-a-view)).
 
 ```nex
 struct Counter {
@@ -382,7 +382,7 @@ fn main() throws(IoError) {
 | `fn main() -> i32` | Return the explicit process status |
 | `fn main() throws(E)` | Fall through for success and status 0. Propagated failure gives status 1 |
 
-**Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point. Freestanding startup is target-specific.
+**Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point, and a package with neither `main` nor `lib.nex` is accepted as a library (see [libraries and executables](#libraries-and-executables)). Freestanding startup is target-specific.
 
 ## Modules
 
@@ -452,6 +452,41 @@ import version.{version}
 import api.{version}                    // rejected (NX0302): api imports version without pub, so the name is private to api
 ```
 
+**Draft.** Types are identified by module path and name, not by the imports of the file that spells them. A public function's signature may therefore name a type that its module imported without `pub`. A caller in another module needs no import of its own for that type to call the function or to use the result. The private import is not re-exported, so naming the type through that module is NX0302, reported at that use.
+
+```nex
+// src/header.nex
+pub struct Header { pub length: u8 }
+```
+
+```nex
+// src/api.nex
+import header.{Header}                   // an ordinary import, private to api
+
+pub fn parse(input: View<u8>) -> Header {
+    return Header { length: input[0] }
+}
+```
+
+```nex
+// src/main.nex
+import api
+
+fn main() {
+    let h = api.parse([1])              // accepted: main needs no import of Header
+    print(h.length)
+}
+```
+
+```text
+// src/main.nex
+import api
+
+fn show(h: api.Header) {                // rejected (NX0302): api imports Header without pub, so api.Header is private to api
+    print(h.length)
+}
+```
+
 ### Error types from other modules
 
 **Draft.** A type of another module is written with its module path, as in `throws(records.DecodeError)`. It is the same type as `DecodeError` inside `records`, and as `DecodeError` after `import records.{DecodeError}`, because a type is identified by its module path and name and not by how a file spells it. `?` needs identical error types, so `records.payload(input)?` is accepted in a function that declares `throws(records.DecodeError)`. A `throw .truncated` in that function names a case of `records.DecodeError`.
@@ -509,6 +544,17 @@ import a                                // rejected (NX0304): b sorts last in th
 ```text
 // src/main.nex, in a package that has a module src/records.nex and a dependency package named records
 import records.{version}                // rejected (NX0305): records names a module and a package
+```
+
+### Libraries and executables
+
+**Prototype.** A package that has neither a `main` function nor a `lib.nex` is accepted as a library. Checking a package never needs `main`. A `main` function is required only to build an executable. This has no effect on the conformance corpus, which checks packages and builds none.
+
+```nex
+// src/util.nex, in a package with no main and no lib.nex
+pub fn double(n: u32) -> u32 {
+    return n + n
+}
 ```
 
 ## Contracts
@@ -907,7 +953,7 @@ fn drain(take packet: Buffer<u8>, n: usize) {
 
 NX0201 wins over NX0203 and NX0204. When an argument is itself a view of the root binding of an `edit` or `take` argument, the condition is the whole-owner conflict of [whole-owner conflicts](#whole-owner-conflicts), reported at the `edit` or `take` argument and not at the other one. A conflict that involves no view is NX0204, and a `take` followed by a mention is NX0203.
 
-**Draft.** A live `ViewMut` is exclusive. While a `ViewMut` of a binding is live, any `read` use of that binding is rejected (NX0209), reported at that read. An `edit` or `take` use is NX0201, as for any view. A view whose type is not `ViewMut` must not be the type of an `edit` parameter. See [edit parameters that hold views](#edit-parameters-that-hold-views).
+**Draft.** A live `ViewMut` is exclusive. A `ViewMut` is live from its creation up to its last use, as any view is (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)). A `read` use of its binding anywhere in that span is rejected (NX0209), reported at that read. A read after the last use is accepted. An `edit` or `take` use is NX0201, as for any view. A view whose type is not `ViewMut` must not be the type of an `edit` parameter. See [edit parameters that hold views](#edit-parameters-that-hold-views).
 
 ```nex
 fn append(edit dst: Buffer<u8>, src: Buffer<u8>) { }
@@ -919,6 +965,12 @@ fn merge(edit first: Buffer<u8>, edit second: Buffer<u8>) {
     append(first, second)         // accepted: two different bindings
     exchange(first, second)       // accepted
     resize(first, first.len)      // accepted: first.len is read before the exclusive access begins
+}
+
+fn read_after_last_use(edit packet: Buffer<u8>) {
+    let w: ViewMut<u8> = packet
+    w[0] = 1                      // the last use of w
+    peek(packet)                  // accepted: w is dead, so packet may be read
 }
 ```
 
@@ -1090,7 +1142,27 @@ fn demo(packet: Buffer<u8>) {
 
 ### Origin of a view
 
-**Prototype.** The *origin* of a view is the owner whose elements it reads, or *static* when it reads static data. A view formed from an owner has that owner as its origin. A subview or a copy has the origin of the view it came from. Inside a function, a view derived from a `read` or `edit` parameter `p` has the origin `p`, which outlives the call. A view derived from a local, a `take` parameter or a temporary has that local as its origin, which does not outlive the call. A view formed through a field or element path has the root binding as its origin. A call result has the origin of the argument bound to the callee's origin parameter and no other origin, so the other arguments, including `edit` ones, are free again when the call returns. The origin is a property the checker tracks and no program writes it, except as the `from` clause of a signature.
+**Prototype.** The *origin* of a view is the owner whose elements it reads, or *static* when it reads static data. A view formed from an owner has that owner as its origin. A subview or a copy has the origin of the view it came from. Inside a function, a view derived from a `read` or `edit` parameter `p` has the origin `p`, which outlives the call. A view derived from a local, a `take` parameter or a temporary has that local as its origin, which does not outlive the call. A view formed through a field or element path has the root binding as its origin. A call result has the origin of the argument bound to the callee's origin parameter and no other origin, so the other arguments, including `edit` ones, are free again when the call returns. The origin is a property the checker tracks and no program writes it, except as the `from` clause of a signature. **Draft.** Inside a method a bare field name means `self.field`, so a view formed from a bare field has the receiver as its origin. The receiver of a plain method or an `edit fn` is eligible, so the result needs no clause. The receiver of a `take fn` is local, like a `take` parameter.
+
+```nex
+struct Frame {
+    bytes: Buffer<u8>,
+
+    fn tail() -> View<u8> {
+        return bytes[1..]            // accepted: bytes means self.bytes, and the origin is the receiver
+    }
+}
+```
+
+```text
+struct Frame {
+    bytes: Buffer<u8>,
+
+    take fn into_tail() -> View<u8> {
+        return bytes[1..]            // rejected (NX0202): the receiver of a take fn is local, so the view of bytes escapes
+    }
+}
+```
 
 ### Uses of a view
 
@@ -1117,7 +1189,7 @@ fn first_and_size(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
 
 ### Borrow lifetime and last use
 
-**Core.** A view is *live* at a point when some path forward from that point reaches a use of the view, or of a value derived from it, without first assigning the view binding again. The borrow ends at the last use, not at the end of the scope. A view created before a loop and used in the loop body is live throughout the loop, including the part of the body before the use, because the next pass uses it. A view that is never used after it is created is dead at once.
+**Core.** A view is *live* at a point when some path forward from that point reaches a use of the view, or of a value derived from it, without first assigning the view binding again. The borrow ends at the last use, not at the end of the scope. A view created before a loop and used in the loop body is live throughout the loop, including the part of the body before the use, because the next pass uses it. A view that is never used after it is created is dead at once. A `ViewMut` is live in the same way, from its creation up to its last use, and a read of its owner in that span is NX0209 (see [edit exclusivity](#edit-exclusivity)).
 
 **Draft.** Inside one call, arguments are evaluated left to right, and a `take` argument moves when it is evaluated. The exclusive access of an `edit` argument or an `edit fn` receiver begins after every argument has been evaluated and lasts until the call returns (see [edit exclusivity](#edit-exclusivity)). So a view that is only read to compute an argument value, as in `packet.try_reserve(bytes.len)?`, has its last use at that read, before the exclusive access begins, and is dead then. A view that is passed as an argument stays live for the whole call. A `take` argument moves at its own position, so a view that a later argument of the same call reads is still live at the move.
 
@@ -2723,7 +2795,7 @@ let a = 1; let b = 2             // error: ; does not end a statement
 if (x) y                         // error: if needs a block
 for i in items { }               // error: only a..b ranges in the first grammar
 while x { }                      // error: while is not in the first grammar
-if p == Point { x: 1 } { }       // error: head restriction. Parenthesise the literal
+if p == Point { x: 1 } { }       // rejected (NX0102): reported at the :, see lexical and syntax errors. Parenthesise the literal
 -b                               // error: a statement cannot start with a unary operator
 let y = if a { 1 } else { 2 }    // error: if is not an expression
 count                            // rejected (NX0103): a name is not a call
@@ -2883,6 +2955,12 @@ struct Header { length: u8 }
 ### Lexical and syntax errors
 
 **Draft.** A malformed token is rejected (NX0101). Any other violation of the productions, such as a line break the grammar does not allow, a keyword or reserved word used as a name, or `from` with more than one name, is a syntax error (NX0102). An expression statement that is not a call is NX0103 (see [statements](#statements)). In the text blocks of this Grammar part, a line marked `// error` with no code is NX0102.
+
+An NX0102 diagnostic is reported at the line of the first token that cannot continue the parse. A line break counts as a token on the line it ends, and the end of the file counts as a token on the last line. A multi-line construct reports the line of that token, not the line where the construct starts. For the head restriction (see [statements](#statements)), the first such token is the first one that makes the head ill-formed. In `if p == Point { x: 1 } {` the head is `p == Point`, the first `{` opens the body, `x` starts a statement, and the `:` after it cannot continue that statement, so the diagnostic is reported at the `:`.
+
+```text
+if p == Point { x: 1 } { }       // rejected (NX0102): reported at the :, because x: 1 is not a statement
+```
 
 An NX0101 diagnostic is reported at one place, by case.
 
