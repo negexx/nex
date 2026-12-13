@@ -30,15 +30,29 @@ Dropping the view holder section was considered. The ledger kept it as a Prototy
 
 ## Verification
 
-No compiler or tool checks these rules, and no row is claimed to be implemented. The conformance corpus under `tests/conformance/` holds programs for some of them. `corpus_lint` checks each program's header against the registry and the manifest, and it does not run the rules. The second blind review predicted the header of all 80 programs from the reference alone ([review](../reviews/slice-1-corpus-prediction.md)). That shows the reference reads consistently to a reviewer. It does not show that a checker agrees with it.
+No compiler or tool checks these rules, and no row is claimed to be implemented. `corpus_lint` checks each program's header against the registry and the manifest, and it does not run the rules. At commit 15bf7e4 the committed corpus has 36 pass and 67 fail programs and 102 manifest entries, and `corpus_lint` reports them as ok. The second blind review predicted the headers of the 80 programs that existed then (31 pass, 49 fail), from the reference alone ([review](../reviews/slice-1-corpus-prediction.md)). The 22 programs that 15bf7e4 added have not been through a blind review. A review shows that the reference reads consistently to a reviewer. It does not show that a checker agrees with it.
 
-Programs that exercise a row:
+Rows are numbered as in the table. Each program's header gives its expected result.
 
 - Row 1: `fail/generic_over_view.nex` (NX0602).
-- Row 2: `fail/edit_param_holds_view.nex` (NX0208), and `pass/viewmut_reborrow.nex` and `pass/add_hot_loop.nex` for the legal `edit dst: ViewMut<T>`.
-- Row 3: `fail/take_and_read_same_binding.nex` (NX0203 at the later argument) and `pass/call_arguments_accepted.nex`, where a `Copy` value is read before a `take` argument of the same root. The exclusive span across the call is covered only by same-call conflicts, `fail/exchange_same_buffer_twice.nex` (NX0204).
-- Row 5: `fail/move_out_of_edit_parameter.nex` (NX0211). It uses a `take` argument, not `?`, `catch` or `_ =`.
-- Row 11: `fail/viewmut_from_read_origin.nex` (rule 4, NX0206), `fail/row1_return_view_of_local_array.nex` (rule 7, NX0202) and `fail/select_field_returns_scratch.nex` (rule 6, NX0205). No program combines rules 4 and 7.
-- Row 12: `fail/row3_clear_before_view_last_use.nex` and `fail/inspect_clear_while_view_live.nex` (NX0201, with no competing diagnostic).
+- Row 2: `fail/edit_param_holds_view.nex` (NX0208). The legal `edit dst: ViewMut<T>` is in `pass/viewmut_reborrow.nex`, `pass/add_hot_loop.nex` and `pass/viewmut_edit_parameter_passed_on.nex`.
+- Row 3: `fail/take_and_read_same_binding.nex` (NX0203 at the later argument) and `pass/call_arguments_accepted.nex` (a `Copy` value read before a `take` argument of the same root). The exclusive span across the call is covered only by same-call conflicts, `fail/exchange_same_buffer_twice.nex` (NX0204).
+- Row 4: `fail/nested_move_in_call.nex` (NX0203) and `fail/nested_edit_in_call.nex` (NX0204), each with a loan from an earlier argument. A nested call that only reads the root is accepted in `pass/nested_read_call.nex`.
+- Row 5: `fail/result_moved_by_question_twice.nex` (a second `?` after the first moved the `Result`, NX0203), `fail/discard_then_question.nex` (`_ =` moves the binding, then `?`, NX0203), `fail/question_on_read_parameter.nex` (NX0211) and `fail/move_out_of_edit_parameter.nex` (NX0211 for a `take` argument). An accepted `?` on a `take` binding is in `pass/unwrap_result_take.nex`.
+- Row 6: `fail/view_of_temporary_bound.nex` (NX0202) and `pass/temporary_view_in_statement.nex` (a view that lives and dies inside its statement is accepted).
+- Row 7: `fail/catch_fallback_view_of_local.nex` (NX0202, the fallback views a local) and `fail/catch_fallback_owner_consumed_while_live.nex` (NX0201, the fallback views an owner that is consumed while the result is still used).
+- Row 8: `fail/result_error_holds_view.nex` (NX0208, in a signature) and `fail/result_error_holds_view_local.nex` (NX0208, in a local annotation).
+- Row 9: `fail/viewmut_read_parameter_written.nex` (NX0207, written through) and `fail/viewmut_read_parameter_passed_on.nex` (NX0207, passed for an `edit` parameter). The accepted `edit` pass-on is `pass/viewmut_edit_parameter_passed_on.nex`.
+- Row 10: `pass/copy_take_argument.nex` (`pair(n, n)` with a `take` `u32`, accepted).
+- Row 11: `fail/viewmut_result_no_eligible_parameter.nex` (NX0206 at the header, rule 4 before rule 7), `fail/row1_return_view_of_local_array.nex` (rule 7, NX0202), `fail/return_binding_with_local_origin.nex` (NX0202, because one origin is a local, not NX0205), `fail/return_binding_with_other_origin.nex` (NX0205) and `fail/select_field_returns_scratch.nex` (rule 6, NX0205).
+- Row 12: `fail/row3_clear_before_view_last_use.nex` and `fail/inspect_clear_while_view_live.nex` (NX0201, with no competing diagnostic). `fail/edit_argument_and_converted_mention.nex` is NX0204 where no view binding is involved.
 
-Rows with no corpus program: 4 (nested loans), 5 (`?`, `catch` and `_ =` on a bare binding), 6 (temporary owners), 7 (the origins of `catch`), 8 (error types holding views), 9 (a read-mode `ViewMut` parameter), 10 (a `Copy` argument of a `take` parameter), 11 (rule 4 before rule 7, and NX0202 before NX0205 for mixed origins), 12 (NX0201 over NX0203 and NX0204) and 13 (view holders).
+The message form in the ADR 0007 table is covered by `fail/comptime_assert_with_message.nex` (NX0102). That is a grammar judgment, not an ownership ruling.
+
+Rows with no corpus program, or only part of one:
+
+- Row 3: the exclusive span across the call, beyond same-call conflicts.
+- Row 5: `catch` on a bare binding as a transfer site.
+- Row 8: a view type in a `throws(E)` clause.
+- Row 12: precedence of NX0201 over NX0203 and NX0204. No program has a call with both a live view binding and one of those conflicts.
+- Row 13: view holders. No program declares a struct with a view field.
