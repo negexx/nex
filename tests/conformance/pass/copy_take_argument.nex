@@ -1,0 +1,9 @@
+//! expect: ok
+//! covers: rule.copy-take-argument
+
+fn pair(take a: u32, b: u32) { }
+
+fn use_pair(n: u32) {
+    pair(n, n)
+    pair(n, n)
+}

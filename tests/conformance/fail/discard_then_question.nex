@@ -1,0 +1,11 @@
+//! expect: NX0203 line 9
+//! covers: rule.discard-moves-binding
+// Reference: Implicit transfer sites (the explicit discard _ = r moves a non-Copy binding).
+
+import std.fs.{File, IoError}
+
+fn discard_then_unwrap(take r: Result<File, IoError>) throws(IoError) {
+    _ = r
+    let file = r?
+    file.close()?
+}

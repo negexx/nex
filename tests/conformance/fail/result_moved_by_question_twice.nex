@@ -1,0 +1,12 @@
+//! expect: NX0203 line 9
+//! covers: rule.result-moved-by-question
+// Reference: Implicit transfer sites (the first r? moves the whole Result r).
+
+import std.fs.{File, IoError}
+
+fn unwrap_twice(take r: Result<File, IoError>) throws(IoError) {
+    let a = r?
+    let b = r?
+    a.close()?
+    b.close()?
+}

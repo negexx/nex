@@ -1,0 +1,16 @@
+//! expect: NX0204 line 15
+//! covers: rule.nested-edit-in-call
+// Reference: Edit exclusivity (the nested call edits p while the first argument holds a loan on p[0]).
+
+fn put(edit cell: u8, ignored: usize) {
+    cell = 1
+}
+
+fn empty_out(edit packet: Buffer<u8>) -> usize {
+    packet.clear()
+    return 0
+}
+
+fn nested_edit(edit p: Buffer<u8>) {
+    put(p[0], empty_out(p))
+}

@@ -1,0 +1,10 @@
+//! expect: NX0211 line 8
+//! covers: rule.question-on-read-parameter
+// Reference: Implicit transfer sites (r is a read parameter, so ? cannot move it out).
+
+import std.fs.{File, IoError}
+
+fn unwrap_read(r: Result<File, IoError>) throws(IoError) {
+    let file = r?
+    file.close()?
+}

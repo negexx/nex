@@ -1,0 +1,8 @@
+//! expect: NX0208 line 6
+//! covers: rule.result-error-holds-view-local
+// Reference: Error types hold no views (the rule covers a local annotation, not only a signature).
+
+fn annotated() {
+    let r: Result<u8, View<u8>> = .ok(0)
+    _ = r
+}

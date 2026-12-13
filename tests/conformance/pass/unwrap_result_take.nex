@@ -1,0 +1,9 @@
+//! expect: ok
+//! covers: rule.result-question-moves-binding
+
+import std.fs.{File, IoError}
+
+fn unwrap(take r: Result<File, IoError>) throws(IoError) {
+    let file = r?
+    file.close()?
+}

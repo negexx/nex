@@ -29,15 +29,21 @@ row.7 Changing a generic body in another module, two revisions that both pass an
 # Further rules of docs/language/reference.md
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
 rule.catch-fallback expr catch fallback with static data as the fallback
+rule.catch-fallback-keeps-owner A catch fallback that views an owner keeps it borrowed, so consuming the owner while the result is live is rejected
+rule.catch-local-fallback A catch fallback that is a view of a local makes the result a local view, so returning it is rejected
 rule.comptime-assert A comptime assert is checked at compile time, a false condition is rejected
+rule.comptime-assert-message A second argument to comptime assert is a syntax error
 rule.conditions A condition must be bool, no integer truthiness
 rule.const-compile-time A const initializer must be a compile-time expression
 rule.const-overflow Overflow while evaluating a const initializer is rejected at compile time
 rule.constant-index A constant index past the end of a fixed array is rejected
+rule.copy-take-argument A Copy argument of a take parameter is copied and conflicts with nothing
+rule.discard-moves-binding _ = r moves a non-Copy binding, so a later r? is a use after move
 rule.discard-underscore _ = expr discards a result on purpose, with and without ?
 rule.discarded-results A Result that is not handled is rejected
 rule.duplicate-function A second function with the name of an earlier one is rejected
 rule.duplicate-import A second import that binds an existing name is rejected
+rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
 rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations
 rule.edit-param-holds-view An edit parameter cannot hold a view
 rule.error-type-across-modules records.DecodeError and an imported DecodeError are the same error type
@@ -62,22 +68,34 @@ rule.moves-across-branches Moves restored on a branch, or on a branch that retur
 rule.moves-in-loops A move in a loop body that is restored, new each pass, or followed by return
 rule.multi-module A package of several modules with pub items and a qualified import
 rule.mutable-places Assigning to a let binding is rejected
+rule.nested-edit-in-call A nested call in a later argument that edits a root lent by an earlier argument is rejected
+rule.nested-move-in-call A nested call in a later argument that moves a root lent by an earlier argument is rejected
+rule.nested-read-call A nested call that only reads the root conflicts with nothing
 rule.nominal-identity Two structs with equal fields are distinct types
 rule.number-runs-into-letter A number directly followed by a letter is a malformed token
 rule.origin-from-one-name from names exactly one parameter, so from a, b is a syntax error
 rule.origin-from-self A method result with from self
 rule.origin-mismatch A returned view must have the declared origin
+rule.origin-mixed-declared A returned binding with an origin that is not the declared one, and no local origin, is rejected
+rule.origin-mixed-local A returned binding that may borrow a local is rejected as a local view
 rule.partial-moves Moving a field out of a struct is rejected
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used
 rule.propagation-operator ? needs a fallible enclosing function
 rule.pub-import pub import re-exports an imported name
+rule.question-on-read-parameter ? on a read parameter cannot move the value out
+rule.result-error-holds-view The E of an explicit Result in a signature cannot hold a view
+rule.result-error-holds-view-local The E of an explicit Result in a local annotation cannot hold a view
+rule.result-moved-by-question r? moves the whole Result, so a second r? is a use after move
+rule.result-question-moves-binding let file = r? moves a take Result binding and is accepted
 rule.return-forms A path with no value in a function that needs one is rejected
 rule.shadowing An inner block may shadow an outer name
 rule.static-data A view of static data can be returned on any path
 rule.struct-literals A struct literal must name every field that has no default
 rule.take-failing-call A take argument of a call that fails is consumed
 rule.take-then-use-in-call A take argument moves before a later argument of the same call
+rule.temporary-owners A view of a temporary owner may be used inside its statement and static data is exempt
+rule.temporary-view-bound A view of a temporary owner cannot be bound with let
 rule.throw-forms throw takes a case of the declared error type
 rule.unknown-attribute An attribute the first version does not know is rejected
 rule.unresolved-names Every name must resolve to a declaration
@@ -87,6 +105,10 @@ rule.unused-values Unused parameters, bindings and views are accepted
 rule.use-after-close A file consumed by close cannot be used again
 rule.usize-width A literal beyond 32 bits is accepted as a usize on a 64-bit target
 rule.viewmut-edit-origin A ViewMut result needs an edit origin
+rule.viewmut-edit-parameter-passed-on An edit ViewMut parameter may be passed on for an edit parameter
 rule.viewmut-exclusive A live ViewMut blocks a read use of its owner
+rule.viewmut-no-eligible-parameter A ViewMut result with no eligible parameter is rejected at the header
+rule.viewmut-read-parameter-passed-on A read ViewMut parameter cannot be passed on for an edit parameter
+rule.viewmut-read-parameter-write A read ViewMut parameter cannot be written through
 rule.viewmut-reborrow A ViewMut passed for an edit parameter is a reborrow
 rule.views-through-option The origin passes through Option and match
