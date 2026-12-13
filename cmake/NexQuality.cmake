@@ -4,15 +4,17 @@
 
 set(NEX_CLANG_TOOLS_VERSION 23.1.7)
 
+# Every C++ file the project owns, except fixtures (they are test data, not C++).
 file(GLOB_RECURSE NEX_CXX_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/compiler/*.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/*.cpp"
-    "${CMAKE_SOURCE_DIR}/tests/unit/*.cpp"
-    "${CMAKE_SOURCE_DIR}/tests/conformance/tools/*.cpp")
+    "${PROJECT_SOURCE_DIR}/compiler/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/*.cpp")
 file(GLOB_RECURSE NEX_CXX_HEADERS CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/compiler/*.hpp"
-    "${CMAKE_SOURCE_DIR}/tools/*.hpp"
-    "${CMAKE_SOURCE_DIR}/tests/unit/*.hpp")
+    "${PROJECT_SOURCE_DIR}/compiler/*.hpp"
+    "${PROJECT_SOURCE_DIR}/tools/*.hpp"
+    "${PROJECT_SOURCE_DIR}/tests/*.hpp")
+list(FILTER NEX_CXX_SOURCES EXCLUDE REGEX "/fixtures/")
+list(FILTER NEX_CXX_HEADERS EXCLUDE REGEX "/fixtures/")
 
 # Defines a target that fails with a reason, so that a missing or wrong tool is never a pass.
 function(nex_unavailable_target name reason)
@@ -24,6 +26,8 @@ endfunction()
 
 # Sets <result> to the tool's path, or to NOTFOUND with <result>_REASON explaining why.
 function(nex_find_clang_tool result tool)
+    # Look again on every configure, so that fixing PATH takes effect without --fresh.
+    unset(NEX_${tool}_PROGRAM CACHE)
     find_program(NEX_${tool}_PROGRAM NAMES ${tool})
     if(NOT NEX_${tool}_PROGRAM)
         set(${result} NOTFOUND PARENT_SCOPE)
@@ -31,8 +35,15 @@ function(nex_find_clang_tool result tool)
         return()
     endif()
     execute_process(COMMAND "${NEX_${tool}_PROGRAM}" --version
+        RESULT_VARIABLE version_status
         OUTPUT_VARIABLE version_text OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(NOT version_text MATCHES "version ${NEX_CLANG_TOOLS_VERSION}")
+    if(NOT version_status EQUAL 0)
+        set(${result} NOTFOUND PARENT_SCOPE)
+        set(${result}_REASON "${NEX_${tool}_PROGRAM} cannot run (${version_status})" PARENT_SCOPE)
+        return()
+    endif()
+    string(REPLACE "." "\\." version_pattern "${NEX_CLANG_TOOLS_VERSION}")
+    if(NOT version_text MATCHES "version ${version_pattern}([^0-9.]|$)")
         set(${result} NOTFOUND PARENT_SCOPE)
         set(${result}_REASON
             "${NEX_${tool}_PROGRAM} is not version ${NEX_CLANG_TOOLS_VERSION}; put that release first on PATH"
@@ -55,7 +66,7 @@ endif()
 
 # clang-tidy reads compile_commands.json, so it needs the compile lines of a Windows-style
 # compiler (cl or clang-cl) in a shell where the MSVC environment is set. Use a clang-cl or
-# msvc preset. The MinGW preset has no tidy target.
+# msvc preset. The other presets get a tidy target that says so and fails.
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     nex_find_clang_tool(NEX_CLANG_TIDY clang-tidy)
     if(NEX_CLANG_TIDY)
@@ -67,4 +78,7 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID 
     else()
         nex_unavailable_target(tidy "${NEX_CLANG_TIDY_REASON}")
     endif()
+else()
+    nex_unavailable_target(tidy
+        "needs the compile commands of cl or clang-cl; use a clang-cl or msvc preset")
 endif()

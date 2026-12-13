@@ -43,3 +43,4 @@ Rules for every step: C++ follows `docs/contracts/cpp-style.md` (strict warnings
 - vcpkg gtest for MinGW `g++` may not build. If it cannot, report it and build the `gcc` preset with `NEX_BUILD_TESTS=OFF`. Do not claim its tests ran.
 - `tidy` under MSVC headers needs the MSVC environment. The `clang-cl` presets are the supported path, as the corpus README already says.
 - Slice 1 is not merged. Expect a rebase onto `ultraflow/slice-1`.
+- `format-check` and `tidy` pass every project source on one command line. Windows caps a command line near 32,000 characters, about 250 absolute paths. Batch the list or pass `--files=` before the tree grows that far.

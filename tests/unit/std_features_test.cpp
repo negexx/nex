@@ -29,16 +29,22 @@ enum class ParseError { empty, not_digit };
 
 using Value = std::variant<std::monostate, int, std::string>;
 
-[[nodiscard]] std::string describe_alternative(std::monostate /*alternative*/) { return "none"; }
+[[nodiscard]] constexpr std::string_view
+describe_alternative(std::monostate /*alternative*/) noexcept {
+    return "none";
+}
 
-[[nodiscard]] std::string describe_alternative(int /*alternative*/) { return "int"; }
+[[nodiscard]] constexpr std::string_view describe_alternative(int /*alternative*/) noexcept {
+    return "int";
+}
 
-[[nodiscard]] std::string describe_alternative(const std::string& /*alternative*/) {
+[[nodiscard]] constexpr std::string_view
+describe_alternative(const std::string& /*alternative*/) noexcept {
     return "text";
 }
 
 // std::visit fails to compile if an alternative has no describe_alternative overload.
-[[nodiscard]] std::string describe(const Value& value) {
+[[nodiscard]] std::string_view describe(const Value& value) {
     return std::visit([](const auto& alternative) { return describe_alternative(alternative); },
                       value);
 }
