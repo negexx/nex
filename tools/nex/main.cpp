@@ -18,10 +18,15 @@ namespace {
 // contract names, so that a failure is never read as a diagnostic.
 constexpr int kInternalStatus = 70;
 
-// Writes the bytes to the stream as they are. False when the write fails.
-[[nodiscard]] bool write_bytes(std::FILE* stream, std::string_view bytes) {
+// Writes the bytes to the stream as they are. False when the write fails: fwrite stores fewer
+// bytes, fflush fails, or the stream's error indicator is set. The indicator is checked as well
+// because the UCRT buffers standard error briefly during fwrite, so a flush that fails can leave
+// fwrite with the full count and fflush returning 0 while the indicator is set. It is cleared
+// first, so that an error from before this write does not count.
+[[nodiscard]] bool write_bytes(std::FILE* stream, std::string_view bytes) noexcept {
+    std::clearerr(stream);
     return std::fwrite(bytes.data(), 1U, bytes.size(), stream) == bytes.size() &&
-           std::fflush(stream) == 0;
+           std::fflush(stream) == 0 && std::ferror(stream) == 0;
 }
 
 // Tells the user about a failure on standard error. It is best effort, and it never throws: the
