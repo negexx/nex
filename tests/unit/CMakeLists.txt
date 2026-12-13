@@ -1,0 +1,8 @@
+# One executable per unit, named <unit>_test, discovered by CTest through GoogleTest.
+function(nex_add_unit_test name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE nex_support nex_options GTest::gtest_main)
+    gtest_discover_tests(${name})
+endfunction()
+
+nex_add_unit_test(std_features_test std_features_test.cpp)
