@@ -105,7 +105,7 @@ TEST(DiagnosticCode, EveryRegisteredCodeHasARegistryRow) {
     for (const nex::DiagnosticCode code : nex::codes::registered_codes()) {
         const std::string prefix = std::format("| {} |", code.text());
         const bool found = std::ranges::any_of(
-            rows, [&prefix](const std::string& row) { return row.starts_with(prefix); });
+            rows, [&prefix](std::string_view row) { return row.starts_with(prefix); });
         EXPECT_TRUE(found) << prefix;
     }
 }

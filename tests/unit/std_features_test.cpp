@@ -17,11 +17,16 @@ namespace {
 
 enum class ParseError { empty, not_digit };
 
+// True for an ASCII decimal digit.
+[[nodiscard]] constexpr bool is_digit(char character) noexcept {
+    return character >= '0' && character <= '9';
+}
+
 [[nodiscard]] constexpr std::expected<int, ParseError> parse_digit(std::string_view text) noexcept {
     if (text.empty()) {
         return std::unexpected(ParseError::empty);
     }
-    if (text.front() < '0' || text.front() > '9') {
+    if (!is_digit(text.front())) {
         return std::unexpected(ParseError::not_digit);
     }
     return text.front() - '0';
@@ -39,7 +44,7 @@ describe_alternative(std::monostate /*alternative*/) noexcept {
 }
 
 [[nodiscard]] constexpr std::string_view
-describe_alternative(const std::string& /*alternative*/) noexcept {
+describe_alternative(std::string_view /*alternative*/) noexcept {
     return "text";
 }
 

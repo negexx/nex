@@ -49,7 +49,7 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 }
 
 // Parses a document without exceptions. The caller checks is_discarded before it reads the result.
-[[nodiscard]] nlohmann::json parse_document(const std::string& text) {
+[[nodiscard]] nlohmann::json parse_document(std::string_view text) {
     return nlohmann::json::parse(text, nullptr, false);
 }
 

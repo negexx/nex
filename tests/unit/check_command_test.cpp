@@ -18,11 +18,13 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <initializer_list>
 #include <ios>
 #include <istream>
 #include <limits>
 #include <optional>
 #include <random>
+#include <span>
 #include <streambuf>
 #include <string>
 #include <string_view>
@@ -80,31 +82,36 @@ private:
 };
 
 // Writes bytes to a file exactly as they are, with no line-ending or text translation.
-void write_bytes(const std::string& file, std::string_view bytes) {
-    std::ofstream out{file, std::ios::binary};
+void write_bytes(std::string_view file, std::string_view bytes) {
+    std::ofstream out{fs::path{file}, std::ios::binary};
     ASSERT_TRUE(out.is_open()) << file;
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
 
 // Runs nex check on the arguments after the program name, so the first one is "check".
-[[nodiscard]] nex::CheckRun run(const std::vector<std::string>& arguments) {
+[[nodiscard]] nex::CheckRun run(std::initializer_list<std::string_view> arguments) {
+    return nex::run_check(std::span<const std::string_view>{arguments.begin(), arguments.size()});
+}
+
+// Runs nex check on arguments that are held in a container.
+[[nodiscard]] nex::CheckRun run_all(std::span<const std::string> arguments) {
     const std::vector<std::string_view> views(arguments.begin(), arguments.end());
     return nex::run_check(views);
 }
 
 // The path as a JSON string, quotes and escapes included.
-[[nodiscard]] std::string json_string(const std::string& text) {
-    return nlohmann::json(text).dump();
+[[nodiscard]] std::string json_string(std::string_view text) {
+    return nlohmann::json(std::string{text}).dump();
 }
 
 // Parses a document without exceptions. The caller checks is_discarded before it reads the result.
-[[nodiscard]] nlohmann::json parse_document(const std::string& text) {
+[[nodiscard]] nlohmann::json parse_document(std::string_view text) {
     return nlohmann::json::parse(text, nullptr, false);
 }
 
 // The document for one NX0101 on line 1, at the byte offset that starts at the given column. The
 // range is one byte long.
-[[nodiscard]] std::string malformed_document(const std::string& path_json, std::size_t offset,
+[[nodiscard]] std::string malformed_document(std::string_view path_json, std::size_t offset,
                                              std::size_t column) {
     return std::format(R"json({{
   "schema_version": 1,
@@ -130,7 +137,7 @@ void write_bytes(const std::string& file, std::string_view bytes) {
 }
 
 // The text for one NX0101 in the file "let <bad byte>( = 1", on line 1 at column 5.
-[[nodiscard]] std::string malformed_text(const std::string& path_text) {
+[[nodiscard]] std::string malformed_text(std::string_view path_text) {
     return std::format("error[NX0101]: invalid UTF-8 byte sequence\n"
                        " --> {0}:1:5\n"
                        "  |\n"
@@ -140,14 +147,14 @@ void write_bytes(const std::string& file, std::string_view bytes) {
 }
 
 // Runs nex check with a size limit, so that a test can use a file of a few bytes.
-[[nodiscard]] nex::CheckRun run_with_limit(const std::vector<std::string>& arguments,
+[[nodiscard]] nex::CheckRun run_with_limit(std::initializer_list<std::string_view> arguments,
                                            std::uintmax_t limit) {
-    const std::vector<std::string_view> views(arguments.begin(), arguments.end());
-    return nex::run_check(views, limit);
+    return nex::run_check(std::span<const std::string_view>{arguments.begin(), arguments.size()},
+                          limit);
 }
 
 // The document for one NX0002 on the file at path, which has size bytes, against a limit.
-[[nodiscard]] std::string too_large_document(const std::string& path, std::uintmax_t size,
+[[nodiscard]] std::string too_large_document(std::string_view path, std::uintmax_t size,
                                              std::uintmax_t limit) {
     const std::string message =
         std::format("{} is too large: {} bytes, the limit is {}", path, size, limit);
@@ -426,7 +433,7 @@ TEST(CheckCommand, UsageErrorsWriteOnlyTheReasonAndTheUsageLine) {
     };
 
     for (const UsageCase& test_case : cases) {
-        const nex::CheckRun result = run(test_case.arguments);
+        const nex::CheckRun result = run_all(test_case.arguments);
 
         EXPECT_EQ(result.status, 2) << test_case.reason;
         EXPECT_EQ(result.out, "") << test_case.reason;

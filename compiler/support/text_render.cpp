@@ -143,7 +143,8 @@ void append_cell(std::string& out, std::string_view text, const Cell& cell) {
 
 // Offset of the first byte of the line that holds offset. An LF ends its line, so the byte after
 // the last LF before offset starts the line.
-[[nodiscard]] std::size_t line_start_of(std::string_view text, std::size_t offset) noexcept {
+[[nodiscard]] constexpr std::size_t line_start_of(std::string_view text,
+                                                  std::size_t offset) noexcept {
     const std::size_t lf = text.substr(0, offset).rfind('\n');
     return lf == std::string_view::npos ? 0U : lf + 1U;
 }
@@ -214,7 +215,7 @@ void append_cell(std::string& out, std::string_view text, const Cell& cell) {
 
 // The digits of the widest line number that the blocks print. A block prints its line only when its
 // span resolved, so when none does the width is one.
-[[nodiscard]] std::size_t number_width(const std::vector<Block>& blocks) noexcept {
+[[nodiscard]] constexpr std::size_t number_width(std::span<const Block> blocks) noexcept {
     std::uint64_t widest = 1U;
     for (const Block& block : blocks) {
         if (const auto* snippet = std::get_if<Snippet>(&block.where)) {
@@ -237,7 +238,7 @@ void append_line(std::string& out, std::string_view line) {
 // The window of a line that shows a span beginning at begin. It starts kContextCells cells before
 // the span's first cell, or at the first cell, and it holds kWindowCells cells or the rest of the
 // line. Counting cells allocates nothing.
-[[nodiscard]] Window window_of(std::string_view line, std::size_t begin) noexcept {
+[[nodiscard]] constexpr Window window_of(std::string_view line, std::size_t begin) noexcept {
     const std::size_t total = cell_index_of(line, line.size());
     const std::size_t span_cell = cell_index_of(line, begin);
     const std::size_t first = span_cell > kContextCells ? span_cell - kContextCells : 0U;
@@ -267,7 +268,7 @@ void append_line(std::string& out, std::string_view line) {
 // The padding before the carets: three columns for the dots when the window starts after the
 // line's first cell, then one character per window cell that ends at or before begin. A tab is
 // kept as a tab, so the carets stay under their cells whatever the tab stops are.
-[[nodiscard]] std::string padding_before(const std::vector<Cell>& cells, const Window& window,
+[[nodiscard]] std::string padding_before(std::span<const Cell> cells, const Window& window,
                                          std::size_t begin) {
     std::string padding = window.dots_before ? std::string(kDots.size(), ' ') : std::string();
     for (const Cell& cell : cells) {
@@ -281,8 +282,8 @@ void append_line(std::string& out, std::string_view line) {
 // One caret per window cell that the span [begin, end) covers, and at least one. A zero-length
 // span, or one at the end of the line, still gets a caret. A span that goes past the window gets
 // carets only up to the window's end.
-[[nodiscard]] std::size_t caret_count(const std::vector<Cell>& cells, std::size_t begin,
-                                      std::size_t end) {
+[[nodiscard]] constexpr std::size_t caret_count(std::span<const Cell> cells, std::size_t begin,
+                                                std::size_t end) noexcept {
     const auto covered = std::ranges::count_if(
         cells, [begin, end](const Cell& cell) { return cell.start < end && cell.stop > begin; });
     return std::max(static_cast<std::size_t>(covered), std::size_t{1U});
@@ -290,7 +291,7 @@ void append_line(std::string& out, std::string_view line) {
 
 // Appends the code line, which shows the window of the span's line, and its caret line.
 void append_code_and_carets(std::string& out, const Snippet& snippet, const Window& window,
-                            const std::vector<Cell>& cells, std::size_t width) {
+                            std::span<const Cell> cells, std::size_t width) {
     std::string code = window.dots_before ? std::string(kDots) : std::string();
     for (const Cell& cell : cells) {
         append_cell(code, snippet.line, cell);

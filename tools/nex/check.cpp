@@ -232,7 +232,7 @@ struct CheckedFile {
     return check_text(path, input, *size, limit);
 }
 
-[[nodiscard]] bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
+[[nodiscard]] constexpr bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
     return std::ranges::any_of(diagnostics, [](const Diagnostic& diagnostic) {
         return diagnostic.severity == Severity::error;
     });
