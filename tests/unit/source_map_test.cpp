@@ -350,6 +350,13 @@ TEST(SourceMap, OffsetLimitIsUint32Max) {
     EXPECT_FALSE(nex::fits_in_offsets(kLimit + 1));
 }
 
+TEST(SourceMap, ErrorNamesAreTheDiagnosticWording) {
+    EXPECT_EQ(nex::to_string(nex::SourceError::invalid_id), "invalid file id");
+    EXPECT_EQ(nex::to_string(nex::SourceError::stale_id), "stale file id");
+    EXPECT_EQ(nex::to_string(nex::SourceError::too_large), "file too large");
+    EXPECT_EQ(nex::to_string(nex::SourceError::out_of_range), "offset out of range");
+}
+
 TEST(SourceMap, AddAcceptsSmallFilesIncludingEmptyOnes) {
     nex::SourceMap map;
 

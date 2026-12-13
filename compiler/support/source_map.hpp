@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nex {
@@ -40,6 +41,21 @@ struct LineColumn {
 };
 
 enum class SourceError { invalid_id, stale_id, too_large, out_of_range };
+
+// The wording of an error in a diagnostic message.
+[[nodiscard]] constexpr std::string_view to_string(SourceError error) noexcept {
+    switch (error) {
+        case SourceError::invalid_id:
+            return "invalid file id";
+        case SourceError::stale_id:
+            return "stale file id";
+        case SourceError::too_large:
+            return "file too large";
+        case SourceError::out_of_range:
+            return "offset out of range";
+    }
+    std::unreachable();
+}
 
 // True when a text of this size can be addressed with 32-bit byte offsets.
 [[nodiscard]] constexpr bool fits_in_offsets(std::size_t size) noexcept {
