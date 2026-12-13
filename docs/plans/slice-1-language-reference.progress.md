@@ -41,3 +41,6 @@ Ruling: view-bearing edit parameters rejected (NX0208, except ViewMut writes); t
 Step 4b follow-up: register NX0602 (generic type argument holds a view) once the registry agent reports
 Step 4b: implementer haiku DONE_WITH_CONCERNS (registry content is in a37780a by mistake, ADR 0006 static-data wording in 891d283; 34 rows; extra codes NX0103, NX0211, NX0305, NX0407, NX0702, NX0703; corpus_lint accepts the registry in a throwaway corpus under g++)
 Step 4b follow-up after the step 3 follow-up lands: add NX0602 and any new codes it names, re-check every anchor and every row against the final reference, then dispatch step 5
+Step 3: complete (commits 59774b6, 4357c84; check: heading slugs unique, 112 headings, 65 inbound anchors resolve, 18 scenarios decided from the text per the implementer; no second review — the blind review in step 6 and the branch review test the rules against programs)
+Ruling: const overflow uses NX0702 and non-compile-time const initializer NX0701 — the implementer found NX0701 clashes with the registry meaning — none
+Step 4b resync dispatched (haiku); step 5 corpus dispatched (sonnet — high complexity) against the committed tool at 3e02562 because step 4c is refactoring the working-tree tool
