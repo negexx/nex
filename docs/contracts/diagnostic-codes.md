@@ -27,10 +27,12 @@ A code is never reused. A retired code keeps its row, and its Meaning starts wit
 
 One row per code, in code order. `corpus_lint` reads every row that starts with `| NXnnnn |` and reports a second row for the same code.
 
-A row means the rule is defined in the language reference. It does not mean that any compiler implements the rule, because no compiler exists yet.
+A row means the rule is defined in the language reference. It does not mean that any compiler implements the rule, because no compiler exists yet. The two group 00 rows are about reading the input, not about the language, so they are defined in the [diagnostics contract](diagnostics-json.md), which slice 2 adds.
 
 | Code | Group | Meaning | Defined in |
 |---|---|---|---|
+| NX0001 | 00 driver and source input | A source file cannot be opened or read: it does not exist, is a directory, or access is denied | [Source input errors](diagnostics-json.md#source-input-errors) |
+| NX0002 | 00 driver and source input | A source file is too large for 32-bit byte offsets: 4 GiB or more | [Source input errors](diagnostics-json.md#source-input-errors) |
 | NX0101 | 01 lexical and syntax | Malformed token: a bad digit separator, a number that runs into a letter, invalid UTF-8, an unterminated string or comment, an unknown string escape, `0x` or `0b` with no digits, or a character that starts no token | [Lexical and syntax errors](../language/reference.md#lexical-and-syntax-errors), [Source text and comments](../language/reference.md#source-text-and-comments), [Literals](../language/reference.md#literals) |
 | NX0102 | 01 lexical and syntax | Unexpected token or syntax error, including a line break the grammar does not allow, a keyword or reserved word used as a name, and `from` with more than one name | [Lexical and syntax errors](../language/reference.md#lexical-and-syntax-errors), [Syntactic grammar](../language/reference.md#syntactic-grammar), [Newlines and statement continuation](../language/reference.md#newlines-and-statement-continuation), [Origin of a returned view](../language/reference.md#origin-of-a-returned-view) |
 | NX0103 | 01 lexical and syntax | Expression statement that is not a call, a call followed by `?` or `catch`, or a `match` | [Lexical and syntax errors](../language/reference.md#lexical-and-syntax-errors), [Statements](../language/reference.md#statements) |
