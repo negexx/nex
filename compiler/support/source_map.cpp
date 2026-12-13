@@ -53,7 +53,7 @@ SourceFile::line_text(std::uint64_t line) const noexcept {
     if (line == 0 || line > line_starts_.size()) {
         return std::unexpected(SourceError::out_of_range);
     }
-    const auto index = static_cast<std::size_t>(line - 1U);
+    const std::size_t index = line - 1U;
     const std::size_t start = line_starts_[index];
     return std::string_view{text_}.substr(start, content_end(index) - start);
 }
