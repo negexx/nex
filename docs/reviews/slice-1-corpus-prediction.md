@@ -181,3 +181,11 @@ All 80 predictions (31 pass, 49 fail) match the headers, with no mismatch in ver
 | `pass/viewmut_reborrow.nex` | ok | ok |
 
 Remaining limit: NX0305 (ambiguous root) has no program, because a corpus case has no manifest.
+
+## Round 3 (24 programs added or changed after the branch reviews)
+
+Two branch reviews (an Opus 5.5 reviewer and the GPT-6.3 Astra report in [slice-1-final-branch-review.md](slice-1-final-branch-review.md)) led to reference rounds 5 and 6 (commits `707b668` and `73e182d`) and to 22 new programs (commit `15bf7e4`) plus two changed ones (`pass/row7_generic_body_change`, whose revisions now print different output, and the new `fail/use_after_failed_try_push`). One fresh reviewer agent, again blind, predicted these 24 programs from the final reference and the registry.
+
+All 24 predictions match the headers (verdict, code and line). The reviewer was medium confident on one case and asked for one rule to be stated: a `take` argument in a `match` scrutinee moves before any arm runs (`fail/use_after_failed_try_push`). The reference now says so. The reviewer also noted that `fail/nested_move_in_call` and `fail/nested_edit_in_call` put the call and the later argument on one line, so their line numbers do not test the "reported at the later argument" rule, and that the two `row7` revisions cannot be told apart by acceptance, so the check of different output belongs to a runner in a later slice.
+
+The earlier 80 programs were not re-predicted after rounds 5 and 6. The authors of those rounds re-read every corpus program against the new rules and found no expectation that changes, but that is the same-author check, not a blind one.
