@@ -20,3 +20,9 @@ Step 2: review found no blockers, two majors (head-restriction scope, ADR 0005 w
 Ruling: plan "Shared decisions" text updated to match the match-arm exception and the ADR 0006 rulings — the earlier wording said "always" and contradicted the grammar — none
 Ruling: a UTF-8 BOM at the start of a source file is skipped by the language, matching corpus_lint — Windows tools write BOMs — a later slice may reject it
 Ruling: cut the comma conformance list and the comptime assert message form from the grammar — no source in Nex.md or features.md — can be re-added with evidence
+Step 1: complete (commits 430d6b3, 3e02562; check: MSVC cl, clang-cl and g++ builds of corpus_lint_test -> pass per implementer; my own MSVC rebuild pending; follow-up review replaced by the implementer's 27-mutant check, 26 caught, the 27th caught by a crash, and by the branch review)
+Step 2: complete (commits 476af70, a77c745; check: 115 productions defined once via throwaway cross-reference, review had no blockers, majors fixed; the grammar is hand-checked only)
+Ruling: static data may be returned on any path even when an eligible origin exists — static data outlives every origin — a later slice may require an explicit static origin; step 3 states it in "Views and origins"
+Ruling: the first version supports only `catch fallback_expression` in the corpus; `catch |e| { }` stays Draft with no corpus programs — the grammar leaves the block's value undefined — none
+Step 3: implementer sonnet — high complexity; dispatched
+Step 4 scope now: ADR 0004 (diagnostic scheme), ADR 0007 (grammar judgment calls), registry rows incl. NX0202; ADR 0005 and 0006 open cases already resolved in a77c745
