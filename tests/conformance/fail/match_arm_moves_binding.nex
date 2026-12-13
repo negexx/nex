@@ -1,0 +1,13 @@
+//! expect: NX0203 line 12
+//! covers: rule.match-arm-moves-binding
+// Reference: Implicit transfer sites (every arm of the match moved file, so the close below uses a moved binding).
+
+import std.fs.{File}
+
+fn example(take file: File, flag: Option<u8>) {
+    _ = match flag {
+        .some(_) => file,
+        .none    => file,
+    }
+    _ = file.close()
+}

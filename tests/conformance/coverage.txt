@@ -63,6 +63,9 @@ rule.integer-literal-range An integer literal that does not fit its type is reje
 rule.last-use-in-call A view read to compute an argument is dead before the exclusive access begins
 rule.lexical-errors An unterminated block comment is reported at its opening delimiter
 rule.lexical-forms Digit separators, hex, binary and float literals, nested and doc comments, UTF-8 strings
+rule.match-arm-merge A binding moved by a match arm that continues is moved after the merge
+rule.match-arm-moves-binding A bare non-Copy binding as the value of a match arm is moved when the arm is taken
+rule.match-arm-returns-binding A match whose arms are bare take bindings may be returned, each arm moving its own binding
 rule.move-out-of-borrowed A non-Copy value cannot be moved out of an edit parameter
 rule.moves-across-branches Moves restored on a branch, or on a branch that returns, merge cleanly
 rule.moves-in-loops A move in a loop body that is restored, new each pass, or followed by return

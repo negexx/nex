@@ -1,0 +1,11 @@
+//! expect: ok
+//! covers: rule.match-arm-returns-binding
+
+import std.fs.{File}
+
+fn choose(take a: File, take b: File, flag: Option<u8>) -> File {
+    return match flag {
+        .some(_) => a,
+        .none    => b,
+    }
+}
