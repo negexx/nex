@@ -2255,7 +2255,7 @@ fn at_fixed() -> u8 {
 
 ## Grammar
 
-**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need. **Later** forms keep a reserved word and have no production.
+**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need, except raw multiline strings, which the feature catalogue labels Core and which this grammar leaves out (ADR 0007). **Later** forms keep a reserved word and have no production.
 
 The grammar is hand-written and not machine-checked in slice 1. No parser, grammar tool or compiler has run it on a program, and nothing has tested it for ambiguity, so it can contain mistakes. The slice 3 parser and the conformance corpus are the executable check. The accept and reject lines below are predictions made from the productions by hand, not tool output.
 
