@@ -44,3 +44,4 @@ Step 4b follow-up after the step 3 follow-up lands: add NX0602 and any new codes
 Step 3: complete (commits 59774b6, 4357c84; check: heading slugs unique, 112 headings, 65 inbound anchors resolve, 18 scenarios decided from the text per the implementer; no second review — the blind review in step 6 and the branch review test the rules against programs)
 Ruling: const overflow uses NX0702 and non-compile-time const initializer NX0701 — the implementer found NX0701 clashes with the registry meaning — none
 Step 4b resync dispatched (haiku); step 5 corpus dispatched (sonnet — high complexity) against the committed tool at 3e02562 because step 4c is refactoring the working-tree tool
+Step 4b: complete (commits a37780a, 891d283, d665949; 35 registry rows, every anchor resolved, corpus_lint accepts it in a throwaway corpus under g++ for 36 programs; no review — mechanical table, checked by corpus_lint and reference anchors)
