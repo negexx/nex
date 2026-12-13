@@ -1,0 +1,3 @@
+//! expect: NX0201 line two
+//! covers: c
+let c = 1

@@ -1,0 +1,4 @@
+//! expect: NX0201 line 4
+//! covers: a
+//! runs: slice 1
+let a = 1

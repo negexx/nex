@@ -4,7 +4,7 @@ Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cp
 
 The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/language/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No Nex compiler exists yet, so no program in the corpus has been compiled or run.
 
-Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both.
+Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
 
 ## Layout
 
@@ -31,7 +31,7 @@ Layout rules, each breach is `bad-layout`:
 
 - An entry directly in `pass/` or `fail/` is a `.nex` file or a directory.
 - A directory case mixes no layouts: either every file is under `src/`, or every file is under `rev1/src/` or `rev2/src/` and both revisions have a `.nex` file.
-- Every file in a directory case is a `.nex` file. Subdirectories are allowed.
+- Every file in a directory case is a `.nex` file. Subdirectories are allowed. A symbolic link, or any entry that is neither a file nor a directory, is `bad-layout`.
 - `pass/`, `fail/` and `coverage.txt` must exist.
 
 ## Header
@@ -85,6 +85,7 @@ corpus_lint <conformance-dir> <registry>
 - Exit 0 when the corpus is clean.
 - Exit 1 when there are problems, when the arguments are wrong (usage error, message on stderr), or when the conformance directory is missing or an input file cannot be read (message on stderr).
 - Each problem is one line: `path:line: [id] message`. `path` is relative to the conformance directory with `/`. Problems about `expect:`, `covers:` and `runs:` are reported on that header line of the header file. Manifest problems use `coverage.txt`. Registry problems use the registry path with `/` separators. File-level problems use line 1.
+- Problems are printed in a fixed order: registry, then `coverage.txt`, then the cases in `pass/` and then `fail/`, each directory in byte order of its name, and the files inside a directory case in byte order of their relative path; then uncovered manifest entries.
 - A failing run ends with `corpus_lint: N problem(s)`.
 - A clean run prints one line per manifest entry, in `coverage.txt` order, then the summary:
 
@@ -104,7 +105,7 @@ corpus_lint: ok (<p> pass, <f> fail, <m> manifest entries)
 | `late-header` | a `//! ` line is outside the header block |
 | `missing-expect` | the header has no `expect:` line |
 | `missing-covers` | the header has no `covers:` line |
-| `bad-expect` | the value is not `ok` and not one of the two forms; the form does not match the case kind (line form for a directory case, path form for a single file) |
+| `bad-expect` | the value is not `ok` and not one of the two forms; or it is a line form in a directory case, or a path form in a single-file case |
 | `bad-runs` | `runs:` is not `slice N` with N a positive integer, or it is in `fail/` |
 | `pass-not-ok` | a `pass/` program expects a diagnostic |
 | `fail-needs-code` | a `fail/` program expects `ok` |

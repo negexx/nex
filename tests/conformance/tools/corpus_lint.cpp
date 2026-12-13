@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -169,7 +170,12 @@ std::vector<std::string> split_lines(std::string_view text) {
 std::string read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("cannot read " + path.string());
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::istreambuf_iterator<char> first(in);
+    std::istreambuf_iterator<char> last;
+    std::string text(first, last);
+    // A UTF-8 byte order mark is not part of the text.
+    if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
+    return text;
 }
 
 // 0 for src/, 1 for rev1/src/, 2 for rev2/src/, -1 otherwise.
@@ -183,20 +189,32 @@ int revision_of(std::string_view name) {
 // Loads a directory case. Reports bad-layout for each breach and returns false.
 bool load_directory_case(const fs::path& dir, Case& out, Report& report) {
     out.directory = true;
+    // Visit entries in byte order of their relative path, so reports are deterministic.
+    std::vector<std::pair<std::string, fs::path>> found;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir)) {
+        found.emplace_back(entry.path().lexically_relative(dir).generic_string(), entry.path());
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
     std::array<std::size_t, 3> counts{};  // src/, rev1/src/, rev2/src/
     bool files_ok = true;
-    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir)) {
-        if (!entry.is_regular_file()) continue;
-        const std::string name = entry.path().lexically_relative(dir).generic_string();
+    for (const auto& [name, path] : found) {
+        if (fs::is_symlink(path) || (!fs::is_regular_file(path) && !fs::is_directory(path))) {
+            report.add(out.shown + "/" + name, 1, "bad-layout",
+                       "a case directory holds only regular files and directories");
+            files_ok = false;
+            continue;
+        }
+        if (fs::is_directory(path)) continue;
         const int revision = revision_of(name);
-        if (revision < 0 || entry.path().extension().generic_string() != ".nex") {
+        if (revision < 0 || path.extension().generic_string() != ".nex") {
             report.add(out.shown + "/" + name, 1, "bad-layout",
                        "a directory case holds only .nex files under src/, or under rev1/src/ and rev2/src/");
             files_ok = false;
             continue;
         }
         ++counts[static_cast<std::size_t>(revision)];
-        out.sources.push_back(Source{name, out.shown + "/" + name, split_lines(read_file(entry.path()))});
+        out.sources.push_back(Source{name, out.shown + "/" + name, split_lines(read_file(path))});
     }
     const bool one_revision = counts[0] > 0;
     const bool two_revisions = counts[1] > 0 && counts[2] > 0;

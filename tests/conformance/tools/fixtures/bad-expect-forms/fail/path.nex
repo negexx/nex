@@ -1,0 +1,3 @@
+//! expect: NX0201 src/a.nex:1
+//! covers: a
+let a = 1
