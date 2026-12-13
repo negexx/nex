@@ -10,7 +10,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -26,6 +25,22 @@ enum class ParseError { empty, not_digit };
         return std::unexpected(ParseError::not_digit);
     }
     return text.front() - '0';
+}
+
+using Value = std::variant<std::monostate, int, std::string>;
+
+[[nodiscard]] std::string describe_alternative(std::monostate /*alternative*/) { return "none"; }
+
+[[nodiscard]] std::string describe_alternative(int /*alternative*/) { return "int"; }
+
+[[nodiscard]] std::string describe_alternative(const std::string& /*alternative*/) {
+    return "text";
+}
+
+// std::visit fails to compile if an alternative has no describe_alternative overload.
+[[nodiscard]] std::string describe(const Value& value) {
+    return std::visit([](const auto& alternative) { return describe_alternative(alternative); },
+                      value);
 }
 
 }  // namespace
@@ -56,7 +71,6 @@ TEST(StdFeatures, ExpectedCarriesValueOrError) {
 }
 
 TEST(StdFeatures, VariantHoldsOneAlternative) {
-    using Value = std::variant<std::monostate, int, std::string>;
     const std::vector<Value> values{Value{}, Value{3}, Value{std::string("nex")}};
 
     EXPECT_TRUE(std::holds_alternative<std::monostate>(values[0]));
@@ -64,20 +78,6 @@ TEST(StdFeatures, VariantHoldsOneAlternative) {
     EXPECT_EQ(*std::get_if<int>(&values[1]), 3);
     EXPECT_EQ(std::get_if<int>(&values[2]), nullptr);
 
-    const auto describe = [](const Value& value) {
-        return std::visit(
-            [](const auto& alternative) -> std::string {
-                using Alternative = std::remove_cvref_t<decltype(alternative)>;
-                if constexpr (std::is_same_v<Alternative, std::monostate>) {
-                    return "none";
-                } else if constexpr (std::is_same_v<Alternative, int>) {
-                    return "int";
-                } else {
-                    return "text";
-                }
-            },
-            value);
-    };
     EXPECT_EQ(describe(values[0]), "none");
     EXPECT_EQ(describe(values[1]), "int");
     EXPECT_EQ(describe(values[2]), "text");
@@ -91,7 +91,7 @@ TEST(StdFeatures, SpanViewsContiguousStorageWithoutCopying) {
     EXPECT_EQ(all.data(), bytes.data());
     EXPECT_EQ(all.first(2).back(), 2);
     EXPECT_EQ(all.last(2).front(), 5);
-    EXPECT_EQ(all.subspan(1, 3).data(), bytes.data() + 1);
+    EXPECT_EQ(all.subspan(1, 3).data(), &bytes[1]);
     EXPECT_EQ(std::as_bytes(all).size(), 6U);
 
     const std::span<std::uint8_t> window = std::span{bytes}.subspan(2, 2);

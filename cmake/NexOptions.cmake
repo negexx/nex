@@ -48,6 +48,9 @@ else()
         # MinGW g++ 15.2 keeps the terminal helpers of std::print in libstdc++exp
         # (docs/contracts/cpp-style.md, Language level).
         target_link_libraries(nex_options INTERFACE stdc++exp)
+        # Link libstdc++ statically so that a different libstdc++-6.dll earlier on PATH
+        # (Git for Windows ships one) cannot be loaded by a test or the driver.
+        target_link_options(nex_options INTERFACE -static-libstdc++ -static-libgcc)
     endif()
     if(NEX_BUILD_TESTS)
         target_compile_definitions(nex_options INTERFACE _GLIBCXX_ASSERTIONS)

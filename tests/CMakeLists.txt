@@ -2,3 +2,16 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
 add_subdirectory(unit)
+
+# The slice 1 corpus checker, built from its own directory. corpus_lint_test includes
+# corpus_lint.cpp and has its own main, so it does not link GoogleTest.
+add_executable(corpus_lint conformance/tools/corpus_lint.cpp)
+target_link_libraries(corpus_lint PRIVATE nex_options)
+
+add_executable(corpus_lint_test conformance/tools/corpus_lint_test.cpp)
+target_link_libraries(corpus_lint_test PRIVATE nex_options)
+
+add_test(NAME corpus_lint_test COMMAND corpus_lint_test)
+add_test(NAME corpus_lint_corpus
+    COMMAND corpus_lint "${CMAKE_SOURCE_DIR}/tests/conformance"
+            "${CMAKE_SOURCE_DIR}/docs/contracts/diagnostic-codes.md")

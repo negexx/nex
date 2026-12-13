@@ -15,6 +15,7 @@ endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(NexOptions)
+include(NexQuality)
 
 add_subdirectory(compiler/support)
 add_subdirectory(tools/nex)
