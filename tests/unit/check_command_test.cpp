@@ -1,0 +1,381 @@
+// The nex check command: the arguments it accepts, what it writes to each stream, and its exit
+// status, for a valid file, an unreadable file, a file that is not UTF-8 and a usage error. Each
+// golden string is the whole output. The 4 GiB limit is tested through its size seam, because no
+// file that large is created.
+#include "nex/check.hpp"
+#include "support/diagnostic.hpp"
+
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <ios>
+#include <limits>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// The line that every usage error ends with.
+constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
+
+// U+FFFD REPLACEMENT CHARACTER as UTF-8, the text shown for each ill-formed byte.
+constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
+
+// The document for a valid file: no diagnostics.
+constexpr std::string_view kEmptyDocument{
+    "{\n  \"schema_version\": 1,\n  \"diagnostics\": []\n}\n"};
+
+// A directory that exists for one test. It and everything in it are removed when the test ends.
+class TempDirectory {
+public:
+    TempDirectory() : path_{make_path()} { fs::create_directories(path_); }
+
+    ~TempDirectory() {
+        try {
+            fs::remove_all(path_);
+        } catch (const std::exception&) {
+            // A destructor must not throw, and a directory left in the temporary directory is
+            // harmless, so the failure is only reported, in a way that cannot throw.
+            std::fputs("check_command_test: could not remove a temporary directory\n", stderr);
+        }
+    }
+
+    TempDirectory(const TempDirectory&) = delete;
+    TempDirectory& operator=(const TempDirectory&) = delete;
+    TempDirectory(TempDirectory&&) = delete;
+    TempDirectory& operator=(TempDirectory&&) = delete;
+
+    // A path in this directory, joined with a forward slash as a user would type it.
+    [[nodiscard]] std::string file(std::string_view name) const {
+        return std::format("{}/{}", path_.string(), name);
+    }
+
+private:
+    [[nodiscard]] static fs::path make_path() {
+        std::random_device random;
+        const std::uint64_t token = (std::uint64_t{random()} << 32U) | random();
+        return fs::temp_directory_path() / std::format("nex-check-test-{:016x}", token);
+    }
+
+    fs::path path_;
+};
+
+// Writes bytes to a file exactly as they are, with no line-ending or text translation.
+void write_bytes(const std::string& file, std::string_view bytes) {
+    std::ofstream out{file, std::ios::binary};
+    ASSERT_TRUE(out.is_open()) << file;
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// Runs nex check on the arguments after the program name, so the first one is "check".
+[[nodiscard]] nex::CheckRun run(const std::vector<std::string>& arguments) {
+    const std::vector<std::string_view> views(arguments.begin(), arguments.end());
+    return nex::run_check(views);
+}
+
+// The path as a JSON string, quotes and escapes included.
+[[nodiscard]] std::string json_string(const std::string& text) {
+    return nlohmann::json(text).dump();
+}
+
+// Parses a document without exceptions. The caller checks is_discarded before it reads the result.
+[[nodiscard]] nlohmann::json parse_document(const std::string& text) {
+    return nlohmann::json::parse(text, nullptr, false);
+}
+
+// The document for one NX0101 on line 1, at the byte offset that starts at the given column. The
+// range is one byte long.
+[[nodiscard]] std::string malformed_document(const std::string& path_json, std::size_t offset,
+                                             std::size_t column) {
+    return std::format(R"json({{
+  "schema_version": 1,
+  "diagnostics": [
+    {{
+      "code": "NX0101",
+      "severity": "error",
+      "message": "invalid UTF-8 byte sequence",
+      "location": {{
+        "path": {0},
+        "range": {{
+          "start": {{ "offset": {1}, "line": 1, "column": {2} }},
+          "end": {{ "offset": {3}, "line": 1, "column": {4} }}
+        }}
+      }},
+      "related": [],
+      "help": null
+    }}
+  ]
+}}
+)json",
+                       path_json, offset, column, offset + 1, column + 1);
+}
+
+// The text for one NX0101 in the file "let <bad byte>( = 1", on line 1 at column 5.
+[[nodiscard]] std::string malformed_text(const std::string& path_text) {
+    return std::format("error[NX0101]: invalid UTF-8 byte sequence\n"
+                       " --> {0}:1:5\n"
+                       "  |\n"
+                       "1 | let {1}( = 1\n"
+                       "  |     ^\n",
+                       path_text, kReplacement);
+}
+
+TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
+    const TempDirectory dir;
+    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+
+    const nex::CheckRun result = run({"check", dir.file("ok.nex")});
+
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, "");
+    EXPECT_EQ(result.err, "");
+}
+
+TEST(CheckCommand, ValidFileWritesTheEmptyDocumentInJsonMode) {
+    const TempDirectory dir;
+    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+
+    const nex::CheckRun result = run({"check", "--json", dir.file("ok.nex")});
+
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, kEmptyDocument);
+    EXPECT_EQ(result.err, "");
+}
+
+TEST(CheckCommand, EmptyFileIsValid) {
+    const TempDirectory dir;
+    write_bytes(dir.file("empty.nex"), "");
+
+    const nex::CheckRun result = run({"check", "--json", dir.file("empty.nex")});
+
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, kEmptyDocument);
+    EXPECT_EQ(result.err, "");
+}
+
+TEST(CheckCommand, FileOfOnlyCrLfIsValid) {
+    const TempDirectory dir;
+    write_bytes(dir.file("crlf.nex"), "\r\n\r\n");
+
+    const nex::CheckRun result = run({"check", "--json", dir.file("crlf.nex")});
+
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, kEmptyDocument);
+}
+
+TEST(CheckCommand, VeryLongSingleLineIsValid) {
+    const TempDirectory dir;
+    write_bytes(dir.file("long.nex"), std::string(1'048'576, 'a') + "\n");
+
+    const nex::CheckRun result = run({"check", dir.file("long.nex")});
+
+    EXPECT_EQ(result.status, 0);
+    EXPECT_EQ(result.out, "");
+    EXPECT_EQ(result.err, "");
+}
+
+TEST(CheckCommand, InvalidByteAtTheEndOfAVeryLongLineGivesItsColumn) {
+    constexpr std::size_t kLength = 1'048'576;
+    const TempDirectory dir;
+    const std::string path = dir.file("long.nex");
+    write_bytes(path, std::string(kLength, 'a') + "\xFF\n");
+
+    const nex::CheckRun text = run({"check", path});
+    const nex::CheckRun json = run({"check", "--json", path});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_TRUE(text.err.starts_with("error[NX0101]: invalid UTF-8 byte sequence\n")) << text.err;
+    EXPECT_EQ(json.status, 1);
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    const nlohmann::json& start = document["diagnostics"][0]["location"]["range"]["start"];
+    EXPECT_EQ(start["offset"].get<std::size_t>(), kLength);
+    EXPECT_EQ(start["column"].get<std::size_t>(), kLength + 1);
+}
+
+TEST(CheckCommand, MissingFileIsNx0001WithItsPathAsGiven) {
+    const TempDirectory dir;
+    const std::string path = dir.file("./missing.nex");
+
+    const nex::CheckRun text = run({"check", path});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with(std::format("error[NX0001]: cannot read {}: ", path)))
+        << text.err;
+    EXPECT_TRUE(text.err.ends_with(std::format(" --> {}\n", path))) << text.err;
+
+    const nex::CheckRun json = run({"check", "--json", path});
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document["diagnostics"].size(), 1U);
+    const nlohmann::json& diagnostic = document["diagnostics"][0];
+    EXPECT_EQ(diagnostic["code"].get<std::string>(), "NX0001");
+    EXPECT_EQ(diagnostic["severity"].get<std::string>(), "error");
+    EXPECT_TRUE(diagnostic["message"].get<std::string>().starts_with(
+        std::format("cannot read {}: ", path)));
+    EXPECT_EQ(diagnostic["location"]["path"].get<std::string>(), path);
+    EXPECT_TRUE(diagnostic["location"]["range"].is_null());
+    EXPECT_TRUE(diagnostic["related"].empty());
+    EXPECT_TRUE(diagnostic["help"].is_null());
+}
+
+TEST(CheckCommand, DirectoryIsNx0001) {
+    const TempDirectory dir;
+    const std::string folder = dir.file("folder");
+    ASSERT_TRUE(fs::create_directory(folder));
+
+    const nex::CheckRun result = run({"check", folder});
+
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with(std::format("error[NX0001]: cannot read {}: ", folder)))
+        << result.err;
+}
+
+TEST(CheckCommand, PathUnderARegularFileIsNx0001) {
+    const TempDirectory dir;
+    write_bytes(dir.file("plain.nex"), "let answer = 42\n");
+    const std::string path = dir.file("plain.nex/child.nex");
+
+    const nex::CheckRun result = run({"check", path});
+
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with(std::format("error[NX0001]: cannot read {}: ", path)))
+        << result.err;
+}
+
+TEST(CheckCommand, EmptyPathIsNx0001) {
+    const nex::CheckRun result = run({"check", ""});
+
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with("error[NX0001]: cannot read : ")) << result.err;
+}
+
+TEST(CheckCommand, InvalidUtf8IsNx0101AtTheLeadByteInBothForms) {
+    const TempDirectory dir;
+    const std::string path = dir.file("bad.nex");
+    write_bytes(path, "let \xE2( = 1\n");
+
+    const nex::CheckRun text = run({"check", path});
+    const nex::CheckRun json = run({"check", "--json", path});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(text.err, malformed_text(path));
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(json.out, malformed_document(json_string(path), 4, 5));
+}
+
+TEST(CheckCommand, InvalidUtf8AfterAByteOrderMarkCountsTheMarkInTheOffset) {
+    const TempDirectory dir;
+    const std::string path = dir.file("bom.nex");
+    write_bytes(path, std::string("\xEF\xBB\xBF") + "let \xE2( = 1\n");
+
+    const nex::CheckRun text = run({"check", path});
+    const nex::CheckRun json = run({"check", "--json", path});
+
+    EXPECT_EQ(text.err, malformed_text(path));
+    EXPECT_EQ(json.out, malformed_document(json_string(path), 7, 5));
+}
+
+TEST(CheckCommand, OnlyTheFirstInvalidByteIsReported) {
+    const TempDirectory dir;
+    const std::string path = dir.file("two.nex");
+    write_bytes(path, "let \xE2( = \xFF\n");
+
+    const nex::CheckRun json = run({"check", "--json", path});
+
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document["diagnostics"].size(), 1U);
+    EXPECT_EQ(document["diagnostics"][0]["location"]["range"]["start"]["offset"].get<std::size_t>(),
+              4U);
+}
+
+TEST(CheckCommand, TextModeNeverWritesStandardOutputAndJsonModeNeverWritesStandardError) {
+    const TempDirectory dir;
+    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+    write_bytes(dir.file("bad.nex"), "let \xE2( = 1\n");
+    const std::vector<std::string> files{dir.file("ok.nex"), dir.file("bad.nex"),
+                                         dir.file("missing.nex")};
+
+    for (const std::string& file : files) {
+        const nex::CheckRun text = run({"check", file});
+        EXPECT_EQ(text.out, "") << file;
+
+        const nex::CheckRun json = run({"check", "--json", file});
+        EXPECT_EQ(json.err, "") << file;
+        EXPECT_FALSE(json.out.empty()) << file;
+    }
+}
+
+// The argument lists that are usage errors, each with the reason the driver names first.
+TEST(CheckCommand, UsageErrorsWriteOnlyTheReasonAndTheUsageLine) {
+    struct UsageCase {
+        std::vector<std::string> arguments;
+        std::string reason;
+    };
+
+    const std::vector<UsageCase> cases{
+        {.arguments = {}, .reason = "missing command"},
+        {.arguments = {"frobnicate"}, .reason = "unknown command 'frobnicate'"},
+        {.arguments = {"--json"}, .reason = "unknown command '--json'"},
+        {.arguments = {"check"}, .reason = "missing file"},
+        {.arguments = {"check", "--json"}, .reason = "missing file"},
+        {.arguments = {"check", "--bogus", "f.nex"}, .reason = "unknown option '--bogus'"},
+        {.arguments = {"check", "f.nex", "--bogus"}, .reason = "unknown option '--bogus'"},
+        {.arguments = {"check", "-"}, .reason = "unknown option '-'"},
+        {.arguments = {"check", "a.nex", "b.nex"}, .reason = "more than one file given"},
+        {.arguments = {"check", "--json", "--json", "f.nex"},
+         .reason = "--json given more than once"},
+        {.arguments = {"check", "f.nex", "--json"}, .reason = "--json must come before the file"},
+    };
+
+    for (const UsageCase& test_case : cases) {
+        const nex::CheckRun result = run(test_case.arguments);
+
+        EXPECT_EQ(result.status, 2) << test_case.reason;
+        EXPECT_EQ(result.out, "") << test_case.reason;
+        EXPECT_EQ(result.err, std::format("nex: {}\n{}", test_case.reason, kUsageLine));
+    }
+}
+
+TEST(CheckCommand, TooLargeLimitIsTheFourGiBBoundary) {
+    constexpr std::uintmax_t kLimit = std::numeric_limits<std::uint32_t>::max();
+
+    EXPECT_FALSE(nex::too_large_diagnostic("big.nex", kLimit).has_value());
+
+    const std::optional<nex::Diagnostic> diagnostic =
+        nex::too_large_diagnostic("big.nex", kLimit + 1);
+    ASSERT_TRUE(diagnostic.has_value());
+    EXPECT_EQ(diagnostic->code.text(), "NX0002");
+    EXPECT_EQ(diagnostic->severity, nex::Severity::error);
+    EXPECT_EQ(diagnostic->message,
+              "big.nex is too large: 4294967296 bytes, the limit is 4294967295");
+    ASSERT_TRUE(std::holds_alternative<nex::PathOnly>(diagnostic->primary));
+    EXPECT_EQ(std::get<nex::PathOnly>(diagnostic->primary).path, "big.nex");
+    EXPECT_TRUE(diagnostic->related.empty());
+    EXPECT_FALSE(diagnostic->help.has_value());
+}
+
+}  // namespace

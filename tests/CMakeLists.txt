@@ -4,6 +4,8 @@ find_package(nlohmann_json_schema_validator CONFIG REQUIRED)
 include(GoogleTest)
 
 add_subdirectory(unit)
+# End-to-end tests of the built nex binary.
+add_subdirectory(e2e)
 
 # The slice 1 corpus checker, built from its own directory. corpus_lint_test includes
 # corpus_lint.cpp and has its own main, so it does not link GoogleTest.

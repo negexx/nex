@@ -13,3 +13,6 @@ nex_add_unit_test(text_render_test text_render_test.cpp)
 nex_add_unit_test(json_render_test json_render_test.cpp)
 target_link_libraries(json_render_test PRIVATE nlohmann_json::nlohmann_json
     nlohmann_json_schema_validator::validator)
+
+nex_add_unit_test(check_command_test check_command_test.cpp)
+target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
