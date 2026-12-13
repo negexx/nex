@@ -29,3 +29,7 @@ Step 4 scope now: ADR 0004 (diagnostic scheme), ADR 0007 (grammar judgment calls
 Step 4a: ADR 0004 and 0007 written (commit e7a82a5, implementer haiku, DONE_WITH_CONCERNS); no review yet, to be read in the final pass
 Step 4 follow-up to do after step 3 lands (reference.md is being edited): reference "no spelling" claim for list patterns (about line 1075) contradicts features.md:67 and the grammar's own note; the reserved-word table attributes `await` to Nex.md although only `async` is named; the dangling `#views-and-origins` anchor must resolve; registry rows with real anchors
 Step 1: my own MSVC rebuild at 3e02562 -> corpus_lint_test all checks passed (exit 0); CLI clean fixture exit 0, uncovered-entry fixture exit 1
+Step 3: implementer sonnet — high complexity; reported DONE_WITH_CONCERNS (commit 59774b6, ownership, views and origins, errors, types, traps and stub appendix added to reference.md); review dispatched
+Ruling: static data includes array literals of literals (payload([0]) in Nex.md tests) — reference and ADR 0006 wording updated in step 4b — none
+Step 4b: registry rows and ADR 0006 wording dispatched (implementer haiku); code assignment decided by the orchestrator: 0101-0102 syntax, 0201-0210 ownership, 0301-0304 names, 0401-0406 types, 0501-0504 errors, 0601 generics, 0701 const
+Open question to the user (not answered yet): add a C++ style rule, .clang-tidy and .clang-format, and refactor corpus_lint to modern C++ as its own step; do nothing until they say yes
