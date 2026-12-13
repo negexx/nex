@@ -118,3 +118,7 @@ corpus_lint: ok (<p> pass, <f> fail, <m> manifest entries)
 | `registry` | a registry code has a second row; the second row is reported |
 
 A program that has other header problems still counts toward coverage through its `covers:` lines, so one bad header does not also produce `uncovered-entry`.
+
+## Known gaps
+
+- NX0305 (ambiguous root) has no program. A case is a file, or a directory with `src/` files and no manifest or dependency package, so no case can name a package root that two packages could claim.
