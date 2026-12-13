@@ -9,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <print>
 #include <random>
@@ -68,6 +69,18 @@ private:
 
     fs::path path_;
 };
+
+constexpr std::string_view kOkProgram = "//! expect: ok\n//! covers: a\nfn ok() {}\n";
+
+// Writes text to path, creating the directories above it.
+void write_file(const fs::path& path, std::string_view text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out << text;
+    if (!out) {
+        throw std::runtime_error(std::format("cannot write {}", path.string()));
+    }
+}
 
 // Counts failed checks and prints each one to stderr.
 class Suite {
@@ -145,6 +158,19 @@ public:
         require(code == want_code, std::format("{}: exit code {}, want {}", name, code, want_code));
         require(out.str() == want_out, std::format("{}: stdout '{}'", name, out.str()));
         require(err.str() == want_err, std::format("{}: stderr '{}'", name, err.str()));
+    }
+
+    // Checks that read_exact throws std::runtime_error "cannot read <path>" for this stream.
+    void check_read_fails(std::string_view name, std::istream& in, std::size_t size,
+                          const fs::path& path) {
+        try {
+            const std::string text = read_exact(in, size, path);
+            require(false, std::format("{}: returned '{}', want an exception", name, text));
+        } catch (const std::runtime_error& error) {
+            const std::string want = std::format("cannot read {}", path.string());
+            require(error.what() == want,
+                    std::format("{}: message '{}', want '{}'", name, error.what(), want));
+        }
     }
 
     [[nodiscard]] int failures() const noexcept { return failures_; }
@@ -241,6 +267,10 @@ private:
                     {"pass/late.nex:4: [late-header]"});
     suite.check_run("late-header-cross", fixture("late-header-cross"), registry, 1,
                     {"pass/multi/src/b.nex:1: [late-header]"});
+    // A problem in the header file comes before the late headers of the files after it.
+    suite.check_run("order-cross-file", fixture("order-cross-file"), registry, 1,
+                    {"fail/dir/src/a.nex:1: [bad-expect]", "fail/dir/src/b.nex:1: [late-header]",
+                     "fail/dir/src/c.nex:2: [late-header]"});
     suite.check_run("missing-expect", fixture("missing-expect"), registry, 1,
                     {"pass/missing.nex:1: [missing-expect]"});
     suite.check_run("missing-covers", fixture("missing-covers"), registry, 1,
@@ -273,6 +303,39 @@ private:
     suite.check_run("coverage-despite-header", fixture("coverage-despite-header"), registry, 1,
                     {"pass/bad.nex:3: [bad-header]", "fail/bad.nex:1: [bad-expect]"});
 
+    // File and directory names use ASCII letters, digits, '_', '.' and '-'. The fixture holds
+    // every allowed character. The test builds the others in a temporary directory, because a
+    // checkout may not hold them. Each bad name is one problem, with the name in the message.
+    const std::string names_out =
+        suite.check_run("name-chars", fixture("name-chars"), registry, 0, {});
+    suite.require(
+        output_lines(names_out) ==
+            std::vector<std::string>{"covered a: 3 program(s)",
+                                     "corpus_lint: ok (2 pass, 1 fail, 1 manifest entries)"},
+        "name-chars: exact output");
+    const fs::path bad_names = scratch.path() / "bad-names";
+    write_file(bad_names / "coverage.txt", "a Base\n");
+    fs::create_directories(bad_names / "fail");
+    for (const fs::path& name : {fs::path("ok.nex"), fs::path("a+b.nex"), fs::path("my file.nex"),
+                                 fs::path(u8"café.nex"), fs::path(u8"日本語.nex")}) {
+        write_file(bad_names / "pass" / name, kOkProgram);
+    }
+    write_file(bad_names / "pass" / "case" / "src" / "ok.nex", kOkProgram);
+    write_file(bad_names / "pass" / "case" / "src" / "my file.nex", kOkProgram);
+    write_file(bad_names / "pass" / "case" / "src" / "sub dir" / "a.nex", kOkProgram);
+    write_file(bad_names / "pass" / "spaced dir" / "src" / "a.nex", kOkProgram);
+    const std::string names_problems = suite.check_run(
+        "bad-names", bad_names, registry, 1,
+        {"pass/a+b.nex:1: [bad-layout]", "pass/café.nex:1: [bad-layout]",
+         "pass/case/src/my file.nex:1: [bad-layout]", "pass/case/src/sub dir:1: [bad-layout]",
+         "pass/my file.nex:1: [bad-layout]", "pass/spaced dir:1: [bad-layout]",
+         "pass/日本語.nex:1: [bad-layout]"});
+    for (const std::string_view name :
+         {"a+b.nex", "café.nex", "my file.nex", "sub dir", "日本語.nex"}) {
+        suite.require(names_problems.contains(std::format("the name '{}' may use only", name)),
+                      std::format("bad-names: the message names '{}'", name));
+    }
+
     // A symbolic link directly in pass/ or fail/ is bad-layout, as one inside a case directory
     // is. Making a link can need a privilege (Windows) or be unimplemented (MinGW), so the test
     // says when it skips this check.
@@ -301,6 +364,24 @@ private:
                        std::format("not a directory: {}", missing.string()));
     suite.check_throws("missing registry", fixture("clean"), missing,
                        std::format("cannot read {}", missing.string()));
+
+    suite.check_throws("directory as registry", fixture("clean"), fixture("clean"),
+                       std::format("cannot read {}", fixture("clean").string()));
+
+    // A read that fails can look like the end of the file (the MSVC library returns nothing,
+    // with no error flag), so an input shorter than its size is unreadable.
+    const fs::path input = "input.nex";
+    std::istringstream whole("abc");
+    suite.require(read_exact(whole, 3, input) == "abc", "read_exact: all bytes");
+    std::istringstream nothing;
+    suite.require(read_exact(nothing, 0, input).empty(), "read_exact: empty input");
+    std::istringstream truncated("ab");
+    suite.check_read_fails("read_exact truncated", truncated, 3, input);
+    std::istringstream silent;
+    suite.check_read_fails("read_exact nothing read", silent, 245, input);
+    std::istringstream broken("abc");
+    broken.setstate(std::ios::badbit);
+    suite.check_read_fails("read_exact bad stream", broken, 3, input);
 
     const std::string usage = "usage: corpus_lint <conformance-dir> <registry>\n";
     const std::string clean_path = fixture("clean").string();

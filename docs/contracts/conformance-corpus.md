@@ -33,6 +33,7 @@ Layout rules, each breach is `bad-layout`:
 - A directory case mixes no layouts: either every file is under `src/`, or every file is under `rev1/src/` or `rev2/src/` and both revisions have a `.nex` file.
 - Every file in a directory case is a `.nex` file. Subdirectories are allowed. A symbolic link, or any entry that is neither a file nor a directory, is `bad-layout`.
 - `pass/`, `fail/` and `coverage.txt` must exist.
+- Every file and directory name below `pass/` and `fail/`, at any depth, matches `[A-Za-z0-9_.-]+`: ASCII letters, digits, underscore, dot and hyphen. A space, any other punctuation and any non-ASCII character make the name `bad-layout`, and the message gives the name. So a path in an `expect:` value is plain ASCII with no space, and it sorts the same on every system.
 
 ## Header
 
@@ -83,9 +84,9 @@ corpus_lint <conformance-dir> <registry>
 ```
 
 - Exit 0 when the corpus is clean.
-- Exit 1 when there are problems, when the arguments are wrong (usage error, message on stderr), or when the conformance directory is missing or an input file cannot be read (message on stderr).
+- Exit 1 when there are problems, when the arguments are wrong (usage error, message on stderr), or when the conformance directory is missing or an input file cannot be read (message on stderr). An input cannot be read when it cannot be opened, is not a regular file, or a read ends before the file's size, because a failed read can look like the end of the file.
 - Each problem is one line: `path:line: [id] message`. `path` is relative to the conformance directory with `/`. Problems about `expect:`, `covers:` and `runs:` are reported on that header line of the header file. Manifest problems use `coverage.txt`. Registry problems use the registry path with `/` separators. File-level problems use line 1.
-- Problems are printed in a fixed order: registry, then `coverage.txt`, then the cases in `pass/` and then `fail/`, each directory in byte order of its name, and the files inside a directory case in byte order of their relative path; then uncovered manifest entries.
+- Problems are printed in a fixed order: registry, then `coverage.txt`, then the cases in `pass/` and then `fail/`, each directory in byte order of its name, and the files inside a directory case in byte order of their relative path; then uncovered manifest entries. The header file is the first file of a case, so its problems, including those about `expect:`, `covers:` and `runs:`, come before the problems of the files after it.
 - A failing run ends with `corpus_lint: N problem(s)`.
 - A clean run prints one line per manifest entry, in `coverage.txt` order, then the summary:
 
@@ -100,7 +101,7 @@ corpus_lint: ok (<p> pass, <f> fail, <m> manifest entries)
 
 | Id | Reported when |
 |---|---|
-| `bad-layout` | an entry in `pass/` or `fail/` is not a `.nex` file or a directory; a directory case breaks the layout rules; `pass/`, `fail/` or `coverage.txt` is missing; a manifest line has no valid id or no description |
+| `bad-layout` | an entry in `pass/` or `fail/` is not a `.nex` file or a directory; a directory case breaks the layout rules; a file or directory name is outside `[A-Za-z0-9_.-]+`; `pass/`, `fail/` or `coverage.txt` is missing; a manifest line has no valid id or no description |
 | `bad-header` | a header line has no `key:` or an unknown key; `covers:` is empty or has an empty id; `expect:` or `runs:` is repeated |
 | `late-header` | a `//! ` line is outside the header block |
 | `missing-expect` | the header has no `expect:` line |

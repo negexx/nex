@@ -18,7 +18,6 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
-#include <iterator>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -40,6 +39,7 @@ namespace {
 constexpr std::uint64_t kMaxNumber = 1'000'000'000'000'000;
 
 constexpr std::string_view kBlanks = " \t";
+constexpr std::string_view kNamePunctuation = "_.-";
 constexpr std::string_view kHeaderPrefix = "//! ";
 constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
 
@@ -111,6 +111,8 @@ constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
 constexpr bool is_lowercase(char c) noexcept { return c >= 'a' && c <= 'z'; }
 
+constexpr bool is_uppercase(char c) noexcept { return c >= 'A' && c <= 'Z'; }
+
 constexpr bool all_digits(std::string_view text) noexcept {
     return !text.empty() && std::ranges::all_of(text, is_digit);
 }
@@ -118,7 +120,14 @@ constexpr bool all_digits(std::string_view text) noexcept {
 // [a-z][a-z0-9_.-]*
 constexpr bool is_valid_id(std::string_view id) noexcept {
     return !id.empty() && is_lowercase(id.front()) && std::ranges::all_of(id.substr(1), [](char c) {
-        return is_lowercase(c) || is_digit(c) || std::string_view("_.-").contains(c);
+        return is_lowercase(c) || is_digit(c) || kNamePunctuation.contains(c);
+    });
+}
+
+// [A-Za-z0-9_.-]+, the characters a file or directory name of the corpus may use.
+constexpr bool is_valid_name(std::string_view name) noexcept {
+    return !name.empty() && std::ranges::all_of(name, [](char c) {
+        return is_lowercase(c) || is_uppercase(c) || is_digit(c) || kNamePunctuation.contains(c);
     });
 }
 
@@ -199,17 +208,43 @@ constexpr bool is_header_line(std::string_view line) noexcept {
     return std::views::zip(std::views::iota(std::size_t{1}), lines);
 }
 
-[[nodiscard]] std::string read_file(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+// The next size bytes of in. A read that fails can look like the end of the file, with no error
+// flag set (the MSVC library does this), so a stream that holds fewer bytes than size, or has
+// gone bad, is an unreadable input.
+[[nodiscard]] std::string read_exact(std::istream& in, std::size_t size, const fs::path& path) {
+    std::string text(size, '\0');
+    in.read(text.data(), static_cast<std::streamsize>(size));
+    if (in.bad() || std::cmp_not_equal(in.gcount(), size)) {
         throw std::runtime_error(std::format("cannot read {}", path.string()));
     }
-    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return text;
+}
+
+[[nodiscard]] std::string read_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::streamoff size = -1;
+    if (in && fs::is_regular_file(path)) {
+        in.seekg(0, std::ios::end);
+        size = in.tellg();
+        in.seekg(0, std::ios::beg);
+    }
+    if (!in || size < 0) {
+        throw std::runtime_error(std::format("cannot read {}", path.string()));
+    }
+    std::string text = read_exact(in, static_cast<std::size_t>(size), path);
     // A UTF-8 byte order mark is not part of the text.
     if (text.starts_with(kUtf8Bom)) {
         text.erase(0, kUtf8Bom.size());
     }
     return text;
+}
+
+// The path in UTF-8 with '/' separators. Unlike generic_string it does not go through the Windows
+// code page, which cannot hold every file name and throws for the ones it cannot.
+[[nodiscard]] std::string generic_utf8(const fs::path& path) {
+    return path.generic_u8string() |
+           std::views::transform([](char8_t c) { return static_cast<char>(c); }) |
+           std::ranges::to<std::string>();
 }
 
 // What an entry is itself, without following a symbolic link. A link is `other`, like a socket
@@ -247,10 +282,23 @@ struct FoundFile {
     std::vector<FoundFile> found;
     for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir)) {
         found.push_back(
-            {.name = entry.path().lexically_relative(dir).generic_string(), .path = entry.path()});
+            {.name = generic_utf8(entry.path().lexically_relative(dir)), .path = entry.path()});
     }
     std::ranges::sort(found, {}, &FoundFile::name);
     return found;
+}
+
+// Reports bad-layout, naming the offender, when the last part of path is not a valid name.
+// Returns whether the name is valid.
+[[nodiscard]] bool report_bad_name(const fs::path& path, std::string_view where, Report& report) {
+    const std::string name = generic_utf8(path.filename());
+    if (is_valid_name(name)) {
+        return true;
+    }
+    report.add(
+        where, 1, "bad-layout",
+        std::format("the name '{}' may use only ASCII letters, digits, '_', '.' and '-'", name));
+    return false;
 }
 
 // Loads the sources of a directory case. Reports bad-layout for each breach and
@@ -262,6 +310,10 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
     bool files_ok = true;
     for (const auto& [name, path] : list_tree(dir)) {
         const std::string where = std::format("{}/{}", shown, name);
+        if (!report_bad_name(path, where, report)) {
+            files_ok = false;
+            continue;
+        }
         const EntryKind kind = kind_of(path);
         if (kind == EntryKind::other) {
             report.add(where, 1, "bad-layout",
@@ -304,6 +356,9 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
 // Reports bad-layout and returns nullopt when the layout is wrong.
 [[nodiscard]] std::optional<Case> load_case(const fs::path& entry, bool pass, std::string shown,
                                             Report& report) {
+    if (!report_bad_name(entry, shown, report)) {
+        return std::nullopt;
+    }
     const EntryKind kind = kind_of(entry);
     if (kind == EntryKind::directory) {
         std::optional<std::vector<Source>> sources = load_directory_sources(entry, shown, report);
@@ -317,7 +372,7 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
     }
     if (kind == EntryKind::file && entry.extension().generic_string() == ".nex") {
         std::vector<Source> sources;
-        sources.push_back({.name = entry.filename().generic_string(),
+        sources.push_back({.name = generic_utf8(entry.filename()),
                            .shown = shown,
                            .lines = split_lines(read_file(entry))});
         return Case{.pass = pass,
@@ -556,9 +611,7 @@ void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manife
     for (const auto [number, text] : numbered(header_file.lines) | std::views::take(block_size)) {
         parse_header_line(header_file, number, text, header, report);
     }
-    for (const Source& source : c.sources) {
-        report_late_headers(source, &source == &header_file ? block_size : 0, report);
-    }
+    report_late_headers(header_file, block_size, report);
 
     if (header.expects.empty()) {
         report.add(header_file.shown, 1, "missing-expect", "the header has no expect: line");
@@ -575,6 +628,10 @@ void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manife
         check_covers(c, header.covers, manifest, report);
     }
     check_runs(c, header.runs, report);
+    // Every problem so far is in the header file. The other files follow in byte order.
+    for (const Source& source : c.sources | std::views::drop(1)) {
+        report_late_headers(source, 0, report);
+    }
 }
 
 // The entries directly under dir, in byte order of their file names.
@@ -584,7 +641,7 @@ void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manife
         std::views::transform([](const fs::directory_entry& entry) { return entry.path(); }) |
         std::ranges::to<std::vector>();
     std::ranges::sort(entries, {},
-                      [](const fs::path& path) { return path.filename().generic_string(); });
+                      [](const fs::path& path) { return generic_utf8(path.filename()); });
     return entries;
 }
 
@@ -611,8 +668,7 @@ void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manife
             continue;
         }
         for (const fs::path& entry : list_entries(dir)) {
-            const std::string shown =
-                std::format("{}/{}", prefix, entry.filename().generic_string());
+            const std::string shown = std::format("{}/{}", prefix, generic_utf8(entry.filename()));
             const std::optional<Case> loaded = load_case(entry, pass, shown, report);
             if (!loaded) {
                 continue;

@@ -216,7 +216,7 @@ Third-party and LLVM headers are included as system or external headers, so thei
 
 ### Library hardening
 
-`cppcoreguidelines-pro-bounds-avoid-unchecked-container-access` is off, so no static check proves that an index is in range. Test builds turn on the standard library's own checks: `_GLIBCXX_ASSERTIONS` for libstdc++ and `_MSVC_STL_HARDENING=1` for MSVC's STL (Debug builds with `/MDd` already have checked iterators). `corpus_lint_test` built and passed with both defined. Use a size guard before an `operator[]` that the code cannot prove in range.
+`cppcoreguidelines-pro-bounds-avoid-unchecked-container-access` is off, so no static check proves that an index is in range. Test builds turn on the standard library's own checks: `_GLIBCXX_ASSERTIONS` for libstdc++ and `_MSVC_STL_HARDENING=1` for MSVC's STL (Debug builds with `/MDd` already have checked iterators). The MSVC library defaults `_MSVC_STL_HARDENING` to 0 (`yvals.h` in toolset 14.51.36231), so a build that does not define it has no checks: on 13 December 2026 an out-of-range `std::vector` index read past the end without it and stopped the program with it (a `/MD /O2` probe, exit code 0xC0000409). The test commands in [`tests/conformance/README.md`](../../tests/conformance/README.md) define both macros. `corpus_lint_test` built and passed with both defined. Use a size guard before an `operator[]` that the code cannot prove in range.
 
 ### What CMake provides
 

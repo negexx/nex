@@ -10,7 +10,7 @@ Status: slice 1. The corpus holds 80 programs under `pass/` and `fail/`, and `co
 
 Slice 2 replaces these commands with CMake and CTest. Run them from the repository root, in a shell where the MSVC environment is set up (a Developer Command Prompt, or a shell after `vcvars64.bat` has run).
 
-The tool follows the [C++ coding standard](../../docs/contracts/cpp-style.md), so every build uses its strict warning set with warnings as errors, and the language level is C++23 with extensions off. MSVC 19.51 has no `/std:c++23`: use `/std:c++23preview`, because `/std:c++latest` selects the C++26 draft. Define both flag sets once per shell:
+The tool follows the [C++ coding standard](../../docs/contracts/cpp-style.md), so every build uses its strict warning set with warnings as errors, and the language level is C++23 with extensions off. MSVC 19.51 has no `/std:c++23`: use `/std:c++23preview`, because `/std:c++latest` selects the C++26 draft. The test commands also define the standard library's own checks: `_MSVC_STL_HARDENING=1` for the MSVC library, which defaults the macro to 0, and `_GLIBCXX_ASSERTIONS` for libstdc++. With them an out-of-range `operator[]` stops the program. Define both flag sets once per shell:
 
 ```bat
 set MSVC_WARN=/W4 /WX /permissive- /Zc:__cplusplus /utf-8 /w14062 /w14242 /w14263 /w14265 /w14287 /w14296 /w14311 /w14365 /w14555 /w14619 /w14668
@@ -21,14 +21,14 @@ Build and run the test with MSVC:
 
 ```bat
 if not exist build\conformance mkdir build\conformance
-cl /nologo /std:c++23preview /EHsc /MD %MSVC_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test.exe tests\conformance\tools\corpus_lint_test.cpp
+cl /nologo /std:c++23preview /EHsc /MD /D_MSVC_STL_HARDENING=1 %MSVC_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test.exe tests\conformance\tools\corpus_lint_test.cpp
 build\conformance\corpus_lint_test.exe
 ```
 
 Build and run the test with clang-cl. Put the LLVM `bin` directory on PATH first.
 
 ```bat
-clang-cl /nologo /std:c++23preview /EHsc /MD %CLANGCL_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test_clang.exe tests\conformance\tools\corpus_lint_test.cpp
+clang-cl /nologo /std:c++23preview /EHsc /MD /D_MSVC_STL_HARDENING=1 %CLANGCL_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test_clang.exe tests\conformance\tools\corpus_lint_test.cpp
 build\conformance\corpus_lint_test_clang.exe
 ```
 
@@ -46,7 +46,7 @@ MinGW g++ 15 can also build the test as a third compiler check. It needs two ext
 ```sh
 mkdir -p build/conformance
 GCC_WARN="-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Woverloaded-virtual -Wnon-virtual-dtor -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough -Wcast-align=strict -Wcast-qual -Wextra-semi -Wuseless-cast -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Werror"
-g++ -std=c++23 $GCC_WARN -o build/conformance/corpus_lint_test tests/conformance/tools/corpus_lint_test.cpp -static-libstdc++ -static-libgcc -lstdc++exp
+g++ -std=c++23 -D_GLIBCXX_ASSERTIONS $GCC_WARN -o build/conformance/corpus_lint_test tests/conformance/tools/corpus_lint_test.cpp -static-libstdc++ -static-libgcc -lstdc++exp
 build/conformance/corpus_lint_test
 ```
 
