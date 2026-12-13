@@ -78,8 +78,8 @@ TEST(SourceMap, CarriageReturnLineFeedIsOneLineEnd) {
     EXPECT_EQ(map.line_count(file).value(), 2U);
     EXPECT_EQ(map.line_text(file, 1).value(), "ab");  // the CR is not part of the text
     EXPECT_EQ(map.line_text(file, 2).value(), "cd");
-    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // CR
-    EXPECT_EQ(map.locate(file, 3), at(1, 4));  // LF
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // CR: after the two cells, the line end
+    EXPECT_EQ(map.locate(file, 3), at(1, 3));  // LF: the same column as the CR
     EXPECT_EQ(map.locate(file, 4), at(2, 1));
 }
 
@@ -387,4 +387,65 @@ TEST(SourceMap, EarlierViewsSurviveTenThousandAdds) {
     for (std::size_t index = 1; index < kFileCount; ++index) {
         expect_numbered_file(map, ids[index], index);
     }
+}
+
+TEST(SourceMap, CarriageReturnOfCrlfIsTheLineEndColumnOnEveryLine) {
+    nex::SourceMap map;
+    const auto file = map.add("crlf.nex", "ab\r\ncd\r\n").value();
+
+    EXPECT_EQ(map.locate(file, 6), at(2, 3));  // CR of the second line
+    EXPECT_EQ(map.locate(file, 7), at(2, 3));  // its LF
+    EXPECT_EQ(map.locate(file, 8), at(3, 1));  // end of file, after the final line feed
+}
+
+TEST(SourceMap, LoneCarriageReturnMidLineIsOneColumn) {
+    nex::SourceMap map;
+    const auto file = map.add("cr.nex", "ab\rcd\n").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 2U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "ab\rcd");  // not before an LF, so kept
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));             // the CR is a cell of its own
+    EXPECT_EQ(map.locate(file, 3), at(1, 4));             // c
+    EXPECT_EQ(map.locate(file, 5), at(1, 6));             // LF: after the five cells
+}
+
+TEST(SourceMap, StrayContinuationByteIsOneColumn) {
+    nex::SourceMap map;
+    const auto file = map.add("cont.nex", "a\x80"
+                                          "b\n")
+                          .value();
+
+    EXPECT_EQ(map.locate(file, 1), at(1, 2));  // the stray byte is a cell of its own
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // b
+    EXPECT_EQ(map.locate(file, 3), at(1, 4));  // LF
+}
+
+TEST(SourceMap, TruncatedSequenceBeforeParenIsTwoColumns) {
+    nex::SourceMap map;
+    const auto file = map.add("trunc.nex", "\xE2\x82(\n").value();
+
+    EXPECT_EQ(map.locate(file, 1), at(1, 2));  // the 82 byte is a cell of its own
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // (
+    EXPECT_EQ(map.locate(file, 3), at(1, 4));  // LF
+}
+
+TEST(SourceMap, IllFormedBytesBeforeTheOffsetCountOneColumnEach) {
+    nex::SourceMap map;
+    const auto file = map.add("bad.nex", "\xFF\xFE"
+                                         "ab\n")
+                          .value();
+
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // a: two cells before it
+    EXPECT_EQ(map.locate(file, 3), at(1, 4));  // b
+    EXPECT_EQ(map.locate(file, 4), at(1, 5));  // LF
+}
+
+TEST(SourceMap, BomOnlyFileHasOneColumnAtEveryOffset) {
+    nex::SourceMap map;
+    const auto file = map.add("bom.nex", "\xEF\xBB\xBF").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 1U);
+    EXPECT_EQ(map.locate(file, 0), at(1, 1));
+    EXPECT_EQ(map.locate(file, 2), at(1, 1));
+    EXPECT_EQ(map.locate(file, 3), at(1, 1));  // end of file, after the BOM: no cell
 }

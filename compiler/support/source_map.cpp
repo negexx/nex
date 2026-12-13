@@ -36,21 +36,26 @@ SourceFile::SourceFile(Key /*key*/, std::string file_path, std::string file_text
     : path_{std::move(file_path)}, text_{std::move(file_text)}, revision_{file_revision},
       line_starts_{line_starts_of(text_)} {}
 
+std::size_t SourceFile::content_end(std::size_t index) const noexcept {
+    if (index + 1U >= line_starts_.size()) {
+        return text_.size();
+    }
+    // The LF that ends this line is the byte before the next line's start.
+    std::size_t end = line_starts_[index + 1U] - 1U;
+    if (end > line_starts_[index] && text_[end - 1U] == '\r') {
+        --end;
+    }
+    return end;
+}
+
 std::expected<std::string_view, SourceError>
 SourceFile::line_text(std::uint32_t line) const noexcept {
     if (line == 0 || line > line_starts_.size()) {
         return std::unexpected(SourceError::out_of_range);
     }
-    const std::size_t start = line_starts_[line - 1U];
-    std::size_t end = text_.size();
-    if (line < line_starts_.size()) {
-        // The LF that ends this line is the byte before the next line's start.
-        end = line_starts_[line] - 1U;
-        if (end > start && text_[end - 1U] == '\r') {
-            --end;
-        }
-    }
-    return std::string_view{text_}.substr(start, end - start);
+    const std::size_t index = line - 1U;
+    const std::size_t start = line_starts_[index];
+    return std::string_view{text_}.substr(start, content_end(index) - start);
 }
 
 std::expected<LineColumn, SourceError> SourceFile::locate(std::uint32_t offset) const noexcept {
@@ -72,18 +77,12 @@ std::expected<LineColumn, SourceError> SourceFile::locate(std::uint32_t offset) 
         lower = kByteOrderMark.size();
     }
 
-    // An offset inside a multi-byte sequence belongs to the code point that starts before it.
-    std::size_t code_point = offset;
-    if (offset < bytes.size()) {
-        while (code_point > lower && is_continuation_byte(bytes[code_point])) {
-            --code_point;
-        }
-    }
-
-    const auto before =
-        std::ranges::count_if(bytes.substr(lower, code_point - lower), is_code_point_start);
+    // The cells of the line's text before offset. An offset past the text (on its terminator) has
+    // every cell before it, so its column is the one after the last cell.
+    const std::string_view content = bytes.substr(lower, content_end(index) - lower);
+    const std::size_t cells = cell_index_of(content, offset - lower);
     return LineColumn{.line = static_cast<std::uint32_t>(index + 1U),
-                      .column = static_cast<std::uint32_t>(before) + 1U};
+                      .column = static_cast<std::uint32_t>(cells + 1U)};
 }
 
 std::expected<FileId, SourceError> SourceMap::add(std::string file_path, std::string file_text) {

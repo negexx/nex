@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,22 +22,35 @@ namespace nex {
 
 namespace {
 
-// U+FFFD REPLACEMENT CHARACTER, shown for a control character or an ill-formed byte.
+// U+FFFD REPLACEMENT CHARACTER, shown for each character that is not shown as itself.
 constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 
-// One displayed code point of a source line. start and stop are its file offsets, stop after its
-// last byte. shown is the text printed for it.
+// Marks the cells that a window leaves out: three ASCII dots, one column each.
+constexpr std::string_view kDots{"..."};
+
+// A window of a long line shows the cells from kContextCells before the span's first cell, and
+// kWindowCells cells in all.
+constexpr std::size_t kContextCells = 80;
+constexpr std::size_t kWindowCells = 240;
+
+// How a cell is shown: as its own bytes, as a tab, or as one U+FFFD.
+enum class Shown { text, tab, replacement };
+
+// One cell of a line, as byte offsets within that line. It holds no text: the text it shows comes
+// from the line's bytes, or from kReplacement, or is a tab.
 struct Cell {
     std::size_t start{};
     std::size_t stop{};
-    std::string shown;
-    bool is_tab{};
+    Shown shown{};
 };
 
-// A span ready to print: its resolution, and the cells of the line where it begins.
+// A span ready to print: its resolution, the source line it begins on (after a byte order mark on
+// line 1), and its begin and end as offsets from the start of that line.
 struct Snippet {
     ResolvedSpan resolved{};
-    std::vector<Cell> cells;
+    std::string_view line;
+    std::size_t begin{};
+    std::size_t end{};
 };
 
 // What the arrow line of a location shows: a path, a snippet, or the reason there is no snippet.
@@ -48,23 +62,74 @@ struct Block {
     Where where;
 };
 
-// A control character that must not reach a terminal: C0 controls other than tab, and DEL.
-[[nodiscard]] constexpr bool is_control_byte(char byte) noexcept {
-    const auto value = static_cast<std::uint8_t>(byte);
-    return (value < 0x20U && byte != '\t') || value == 0x7FU;
+// The part of a line that a snippet shows: count cells from the byte first_offset. dots_before and
+// dots_after say whether cells are left out before the first one or after the last one.
+struct Window {
+    std::size_t first_offset{};
+    std::size_t count{};
+    bool dots_before{};
+    bool dots_after{};
+};
+
+// A code point that can hide or reorder the text around it when it is shown: the Arabic letter
+// mark, the directional marks, the line and paragraph separators, the embeddings and overrides, and
+// the isolates.
+[[nodiscard]] constexpr bool is_bidi_control(std::uint32_t value) noexcept {
+    return value == 0x061CU || value == 0x200EU || value == 0x200FU ||
+           (value >= 0x2028U && value <= 0x202EU) || (value >= 0x2066U && value <= 0x2069U);
 }
 
-// A control character that must not reach a terminal: a C0 control other than tab, DEL, or a C1
-// control (U+0080 to U+009F, bytes C2 80 to C2 9F), because some terminals read U+009B as CSI.
-[[nodiscard]] constexpr bool is_control_code_point(std::string_view code_point) noexcept {
-    if (code_point.size() == 1U) {
-        return is_control_byte(code_point.front());
+// How the code point value is shown. A tab stays a tab only where keep_tab is set. A C0 control,
+// DEL, a C1 control (U+0080 to U+009F) and a bidi control are shown as U+FFFD, so the output cannot
+// carry them to a terminal.
+[[nodiscard]] constexpr Shown shown_kind(std::uint32_t value, bool keep_tab) noexcept {
+    if (value == 0x09U) {
+        return keep_tab ? Shown::tab : Shown::replacement;
     }
-    if (code_point.size() == 2U && static_cast<std::uint8_t>(code_point[0]) == 0xC2U) {
-        const auto second = static_cast<std::uint8_t>(code_point[1]);
-        return second >= 0x80U && second <= 0x9FU;
+    const bool control = value < 0x20U || (value >= 0x7FU && value <= 0x9FU);
+    return control || is_bidi_control(value) ? Shown::replacement : Shown::text;
+}
+
+// The cell that starts at text[at], which is before the end of text. An ill-formed byte is a cell
+// of its own and is shown as U+FFFD.
+[[nodiscard]] constexpr Cell cell_at(std::string_view text, std::size_t at,
+                                     bool keep_tab) noexcept {
+    const std::optional<std::size_t> size = utf8_sequence_size(text, at);
+    if (!size) {
+        return Cell{.start = at, .stop = at + 1U, .shown = Shown::replacement};
     }
-    return false;
+    return Cell{.start = at,
+                .stop = at + *size,
+                .shown = shown_kind(code_point_value(text.substr(at, *size)), keep_tab)};
+}
+
+// Appends the text that one cell shows: its own bytes, a tab, or U+FFFD.
+void append_cell(std::string& out, std::string_view text, const Cell& cell) {
+    switch (cell.shown) {
+        case Shown::text:
+            out.append(text.substr(cell.start, cell.stop - cell.start));
+            break;
+        case Shown::tab:
+            out.push_back('\t');
+            break;
+        case Shown::replacement:
+            out.append(kReplacement);
+            break;
+    }
+}
+
+// The text of a message, help or path as it is printed: each cell is shown as itself, except a
+// control, a bidi control or an ill-formed byte, which is U+FFFD. A tab is not kept, so a line feed
+// in the text stays on one line.
+[[nodiscard]] std::string sanitised(std::string_view text) {
+    std::string out;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const Cell cell = cell_at(text, at, false);
+        append_cell(out, text, cell);
+        at = cell.stop;
+    }
+    return out;
 }
 
 // The number of decimal digits of number, and at least one.
@@ -83,60 +148,14 @@ struct Block {
     return lf == std::string_view::npos ? 0U : lf + 1U;
 }
 
-// The cell of one well-formed code point at file offset start. A tab stays a tab, and a control
-// character (C0, DEL or C1) shows as U+FFFD.
-[[nodiscard]] Cell code_point_cell(std::string_view code_point, std::size_t start) {
-    const std::size_t stop = start + code_point.size();
-    if (code_point == "\t") {
-        return Cell{.start = start, .stop = stop, .shown = "\t", .is_tab = true};
-    }
-    const bool printable = !is_control_code_point(code_point);
-    return Cell{.start = start,
-                .stop = stop,
-                .shown = std::string(printable ? code_point : kReplacement),
-                .is_tab = false};
+// Offset of a span's bound from base, the first byte the line shows. A bound before base, which is
+// a byte order mark on line 1, is 0.
+[[nodiscard]] constexpr std::size_t offset_from(std::size_t offset, std::size_t base) noexcept {
+    return offset > base ? offset - base : 0U;
 }
 
-// The cell of one ill-formed byte at file offset start, shown as U+FFFD.
-[[nodiscard]] Cell replacement_cell(std::size_t start) {
-    return Cell{
-        .start = start, .stop = start + 1U, .shown = std::string(kReplacement), .is_tab = false};
-}
-
-// Appends one cell per code point of run, which is well-formed and starts at file offset base. A
-// code point is a lead byte and the continuation bytes after it.
-void append_code_points(std::vector<Cell>& cells, std::string_view run, std::size_t base) {
-    std::size_t at = 0;
-    while (at < run.size()) {
-        std::size_t stop = at + 1U;
-        while (stop < run.size() && is_continuation_byte(run[stop])) {
-            ++stop;
-        }
-        cells.push_back(code_point_cell(run.substr(at, stop - at), base + at));
-        at = stop;
-    }
-}
-
-// The cells of a line's bytes, which start at file offset base. first_invalid_utf8 finds each
-// ill-formed byte in turn, and each one becomes one U+FFFD.
-[[nodiscard]] std::vector<Cell> display_cells(std::string_view bytes, std::size_t base) {
-    std::vector<Cell> cells;
-    std::size_t at = 0;
-    while (at < bytes.size()) {
-        const std::string_view rest = bytes.substr(at);
-        const std::size_t well_formed = first_invalid_utf8(rest).value_or(rest.size());
-        append_code_points(cells, rest.substr(0, well_formed), base + at);
-        at += well_formed;
-        if (at < bytes.size()) {
-            cells.push_back(replacement_cell(base + at));
-            ++at;
-        }
-    }
-    return cells;
-}
-
-// Looks up a span for display: its resolution, and the cells of the line where it begins. A byte
-// order mark at the start of line 1 is not shown.
+// Looks up a span for display: its resolution, and its line. A byte order mark at the start of line
+// 1 is not shown.
 [[nodiscard]] std::expected<Snippet, SourceError> make_snippet(const SourceMap& map, Span span) {
     const auto resolved = resolve(map, span);
     if (!resolved) {
@@ -152,9 +171,11 @@ void append_code_points(std::vector<Cell>& cells, std::string_view run, std::siz
     }
     const bool skip_mark = resolved->begin.line == 1 && line->starts_with(kByteOrderMark);
     const std::size_t skip = skip_mark ? kByteOrderMark.size() : 0U;
-    const std::size_t line_start = line_start_of(*text, resolved->begin_offset);
+    const std::size_t base = line_start_of(*text, resolved->begin_offset) + skip;
     return Snippet{.resolved = *resolved,
-                   .cells = display_cells(line->substr(skip), line_start + skip)};
+                   .line = line->substr(skip),
+                   .begin = offset_from(resolved->begin_offset, base),
+                   .end = offset_from(resolved->end_offset, base)};
 }
 
 [[nodiscard]] Where lookup_span(const SourceMap& map, Span span) {
@@ -181,11 +202,11 @@ void append_code_points(std::vector<Cell>& cells, std::string_view run, std::siz
     std::vector<Block> blocks;
     blocks.push_back(Block{
         .headline = std::format("{}[{}]: {}", to_string(diagnostic.severity),
-                                diagnostic.code.text(), diagnostic.message),
+                                diagnostic.code.text(), sanitised(diagnostic.message)),
         .where = lookup_location(map, diagnostic.primary),
     });
     for (const RelatedLocation& related : diagnostic.related) {
-        blocks.push_back(Block{.headline = std::format("note: {}", related.message),
+        blocks.push_back(Block{.headline = std::format("note: {}", sanitised(related.message)),
                                .where = lookup_span(map, related.span)});
     }
     return blocks;
@@ -213,29 +234,53 @@ void append_line(std::string& out, std::string_view line) {
     out.push_back('\n');
 }
 
-[[nodiscard]] std::string shown_text(const std::vector<Cell>& cells) {
-    std::string text;
-    for (const Cell& cell : cells) {
-        text += cell.shown;
-    }
-    return text;
+// The window of a line that shows a span beginning at begin. It starts kContextCells cells before
+// the span's first cell, or at the first cell, and it holds kWindowCells cells or the rest of the
+// line. Counting cells allocates nothing.
+[[nodiscard]] Window window_of(std::string_view line, std::size_t begin) noexcept {
+    const std::size_t total = cell_index_of(line, line.size());
+    const std::size_t span_cell = cell_index_of(line, begin);
+    const std::size_t first = span_cell > kContextCells ? span_cell - kContextCells : 0U;
+    const std::size_t last = std::min(total, first + kWindowCells);
+    return Window{
+        .first_offset = cell_offset(line, first),
+        .count = last - first,
+        .dots_before = first > 0U,
+        .dots_after = last < total,
+    };
 }
 
-// The padding before a span: one character per cell that ends at or before begin. A tab is kept as
-// a tab, so the carets stay under their code points whatever the tab stops are.
-[[nodiscard]] std::string padding_before(const std::vector<Cell>& cells, std::size_t begin) {
-    std::string padding;
+// The cells of a window: up to count cells of text, from byte offset first_offset.
+[[nodiscard]] std::vector<Cell> window_cells(std::string_view text, const Window& window,
+                                             bool keep_tab) {
+    std::vector<Cell> cells;
+    cells.reserve(window.count);
+    std::size_t at = window.first_offset;
+    for (std::size_t index = 0; index < window.count && at < text.size(); ++index) {
+        const Cell cell = cell_at(text, at, keep_tab);
+        cells.push_back(cell);
+        at = cell.stop;
+    }
+    return cells;
+}
+
+// The padding before the carets: three columns for the dots when the window starts after the
+// line's first cell, then one character per window cell that ends at or before begin. A tab is
+// kept as a tab, so the carets stay under their cells whatever the tab stops are.
+[[nodiscard]] std::string padding_before(const std::vector<Cell>& cells, const Window& window,
+                                         std::size_t begin) {
+    std::string padding = window.dots_before ? std::string(kDots.size(), ' ') : std::string();
     for (const Cell& cell : cells) {
         if (cell.stop <= begin) {
-            padding.push_back(cell.is_tab ? '\t' : ' ');
+            padding.push_back(cell.shown == Shown::tab ? '\t' : ' ');
         }
     }
     return padding;
 }
 
-// One caret per cell that the span [begin, end) covers on this line, and at least one. A
-// zero-length span, or one at the end of the line, still gets a caret. A span that goes past the
-// line gets carets only up to its end.
+// One caret per window cell that the span [begin, end) covers, and at least one. A zero-length
+// span, or one at the end of the line, still gets a caret. A span that goes past the window gets
+// carets only up to the window's end.
 [[nodiscard]] std::size_t caret_count(const std::vector<Cell>& cells, std::size_t begin,
                                       std::size_t end) {
     const auto covered = std::ranges::count_if(
@@ -243,28 +288,37 @@ void append_line(std::string& out, std::string_view line) {
     return std::max(static_cast<std::size_t>(covered), std::size_t{1U});
 }
 
-// Appends the code line, which shows the first line of the span, and its caret line.
-void append_code_and_carets(std::string& out, const Snippet& snippet, std::size_t width) {
-    const ResolvedSpan& span = snippet.resolved;
-    append_line(out, std::format("{:>{}} | {}", span.begin.line, width, shown_text(snippet.cells)));
-    const std::string carets(caret_count(snippet.cells, span.begin_offset, span.end_offset), '^');
+// Appends the code line, which shows the window of the span's line, and its caret line.
+void append_code_and_carets(std::string& out, const Snippet& snippet, const Window& window,
+                            const std::vector<Cell>& cells, std::size_t width) {
+    std::string code = window.dots_before ? std::string(kDots) : std::string();
+    for (const Cell& cell : cells) {
+        append_cell(code, snippet.line, cell);
+    }
+    if (window.dots_after) {
+        code += kDots;
+    }
+    append_line(out, std::format("{:>{}} | {}", snippet.resolved.begin.line, width, code));
+    const std::string carets(caret_count(cells, snippet.begin, snippet.end), '^');
     append_line(out, std::format("{}| {}{}", pad(width + 1U),
-                                 padding_before(snippet.cells, span.begin_offset), carets));
+                                 padding_before(cells, window, snippet.begin), carets));
 }
 
 // Appends the arrow line, the gutter, and the code and caret lines of a resolved span.
 void append_snippet(std::string& out, const Snippet& snippet, std::size_t width) {
     const ResolvedSpan& span = snippet.resolved;
-    append_line(out, std::format("{}--> {}:{}:{}", pad(width), span.path, span.begin.line,
-                                 span.begin.column));
+    append_line(out, std::format("{}--> {}:{}:{}", pad(width), sanitised(span.path),
+                                 span.begin.line, span.begin.column));
     append_line(out, pad(width + 1U) + "|");
-    append_code_and_carets(out, snippet, width);
+    const Window window = window_of(snippet.line, snippet.begin);
+    const std::vector<Cell> cells = window_cells(snippet.line, window, true);
+    append_code_and_carets(out, snippet, window, cells, width);
 }
 
 // Appends the arrow line of a location, and its snippet when it has one.
 void append_location(std::string& out, const Where& where, std::size_t width) {
     if (const auto* path = std::get_if<PathOnly>(&where)) {
-        append_line(out, std::format("{}--> {}", pad(width), path->path));
+        append_line(out, std::format("{}--> {}", pad(width), sanitised(path->path)));
     } else if (const auto* snippet = std::get_if<Snippet>(&where)) {
         append_snippet(out, *snippet, width);
     } else if (const auto* error = std::get_if<SourceError>(&where)) {
@@ -283,7 +337,7 @@ void append_location(std::string& out, const Where& where, std::size_t width) {
         append_location(out, block.where, width);
     }
     if (diagnostic.help) {
-        append_line(out, std::format("{}= help: {}", pad(width + 1U), *diagnostic.help));
+        append_line(out, std::format("{}= help: {}", pad(width + 1U), sanitised(*diagnostic.help)));
     }
     return out;
 }

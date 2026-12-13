@@ -117,3 +117,55 @@ TEST(Utf8, CheckedAtCompileTime) {
     static_assert(noexcept(nex::first_invalid_utf8(std::string_view{})));
     SUCCEED();
 }
+
+TEST(Utf8, CellSizeIsTheWellFormedSequenceOrOneByte) {
+    EXPECT_EQ(nex::cell_size("a"), 1U);
+    EXPECT_EQ(nex::cell_size("\xC3\xA9x"), 2U);
+    EXPECT_EQ(nex::cell_size("\xE2\x82\xAC"), 3U);
+    EXPECT_EQ(nex::cell_size("\xF0\x9F\x98\x80"), 4U);
+    EXPECT_EQ(nex::cell_size("\x80"), 1U);       // a stray continuation byte
+    EXPECT_EQ(nex::cell_size("\xE2\x82("), 1U);  // truncated by '('
+    EXPECT_EQ(nex::cell_size("\xE2\x82"), 1U);   // truncated at the end
+    EXPECT_EQ(nex::cell_size("\xC0\x80"), 1U);   // overlong
+    EXPECT_EQ(nex::cell_size(""), 0U);           // no cell at all
+}
+
+TEST(Utf8, CellIndexCountsTheCellsBeforeAnOffset) {
+    // e-acute (two bytes), a stray 80, then 'x': three cells in four bytes.
+    constexpr std::string_view kText{"\xC3\xA9\x80x"};
+    EXPECT_EQ(nex::cell_index_of(kText, 0), 0U);
+    EXPECT_EQ(nex::cell_index_of(kText, 1), 0U);  // inside e-acute: its cell
+    EXPECT_EQ(nex::cell_index_of(kText, 2), 1U);
+    EXPECT_EQ(nex::cell_index_of(kText, 3), 2U);
+    EXPECT_EQ(nex::cell_index_of(kText, 4), 3U);  // the end of the text
+    EXPECT_EQ(nex::cell_index_of(kText, 99), 3U);
+}
+
+TEST(Utf8, CellOffsetIsTheFirstByteOfTheCell) {
+    constexpr std::string_view kText{"\xC3\xA9\x80x"};
+    EXPECT_EQ(nex::cell_offset(kText, 0), 0U);
+    EXPECT_EQ(nex::cell_offset(kText, 1), 2U);
+    EXPECT_EQ(nex::cell_offset(kText, 2), 3U);
+    EXPECT_EQ(nex::cell_offset(kText, 3), 4U);  // past the last cell: the end of the text
+    EXPECT_EQ(nex::cell_offset(kText, 9), 4U);
+}
+
+TEST(Utf8, CodePointValueDecodesAWellFormedSequence) {
+    EXPECT_EQ(nex::code_point_value("a"), 0x61U);
+    EXPECT_EQ(nex::code_point_value("\xC2\x9F"), 0x9FU);
+    EXPECT_EQ(nex::code_point_value("\xD8\x9C"), 0x061CU);
+    EXPECT_EQ(nex::code_point_value("\xE2\x82\xAC"), 0x20ACU);  // euro sign
+    EXPECT_EQ(nex::code_point_value("\xF0\x9F\x98\x80"), 0x1F600U);
+}
+
+TEST(Utf8, CellHelpersAreConstexprAndNoexcept) {
+    static_assert(nex::cell_size("\xE2\x82\xAC") == 3U);
+    static_assert(nex::cell_index_of("ab", 2) == 2U);
+    static_assert(nex::cell_offset("ab", 1) == 1U);
+    static_assert(nex::code_point_value("a") == 0x61U);
+    static_assert(noexcept(nex::cell_size(std::string_view{})));
+    static_assert(noexcept(nex::cell_index_of(std::string_view{}, 0)));
+    static_assert(noexcept(nex::cell_offset(std::string_view{}, 0)));
+    static_assert(noexcept(nex::code_point_value(std::string_view{"a"})));
+    SUCCEED();
+}

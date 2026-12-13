@@ -12,8 +12,15 @@
 namespace nex {
 
 // Renders the diagnostics in order. Diagnostics are separated by one blank line, and the output
-// ends with one LF. No line ends in whitespace. An empty list renders "". A location that cannot be
-// shown renders its arrow line with the reason, and no snippet.
+// ends with one LF. Trailing spaces and tabs are dropped from every printed line, including the
+// trailing blanks of message, help and path text. An empty list renders "". A location that cannot
+// be shown renders its arrow line with the reason, and no snippet.
+//
+// Message, help, related message and path text are sanitised: each ill-formed byte, each C0 and C1
+// control (tab, line feed and carriage return included), DEL, and each bidi control becomes one
+// U+FFFD. So a line feed in them stays on one line. A source line gets the same treatment, except
+// that a tab stays a tab. A span far into a long line shows a window of at most 240 cells of that
+// line, with three dots where cells are left out, and its carets sit under the window's cells.
 [[nodiscard]] std::string render_text(const SourceMap& map,
                                       std::span<const Diagnostic> diagnostics);
 

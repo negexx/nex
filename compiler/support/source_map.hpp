@@ -32,7 +32,7 @@ struct Span {
     std::uint32_t end{};
 };
 
-// A 1-based line, and a 1-based column counted in code points.
+// A 1-based line, and a 1-based column counted in cells (see SourceFile::locate).
 struct LineColumn {
     std::uint32_t line{};
     std::uint32_t column{};
@@ -96,11 +96,19 @@ public:
     [[nodiscard]] std::expected<std::string_view, SourceError>
     line_text(std::uint32_t line) const noexcept;
 
-    // Offset may equal the text size, which is the end of the file.
+    // Offset may equal the text size, which is the end of the file. A column counts cells on its
+    // line: a well-formed code point, or one ill-formed byte, is one cell. The column of offset is
+    // one more than the cells that start before the cell holding offset. An offset on the line's
+    // terminator, or at the end of the file, is the column after the last cell. A byte order mark
+    // at the start of line 1 is no cell.
     [[nodiscard]] std::expected<LineColumn, SourceError>
     locate(std::uint32_t offset) const noexcept;
 
 private:
+    // The offset just past the text of line index (0-based): the LF or the CR before it is
+    // excluded. The last line ends at the end of the file.
+    [[nodiscard]] std::size_t content_end(std::size_t index) const noexcept;
+
     std::string path_;
     std::string text_;
     std::uint32_t revision_;

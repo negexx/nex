@@ -6,8 +6,13 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -15,6 +20,46 @@ namespace {
 // Renders one diagnostic on its own.
 [[nodiscard]] std::string render_one(const nex::SourceMap& map, const nex::Diagnostic& diagnostic) {
     return nex::render_text(map, std::vector<nex::Diagnostic>{diagnostic});
+}
+
+// U+FFFD REPLACEMENT CHARACTER as UTF-8: the text shown for each character that is not shown as
+// itself.
+constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
+
+// count copies of U+FFFD.
+[[nodiscard]] std::string replacements(std::size_t count) {
+    std::string out;
+    for (std::size_t index = 0; index < count; ++index) {
+        out += kReplacement;
+    }
+    return out;
+}
+
+// The UTF-8 bytes of one code point up to U+FFFF, built from its number. The bidi controls are
+// given as numbers, so no string literal in this file holds one.
+[[nodiscard]] std::string utf8_of(std::uint32_t code_point) {
+    std::string out;
+    if (code_point < 0x800U) {
+        out.push_back(static_cast<char>(0xC0U | (code_point >> 6U)));
+    } else {
+        out.push_back(static_cast<char>(0xE0U | (code_point >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((code_point >> 6U) & 0x3FU)));
+    }
+    out.push_back(static_cast<char>(0x80U | (code_point & 0x3FU)));
+    return out;
+}
+
+// A malformed-token diagnostic whose primary location is primary, with no related locations or
+// help.
+[[nodiscard]] nex::Diagnostic malformed_at(nex::Location primary) {
+    return nex::Diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "malformed token",
+        .primary = std::move(primary),
+        .related = {},
+        .help = std::nullopt,
+    };
 }
 
 }  // namespace
@@ -414,4 +459,349 @@ TEST(RenderText, TrailingWhitespaceOfTheSourceLineIsNotPrinted) {
                                            "  |\n"
                                            "1 | ab\n"
                                            "  | ^\n");
+}
+
+TEST(RenderText, ArrowColumnAgreesWithCaretsAfterAnIllFormedByte) {
+    nex::SourceMap map;
+    const auto file = map.add("m.nex", "a\x80"
+                                       "b\n")
+                          .value();
+
+    // The arrow column is one more than the padding before the caret, which is one space.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 1, .end = 2})),
+              "error[NX0101]: malformed token\n"
+              " --> m.nex:1:2\n"
+              "  |\n"
+              "1 | a" +
+                  replacements(1) +
+                  "b\n"
+                  "  |  ^\n");
+}
+
+TEST(RenderText, ArrowColumnAgreesWithCaretsAtTheEndOfACrlfLine) {
+    nex::SourceMap map;
+    const auto file = map.add("crlf.nex", "ab\r\n").value();
+    const std::string expected = "error[NX0101]: malformed token\n"
+                                 " --> crlf.nex:1:3\n"
+                                 "  |\n"
+                                 "1 | ab\n"
+                                 "  |   ^\n";
+
+    // The CR and the LF both sit after the two cells of the line, so both are column 3.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 2, .end = 3})),
+              expected);
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 3, .end = 4})),
+              expected);
+}
+
+TEST(RenderText, MessageHelpRelatedAndPathsAreSanitised) {
+    nex::SourceMap map;
+    // Each path and text holds ESC, a line feed, an ill-formed byte and U+202E. Each becomes one
+    // U+FFFD, so every block keeps its line count.
+    const auto related_file =
+        map.add(std::string("f\x1B\n\x80") + utf8_of(0x202EU) + "g.nex", "ok\n").value();
+    const std::string primary_path = std::string("p\x1B\n\x80") + utf8_of(0x202EU) + "q.nex";
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = std::string("bad\x1B[31m\nx\x80") + utf8_of(0x202EU) + "y",
+        .primary = nex::PathOnly{.path = primary_path},
+        .related = {nex::RelatedLocation{
+            .span = nex::Span{.file = related_file, .begin = 0, .end = 2},
+            .message = std::string("r\r\n") + utf8_of(0x2066U),
+        }},
+        .help = std::string("h\t\x7F") + utf8_of(0x202EU) + "z",
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), std::format("error[NX0101]: bad{0}[31m{0}x{0}{0}y\n"
+                                                       " --> p{0}{0}{0}{0}q.nex\n"
+                                                       "note: r{0}{0}{0}\n"
+                                                       " --> f{0}{0}{0}{0}g.nex:1:1\n"
+                                                       "  |\n"
+                                                       "1 | ok\n"
+                                                       "  | ^^\n"
+                                                       "  = help: h{0}{0}{0}z\n",
+                                                       kReplacement));
+}
+
+TEST(RenderText, BidiControlsInASourceLineAreShownAsReplacement) {
+    nex::SourceMap map;
+    // a, then U+061C, U+200E, U+200F, U+2028, U+2029, U+202A to U+202E and U+2066 to U+2069, then
+    // U+202F (not a control), then z.
+    std::string text = "a";
+    for (const std::uint32_t value :
+         {0x061CU, 0x200EU, 0x200FU, 0x2028U, 0x2029U, 0x202AU, 0x202BU, 0x202CU, 0x202DU, 0x202EU,
+          0x2066U, 0x2067U, 0x2068U, 0x2069U}) {
+        text += utf8_of(value);
+    }
+    text += utf8_of(0x202FU);
+    text += "z\n";
+    const auto file = map.add("bidi.nex", text).value();
+    const auto last = static_cast<std::uint32_t>(text.size() - 2U);  // the z
+
+    EXPECT_EQ(
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = last, .end = last + 1U})),
+        "error[NX0101]: malformed token\n"
+        " --> bidi.nex:1:17\n"
+        "  |\n"
+        "1 | a" +
+            replacements(14) +
+            "\xE2\x80\xAF"
+            "z\n"
+            "  | " +
+            std::string(16, ' ') + "^\n");
+}
+
+TEST(RenderText, StaleIdInARelatedSpanDegradesItsNoteArrow) {
+    nex::SourceMap map;
+    const auto old_file = map.add("old.nex", "x\n").value();
+    const auto file = map.add("b.nex", "ok\n").value();
+    ASSERT_TRUE(map.replace(old_file, "y\n").has_value());
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "malformed token",
+        .primary = nex::Span{.file = file, .begin = 0, .end = 2},
+        .related = {nex::RelatedLocation{
+            .span = nex::Span{.file = old_file, .begin = 0, .end = 1},
+            .message = "elsewhere",
+        }},
+        .help = std::nullopt,
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), "error[NX0101]: malformed token\n"
+                                           " --> b.nex:1:1\n"
+                                           "  |\n"
+                                           "1 | ok\n"
+                                           "  | ^^\n"
+                                           "note: elsewhere\n"
+                                           " --> (location unavailable: stale file id)\n");
+}
+
+TEST(RenderText, SpanStartingOnBomLineOneEndsOnALaterLine) {
+    nex::SourceMap map;
+    // The BOM is not shown and takes no column, so the span begins at 1:1 on "ab".
+    const auto file = map.add("b.nex", "\xEF\xBB\xBF"
+                                       "ab\ncd\n")
+                          .value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 3, .end = 7})),
+              "error[NX0101]: malformed token\n"
+              " --> b.nex:1:1\n"
+              "  |\n"
+              "1 | ab\n"
+              "  | ^^\n");
+}
+
+TEST(RenderText, LongLineShowsAWindowAroundASpanAtTheStart) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(100000, 'a') + "\n").value();
+
+    // The window is the first 240 cells: no dots before it, and dots after.
+    const std::string out =
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = 1}));
+    EXPECT_EQ(out, "error[NX0101]: malformed token\n"
+                   " --> w.nex:1:1\n"
+                   "  |\n"
+                   "1 | " +
+                       std::string(240, 'a') +
+                       "...\n"
+                       "  | ^\n");
+    EXPECT_LT(out.size(), 1024U);
+}
+
+TEST(RenderText, LongLineShowsAWindowAroundASpanInTheMiddle) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(100000, 'a') + "\n").value();
+
+    // The window starts 80 cells before the span, so the span's cell is the 81st shown. Three
+    // dots come before the window, so the carets are padded by 83 columns.
+    const std::string out =
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = 50000, .end = 50001}));
+    EXPECT_EQ(out, "error[NX0101]: malformed token\n"
+                   " --> w.nex:1:50001\n"
+                   "  |\n"
+                   "1 | ..." +
+                       std::string(240, 'a') +
+                       "...\n"
+                       "  | " +
+                       std::string(83, ' ') + "^\n");
+    EXPECT_LT(out.size(), 1024U);
+}
+
+TEST(RenderText, LongLineShowsAWindowAroundASpanAtTheEnd) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(100000, 'a') + "\n").value();
+
+    // The window ends at the last cell, so there are dots before it and none after.
+    const std::string out =
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = 99999, .end = 100000}));
+    EXPECT_EQ(out, "error[NX0101]: malformed token\n"
+                   " --> w.nex:1:100000\n"
+                   "  |\n"
+                   "1 | ..." +
+                       std::string(81, 'a') +
+                       "\n"
+                       "  | " +
+                       std::string(83, ' ') + "^\n");
+    EXPECT_LT(out.size(), 1024U);
+}
+
+TEST(RenderText, LongSpanShowsOneCaretPerCellOfTheWindow) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(100000, 'a') + "\n").value();
+
+    // The span covers 1000 cells, but only the 240 shown cells get carets.
+    const std::string out =
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = 1000}));
+    EXPECT_EQ(out, "error[NX0101]: malformed token\n"
+                   " --> w.nex:1:1\n"
+                   "  |\n"
+                   "1 | " +
+                       std::string(240, 'a') +
+                       "...\n"
+                       "  | " +
+                       std::string(240, '^') + "\n");
+    EXPECT_LT(out.size(), 1024U);
+}
+
+TEST(RenderText, LineOfExactlyTheWindowSizeShowsNoDots) {
+    nex::SourceMap map;
+    const auto file = map.add("e.nex", std::string(240, 'a') + "\n").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = 1})),
+              "error[NX0101]: malformed token\n"
+              " --> e.nex:1:1\n"
+              "  |\n"
+              "1 | " +
+                  std::string(240, 'a') +
+                  "\n"
+                  "  | ^\n");
+}
+
+TEST(RenderText, LineOneCellLongerThanTheWindowEndsWithDots) {
+    nex::SourceMap map;
+    const auto file = map.add("e.nex", std::string(241, 'a') + "\n").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = 1})),
+              "error[NX0101]: malformed token\n"
+              " --> e.nex:1:1\n"
+              "  |\n"
+              "1 | " +
+                  std::string(240, 'a') +
+                  "...\n"
+                  "  | ^\n");
+}
+
+TEST(RenderText, DeleteIsShownAsReplacement) {
+    nex::SourceMap map;
+    const auto file = map.add("d.nex", "a\x7F"
+                                       "b\n")
+                          .value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 2, .end = 3})),
+              "error[NX0101]: malformed token\n"
+              " --> d.nex:1:3\n"
+              "  |\n"
+              "1 | a" +
+                  replacements(1) +
+                  "b\n"
+                  "  | " +
+                  std::string(2, ' ') + "^\n");
+}
+
+TEST(RenderText, C1UpperBoundIsShownAndNoBreakSpaceIsKept) {
+    nex::SourceMap map;
+    // a, U+009F (a control), b, U+00A0 (printable), then c.
+    const auto file = map.add("c.nex", "a\xC2\x9F"
+                                       "b\xC2\xA0"
+                                       "c\n")
+                          .value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 6, .end = 7})),
+              "error[NX0101]: malformed token\n"
+              " --> c.nex:1:5\n"
+              "  |\n"
+              "1 | a" +
+                  replacements(1) +
+                  "b\xC2\xA0"
+                  "c\n"
+                  "  | " +
+                  std::string(4, ' ') + "^\n");
+}
+
+TEST(RenderText, NulAndLoneCarriageReturnMidLineAreShownAsReplacement) {
+    nex::SourceMap map;
+    const auto file = map.add("n.nex", std::string{'a', '\0', 'b', '\r', 'c', '\n'}).value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 4, .end = 5})),
+              "error[NX0101]: malformed token\n"
+              " --> n.nex:1:5\n"
+              "  |\n"
+              "1 | a" +
+                  replacements(1) + "b" + replacements(1) +
+                  "c\n"
+                  "  | " +
+                  std::string(4, ' ') + "^\n");
+}
+
+TEST(RenderText, TruncatedSequenceGivesOneReplacementPerByte) {
+    nex::SourceMap map;
+    const auto file = map.add("t.nex", "\xE2\x82(\n").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 2, .end = 3})),
+              "error[NX0101]: malformed token\n"
+              " --> t.nex:1:3\n"
+              "  |\n"
+              "1 | " +
+                  replacements(2) +
+                  "(\n"
+                  "  | " +
+                  std::string(2, ' ') + "^\n");
+}
+
+TEST(RenderText, SpanBeginningInsideAMultibyteCodePointPointsAtIt) {
+    nex::SourceMap map;
+    // a, e-acute (C3 A9), b. The span begins on the second byte of e-acute.
+    const auto file = map.add("m.nex", "a\xC3\xA9"
+                                       "b\n")
+                          .value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 2, .end = 3})),
+              "error[NX0101]: malformed token\n"
+              " --> m.nex:1:2\n"
+              "  |\n"
+              "1 | a\xC3\xA9"
+              "b\n"
+              "  | " +
+                  std::string(1, ' ') + "^\n");
+}
+
+TEST(RenderText, IllFormedBytesBeforeTheSpanKeepTheCaretAligned) {
+    nex::SourceMap map;
+    const auto file = map.add("i.nex", "a\x80\xFF"
+                                       "b\n")
+                          .value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 3, .end = 4})),
+              "error[NX0101]: malformed token\n"
+              " --> i.nex:1:4\n"
+              "  |\n"
+              "1 | a" +
+                  replacements(2) +
+                  "b\n"
+                  "  | " +
+                  std::string(3, ' ') + "^\n");
+}
+
+TEST(RenderText, BomOnlyFileRendersAnEmptyCodeLine) {
+    nex::SourceMap map;
+    const auto file = map.add("b.nex", "\xEF\xBB\xBF").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 3, .end = 3})),
+              "error[NX0101]: malformed token\n"
+              " --> b.nex:1:1\n"
+              "  |\n"
+              "1 |\n"
+              "  | ^\n");
 }
