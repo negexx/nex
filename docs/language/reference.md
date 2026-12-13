@@ -31,7 +31,7 @@ The order follows the [cppreference language index](https://cppreference.com/cpp
 | [Contracts](#contracts) | Preconditions, assertions and typed failure |
 | [Splice specifiers](#splice-specifiers) | Why Nex has no direct equivalent and what could replace it |
 
-Also see [typed errors](#typed-errors), [tests and diagnostics](#tests-and-diagnostics) and the [draft grammar](#grammar-excerpt).
+Also see [typed errors](#typed-errors), [tests and diagnostics](#tests-and-diagnostics) and the [grammar](#grammar).
 
 ## Comments
 
@@ -441,22 +441,725 @@ test "valid input" {
 
 `expect.error` inspects the raw result. Adding `?` there would propagate the very error under test. The expected case takes its type from that result. `expect.equal` uses actual value first. An unexpected propagated error fails the current test after cleanup. **Draft reporting rule:** a failed expectation records the call site and values in the test context, then continues. A test with any recorded failure fails. Keep negative compilation tests outside executable blocks and check diagnostic code and location.
 
-## Grammar excerpt
+## Grammar
 
-**Draft.** This excerpt covers the key declaration and call forms. Names such as `type`, `expr`, `block`, `path` and `base` denote productions still to be completed. Newlines in display code allow continuation. This is not a full parser grammar.
+**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need. **Later** forms keep a reserved word and have no production.
 
-```ebnf
-binding    = ("let" | "var" | "const") name [":" type] "=" expr
-param      = ["read" | "edit" | "take"] name ":" type
-function   = ["pub"] ["static" | "read" | "edit" | "take"] "fn" name
-             [generics] "(" [params] ")" ["->" type ["from" name]]
-             ["throws" "(" type ")"] block
-discard    = "_" "=" expr
-failure    = "throw" expr
-member     = base "." name
-enum_case  = "." name
-test_item  = "test" string block
-import     = ["pub"] "import" path ["as" name | "." "{" selections "}"]
+The grammar is hand-written and not machine-checked in slice 1. No parser, grammar tool or compiler has run it on a program, and nothing has tested it for ambiguity, so it can contain mistakes. The slice 3 parser and the conformance corpus are the executable check. The accept and reject lines below are predictions made from the productions by hand, not tool output.
+
+### Notation
+
+The productions use the ISO 14977 style of the earlier excerpt, with these conventions.
+
+```text
+name = rule     defines name. A production starts in column 0. Indented lines continue it
+a b             a, then b
+a | b           a or b
+[ a ]           zero or one a
+{ a }           zero or more a
+( a )           grouping
+"x"             the token spelled x. Nothing inside the quotes is an escape, so "\" is a backslash and '"' is the double quote
+a - b           what a matches, except what b matches (lexical rules only)
+"a" ... "z"     one character from a to z (lexical rules only)
+? words ?       a set described in words
+(* note *)      comment. Carries the labels Core, Prototype and Draft
 ```
 
-Receiver modifiers require a method context. A static method has no implicit instance. The complete grammar, stable diagnostic codes and executable conformance corpus remain work for slice 1.
+Lower-case names are syntactic productions. Upper-case names (`IDENT`, `INT_LIT`, `FLOAT_LIT`, `STRING_LIT`, `NL`) are tokens produced by the lexical part. A quoted word in the syntactic part is a keyword or punctuation token. The words `read`, `edit`, `take`, `test` and `assert` are quoted too, but they are `IDENT` tokens whose spelling matters only at the position shown. Everywhere else they are ordinary names, so `option.take()` is a method call.
+
+A production with no label is **Core**. `(* Prototype *)` marks forms that `Nex.md` or the [feature catalogue](features.md) call prototype: the `from` clause, generics and constraints, slices, spreads and from-end bounds, expression bodies, `impl` and attributes. `(* Draft *)` marks a spelling that this grammar proposes because no earlier document fixes it. Where `Nex.md` gives a form no label (`if`, `for`), it is baseline control flow and counts as Core.
+
+### Lexical grammar
+
+#### Source text and comments
+
+```ebnf
+source_text   = { whitespace | line_break | comment | token }
+whitespace    = " " | HT                                       (* Draft *)
+line_break    = LF | CR LF
+HT            = ? U+0009 ?
+LF            = ? U+000A ?
+CR            = ? U+000D ?
+comment       = doc_comment | line_comment | block_comment
+doc_comment   = "///" { comment_char }
+line_comment  = "//" { comment_char }
+comment_char  = ? any scalar value except LF and CR ?
+block_comment = "/*" { block_comment | block_char } "*/"
+block_char    = ? any scalar value that does not begin "/*" or "*/" ?
+token         = IDENT | keyword | reserved_word | INT_LIT | FLOAT_LIT | STRING_LIT | punct
+```
+
+Source is UTF-8. Malformed sequences are rejected at their byte range. A line ends with LF or CR LF, and the two spellings behave identically. A CR without LF is an error. Whitespace is a space or a tab. A control character or a non-ASCII character outside a comment or string is an error (Draft). Comments separate tokens. A line comment runs to the end of the line. A block comment nests, and an unterminated one is reported at its opening `/*`. A comment that starts with `///` is a doc comment and belongs to the next declaration, but to the grammar it is a comment. A `//!` line is an ordinary line comment. The conformance corpus uses such lines for its headers. The lexer tries `doc_comment` before `line_comment`.
+
+```nex
+/* outer /* nested */ still a comment */
+let a = 1 // trailing comment
+/// Documents the next item.
+fn f() {}
+```
+
+```text
+let a = 1 /* never closed      // error: unterminated comment, reported at the /*
+let é = 2                      // error: identifiers are ASCII
+```
+
+#### Names, keywords and reserved words
+
+```ebnf
+IDENT         = ident_text - ( keyword | reserved_word | "_" )
+ident_text    = ( letter | "_" ) { letter | digit | "_" }
+letter        = "A" ... "Z" | "a" ... "z"
+digit         = "0" ... "9"
+keyword       = "as" | "catch" | "comptime" | "const" | "else" | "enum" | "false" | "fn"
+              | "for" | "from" | "if" | "impl" | "import" | "in" | "interface" | "let"
+              | "match" | "pub" | "return" | "self" | "static" | "struct" | "throw"
+              | "throws" | "true" | "type" | "var"
+reserved_word = "alignof" | "async" | "await" | "dyn" | "init" | "meta" | "nameof"
+              | "offsetof" | "sizeof" | "typeof" | "unsafe" | "where"
+```
+
+A keyword never serves as a name. A reserved word is also never a name, and no production uses it, so a program that uses one outside a comment or string is a syntax error until a later slice gives it a meaning. A lone `_` is the wildcard token and never a name. `_x` and `__` are ordinary names. Identifiers are case-sensitive.
+
+| Reserved word | Held for | Source |
+|---|---|---|
+| `async`, `await` | Async tasks. `await` is added as the partner of `async` | Later, in `Nex.md` and the catalogue |
+| `dyn` | Explicit dynamic dispatch such as `dyn Printable` | Later, in the catalogue |
+| `where` | Constraint clauses and named combinations | Later, in the catalogue |
+| `meta` | Reflection queries such as `meta.fields(T)` | Later, in the catalogue and the reference |
+| `unsafe` | A narrow unsafe block or expression. Raw pointers have no syntax yet | `Nex.md`, unsafe operations |
+| `init` | Declared validating constructors | Prototype, in the catalogue |
+| `nameof`, `typeof`, `sizeof`, `alignof`, `offsetof` | Name and layout queries | Prototype, in the catalogue |
+
+Closures and iterator pipelines need no new word. Their forms, such as `x => x * 2`, a capture list like `[edit total](x) => ...` and lazy `filter` and `map`, use `=>`, brackets and ordinary method names. The grammar has no production for them, so a parser that meets one reports a syntax error. `...` is not a token and lexes as `..` then `.`. No document defines `while`, `loop`, `break` or `continue` as a form. They are not reserved, and no production uses them.
+
+```nex
+let _x = 1
+let user_id = 2
+let take = 3            // contextual words are ordinary names outside their position
+let test = 4
+```
+
+```text
+let _ = 1               // error: _ is a token, not a name. Write _ = expr to discard
+let 1st = 2             // error: a number may not run into a letter
+let fn = 3              // error: keyword
+let async = 4           // error: reserved for later
+```
+
+#### Literals
+
+```ebnf
+INT_LIT       = dec_int | bin_int | hex_int
+dec_int       = digit { [ "_" ] digit }
+bin_int       = "0b" bin_digit { [ "_" ] bin_digit }
+hex_int       = "0x" hex_digit { [ "_" ] hex_digit }
+bin_digit     = "0" | "1"
+hex_digit     = digit | "a" ... "f" | "A" ... "F"
+FLOAT_LIT     = dec_int "." dec_int [ exponent ] | dec_int exponent
+exponent      = ( "e" | "E" ) [ "+" | "-" ] dec_int
+STRING_LIT    = '"' { string_char | escape } '"'
+string_char   = ? any scalar value except '"', backslash, LF and CR ?
+escape        = "\" ( "n" | "r" | "t" | "0" | "\" | '"' )
+```
+
+An underscore may sit only between two digits. A number token must not be followed directly by a letter, a digit or `_`. That one rule rejects `1_`, `1__0`, `0b102` and any suffix such as `10u8` or `30s`. Literal suffixes are not in the first grammar, and `30s` is held for a later duration form. `1.` with no digit after the point is the integer `1` followed by `.`. `0..n` is `0`, `..`, `n`, because a float needs a digit after its point. Octal has no prefix. A literal carries no sign, so `-1` is unary minus applied to `1`. A literal's type comes from its context, and an out-of-range value is a type-checking error, not a lexical one. A string holds the escapes of the reference and nothing else. An unknown escape is an error at its backslash. A string cannot contain a raw line break. Raw multiline strings and character literals are not in the first grammar.
+
+```nex
+4_096
+0b1010_0101
+0xFF
+0xdead_BEEF
+1_000.5
+2.5e-3
+1e9
+"café\n"
+"say \"hi\""
+```
+
+```text
+1__0                    // error: doubled underscore
+1_                      // error: trailing underscore
+0b102                   // error: 2 is not a binary digit
+0x                      // error: no digits
+0x_FF                   // error: underscore before the first digit
+10u8                    // error: suffix
+30s                     // error: suffix, held for a later duration literal
+let x = 1.              // error: 1 then ., then nothing
+let y = .5              // error: . then 5
+"a\qb"                  // error: unknown escape
+'a'                     // error: character literals are not in the grammar
+```
+
+#### Punctuation tokens
+
+```ebnf
+punct = "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | ";" | "." | ".."
+      | "->" | "=>" | "=" | "+=" | "-=" | "*=" | "/=" | "%="
+      | "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">="
+      | "!" | "&&" | "||" | "?" | "@" | "|" | "^" | "_"
+```
+
+The lexer takes the longest token that fits, so `..` beats `.`, `->` beats `-`, `=>` and `==` beat `=`, and `<=` beats `<`. `;` appears only in `[T; n]` and never ends a statement. A single `|` appears only in `catch |err|`, and the two-character form is disjunction. `^` appears only before a subscript bound. Any other character outside a comment or string, such as `&`, `~`, `#`, `$`, a backtick or `'`, is an error. Bitwise and shift operators are not in the first grammar.
+
+Generic brackets follow a contextual rule. Nex has no `>>` or `>>=` token, so the closing brackets of `Option<View<u8>>` are two separate `>` tokens. If a shift operator is added later, type argument lists must keep splitting `>>` the same way. A `>=` that directly follows a type argument list, as in `let x: Option<u8>= y`, is read as `>` and then `=`. The parser does that when it expects the closing `>` of `type_args` or `generics` and finds `>=`.
+
+#### Newlines and statement continuation
+
+```ebnf
+NL = ? one token for the line breaks, whitespace and comments between two tokens,
+       when they contain a line break and no rule below suppresses it ?
+```
+
+The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. `{` pushes a *match body* when it is the first `{` after a `match` keyword at the same stack depth as that keyword. Any other `{` pushes a plain brace. A closing bracket pops. A line break between two tokens yields one `NL` unless one of these rules applies. Rule 4 is checked before rule 5.
+
+1. There is no `NL` before the first token or after the last token of a file.
+2. There is no `NL` while the innermost open bracket is `(` or `[`.
+3. There is no `NL` directly after `{` or directly before `}`.
+4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list. See [ADR 0005](../decisions/0005-statement-continuation.md).
+5. There is no `NL` before a line whose first token is `.` (not `..`), unless the innermost open bracket is a match body. A line that starts with `.` inside a match body begins an arm, unless rule 4 already joined it to the line before.
+
+A block comment that contains a line break counts as a line break at its position. Blank lines and comment-only lines collapse into the one `NL`. Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and before `->` or `throws` in a function header. A line break anywhere else is a syntax error. The continuation list is closed. In particular `else`, `catch`, `from` and `{` cannot start a continuation line.
+
+```nex
+let total = a +
+    b                          // operator at the end of the line continues
+let n = payload(bytes)?
+    .len                       // a line that starts with . continues the chain
+let r = pair(
+    a,
+    b,
+)
+return match r {
+    .a =>
+        .some(1)               // after =>, the next line is the arm body
+    .b => .none
+}
+```
+
+```text
+let total = a
+    + b                        // error: + cannot begin a statement
+let ok = a >
+    b                          // error: a trailing > ends the line. See the ADR's open case
+if a {
+}
+else {                         // error: else cannot begin a statement
+}
+match x {
+    .a => foo
+        .bar()                 // error: in a match body this line begins an arm, and it has no =>
+}
+```
+
+One accepted case surprises. A bare `return` followed by a line that starts with `.` returns that case, because rule 5 joins the lines.
+
+```nex
+return
+    .x                         // accepted as return .x
+```
+
+### Syntactic grammar
+
+#### Modules and imports
+
+```ebnf
+source_file   = [ item { NL item } ]
+item          = { attribute [ NL ] }
+                ( import_decl | const_decl | type_decl | struct_decl | enum_decl
+                | interface_decl | impl_decl | fn_decl | test_decl | comptime_assert )
+import_decl   = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]
+import_list   = "{" import_item { "," import_item } [ "," ] "}"
+import_item   = IDENT [ "as" IDENT ]
+path          = IDENT { "." IDENT }
+```
+
+In `import_decl` the path stops before a `.` that is followed by `{`. A module has only items at its top level, so `let` and statements there are errors. Several snippets in the documents show statements at the top level for brevity. They are fragments, not modules. A `pub` before an import re-exports it.
+
+```nex
+import std.fs.{File, IoError}
+import records.{version as current}
+import records as rec
+pub import version.{version}
+pub import decoder
+```
+
+```text
+import records.*                  // error: no wildcard imports
+import records.{}                 // error: an import list needs at least one name
+import records as rec.{version}   // error: an alias and a list cannot combine
+import records.{a b}              // error: names are separated by commas
+let x = 1                         // error: a module has only items at the top level
+```
+
+#### Constants, aliases and tests
+
+```ebnf
+const_decl      = [ "pub" ] const_binding
+const_binding   = "const" IDENT [ ":" type ] "=" expr
+type_decl       = [ "pub" ] "type" IDENT "=" type
+test_decl       = "test" STRING_LIT block
+comptime_assert = "comptime" "assert" "(" expr [ "," STRING_LIT ] ")"    (* the message is Draft *)
+```
+
+`test` is contextual and is recognised only at the start of an item when a string literal follows. `comptime_assert` is also a statement. It is the only `comptime` form in the grammar. `comptime if`, `comptime for` and `comptime fn` are not in the first grammar.
+
+```nex
+const block_size = 4_096
+const capacity: usize = 4_096
+pub type Bytes = View<u8>
+test "empty input" {
+    expect.error(payload([]), .missing_length)
+}
+comptime assert(block_size > 0, "block size must be positive")
+```
+
+```text
+const n                           // error: a constant needs an initializer
+type Bytes View<u8>               // error: missing =
+test empty { }                    // error: a test needs a string name
+test "a" { } test "b" { }         // error: one item per line
+```
+
+#### Structs, enums, interfaces and implementations
+
+```ebnf
+struct_decl    = [ "pub" ] "struct" IDENT [ generics ] [ conformance ] struct_body
+enum_decl      = [ "pub" ] "enum" IDENT [ generics ] [ conformance ] enum_body
+conformance    = ":" path { "," path }                        (* the comma list is Draft *)
+struct_body    = "{" [ struct_member { list_sep struct_member } [ list_sep ] ] "}"
+struct_member  = { attribute [ NL ] } ( field | method_decl )
+field          = [ "pub" ] IDENT ":" type [ "=" expr ]
+enum_body      = "{" [ enum_case { list_sep enum_case } [ list_sep ] ] "}"
+enum_case      = IDENT [ "(" type { "," type } [ "," ] ")" ]
+interface_decl = [ "pub" ] "interface" IDENT
+                 "{" [ method_sig { list_sep method_sig } [ list_sep ] ] "}"
+impl_decl      = "impl" path "for" type
+                 "{" [ method_decl { list_sep method_decl } [ list_sep ] ] "}"   (* Prototype *)
+list_sep       = "," | NL
+```
+
+A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax and no methods. A payload case lists the payload types in parentheses. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype.
+
+```nex
+struct UserId { value: u64 }
+
+struct Config {
+    port: u16,
+    retries: u8 = max_retries,
+}
+
+struct Counter {
+    count: usize,
+
+    fn is_empty() -> bool {
+        return count == 0
+    }
+
+    edit fn reset() {
+        count = 0
+    }
+}
+
+enum Lookup {
+    found(UserId),
+    missing,
+    unavailable,
+}
+
+interface Closable {
+    take fn close() throws(IoError)
+}
+
+struct File: Closable {
+    handle: Handle,
+    pub take fn close() throws(IoError) {
+        handle.close()?
+    }
+}
+
+impl Closable for File { }
+```
+
+```text
+struct S { a: u8 b: u8 }         // error: two fields on one line need a comma
+struct S
+{ a: u8 }                        // error: the brace stays on the line of the name
+enum E { a = 1 }                 // error: no discriminant syntax
+enum E { a b }                   // error: cases need a separator
+edit fn reset() { }              // error at module level: receiver modifiers need a struct, interface or impl
+interface I { fn f() { } }       // error: an interface member has no body
+```
+
+#### Functions and methods
+
+```ebnf
+fn_decl       = [ "pub" ] "fn" fn_sig fn_body
+method_decl   = [ "pub" ] [ receiver_mode ] "fn" fn_sig fn_body
+method_sig    = [ receiver_mode ] "fn" fn_sig
+fn_sig        = IDENT [ generics ] params [ [ NL ] result ] [ [ NL ] throws_clause ]
+fn_body       = block | "=>" expr                              (* the expression body is Prototype *)
+params        = "(" [ param { "," param } [ "," ] ] ")"
+param         = [ access_mode ] IDENT ":" type
+access_mode   = "read" | "edit" | "take"
+receiver_mode = access_mode | "static"
+result        = "->" type [ from_clause ]
+from_clause   = "from" ( IDENT | "self" )                      (* Prototype *)
+throws_clause = "throws" "(" type ")"
+generics      = "<" generic_param { "," generic_param } [ "," ] ">"     (* Prototype *)
+generic_param = IDENT [ ":" constraint { "+" constraint } ]
+constraint    = path
+```
+
+A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule and it is an open case in [ADR 0005](../decisions/0005-statement-continuation.md#open-case). A `{` on the line after the signature is not accepted. The `from` clause names one parameter or `self`. Its semantic rules are in [ADR 0006](../decisions/0006-origin-clause.md).
+
+```nex
+pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    return input
+}
+
+fn main() throws(IoError) {
+    return
+}
+
+fn min<T: Ordered + Copy>(a: T, b: T) -> T {
+    return a
+}
+
+fn add(a: View<f32>, b: View<f32>, edit dst: ViewMut<f32>)
+    throws(MathError) {
+    return
+}
+
+fn finish<T: Closable>(take resource: T) throws(IoError) {
+    resource.close()?
+}
+
+fn area() -> f32 => width * height
+```
+
+```text
+fn f(x) { }                      // error: a parameter needs a type
+fn f() -> { }                    // error: the result type is missing
+fn f() throws IoError { }        // error: throws needs parentheses
+fn f(a: u8,, b: u8) { }          // error: empty parameter
+fn f()
+{ }                              // error: the body brace stays on the signature line
+fn f() throws(E)
+    -> u8 { }                    // error: -> comes before throws
+static fn f() { }                // error at module level: no receiver modifiers on free functions
+```
+
+The origin clause has its own edge cases. These lines are signatures only. The first block is accepted by the grammar and by the origin rules of ADR 0006. The second block is accepted by the grammar and rejected by the origin check, except where it says syntax error.
+
+```text
+fn payload(input: View<u8>) -> View<u8> throws(DecodeError)            // one eligible parameter, inferred
+fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+    -> View<u8> from input throws(DecodeError)                         // two eligible, one named
+fn first(items: View<u8>) -> Option<View<u8>>                          // the origin covers the view inside Option
+fn find(key: usize, table: View<u8>) -> Result<View<u8>, FindError>    // Copy scalar is not eligible, so table is the one
+fn head(other: View<u8>) -> View<u8> from self                         // in a method, with a read or edit receiver
+```
+
+```text
+fn pick(a: View<u8>, b: View<u8>) -> View<u8>                  // origin error: two eligible parameters, no from
+fn make(n: usize) -> View<u8>                                  // origin error: no eligible parameter (see ADR 0006, open case)
+fn f(take p: Buffer<u8>) -> View<u8> from p                    // origin error: a take parameter cannot be an origin
+fn g(n: usize) -> View<u8> from n                              // origin error: a scalar has no borrowable storage
+fn h(input: View<u8>) -> usize from input                      // origin error: the result borrows nothing
+fn k(a: View<u8>, b: View<u8>) -> View<u8> from a, b           // syntax error: one name only
+fn m(input: View<u8>) -> View<u8> from other                   // origin error: other is not a parameter
+fn s() -> View<u8> from self                                   // origin error: a free function has no self
+static fn t() -> View<u8> from self { }                        // origin error inside a struct body: a static fn has no self
+```
+
+#### Type syntax
+
+```ebnf
+type       = named_type | array_type
+named_type = path [ type_args ]
+type_args  = "<" type { "," type } ">"
+array_type = "[" type ";" expr "]"
+```
+
+`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar.
+
+```nex
+View<u8>
+ViewMut<f32>
+[u8; 16]
+[T; n]
+Option<View<u8>>
+Result<void, IoError>
+fs.File
+```
+
+```text
+View<>                           // error: empty argument list
+[u8]                             // error: a fixed array needs a length. A slice is a View
+[u8; ]                           // error: missing length
+View<u8                          // error: unclosed
+(u8, u8)                         // error: tuples are not in the first grammar
+```
+
+#### Statements
+
+```ebnf
+block           = "{" [ statement { NL statement } ] "}"
+statement       = binding_stmt | discard_stmt | assignment_stmt | if_stmt | for_stmt
+                | return_stmt | throw_stmt | comptime_assert | block | expr_stmt
+binding_stmt    = ( "let" | "var" ) IDENT [ ":" type ] "=" expr | const_binding
+discard_stmt    = "_" "=" expr
+assignment_stmt = place assign_op expr
+place           = postfix_expr
+assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%="
+if_stmt         = "if" expr block [ "else" ( if_stmt | block ) ]
+for_stmt        = "for" ( IDENT | "_" ) "in" expr ".." expr block
+return_stmt     = "return" [ expr ]
+throw_stmt      = "throw" expr
+expr_stmt       = postfix_expr { "catch" [ catch_capture ] ( block | add_expr ) }
+```
+
+One statement sits on each line. `if` and `for` are statements only. `match` is an expression and can also stand alone as a statement. `for` takes a half-open integer range. Other iterables are Later. `while` is not in the first grammar. An assignment is a statement and has no value, so `a = b = c` is an error. A `place` must end in a name, a member selection or an index, and the parser rejects anything else, such as `f() = 1`. An expression statement starts with a postfix expression, so `-b` or `+ b` cannot begin one. The checker rejects an expression statement that is not a call, a call followed by `?` or `catch`, or a `match`. A bare `return` is followed by a line break or `}`.
+
+The *head restriction* settles one ambiguity. In the head of an `if`, a `for` range or a `match`, a `{` that follows a complete operand begins the body. A struct literal is therefore not recognised in a head unless it is parenthesised. `if count > body.len {` and `match result {` rely on this. A `{` directly after `catch` or `catch |e|` is the fallback block, because `catch` still needs its operand. The lexer rule for match bodies relies on the same restriction.
+
+```nex
+let count = usize(input[0])
+var remaining = actual_size
+const limit = 8
+available -= requested
+self.count = count
+dst[i] = a[i] + b[i]
+_ = write_statistics()
+_ = save()?
+if count > body.len {
+    throw .truncated
+} else if count == 0 {
+    return
+} else {
+    packet.clear()
+}
+for i in 0..dst.len {
+    dst[i] = a[i] + b[i]
+}
+for _ in 0..3 {
+    ping()
+}
+match result {
+    .ok(data) => print(data.len)
+    .err(err) => print(err)
+}
+{
+    let inner = 1
+}
+if p == (Point { x: 1 }) {
+    return
+}
+```
+
+```text
+x := 1                           // error: no := operator
+let x                            // error: a binding needs an initializer
+x++                              // error: no increment operator
+a = b = c                        // error: assignment is not an expression
+f() = 1                          // error: not a place
+let a = 1; let b = 2             // error: ; does not end a statement
+if (x) y                         // error: if needs a block
+for i in items { }               // error: only a..b ranges in the first grammar
+while x { }                      // error: while is not in the first grammar
+if p == Point { x: 1 } { }       // error: head restriction. Parenthesise the literal
+-b                               // error: a statement cannot start with a unary operator
+let y = if a { 1 } else { 2 }    // error: if is not an expression
+```
+
+#### Expressions
+
+```ebnf
+expr           = or_expr
+or_expr        = and_expr { "||" and_expr }
+and_expr       = cmp_expr { "&&" cmp_expr }
+cmp_expr       = catch_expr [ cmp_op catch_expr ]
+cmp_op         = "==" | "!=" | "<" | "<=" | ">" | ">="
+catch_expr     = add_expr { "catch" [ catch_capture ] ( block | add_expr ) }
+catch_capture  = "|" IDENT "|"
+add_expr       = mul_expr { ( "+" | "-" ) mul_expr }
+mul_expr       = unary_expr { ( "*" | "/" | "%" ) unary_expr }
+unary_expr     = ( "-" | "!" ) unary_expr | postfix_expr
+postfix_expr   = primary { suffix }
+suffix         = "(" [ args ] ")" | "[" subscript "]" | "." IDENT | "?"
+args           = expr { "," expr } [ "," ]
+subscript      = [ bound ] ".." [ bound ] | bound              (* slices are Prototype *)
+bound          = [ "^" ] expr                                  (* from-end bounds are Prototype *)
+primary        = literal | "self" | "." IDENT | struct_literal | path
+               | "(" expr ")" | array_literal | match_expr
+literal        = INT_LIT | FLOAT_LIT | STRING_LIT | "true" | "false"
+struct_literal = path "{" [ field_init { list_sep field_init } [ list_sep ] ] "}"
+field_init     = IDENT ":" expr
+array_literal  = "[" [ element { "," element } [ "," ] ] "]"
+element        = expr | ".." expr                              (* spreads are Prototype *)
+match_expr     = "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}"
+arm            = pattern "=>" ( expr | block )
+```
+
+Precedence from tightest to loosest:
+
+| Level | Operators | Associativity | Notes |
+|---|---|---|---|
+| 1 | call `( )`, index and slice `[ ]`, member `.`, propagate `?` | Left to right | `fetch()?.decode()?` applies the call, `?`, `.decode`, the call and `?` in that order |
+| 2 | Prefix `-` and `!` | Right to left | `-a.b` is `-(a.b)` |
+| 3 | `*` `/` `%` | Left | |
+| 4 | `+` `-` | Left | |
+| 5 | `catch` | Left | `a + b catch c` is `(a + b) catch c`. The right operand is an `add_expr`, so `x catch 0 + 1` is `x catch (0 + 1)` (Draft) |
+| 6 | `==` `!=` `<` `<=` `>` `>=` | None | `a < b < c` is a syntax error. Parenthesise (Draft) |
+| 7 | `&&` | Left | Short-circuits |
+| 8 | Disjunction, two vertical bars | Left | Short-circuits |
+
+Assignment, `..` and `=>` are not expression operators. `..` appears in subscripts, array spreads and `for` ranges. A `path` is read as far as it goes, so `a.b.c` is one path, and a `.` suffix applies only after a call, an index, `?`, a parenthesised expression or a literal. A call on a path like `usize(x)` is how conversions are written. `.name` is a contextual enum case. With a call suffix it constructs a payload case, so `.found(user)` and `.ok()` need no extra form. A `match` arm ends with a comma or a line break. How a block arm or a `catch` block yields its value is a semantic question for a later section of this reference, not a grammar one.
+
+```nex
+a + b * c
+-x
+!ok
+a.len != dst.len || b.len != dst.len
+fetch()?.decode()?
+send(connect()?, read_message()?)?
+input[1..]
+body[..count]
+tail[^1]
+[]
+[0, ..a]
+Counter { count: block_size }
+.missing_length
+.found(user)
+load() catch 0
+load() catch |err| { return 0 }
+usize(input[0])
+```
+
+```text
+a < b < c                        // error: comparisons do not chain
+a ?? b                           // error: no ?? operator
+a ? b : c                        // error: ? is only the postfix operator
+a & b                            // error: no bitwise operators
+x as u8                          // error: no cast syntax. Write u8(x)
+foo<u8>(x)                       // error: no explicit generic arguments in calls. Parses as comparisons, which do not chain
+let r = 1..5                     // error: a range is not a value
+let t = (a, b)                   // error: tuples are not in the first grammar
+x[1..2..3]                       // error: one .. per subscript
+```
+
+#### Patterns
+
+```ebnf
+pattern      = "_" | IDENT | case_pattern
+case_pattern = ( "." IDENT | IDENT "." path ) [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]
+```
+
+A bare name binds. `_` ignores. A case pattern names an enum case, either contextually (`.ok(data)`) or with its type or module (`Lookup.found(_)`). The last segment is always the case. A payload pattern lists one pattern per payload value. Literal, tuple, struct and list patterns, or-patterns and guards have no spelling in the documents and are not in the first grammar.
+
+```nex
+.ok(data)
+.none
+.found(_)
+Lookup.found(_)
+.some(.ok(x))
+value
+_
+```
+
+```text
+.ok(data) | .none                // error: or-patterns are not in the first grammar
+1                                // error: literal patterns are not in the first grammar
+(a, b)                           // error: tuples are not in the first grammar
+.ok(x) if x > 0                  // error: no guards
+[first, ..rest]                  // error: list patterns are not in the first grammar
+```
+
+#### Attributes
+
+```ebnf
+attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]     (* Prototype *)
+attr_arg  = path | INT_LIT | STRING_LIT
+```
+
+An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first slices name only `@repr(C)` and `@export(C)`. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later.
+
+```nex
+@repr(C)
+struct Header { length: u8 }
+
+@export(C) pub fn size(input: View<u8>) -> usize {
+    return input.len
+}
+
+@derive(Copy, Eq)
+struct Id { value: u32 }
+```
+
+```text
+@repr(C                          // error: unclosed
+repr(C)                          // error: missing @
+@[repr(C)]                       // error: no bracket form
+@repr(C) let x = 1               // error: attributes precede items and members, not statements
+```
+
+#### Rules the productions do not state
+
+1. **Head restriction.** In an `if`, `for` or `match` head, `path {` is a head followed by a body, never a struct literal. Anywhere else, `path {` is a struct literal (see Statements).
+2. **Contextual words.** `read`, `edit` and `take` are modes when another name or `fn` follows them. `test` starts an item only before a string. `assert` is special only after `comptime`.
+3. **Greedy paths.** A `path` takes every `.name` it can. `import` paths stop before `.{`.
+4. **Statement forms.** A statement that begins with a postfix expression is an assignment when an assignment operator follows it, and an expression statement otherwise.
+5. **Closing angle brackets.** Two `>` close two type argument lists, and `>=` after type arguments is split (see Punctuation).
+6. **Newlines.** `NL` tokens come only from the rules in the lexical part.
+7. **Unsupported places.** The parser rejects an assignment target that is not a name, a member or an index.
+
+#### Forms the first grammar leaves out
+
+- Tuples and destructuring, `if let`, list patterns, literal, or and guard patterns. The catalogue lists destructuring as a prototype but fixes no spelling beyond the list pattern.
+- Explicit generic arguments in calls, value parameters in generic declarations such as `FixedBuffer<T, n>`, and `where` clauses.
+- Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe` and `comptime if`, `for` and `fn`. These are Later and appear only in the reserved-word list.
+- Named call arguments, declared `init`, default parameters and the `struct Point(x: f32, y: f32)` shorthand.
+- Loops other than `for` over a range, and bitwise or shift operators.
+- String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
+
+### Worked parses of the `Nex.md` examples
+
+The first column names the example. The second says how the grammar derives it. The third lists the points where a rule rather than a production decided the parse. These derivations were done by hand.
+
+| Example | Derivation | Decided by a rule |
+|---|---|---|
+| `DecodeError` and `payload` | `source_file` is an `enum_decl`, an `NL`, then a `fn_decl`. The enum body has two `enum_case`s with a trailing `,`. The signature is `fn_sig` with one `param`, a `result` and a `throws_clause`. The body has five statements. `if_stmt` has a `cmp_expr` and a `throw_stmt` whose operand is the primary `"." IDENT`. Two `binding_stmt`s follow, one a call on `usize` with an index suffix and one a `subscript` of the form `bound ..`. A second `if_stmt` and a `return_stmt` with a `subscript` of the form `.. bound` end it | `body.len {` is a path then the body (head restriction). `input[1..]` lexes `1`, `..`, `]`, because a float needs a digit after the point. No `NL` after `{`, before `}` or after the enum's commas |
+| Tests `empty input` and `empty payload` | `test_decl` with a `STRING_LIT` and a `block`. Statements are `expr_stmt` calls on paths `expect.error` and `expect.equal`, and a `binding_stmt` whose initializer is a call with `?` | `[]` is an empty `array_literal`. `.missing_length` is a primary. `NL` is suppressed inside the call's parentheses |
+| `inspect`, rejected and fixed | `fn_decl` with an `edit` parameter, a `binding_stmt` ending in `?`, an `expr_stmt` method call and a `return_stmt` of a member path. Both versions parse | NX0201 is a later-phase rejection. The first version has no syntax error |
+| `Counter` and `main` | `const_decl` with `4_096`. `struct_decl` with a `field` and two `method_decl`s, one plain and one with `edit`. `assignment_stmt` with place `count`. `fn_decl` for `main` with no result and `throws(IoError)`. Its body is a `var` `binding_stmt` whose initializer is a `struct_literal`, the call `counter.reset()`, a `let` with `File.open("records.bin")?` and the statement `file.close()?` | The `,` after `count: usize` is a `list_sep`, and the blank line after it adds no `NL`. `edit` is a mode because `fn` follows. The struct literal is outside a head |
+| `UserId`, `OrderId`, `Lookup`, `display_code` | One-line `struct_decl`s. `enum_decl` with the payload case `found(UserId)`. `fn_decl` with a `take` parameter and `return_stmt` whose operand is a `match_expr` with three `arm`s. Patterns are `case_pattern`s, one with the argument pattern `_` | `match result {` is a head, so the `{` opens the body, and the lexer marks it as a match body. Each arm ends with a `,`, so the next line gets no `NL` |
+| `append_marker` | `fn_decl` with an `edit` parameter and `throws(AllocError)`. Two `expr_stmt`s. The first ends in `?`, the second has the argument `0xFF` | `0xFF` is `hex_int` |
+| `min` | `fn_decl` with `generics` of one `generic_param` and two `constraint`s joined by `+`. `if_stmt` with `cmp_expr` `a < b` and a `return_stmt`, then a final `return_stmt` | In an expression `<` is always a comparison. `b {` is the head restriction again |
+| `MathError` and `add` | One-line `enum_decl`. `fn_decl` whose `NL` after `)` is accepted before `throws`. Body is an `if_stmt` with a disjunction of two `!=` comparisons, a `throw_stmt`, then a `for_stmt` with a range `0 .. dst.len` and an `assignment_stmt` with place `dst[i]` | The signature `NL` is the parser rule in `fn_sig`. `0..dst.len` lexes `0`, `..`, `dst`, `.`, `len`. `dst.len {` is the head restriction |
+| Error section: `match result`, `_ =` | `binding_stmt`, an `expr_stmt` that is a `match_expr` with two arms, and a `discard_stmt` | Arms are separated by `NL`. The second arm starts with `.`, and rule 5 does not suppress `NL` because the innermost bracket is a match body |
+| `select_field` | `fn_sig` with two `param`s, `NL` then `result` with a `from_clause`, then `throws_clause` | The `NL` before `->` is the parser rule. `from input` has no `NL` inside it |
+| Modules and `main` in the reference | `import_decl` with an `import_list`, with an alias and as a `pub import`. A `pub fn` with `return 1`. A `main` calling `print(rec.version())` | The path stops before `.{`. `pub import version.{version}` is an item, not a statement |
+| `load() catch fallback`, `fetch()?.decode()?`, `send(connect()?, read_message()?)?` | `expr_stmt` or initializer with `catch_expr` and chained `suffix`es | `catch` at level 5 binds the whole `add_expr` to its left |
+| Catalogue snippets: `Config { port: 8080 }`, `[0, ..a]`, `tail[^1]`, `interface Closable`, `struct File: Closable`, `fn finish<T: Closable>` | `struct_literal`; `array_literal` with a spread `element`; a `subscript` that is one `bound` with `^`; `interface_decl` with a `method_sig`; `struct_decl` with a `conformance`; `fn_decl` with `generics` | `[0, ..a]` is an array literal because it starts a primary. `tail[^1]` is an index because it follows one |
+
+Rules that exist because an example needed them. Each was found while deriving these examples, when the plain productions could not parse them:
+
+- `if count > body.len {`, `match result {` and `for i in 0..dst.len {` all read as a path followed by a struct literal. The head restriction was added.
+- `-> View<u8> from input throws(...)` and `throws(MathError) {` start continuation lines. `fn_sig` now accepts an `NL` before `->` and before `throws`. This is an open case in ADR 0005.
+- `type Bytes = View<u8>` ends a line with `>`. If `>` counted as a continuation token, the next item would join this one. `>` is not on the list. This is an open case in ADR 0005.
+- `display_code` writes a comma after each arm and the error-section example does not. `list_sep` accepts both.
+- `.missing => 1` begins a match arm, and `.len` begins a chained call. Rule 5 distinguishes them by the innermost bracket.
+- `read`, `edit` and `take` are also method names (`option.take()`). They became contextual words, not keywords.
+- Generic closers in `Option<View<u8>>` would lex as `>>`. The lexer has no such token.
+
+### Left recursion and precedence
+
+No production is left-recursive. Each binary level is written as a loop, `lower { op lower }`, and `postfix_expr` is `primary { suffix }`, so no production begins with itself. The only cycles run from `expr` down to `primary` and back through `"(" expr ")"`, `array_literal` or `match_expr`, and each of those starts with a terminal before it re-enters `expr`. `block`, `type`, `pattern` and `statement` recurse the same way, through `{`, `[`, `<` or `(`. Prefix `unary_expr` and `if_stmt` recurse after a terminal, so they are right recursion. Precedence comes from the nesting of the levels. A Pratt parser in slice 3 can implement the same levels with the binding powers in the table. The loops become left-associative infix operators. `cmp_expr` takes one optional operator, so a second comparison is a syntax error.
+
+### Labels at a glance
+
+| Label | Productions |
+|---|---|
+| Core | Everything not listed below, including bindings, functions, structs, enums, `type`, `match`, `?`, `throws`, `catch`, `_ =`, tests, interfaces with declared conformance, array types and literals, imports |
+| Prototype | `from_clause`, `generics` and `constraint`, the `subscript` range form, `bound` with `^`, the spread `element`, `fn_body` with `=>`, `impl_decl`, `attribute` |
+| Draft | Choices this grammar makes where no document fixes the spelling. They include digit-separator placement, the whitespace and escape sets, comparison non-associativity, the level of `catch`, the head restriction, the `for _` binding, the restriction of expression statements, a comma list in `conformance` and the optional `comptime assert` message |
