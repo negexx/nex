@@ -1,0 +1,25 @@
+//! expect: ok
+//! covers: ex.counter-main
+
+import std.fs.{File, IoError}
+
+const block_size = 4_096
+
+struct Counter {
+    count: usize,
+
+    fn is_empty() -> bool {
+        return count == 0
+    }
+
+    edit fn reset() {
+        count = 0
+    }
+}
+
+fn main() throws(IoError) {
+    var counter = Counter { count: block_size }
+    counter.reset()
+    let file = File.open("records.bin")?
+    file.close()?
+}

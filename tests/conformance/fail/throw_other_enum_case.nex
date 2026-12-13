@@ -1,0 +1,10 @@
+//! expect: NX0503 line 9
+//! covers: rule.throw-forms
+// Reference: throw and return forms (a case of another enum).
+
+enum DecodeError { missing_length, truncated }
+enum OtherError { broken }
+
+fn other_case(input: View<u8>) -> u8 throws(DecodeError) {
+    throw OtherError.broken
+}

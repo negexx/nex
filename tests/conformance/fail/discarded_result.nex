@@ -1,0 +1,9 @@
+//! expect: NX0501 line 8
+//! covers: rule.discarded-results
+// Reference: Discarded results (close returns a Result that is not handled).
+
+import std.fs.{File, IoError}
+
+fn close_it(take file: File) throws(IoError) {
+    file.close()
+}

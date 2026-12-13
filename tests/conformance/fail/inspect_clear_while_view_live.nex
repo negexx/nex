@@ -1,0 +1,29 @@
+//! expect: NX0201 line 27
+//! covers: ex.inspect-rejected
+// Reference: Whole-owner conflicts (packet.clear() is an edit use while bytes is live).
+
+pub enum DecodeError {
+    missing_length,
+    truncated,
+}
+
+pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+
+    let count = usize(input[0])
+    let body = input[1..]
+
+    if count > body.len {
+        throw .truncated
+    }
+
+    return body[..count]
+}
+
+fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+    let bytes = payload(packet)?
+    packet.clear()
+    return bytes.len
+}

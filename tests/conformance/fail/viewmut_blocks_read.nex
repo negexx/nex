@@ -1,0 +1,11 @@
+//! expect: NX0209 line 9
+//! covers: rule.viewmut-exclusive
+// Reference: Edit exclusivity (packet is read while the ViewMut w is live).
+
+fn peek(packet: Buffer<u8>) { }
+
+fn fill_then_read(edit packet: Buffer<u8>) {
+    let w: ViewMut<u8> = packet
+    peek(packet)
+    w[0] = 1
+}

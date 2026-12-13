@@ -1,0 +1,31 @@
+//! expect: ok
+//! covers: rule.moves-in-loops
+
+import std.fs.{File, IoError}
+
+fn consume(take packet: Buffer<u8>) { }
+fn peek(packet: Buffer<u8>) { }
+
+fn reopen(n: usize) throws(IoError) {
+    var file = File.open("a.bin")?
+    for _ in 0..n {
+        file.close()?
+        file = File.open("a.bin")?
+    }
+    file.close()?
+}
+
+fn each(n: usize) throws(IoError) {
+    for _ in 0..n {
+        let file = File.open("a.bin")?
+        file.close()?
+    }
+}
+
+fn first_only(take packet: Buffer<u8>, n: usize) {
+    for _ in 0..n {
+        consume(packet)
+        return
+    }
+    peek(packet)
+}

@@ -1,0 +1,15 @@
+//! expect: ok
+//! covers: ex.add
+
+enum MathError { length_mismatch }
+
+fn add(a: View<f32>, b: View<f32>, edit dst: ViewMut<f32>)
+    throws(MathError) {
+    if a.len != dst.len || b.len != dst.len {
+        throw .length_mismatch
+    }
+
+    for i in 0..dst.len {
+        dst[i] = a[i] + b[i]
+    }
+}

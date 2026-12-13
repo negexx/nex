@@ -1,0 +1,11 @@
+//! expect: ok
+//! covers: row.7
+//! runs: slice 14
+
+import pick.{larger}
+
+fn main() {
+    let a: u32 = 3
+    let b: u32 = 9
+    print(larger(a, b))
+}

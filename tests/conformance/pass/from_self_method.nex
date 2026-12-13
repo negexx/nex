@@ -1,0 +1,15 @@
+//! expect: ok
+//! covers: rule.origin-from-self
+
+struct Frame {
+    bytes: Buffer<u8>,
+
+    fn body() -> View<u8> from self {
+        return bytes[1..]
+    }
+}
+
+fn body_len(frame: Frame) -> usize {
+    let part = frame.body()
+    return part.len
+}

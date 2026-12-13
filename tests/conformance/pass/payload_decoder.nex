@@ -1,0 +1,31 @@
+//! expect: ok
+//! covers: ex.payload, ex.payload-tests
+
+pub enum DecodeError {
+    missing_length,
+    truncated,
+}
+
+pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+
+    let count = usize(input[0])
+    let body = input[1..]
+
+    if count > body.len {
+        throw .truncated
+    }
+
+    return body[..count]
+}
+
+test "empty input" {
+    expect.error(payload([]), .missing_length)
+}
+
+test "empty payload" {
+    let bytes = payload([0])?
+    expect.equal(bytes.len, 0)
+}

@@ -1,0 +1,22 @@
+//! expect: ok
+//! covers: rule.moves-across-branches
+
+fn consume(take packet: Buffer<u8>) { }
+fn peek(packet: Buffer<u8>) { }
+
+fn route(take packet: Buffer<u8>, flag: bool) {
+    if flag {
+        consume(packet)
+        return
+    }
+    peek(packet)
+}
+
+fn swap_in(take packet: Buffer<u8>, take other: Buffer<u8>, flag: bool) {
+    var current = packet
+    if flag {
+        consume(current)
+        current = other
+    }
+    peek(current)
+}

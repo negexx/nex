@@ -1,0 +1,7 @@
+//! expect: ok
+//! covers: ex.append-marker
+
+fn append_marker(edit bytes: Buffer<u8>) throws(AllocError) {
+    bytes.try_reserve(1)?
+    bytes.push_reserved(0xFF)
+}

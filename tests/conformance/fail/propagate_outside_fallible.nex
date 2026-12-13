@@ -1,0 +1,10 @@
+//! expect: NX0502 line 8
+//! covers: rule.propagation-operator
+// Reference: The propagation operator (open_it is not a fallible function).
+
+import std.fs.{File}
+
+fn open_it() {
+    let file = File.open("a.bin")?
+    _ = file.close()
+}

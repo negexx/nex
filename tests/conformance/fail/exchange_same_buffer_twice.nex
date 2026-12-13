@@ -1,0 +1,9 @@
+//! expect: NX0204 line 8
+//! covers: rule.edit-exclusivity
+// Reference: Edit exclusivity (two edit arguments of one root binding).
+
+fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }
+
+fn merge(edit packet: Buffer<u8>) {
+    exchange(packet, packet)
+}

@@ -1,0 +1,23 @@
+//! expect: ok
+//! covers: ex.display-code
+
+struct UserId { value: u64 }
+struct OrderId { value: u64 }
+
+enum Lookup {
+    found(UserId),
+    missing,
+    unavailable,
+}
+
+fn display_code(take result: Lookup) -> u8 {
+    return match result {
+        .found(_)    => 0,
+        .missing     => 1,
+        .unavailable => 2,
+    }
+}
+
+fn sample() -> u8 {
+    return display_code(.found(UserId { value: 1 }))
+}

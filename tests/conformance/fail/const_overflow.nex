@@ -1,0 +1,5 @@
+//! expect: NX0702 line 5
+//! covers: rule.const-overflow
+// Reference: Overflow and constants (the const initializer overflows u8).
+
+const too_big: u8 = 200 + 100

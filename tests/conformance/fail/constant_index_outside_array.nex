@@ -1,0 +1,8 @@
+//! expect: NX0406 line 7
+//! covers: rule.constant-index
+// Reference: Bounds-checked indexing and get (a constant index past the end of a fixed array).
+
+fn at_fixed() -> u8 {
+    let bytes: [u8; 2] = [1, 2]
+    return bytes[2]
+}

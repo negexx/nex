@@ -1,0 +1,6 @@
+pub fn larger<T: Ordered + Copy>(a: T, b: T) -> T {
+    if b < a {
+        return a
+    }
+    return b
+}

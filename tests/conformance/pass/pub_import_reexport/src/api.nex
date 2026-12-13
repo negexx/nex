@@ -1,0 +1,4 @@
+//! expect: ok
+//! covers: rule.pub-import
+
+pub import version.{version}

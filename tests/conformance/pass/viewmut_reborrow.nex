@@ -1,0 +1,17 @@
+//! expect: ok
+//! covers: rule.viewmut-reborrow
+
+fn zero_first(edit dst: ViewMut<u8>) {
+    dst[0] = 0
+}
+
+fn clear_head(edit packet: Buffer<u8>) {
+    zero_first(packet)
+}
+
+fn reborrow(edit packet: Buffer<u8>) {
+    let w: ViewMut<u8> = packet
+    zero_first(w)
+    zero_first(w)
+    w[0] = 1
+}

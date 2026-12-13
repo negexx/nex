@@ -1,0 +1,13 @@
+//! expect: NX0203 line 12
+//! covers: rule.use-after-close
+// Reference: Consuming methods and close (file was consumed by close).
+
+import std.fs.{File, IoError}
+
+fn touch(file: File) { }
+
+fn run() throws(IoError) {
+    let file = File.open("records.bin")?
+    file.close()?
+    touch(file)
+}

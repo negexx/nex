@@ -1,0 +1,7 @@
+//! expect: NX0103 line 6
+//! covers: rule.expression-statements
+// Reference: Statements (an expression statement must be a call, a call with ? or catch, or a match).
+
+fn size(input: View<u8>) {
+    input.len
+}

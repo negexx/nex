@@ -1,0 +1,11 @@
+//! expect: NX0504 line 11
+//! covers: rule.return-forms
+// Reference: throw and return forms (a path reaches the closing brace with no value).
+
+enum DecodeError { missing_length, truncated }
+
+fn falls_off(input: View<u8>) -> u8 throws(DecodeError) {
+    if input.len > 0 {
+        return input[0]
+    }
+}

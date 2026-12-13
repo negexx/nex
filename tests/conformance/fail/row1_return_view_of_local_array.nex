@@ -1,0 +1,8 @@
+//! expect: NX0202 line 7
+//! covers: row.1
+// Reference: A view must not outlive its owner (a view of a local array is returned).
+
+fn local_view() -> View<u8> {
+    let local: [u8; 3] = [1, 2, 3]
+    return local[..2]
+}

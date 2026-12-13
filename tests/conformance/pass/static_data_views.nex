@@ -1,0 +1,18 @@
+//! expect: ok
+//! covers: rule.static-data
+
+enum DecodeError { missing_length, truncated }
+
+fn first_or_empty(input: View<u8>) -> View<u8> {
+    if input.len == 0 {
+        return []
+    }
+    return input[..1]
+}
+
+fn name(e: DecodeError) -> str {
+    return match e {
+        .missing_length => "missing length",
+        .truncated      => "truncated",
+    }
+}

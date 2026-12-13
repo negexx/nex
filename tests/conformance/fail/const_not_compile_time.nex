@@ -1,0 +1,9 @@
+//! expect: NX0701 line 9
+//! covers: rule.const-compile-time
+// Reference: Overflow and constants (a const initializer must be a compile-time expression).
+
+fn read_size() -> usize {
+    return 4
+}
+
+const from_call: usize = read_size()

@@ -1,0 +1,8 @@
+//! expect: NX0207 line 7
+//! covers: rule.mutable-places
+// Reference: Access modes and call sites (total is a let binding, not a mutable place).
+
+fn count_up() {
+    let total: usize = 0
+    total += 1
+}

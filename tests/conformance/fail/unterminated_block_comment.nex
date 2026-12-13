@@ -1,0 +1,7 @@
+//! expect: NX0101 line 7
+//! covers: rule.lexical-errors
+// Reference: Comments (an unterminated block comment is reported at its opening delimiter).
+
+fn f() { }
+
+/* never closed

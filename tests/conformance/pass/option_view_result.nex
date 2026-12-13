@@ -1,0 +1,17 @@
+//! expect: ok
+//! covers: rule.views-through-option
+
+fn first_or_none(items: View<u8>) -> Option<View<u8>> {
+    if items.len == 0 {
+        return .none
+    }
+    return .some(items[..1])
+}
+
+fn head_len(items: View<u8>) -> usize {
+    let first = first_or_none(items)
+    return match first {
+        .some(v) => v.len,
+        .none    => 0,
+    }
+}

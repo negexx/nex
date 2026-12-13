@@ -1,0 +1,17 @@
+//! expect: ok
+//! covers: rule.multi-module
+
+import records
+
+fn first_len(input: View<u8>) -> usize throws(records.DecodeError) {
+    let data = records.payload(input)?
+    return data.len
+}
+
+fn describe(input: View<u8>) -> usize {
+    let r = records.payload(input)
+    return match r {
+        .ok(data) => data.len,
+        .err(_)   => 0,
+    }
+}

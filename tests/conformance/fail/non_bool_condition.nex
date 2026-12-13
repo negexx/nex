@@ -1,0 +1,10 @@
+//! expect: NX0404 line 6
+//! covers: rule.conditions
+// Reference: Conditions and operand types (the condition is a usize, not a bool).
+
+fn empty(input: View<u8>) -> bool {
+    if input.len {
+        return false
+    }
+    return true
+}

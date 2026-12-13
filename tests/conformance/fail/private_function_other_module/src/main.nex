@@ -1,0 +1,9 @@
+//! expect: NX0302 src/main.nex:8
+//! covers: rule.private-items
+// Reference: Private items across modules (helper is not pub in records).
+
+import records
+
+fn main() {
+    print(records.helper())
+}

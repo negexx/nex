@@ -1,0 +1,13 @@
+//! expect: NX0602 line 11
+//! covers: rule.generics-over-views
+// Reference: Generics over views (T would be View<u8>).
+
+fn id<T: Copy>(x: T) -> T {
+    return x
+}
+
+fn view_id() -> usize {
+    let l: [u8; 2] = [1, 2]
+    let v = id(l[..])
+    return v.len
+}
