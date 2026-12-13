@@ -7,7 +7,7 @@ Workflow: ultraflow. Choose a mode before any change:
 
 ## Project
 
-Nex is a proposed native systems language: ahead-of-time compiled, explicit ownership and borrowing, no mandatory runtime or GC. Source of truth: `Nex.md` (design overview, Draft 0.1). It is a design proposal only. There is no working compiler and no benchmark result; don't claim otherwise.
+Nex is a proposed native systems language: ahead-of-time compiled, declared access modes and implicit ownership transfers, no mandatory runtime or GC. Source of truth: `Nex.md` (design overview, Draft 0.2). It is a design proposal only. There is no working compiler and no benchmark result; don't claim otherwise.
 
 - Core questions the language must answer at a glance: who owns the data, what can change, what work a call might perform.
 - Project intent: a long-term, production-grade, high-performance language. Schedule is not a constraint, so prefer verified, pinned and reproducible foundations over shortcuts.
@@ -18,6 +18,8 @@ Nex is a proposed native systems language: ahead-of-time compiled, explicit owne
 - Planned driver: `nex check|build|run|test|fmt|bench`. Roadmap stages 0 to 6 are in `Nex.md`, with no release dates.
 - Companion docs referenced by `Nex.md`: `Systems Language Feature Cost Analysis.md` and `Language Design Review.md`. They are not in this folder yet.
 - Edits to `Nex.md` keep its labels: "Core" is a commitment, "prototype" is a hypothesis, "later" is out of scope for the first implementation.
+
+See the [language reference](../docs/language/reference.md), [feature status](../docs/language/features.md) and [ADR 0003](../docs/decisions/0003-language-surface.md).
 
 ## Commands
 
@@ -55,5 +57,5 @@ Tracker: local. GitHub Issues through gh when this is a GitHub repo, docs/backlo
 - Never commit or print .env files or secrets.
 - Every behaviour change gets a test first where the code allows it.
 - Record architecture decisions as ADRs in docs/decisions/. Keep the current architecture in docs/architecture.md and each stable interface in docs/contracts/.
-- Only ADRs in docs/decisions/ with status accepted bind the project. The recommendations in docs/design-alternatives.md are proposals until an ADR records them.
+- Only ADRs in docs/decisions/ with status accepted bind the project. The [feature catalogue](../docs/language/features.md) distinguishes core decisions from proposed experiments.
 - Keep this file under 200 lines.

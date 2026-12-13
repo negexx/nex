@@ -2,7 +2,9 @@
 
 **A proposed native systems language for writing fast software with explicit control over memory and resources.**
 
-Design overview · Draft 0.1 · 12 December 2026
+Design overview · Draft 0.2 · 13 December 2026
+
+[Language reference](docs/language/reference.md) · [Feature decisions and costs](docs/language/features.md) · [Design changes](docs/decisions/0003-language-surface.md)
 
 Nex aims to make three questions easy to answer when reading a function. **Who owns the data? What can change? What work might this call perform?** The answers should be visible in the types, the operations at the call site and the contracts of the libraries involved.
 
@@ -35,8 +37,9 @@ The performance ambition is to compete with well-written C, C++ and Rust on nati
 9. [Developer tools](#developer-tools)
 10. [Feature costs and trade-offs](#feature-costs-and-trade-offs)
 11. [Performance and verification](#performance-and-verification)
-12. [Roadmap and open decisions](#roadmap-and-open-decisions)
-13. [Design references](#design-references)
+12. [Language and library priorities](#language-and-library-priorities)
+13. [Roadmap and open decisions](#roadmap-and-open-decisions)
+14. [Design references](#design-references)
 
 ## Purpose and scope
 
@@ -83,26 +86,26 @@ When these goals conflict, keep the safe behavior, expose the cost and investiga
 Suppose a record starts with one unsigned byte giving the payload length. The remaining bytes may contain additional records. This function returns a view of the first payload.
 
 ```text
-module records
+// src/records.nex
 
 pub enum DecodeError {
-    MissingLength,
-    Truncated,
+    missing_length,
+    truncated,
 }
 
-pub fn payload(read input: View<u8>) -> Result<View<u8>, DecodeError> {
+pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
     if input.len == 0 {
-        return Err(DecodeError.MissingLength)
+        throw .missing_length
     }
 
     let count = usize(input[0])
     let body = input[1..]
 
     if count > body.len {
-        return Err(DecodeError.Truncated)
+        throw .truncated
     }
 
-    return Ok(body[..count])
+    return body[..count]
 }
 ```
 
@@ -112,20 +115,35 @@ The order of operations matters. Checking the first byte before reading it handl
 
 | Input bytes in hexadecimal | Expected result |
 |---|---|
-| Empty input | `Err(MissingLength)` |
+| Empty input | `.err(.missing_length)` |
 | `00` | An empty view |
 | `03 4E 65 78 FF` | A view of `4E 65 78`, the bytes for “Nex”. The trailing byte remains outside the view |
-| `03 4E 65` | `Err(Truncated)` |
+| `03 4E 65` | `.err(.truncated)` |
 
 The intended cost is constant work to locate the payload, zero heap allocations and zero payload bytes copied, including on failure. The returned descriptor and result tag still occupy space. Whether the optimizer eliminates redundant checks is a separate measurement.
+
+### Tests in the same file
+
+```nex
+test "empty input" {
+    expect.error(payload([]), .missing_length)
+}
+
+test "empty payload" {
+    let bytes = payload([0])?
+    expect.equal(bytes.len, 0)
+}
+```
+
+The parameter supplies the element type of `[]`. The raw result gives `expect.error` its error type. A propagated failure fails the test. See [tests and diagnostics](docs/language/reference.md#tests-and-diagnostics).
 
 ### What the compiler should reject
 
 ```text
-fn inspect(edit packet: Buffer<u8>) -> Result<usize, DecodeError> {
-    let bytes = payload(packet.view())?
+fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+    let bytes = payload(packet)?
     packet.clear()
-    return Ok(bytes.len)
+    return bytes.len
 }
 ```
 
@@ -134,12 +152,12 @@ fn inspect(edit packet: Buffer<u8>) -> Result<usize, DecodeError> {
 ```text
 error[NX0201]  cannot clear packet while the view named bytes is live
 
-    let bytes = payload(packet.view())?
-                        ^^^^^^^^^^^^^ view starts here
+    let bytes = payload(packet)?
+                        ^^^^^^ view starts here
     packet.clear()
     ^^^^^^^^^^^^^^ would invalidate the view
-    return Ok(bytes.len)
-              ^^^^^^^^^ last use of the view
+    return bytes.len
+           ^^^^^^^^^ last use of the view
 
 help  Save the length before clearing the packet.
 ```
@@ -147,11 +165,11 @@ help  Save the length before clearing the packet.
 A valid version retains only the information the caller needs.
 
 ```text
-fn inspect(edit packet: Buffer<u8>) -> Result<usize, DecodeError> {
-    let bytes = payload(packet.view())?
+fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+    let bytes = payload(packet)?
     let size = bytes.len
     packet.clear()
-    return Ok(size)
+    return size
 }
 ```
 
@@ -165,24 +183,24 @@ If decoding fails, `?` propagates the error before the clear. On success, the bo
 
 | Form | Caller grants | Obligation |
 |---|---|---|
-| `read data: T` | Temporary shared access | No conflicting mutation or destruction while borrowed |
+| `data: T` or `read data: T` | Temporary shared access | No conflicting mutation or destruction while borrowed |
 | `edit data: T` | Temporary exclusive access | No overlapping access through another path until the borrow ends |
 | `take data: T` | Ownership of a value | Callee returns it, transfers it or cleans it up |
-| `n: u32` | A copy of a simple value | Original remains available |
+| `take n: u32` | A copy of a `Copy` value | Original remains available |
 | `View<T>` | Read-only access to a contiguous range | Storage and contents remain valid for the view |
 | `ViewMut<T>` | Exclusive access to a range | Cannot be copied into a second active mutable view |
 
-The prototype allows implicit copies of scalar values and other explicitly approved simple types. Resource owners move. A deep copy of a collection is an explicit operation such as `try_clone(alloc)`. Passing an owner to a consuming parameter should be visible at the call site, for example `consume(move job)`. Passing a mutable argument to a free function uses `edit`, as in `inspect(edit packet)`. A method call can borrow its receiver directly if the binding grants the required access.
+Parameter modes are declared. An ordinary call such as `inspect(packet)` grants the mode in the signature. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and approved `Copy` types duplicate in value contexts. A deep copy such as `try_clone(alloc)` remains explicit. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
 
-A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. An optimizer may construct a result directly in its destination.
+A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. Construct same-type fresh results directly in their destination. Treat eliminating relocation of a named local as a separate optimization.
 
 ### Where a returned view comes from
 
 **Prototype.** If a function takes one eligible borrowed input, a returned view inherits that source. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
 
 ```text
-fn select_field(read input: View<u8>, edit scratch: Buffer<u8>)
-    -> Result<View<u8> from input, DecodeError>
+fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+    -> View<u8> from input throws(DecodeError)
 ```
 
 A caller can reuse `scratch` immediately after the call while continuing to read the result. The compiler checks the implementation against the declaration, including every early return. A view into scratch space or a local temporary would violate the contract.
@@ -209,23 +227,52 @@ Arbitrary stored borrows, self-referential values, mutable global state and refe
 
 ### Everyday syntax
 
-**Core.** Use braces for blocks, `let` for immutable bindings, `var` for mutable bindings, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Require explicit public parameter and return types so API changes are visible in reviews.
+**Core.** Use braces for blocks, `let` for immutable bindings initialized at runtime or earlier, `var` for mutable bindings, `const` for required compile-time values, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Public parameter types and non-void returns are explicit. An omitted return type means `void`. Modules follow files, imports bind names explicitly and only the library root publishes package exports.
+
+By [convention](docs/language/reference.md#names-and-identifiers), use `PascalCase` for types and `snake_case` for functions, variables, fields, modules, enum cases and constants. For example, `DecodeError.missing_length` names a case of `DecodeError`.
+
+### Calls and bindings
+
+```nex
+const block_size = 4_096
+
+struct Counter {
+    count: usize,
+
+    fn is_empty() -> bool {
+        return count == 0
+    }
+
+    edit fn reset() {
+        count = 0
+    }
+}
+
+fn main() throws(IoError) {
+    var counter = Counter { count: block_size }
+    counter.reset()
+    let file = File.open("records.bin")?
+    file.close()?
+}
+```
+
+Assume `File` and `IoError` are in scope. Methods have an implicit receiver. Use `self.count` to disambiguate a shadowed field. A plain method reads, `edit fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/language/reference.md#the-main-function).
 
 ```text
 struct UserId { value: u64 }
 struct OrderId { value: u64 }
 
 enum Lookup {
-    Found(UserId),
-    Missing,
-    Unavailable,
+    found(UserId),
+    missing,
+    unavailable,
 }
 
 fn display_code(take result: Lookup) -> u8 {
     return match result {
-        Found(_)    => 0,
-        Missing     => 1,
-        Unavailable => 2,
+        .found(_)    => 0,
+        .missing     => 1,
+        .unavailable => 2,
     }
 }
 ```
@@ -241,16 +288,16 @@ Prefer structs, enums, functions and composition. Defer class inheritance, impli
 | Integers | Fixed-width signed and unsigned types, plus target-sized `usize` and `isize` | Serialization code must choose widths and byte order explicitly |
 | Ordinary integer arithmetic | Trap on overflow in every build mode. Offer checked, wrapping and saturating operations by name | Some operations need extra checks. Programmers can choose different semantics explicitly |
 | Floating point | Begin with `f32` and `f64`. Preserve documented evaluation rules by default | Reassociation and relaxed approximations need explicit permission. Cross-platform bit identity requires separate validation |
-| Arrays | `[T; N]` stores a fixed number of elements inline | No allocator is required. A large local array can exhaust the stack |
+| Arrays | `[T; n]` stores a fixed number of elements inline | No allocator is required. A large local array can exhaust the stack |
 | Indexing | Indexing checks bounds. A fallible `get` returns `Option` | Use fallible access for uncertain input. Keep unchecked access inside audited primitives |
-| Text | `Str` is a borrowed, valid UTF-8 sequence. `String` owns its bytes | Byte offsets require valid character boundaries for text slicing. Use byte views for arbitrary data |
+| Text | `str` is a borrowed, valid UTF-8 sequence. `String` owns its bytes | Byte offsets require valid character boundaries for text slicing. Use byte views for arbitrary data |
 | External data | Native layout is private unless explicitly specified | Define wire encodings independently from in-memory structs |
 
 ### Absence, errors and traps
 
-- `Option<T>` represents a value that may be absent. Safe references are non-null. A non-null pointer may use its unused null representation for `None` where the target and layout contract permit it.
-- `Result<T, E>` represents success or an expected failure. `?` propagates a compatible error. Start with explicit error conversion when error types differ.
-- A discarded `Result` requires explicit acknowledgement. Callers should see where a failure is being ignored.
+- `Option<T>` represents a value that may be absent. Safe references are non-null. A non-null pointer may use its unused null representation for `.none` where the target and layout contract permit it.
+- `-> T throws(E)` is sugar for `-> Result<T, E>`. Omitting `-> void` in `fn save() throws(IoError)` gives `Result<void, IoError>`. Success returns the payload or falls through for void. `throw .failed` returns the error variant. A raw call yields the result. No exception unwinding is required.
+- Use `?` per fallible step, handle the raw result with `match` or `catch`, or write `_ = save()` to explicitly ignore it. A bare unhandled result is an error. Conversion between error domains must be explicit.
 - A trap represents a violated program invariant. It terminates the first runtime with a diagnostic when possible. Malformed files, I/O failures and allocation exhaustion should have recoverable APIs.
 
 Use a single recoverable-error mechanism initially. An error enum containing an offset and a reason can be allocation-free. A large error payload can enlarge every returned result. Format human-readable messages at the outer boundary, where the application can choose an output buffer and a language.
@@ -264,10 +311,9 @@ Use a single recoverable-error mechanism initially. An error enum containing an 
 A borrowed view, a fixed array and a growable buffer serve different purposes. Their names and APIs should tell the programmer when memory can move.
 
 ```text
-fn append_marker(edit bytes: Buffer<u8>) -> Result<unit, AllocError> {
+fn append_marker(edit bytes: Buffer<u8>) throws(AllocError) {
     bytes.try_reserve(1)?
     bytes.push_reserved(0xFF)
-    return Ok(())
 }
 ```
 
@@ -485,7 +531,7 @@ The estimates below assume a small team reusing a native backend. **Low** means 
 
 A zero-allocation function can still copy a megabyte. A constant-time operation can block on a lock. A generic abstraction with no indirect calls can cause instruction-cache misses. A function that merely returns can trigger a chain of destructors.
 
-For that reason, library documentation should describe the dimensions that matter for each operation. For `Buffer.try_reserve`, document when it allocates, how many elements might move, which views it invalidates and what remains true after failure. For `payload`, document the returned view's source, length validation and absence of copying.
+For that reason, library documentation should describe the dimensions that matter for each operation. For `buffer.try_reserve`, document when it allocates, how many elements might move, which views it invalidates and what remains true after failure. For `payload`, document the returned view's source, length validation and absence of copying.
 
 ### Where a small team should spend its time
 
@@ -511,18 +557,17 @@ The 5% threshold is an investigation trigger. If results vary more than the prop
 ### What a hot loop should look like
 
 ```text
-enum MathError { LengthMismatch }
+enum MathError { length_mismatch }
 
-fn add(read a: View<f32>, read b: View<f32>, edit dst: ViewMut<f32>)
-    -> Result<unit, MathError> {
+fn add(a: View<f32>, b: View<f32>, edit dst: ViewMut<f32>)
+    throws(MathError) {
     if a.len != dst.len || b.len != dst.len {
-        return Err(MathError.LengthMismatch)
+        throw .length_mismatch
     }
 
     for i in 0..dst.len {
         dst[i] = a[i] + b[i]
     }
-    return Ok(())
 }
 ```
 
@@ -559,6 +604,14 @@ Maintain tests for programs that must compile **and** programs that must fail. A
 
 Use generated inputs to test the parser, type checker and decoder. Compare the decoder against a small reference implementation for every possible one-byte length and boundary case. Test unsafe library internals with available memory diagnostics. Treat crashes in the compiler and disagreements between build modes as release blockers for the affected feature.
 
+## Language and library priorities
+
+[Feature decisions](docs/language/features.md) tracks the C# 12–14 and C++11–26 options, their costs, alternatives and validation. These are Nex language and library influences. The compiler stays on C++23.
+
+- **Core.** Specify evaluation order, direct construction, checked arithmetic, borrowed UTF-8, contextual literals and precise cleanup before optimizing. Prefer declared interfaces and static calls. Keep implicit conversions limited to safe built-in borrows and literal typing.
+- **Prototype.** Test bounded constant evaluation, fixed-capacity collections, allocation-free parsing and formatting, allocator failure, caller locations and a single-file workflow. Prioritize actual users of each API.
+- **Later.** Compare lazy iteration with hand-written loops, borrowed callbacks with specialization, and portable SIMD with automatic vectorization. Require explicit evidence before adding reflection, async execution, richer sharing or parallel scheduling.
+
 ## Roadmap and open decisions
 
 ### Milestones
@@ -591,7 +644,7 @@ Before declaring a stable release, document language compatibility, package vers
 
 ## Design references
 
-The [decision guide](docs/design-alternatives.md) compares alternatives for the proposed language and toolchain. The original research and its review are separate background documents.
+The [feature catalogue](docs/language/features.md) records the costs and priorities of proposed features. [ADR 0002](docs/decisions/0002-cpp23-compiler.md) explains the compiler toolchain choice.
 
 - *Systems Language Feature Cost Analysis* surveys candidate features and language ecosystems.
 - *Language Design Review* checks central claims, identifies misleading comparisons and proposes experiments.

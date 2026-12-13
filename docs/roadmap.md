@@ -1,6 +1,6 @@
 # Nex implementation roadmap
 
-The [language overview](../Nex.md) defines the goals. The [architecture](architecture.md) describes the C++23 implementation, and the [master plan](specs/2026-12-12-nex-master-plan.md) holds the detailed acceptance checklist. Slice 0 is documented. The remaining work is planned.
+The [language overview](../Nex.md) defines the goals. The [architecture](architecture.md) describes the C++23 implementation, and the [master plan](specs/2026-12-12-nex-master-plan.md) holds the detailed acceptance checklist. Slice 0 is documented. Slice 1 has started with the [Basic concepts reference](language/reference.md). Its full grammar, corpus and review remain open. [ADR 0003](decisions/0003-language-surface.md) records the current language choices.
 
 A throwaway probe on 12 December 2026 built and ran a checked addition through LLVM 23.1.7's C++ API (see the [verified toolchain](architecture.md#verified-local-toolchain)). Slice 10 reproduces it inside the repository.
 
@@ -29,3 +29,12 @@ The first end-to-end milestone is slice 11. A C application calls a checked Nex 
 Slices 6 and 7 can proceed independently after type checking. Finish both before signing off generic ownership tests. Slices 13 and 14 can also proceed independently. Validate their combined cache behavior in slice 15.
 
 The first implementation work follows the conformance corpus. A host-toolchain smoke test alone does not complete slice 2. Passing compiler tests does not establish Nex performance.
+
+## Feature placement
+
+The [C# and C++ catalogue](language/features.md) tracks options, alternatives and cost checks. Only the master plan's exit conditions gate a slice.
+
+- **1–5.** Specify the call syntax, file modules, test blocks, default read access, contextual inference, constant bindings, typed errors and explicit discard. Keep source locations.
+- **6–11.** Check interface constraints and implicit transfers, preserve evaluation order, construct fresh results into destination storage, and test the hosted error adapter alongside the C demonstration.
+- **12–15.** Validate resource helpers, bounded containers, allocator failures, borrowed UTF-8, numeric conversion, compile-time evaluation, standalone files and expectation diagnostics. Benchmark direct construction, borrowed views and the cost of checks.
+- **16 and beyond.** Evaluate closures and lazy pipelines, borrowed dynamic calls, enhanced allocator lifetimes, SIMD, reflection, contracts and concurrency independently. Keep the compiler baseline at C++23.

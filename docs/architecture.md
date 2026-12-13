@@ -1,6 +1,6 @@
 # Nex compiler architecture
 
-**Status** · Planned architecture for [Nex Draft 0.1](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. No compiler targets have been implemented yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
+**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. No compiler targets have been implemented yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
@@ -16,6 +16,21 @@ Nex files → source snapshots → tokens → syntax trees → declarations and 
 ```
 
 For example, the checker exports the fact that `payload` returns a view into its input. A caller in another module cannot clear that input before the view's last use. For a valid caller, lowering inserts cleanup on both the success and error paths. Both the interpreter and the native backend consume that explicit behavior. Compare them against independent decoder cases to catch mistakes shared by both paths.
+
+## Language decisions in the pipeline
+
+[ADR 0003](decisions/0003-language-surface.md) sets the call and binding rules. The [language reference](language/reference.md) defines user-facing behavior. The [feature catalogue](language/features.md) separates experiments from the compiler baseline.
+
+| Stage | Required information and checks |
+|---|---|
+| Frontend | Parse a single dot for member access. Resolve the base as a type (`File.open`), value (`file.close`) or module (`records.payload`). Infer leading-dot cases from context. Resolve implicit fields after lexical bindings. Record explicit imports and package-root re-exports |
+| Typed interface | Export receiver and parameter modes, `void` defaults, error type, view origin, constant dependencies and interface implementations. Recheck clients after any contract change |
+| Analysis | Default to shared access, infer call effects from declarations and record implicit moves at source ranges. Check `var` access, `const` evaluation, ignored results and contextual literal storage |
+| Control flow | Normalize `throws(E)` into one result representation. Expand `?` into success and failure edges. Evaluate arguments and initializers left to right. End caller ownership before either outcome of a consuming call |
+| IR and backend | Represent result destinations directly. Distinguish direct construction from relocation. Lower cleanup on ordinary exits, propagate errors as values and keep traps separate. No Nex exception personality is required |
+| Driver and tests | Generate a hosted entry adapter for fallible main, mapping success to 0 and failures to 1 after cleanup. Record expectations at the caller. Exclude test bodies from production output. Keep C exports separate from Nex visibility |
+
+The [language documentation](language/README.md) is maintained directly in Markdown.
 
 ## CMake targets and data flow
 

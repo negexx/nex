@@ -10,7 +10,7 @@ Nex needs a checker that can run independently of native code generation and a b
 
 ## Decision
 
-Use C++23 for the compiler and LLVM's C++ API directly inside a dedicated backend. Build with CMake and Ninja. Use CTest for compiler tests and maintain an LLVM-free checker configuration. See the [architecture](../architecture.md) and [alternatives](../design-alternatives.md#i1-implementation-language).
+Use C++23 for the compiler and LLVM's C++ API directly inside a dedicated backend. Build with CMake and Ninja. Use CTest for compiler tests and maintain an LLVM-free checker configuration. See the [architecture](../architecture.md).
 
 ## Consequences
 

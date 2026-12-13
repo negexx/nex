@@ -1,6 +1,6 @@
 # Nex master plan (project-level spec)
 
-Status: APPROVED by the user on 2026-12-12. Slice 0 is done. Source of truth for the language: `Nex.md` (Draft 0.1, 12 December 2026).
+The project plan was approved 12 December 2026. Slice 0 is done. The [Draft 0.2 overview](../../Nex.md), [Basic concepts](../language/reference.md) and [ADR 0003](../decisions/0003-language-surface.md) incorporate the 13 December design revision. Slice 1 has begun. The [feature catalogue](../language/features.md) distinguishes initial requirements from later options.
 
 Build the [Nex compiler](../../Nex.md) in **C++23**. Use LLVM's native C++ API to produce libraries and executables from checked Nex programs. [ADR 0002](../decisions/0002-cpp23-compiler.md) records the implementation choice. The [architecture](../architecture.md) defines target boundaries and the [roadmap](../roadmap.md) maps milestones to these slices.
 
@@ -14,7 +14,7 @@ Why: `Nex.md` is a design proposal with no code. The stated first demonstration 
 
 ## Constraints
 
-- Language semantics come from `Nex.md`. Where it is silent or ambiguous (for example the formal grammar, `unit`, the `from` syntax), the slice that needs the answer records it as an ADR in `docs/decisions/` and updates the language reference.
+- Language semantics come from `Nex.md`. Where it is silent or ambiguous (for example the full grammar or the limits of origin inference), the slice that needs the answer records it as an ADR in `docs/decisions/` and updates the language reference.
 - Build the C++23 compiler with CMake and Ninja. Run compiler tests through CTest. Only `nex_llvm` may depend directly on LLVM. The check-only configuration requires no LLVM development package. First target Windows x86-64 (Microsoft ABI), second Linux x86-64 (System V ABI).
 - Toolchain baseline, verified 12 December 2026 with a throwaway probe (LLVM 23.1.7 development package, MSVC 19.51, `clang-cl` 23.1.7, vcpkg-provided zlib, zstd and libxml2): see [verified local toolchain](../architecture.md#verified-local-toolchain). Pin versions in a vcpkg manifest and CMake presets. Keep machine-specific paths out of tracked files.
 - Docs locations: `docs/architecture.md` (current architecture), `docs/roadmap.md`, `docs/contracts/` (stable interfaces), `docs/decisions/` (ADRs), `docs/specs/` (specs). No `ARCHITECTURE.md` or `ROADMAP.md` at the project root.
@@ -63,6 +63,7 @@ Blocked by: none.
 
 ### 1. Language reference and conformance corpus (Stage 0)
 Blocked by: 0.
+- [x] [Basic concepts](../language/reference.md#basic-concepts) covers all 18 index rows.
 - [ ] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
 - [ ] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
 - [ ] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
@@ -81,6 +82,7 @@ Blocked by: 1.
 
 ### 3. Lexer and parser
 Blocked by: 2.
+- [ ] Distinguish member access `.`, ranges `..`, contextual variants, `?`, `_ =`, `const`, `throws`, implicit receivers and named `test` blocks. Check digit separators, binary literals and multiline declaration boundaries.
 - [ ] Implement a handwritten lexer, recursive descent for declarations and statements, and Pratt parsing for expressions. Test precedence, associativity and recovery.
 - [ ] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
 - [ ] Syntax errors recover and report more than one error per file where independent.
@@ -89,7 +91,7 @@ Blocked by: 2.
 
 ### 4. Names and modules
 Blocked by: 3.
-- [ ] Imports, `pub` visibility and declarations resolve across multiple files in one package.
+- [ ] Resolve file modules, selective and aliased imports, `pub` declarations and re-exports. Test collisions, cycles, implicit field lookup, `self` shadowing and dot lookup on types, values and modules (`File.open`, `file.close`, `records.payload`).
 - [ ] Unresolved names, duplicate declarations and private-item use produce diagnostics with codes and locations.
 - [ ] A module interface (public items with explicit parameter and return types) and a dependency graph can be printed.
 - [ ] A minimal `nex.toml` identifies the package and its source files.
@@ -97,26 +99,26 @@ Blocked by: 3.
 ### 5. Type checking
 Blocked by: 4.
 - [ ] Local inference, nominal struct types (`UserId` and `OrderId` not interchangeable), enums, `match` exhaustiveness, `Option`, `Result` and `?` check per `Nex.md`.
-- [ ] Explicit integer widths and conversions, trap-on-overflow arithmetic typing, `View<T>`, `[T; N]`, bounds-checked indexing and `get` type-check.
-- [ ] Public functions require explicit parameter and return types, and violations are reported.
-- [ ] A discarded `Result` without acknowledgement is reported.
+- [ ] Explicit integer widths and conversions, trap-on-overflow arithmetic typing, `View<T>`, `[T; n]`, bounds-checked indexing and `get` type-check.
+- [ ] Require public parameter types and non-void result types. Omission means `void`. Validate `let`, `var`, required `const` evaluation and contextual array and enum literals.
+- [ ] `throws(IoError)` without a payload produces `Result<void, IoError>`. Test value returns, void fall-through, `throw`, raw results, explicit error conversion and propagation. Require handling or intentional `_ = expr`.
 - [ ] The `payload`, `display_code` and `add` programs type-check. Mismatches and non-exhaustive matches in `fail/` produce the expected codes.
 
 ### 6. Generics with constraints
 Blocked by: 5.
-- [ ] Generic bodies are checked against declared constraints (`Ordered + Copy`).
+- [ ] Generic bodies are checked against declared constraints (`Ordered + Copy`). Confirm mode and error compatibility for declared interfaces. Reject accidental conformance.
 - [ ] `min<T: Ordered + Copy>` checks. A type without ordering is rejected at the call with a diagnostic. Float ordering requires an explicit policy.
 - [ ] Reachable instances are enumerated and listed. Code generation is not part of this slice.
 
 ### 7. Control-flow form
 Blocked by: 5.
-- [ ] Each function lowers to an explicit control-flow graph with branches, initialization, moves and early returns.
+- [ ] Each function lowers to an explicit control-flow graph with branches, left-to-right initialization, implicit transfers, short-circuiting and early returns.
 - [ ] The graph can be printed (`nex check --emit=cfg` or similar) and is deterministic.
 - [ ] Source locations survive into every node.
 
 ### 8. Ownership and borrow checking
 Blocked by: 7 (and 6 for generic bodies).
-- [ ] `read`, `edit` and `take` rules, move tracking, use after move, and moves merged across branches are enforced.
+- [ ] Check default `read`, exclusive `edit` and consuming `take` on parameters and receivers. Reject use after implicit move, including after `file.close()` on either outcome. Test branch merges, temporary lifetimes and reinitialization.
 - [ ] Returned-view origins are inferred for one eligible input, declared with `from input` otherwise, and checked on every return path, including through `Result` and `Option`, matching and subviews.
 - [ ] Origins are exported in the module interface and checked across modules without reading implementations.
 - [ ] Whole-owner conflicts are reported with `NX0201`-style diagnostics showing where the view starts, the conflicting access and the last use.
@@ -125,6 +127,7 @@ Blocked by: 7 (and 6 for generic bodies).
 
 ### 9. Cleanup, lowering and reference interpreter
 Blocked by: 8.
+- [ ] Compare direct return construction and named-local relocation. Test partially evaluated argument lists, deliberate discard and failing close for exactly-once cleanup.
 - [ ] Cleanup runs in reverse initialization order on normal exit, early return and propagated errors, exactly once, with moved values cancelled.
 - [ ] Checked operations and traps are lowered. A typed Nex IR can be printed (`--emit=ir`).
 - [ ] A small interpreter runs the IR so optimized output can later be compared against it.
@@ -135,6 +138,7 @@ Blocked by: 9.
 - [ ] Configure the [native build](../architecture.md#native-build) with `NEX_ENABLE_LLVM=ON`. Reproduce the 12 December 2026 probe inside the repository. Pin the verified LLVM release (23.1.7 was probed) and document discovery of its CMake package, SDK and linker, including the zlib, zstd and DIA SDK handling in the [verified toolchain](../architecture.md#verified-local-toolchain). Decide whether to add an assertion-enabled LLVM build for Debug. Confirm that the checker build still works without LLVM.
 - [ ] Use the LLVM C++ API to generate a checked addition, verify its IR, emit an x86-64 COFF object and link it to a C test host. Exercise success and overflow in separate processes.
 - [ ] `nex build` emits an object file and links a library and an executable for Windows x86-64.
+- [ ] Test hosted `fn main() throws(E)` with success, failed open and failed close. Check statuses 0 and 1, error output and cleanup before reporting.
 - [ ] Scalar arithmetic with overflow traps, slices, result layout and traps run natively and agree with the interpreter on the conformance programs.
 - [ ] `--emit=ir` and `--emit=asm` work. Debug and release modes both build.
 
@@ -149,7 +153,7 @@ Blocked by: 10.
 Blocked by: 11.
 - [ ] `core` provides scalar operations, slices, arrays, options, results and formatting into existing storage with no heap dependency.
 - [ ] `alloc` provides `Buffer` with an allocator handle, `try_reserve`, `push_reserved`, `try_push` and `try_clone(alloc)`.
-- [ ] User-defined resource types with cleanup work.
+- [ ] Test user-defined cleanup, `File.open(path)?`, `file.close()?`, swap, replacement and fixed-capacity overflow. Validate `str` conversion and numeric formatting into bounded storage.
 - [ ] Injected allocation failure at each allocation point leaves no leak and no double cleanup. `try_reserve` beyond addressable capacity returns an error before any wrap.
 - [ ] `payload` and `inspect` programs from `Nex.md` work against `Buffer`.
 
@@ -162,7 +166,8 @@ Blocked by: 12.
 ### 14. Developer release (Stage 4)
 Blocked by: 12.
 - [ ] `nex new`, `nex fmt`, `nex test` (including expected compile failures) and `nex build --timings` work. A fresh checkout builds and tests the sample package with documented commands.
-- [ ] `nex.toml` and `nex.lock` with local packages.
+- [ ] `nex.toml` and `nex.lock` with local packages. Check standalone file operation and package-root visibility across packages.
+- [ ] Run named test blocks with `expect.error(payload([]), .missing_length)` and `expect.equal`. Check failure locations, propagation and omission from production output.
 - [ ] Incremental builds cache parse, interface, generic and object results separately. A cached build agrees with a clean build across generated edit sequences.
 - [ ] `nex fmt` is deterministic, preserves comments, and a second pass changes nothing.
 - [ ] `nex check` p95 on the 10,000-line fixture is measured and published, whatever the result.
@@ -197,6 +202,6 @@ Slice 0 documents the proposed system. Slice 1 establishes the language referenc
 ## Open questions
 
 Deferred to the slice that needs the answer (not blocking this plan):
-- Slice 1: formal grammar details, the `unit` type, `from` clause syntax, the diagnostic code numbering scheme.
+- Slice 1 completes grammar, statement continuation, origin-clause edge cases and the diagnostic code numbering scheme. Omitted results already mean `void`.
 - Slice 10 confirms the pinned LLVM release (23.1.7 was probed), whether to add an assertion-enabled Debug LLVM, and LLD versus the platform linker.
 - Slice 12: allocator handle representation.
