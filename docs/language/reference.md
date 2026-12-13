@@ -1096,7 +1096,7 @@ fn run() throws(IoError) {
 
 ### Take arguments of failing calls
 
-**Draft.** A `take` parameter is consumed even when the call fails, as `close` shows. `try_push(take value: T)` and `push_reserved(take value: T)` follow the same rule. After `files.try_push(file)?` a non-`Copy` `file` is moved, whether the call succeeded or failed. On success the buffer owns the element. On failure the callee cleans the value up exactly once, and the caller does not clean it up again. A `Copy` value is copied, and the original stays usable. A trap in `push_reserved` promises no cleanup.
+**Draft.** A `take` parameter is consumed even when the call fails, as `close` shows. `try_push(take value: T)` and `push_reserved(take value: T)` follow the same rule. After `files.try_push(file)?` a non-`Copy` `file` is moved, whether the call succeeded or failed. On success the buffer owns the element. On failure the callee cleans the value up exactly once, and the caller does not clean it up again. A `Copy` value is copied, and the original stays usable. A trap in `push_reserved` promises no cleanup. A `take` argument in the scrutinee of a `match` moves when the scrutinee is evaluated, before any arm runs. So in `match files.try_push(file) { ... }` the binding `file` is already moved in every arm, the `.err` arm included, and a use of it there is NX0203, reported at that use.
 
 ```nex
 fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
@@ -1108,6 +1108,13 @@ fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
 fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
     files.try_push(file)?
     touch(file)                         // rejected (NX0203): try_push took file, whether or not it failed
+}
+
+fn store_match(edit files: Buffer<File>, take file: File) {
+    match files.try_push(file) {
+        .ok()   => { }
+        .err(_) => touch(file)          // rejected (NX0203): file moved when the scrutinee was evaluated, before this arm ran
+    }
 }
 ```
 
