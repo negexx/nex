@@ -188,4 +188,14 @@ Two branch reviews (an Opus 5.5 reviewer and the GPT-6.3 Astra report in [slice-
 
 All 24 predictions match the headers (verdict, code and line). The reviewer was medium confident on one case and asked for one rule to be stated: a `take` argument in a `match` scrutinee moves before any arm runs (`fail/use_after_failed_try_push`). The reference now says so. The reviewer also noted that `fail/nested_move_in_call` and `fail/nested_edit_in_call` put the call and the later argument on one line, so their line numbers do not test the "reported at the later argument" rule, and that the two `row7` revisions cannot be told apart by acceptance, so the check of different output belongs to a runner in a later slice.
 
-The earlier 80 programs were not re-predicted after rounds 5 and 6. The authors of those rounds re-read every corpus program against the new rules and found no expectation that changes, but that is the same-author check, not a blind one.
+Round 4 below repeats the blind prediction for every program after the last reference change.
+
+## Round 4 (all 103 programs, final reference)
+
+After reference commit `3393468` (the last change to the reference) and corpus commit `15bf7e4`, three fresh reviewer agents, blind and on a new shuffle, predicted all 103 programs (36 pass, 67 fail) from the reference and the registry alone.
+
+All 103 predictions match the headers (verdict, code and line). No program was undecidable and none had a second error. Two cases were medium confidence (error type identity through a private import, and a `0xFFFF_FFFF_FFFF_FFFF` literal as `usize`).
+
+Soft spots the reviewers named that no verdict depended on, left open on purpose: the reference does not state the largest `usize` literal outright (it only says 64 bits on the first targets); unused imports are never mentioned; the reporting token for `from a, b` and the line of a multi-line struct literal for NX0407 are decided by the general NX0102 and NX0407 rules, and no program has a multi-line case; an integer literal as the value of a generic `T` parameter relies on the integer-literal context rule. A future reference edit may state them.
+
+The limits stand: the reviewers are the same model family as the author, and no compiler or parser has checked any program.

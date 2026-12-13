@@ -1,6 +1,6 @@
 # Conformance corpus
 
-Status: slice 1. The corpus holds 80 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker validates the corpus format only. No Nex compiler exists, so no compiler has checked any program in this corpus.
+Status: slice 1. The corpus holds 103 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker validates the corpus format only. No Nex compiler exists, so no compiler has checked any program in this corpus.
 
 - Format: [conformance-corpus.md](../../docs/contracts/conformance-corpus.md)
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
