@@ -25,7 +25,7 @@ See the [language reference](../docs/language/reference.md), [feature status](..
 
 ## Commands
 
-The repository is documentation-only. Once slice 2 adds the root CMake project, use these planned commands in a configured C++23 developer shell.
+The repository has no compiler yet. The only code is the corpus checker `corpus_lint` under `tests/conformance/tools/`; its strict build, test and run commands are in [the conformance README](../tests/conformance/README.md), and it must pass on the corpus before a corpus change is done. Once slice 2 adds the root CMake project, use these planned commands in a configured C++23 developer shell.
 
 ```sh
 cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_ENABLE_LLVM=OFF
