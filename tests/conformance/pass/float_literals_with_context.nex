@@ -1,0 +1,17 @@
+//! expect: ok
+//! covers: rule.float-literal-context
+
+fn scaled(x: f32) -> f32 {
+    let half: f32 = 0.1
+    return x * 2.5
+}
+
+fn typed() -> f32 {
+    let x: f32 = 2.5
+    return x
+}
+
+fn big() -> f64 {
+    let n: f64 = 1e9
+    return n
+}

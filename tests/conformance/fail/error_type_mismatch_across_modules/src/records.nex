@@ -1,0 +1,8 @@
+pub enum DecodeError { missing_length, truncated }
+
+pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+    return input[1..]
+}

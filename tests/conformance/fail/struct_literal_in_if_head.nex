@@ -1,0 +1,12 @@
+//! expect: NX0102 line 8
+//! covers: rule.head-restriction
+// Reference: Statements (the head restriction reads Point { as the end of the if head, so the literal needs parentheses).
+
+struct Point { x: u32 }
+
+fn at_one(p: Point) -> bool {
+    if p == Point { x: 1 } {
+        return true
+    }
+    return false
+}

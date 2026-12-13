@@ -1,0 +1,11 @@
+//! expect: NX0303 line 9
+//! covers: rule.duplicate-function
+// Reference: Duplicate declarations (parse is already declared in this module, and functions are not overloaded).
+
+fn parse(input: View<u8>) -> u8 {
+    return input[0]
+}
+
+fn parse(input: View<u8>, i: usize) -> u8 {
+    return input[i]
+}

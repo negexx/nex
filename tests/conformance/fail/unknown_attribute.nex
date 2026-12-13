@@ -1,0 +1,6 @@
+//! expect: NX0301 line 5
+//! covers: rule.unknown-attribute
+// Reference: Attributes (the first version knows only repr and export).
+
+@no_such_attribute
+struct Header { length: u8 }

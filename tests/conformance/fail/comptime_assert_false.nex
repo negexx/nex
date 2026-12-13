@@ -1,0 +1,6 @@
+//! expect: NX0703 line 6
+//! covers: rule.comptime-assert
+// Reference: Compile-time assertions (the condition block_size == 0 is false).
+
+const block_size: usize = 4_096
+comptime assert(block_size == 0)

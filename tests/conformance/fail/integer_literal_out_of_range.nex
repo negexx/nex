@@ -1,0 +1,8 @@
+//! expect: NX0403 line 6
+//! covers: rule.integer-literal-range
+// Reference: Integer literals (256 does not fit u8).
+
+fn too_big() -> u8 {
+    let small: u8 = 256
+    return small
+}

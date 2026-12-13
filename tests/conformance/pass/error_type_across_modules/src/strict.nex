@@ -1,0 +1,6 @@
+import records.{DecodeError, payload}
+
+pub fn checked_len(input: View<u8>) -> usize throws(DecodeError) {
+    let data = payload(input)?
+    return data.len
+}

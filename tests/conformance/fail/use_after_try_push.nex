@@ -1,0 +1,12 @@
+//! expect: NX0203 line 11
+//! covers: rule.take-failing-call
+// Reference: Take arguments of failing calls (try_push took file, whether or not it failed).
+
+import std.fs.{File}
+
+fn touch(file: File) { }
+
+fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
+    files.try_push(file)?
+    touch(file)
+}

@@ -1,0 +1,5 @@
+import a
+
+pub fn from_b() -> u32 {
+    return 2
+}

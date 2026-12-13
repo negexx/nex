@@ -1,0 +1,8 @@
+//! expect: NX0101 line 6
+//! covers: rule.bad-digit-separator
+// Reference: Lexical and syntax errors (a trailing underscore is a bad digit separator, reported at the number token).
+
+fn size() -> usize {
+    let n: usize = 1_
+    return n
+}

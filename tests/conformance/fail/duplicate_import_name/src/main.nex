@@ -1,0 +1,6 @@
+//! expect: NX0303 src/main.nex:6
+//! covers: rule.duplicate-import
+// Reference: Duplicate declarations (version is already bound by the first import).
+
+import records.{version}
+import other.{version}

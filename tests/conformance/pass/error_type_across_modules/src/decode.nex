@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.error-type-across-modules
+
+import records
+import strict
+
+fn first_len(input: View<u8>) -> usize throws(records.DecodeError) {
+    if input.len > 8 {
+        throw .truncated
+    }
+    let n = strict.checked_len(input)?
+    return n
+}

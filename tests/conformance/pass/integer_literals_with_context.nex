@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.integer-literal-context, rule.usize-width
+
+fn literals(n: usize) -> usize {
+    let small: u8 = 255
+    let next = n + 1
+    return next
+}
+
+fn big() -> usize {
+    let n: usize = 5_000_000_000
+    return n
+}
