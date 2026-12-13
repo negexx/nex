@@ -647,6 +647,55 @@ TEST(RenderText, LongLineShowsAWindowAroundASpanAtTheEnd) {
     EXPECT_LT(out.size(), 1024U);
 }
 
+// count copies of the characters in unit.
+[[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
+    std::string out;
+    for (std::size_t index = 0; index < count; ++index) {
+        out += unit;
+    }
+    return out;
+}
+
+TEST(RenderText, LongLineOfTwoByteCharactersShowsTheWindowInCellsNotBytes) {
+    nex::SourceMap map;
+    constexpr std::string_view kEAcute{"\xC3\xA9"};
+    // 400 two-byte cells, an x, then 400 more. The x is cell 401 and starts at byte offset 800.
+    const auto file =
+        map.add("w.nex", repeated(kEAcute, 400) + "x" + repeated(kEAcute, 400) + "\n").value();
+
+    // The window starts 80 cells before the x, at cell 320, which is byte 640, and holds 240 cells:
+    // 80, the x, and 159. Using the cell number 320 as a byte offset would start it at cell 160.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 800, .end = 801})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:1:401\n"
+              "  |\n"
+              "1 | ..." +
+                  repeated(kEAcute, 80) + "x" + repeated(kEAcute, 159) +
+                  "...\n"
+                  "  | " +
+                  std::string(83, ' ') + "^\n");
+}
+
+TEST(RenderText, LongLineOfThreeByteCharactersShowsTheWindowInCellsNotBytes) {
+    nex::SourceMap map;
+    constexpr std::string_view kEuro{"\xE2\x82\xAC"};
+    // 300 three-byte cells, then an x at byte offset 900. It is the last cell.
+    const auto file = map.add("w.nex", repeated(kEuro, 300) + "x\n").value();
+
+    // The window starts 80 cells before the x, at cell 220, which is byte 660, and runs to the end
+    // of the line, so there are dots before it and none after. Using the cell number 220 as a byte
+    // offset would start it inside a character.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 900, .end = 901})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:1:301\n"
+              "  |\n"
+              "1 | ..." +
+                  repeated(kEuro, 80) +
+                  "x\n"
+                  "  | " +
+                  std::string(83, ' ') + "^\n");
+}
+
 TEST(RenderText, LongSpanShowsOneCaretPerCellOfTheWindow) {
     nex::SourceMap map;
     const auto file = map.add("w.nex", std::string(100000, 'a') + "\n").value();
