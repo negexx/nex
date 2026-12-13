@@ -813,11 +813,14 @@ fn dup(take packet: Buffer<u8>) {
 | An argument for a `take` parameter, or the receiver of a `take fn` | `consume(packet)`, `file.close()` |
 | The initializer of a binding | `let moved = packet`, `var slot = packet` |
 | The right side of an assignment | `slot = packet`, `holder.buf = packet` |
-| The operand of `return` | `return packet` |
+| The operand of `return` or `throw`, and the expression of an expression body | `return packet`, `throw failure`, `fn take_it(take packet: Buffer<u8>) -> Buffer<u8> => packet` |
 | The operand of `?`, the operand of an explicit discard `_ =`, and the operand and the fallback of `catch`, when it is a bare binding | `r?`, `_ = r`, `r catch fallback` |
+| The value expression of a `match` arm, and a parenthesized expression, when it is a bare binding | `.some(_) => packet`, `(packet)` |
 | A field initializer of a struct literal, an element of an array literal, or the payload of a case | `Holder { buf: packet }`, `[packet]`, `.some(packet)` |
 
 Any other mention of a binding is a use that does not move it. Passing it to a `read` or `edit` parameter, reading `packet.len`, indexing and forming a view are such uses.
+
+**Draft.** Every expression value is produced into a new owner, such as a binding, an argument, an operand or a field, or it is discarded with `_ =`. So a transfer site stays a transfer site when its expression is the value of a larger one. The value expression of a `match` arm, a parenthesized expression, and the operand and fallback of `catch` pass their position through. A bare non-`Copy` binding in one of them moves exactly when the enclosing expression's value is used, which is always. In `let kept = match flag { .some(_) => a, .none => b }`, `a` moves when the first arm is taken and `b` moves when the second is. An arm that is not taken moves nothing. After the `match`, a binding is moved if any arm moved it (see [moves across branches](#moves-across-branches)). The scrutinee is not a transfer site, because its patterns bind only `Copy` payloads, so nothing moves out of it. No other position holds a value. A block arm yields no value in the first version, since its type is `void` (see [exhaustive match](#exhaustive-match)), and a bare name that is a statement of a block is NX0103, so a block has no tail value that could move a binding. `if` is a statement and has no value form. The operators of the first version apply to scalars only, so an operand never moves a non-`Copy` value.
 
 **Draft.** Arguments are evaluated left to right, and the receiver comes first. A `take` argument moves its binding when that argument is evaluated, not when the call starts. A later argument of the same call that mentions the binding is therefore a use after move (NX0203), reported at that later argument. A `Copy` value that an earlier argument read out of the binding, as in `sized(packet.len, packet)`, is not affected. [Edit exclusivity](#edit-exclusivity) gives the other argument combinations.
 
@@ -840,6 +843,13 @@ fn sizes(take packet: Buffer<u8>) {
 fn unwrap(take r: Result<File, IoError>) throws(IoError) {
     let file = r?                 // r moves, and file holds the payload
     file.close()?
+}
+
+fn choose(take a: File, take b: File, flag: Option<u8>) -> File {
+    return match flag {
+        .some(_) => a,            // a moves when this arm is taken
+        .none    => b,            // b moves when this arm is taken
+    }                             // nothing uses a or b afterwards
 }
 ```
 
@@ -868,6 +878,14 @@ fn discard_then_unwrap(take r: Result<File, IoError>) throws(IoError) {
 fn unwrap_read(r: Result<File, IoError>) throws(IoError) {
     let file = r?                 // rejected (NX0211): r is a read parameter, so ? cannot move it out
     file.close()?
+}
+
+fn example(take file: File, flag: Option<u8>) {
+    _ = match flag {
+        .some(_) => file,         // file moves when this arm is taken
+        .none    => file,         // and when this arm is taken
+    }
+    _ = file.close()              // rejected (NX0203): every arm moved file
 }
 
 fn open_it(r: Result<File, IoError>) {
@@ -909,7 +927,7 @@ fn twice(take packet: Buffer<u8>) {
 
 ### Moves across branches
 
-**Core.** After an `if` chain or a `match`, a binding is available only if it is available at the end of every branch that *continues* to the statement after the merge. A branch that ends in `return` or `throw` does not continue. A failing `?` leaves the function, but a successful one continues, so `?` does not stop a branch from continuing. An `if` with no `else` has an empty `else` branch that continues. So a value moved on one continuing branch is moved after the merge, a value moved on every continuing branch is moved, a value moved on a branch that then assigns it again (a `var`) is available on that branch, and a value moved only on branches that do not continue is available. The right operand of `&&` and of `||` and the fallback of `catch` run on some paths only, and each counts as a branch. The diagnostic (NX0203) is reported at the first use after the merge and shows the branch that moved the value.
+**Core.** After an `if` chain or a `match`, a binding is available only if it is available at the end of every branch that *continues* to the statement after the merge. A branch that ends in `return` or `throw` does not continue. A failing `?` leaves the function, but a successful one continues, so `?` does not stop a branch from continuing. An `if` with no `else` has an empty `else` branch that continues. So a value moved on one continuing branch is moved after the merge, a value moved on every continuing branch is moved, a value moved on a branch that then assigns it again (a `var`) is available on that branch, and a value moved only on branches that do not continue is available. The right operand of `&&` and of `||` and the fallback of `catch` run on some paths only, and each counts as a branch. A `match` that is used as a value is the same kind of branch. An arm whose value is a bare non-`Copy` binding moves it on that arm only (see [implicit transfer sites](#implicit-transfer-sites)), and after the `match` the binding is moved if any continuing arm moved it. The diagnostic (NX0203) is reported at the first use after the merge and shows the branch that moved the value.
 
 ```nex
 fn route(take packet: Buffer<u8>, flag: bool) {
@@ -927,6 +945,15 @@ fn route(take packet: Buffer<u8>, flag: bool) {
         consume(packet)           // moved on this branch, which continues
     }
     peek(packet)                  // rejected (NX0203): packet is moved after the merge
+}
+
+fn merge_arms(take a: File, take b: File, flag: Option<u8>) {
+    let kept = match flag {
+        .some(_) => a,            // moves a on this arm only
+        .none    => b,
+    }
+    _ = a.close()                 // rejected (NX0203): a was moved on the .some path, which continues
+    _ = kept.close()
 }
 ```
 
