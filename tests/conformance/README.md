@@ -1,6 +1,6 @@
 # Conformance corpus
 
-Status: slice 1, step 1. The corpus programs are not written yet. Slice 1 step 5 adds `pass/` and `fail/`. The checker validates the corpus format only. No Nex compiler exists, so no compiler has checked any program in this corpus.
+Status: slice 1. The corpus holds 80 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker validates the corpus format only. No Nex compiler exists, so no compiler has checked any program in this corpus.
 
 - Format: [conformance-corpus.md](../../docs/contracts/conformance-corpus.md)
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
@@ -39,7 +39,7 @@ cl /nologo /std:c++23preview /EHsc /MD %MSVC_WARN% /Fo:build\conformance\ /Fe:bu
 build\conformance\corpus_lint.exe tests\conformance docs\contracts\diagnostic-codes.md
 ```
 
-Exit 0 means the corpus is clean. Exit 1 means there are problems, the arguments are wrong, or an input cannot be read. Until slice 1 step 5 adds `pass/`, `fail/` and `coverage.txt`, the command exits 1 and reports the missing parts.
+Exit 0 means the corpus is clean. Exit 1 means there are problems, the arguments are wrong, or an input cannot be read.
 
 MinGW g++ 15 can also build the test as a third compiler check. It needs two extra link options: `-lstdc++exp` for `std::print`, and a static `libstdc++` so that a different `libstdc++-6.dll` earlier on PATH (Git Bash puts its own first) cannot be loaded by mistake. `-Wnull-dereference` is left out for GCC; see the warning section of the standard.
 
