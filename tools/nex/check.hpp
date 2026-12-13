@@ -36,8 +36,8 @@ struct CheckRun {
                                  std::uintmax_t limit = kSourceSizeLimit);
 
 // The NX0002 diagnostic for a file of size bytes, or nothing when a 32-bit byte offset can address
-// the whole file. run_check uses it before it reads a file, so a file of 4 GiB or more is never
-// read into memory. It is a separate function so that the limit can be tested without such a file.
+// the whole file. A test seam: it pins the 4 GiB boundary without such a file. run_check decides
+// with size > limit before it reads, and the default limit is the same 4294967295.
 [[nodiscard]] std::optional<Diagnostic> too_large_diagnostic(std::string_view path,
                                                              std::uintmax_t size);
 

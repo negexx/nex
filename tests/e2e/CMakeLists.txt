@@ -50,13 +50,16 @@ nex_add_check_test(nex_usage_unknown_option STATUS 2 STDOUT empty
 nex_add_check_test(nex_usage_json_after_file STATUS 2 STDOUT empty
     STDERR "nex: --json must come before the file" ARGS check "${nex_valid}" --json)
 
-# Negative controls: the validator must reject these two documents, so each test expects a failure.
-# A validator that accepted everything would make the JSON checks above prove nothing.
+# Negative controls: the validator must reject these two documents with a schema error, so each test
+# passes only when that error text appears. A validator that accepted everything, or a wrong path
+# (which prints "cannot read or parse"), would fail them.
 add_test(NAME nex_json_validate_rejects_wrong_schema_version COMMAND
     $<TARGET_FILE:nex_json_validate> "${nex_e2e_schema}"
     "${nex_e2e_fixtures}/wrong_schema_version.json")
-set_tests_properties(nex_json_validate_rejects_wrong_schema_version PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(nex_json_validate_rejects_wrong_schema_version PROPERTIES
+    PASS_REGULAR_EXPRESSION "/schema_version: instance not const")
 add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
     $<TARGET_FILE:nex_json_validate> "${nex_e2e_schema}"
     "${nex_e2e_fixtures}/missing_diagnostics.json")
-set_tests_properties(nex_json_validate_rejects_missing_diagnostics PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(nex_json_validate_rejects_missing_diagnostics PROPERTIES
+    PASS_REGULAR_EXPRESSION "required property 'diagnostics' not found")

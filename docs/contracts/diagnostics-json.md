@@ -75,7 +75,7 @@ note: first use
   = help: replace the byte
 ```
 
-The code line shows the source with ill-formed bytes and control characters replaced by U+FFFD, one per byte or character, so a source file cannot inject terminal escapes. Controls are the C0 and C1 controls, DEL, and the display-spoofing characters U+061C, U+200E, U+200F, U+2028, U+2029, U+202A to U+202E and U+2066 to U+2069. A tab in source stays a tab and is kept in the caret padding, so the caret lines up. The same replacement applies to the headline, help text, note text and every path, tab and newline included, so a message stays on its line. Trailing blanks of any line, message text included, are dropped; a blank here is an ASCII space or tab, so a trailing U+00A0 stays. The carets line up under the range on its first line, one per cell, and a range that continues past the end of that line is marked to the end of that line. The line numbers share one width.
+The code line shows the source with ill-formed bytes and control characters replaced by U+FFFD, one per byte or character, so a source file cannot inject terminal escapes. Controls are the C0 and C1 controls, DEL, and the display-spoofing characters U+061C, U+200E, U+200F, U+2028, U+2029, U+202A to U+202E and U+2066 to U+2069. A tab in source stays a tab and is kept in the caret padding, so the caret lines up. The same replacement applies to the headline, help text, note text and every path, tab and newline included, so a message stays on its line. Trailing blanks of any line, message text included, are dropped; a blank here is an ASCII space or tab, so a trailing U+00A0 stays. The carets line up under the range on its first line, one per cell (a cell is a logical column, not a display width: a double-width character or a combining character shifts the caret on a terminal that draws it as two columns or none), and a range that continues past the end of that line is marked to the end of that line. The line numbers share one width.
 
 A long line is shown through a window: the 80 cells before the range, the range, and enough after it to make 240 cells, with `...` where cells were left out at either end. The arrow line gives the true position. A diagnostic about a whole file has an arrow line with only the path and no snippet. A range that cannot be resolved has the arrow line `--> (location unavailable: <reason>)` and no snippet.
 
@@ -86,7 +86,7 @@ A long line is shown through a window: the 80 cells before the range, the range,
 | Part | Behaviour |
 |---|---|
 | Standard output | With `--json`, the document above. Without it, nothing |
-| Standard error | Without `--json`, the text of every diagnostic. A usage error message and the usage line. An internal failure message (`nex: internal error: <what>` or `nex: cannot set binary mode on the standard streams`). Nothing else |
+| Standard error | Without `--json`, the text of every diagnostic. A usage error message and the usage line. An internal failure message (`nex: internal error: <what>`, `nex: cannot set binary mode on the standard streams` or `nex: cannot write the JSON document`). Nothing else |
 | Exit status | `0` when no diagnostic has severity `error`, `1` when one does, `2` for a usage error, `70` for an internal failure (an exception reaches `main`, a write to standard output or error fails, or binary mode cannot be set). A usage error and an internal failure write no JSON document |
 
 Arguments are exactly `nex check <file>` or `nex check --json <file>`. Any other form is a usage error: a missing command, an unknown command, no file, more than one file, `--json` twice, `--json` after the file, or any other argument that starts with `-`, so a file called `-x` is written `./-x` (there is no `--` terminator in slice 2). The path is passed through as given and is the `path` of the diagnostics.
@@ -101,7 +101,7 @@ These are the group 00 codes of the [registry](diagnostic-codes.md).
 
 | Code | When | Primary location | Message |
 |---|---|---|---|
-| NX0001 | The file does not exist, is a directory, is not a regular file or cannot be read | The path as given, no range | `cannot read <path>: <reason from the operating system>` |
+| NX0001 | The file does not exist, is a directory, is not a regular file or cannot be read | The path as given, no range | `cannot read <path>: <reason>`, where the reason is the operating system's text, or the literal `not a regular file` for a device, FIFO or socket that the driver sees as one (a device name such as `NUL` on Windows can instead give the operating system's own text) |
 | NX0002 | The file is 4 GiB or more, so a byte offset would not fit 32 bits | The path as given, no range | `<path> is too large: <size> bytes, the limit is 4294967295` |
 
 Malformed UTF-8 in a file that was read is NX0101, reported at the lead byte of the first ill-formed sequence (or at the stray byte itself), with a range of one byte. Slice 3's lexer reports the same code at the same place, and `nex check` stops reporting it from the source reader once the lexer does. `corpus_lint` and the conformance runner match a diagnostic by code and line only, never by message.
