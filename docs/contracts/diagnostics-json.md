@@ -86,8 +86,12 @@ A long line is shown through a window: the 80 cells before the range, the range,
 | Part | Behaviour |
 |---|---|
 | Standard output | With `--json`, the document above. Without it, nothing |
-| Standard error | Without `--json`, the text of every diagnostic. A usage error message. Nothing else |
-| Exit status | `0` when no diagnostic has severity `error`, `1` when one does, `2` for a usage error (no file, an unknown option, more than one file). A usage error writes no JSON document |
+| Standard error | Without `--json`, the text of every diagnostic. A usage error message and the usage line. An internal failure message (`nex: internal error: <what>` or `nex: cannot set binary mode on the standard streams`). Nothing else |
+| Exit status | `0` when no diagnostic has severity `error`, `1` when one does, `2` for a usage error, `70` for an internal failure (an exception reaches `main`, a write to standard output or error fails, or binary mode cannot be set). A usage error and an internal failure write no JSON document |
+
+Arguments are exactly `nex check <file>` or `nex check --json <file>`. Any other form is a usage error: a missing command, an unknown command, no file, more than one file, `--json` twice, `--json` after the file, or any other argument that starts with `-`, so a file called `-x` is written `./-x` (there is no `--` terminator in slice 2). The path is passed through as given and is the `path` of the diagnostics.
+
+Known limit on Windows in slice 2: the path is read through the process's ANSI code page, so a path with characters that page cannot show is rewritten or cannot be opened, and the `path` in a diagnostic is not always the bytes the user typed. Giving `nex.exe` a UTF-8 code page manifest is the planned fix and is not part of slice 2. The reason text of NX0001 is the operating system's own message and may not be UTF-8 on Windows. Bytes that are not valid UTF-8 in either are shown as U+FFFD.
 
 In slice 2 the checker only reads the file and checks that it is valid UTF-8, so the document is empty for a readable, well-formed file.
 
@@ -97,7 +101,7 @@ These are the group 00 codes of the [registry](diagnostic-codes.md).
 
 | Code | When | Primary location | Message |
 |---|---|---|---|
-| NX0001 | The file does not exist, is a directory or cannot be read | The path as given, no range | `cannot read <path>: <reason from the operating system>` |
+| NX0001 | The file does not exist, is a directory, is not a regular file or cannot be read | The path as given, no range | `cannot read <path>: <reason from the operating system>` |
 | NX0002 | The file is 4 GiB or more, so a byte offset would not fit 32 bits | The path as given, no range | `<path> is too large: <size> bytes, the limit is 4294967295` |
 
 Malformed UTF-8 in a file that was read is NX0101, reported at the lead byte of the first ill-formed sequence (or at the stray byte itself), with a range of one byte. Slice 3's lexer reports the same code at the same place, and `nex check` stops reporting it from the source reader once the lexer does. `corpus_lint` and the conformance runner match a diagnostic by code and line only, never by message.
