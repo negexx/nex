@@ -10,40 +10,64 @@ Status: slice 1, step 1. The corpus programs are not written yet. Slice 1 step 5
 
 Slice 2 replaces these commands with CMake and CTest. Run them from the repository root, in a shell where the MSVC environment is set up (a Developer Command Prompt, or a shell after `vcvars64.bat` has run).
 
+The tool follows the [C++ coding standard](../../docs/contracts/cpp-style.md), so every build uses its strict warning set with warnings as errors, and the language level is C++23 with extensions off. MSVC 19.51 has no `/std:c++23`: use `/std:c++23preview`, because `/std:c++latest` selects the C++26 draft. Define both flag sets once per shell:
+
+```bat
+set MSVC_WARN=/W4 /WX /permissive- /Zc:__cplusplus /utf-8 /w14062 /w14242 /w14263 /w14265 /w14287 /w14296 /w14311 /w14365 /w14555 /w14619 /w14668
+set CLANGCL_WARN=/W4 /WX /permissive- /Zc:__cplusplus /utf-8 -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Woverloaded-virtual -Wnon-virtual-dtor -Wnull-dereference -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough -Wcast-qual -Wextra-semi
+```
+
 Build and run the test with MSVC:
 
 ```bat
 if not exist build\conformance mkdir build\conformance
-cl /nologo /std:c++latest /EHsc /W4 /WX /permissive- /MD /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test.exe tests\conformance\tools\corpus_lint_test.cpp
+cl /nologo /std:c++23preview /EHsc /MD %MSVC_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test.exe tests\conformance\tools\corpus_lint_test.cpp
 build\conformance\corpus_lint_test.exe
 ```
 
 Build and run the test with clang-cl. Put the LLVM `bin` directory on PATH first.
 
 ```bat
-clang-cl /nologo /std:c++latest /EHsc /W4 /WX /MD /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test_clang.exe tests\conformance\tools\corpus_lint_test.cpp
+clang-cl /nologo /std:c++23preview /EHsc /MD %CLANGCL_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test_clang.exe tests\conformance\tools\corpus_lint_test.cpp
 build\conformance\corpus_lint_test_clang.exe
 ```
 
 Build the checker and run it on a corpus:
 
 ```bat
-cl /nologo /std:c++latest /EHsc /W4 /WX /permissive- /MD /Fo:build\conformance\ /Fe:build\conformance\corpus_lint.exe tests\conformance\tools\corpus_lint.cpp
+cl /nologo /std:c++23preview /EHsc /MD %MSVC_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint.exe tests\conformance\tools\corpus_lint.cpp
 build\conformance\corpus_lint.exe tests\conformance docs\contracts\diagnostic-codes.md
 ```
 
 Exit 0 means the corpus is clean. Exit 1 means there are problems, the arguments are wrong, or an input cannot be read. Until slice 1 step 5 adds `pass/`, `fail/` and `coverage.txt`, the command exits 1 and reports the missing parts.
 
-MinGW g++ 15 can also build the test as a third compiler check:
+MinGW g++ 15 can also build the test as a third compiler check. It needs two extra link options: `-lstdc++exp` for `std::print`, and a static `libstdc++` so that a different `libstdc++-6.dll` earlier on PATH (Git Bash puts its own first) cannot be loaded by mistake. `-Wnull-dereference` is left out for GCC; see the warning section of the standard.
 
 ```sh
 mkdir -p build/conformance
-g++ -std=c++23 -Wall -Wextra -Werror -o build/conformance/corpus_lint_test tests/conformance/tools/corpus_lint_test.cpp
+GCC_WARN="-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Woverloaded-virtual -Wnon-virtual-dtor -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough -Wcast-align=strict -Wcast-qual -Wextra-semi -Wuseless-cast -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Werror"
+g++ -std=c++23 $GCC_WARN -o build/conformance/corpus_lint_test tests/conformance/tools/corpus_lint_test.cpp -static-libstdc++ -static-libgcc -lstdc++exp
 build/conformance/corpus_lint_test
 ```
+
+## Format and tidy gate
+
+Both checks are part of every C++ step. `.clang-format` and `.clang-tidy` are at the repository root. The tools are clang-format and clang-tidy 23.1.7 from the LLVM `bin` directory. Both must report nothing.
+
+```sh
+clang-format --dry-run --Werror tests/conformance/tools/corpus_lint.cpp tests/conformance/tools/corpus_lint_test.cpp
+```
+
+clang-tidy needs the MSVC and Windows SDK header paths. Run it in the same shell where `vcvars64.bat` has run, so that `INCLUDE` is set, and pass the compile line after `--`. `--driver-mode=cl` makes clang-tidy parse it like a `clang-cl` command, and the options are the ones the builds above use. There is no `compile_commands.json` until slice 2, which exports one for `clang-tidy -p`.
+
+```bat
+clang-tidy tests\conformance\tools\corpus_lint.cpp tests\conformance\tools\corpus_lint_test.cpp -- --driver-mode=cl /std:c++23preview /EHsc /Zc:__cplusplus
+```
+
+A line `Suppressed N warnings` is normal: it counts diagnostics in system headers and the `NOLINT` lines, each of which names its reason. The exit code is 0 only when nothing is reported, because `.clang-tidy` makes every warning an error. Git Bash rewrites arguments that start with `/` (it turns `cmd.exe /d /c` into `cmd.exe D:/ C:/`, which starts nothing useful). Run these commands from `cmd.exe`, or from Git Bash with `MSYS_NO_PATHCONV=1` set, through a batch file that calls `vcvars64.bat` first.
 
 Notes:
 
 - The test finds its fixtures next to its source file, so run it from the repository root.
-- Files under `tools/fixtures/` keep their exact bytes (`.gitattributes` marks them `-text`), so the CRLF fixture stays CRLF in the repository.
+- Files under `tools/fixtures/` keep their exact bytes (`.gitattributes` marks them `-text`, `.editorconfig` leaves them alone), so the CRLF fixture stays CRLF in the repository.
 - `build/` is git-ignored.

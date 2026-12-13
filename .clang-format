@@ -1,0 +1,35 @@
+# Formatting for all Nex compiler and tool C++. See docs/contracts/cpp-style.md.
+# Checked with clang-format 23.1.7: clang-format --dry-run --Werror <files>
+---
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++23
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+ContinuationIndentWidth: 4
+AccessModifierOffset: -4
+IndentCaseLabels: true
+PointerAlignment: Left
+DerivePointerAlignment: false
+BreakBeforeBraces: Attach
+BreakBeforeBinaryOperators: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+SpacesBeforeTrailingComments: 2
+BreakStringLiterals: false
+SeparateDefinitionBlocks: Always
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+# Project headers first, then third-party headers, then the C++ standard library.
+IncludeCategories:
+  - Regex: '^"'
+    Priority: 1
+  - Regex: '^<[a-z_0-9]+>$'
+    Priority: 3
+  - Regex: '^<'
+    Priority: 2
+InsertNewlineAtEOF: true
+LineEnding: DeriveLF
+...

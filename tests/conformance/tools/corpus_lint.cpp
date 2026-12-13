@@ -5,18 +5,27 @@
 //
 // Usage: corpus_lint <conformance-dir> <registry>
 // Exit 0 when clean; exit 1 for problems, usage errors and unreadable input.
+//
+// Style: docs/contracts/cpp-style.md. Unreadable input throws std::runtime_error,
+// which main reports and turns into exit 1; no other code throws on purpose.
 
 #include <algorithm>
-#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <ostream>
+#include <print>
+#include <ranges>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -30,17 +39,29 @@ namespace {
 // Larger numbers are capped. No real file has that many lines.
 constexpr std::uint64_t kMaxNumber = 1'000'000'000'000'000;
 
+constexpr std::string_view kBlanks = " \t";
+constexpr std::string_view kHeaderPrefix = "//! ";
+constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
+
 // Code -> line of its first registry row.
 using Registry = std::map<std::string, std::size_t>;
 
-struct Report {
-    std::ostream& out;
-    std::size_t count;
+// Prints each problem as it is found and counts them.
+class Report {
+public:
+    explicit Report(std::ostream& out) : out_(out) {}
 
-    void add(const std::string& path, std::size_t line, std::string_view id, std::string_view message) {
-        out << path << ':' << line << ": [" << id << "] " << message << '\n';
-        ++count;
+    void add(std::string_view path, std::size_t line, std::string_view id,
+             std::string_view message) {
+        std::println(out_.get(), "{}:{}: [{}] {}", path, line, id, message);
+        ++count_;
     }
+
+    [[nodiscard]] std::size_t count() const noexcept { return count_; }
+
+private:
+    std::reference_wrapper<std::ostream> out_;
+    std::size_t count_ = 0;
 };
 
 struct Source {
@@ -74,326 +95,400 @@ struct Header {
 };
 
 struct Expect {
-    enum class Kind { invalid, ok, at_line, at_path };
-    Kind kind = Kind::invalid;
+    enum class Kind { ok, at_line, at_path };
+    Kind kind = Kind::ok;
     std::string code;
     std::string path;  // at_path only
     std::uint64_t line = 0;
 };
 
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
+// The position of a revision directory in a case.
+enum class Revision { src, rev1, rev2 };
 
-bool all_digits(std::string_view text) {
-    return !text.empty() && std::all_of(text.begin(), text.end(), is_digit);
+constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
+
+constexpr bool is_lowercase(char c) noexcept { return c >= 'a' && c <= 'z'; }
+
+constexpr bool all_digits(std::string_view text) noexcept {
+    return !text.empty() && std::ranges::all_of(text, is_digit);
 }
 
 // [a-z][a-z0-9_.-]*
-bool is_valid_id(std::string_view id) {
-    if (id.empty() || id.front() < 'a' || id.front() > 'z') return false;
-    return std::all_of(id.begin(), id.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || is_digit(c) || c == '_' || c == '.' || c == '-';
+constexpr bool is_valid_id(std::string_view id) noexcept {
+    using namespace std::string_view_literals;
+    return !id.empty() && is_lowercase(id.front()) && std::ranges::all_of(id.substr(1), [](char c) {
+        // NOLINTNEXTLINE(misc-include-cleaner): MSVC's STL declares operator""sv elsewhere.
+        return is_lowercase(c) || is_digit(c) || "_.-"sv.contains(c);
     });
 }
 
 // NX followed by exactly four digits.
-bool is_code(std::string_view text) {
+constexpr bool is_code(std::string_view text) noexcept {
     return text.size() == 6 && text.starts_with("NX") && all_digits(text.substr(2));
 }
 
 // A registry row starts with "| NXnnnn |".
-bool is_registry_row(std::string_view line) {
-    return line.size() >= 10 && line.starts_with("| NX") && all_digits(line.substr(4, 4)) &&
-           line.substr(8, 2) == " |";
+constexpr bool is_registry_row(std::string_view line) noexcept {
+    return line.size() >= 10 && line.starts_with("| ") && is_code(line.substr(2, 6)) &&
+           line.substr(8).starts_with(" |");
 }
 
 // A header line starts with "//! ".
-bool is_header_line(std::string_view line) { return line.starts_with("//! "); }
-
-// Decimal number, or nullopt when text is empty or has a non-digit.
-std::optional<std::uint64_t> parse_number(std::string_view text) {
-    if (!all_digits(text)) return std::nullopt;
-    std::uint64_t value = 0;
-    for (const char c : text) {
-        value = std::min(value * 10 + static_cast<std::uint64_t>(c - '0'), kMaxNumber);
-    }
-    return value;
+constexpr bool is_header_line(std::string_view line) noexcept {
+    return line.starts_with(kHeaderPrefix);
 }
 
-std::string trim(std::string_view text) {
-    const std::size_t first = text.find_first_not_of(" \t");
-    if (first == std::string_view::npos) return {};
-    const std::size_t last = text.find_last_not_of(" \t");
-    return std::string(text.substr(first, last - first + 1));
+// Decimal number, or nullopt when text is empty or has a non-digit.
+[[nodiscard]] constexpr std::optional<std::uint64_t> parse_number(std::string_view text) noexcept {
+    if (!all_digits(text)) {
+        return std::nullopt;
+    }
+    return std::ranges::fold_left(text, std::uint64_t{0}, [](std::uint64_t value, char c) {
+        return std::min((value * 10) + static_cast<std::uint64_t>(c - '0'), kMaxNumber);
+    });
+}
+
+[[nodiscard]] constexpr std::string_view trim(std::string_view text) noexcept {
+    const std::size_t first = text.find_first_not_of(kBlanks);
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    return text.substr(first, text.find_last_not_of(kBlanks) - first + 1);
 }
 
 // Splits on spaces and tabs.
-std::vector<std::string> words(std::string_view text) {
-    std::vector<std::string> result;
-    std::size_t pos = 0;
-    while ((pos = text.find_first_not_of(" \t", pos)) != std::string_view::npos) {
-        const std::size_t end = text.find_first_of(" \t", pos);
-        result.emplace_back(text.substr(pos, end - pos));
-        pos = end;
+[[nodiscard]] std::vector<std::string_view> words(std::string_view text) {
+    std::vector<std::string_view> result;
+    std::size_t start = text.find_first_not_of(kBlanks);
+    while (start != std::string_view::npos) {
+        const std::size_t end = text.find_first_of(kBlanks, start);
+        result.push_back(text.substr(start, end - start));
+        start = text.find_first_not_of(kBlanks, end);
     }
     return result;
 }
 
 // Splits on commas and trims each part. An empty text gives one empty part.
-std::vector<std::string> split_commas(std::string_view text) {
-    std::vector<std::string> parts;
-    std::size_t start = 0;
-    std::size_t comma = 0;
-    do {
-        comma = text.find(',', start);
-        parts.push_back(trim(text.substr(start, comma - start)));
-        start = comma + 1;
-    } while (comma != std::string_view::npos);
-    return parts;
+[[nodiscard]] std::vector<std::string_view> split_commas(std::string_view text) {
+    if (text.empty()) {
+        return {std::string_view()};  // views::split yields no part for an empty text
+    }
+    return text | std::views::split(',') |
+           std::views::transform([](auto part) { return trim(std::string_view(part)); }) |
+           std::ranges::to<std::vector>();
 }
 
 // Physical lines. A final line without a newline counts; a trailing newline
 // adds no line. A CR before the LF is removed.
-std::vector<std::string> split_lines(std::string_view text) {
+[[nodiscard]] std::vector<std::string> split_lines(std::string_view text) {
     std::vector<std::string> lines;
-    std::size_t start = 0;
-    while (start < text.size()) {
-        std::size_t end = text.find('\n', start);
-        if (end == std::string_view::npos) end = text.size();
-        std::string_view line = text.substr(start, end - start);
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    while (!text.empty()) {
+        const std::size_t end = std::min(text.find('\n'), text.size());
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(std::min(end + 1, text.size()));
+        if (line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
         lines.emplace_back(line);
-        start = end + 1;
     }
     return lines;
 }
 
-std::string read_file(const fs::path& path) {
+// The lines of a file with their 1-based line numbers.
+[[nodiscard]] auto numbered(const std::vector<std::string>& lines) {
+    return std::views::zip(std::views::iota(std::size_t{1}), lines);
+}
+
+[[nodiscard]] std::string read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + path.string());
-    std::istreambuf_iterator<char> first(in);
-    std::istreambuf_iterator<char> last;
-    std::string text(first, last);
+    if (!in) {
+        throw std::runtime_error(std::format("cannot read {}", path.string()));
+    }
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     // A UTF-8 byte order mark is not part of the text.
-    if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
+    if (text.starts_with(kUtf8Bom)) {
+        text.erase(0, kUtf8Bom.size());
+    }
     return text;
 }
 
-// 0 for src/, 1 for rev1/src/, 2 for rev2/src/, -1 otherwise.
-int revision_of(std::string_view name) {
-    if (name.starts_with("src/")) return 0;
-    if (name.starts_with("rev1/src/")) return 1;
-    if (name.starts_with("rev2/src/")) return 2;
-    return -1;
+// Which revision directory a file below the case directory belongs to.
+[[nodiscard]] constexpr std::optional<Revision> revision_of(std::string_view name) noexcept {
+    if (name.starts_with("src/")) {
+        return Revision::src;
+    }
+    if (name.starts_with("rev1/src/")) {
+        return Revision::rev1;
+    }
+    if (name.starts_with("rev2/src/")) {
+        return Revision::rev2;
+    }
+    return std::nullopt;
 }
 
-// Loads a directory case. Reports bad-layout for each breach and returns false.
-bool load_directory_case(const fs::path& dir, Case& out, Report& report) {
-    out.directory = true;
-    // Visit entries in byte order of their relative path, so reports are deterministic.
-    std::vector<std::pair<std::string, fs::path>> found;
-    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir)) {
-        found.emplace_back(entry.path().lexically_relative(dir).generic_string(), entry.path());
-    }
-    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+struct FoundFile {
+    std::string name;  // relative to the case directory, '/' separated
+    fs::path path;
+};
 
-    std::array<std::size_t, 3> counts{};  // src/, rev1/src/, rev2/src/
+// Every file and directory below dir, in byte order of the relative path, so
+// reports are deterministic.
+[[nodiscard]] std::vector<FoundFile> list_tree(const fs::path& dir) {
+    std::vector<FoundFile> found;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir)) {
+        found.push_back(
+            {.name = entry.path().lexically_relative(dir).generic_string(), .path = entry.path()});
+    }
+    std::ranges::sort(found, {}, &FoundFile::name);
+    return found;
+}
+
+// Loads the sources of a directory case. Reports bad-layout for each breach and
+// returns nullopt.
+[[nodiscard]] std::optional<std::vector<Source>>
+load_directory_sources(const fs::path& dir, std::string_view shown, Report& report) {
+    std::set<Revision> revisions;
+    std::vector<Source> sources;
     bool files_ok = true;
-    for (const auto& [name, path] : found) {
+    for (const auto& [name, path] : list_tree(dir)) {
+        const std::string where = std::format("{}/{}", shown, name);
         if (fs::is_symlink(path) || (!fs::is_regular_file(path) && !fs::is_directory(path))) {
-            report.add(out.shown + "/" + name, 1, "bad-layout",
+            report.add(where, 1, "bad-layout",
                        "a case directory holds only regular files and directories");
             files_ok = false;
             continue;
         }
-        if (fs::is_directory(path)) continue;
-        const int revision = revision_of(name);
-        if (revision < 0 || path.extension().generic_string() != ".nex") {
-            report.add(out.shown + "/" + name, 1, "bad-layout",
-                       "a directory case holds only .nex files under src/, or under rev1/src/ and rev2/src/");
+        if (fs::is_directory(path)) {
+            continue;
+        }
+        const std::optional<Revision> revision = revision_of(name);
+        if (!revision || path.extension().generic_string() != ".nex") {
+            report.add(where, 1, "bad-layout",
+                       "a directory case holds only .nex files under src/, or under rev1/src/ and "
+                       "rev2/src/");
             files_ok = false;
             continue;
         }
-        ++counts[static_cast<std::size_t>(revision)];
-        out.sources.push_back(Source{name, out.shown + "/" + name, split_lines(read_file(path))});
+        revisions.insert(*revision);
+        sources.push_back({.name = name, .shown = where, .lines = split_lines(read_file(path))});
     }
-    const bool one_revision = counts[0] > 0;
-    const bool two_revisions = counts[1] > 0 && counts[2] > 0;
-    const bool mixed = one_revision && (counts[1] > 0 || counts[2] > 0);
+    const bool one_revision = revisions.contains(Revision::src);
+    const bool two_revisions =
+        revisions.contains(Revision::rev1) && revisions.contains(Revision::rev2);
+    const bool mixed =
+        one_revision && (revisions.contains(Revision::rev1) || revisions.contains(Revision::rev2));
     if (mixed || !(one_revision || two_revisions)) {
-        report.add(out.shown, 1, "bad-layout",
+        report.add(shown, 1, "bad-layout",
                    "a case needs src/ with .nex files, or rev1/src/ and rev2/src/ with .nex files");
         files_ok = false;
     }
-    if (!files_ok) return false;
-    std::sort(out.sources.begin(), out.sources.end(),
-              [](const Source& a, const Source& b) { return a.name < b.name; });
-    return true;
+    if (!files_ok) {
+        return std::nullopt;
+    }
+    std::ranges::sort(sources, {}, &Source::name);
+    return sources;
 }
 
 // Loads the case at entry, a file or directory directly under pass/ or fail/.
-// Reports bad-layout and returns false when the layout is wrong.
-bool load_case(const fs::path& entry, Case& out, Report& report) {
-    if (fs::is_directory(entry)) return load_directory_case(entry, out, report);
-    if (fs::is_regular_file(entry) && entry.extension().generic_string() == ".nex") {
-        out.sources.push_back(Source{entry.filename().generic_string(), out.shown, split_lines(read_file(entry))});
-        return true;
+// Reports bad-layout and returns nullopt when the layout is wrong.
+[[nodiscard]] std::optional<Case> load_case(const fs::path& entry, bool pass, std::string shown,
+                                            Report& report) {
+    if (fs::is_directory(entry)) {
+        std::optional<std::vector<Source>> sources = load_directory_sources(entry, shown, report);
+        if (!sources) {
+            return std::nullopt;
+        }
+        return Case{.pass = pass,
+                    .directory = true,
+                    .shown = std::move(shown),
+                    .sources = *std::move(sources)};
     }
-    report.add(out.shown, 1, "bad-layout", "an entry must be a .nex file or a case directory");
-    return false;
+    if (fs::is_regular_file(entry) && entry.extension().generic_string() == ".nex") {
+        std::vector<Source> sources;
+        sources.push_back({.name = entry.filename().generic_string(),
+                           .shown = shown,
+                           .lines = split_lines(read_file(entry))});
+        return Case{.pass = pass,
+                    .directory = false,
+                    .shown = std::move(shown),
+                    .sources = std::move(sources)};
+    }
+    report.add(shown, 1, "bad-layout", "an entry must be a .nex file or a case directory");
+    return std::nullopt;
 }
 
-Registry read_registry(const fs::path& path, Report& report) {
+[[nodiscard]] Registry read_registry(const fs::path& path, Report& report) {
     Registry codes;
     const std::string shown = path.generic_string();
     const std::vector<std::string> lines = split_lines(read_file(path));
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        if (!is_registry_row(lines[i])) continue;
-        const std::string code = lines[i].substr(2, 6);
-        const auto [first, inserted] = codes.emplace(code, i + 1);
+    for (const auto [number, line] : numbered(lines)) {
+        if (!is_registry_row(line)) {
+            continue;
+        }
+        const std::string code = line.substr(2, 6);
+        const auto [first, inserted] = codes.emplace(code, number);
         if (!inserted) {
-            report.add(shown, i + 1, "registry",
-                       "duplicate row for " + code + ", first at line " + std::to_string(first->second));
+            report.add(shown, number, "registry",
+                       std::format("duplicate row for {}, first at line {}", code, first->second));
         }
     }
     return codes;
 }
 
-std::vector<Entry> read_manifest(const fs::path& path, Report& report) {
+[[nodiscard]] std::vector<Entry> read_manifest(const fs::path& path, Report& report) {
     std::vector<Entry> manifest;
     if (!fs::is_regular_file(path)) {
         report.add("coverage.txt", 1, "bad-layout", "coverage.txt is missing");
         return manifest;
     }
     const std::vector<std::string> lines = split_lines(read_file(path));
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        const std::string text = trim(lines[i]);
-        if (text.empty() || text.front() == '#') continue;
-        const std::size_t space = text.find_first_of(" \t");
-        const std::string id = text.substr(0, space);
-        const std::string description =
-            space == std::string::npos ? std::string() : trim(std::string_view(text).substr(space));
+    for (const auto [number, line] : numbered(lines)) {
+        const std::string_view text = trim(line);
+        if (text.empty() || text.starts_with('#')) {
+            continue;
+        }
+        const std::size_t space = text.find_first_of(kBlanks);
+        const std::string_view id = text.substr(0, space);
+        const std::string_view description =
+            space == std::string_view::npos ? std::string_view() : trim(text.substr(space));
         if (!is_valid_id(id) || description.empty()) {
-            report.add("coverage.txt", i + 1, "bad-layout", "a manifest line is <id> <description>, with a valid id");
+            report.add("coverage.txt", number, "bad-layout",
+                       "a manifest line is <id> <description>, with a valid id");
             continue;
         }
-        if (std::any_of(manifest.begin(), manifest.end(), [&](const Entry& e) { return e.id == id; })) {
-            report.add("coverage.txt", i + 1, "duplicate-id", id + " is listed more than once");
+        if (std::ranges::contains(manifest, id, &Entry::id)) {
+            report.add("coverage.txt", number, "duplicate-id",
+                       std::format("{} is listed more than once", id));
             continue;
         }
-        manifest.push_back(Entry{id, i + 1, 0});
+        manifest.push_back({.id = std::string(id), .line = number, .programs = 0});
     }
     return manifest;
 }
 
-// Parses one header line into h. Reports bad-header for a line with no colon
-// or with an unknown key.
-void parse_header_line(const Source& source, std::size_t index, Header& h, Report& report) {
-    const std::string_view text = std::string_view(source.lines[index]).substr(4);
-    const std::size_t line = index + 1;
-    const std::size_t colon = text.find(':');
+// Parses one header line into header. Reports bad-header for a line with no
+// colon or with an unknown key.
+void parse_header_line(const Source& source, std::size_t line, std::string_view text,
+                       Header& header, Report& report) {
+    const std::string_view body = text.substr(kHeaderPrefix.size());
+    const std::size_t colon = body.find(':');
     if (colon == std::string_view::npos) {
         report.add(source.shown, line, "bad-header", "a header line must be key: value");
         return;
     }
-    const std::string_view key = text.substr(0, colon);
-    const Directive directive{trim(text.substr(colon + 1)), line};
+    const std::string_view key = body.substr(0, colon);
+    Directive directive{.value = std::string(trim(body.substr(colon + 1))), .line = line};
     if (key == "expect") {
-        h.expects.push_back(directive);
+        header.expects.push_back(std::move(directive));
     } else if (key == "covers") {
-        h.covers.push_back(directive);
+        header.covers.push_back(std::move(directive));
     } else if (key == "runs") {
-        h.runs.push_back(directive);
+        header.runs.push_back(std::move(directive));
     } else {
-        report.add(source.shown, line, "bad-header", "unknown key " + std::string(key));
+        report.add(source.shown, line, "bad-header", std::format("unknown key {}", key));
     }
 }
 
-Expect parse_expect(std::string_view text) {
-    const std::vector<std::string> parts = words(text);
-    Expect expect;
+// The expect: value, or nullopt when it has none of the three forms.
+[[nodiscard]] std::optional<Expect> parse_expect(std::string_view text) {
+    const std::vector<std::string_view> parts = words(text);
     if (parts.size() == 1 && parts[0] == "ok") {
-        expect.kind = Expect::Kind::ok;
-    } else if (parts.size() == 3 && is_code(parts[0]) && parts[1] == "line") {
-        if (const auto line = parse_number(parts[2])) {
-            expect.kind = Expect::Kind::at_line;
-            expect.code = parts[0];
-            expect.line = *line;
-        }
-    } else if (parts.size() == 2 && is_code(parts[0]) && parts[1].rfind(':') != std::string::npos) {
-        const std::size_t colon = parts[1].rfind(':');
-        if (const auto line = parse_number(std::string_view(parts[1]).substr(colon + 1))) {
-            if (colon > 0) {
-                expect.kind = Expect::Kind::at_path;
-                expect.code = parts[0];
-                expect.path = parts[1].substr(0, colon);
-                expect.line = *line;
-            }
-        }
+        return Expect{.kind = Expect::Kind::ok, .code = {}, .path = {}, .line = 0};
     }
-    return expect;
+    if (parts.size() == 3 && is_code(parts[0]) && parts[1] == "line") {
+        return parse_number(parts[2]).transform([&](std::uint64_t line) {
+            return Expect{.kind = Expect::Kind::at_line,
+                          .code = std::string(parts[0]),
+                          .path = {},
+                          .line = line};
+        });
+    }
+    if (parts.size() == 2 && is_code(parts[0])) {
+        const std::size_t colon = parts[1].rfind(':');
+        if (colon == std::string_view::npos || colon == 0) {
+            return std::nullopt;
+        }
+        return parse_number(parts[1].substr(colon + 1)).transform([&](std::uint64_t line) {
+            return Expect{.kind = Expect::Kind::at_path,
+                          .code = std::string(parts[0]),
+                          .path = std::string(parts[1].substr(0, colon)),
+                          .line = line};
+        });
+    }
+    return std::nullopt;
 }
 
-void check_expect(const Case& c, const Directive& d, const Registry& codes, Report& report) {
+// Reports line-out-of-range when the expected line is not a line of target.
+void check_line_range(const Source& target, const Expect& expect, std::string_view file,
+                      const Directive& directive, Report& report) {
+    if (expect.line == 0 || expect.line > target.lines.size()) {
+        report.add(file, directive.line, "line-out-of-range",
+                   std::format("line {} is outside 1 to {} in {}", expect.line, target.lines.size(),
+                               target.shown));
+    }
+}
+
+void check_expect(const Case& c, const Directive& directive, const Registry& codes,
+                  Report& report) {
     const std::string& file = c.sources.front().shown;
-    const Expect expect = parse_expect(d.value);
-    if (expect.kind == Expect::Kind::invalid) {
-        report.add(file, d.line, "bad-expect", "expect must be ok, NXnnnn line N, or NXnnnn <path>:N");
+    const std::optional<Expect> parsed = parse_expect(directive.value);
+    if (!parsed) {
+        report.add(file, directive.line, "bad-expect",
+                   "expect must be ok, NXnnnn line N, or NXnnnn <path>:N");
         return;
     }
+    const Expect& expect = *parsed;
     if (c.pass) {
         if (expect.kind != Expect::Kind::ok) {
-            report.add(file, d.line, "pass-not-ok", "a pass/ program must expect ok");
+            report.add(file, directive.line, "pass-not-ok", "a pass/ program must expect ok");
         }
         return;
     }
     if (expect.kind == Expect::Kind::ok) {
-        report.add(file, d.line, "fail-needs-code", "a fail/ program must expect a diagnostic code");
+        report.add(file, directive.line, "fail-needs-code",
+                   "a fail/ program must expect a diagnostic code");
         return;
     }
     if (!codes.contains(expect.code)) {
-        report.add(file, d.line, "unregistered-code", expect.code + " is not in the registry");
+        report.add(file, directive.line, "unregistered-code",
+                   std::format("{} is not in the registry", expect.code));
     }
-    const Source* target = nullptr;
-    if (c.directory) {
-        if (expect.kind != Expect::Kind::at_path) {
-            report.add(file, d.line, "bad-expect", "a directory case expects NXnnnn <path>:N");
-            return;
-        }
-        const auto found = std::find_if(c.sources.begin(), c.sources.end(),
-                                        [&](const Source& s) { return s.name == expect.path; });
-        if (found == c.sources.end()) {
-            report.add(file, d.line, "bad-path", expect.path + " is not a .nex file of this case");
-            return;
-        }
-        target = &*found;
-    } else {
+    if (!c.directory) {
         if (expect.kind != Expect::Kind::at_line) {
-            report.add(file, d.line, "bad-expect", "a single-file case expects NXnnnn line N");
+            report.add(file, directive.line, "bad-expect",
+                       "a single-file case expects NXnnnn line N");
             return;
         }
-        target = &c.sources.front();
+        check_line_range(c.sources.front(), expect, file, directive, report);
+        return;
     }
-    if (expect.line == 0 || expect.line > target->lines.size()) {
-        report.add(file, d.line, "line-out-of-range",
-                   "line " + std::to_string(expect.line) + " is outside 1 to " +
-                       std::to_string(target->lines.size()) + " in " + target->shown);
+    if (expect.kind != Expect::Kind::at_path) {
+        report.add(file, directive.line, "bad-expect", "a directory case expects NXnnnn <path>:N");
+        return;
     }
+    const auto target = std::ranges::find(c.sources, expect.path, &Source::name);
+    if (target == c.sources.end()) {
+        report.add(file, directive.line, "bad-path",
+                   std::format("{} is not a .nex file of this case", expect.path));
+        return;
+    }
+    check_line_range(*target, expect, file, directive, report);
 }
 
 void check_covers(const Case& c, const std::vector<Directive>& covers, std::vector<Entry>& manifest,
                   Report& report) {
     const std::string& file = c.sources.front().shown;
-    std::set<std::string> counted;
-    for (const Directive& d : covers) {
-        for (const std::string& id : split_commas(d.value)) {
+    std::set<std::string_view> counted;
+    for (const Directive& directive : covers) {
+        for (const std::string_view id : split_commas(directive.value)) {
             if (id.empty()) {
-                report.add(file, d.line, "bad-header", "covers has an empty id");
+                report.add(file, directive.line, "bad-header", "covers has an empty id");
                 continue;
             }
-            const auto entry = std::find_if(manifest.begin(), manifest.end(),
-                                            [&](const Entry& e) { return e.id == id; });
+            const auto entry = std::ranges::find(manifest, id, &Entry::id);
             if (entry == manifest.end()) {
-                report.add(file, d.line, "unknown-cover", id + " is not in coverage.txt");
+                report.add(file, directive.line, "unknown-cover",
+                           std::format("{} is not in coverage.txt", id));
             } else if (counted.insert(id).second) {
                 ++entry->programs;
             }
@@ -401,63 +496,95 @@ void check_covers(const Case& c, const std::vector<Directive>& covers, std::vect
     }
 }
 
+// The N of "slice N", or nullopt for any other text.
+[[nodiscard]] std::optional<std::uint64_t> parse_slice(std::string_view text) {
+    const std::vector<std::string_view> parts = words(text);
+    if (parts.size() != 2 || parts[0] != "slice") {
+        return std::nullopt;
+    }
+    return parse_number(parts[1]);
+}
+
 void check_runs(const Case& c, const std::vector<Directive>& runs, Report& report) {
     const std::string& file = c.sources.front().shown;
-    for (std::size_t i = 1; i < runs.size(); ++i) {
-        report.add(file, runs[i].line, "bad-header", "runs: is given more than once");
+    for (const Directive& extra : runs | std::views::drop(1)) {
+        report.add(file, extra.line, "bad-header", "runs: is given more than once");
     }
-    if (runs.empty()) return;
-    const std::vector<std::string> parts = words(runs.front().value);
-    std::optional<std::uint64_t> slice;
-    if (parts.size() == 2 && parts[0] == "slice") slice = parse_number(parts[1]);
+    if (runs.empty()) {
+        return;
+    }
     if (!c.pass) {
         report.add(file, runs.front().line, "bad-runs", "runs: is allowed only in pass/");
-    } else if (!slice || *slice == 0) {
-        report.add(file, runs.front().line, "bad-runs", "runs: needs slice N with N a positive integer");
+    } else if (parse_slice(runs.front().value).value_or(0) == 0) {
+        report.add(file, runs.front().line, "bad-runs",
+                   "runs: needs slice N with N a positive integer");
+    }
+}
+
+// Reports each //! line after the first skip lines of source. It is outside the
+// header block, so it is not read.
+void report_late_headers(const Source& source, std::ptrdiff_t skip, Report& report) {
+    for (const auto [number, text] : numbered(source.lines) | std::views::drop(skip)) {
+        if (is_header_line(text)) {
+            report.add(source.shown, number, "late-header",
+                       "a //! line outside the header block is not read");
+        }
     }
 }
 
 // Checks one loaded case. Its covers lines count toward the manifest even when
 // other checks fail.
-void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manifest, Report& report) {
-    const Source& header = c.sources.front();
-    std::size_t block_end = 0;
-    while (block_end < header.lines.size() && is_header_line(header.lines[block_end])) ++block_end;
+void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manifest,
+                Report& report) {
+    const Source& header_file = c.sources.front();
+    const auto block_end = std::ranges::find_if_not(header_file.lines, is_header_line);
+    const std::ptrdiff_t block_size = block_end - header_file.lines.begin();
 
-    Header h;
-    for (std::size_t i = 0; i < block_end; ++i) parse_header_line(header, i, h, report);
-    for (std::size_t s = 0; s < c.sources.size(); ++s) {
-        const Source& source = c.sources[s];
-        for (std::size_t i = (s == 0 ? block_end : 0); i < source.lines.size(); ++i) {
-            if (is_header_line(source.lines[i])) {
-                report.add(source.shown, i + 1, "late-header", "a //! line outside the header block is not read");
-            }
-        }
+    Header header;
+    for (const auto [number, text] : numbered(header_file.lines) | std::views::take(block_size)) {
+        parse_header_line(header_file, number, text, header, report);
+    }
+    for (const Source& source : c.sources) {
+        report_late_headers(source, &source == &header_file ? block_size : 0, report);
     }
 
-    if (h.expects.empty()) {
-        report.add(header.shown, 1, "missing-expect", "the header has no expect: line");
+    if (header.expects.empty()) {
+        report.add(header_file.shown, 1, "missing-expect", "the header has no expect: line");
     } else {
-        for (std::size_t i = 1; i < h.expects.size(); ++i) {
-            report.add(header.shown, h.expects[i].line, "bad-header", "expect: is given more than once");
+        for (const Directive& extra : header.expects | std::views::drop(1)) {
+            report.add(header_file.shown, extra.line, "bad-header",
+                       "expect: is given more than once");
         }
-        check_expect(c, h.expects.front(), codes, report);
+        check_expect(c, header.expects.front(), codes, report);
     }
-    if (h.covers.empty()) {
-        report.add(header.shown, 1, "missing-covers", "the header has no covers: line");
+    if (header.covers.empty()) {
+        report.add(header_file.shown, 1, "missing-covers", "the header has no covers: line");
     } else {
-        check_covers(c, h.covers, manifest, report);
+        check_covers(c, header.covers, manifest, report);
     }
-    check_runs(c, h.runs, report);
+    check_runs(c, header.runs, report);
+}
+
+// The entries directly under dir, in byte order of their file names.
+[[nodiscard]] std::vector<fs::path> list_entries(const fs::path& dir) {
+    auto entries =
+        fs::directory_iterator(dir) |
+        std::views::transform([](const fs::directory_entry& entry) { return entry.path(); }) |
+        std::ranges::to<std::vector>();
+    std::ranges::sort(entries, {},
+                      [](const fs::path& path) { return path.filename().generic_string(); });
+    return entries;
 }
 
 }  // namespace
 
-int corpus_lint_run(const fs::path& conformance, const fs::path& registry_path, std::ostream& out) {
+// NOLINTNEXTLINE(misc-use-internal-linkage): the test includes this file and calls it directly.
+[[nodiscard]] int corpus_lint_run(const fs::path& conformance, const fs::path& registry_path,
+                                  std::ostream& out) {
     if (!fs::is_directory(conformance)) {
-        throw std::runtime_error("not a directory: " + conformance.string());
+        throw std::runtime_error(std::format("not a directory: {}", conformance.string()));
     }
-    Report report{out, 0};
+    Report report(out);
     const Registry codes = read_registry(registry_path, report);
     std::vector<Entry> manifest = read_manifest(conformance / "coverage.txt", report);
     std::size_t pass_count = 0;
@@ -467,55 +594,55 @@ int corpus_lint_run(const fs::path& conformance, const fs::path& registry_path, 
         const std::string prefix = pass ? "pass" : "fail";
         const fs::path dir = conformance / prefix;
         if (!fs::is_directory(dir)) {
-            report.add(prefix, 1, "bad-layout", "the " + prefix + "/ directory is missing");
+            report.add(prefix, 1, "bad-layout",
+                       std::format("the {}/ directory is missing", prefix));
             continue;
         }
-        std::vector<fs::path> entries;
-        for (const fs::directory_entry& entry : fs::directory_iterator(dir)) entries.push_back(entry.path());
-        std::sort(entries.begin(), entries.end(), [](const fs::path& a, const fs::path& b) {
-            return a.filename().generic_string() < b.filename().generic_string();
-        });
-        for (const fs::path& entry : entries) {
-            Case c;
-            c.pass = pass;
-            c.shown = prefix + "/" + entry.filename().generic_string();
-            if (!load_case(entry, c, report)) continue;
+        for (const fs::path& entry : list_entries(dir)) {
+            const std::string shown =
+                std::format("{}/{}", prefix, entry.filename().generic_string());
+            const std::optional<Case> loaded = load_case(entry, pass, shown, report);
+            if (!loaded) {
+                continue;
+            }
             if (pass) {
                 ++pass_count;
             } else {
                 ++fail_count;
             }
-            check_case(c, codes, manifest, report);
+            check_case(*loaded, codes, manifest, report);
         }
     }
 
     for (const Entry& entry : manifest) {
         if (entry.programs == 0) {
-            report.add("coverage.txt", entry.line, "uncovered-entry", "no program covers " + entry.id);
+            report.add("coverage.txt", entry.line, "uncovered-entry",
+                       std::format("no program covers {}", entry.id));
         }
     }
-    if (report.count > 0) {
-        out << "corpus_lint: " << report.count << " problem(s)\n";
+    if (report.count() > 0) {
+        std::println(out, "corpus_lint: {} problem(s)", report.count());
         return 1;
     }
     for (const Entry& entry : manifest) {
-        out << "covered " << entry.id << ": " << entry.programs << " program(s)\n";
+        std::println(out, "covered {}: {} program(s)", entry.id, entry.programs);
     }
-    out << "corpus_lint: ok (" << pass_count << " pass, " << fail_count << " fail, " << manifest.size()
-        << " manifest entries)\n";
+    std::println(out, "corpus_lint: ok ({} pass, {} fail, {} manifest entries)", pass_count,
+                 fail_count, manifest.size());
     return 0;
 }
 
 #ifndef CORPUS_LINT_NO_MAIN
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "usage: corpus_lint <conformance-dir> <registry>\n";
+    const std::span<char* const> args(argv, static_cast<std::size_t>(argc));
+    if (args.size() != 3) {
+        std::println(std::cerr, "usage: corpus_lint <conformance-dir> <registry>");
         return 1;
     }
     try {
-        return corpus_lint_run(argv[1], argv[2], std::cout);
+        return corpus_lint_run(args[1], args[2], std::cout);
     } catch (const std::exception& error) {
-        std::cerr << "corpus_lint: " << error.what() << '\n';
+        std::println(std::cerr, "corpus_lint: {}", error.what());
         return 1;
     }
 }

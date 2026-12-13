@@ -1,0 +1,44 @@
+# EditorConfig for the whole repository. See docs/contracts/cpp-style.md for the C++ layout rules
+# that clang-format enforces; this file keeps every other editor consistent with them.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{cpp,hpp,h,cc,cxx,c,cmake}]
+indent_size = 4
+
+[{CMakeLists.txt,CMakePresets.json}]
+indent_size = 4
+
+[*.nex]
+indent_size = 4
+
+# Two trailing spaces are a Markdown line break, so they are kept. The docs nest lists by two.
+[*.md]
+trim_trailing_whitespace = false
+indent_size = 2
+
+[*.{json,yml,yaml,toml}]
+indent_size = 2
+
+[{.clang-format,.clang-tidy}]
+indent_size = 2
+
+[*.{bat,cmd}]
+end_of_line = crlf
+
+# Fixtures keep their exact bytes. Some use CRLF, a byte order mark, no final newline or trailing
+# whitespace on purpose. .gitattributes marks them -text for the same reason.
+[tests/conformance/tools/fixtures/**]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = false

@@ -1,2 +1,7 @@
+# Source, docs and configuration use LF in the working tree, as .editorconfig says. Without this
+# line, core.autocrlf on Windows checks files out as CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
 # Conformance fixtures keep their exact bytes, so the CRLF fixture stays CRLF.
 tests/conformance/tools/fixtures/** -text

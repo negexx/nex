@@ -1,0 +1,79 @@
+# clang-tidy configuration for all Nex compiler and tool C++. See docs/contracts/cpp-style.md.
+# Checked with clang-tidy 23.1.7. Every diagnostic is an error. A NOLINT in code needs a reason.
+#
+# Checks turned off, with the reason (details and counts in the contract):
+#   modernize-use-trailing-return-type  the codebase writes the return type first
+#   readability-magic-numbers (and the cppcoreguidelines alias)  small predicates and tests are
+#       clearer with the literal in place
+#   readability-identifier-length  short names are fine in a three-line scope
+#   bugprone-easily-swappable-parameters  flags every adjacent pair of same-typed parameters
+#   cppcoreguidelines-owning-memory  needs gsl::owner, which the project does not use
+#   performance-enum-size  size tuning that needs a measurement; this standard is readability only
+#   portability-avoid-pragma-once  the standard uses #pragma once, which all three compilers accept
+#   cppcoreguidelines-pro-bounds-avoid-unchecked-container-access  wants .at(), which throws;
+#       bounds are checked by size guards and by standard library hardening in test builds
+#   readability-trailing-comma  forces one element per line through clang-format's trailing comma
+---
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  modernize-use-ranges,
+  modernize-use-starts-ends-with,
+  modernize-use-nodiscard,
+  modernize-use-string-view,
+  modernize-use-constraints,
+  modernize-use-std-print,
+  modernize-avoid-c-arrays,
+  readability-use-std-min-max,
+  readability-make-member-function-const,
+  -modernize-use-trailing-return-type,
+  -readability-magic-numbers,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-identifier-length,
+  -bugprone-easily-swappable-parameters,
+  -cppcoreguidelines-owning-memory,
+  -performance-enum-size,
+  -portability-avoid-pragma-once,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -readability-trailing-comma
+WarningsAsErrors: '*'
+# Only this repository's headers. Third-party and LLVM headers are system headers.
+HeaderFilterRegex: '^(.*[/\\])?(compiler|tools|tests)[/\\].*\.(h|hpp)$'
+FormatStyle: file
+CheckOptions:
+  # main of a tool catches std::exception and reports it. The check still follows a throw from
+  # the handler's own formatting call out of main.
+  - { key: bugprone-exception-escape.CheckMain, value: false }
+  # Naming: types PascalCase; functions, variables, parameters, members and enumerators
+  # snake_case; constants kPascalCase; private data members end in an underscore.
+  - { key: readability-identifier-naming.NamespaceCase, value: lower_case }
+  - { key: readability-identifier-naming.ClassCase, value: CamelCase }
+  - { key: readability-identifier-naming.StructCase, value: CamelCase }
+  - { key: readability-identifier-naming.UnionCase, value: CamelCase }
+  - { key: readability-identifier-naming.EnumCase, value: CamelCase }
+  - { key: readability-identifier-naming.EnumConstantCase, value: lower_case }
+  - { key: readability-identifier-naming.TypeAliasCase, value: CamelCase }
+  - { key: readability-identifier-naming.TypedefCase, value: CamelCase }
+  - { key: readability-identifier-naming.TemplateParameterCase, value: CamelCase }
+  - { key: readability-identifier-naming.ConceptCase, value: CamelCase }
+  - { key: readability-identifier-naming.FunctionCase, value: lower_case }
+  - { key: readability-identifier-naming.MethodCase, value: lower_case }
+  - { key: readability-identifier-naming.VariableCase, value: lower_case }
+  - { key: readability-identifier-naming.ParameterCase, value: lower_case }
+  - { key: readability-identifier-naming.MemberCase, value: lower_case }
+  - { key: readability-identifier-naming.PrivateMemberCase, value: lower_case }
+  - { key: readability-identifier-naming.PrivateMemberSuffix, value: _ }
+  - { key: readability-identifier-naming.ProtectedMemberCase, value: lower_case }
+  - { key: readability-identifier-naming.ProtectedMemberSuffix, value: _ }
+  - { key: readability-identifier-naming.GlobalConstantCase, value: CamelCase }
+  - { key: readability-identifier-naming.GlobalConstantPrefix, value: k }
+  - { key: readability-identifier-naming.ConstexprVariableCase, value: CamelCase }
+  - { key: readability-identifier-naming.ConstexprVariablePrefix, value: k }
+  - { key: readability-identifier-naming.MacroDefinitionCase, value: UPPER_CASE }

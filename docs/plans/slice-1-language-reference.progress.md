@@ -53,3 +53,6 @@ Ruling: round 3 reference fixes (for-loop variable type, unused take parameters,
 Round 3 reference fixes: commit ebb11f9 (12 new headings, every registry code now cited, 85 inbound anchors resolve; per implementer)
 Ruling: a let, var or const that reuses a parameter name in the function's outermost scope is NX0303; when any file of a package has a syntax error, every file's syntax diagnostics are reported and no semantic checking runs — the implementer flagged both as unspecified — sent as a small reference commit
 Dispatched in parallel: reference rulings commit (sonnet), registry cell links (haiku), additional corpus programs (sonnet, resumed). After they land: a full blind re-review of the whole corpus against the final reference (fresh shuffle), because the reference changed after the first review
+Round 3 landed: reference ebb11f9 and bd682a3, registry fd99c0e, 24 more corpus programs 99555ea (80 programs: 31 pass, 49 fail, 80 manifest entries; corpus_lint with the committed tool 3e02562 exits 0), reference sentence fix 26acdb8
+NX0305 (ambiguous root) has no corpus program — the example needs a manifest and a dependency package, which a corpus case does not have — leave to slice 4
+Second blind review dispatched: three Sonnet reviewers on a fresh shuffle of all 80 programs against the final reference (blind2 in the scratchpad)
