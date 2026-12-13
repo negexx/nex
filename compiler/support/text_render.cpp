@@ -54,6 +54,19 @@ struct Block {
     return (value < 0x20U && byte != '\t') || value == 0x7FU;
 }
 
+// A control character that must not reach a terminal: a C0 control other than tab, DEL, or a C1
+// control (U+0080 to U+009F, bytes C2 80 to C2 9F), because some terminals read U+009B as CSI.
+[[nodiscard]] constexpr bool is_control_code_point(std::string_view code_point) noexcept {
+    if (code_point.size() == 1U) {
+        return is_control_byte(code_point.front());
+    }
+    if (code_point.size() == 2U && static_cast<std::uint8_t>(code_point[0]) == 0xC2U) {
+        const auto second = static_cast<std::uint8_t>(code_point[1]);
+        return second >= 0x80U && second <= 0x9FU;
+    }
+    return false;
+}
+
 // The number of decimal digits of number, and at least one.
 [[nodiscard]] constexpr std::size_t digit_count(std::uint32_t number) noexcept {
     std::size_t digits = 1;
@@ -71,13 +84,13 @@ struct Block {
 }
 
 // The cell of one well-formed code point at file offset start. A tab stays a tab, and a control
-// character shows as U+FFFD.
+// character (C0, DEL or C1) shows as U+FFFD.
 [[nodiscard]] Cell code_point_cell(std::string_view code_point, std::size_t start) {
     const std::size_t stop = start + code_point.size();
     if (code_point == "\t") {
         return Cell{.start = start, .stop = stop, .shown = "\t", .is_tab = true};
     }
-    const bool printable = !is_control_byte(code_point.front());
+    const bool printable = !is_control_code_point(code_point);
     return Cell{.start = start,
                 .stop = stop,
                 .shown = std::string(printable ? code_point : kReplacement),

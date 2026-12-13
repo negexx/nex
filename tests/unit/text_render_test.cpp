@@ -293,6 +293,31 @@ TEST(RenderText, ControlCharacterIsShownAsReplacement) {
                                            "  |   ^\n");
 }
 
+TEST(RenderText, C1ControlCharacterIsShownAsReplacement) {
+    nex::SourceMap map;
+    // U+009B (CSI for some terminals) is the bytes C2 9B, between 'a' and 'b'. U+00A0 (C2 A0) and
+    // U+0080 (C2 80) bracket the C1 range: the first is printable, the second is not.
+    const auto file = map.add("c1.nex", "a\xC2\x9B"
+                                        "b\xC2\xA0\xC2\x80\n")
+                          .value();
+    const nex::Span primary{.file = file, .begin = 3, .end = 4};
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "malformed token",
+        .primary = primary,
+        .related = {},
+        .help = std::nullopt,
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), "error[NX0101]: malformed token\n"
+                                           " --> c1.nex:1:3\n"
+                                           "  |\n"
+                                           "1 | a\xEF\xBF\xBD"
+                                           "b\xC2\xA0\xEF\xBF\xBD\n"
+                                           "  |   ^\n");
+}
+
 TEST(RenderText, LineNumberWidthFollowsTheLargestPrintedLine) {
     nex::SourceMap map;
     const auto file = map.add("n.nex", "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n").value();
