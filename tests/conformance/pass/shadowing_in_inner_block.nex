@@ -1,0 +1,15 @@
+//! expect: ok
+//! covers: rule.shadowing
+
+fn parse(input: View<u8>) -> u8 {
+    return input[0]
+}
+
+fn shadow() {
+    let n: usize = 1
+    {
+        let n: usize = 2
+        print(n)
+    }
+    print(n)
+}

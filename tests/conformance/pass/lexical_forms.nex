@@ -1,0 +1,20 @@
+//! expect: ok
+//! covers: rule.lexical-forms
+
+/* outer /* nested */ still a comment */
+
+/// The mask of the low bits.
+const mask: u8 = 0b1010_0101
+const big: u32 = 0xdead_BEEF
+const million: usize = 1_000_000
+const ratio: f32 = 2.5e-3
+const scale: f64 = 1_000.5
+const huge: f64 = 1e9
+
+fn low_bits() -> u8 {
+    return mask // a trailing comment
+}
+
+fn greeting() -> str {
+    return "café\n"
+}

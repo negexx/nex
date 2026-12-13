@@ -1,0 +1,17 @@
+//! expect: NX0202 line 16
+//! covers: rule.catch-local-fallback
+// Reference: catch with a fallback value (the fallback is a view of a local, so the result is too).
+
+enum DecodeError { missing_length, truncated }
+
+fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+    return input[1..]
+}
+
+fn pick(input: View<u8>) -> View<u8> {
+    let local: [u8; 1] = [0]
+    return payload(input) catch local[..]
+}

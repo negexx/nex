@@ -1,0 +1,12 @@
+//! expect: NX0202 line 11
+//! covers: rule.origin-mixed-local
+// Reference: Every return must match the origin (v may borrow local, and a local origin gives NX0202).
+
+fn pick_local(input: View<u8>, flag: bool) -> View<u8> {
+    let local: [u8; 1] = [0]
+    var v = input
+    if flag {
+        v = local[..]
+    }
+    return v
+}

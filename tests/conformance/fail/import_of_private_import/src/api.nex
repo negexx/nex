@@ -1,0 +1,5 @@
+//! expect: NX0302 src/main.nex:1
+//! covers: rule.private-import
+// Reference: Imports and re-exports (api imports version without pub, so the name is private to api).
+
+import version.{version}

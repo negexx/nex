@@ -1,0 +1,4 @@
+//! expect: ok
+//! covers: a, a
+//! covers: a
+fn ok() {}

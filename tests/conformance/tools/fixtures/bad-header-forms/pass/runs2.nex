@@ -1,0 +1,5 @@
+//! expect: ok
+//! covers: a
+//! runs: slice 1
+//! runs: slice 2
+fn runs() {}

@@ -1,0 +1,18 @@
+//! expect: NX0402 line 14
+//! covers: rule.exhaustive-match
+// Reference: Exhaustive match (the case unavailable has no arm).
+
+struct UserId { value: u64 }
+
+enum Lookup {
+    found(UserId),
+    missing,
+    unavailable,
+}
+
+fn display_code(take result: Lookup) -> u8 {
+    return match result {
+        .found(_) => 0,
+        .missing  => 1,
+    }
+}

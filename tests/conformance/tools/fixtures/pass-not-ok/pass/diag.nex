@@ -1,0 +1,3 @@
+//! expect: NX0201 line 1
+//! covers: a
+fn diag() {}

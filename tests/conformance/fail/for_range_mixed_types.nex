@@ -1,0 +1,9 @@
+//! expect: NX0401 line 6
+//! covers: rule.for-ranges
+// Reference: For ranges (the bounds n and input.len are a u8 and a usize).
+
+fn narrow(input: View<u8>, n: u8) {
+    for i in n..input.len {
+        print(i)
+    }
+}

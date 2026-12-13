@@ -14,6 +14,8 @@ Nex is a proposed native systems language: ahead-of-time compiled, declared acce
 - First prototype goal: a safe zero-copy record decoder, callable from C.
 - Planned compiler: C++23 with CMake, Ninja and CTest. Keep the frontend independent of LLVM. Only the native backend uses LLVM's C++ API. First target is Windows x86-64, then Linux x86-64.
 - See [architecture](../docs/architecture.md), [roadmap](../docs/roadmap.md) and [compiler decision](../docs/decisions/0002-cpp23-compiler.md).
+- C++ coding standard: all compiler and tool C++ follows [cpp-style](../docs/contracts/cpp-style.md) and [ADR 0008](../docs/decisions/0008-cpp-coding-standard.md). Every C++ step passes strict warnings as errors, `clang-format` and `clang-tidy` before it is done.
+- Conformance corpus: 106 programs under `tests/conformance/` (`pass/`, `fail/`, `coverage.txt`), checked only by `corpus_lint`; no Nex compiler has checked any of them. Format: [conformance-corpus](../docs/contracts/conformance-corpus.md). Codes: [diagnostic-codes](../docs/contracts/diagnostic-codes.md). Review notes: [corpus prediction](../docs/reviews/slice-1-corpus-prediction.md).
 - Local toolchain verified 12 December 2026 (LLVM 23.1.7 C++ API, MSVC 19.51, `clang-cl`, vcpkg): see [verified local toolchain](../docs/architecture.md#verified-local-toolchain). Use the dynamic release CRT whenever linking LLVM.
 - Planned driver: `nex check|build|run|test|fmt|bench`. Roadmap stages 0 to 6 are in `Nex.md`, with no release dates.
 - Companion docs referenced by `Nex.md`: `Systems Language Feature Cost Analysis.md` and `Language Design Review.md`. They are not in this folder yet.
@@ -23,7 +25,7 @@ See the [language reference](../docs/language/reference.md), [feature status](..
 
 ## Commands
 
-The repository is documentation-only. Once slice 2 adds the root CMake project, use these planned commands in a configured C++23 developer shell.
+The repository has no compiler yet. The only code is the corpus checker `corpus_lint` under `tests/conformance/tools/`; its strict build, test and run commands are in [the conformance README](../tests/conformance/README.md), and it must pass on the corpus before a corpus change is done. Once slice 2 adds the root CMake project, use these planned commands in a configured C++23 developer shell.
 
 ```sh
 cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_ENABLE_LLVM=OFF

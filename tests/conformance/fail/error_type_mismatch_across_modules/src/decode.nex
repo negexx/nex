@@ -1,0 +1,12 @@
+//! expect: NX0502 src/decode.nex:10
+//! covers: rule.error-type-mismatch-across-modules
+// Reference: Error types from other modules (records.DecodeError is not OtherError).
+
+import records
+
+enum OtherError { broken }
+
+fn first_len(input: View<u8>) -> usize throws(OtherError) {
+    let data = records.payload(input)?
+    return data.len
+}

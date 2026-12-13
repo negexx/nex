@@ -1,0 +1,5 @@
+//! expect: NX0208 line 5
+//! covers: rule.edit-param-holds-view
+// Reference: Edit parameters that hold views (an edit parameter cannot have the type View).
+
+fn set(edit slot: View<u8>) { }

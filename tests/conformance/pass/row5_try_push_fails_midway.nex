@@ -1,0 +1,9 @@
+//! expect: ok
+//! covers: row.5
+//! runs: slice 9
+
+fn encode(edit out: Buffer<u8>, take spare: Buffer<u8>) throws(AllocError) {
+    out.try_push(1)?
+    out.try_push(2)?
+    out.try_push(3)?
+}

@@ -1,6 +1,6 @@
 # Nex implementation roadmap
 
-The [language overview](../Nex.md) defines the goals. The [architecture](architecture.md) describes the C++23 implementation, and the [master plan](specs/2026-12-12-nex-master-plan.md) holds the detailed acceptance checklist. Slice 0 is documented. Slice 1 has started with the [Basic concepts reference](language/reference.md). Its full grammar, corpus and review remain open. [ADR 0003](decisions/0003-language-surface.md) records the current language choices.
+The [language overview](../Nex.md) defines the goals. The [architecture](architecture.md) describes the C++23 implementation, and the [master plan](specs/2026-12-12-nex-master-plan.md) holds the detailed acceptance checklist. Slice 0 is documented. Slice 1 has started with the [Basic concepts reference](language/reference.md). It also holds the [full grammar](language/reference.md#grammar). Its semantic sections, conformance corpus and blind review are in place. What remains open is a compiler, from slice 2 onward, and a human review. [ADR 0003](decisions/0003-language-surface.md) records the current language choices.
 
 A throwaway probe on 12 December 2026 built and ran a checked addition through LLVM 23.1.7's C++ API (see the [verified toolchain](architecture.md#verified-local-toolchain)). Slice 10 reproduces it inside the repository.
 

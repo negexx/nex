@@ -1,0 +1,4 @@
+//! expect: NX0201 line 3
+//! covers: fail.line
+let a = 1
+let b = a

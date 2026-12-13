@@ -1,0 +1,14 @@
+//! expect: ok
+//! covers: row.5, rule.take-failing-call
+//! runs: slice 9
+
+import std.fs.{File}
+
+fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
+    files.try_push(file)?
+}
+
+fn store_two(edit files: Buffer<File>, take first: File, take second: File) throws(AllocError) {
+    files.try_push(first)?
+    files.try_push(second)?
+}

@@ -1,0 +1,14 @@
+//! expect: NX0203 line 12
+//! covers: rule.take-failing-call
+// Reference: Take arguments of failing calls (try_push consumed file even when it failed, so the .err arm cannot use it).
+
+import std.fs.{File}
+
+fn touch(file: File) { }
+
+fn store(edit files: Buffer<File>, take file: File) {
+    match files.try_push(file) {
+        .ok()   => { }
+        .err(_) => touch(file)
+    }
+}

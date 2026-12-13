@@ -1,0 +1,5 @@
+import api.{version}
+
+fn main() {
+    print(version())
+}

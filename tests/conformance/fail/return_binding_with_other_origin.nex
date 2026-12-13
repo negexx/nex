@@ -1,0 +1,12 @@
+//! expect: NX0205 line 11
+//! covers: rule.origin-mixed-declared
+// Reference: Every return must match the origin (v may borrow scratch, which is not the declared origin).
+
+fn pick_scratch(input: View<u8>, edit scratch: Buffer<u8>, flag: bool)
+    -> View<u8> from input {
+    var v = input
+    if flag {
+        v = scratch[..1]
+    }
+    return v
+}

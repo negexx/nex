@@ -1,0 +1,20 @@
+//! expect: NX0201 line 18
+//! covers: rule.catch-fallback-keeps-owner
+// Reference: catch with a fallback value (the fallback views packet, so consuming packet while v is live conflicts).
+
+enum DecodeError { missing_length, truncated }
+
+fn consume(take packet: Buffer<u8>) { }
+
+fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+    return input[1..]
+}
+
+fn keep(input: View<u8>, take packet: Buffer<u8>) -> usize {
+    let v = payload(input) catch packet[..]
+    consume(packet)
+    return v.len
+}

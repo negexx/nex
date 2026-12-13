@@ -1,0 +1,3 @@
+//! expect: NX0201 line 3
+//! covers: fail.last-line
+let q = 1

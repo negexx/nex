@@ -1,0 +1,12 @@
+//! expect: NX0210 line 11
+//! covers: rule.partial-moves
+// Reference: Partial moves (a Buffer field is moved out of a struct).
+
+struct Pair {
+    first: Buffer<u8>,
+    second: Buffer<u8>,
+}
+
+fn split(take pair: Pair) -> Buffer<u8> {
+    return pair.first
+}

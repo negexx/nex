@@ -1,0 +1,8 @@
+//! expect: NX0206 line 5
+//! covers: rule.viewmut-no-eligible-parameter
+// Reference: ViewMut results need an edit origin (no eligible parameter means no edit origin, and rule 4 comes before rule 7).
+
+fn make() -> ViewMut<u8> {
+    var bytes: [u8; 1] = [0]
+    return bytes
+}

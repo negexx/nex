@@ -1,0 +1,117 @@
+# Conformance coverage manifest. One "<id> <description>" per line.
+# An id is covered when at least one program lists it in a "//! covers:" header line.
+# The ex.* ids are the program examples of Nex.md. The row.* ids are the seven rows of
+# "Correctness before speed" in Nex.md. The rule.* ids are further rules of the language reference.
+# The C declaration nex_payload_size, the shell snippets, the project tree and the diagnostic rendering
+# are not Nex programs and are not listed.
+
+# Program examples of Nex.md
+ex.payload DecodeError and payload, the decoder of "A first program"
+ex.payload-tests The two test blocks in the same file as payload, "Tests in the same file"
+ex.inspect-rejected inspect clears the packet while the view bytes is live, "What the compiler should reject"
+ex.inspect-fixed inspect saves the length before the clear and is accepted
+ex.counter-main Counter with an edit fn, and main with throws(IoError), File.open and file.close, "Calls and bindings"
+ex.display-code UserId, OrderId, Lookup and display_code with an exhaustive match, "Calls and bindings"
+ex.append-marker append_marker with try_reserve and push_reserved, "Make growth visible"
+ex.min min with T: Ordered + Copy, "Start with one code generation strategy"
+ex.add The add hot loop over views with MathError, "What a hot loop should look like"
+ex.select-field select_field with a from input origin, "Where a returned view comes from"
+
+# The seven rows of "Correctness before speed" in Nex.md
+row.1 Return a view into a local array is rejected
+row.2 Save the length, clear the owning packet and return the saved integer is accepted
+row.3 Clear the packet before the last use of the view is rejected
+row.4 Move an owner on one branch and read it after the merge is rejected
+row.5 Failing halfway through constructing into a buffer with try_push cleans up once (runs in a later slice)
+row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps (runs in a later slice)
+row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
+
+# Further rules of docs/language/reference.md
+rule.bad-digit-separator A trailing underscore in a number is reported at the number token
+rule.catch-fallback expr catch fallback with static data as the fallback
+rule.catch-fallback-keeps-owner A catch fallback that views an owner keeps it borrowed, so consuming the owner while the result is live is rejected
+rule.catch-local-fallback A catch fallback that is a view of a local makes the result a local view, so returning it is rejected
+rule.comptime-assert A comptime assert is checked at compile time, a false condition is rejected
+rule.comptime-assert-message A second argument to comptime assert is a syntax error
+rule.conditions A condition must be bool, no integer truthiness
+rule.const-compile-time A const initializer must be a compile-time expression
+rule.const-overflow Overflow while evaluating a const initializer is rejected at compile time
+rule.constant-index A constant index past the end of a fixed array is rejected
+rule.copy-take-argument A Copy argument of a take parameter is copied and conflicts with nothing
+rule.discard-moves-binding _ = r moves a non-Copy binding, so a later r? is a use after move
+rule.discard-underscore _ = expr discards a result on purpose, with and without ?
+rule.discarded-results A Result that is not handled is rejected
+rule.duplicate-function A second function with the name of an earlier one is rejected
+rule.duplicate-import A second import that binds an existing name is rejected
+rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
+rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations
+rule.edit-param-holds-view An edit parameter cannot hold a view
+rule.error-type-across-modules records.DecodeError and an imported DecodeError are the same error type
+rule.error-type-mismatch-across-modules ? with an error type of another module that is not identical is rejected
+rule.exhaustive-match A match must cover every case of the enum
+rule.expression-statements An expression statement that is not a call is rejected
+rule.float-literal-context A float literal takes f32 or f64 from its context
+rule.float-literal-range A float literal that rounds to infinity is rejected
+rule.for-ranges The bounds of a for range have one integer type, and a literal range is usize
+rule.generic-constraints A call must satisfy the Ordered and Copy constraints
+rule.generics-over-views A generic parameter cannot be instantiated with a view type
+rule.head-restriction A struct literal directly in an if head is a syntax error
+rule.import-cycle An import cycle is reported at the import in the module that sorts last
+rule.integer-conversions A narrowing integer conversion is rejected
+rule.integer-literal-context An integer literal takes its type from its context
+rule.integer-literal-range An integer literal that does not fit its type is rejected
+rule.last-use-in-call A view read to compute an argument is dead before the exclusive access begins
+rule.lexical-errors An unterminated block comment is reported at its opening delimiter
+rule.lexical-forms Digit separators, hex, binary and float literals, nested and doc comments, UTF-8 strings
+rule.match-arm-merge A binding moved by a match arm that continues is moved after the merge
+rule.match-arm-moves-binding A bare non-Copy binding as the value of a match arm is moved when the arm is taken
+rule.match-arm-returns-binding A match whose arms are bare take bindings may be returned, each arm moving its own binding
+rule.move-out-of-borrowed A non-Copy value cannot be moved out of an edit parameter
+rule.moves-across-branches Moves restored on a branch, or on a branch that returns, merge cleanly
+rule.moves-in-loops A move in a loop body that is restored, new each pass, or followed by return
+rule.multi-module A package of several modules with pub items and a qualified import
+rule.mutable-places Assigning to a let binding is rejected
+rule.nested-edit-in-call A nested call in a later argument that edits a root lent by an earlier argument is rejected
+rule.nested-move-in-call A nested call in a later argument that moves a root lent by an earlier argument is rejected
+rule.nested-read-call A nested call that only reads the root conflicts with nothing
+rule.nominal-identity Two structs with equal fields are distinct types
+rule.number-runs-into-letter A number directly followed by a letter is a malformed token
+rule.origin-from-one-name from names exactly one parameter, so from a, b is a syntax error
+rule.origin-from-self A method result with from self
+rule.origin-mismatch A returned view must have the declared origin
+rule.origin-mixed-declared A returned binding with an origin that is not the declared one, and no local origin, is rejected
+rule.origin-mixed-local A returned binding that may borrow a local is rejected as a local view
+rule.partial-moves Moving a field out of a struct is rejected
+rule.private-import A name that a module imports without pub is private to that module
+rule.private-items A private item of another module cannot be used
+rule.propagation-operator ? needs a fallible enclosing function
+rule.pub-import pub import re-exports an imported name
+rule.question-on-read-parameter ? on a read parameter cannot move the value out
+rule.result-error-holds-view The E of an explicit Result in a signature cannot hold a view
+rule.result-error-holds-view-local The E of an explicit Result in a local annotation cannot hold a view
+rule.result-moved-by-question r? moves the whole Result, so a second r? is a use after move
+rule.result-question-moves-binding let file = r? moves a take Result binding and is accepted
+rule.return-forms A path with no value in a function that needs one is rejected
+rule.shadowing An inner block may shadow an outer name
+rule.static-data A view of static data can be returned on any path
+rule.struct-literals A struct literal must name every field that has no default
+rule.take-failing-call A take argument of a call that fails is consumed
+rule.take-then-use-in-call A take argument moves before a later argument of the same call
+rule.temporary-owners A view of a temporary owner may be used inside its statement and static data is exempt
+rule.temporary-view-bound A view of a temporary owner cannot be bound with let
+rule.throw-forms throw takes a case of the declared error type
+rule.unknown-attribute An attribute the first version does not know is rejected
+rule.unresolved-names Every name must resolve to a declaration
+rule.untyped-float-literal A let with a bare float literal and no annotation is rejected
+rule.untyped-integer-literal A let with a bare integer literal and no annotation is rejected
+rule.unused-values Unused parameters, bindings and views are accepted
+rule.use-after-close A file consumed by close cannot be used again
+rule.usize-width A literal beyond 32 bits is accepted as a usize on a 64-bit target
+rule.viewmut-edit-origin A ViewMut result needs an edit origin
+rule.viewmut-edit-parameter-passed-on An edit ViewMut parameter may be passed on for an edit parameter
+rule.viewmut-exclusive A live ViewMut blocks a read use of its owner
+rule.viewmut-no-eligible-parameter A ViewMut result with no eligible parameter is rejected at the header
+rule.viewmut-read-parameter-passed-on A read ViewMut parameter cannot be passed on for an edit parameter
+rule.viewmut-read-parameter-write A read ViewMut parameter cannot be written through
+rule.viewmut-reborrow A ViewMut passed for an edit parameter is a reborrow
+rule.views-through-option The origin passes through Option and match

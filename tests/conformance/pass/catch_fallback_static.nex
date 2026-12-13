@@ -1,0 +1,27 @@
+//! expect: ok
+//! covers: rule.catch-fallback
+
+pub enum DecodeError {
+    missing_length,
+    truncated,
+}
+
+pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+
+    let count = usize(input[0])
+    let body = input[1..]
+
+    if count > body.len {
+        throw .truncated
+    }
+
+    return body[..count]
+}
+
+fn size_or_zero(input: View<u8>) -> usize {
+    let data = payload(input) catch []
+    return data.len
+}

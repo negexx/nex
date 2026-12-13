@@ -1,0 +1,9 @@
+//! expect: NX0211 line 8
+//! covers: rule.move-out-of-borrowed
+// Reference: Implicit transfer sites (an edit parameter lends its value, so it cannot be moved).
+
+fn consume(take packet: Buffer<u8>) { }
+
+fn pass_on(edit packet: Buffer<u8>) {
+    consume(packet)
+}

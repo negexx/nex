@@ -1,0 +1,16 @@
+//! expect: NX0601 line 15
+//! covers: rule.generic-constraints
+// Reference: Ordered and Copy constraints (Version satisfies neither constraint).
+
+fn min<T: Ordered + Copy>(a: T, b: T) -> T {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+struct Version { major: u32 }
+
+fn newest(a: Version, b: Version) -> Version {
+    return min(a, b)
+}

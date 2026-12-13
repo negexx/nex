@@ -1,0 +1,9 @@
+//! expect: NX0304 src/b.nex:1
+//! covers: rule.import-cycle
+// Reference: Import cycles and ambiguous roots (b sorts last in the cycle a, b, so the cycle is reported at the import in b).
+
+import b
+
+pub fn from_a() -> u32 {
+    return 1
+}

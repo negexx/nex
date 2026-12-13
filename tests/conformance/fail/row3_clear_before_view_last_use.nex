@@ -1,0 +1,9 @@
+//! expect: NX0201 line 7
+//! covers: row.3
+// Reference: Whole-owner conflicts (clear is an edit use while head is still live).
+
+fn clear_early(edit packet: Buffer<u8>) -> usize {
+    let head = packet[..2]
+    packet.clear()
+    return head.len
+}

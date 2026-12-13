@@ -1,0 +1,7 @@
+//! expect: NX0405 line 6
+//! covers: rule.untyped-float-literal
+// Reference: Float literals (a let with a bare float literal and no annotation has no context for it).
+
+fn untyped() {
+    let x = 0.5
+}

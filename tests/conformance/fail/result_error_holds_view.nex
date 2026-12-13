@@ -1,0 +1,7 @@
+//! expect: NX0208 line 5
+//! covers: rule.result-error-holds-view
+// Reference: Error types hold no views (the E of an explicit Result is a View).
+
+fn leak() -> Result<u8, View<u8>> {
+    return .ok(0)
+}

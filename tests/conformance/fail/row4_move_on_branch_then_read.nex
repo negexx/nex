@@ -1,0 +1,13 @@
+//! expect: NX0203 line 12
+//! covers: row.4, rule.moves-across-branches
+// Reference: Moves across branches (packet is moved on a branch that continues).
+
+fn consume(take packet: Buffer<u8>) { }
+fn peek(packet: Buffer<u8>) { }
+
+fn route(take packet: Buffer<u8>, flag: bool) {
+    if flag {
+        consume(packet)
+    }
+    peek(packet)
+}

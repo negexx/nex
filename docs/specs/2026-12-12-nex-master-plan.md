@@ -64,11 +64,11 @@ Blocked by: none.
 ### 1. Language reference and conformance corpus (Stage 0)
 Blocked by: 0.
 - [x] [Basic concepts](../language/reference.md#basic-concepts) covers all 18 index rows.
-- [ ] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
-- [ ] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
-- [ ] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
-- [ ] A reviewer can predict compile or reject for each program from the reference alone (checked by review, recorded in the slice's review notes).
-- [ ] Ambiguities found are recorded as ADRs.
+- [x] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
+- [x] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
+- [x] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
+- [x] A reviewer can predict compile or reject for each program from the reference alone (checked by review, recorded in the slice's review notes).
+- [x] Ambiguities found are recorded as ADRs.
 
 ### 2. C++23 build, source map and diagnostics
 Blocked by: 1.
@@ -78,6 +78,7 @@ Blocked by: 1.
 - [ ] Diagnostics carry a code, primary range, related locations and help text, rendered as text and as JSON with a schema version.
 - [ ] `nex check --json` runs on a file and emits a valid, schema-versioned document (initially empty or with I/O errors).
 - [ ] CTest discovers and passes compiler unit tests. Verify the documented configure, build and test commands on a clean checkout and update the project instructions.
+- [ ] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../contracts/cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
 - [ ] A vcpkg manifest and CMake presets reproduce the verified toolchain without machine-specific paths in tracked files. The default manifest holds test libraries only. A separate native feature holds zlib, zstd and libxml2 for LLVM, so the LLVM-free configuration never needs them.
 
 ### 3. Lexer and parser
@@ -87,6 +88,7 @@ Blocked by: 2.
 - [ ] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
 - [ ] Syntax errors recover and report more than one error per file where independent.
 - [ ] Source ranges are retained on every node.
+- [ ] All C++ in this slice follows [the C++ standard](../contracts/cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
 - [ ] `nex check` reports syntax diagnostics. A second parse of the same input gives identical output.
 
 ### 4. Names and modules

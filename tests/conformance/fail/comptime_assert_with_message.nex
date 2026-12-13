@@ -1,0 +1,5 @@
+//! expect: NX0102 line 5
+//! covers: rule.comptime-assert-message
+// Reference: Constants, aliases and tests (the message form is a Draft cut, so the comma is a syntax error).
+
+comptime assert(true, "ok")

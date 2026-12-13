@@ -1,0 +1,15 @@
+//! expect: NX0401 line 14
+//! covers: rule.nominal-identity
+// Reference: Nominal type identity (OrderId is not UserId).
+
+struct UserId { value: u64 }
+struct OrderId { value: u64 }
+
+fn find(id: UserId) -> u64 {
+    return id.value
+}
+
+fn lookup() -> u64 {
+    let order = OrderId { value: 7 }
+    return find(order)
+}

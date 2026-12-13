@@ -1,0 +1,4 @@
+//! expect: ok
+//! covers: a
+fn late() {}
+//! covers: a

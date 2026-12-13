@@ -1,0 +1,12 @@
+//! expect: ok
+//! covers: rule.nested-read-call
+
+fn resize(edit packet: Buffer<u8>, n: usize) { }
+
+fn peek_len(packet: Buffer<u8>) -> usize {
+    return packet.len
+}
+
+fn nested_read(edit p: Buffer<u8>) {
+    resize(p, peek_len(p))
+}

@@ -1,0 +1,16 @@
+//! expect: ok
+//! covers: rule.discard-underscore
+
+import std.fs.{File, IoError}
+
+fn finish(take file: File) {
+    _ = file.close()
+}
+
+fn close_quietly(take file: File) throws(IoError) {
+    _ = file.close()?
+}
+
+fn ignore_len(input: View<u8>) {
+    _ = input.len
+}

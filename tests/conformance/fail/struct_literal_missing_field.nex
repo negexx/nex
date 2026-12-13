@@ -1,0 +1,12 @@
+//! expect: NX0407 line 11
+//! covers: rule.struct-literals
+// Reference: Struct literals (port has no default and is missing).
+
+struct Config {
+    port: u16,
+    retries: u8 = 3,
+}
+
+fn missing_field() -> Config {
+    return Config { retries: 1 }
+}

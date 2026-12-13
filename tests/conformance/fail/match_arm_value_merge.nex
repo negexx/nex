@@ -1,0 +1,14 @@
+//! expect: NX0203 line 12
+//! covers: rule.match-arm-merge
+// Reference: Moves across branches (a was moved on the .some arm, which continues, so it is moved after the merge).
+
+import std.fs.{File}
+
+fn merge_arms(take a: File, take b: File, flag: Option<u8>) {
+    let kept = match flag {
+        .some(_) => a,
+        .none    => b,
+    }
+    _ = a.close()
+    _ = kept.close()
+}

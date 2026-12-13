@@ -1,0 +1,17 @@
+//! expect: ok
+//! covers: ex.min
+
+fn min<T: Ordered + Copy>(a: T, b: T) -> T {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn smaller(a: u32, b: u32) -> u32 {
+    return min(a, b)
+}
+
+fn shortest(a: usize, b: usize) -> usize {
+    return min(a, b)
+}

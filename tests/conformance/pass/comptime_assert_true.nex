@@ -1,0 +1,5 @@
+//! expect: ok
+//! covers: rule.comptime-assert
+
+const block_size: usize = 4_096
+comptime assert(block_size > 0)

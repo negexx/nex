@@ -1,0 +1,11 @@
+//! expect: ok
+//! covers: rule.viewmut-edit-parameter-passed-on
+
+fn zero_first(edit dst: ViewMut<u8>) {
+    dst[0] = 0
+}
+
+fn forward(edit w: ViewMut<u8>) {
+    zero_first(w)
+    w[0] = 1
+}

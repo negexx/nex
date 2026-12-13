@@ -1,0 +1,8 @@
+//! expect: NX0101 line 6
+//! covers: rule.number-runs-into-letter
+// Reference: Lexical and syntax errors (a number token must not be followed directly by a letter, so 10u8 is malformed).
+
+fn size() -> usize {
+    let n: usize = 10u8
+    return n
+}

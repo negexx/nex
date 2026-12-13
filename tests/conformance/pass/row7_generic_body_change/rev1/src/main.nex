@@ -1,0 +1,12 @@
+//! expect: ok
+//! covers: row.7
+//! runs: slice 14
+// Output for the inputs 3 and 9: rev1 prints 9 and rev2 prints 3. The corpus format has no output key yet, so this comment states it.
+
+import pick.{choose}
+
+fn main() {
+    let a: u32 = 3
+    let b: u32 = 9
+    print(choose(a, b))
+}

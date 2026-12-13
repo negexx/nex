@@ -1,0 +1,6 @@
+pub fn choose<T: Ordered + Copy>(a: T, b: T) -> T {
+    if a < b {
+        return a
+    }
+    return b
+}

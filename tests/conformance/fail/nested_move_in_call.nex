@@ -1,0 +1,13 @@
+//! expect: NX0203 line 12
+//! covers: rule.nested-move-in-call
+// Reference: Edit exclusivity (the nested call moves first while the first argument holds its loan).
+
+fn resize(edit packet: Buffer<u8>, n: usize) { }
+
+fn consume_len(take packet: Buffer<u8>) -> usize {
+    return packet.len
+}
+
+fn nested(take first: Buffer<u8>) {
+    resize(first, consume_len(first))
+}

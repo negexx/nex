@@ -1,0 +1,9 @@
+//! expect: NX0204 line 8
+//! covers: rule.edit-argument-and-mention
+// Reference: Edit exclusivity (an edit argument and a mention of packet converted to a View, with no view binding involved).
+
+fn append_view(edit dst: Buffer<u8>, src: View<u8>) { }
+
+fn convert(edit packet: Buffer<u8>) {
+    append_view(packet, packet)
+}

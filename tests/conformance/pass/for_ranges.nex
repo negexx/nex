@@ -1,0 +1,24 @@
+//! expect: ok
+//! covers: rule.for-ranges
+
+fn sum(input: View<u8>) -> usize {
+    var total: usize = 0
+    for i in 0..input.len {
+        total += usize(input[i])
+    }
+    for k in 0..3 {
+        total += k
+    }
+    return total
+}
+
+fn first_three(input: View<u8>) -> usize {
+    var total: usize = 0
+    for k in 0..3 {
+        total += usize(input[k])
+    }
+    for _ in 0..3 {
+        total += 1
+    }
+    return total
+}

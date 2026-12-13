@@ -1,0 +1,12 @@
+//! expect: ok
+//! covers: rule.unused-values
+
+fn ignore(take packet: Buffer<u8>, unused: usize) {
+    let spare: usize = 3
+}
+
+fn more_unused(edit buf: Buffer<u8>, input: View<u8>) {
+    var counter: usize = 0
+    const limit: usize = 8
+    let v: View<u8> = input
+}
