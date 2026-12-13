@@ -65,3 +65,12 @@ Step 4c: review pass (no blockers or majors; minors fixed in 0f0ef62: avoidable 
 Step 4a review (ADRs 0004, 0007, registry, contracts): no blockers; majors/minors fixed in 6b08fb5 (stale README and roadmap wording, ADR 0004 first-row claim and attribute group note, ADR 0006/0007 tense, ADR 0007 rulings-in-the-reference section, NX0305 known gap) and 81ddf7c (grammar intro exception for raw multiline strings)
 Link check over all docs: 423 links, 0 broken from this slice; pre-existing broken ../architecture.md anchors in docs/backlog.md (3 links, written for a different folder) left alone — follow-up
 Step 8: codex branch review dispatched (gpt-6.3-astra, high, read-only, merge base f486556); model id accepted
+Step 8: codex rejected gpt-6.3-astra ("not supported when using Codex with a ChatGPT account"), no review output; asked the user, who asked for the prompt instead of choosing; prompt shown in chat; final branch review has NOT run — waiting on the user's choice of model
+Criterion: Basic concepts covers all 18 index rows — docs/language/reference.md#basic-concepts, ticked before slice 1 began — pass
+Criterion: reference covers core syntax, ownership, views, errors and traps with a formal grammar — headings at reference.md lines 688, 1089, 1577, 2219, 2256 (Grammar, 115 productions), anchor script: 125 headings, no duplicates, all inbound anchors resolve — pass (hand-written, unchecked by any tool; the reference says so)
+Criterion: pass/ and fail/ programs, each fail declares code and line — corpus_lint tests/conformance docs/contracts/diagnostic-codes.md (cl /W4 /WX build at HEAD): corpus_lint: ok (31 pass, 49 fail, 80 manifest entries) — pass
+Criterion: every Nex.md program example in the corpus, every Correctness-before-speed row has a program — coverage.txt ex.* (10) and row.1 to row.7, each covered by at least one program per corpus_lint; the 10 Nex.md program blocks matched by the branch reviewer; rows 5 to 7 are marked runs in a later slice — pass
+Criterion: a reviewer can predict accept or reject for each program from the reference alone, recorded in review notes — docs/reviews/slice-1-corpus-prediction.md: round 1 56 of 56, round 2 80 of 80 match (same model family as the author, no human check) — pass
+Criterion: ambiguities found are recorded as ADRs — docs/decisions/0004 to 0007 (plus 0008 for the C++ standard) — pass
+Master plan: slice 1 boxes 2 to 6 ticked from the evidence above
+Open: Finished line not written until the branch review decision is made

@@ -64,11 +64,11 @@ Blocked by: none.
 ### 1. Language reference and conformance corpus (Stage 0)
 Blocked by: 0.
 - [x] [Basic concepts](../language/reference.md#basic-concepts) covers all 18 index rows.
-- [ ] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
-- [ ] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
-- [ ] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
-- [ ] A reviewer can predict compile or reject for each program from the reference alone (checked by review, recorded in the slice's review notes).
-- [ ] Ambiguities found are recorded as ADRs.
+- [x] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
+- [x] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
+- [x] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
+- [x] A reviewer can predict compile or reject for each program from the reference alone (checked by review, recorded in the slice's review notes).
+- [x] Ambiguities found are recorded as ADRs.
 
 ### 2. C++23 build, source map and diagnostics
 Blocked by: 1.
