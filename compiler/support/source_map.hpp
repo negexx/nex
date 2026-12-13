@@ -75,7 +75,8 @@ public:
     // A file has at least one line. A final LF starts an empty last line.
     [[nodiscard]] std::size_t line_count() const noexcept { return line_starts_.size(); }
 
-    // The line without its LF or CR LF terminator. Line 1 is the first line.
+    // The line without its LF or CR LF terminator. Line 1 is the first line. The bytes are raw:
+    // a byte order mark stays in line 1, although locate gives it no column.
     [[nodiscard]] std::expected<std::string_view, SourceError>
     line_text(std::uint32_t line) const noexcept;
 

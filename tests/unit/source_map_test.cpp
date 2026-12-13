@@ -126,6 +126,43 @@ TEST(SourceMap, LineTextForFirstEmptyAndLastLinesAndOutOfRangeLines) {
     EXPECT_EQ(map.line_text(file, 4), std::unexpected(nex::SourceError::out_of_range));
 }
 
+TEST(SourceMap, TextThatStartsWithALineEndHasAnEmptyFirstLine) {
+    nex::SourceMap map;
+    const auto lf = map.add("lf.nex", "\nx").value();
+    const auto crlf = map.add("crlf.nex", "\r\nx").value();
+
+    EXPECT_EQ(map.line_count(lf).value(), 2U);
+    EXPECT_EQ(map.line_text(lf, 1).value(), "");
+    EXPECT_EQ(map.line_text(lf, 2).value(), "x");
+    EXPECT_EQ(map.locate(lf, 0), at(1, 1));
+    EXPECT_EQ(map.locate(lf, 1), at(2, 1));
+
+    EXPECT_EQ(map.line_count(crlf).value(), 2U);
+    EXPECT_EQ(map.line_text(crlf, 1).value(), "");
+    EXPECT_EQ(map.line_text(crlf, 2).value(), "x");
+}
+
+TEST(SourceMap, LineTextStripsOneCarriageReturnBeforeTheLineFeedOnly) {
+    nex::SourceMap map;
+    const auto file = map.add("cr.nex", "a\r\r\nb\rc\nd").value();
+
+    EXPECT_EQ(map.line_text(file, 1).value(), "a\r");   // the lone CR stays
+    EXPECT_EQ(map.line_text(file, 2).value(), "b\rc");  // a CR inside a line stays
+    EXPECT_EQ(map.line_text(file, 3).value(), "d");
+}
+
+TEST(SourceMap, LineTextKeepsTheByteOrderMarkThatLocateIgnores) {
+    nex::SourceMap map;
+    const auto file = map.add("bom.nex", "\xEF\xBB\xBF"
+                                         "ab")
+                          .value();
+
+    // line_text is raw bytes, so a caller that prints it aligns a caret by locate's columns.
+    EXPECT_EQ(map.line_text(file, 1).value(), "\xEF\xBB\xBF"
+                                              "ab");
+    EXPECT_EQ(map.locate(file, 3), at(1, 1));
+}
+
 TEST(SourceMap, ByteOrderMarkAtFileStartIsNoColumn) {
     nex::SourceMap map;
     // BOM, "ab", LF.
