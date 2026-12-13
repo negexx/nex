@@ -55,3 +55,7 @@ Check: the notes cover every program and every disagreement is resolved.
 ### Step 7: project pointer and final check
 Complexity: normal. File: `.claude/CLAUDE.md` gets a corpus pointer (`tests/conformance/`, `docs/contracts/conformance-corpus.md`, `docs/contracts/diagnostic-codes.md`) and a corpus-lint command; keep it under 200 lines. Update the master plan slice 1 checkbox lines to done only with evidence.
 Check: link check over all markdown, `corpus_lint` run, `corpus_lint_test` run, `wc -l .claude/CLAUDE.md`.
+
+### Step 8: branch review before ship
+Complexity: reviewer (external). Added at the user's request; standard mode does not run it by default. After step 7, send the spec, this plan and `git diff <merge-base>...HEAD` to GPT-6.3 Astra at high effort through codex in the read-only sandbox, using the same invocation the `branch-reviewer` wrapper builds (`codex exec -m gpt-6.3-astra --sandbox read-only --ephemeral -c model_reasoning_effort=high -`) with the model id swapped. The ultraflow config has no per-project override, so the plugin's `config/models.json` (still `gpt-6.2-sol`) is left unchanged. Verify each finding against the code before acting. Blockers and majors go to one implementer pass; minors go to the ledger. Ship only when the user asks.
+Check: the review output is saved in the notes folder or the ledger, and each finding is fixed, rejected with evidence or recorded.
