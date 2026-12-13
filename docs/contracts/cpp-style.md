@@ -251,7 +251,7 @@ Checks that are turned off. The counts are diagnostics on `corpus_lint.cpp` and 
 | `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access` | Flags every `operator[]` and wants `.at()`, which throws. Bounds come from size guards and [library hardening](#library-hardening) | 14 |
 | `readability-trailing-comma` | Wants a trailing comma in every multi-line braced list, and clang-format then puts each element on its own line. Layout belongs to clang-format | 13 |
 
-One option is set: `bugprone-exception-escape.CheckMain: false`. A tool's `main` catches `std::exception` and prints it, but the check still follows a throw from the handler's own `std::println` out of `main`.
+One option is set: `bugprone-exception-escape.CheckMain: false`. A tool's `main` calls a function that catches `std::exception` and prints it (`run_cli` in `corpus_lint`), but the check still follows a throw from the handler's own `std::println` out of `main` (checked on 13 December 2026 with the option on).
 
 ### NOLINT in use
 

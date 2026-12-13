@@ -7,7 +7,7 @@
 // Exit 0 when clean; exit 1 for problems, usage errors and unreadable input.
 //
 // Style: docs/contracts/cpp-style.md. Unreadable input throws std::runtime_error,
-// which main reports and turns into exit 1; no other code throws on purpose.
+// which run_cli reports and turns into exit 1; no other code throws on purpose.
 
 #include <algorithm>
 #include <cstddef>
@@ -104,6 +104,8 @@ struct Expect {
 
 // The position of a revision directory in a case.
 enum class Revision { src, rev1, rev2 };
+
+enum class EntryKind { file, directory, other };
 
 constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
@@ -210,6 +212,16 @@ constexpr bool is_header_line(std::string_view line) noexcept {
     return text;
 }
 
+// What an entry is itself, without following a symbolic link. A link is `other`, like a socket
+// or a Windows junction, so a link never stands in for a file or a directory.
+[[nodiscard]] EntryKind kind_of(const fs::path& path) {
+    const fs::file_status status = fs::symlink_status(path);
+    if (fs::is_regular_file(status)) {
+        return EntryKind::file;
+    }
+    return fs::is_directory(status) ? EntryKind::directory : EntryKind::other;
+}
+
 // Which revision directory a file below the case directory belongs to.
 [[nodiscard]] constexpr std::optional<Revision> revision_of(std::string_view name) noexcept {
     if (name.starts_with("src/")) {
@@ -250,13 +262,14 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
     bool files_ok = true;
     for (const auto& [name, path] : list_tree(dir)) {
         const std::string where = std::format("{}/{}", shown, name);
-        if (fs::is_symlink(path) || (!fs::is_regular_file(path) && !fs::is_directory(path))) {
+        const EntryKind kind = kind_of(path);
+        if (kind == EntryKind::other) {
             report.add(where, 1, "bad-layout",
                        "a case directory holds only regular files and directories");
             files_ok = false;
             continue;
         }
-        if (fs::is_directory(path)) {
+        if (kind == EntryKind::directory) {
             continue;
         }
         const std::optional<Revision> revision = revision_of(name);
@@ -291,7 +304,8 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
 // Reports bad-layout and returns nullopt when the layout is wrong.
 [[nodiscard]] std::optional<Case> load_case(const fs::path& entry, bool pass, std::string shown,
                                             Report& report) {
-    if (fs::is_directory(entry)) {
+    const EntryKind kind = kind_of(entry);
+    if (kind == EntryKind::directory) {
         std::optional<std::vector<Source>> sources = load_directory_sources(entry, shown, report);
         if (!sources) {
             return std::nullopt;
@@ -301,7 +315,7 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
                     .shown = std::move(shown),
                     .sources = *std::move(sources)};
     }
-    if (fs::is_regular_file(entry) && entry.extension().generic_string() == ".nex") {
+    if (kind == EntryKind::file && entry.extension().generic_string() == ".nex") {
         std::vector<Source> sources;
         sources.push_back({.name = entry.filename().generic_string(),
                            .shown = shown,
@@ -630,18 +644,31 @@ void check_case(const Case& c, const Registry& codes, std::vector<Entry>& manife
     return 0;
 }
 
-#ifndef CORPUS_LINT_NO_MAIN
-int main(int argc, char** argv) {
-    const std::span<char* const> args(argv, static_cast<std::size_t>(argc));
-    if (args.size() != 3) {
-        std::println(std::cerr, "usage: corpus_lint <conformance-dir> <registry>");
+namespace {
+
+// The command line without the program name. The report goes to out. A usage error and
+// unreadable input are messages on err. Returns the exit code.
+[[nodiscard]] int run_cli(std::span<const std::string_view> arguments, std::ostream& out,
+                          std::ostream& err) {
+    if (arguments.size() != 2) {
+        std::println(err, "usage: corpus_lint <conformance-dir> <registry>");
         return 1;
     }
     try {
-        return corpus_lint_run(args[1], args[2], std::cout);
+        return corpus_lint_run(arguments[0], arguments[1], out);
     } catch (const std::exception& error) {
-        std::println(std::cerr, "corpus_lint: {}", error.what());
+        std::println(err, "corpus_lint: {}", error.what());
         return 1;
     }
+}
+
+}  // namespace
+
+#ifndef CORPUS_LINT_NO_MAIN
+int main(int argc, char** argv) {
+    const std::span<char* const> args(argv, static_cast<std::size_t>(argc));
+    const auto arguments =
+        args | std::views::drop(1) | std::ranges::to<std::vector<std::string_view>>();
+    return run_cli(arguments, std::cout, std::cerr);
 }
 #endif

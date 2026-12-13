@@ -69,5 +69,6 @@ A line `Suppressed N warnings` is normal: it counts diagnostics in system header
 Notes:
 
 - The test finds its fixtures next to its source file, so run it from the repository root.
+- The test never writes into `tools/fixtures/`. It builds scratch corpora (a copy of `layout-cases` plus an empty case directory, and a copy of `clean` plus symbolic links) in a new directory under the system temporary directory and removes it at the end. If the system refuses to create symbolic links, the test prints `skipped the symbolic link check` and runs the rest. MinGW `g++` does this, and Windows needs Developer Mode or the symbolic link privilege.
 - Files under `tools/fixtures/` keep their exact bytes (`.gitattributes` marks them `-text`, `.editorconfig` leaves them alone), so the CRLF fixture stays CRLF in the repository.
 - `build/` is git-ignored.

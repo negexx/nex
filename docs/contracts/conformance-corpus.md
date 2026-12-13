@@ -29,7 +29,7 @@ The case id is its path below `pass/` or `fail/`.
 
 Layout rules, each breach is `bad-layout`:
 
-- An entry directly in `pass/` or `fail/` is a `.nex` file or a directory.
+- An entry directly in `pass/` or `fail/` is a `.nex` file or a directory. A symbolic link, or any other entry, is `bad-layout`.
 - A directory case mixes no layouts: either every file is under `src/`, or every file is under `rev1/src/` or `rev2/src/` and both revisions have a `.nex` file.
 - Every file in a directory case is a `.nex` file. Subdirectories are allowed. A symbolic link, or any entry that is neither a file nor a directory, is `bad-layout`.
 - `pass/`, `fail/` and `coverage.txt` must exist.

@@ -5,15 +5,19 @@
 // NOLINTNEXTLINE(bugprone-suspicious-include): the test compiles the tool into itself.
 #include "corpus_lint.cpp"
 
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <format>
 #include <iostream>
 #include <print>
+#include <random>
 #include <source_location>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -26,6 +30,44 @@ namespace {
     }
     return lines;
 }
+
+// A new directory under the system temporary directory, removed with its contents when the
+// object goes away. Tests build their scratch corpora here, so the fixtures stay read-only.
+class TempDir {
+public:
+    TempDir() : path_(fs::temp_directory_path() / unique_name()) {
+        if (!fs::create_directory(path_)) {
+            throw std::runtime_error(std::format("cannot create {}", path_.string()));
+        }
+    }
+
+    TempDir(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+
+    ~TempDir() {
+        try {
+            fs::remove_all(path_);
+        } catch (const std::exception&) {
+            // A destructor must not throw, and a directory left in the temporary directory is
+            // harmless, so the failure is only reported, in a way that cannot throw.
+            std::fputs("corpus_lint_test: could not remove a temporary directory\n", stderr);
+        }
+    }
+
+    [[nodiscard]] const fs::path& path() const noexcept { return path_; }
+
+private:
+    [[nodiscard]] static std::string unique_name() {
+        std::random_device random;
+        const unsigned high = random();
+        const unsigned low = random();
+        return std::format("corpus_lint_test_{:08x}{:08x}", high, low);
+    }
+
+    fs::path path_;
+};
 
 // Counts failed checks and prints each one to stderr.
 class Suite {
@@ -76,6 +118,33 @@ public:
             }
         }
         return out.str();
+    }
+
+    // Checks that corpus_lint_run throws std::runtime_error with exactly this message and has
+    // printed nothing by then.
+    void check_throws(std::string_view name, const fs::path& conformance, const fs::path& registry,
+                      std::string_view want_message) {
+        std::ostringstream out;
+        try {
+            const int code = corpus_lint_run(conformance, registry, out);
+            require(false, std::format("{}: returned {}, want an exception", name, code));
+        } catch (const std::runtime_error& error) {
+            require(error.what() == want_message,
+                    std::format("{}: message '{}', want '{}'", name, error.what(), want_message));
+            require(out.str().empty(), std::format("{}: output before the exception", name));
+        }
+    }
+
+    // Runs the command line with these arguments (the program name left out) and checks the exit
+    // code and the exact text on both output streams.
+    void check_cli(std::string_view name, const std::vector<std::string_view>& arguments,
+                   int want_code, std::string_view want_out, std::string_view want_err) {
+        std::ostringstream out;
+        std::ostringstream err;
+        const int code = run_cli(arguments, out, err);
+        require(code == want_code, std::format("{}: exit code {}, want {}", name, code, want_code));
+        require(out.str() == want_out, std::format("{}: stdout '{}'", name, out.str()));
+        require(err.str() == want_err, std::format("{}: stderr '{}'", name, err.str()));
     }
 
     [[nodiscard]] int failures() const noexcept { return failures_; }
@@ -145,10 +214,14 @@ private:
     suite.require(output_lines(layout_out).back() == "corpus_lint: 2 problem(s)",
                   "bad-layout: ending line");
 
-    // Empty case directories cannot be stored in git, so the test creates one.
-    fs::create_directories(fixture("layout-cases") / "pass" / "empty");
+    // Empty case directories cannot be stored in git, so the test adds one to a copy of the
+    // fixture in a temporary directory.
+    const TempDir scratch;
+    const fs::path layout_cases = scratch.path() / "layout-cases";
+    fs::copy(fixture("layout-cases"), layout_cases, fs::copy_options::recursive);
+    fs::create_directories(layout_cases / "pass" / "empty");
     const std::string cases_out =
-        suite.check_run("layout-cases", fixture("layout-cases"), registry, 1,
+        suite.check_run("layout-cases", layout_cases, registry, 1,
                         {"pass/empty:1: [bad-layout]", "pass/mixed:1: [bad-layout]",
                          "pass/rev1only:1: [bad-layout]", "pass/txt/src/Todo.md:1: [bad-layout]",
                          "pass/txt/src/notes.txt:1: [bad-layout]"});
@@ -200,10 +273,52 @@ private:
     suite.check_run("coverage-despite-header", fixture("coverage-despite-header"), registry, 1,
                     {"pass/bad.nex:3: [bad-header]", "fail/bad.nex:1: [bad-expect]"});
 
+    // A symbolic link directly in pass/ or fail/ is bad-layout, as one inside a case directory
+    // is. Making a link can need a privilege (Windows) or be unimplemented (MinGW), so the test
+    // says when it skips this check.
+    const fs::path linked = scratch.path() / "linked";
+    fs::copy(fixture("clean"), linked, fs::copy_options::recursive);
+    std::error_code link_error;
+    fs::create_symlink("basic.nex", linked / "pass" / "link.nex", link_error);
+    if (!link_error) {
+        fs::create_directory_symlink("multi", linked / "fail" / "multi-link", link_error);
+    }
+    if (link_error) {
+        std::println("corpus_lint_test: skipped the symbolic link check: {}", link_error.message());
+    } else {
+        suite.check_run("symlinks", linked, registry, 1,
+                        {"pass/link.nex:1: [bad-layout]", "fail/multi-link:1: [bad-layout]"});
+    }
+
     // Registry with a duplicate row, run against the clean corpus.
     const std::string duplicate = fixture("registry-duplicate.md").generic_string();
     suite.check_run("registry", fixture("clean"), fixture("registry-duplicate.md"), 1,
                     {std::format("{}:7: [registry]", duplicate)});
+
+    // Unreadable input throws, and the command line turns that into exit 1.
+    const fs::path missing = scratch.path() / "no-such-entry";
+    suite.check_throws("missing conformance directory", missing, registry,
+                       std::format("not a directory: {}", missing.string()));
+    suite.check_throws("missing registry", fixture("clean"), missing,
+                       std::format("cannot read {}", missing.string()));
+
+    const std::string usage = "usage: corpus_lint <conformance-dir> <registry>\n";
+    const std::string clean_path = fixture("clean").string();
+    const std::string registry_path = registry.string();
+    const std::string missing_path = missing.string();
+    suite.check_cli("cli no arguments", {}, 1, "", usage);
+    suite.check_cli("cli one argument", {clean_path}, 1, "", usage);
+    suite.check_cli("cli three arguments", {clean_path, registry_path, registry_path}, 1, "",
+                    usage);
+    suite.check_cli("cli missing conformance directory", {missing_path, registry_path}, 1, "",
+                    std::format("corpus_lint: not a directory: {}\n", missing_path));
+    suite.check_cli("cli missing registry", {clean_path, missing_path}, 1, "",
+                    std::format("corpus_lint: cannot read {}\n", missing_path));
+    suite.check_cli("cli clean corpus", {clean_path, registry_path}, 0, clean_out, "");
+    suite.check_cli("cli problems", {fixture("uncovered-entry").string(), registry_path}, 1,
+                    "coverage.txt:2: [uncovered-entry] no program covers b\n"
+                    "corpus_lint: 1 problem(s)\n",
+                    "");
 
     if (suite.failures() == 0) {
         std::println("corpus_lint_test: all checks passed");
