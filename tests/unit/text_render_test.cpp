@@ -35,6 +35,15 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
     return out;
 }
 
+// count copies of the characters in unit.
+[[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
+    std::string out;
+    for (std::size_t index = 0; index < count; ++index) {
+        out += unit;
+    }
+    return out;
+}
+
 // The UTF-8 bytes of one code point up to U+FFFF, built from its number. The bidi controls are
 // given as numbers, so no string literal in this file holds one.
 [[nodiscard]] std::string utf8_of(std::uint32_t code_point) {
@@ -645,15 +654,6 @@ TEST(RenderText, LongLineShowsAWindowAroundASpanAtTheEnd) {
                        "  | " +
                        std::string(83, ' ') + "^\n");
     EXPECT_LT(out.size(), 1024U);
-}
-
-// count copies of the characters in unit.
-[[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
-    std::string out;
-    for (std::size_t index = 0; index < count; ++index) {
-        out += unit;
-    }
-    return out;
 }
 
 TEST(RenderText, LongLineOfTwoByteCharactersShowsTheWindowInCellsNotBytes) {
