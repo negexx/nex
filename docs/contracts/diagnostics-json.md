@@ -23,7 +23,7 @@ A position has three numbers.
 
 - `offset`: the byte offset from the start of the file, counting from 0. A byte order mark counts its three bytes.
 - `line`: counting from 1. A line ends with LF or CR LF. A CR that is not followed by LF does not end a line.
-- `column`: counting from 1, in code points (Unicode scalar values), not bytes or display cells. A byte order mark at the start of the file takes no column. An offset inside a multi-byte sequence has the column of the code point that contains it. Malformed bytes that are not part of a code point add no column.
+- `column`: counting from 1, in cells. A cell is one code point (Unicode scalar value) or, where the text is not valid UTF-8, one ill-formed byte, which a person sees as one U+FFFD. A byte order mark at the start of the file takes no column. An offset inside a multi-byte code point has the column of that code point. An offset on the line terminator (the CR or the LF of a CR LF, or an LF) and the offset at the end of the text have the column just after the last cell of the line. A CR that is not part of a CR LF is an ordinary cell.
 
 ## JSON document
 
@@ -75,7 +75,9 @@ note: first use
   = help: replace the byte
 ```
 
-The code line shows the source with malformed bytes and control characters replaced by U+FFFD, so a source file cannot inject terminal escapes. The carets line up under the range on its first line, and a range that continues past the end of that line is marked to the end of that line. The line numbers share one width. A diagnostic about a whole file has an arrow line with only the path and no snippet.
+The code line shows the source with ill-formed bytes and control characters replaced by U+FFFD, one per byte or character, so a source file cannot inject terminal escapes. Controls are the C0 and C1 controls, DEL, and the display-spoofing characters U+061C, U+200E, U+200F, U+2028, U+2029, U+202A to U+202E and U+2066 to U+2069. A tab in source stays a tab and is kept in the caret padding, so the caret lines up. The same replacement applies to the headline, help text, note text and every path, tab and newline included, so a message stays on its line. Trailing blanks of any line, message text included, are dropped. The carets line up under the range on its first line, one per cell, and a range that continues past the end of that line is marked to the end of that line. The line numbers share one width.
+
+A long line is shown through a window: the 80 cells before the range, the range, and enough after it to make 240 cells, with `...` where cells were left out at either end. The arrow line gives the true position. A diagnostic about a whole file has an arrow line with only the path and no snippet. A range that cannot be resolved has the arrow line `--> (location unavailable: <reason>)` and no snippet.
 
 ## `nex check`
 
