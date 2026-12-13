@@ -1,0 +1,6 @@
+# Clean fixture: every entry is covered.
+pass.basic Single-file pass program
+pass.rev Two-revision pass program
+fail.line Single-file fail on a line
+fail.multi Directory fail on a path and line
+fail.last-line Fail on the final line without a newline

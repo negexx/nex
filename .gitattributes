@@ -1,0 +1,2 @@
+# Conformance fixtures keep their exact bytes, so the CRLF fixture stays CRLF.
+tests/conformance/tools/fixtures/** -text

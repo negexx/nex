@@ -1,0 +1,2 @@
+//! covers: a
+fn missing() {}

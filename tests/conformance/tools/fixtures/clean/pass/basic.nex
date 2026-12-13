@@ -1,0 +1,3 @@
+//! expect: ok
+//! covers: pass.basic, pass.rev
+fn basic() {}

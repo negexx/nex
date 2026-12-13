@@ -1,0 +1,4 @@
+//! expect: ok
+//! covers: pass.rev
+//! runs: slice 14
+let v = 1

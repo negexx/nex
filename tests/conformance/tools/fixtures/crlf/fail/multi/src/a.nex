@@ -1,0 +1,3 @@
+//! expect: NX0201 src/b.nex:2
+//! covers: fail.multi
+let a = 1
