@@ -601,6 +601,31 @@ TEST(JsonSchema, NegativeControlsAreRejected) {
         {.name = "path is a number",
          .apply =
              [](nlohmann::json& document) { document["diagnostics"][0]["location"]["path"] = 7; }},
+        {.name = "extra member in a position",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"]["extra"] = 1;
+             }},
+        {.name = "extra member in a location",
+         .apply =
+             [](nlohmann::json& document) { document["diagnostics"][0]["location"]["extra"] = 1; }},
+        {.name = "extra member in a related entry",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["related"][0]["extra"] = 1;
+             }},
+        {.name = "help is a number",
+         .apply = [](nlohmann::json& document) { document["diagnostics"][0]["help"] = 3; }},
+        {.name = "range is a string",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"] = "1:1";
+             }},
+        {.name = "offset above 2^32-1",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"]["offset"] = 4294967296;
+             }},
     };
 
     for (const Mutation& mutation : mutations) {
