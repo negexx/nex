@@ -74,7 +74,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 
 ## Punctuation
 
-**Draft.** Prefer the longest valid token. Treat the closing angle brackets of nested generic types contextually. A newline ends a complete statement outside continuation contexts. Continue inside call arguments and array literals, after an unfinished operator, before a chained dot and through a declaration awaiting its body. A closing brace or end of file may finish a statement. Use one statement per line.
+**Draft.** Prefer the longest valid token. Treat the closing angle brackets of nested generic types contextually. A newline ends a complete statement outside continuation contexts. Continue inside call arguments and array literals, after an unfinished operator other than `>`, before a chained dot and before `->` or `throws` in a declaration header. A closing brace or end of file may finish a statement. Use one statement per line. The exact rules are in [newlines and statement continuation](#newlines-and-statement-continuation) and [ADR 0005](../decisions/0005-statement-continuation.md).
 
 | Form | Meaning |
 |---|---|
@@ -465,7 +465,7 @@ a - b           what a matches, except what b matches (lexical rules only)
 (* note *)      comment. Carries the labels Core, Prototype and Draft
 ```
 
-Lower-case names are syntactic productions. Upper-case names (`IDENT`, `INT_LIT`, `FLOAT_LIT`, `STRING_LIT`, `NL`) are tokens produced by the lexical part. A quoted word in the syntactic part is a keyword or punctuation token. The words `read`, `edit`, `take`, `test` and `assert` are quoted too, but they are `IDENT` tokens whose spelling matters only at the position shown. Everywhere else they are ordinary names, so `option.take()` is a method call.
+Lower-case names are syntactic productions. Upper-case names are either tokens produced by the lexical part (`IDENT`, `INT_LIT`, `FLOAT_LIT`, `STRING_LIT`, `NL`) or single characters (`BOM`, `HT`, `LF`, `CR`). A quoted word in the syntactic part is a keyword or punctuation token. The words `read`, `edit`, `take`, `test` and `assert` are quoted too, but they are `IDENT` tokens whose spelling matters only at the position shown. Everywhere else they are ordinary names, so `option.take()` is a method call.
 
 A production with no label is **Core**. `(* Prototype *)` marks forms that `Nex.md` or the [feature catalogue](features.md) call prototype: the `from` clause, generics and constraints, slices, spreads and from-end bounds, expression bodies, `impl` and attributes. `(* Draft *)` marks a spelling that this grammar proposes because no earlier document fixes it. Where `Nex.md` gives a form no label (`if`, `for`), it is baseline control flow and counts as Core.
 
@@ -474,7 +474,8 @@ A production with no label is **Core**. `(* Prototype *)` marks forms that `Nex.
 #### Source text and comments
 
 ```ebnf
-source_text   = { whitespace | line_break | comment | token }
+source_text   = [ BOM ] { whitespace | line_break | comment | token }
+BOM           = ? U+FEFF as the first scalar value of the file ?
 whitespace    = " " | HT                                       (* Draft *)
 line_break    = LF | CR LF
 HT            = ? U+0009 ?
@@ -486,10 +487,10 @@ line_comment  = "//" { comment_char }
 comment_char  = ? any scalar value except LF and CR ?
 block_comment = "/*" { block_comment | block_char } "*/"
 block_char    = ? any scalar value that does not begin "/*" or "*/" ?
-token         = IDENT | keyword | reserved_word | INT_LIT | FLOAT_LIT | STRING_LIT | punct
+token         = IDENT | keyword | reserved_word | INT_LIT | FLOAT_LIT | STRING_LIT | punct | NL
 ```
 
-Source is UTF-8. Malformed sequences are rejected at their byte range. A line ends with LF or CR LF, and the two spellings behave identically. A CR without LF is an error. Whitespace is a space or a tab. A control character or a non-ASCII character outside a comment or string is an error (Draft). Comments separate tokens. A line comment runs to the end of the line. A block comment nests, and an unterminated one is reported at its opening `/*`. A comment that starts with `///` is a doc comment and belongs to the next declaration, but to the grammar it is a comment. A `//!` line is an ordinary line comment. The conformance corpus uses such lines for its headers. The lexer tries `doc_comment` before `line_comment`.
+Source is UTF-8. Malformed sequences are rejected at their byte range. A byte order mark at the very start of a file is skipped, and byte offsets still count its three bytes. A byte order mark anywhere else is a non-ASCII character outside a comment or string, which is an error. A line ends with LF or CR LF, and the two spellings behave identically. A CR without LF is an error. Whitespace is a space or a tab. A control character or a non-ASCII character outside a comment or string is an error (Draft). Comments separate tokens. A line comment runs to the end of the line. A block comment nests, and an unterminated one is reported at its opening `/*`. A comment that starts with `///` is a doc comment and belongs to the next declaration, but to the grammar it is a comment. A `//!` line is an ordinary line comment. The conformance corpus uses such lines for its headers. The lexer tries `doc_comment` before `line_comment`.
 
 ```nex
 /* outer /* nested */ still a comment */
@@ -606,19 +607,22 @@ Generic brackets follow a contextual rule. Nex has no `>>` or `>>=` token, so th
 #### Newlines and statement continuation
 
 ```ebnf
-NL = ? one token for the line breaks, whitespace and comments between two tokens,
-       when they contain a line break and no rule below suppresses it ?
+NL                = break_item { whitespace | comment | break_item }
+break_item        = line_break | multiline_comment
+multiline_comment = ? a block_comment that contains a line_break ?
 ```
 
-The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. `{` pushes a *match body* when it is the first `{` after a `match` keyword at the same stack depth as that keyword. Any other `{` pushes a plain brace. A closing bracket pops. A line break between two tokens yields one `NL` unless one of these rules applies. Rule 4 is checked before rule 5.
+`NL` is a token only where none of the rules below suppresses it. Where a rule suppresses it, the same text is whitespace. A block comment that contains a line break counts as a line break at its position, and blank lines and comment-only lines collapse into the one `NL`.
+
+The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. A `{` pushes a *match body* when a `match` keyword has claimed it, and a plain brace otherwise. Each `match` keyword claims the first later `{` at its own bracket depth that no earlier `match` has claimed and that does not open a `catch` block. A `{` opens a catch block when the token before it is `catch` or the `|` that closes `catch |name|`. So in `match x catch { 0 } {` the first `{` is the catch block and the second is the match body. The head restriction in the statements section guarantees that no struct literal can sit between a `match` and its body brace at the same depth. A closing bracket pops. A line break between two tokens yields one `NL` unless one of these rules applies. Rule 4 is checked before rule 5.
 
 1. There is no `NL` before the first token or after the last token of a file.
 2. There is no `NL` while the innermost open bracket is `(` or `[`.
 3. There is no `NL` directly after `{` or directly before `}`.
-4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list. See [ADR 0005](../decisions/0005-statement-continuation.md).
+4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list, because it also closes type argument lists. See [ADR 0005](../decisions/0005-statement-continuation.md).
 5. There is no `NL` before a line whose first token is `.` (not `..`), unless the innermost open bracket is a match body. A line that starts with `.` inside a match body begins an arm, unless rule 4 already joined it to the line before.
 
-A block comment that contains a line break counts as a line break at its position. Blank lines and comment-only lines collapse into the one `NL`. Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and before `->` or `throws` in a function header. A line break anywhere else is a syntax error. The continuation list is closed. In particular `else`, `catch`, `from` and `{` cannot start a continuation line.
+Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and before `->` or `throws` in a function header. A line break anywhere else is a syntax error. The continuation list is closed. In particular `else`, `catch`, `from` and `{` cannot start a continuation line. A line cannot start with `>` either, so a type argument list can break after `<` or after a comma, but its closing `>` stays on the line of the last argument.
 
 ```nex
 let total = a +
@@ -640,7 +644,7 @@ return match r {
 let total = a
     + b                        // error: + cannot begin a statement
 let ok = a >
-    b                          // error: a trailing > ends the line. See the ADR's open case
+    b                          // error: a trailing > ends the line (ADR 0005)
 if a {
 }
 else {                         // error: else cannot begin a statement
@@ -651,11 +655,13 @@ match x {
 }
 ```
 
-One accepted case surprises. A bare `return` followed by a line that starts with `.` returns that case, because rule 5 joins the lines.
+Two accepted cases surprise. A `return` or `throw` followed by a line that starts with `.` takes that line as its operand, because rule 5 joins the lines. A bare `return` followed by such a line is therefore not a bare return.
 
 ```nex
 return
     .x                         // accepted as return .x
+throw
+    .truncated                 // accepted as throw .truncated
 ```
 
 ### Syntactic grammar
@@ -667,7 +673,7 @@ source_file   = [ item { NL item } ]
 item          = { attribute [ NL ] }
                 ( import_decl | const_decl | type_decl | struct_decl | enum_decl
                 | interface_decl | impl_decl | fn_decl | test_decl | comptime_assert )
-import_decl   = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]
+import_decl   = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]      (* Draft *)
 import_list   = "{" import_item { "," import_item } [ "," ] "}"
 import_item   = IDENT [ "as" IDENT ]
 path          = IDENT { "." IDENT }
@@ -698,7 +704,7 @@ const_decl      = [ "pub" ] const_binding
 const_binding   = "const" IDENT [ ":" type ] "=" expr
 type_decl       = [ "pub" ] "type" IDENT "=" type
 test_decl       = "test" STRING_LIT block
-comptime_assert = "comptime" "assert" "(" expr [ "," STRING_LIT ] ")"    (* the message is Draft *)
+comptime_assert = "comptime" "assert" "(" expr ")"
 ```
 
 `test` is contextual and is recognised only at the start of an item when a string literal follows. `comptime_assert` is also a statement. It is the only `comptime` form in the grammar. `comptime if`, `comptime for` and `comptime fn` are not in the first grammar.
@@ -710,7 +716,7 @@ pub type Bytes = View<u8>
 test "empty input" {
     expect.error(payload([]), .missing_length)
 }
-comptime assert(block_size > 0, "block size must be positive")
+comptime assert(block_size > 0)
 ```
 
 ```text
@@ -725,7 +731,7 @@ test "a" { } test "b" { }         // error: one item per line
 ```ebnf
 struct_decl    = [ "pub" ] "struct" IDENT [ generics ] [ conformance ] struct_body
 enum_decl      = [ "pub" ] "enum" IDENT [ generics ] [ conformance ] enum_body
-conformance    = ":" path { "," path }                        (* the comma list is Draft *)
+conformance    = ":" path
 struct_body    = "{" [ struct_member { list_sep struct_member } [ list_sep ] ] "}"
 struct_member  = { attribute [ NL ] } ( field | method_decl )
 field          = [ "pub" ] IDENT ":" type [ "=" expr ]
@@ -810,7 +816,7 @@ generic_param = IDENT [ ":" constraint { "+" constraint } ]
 constraint    = path
 ```
 
-A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule and it is an open case in [ADR 0005](../decisions/0005-statement-continuation.md#open-case). A `{` on the line after the signature is not accepted. The `from` clause names one parameter or `self`. Its semantic rules are in [ADR 0006](../decisions/0006-origin-clause.md).
+A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule, decided in [ADR 0005](../decisions/0005-statement-continuation.md#resolved-cases). A line cannot start with `from` or `{`. The `from` clause names one parameter or `self`. Its semantic rules are in [ADR 0006](../decisions/0006-origin-clause.md).
 
 ```nex
 pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
@@ -849,7 +855,7 @@ fn f() throws(E)
 static fn f() { }                // error at module level: no receiver modifiers on free functions
 ```
 
-The origin clause has its own edge cases. These lines are signatures only. The first block is accepted by the grammar and by the origin rules of ADR 0006. The second block is accepted by the grammar and rejected by the origin check, except where it says syntax error.
+The origin clause has its own edge cases. These lines show signatures only. A `fn` with no body parses only as an interface member (`method_sig`). Anywhere else it needs a body, so read each line as if it had one. The first block parses and satisfies the origin rules of [ADR 0006](../decisions/0006-origin-clause.md). Each line of the second block parses and is rejected by the origin check, except the one marked syntax error.
 
 ```text
 fn payload(input: View<u8>) -> View<u8> throws(DecodeError)            // one eligible parameter, inferred
@@ -858,14 +864,18 @@ fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
 fn first(items: View<u8>) -> Option<View<u8>>                          // the origin covers the view inside Option
 fn find(key: usize, table: View<u8>) -> Result<View<u8>, FindError>    // Copy scalar is not eligible, so table is the one
 fn head(other: View<u8>) -> View<u8> from self                         // in a method, with a read or edit receiver
+fn name(e: DecodeError) -> str                                         // no eligible parameter: accepted only if every return path returns static data
+fn edit_head(edit buf: Buffer<u8>) -> ViewMut<u8>                      // a ViewMut result needs an edit origin
 ```
 
 ```text
 fn pick(a: View<u8>, b: View<u8>) -> View<u8>                  // origin error: two eligible parameters, no from
-fn make(n: usize) -> View<u8>                                  // origin error: no eligible parameter (see ADR 0006, open case)
+fn make(n: usize) -> View<u8>                                  // origin error unless every return path is static data. A view of a local is NX0202
 fn f(take p: Buffer<u8>) -> View<u8> from p                    // origin error: a take parameter cannot be an origin
 fn g(n: usize) -> View<u8> from n                              // origin error: a scalar has no borrowable storage
 fn h(input: View<u8>) -> usize from input                      // origin error: the result borrows nothing
+fn w(read src: View<u8>) -> ViewMut<u8> from src               // origin error: a ViewMut result needs an edit origin
+fn p(input: View<u8>) -> usize throws(Rest)                    // origin error if Rest holds a View: error types hold no views
 fn k(a: View<u8>, b: View<u8>) -> View<u8> from a, b           // syntax error: one name only
 fn m(input: View<u8>) -> View<u8> from other                   // origin error: other is not a parameter
 fn s() -> View<u8> from self                                   // origin error: a free function has no self
@@ -881,7 +891,7 @@ type_args  = "<" type { "," type } ">"
 array_type = "[" type ";" expr "]"
 ```
 
-`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar.
+`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar. A type argument list has no form with `>` on its own line, because a line cannot start with `>` (see Newlines).
 
 ```nex
 View<u8>
@@ -921,7 +931,7 @@ expr_stmt       = postfix_expr { "catch" [ catch_capture ] ( block | add_expr ) 
 
 One statement sits on each line. `if` and `for` are statements only. `match` is an expression and can also stand alone as a statement. `for` takes a half-open integer range. Other iterables are Later. `while` is not in the first grammar. An assignment is a statement and has no value, so `a = b = c` is an error. A `place` must end in a name, a member selection or an index, and the parser rejects anything else, such as `f() = 1`. An expression statement starts with a postfix expression, so `-b` or `+ b` cannot begin one. The checker rejects an expression statement that is not a call, a call followed by `?` or `catch`, or a `match`. A bare `return` is followed by a line break or `}`.
 
-The *head restriction* settles one ambiguity. In the head of an `if`, a `for` range or a `match`, a `{` that follows a complete operand begins the body. A struct literal is therefore not recognised in a head unless it is parenthesised. `if count > body.len {` and `match result {` rely on this. A `{` directly after `catch` or `catch |e|` is the fallback block, because `catch` still needs its operand. The lexer rule for match bodies relies on the same restriction.
+The *head restriction* settles one ambiguity. The head of an `if` or a `match` is the expression after the keyword. The head of a `for` is the two expressions of its range. Directly in a head, a path followed by `{` is the head followed by its body, never a struct literal. Directly means outside any `(`, `[` or `{` nested in the head. Inside those, a struct literal is allowed again. `if count > body.len {` and `match result {` rely on this rule. A `{` after `catch`, or after the `|` that closes `catch |e|`, is the fallback block, because `catch` still needs its operand. A `match` inside a head has a head of its own, and its own head takes the first `{`. The lexer's match-body rule uses the same boundary.
 
 ```nex
 let count = usize(input[0])
@@ -955,6 +965,12 @@ match result {
 if p == (Point { x: 1 }) {
     return
 }
+if same(p, Point { x: 1 }) {
+    return
+}
+match x catch { 0 } {
+    .a => 1
+}
 ```
 
 ```text
@@ -980,8 +996,8 @@ or_expr        = and_expr { "||" and_expr }
 and_expr       = cmp_expr { "&&" cmp_expr }
 cmp_expr       = catch_expr [ cmp_op catch_expr ]
 cmp_op         = "==" | "!=" | "<" | "<=" | ">" | ">="
-catch_expr     = add_expr { "catch" [ catch_capture ] ( block | add_expr ) }
-catch_capture  = "|" IDENT "|"
+catch_expr     = add_expr { "catch" [ catch_capture ] ( block | add_expr ) }    (* Draft *)
+catch_capture  = "|" IDENT "|"                                               (* Draft *)
 add_expr       = mul_expr { ( "+" | "-" ) mul_expr }
 mul_expr       = unary_expr { ( "*" | "/" | "%" ) unary_expr }
 unary_expr     = ( "-" | "!" ) unary_expr | postfix_expr
@@ -1014,7 +1030,7 @@ Precedence from tightest to loosest:
 | 7 | `&&` | Left | Short-circuits |
 | 8 | Disjunction, two vertical bars | Left | Short-circuits |
 
-Assignment, `..` and `=>` are not expression operators. `..` appears in subscripts, array spreads and `for` ranges. A `path` is read as far as it goes, so `a.b.c` is one path, and a `.` suffix applies only after a call, an index, `?`, a parenthesised expression or a literal. A call on a path like `usize(x)` is how conversions are written. `.name` is a contextual enum case. With a call suffix it constructs a payload case, so `.found(user)` and `.ok()` need no extra form. A `match` arm ends with a comma or a line break. How a block arm or a `catch` block yields its value is a semantic question for a later section of this reference, not a grammar one.
+Assignment, `..` and `=>` are not expression operators. `..` appears in subscripts, array spreads and `for` ranges. A `path` is read as far as it goes, so `a.b.c` is one path. A `.` suffix therefore applies after any other primary or suffix: `self`, a literal, a struct literal, an array literal, a `match`, a parenthesised expression, a call, an index or `?`. A call on a path like `usize(x)` is how conversions are written. `.name` is a contextual enum case. With a call suffix it constructs a payload case, so `.found(user)` and `.ok()` need no extra form. A `match` arm ends with a comma or a line break. How a block arm or a `catch` block yields its value is a semantic question for a later section of this reference, not a grammar one.
 
 ```nex
 a + b * c
@@ -1046,6 +1062,7 @@ foo<u8>(x)                       // error: no explicit generic arguments in call
 let r = 1..5                     // error: a range is not a value
 let t = (a, b)                   // error: tuples are not in the first grammar
 x[1..2..3]                       // error: one .. per subscript
+x catch { 0 } + 1                // error: catch sits above +, so its result is not an operand of +. Write (x catch { 0 }) + 1
 ```
 
 #### Patterns
@@ -1091,9 +1108,6 @@ struct Header { length: u8 }
 @export(C) pub fn size(input: View<u8>) -> usize {
     return input.len
 }
-
-@derive(Copy, Eq)
-struct Id { value: u32 }
 ```
 
 ```text
@@ -1105,7 +1119,7 @@ repr(C)                          // error: missing @
 
 #### Rules the productions do not state
 
-1. **Head restriction.** In an `if`, `for` or `match` head, `path {` is a head followed by a body, never a struct literal. Anywhere else, `path {` is a struct literal (see Statements).
+1. **Head restriction.** Directly in an `if`, `for` or `match` head, `path {` is the head followed by its body. Inside any `(`, `[` or `{` nested in the head, and everywhere outside a head, `path {` is a struct literal (see Statements).
 2. **Contextual words.** `read`, `edit` and `take` are modes when another name or `fn` follows them. `test` starts an item only before a string. `assert` is special only after `comptime`.
 3. **Greedy paths.** A `path` takes every `.name` it can. `import` paths stop before `.{`.
 4. **Statement forms.** A statement that begins with a postfix expression is an assignment when an assignment operator follows it, and an expression statement otherwise.
@@ -1145,8 +1159,8 @@ The first column names the example. The second says how the grammar derives it. 
 Rules that exist because an example needed them. Each was found while deriving these examples, when the plain productions could not parse them:
 
 - `if count > body.len {`, `match result {` and `for i in 0..dst.len {` all read as a path followed by a struct literal. The head restriction was added.
-- `-> View<u8> from input throws(...)` and `throws(MathError) {` start continuation lines. `fn_sig` now accepts an `NL` before `->` and before `throws`. This is an open case in ADR 0005.
-- `type Bytes = View<u8>` ends a line with `>`. If `>` counted as a continuation token, the next item would join this one. `>` is not on the list. This is an open case in ADR 0005.
+- `-> View<u8> from input throws(...)` and `throws(MathError) {` start continuation lines. `fn_sig` now accepts an `NL` before `->` and before `throws` (ADR 0005).
+- `type Bytes = View<u8>` ends a line with `>`. If `>` counted as a continuation token, the next item would join this one. `>` is not on the list (ADR 0005).
 - `display_code` writes a comma after each arm and the error-section example does not. `list_sep` accepts both.
 - `.missing => 1` begins a match arm, and `.len` begins a chained call. Rule 5 distinguishes them by the innermost bracket.
 - `read`, `edit` and `take` are also method names (`option.take()`). They became contextual words, not keywords.
@@ -1160,6 +1174,6 @@ No production is left-recursive. Each binary level is written as a loop, `lower 
 
 | Label | Productions |
 |---|---|
-| Core | Everything not listed below, including bindings, functions, structs, enums, `type`, `match`, `?`, `throws`, `catch`, `_ =`, tests, interfaces with declared conformance, array types and literals, imports |
+| Core | Everything not listed below, including bindings, functions, structs, enums, `type`, `match`, `?`, `throws`, `_ =`, tests, interfaces with declared conformance, array types and literals |
 | Prototype | `from_clause`, `generics` and `constraint`, the `subscript` range form, `bound` with `^`, the spread `element`, `fn_body` with `=>`, `impl_decl`, `attribute` |
-| Draft | Choices this grammar makes where no document fixes the spelling. They include digit-separator placement, the whitespace and escape sets, comparison non-associativity, the level of `catch`, the head restriction, the `for _` binding, the restriction of expression statements, a comma list in `conformance` and the optional `comptime assert` message |
+| Draft | Choices this grammar makes where no document fixes the spelling. They include digit-separator placement, the whitespace and escape sets, comparison non-associativity, `catch` and its capture, imports, the head restriction, the `for _` binding and the restriction of expression statements |
