@@ -39,7 +39,7 @@ All C++ the project owns: compiler libraries, the driver, tools (`corpus_lint`),
 
 ## Layout
 
-`.clang-format` owns layout and is the only authority on it: LLVM base style, 4-space indent, 100 columns, attached braces, `T* p` and `const T&`, operators at the end of a broken line, no single-line `if` or loop, `#include` blocks sorted and regrouped (project headers, other third-party headers, then the C++ standard library). Long string literals are not split. `.editorconfig` keeps other editors and file types consistent: UTF-8, LF, final newline, no trailing whitespace (Markdown excepted), the fixtures under `tests/conformance/tools/fixtures/` untouched. `.gitattributes` makes the working tree LF to match.
+`.clang-format` owns layout and is the only authority on it: LLVM base style, 4-space indent, 100 columns, attached braces, `T* p` and `const T&`, operators at the end of a broken line, no single-line `if` or loop, `#include` blocks sorted and regrouped (project headers, other third-party headers, then the C++ standard library). Long string literals are not split. `.editorconfig` keeps other editors and file types consistent: UTF-8, LF, a 100-column limit for C++, final newline, no trailing whitespace (Markdown excepted), the fixtures under `tests/conformance/tools/fixtures/` untouched. `.gitattributes` makes the working tree LF to match.
 
 Braces are required on every `if`, `else`, `for` and `while` body (`readability-braces-around-statements`). Headers start with `#pragma once`.
 
@@ -123,9 +123,8 @@ constexpr bool all_digits(std::string_view text) noexcept {
 
 // [a-z][a-z0-9_.-]*
 constexpr bool is_valid_id(std::string_view id) noexcept {
-    using namespace std::string_view_literals;
     return !id.empty() && is_lowercase(id.front()) && std::ranges::all_of(id.substr(1), [](char c) {
-        return is_lowercase(c) || is_digit(c) || "_.-"sv.contains(c);
+        return is_lowercase(c) || is_digit(c) || std::string_view("_.-").contains(c);
     });
 }
 
@@ -145,7 +144,7 @@ What changed: the helpers are `constexpr` and `noexcept`; `std::ranges::all_of(t
 
 ## Warnings
 
-Every build of project code, in every configuration (Debug, Release, tests, tools), uses the sets below with warnings as errors. A warning that appears is fixed, not tolerated. Each flag was checked on 13 December 2026 in two ways: a probe file with one construct per flag showed that it fires, and the project's own code plus a file including every standard header the project may use built clean with the flag, so the standard libraries add no noise.
+Every build of project code, in every configuration (Debug, Release, tests, tools), uses the sets below with warnings as errors. A warning that appears is fixed, not tolerated. On 13 December 2026 each flag was tried on a probe file with one construct per flag. Every flag fired except two: `-Wpedantic` on `clang-cl` never fired, and Clang's `-Wnull-dereference` fires only on a literal null dereference. The project's own code, and a file that includes every standard header the project may use, also built clean with every flag, so the standard libraries added no noise.
 
 ### MSVC `cl` (19.51)
 
@@ -256,13 +255,14 @@ One option is set: `bugprone-exception-escape.CheckMain: false`. A tool's `main`
 
 ### NOLINT in use
 
-Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. These three are the only ones in the repository:
+Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. These two are the only ones in the repository:
 
 | File | Check | Reason |
 |---|---|---|
 | `corpus_lint.cpp`, on `corpus_lint_run` | `misc-use-internal-linkage` | The test includes the file and calls the function in the same translation unit, and no header declares it |
-| `corpus_lint.cpp`, on `"_.-"sv` | `misc-include-cleaner` | MSVC's standard library declares `operator""sv` outside `<string_view>`, so the check finds no header to credit. It reports the same for `using namespace std::literals` and for a using-declaration |
 | `corpus_lint_test.cpp`, on `#include "corpus_lint.cpp"` | `bugprone-suspicious-include` | The test compiles the tool into itself to call `corpus_lint_run` in process, the seam that [the slice 1 plan](../plans/slice-1-language-reference.md) names |
+
+A suppression that a rewrite avoids is rewritten instead. For example, with the MSVC standard library `misc-include-cleaner` reports `operator""sv` as having no header, however the literal namespace is brought in, so a string-view literal is written `std::string_view("_.-")` and needs no `NOLINT`.
 
 ## Review checklist
 
@@ -294,6 +294,6 @@ A reviewer reads the diff against these questions and reports each "no" as a fin
 Windows 11 x86-64 with the [local toolchain](../architecture.md#verified-local-toolchain): MSVC `cl` 19.51.36256 (toolset 14.51), `clang-cl` and clang-format and clang-tidy 23.1.7, MinGW `g++` 15.2.0.
 
 - `corpus_lint_test` built with no warning and passed under `cl` (also at `/O2` with `/D_MSVC_STL_HARDENING=1`, and as a Debug build with `/MDd /Od`), `clang-cl` (also at `/O2`), `g++` (`-O0`, `-O2`, `-O3`, and `-O2 -D_GLIBCXX_ASSERTIONS`) and `clang++` (`-O2`), each with the sets above.
-- The `corpus_lint` command line gave the same output and exit code as the version before this change on all 30 fixture directories, with each of the three registries (90 runs), and on the real corpus as it stood at the time.
+- The `corpus_lint` command line gave the same output and exit code as the version before this change on all 30 fixture directories, with each of the three registries (90 runs), and on the real corpus as it stood at the time. With stdout and stderr redirected to files, the new tool's output was byte-identical to the previous version's on those runs and on the usage and unreadable-input cases, under `cl`, `clang-cl` and `g++`. Console output of non-UTF-8 paths on Windows was not tested: `std::println` transcodes when stdout is a console, so only piped output is claimed to be identical.
 - Both C++ files are clang-format clean and clang-tidy clean.
 - No measurement is claimed: build times and run times were not recorded or compared.

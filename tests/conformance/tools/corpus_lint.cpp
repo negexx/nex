@@ -115,10 +115,8 @@ constexpr bool all_digits(std::string_view text) noexcept {
 
 // [a-z][a-z0-9_.-]*
 constexpr bool is_valid_id(std::string_view id) noexcept {
-    using namespace std::string_view_literals;
     return !id.empty() && is_lowercase(id.front()) && std::ranges::all_of(id.substr(1), [](char c) {
-        // NOLINTNEXTLINE(misc-include-cleaner): MSVC's STL declares operator""sv elsewhere.
-        return is_lowercase(c) || is_digit(c) || "_.-"sv.contains(c);
+        return is_lowercase(c) || is_digit(c) || std::string_view("_.-").contains(c);
     });
 }
 
