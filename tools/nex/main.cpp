@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
-#include <print>
+#include <format>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -24,26 +24,37 @@ constexpr int kInternalStatus = 70;
            std::fflush(stream) == 0;
 }
 
+// Tells the user about a failure on standard error. It is best effort, and it never throws: the
+// failed stream may be standard error itself.
+void report(std::string_view message) { static_cast<void>(write_bytes(stderr, message)); }
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
-        if (!nex::use_binary_standard_streams()) {
-            std::println(stderr, "nex: cannot set binary mode on the standard streams");
-            return kInternalStatus;
-        }
         const std::span<char*> raw{argv, static_cast<std::size_t>(argc)};
         std::vector<std::string_view> arguments;
         for (const char* argument : raw | std::views::drop(1)) {
             arguments.emplace_back(argument);
         }
         const nex::CheckRun run = nex::run_check(arguments);
-        if (!write_bytes(stdout, run.out) || !write_bytes(stderr, run.err)) {
+        // Each stream is set to binary mode only when this run writes to it. A text run writes
+        // standard error alone, so a closed standard output does not fail it.
+        if ((!run.out.empty() && !nex::use_binary_mode(nex::StandardStream::output)) ||
+            (!run.err.empty() && !nex::use_binary_mode(nex::StandardStream::error))) {
+            report("nex: cannot set binary mode on the standard streams\n");
+            return kInternalStatus;
+        }
+        if (!run.out.empty() && !write_bytes(stdout, run.out)) {
+            report("nex: cannot write the JSON document\n");
+            return kInternalStatus;
+        }
+        if (!run.err.empty() && !write_bytes(stderr, run.err)) {
             return kInternalStatus;
         }
         return run.status;
     } catch (const std::exception& error) {
-        std::println(stderr, "nex: internal error: {}", error.what());
+        report(std::format("nex: internal error: {}\n", error.what()));
         return kInternalStatus;
     }
 }

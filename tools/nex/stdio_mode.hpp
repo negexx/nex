@@ -4,8 +4,12 @@
 
 namespace nex {
 
-// Sets standard output and standard error to binary mode, so that the bytes written are the bytes
-// given. False when the mode cannot be set. Process-wide: call it once, before any output.
-[[nodiscard]] bool use_binary_standard_streams() noexcept;
+// The standard streams that nex writes to.
+enum class StandardStream { output, error };
+
+// Sets one standard stream to binary mode, so that the bytes written are the bytes given. False
+// when the mode cannot be set, for example because the stream is closed. Call it before the stream
+// is written.
+[[nodiscard]] bool use_binary_mode(StandardStream stream) noexcept;
 
 }  // namespace nex

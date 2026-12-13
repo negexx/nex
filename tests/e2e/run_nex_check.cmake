@@ -3,6 +3,7 @@
 #   EXPECT_STDOUT  "json": standard output must be one JSON document that validates against SCHEMA,
 #                  with no carriage return and exactly one final LF; "empty": it must be empty
 #   EXPECT_STDERR  "": standard error must be empty; otherwise it must start with this text
+#   EXPECT_STDOUT_CONTAINS  optional: standard output must contain this text, such as a code
 # NEX and VALIDATOR are the built executables, SCHEMA is the checked-in schema, and OUT_PREFIX
 # names the two files that hold the captured streams. CTest runs it with cmake -P, see CMakeLists.
 foreach(name NEX VALIDATOR SCHEMA NEX_ARGS EXPECT_STATUS EXPECT_STDOUT EXPECT_STDERR OUT_PREFIX)
@@ -62,6 +63,15 @@ elseif("${EXPECT_STDOUT}" STREQUAL "json")
     endif()
 else()
     message(FATAL_ERROR "run_nex_check.cmake: EXPECT_STDOUT must be json or empty")
+endif()
+
+if(DEFINED EXPECT_STDOUT_CONTAINS AND NOT "${EXPECT_STDOUT_CONTAINS}" STREQUAL "")
+    file(READ "${stdout_file}" stdout_text)
+    string(FIND "${stdout_text}" "${EXPECT_STDOUT_CONTAINS}" contains_position)
+    if(contains_position EQUAL -1)
+        message(FATAL_ERROR
+            "nex ${NEX_ARGS}: standard output does not contain ${EXPECT_STDOUT_CONTAINS}")
+    endif()
 endif()
 
 if("${EXPECT_STDERR}" STREQUAL "")

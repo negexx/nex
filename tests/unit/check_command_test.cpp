@@ -8,10 +8,13 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -19,8 +22,10 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <variant>
 #include <vector>
 
@@ -132,6 +137,49 @@ void write_bytes(const std::string& file, std::string_view bytes) {
                        "  |     ^\n",
                        path_text, kReplacement);
 }
+
+// Runs nex check with a size limit, so that a test can use a file of a few bytes.
+[[nodiscard]] nex::CheckRun run_with_limit(const std::vector<std::string>& arguments,
+                                           std::uintmax_t limit) {
+    const std::vector<std::string_view> views(arguments.begin(), arguments.end());
+    return nex::run_check(views, limit);
+}
+
+// The document for one NX0002 on the file at path, which has size bytes, against a limit.
+[[nodiscard]] std::string too_large_document(const std::string& path, std::uintmax_t size,
+                                             std::uintmax_t limit) {
+    const std::string message =
+        std::format("{} is too large: {} bytes, the limit is {}", path, size, limit);
+    return std::format(R"json({{
+  "schema_version": 1,
+  "diagnostics": [
+    {{
+      "code": "NX0002",
+      "severity": "error",
+      "message": {1},
+      "location": {{
+        "path": {0},
+        "range": null
+      }},
+      "related": [],
+      "help": null
+    }}
+  ]
+}}
+)json",
+                       json_string(path), json_string(message));
+}
+
+// True when the path exists and is neither a regular file nor a directory: a device or a pipe.
+[[nodiscard]] bool names_a_device(std::string_view name) {
+    std::error_code error;
+    const fs::file_status status = fs::status(fs::path{name}, error);
+    return !error && status.type() != fs::file_type::not_found &&
+           status.type() != fs::file_type::regular && status.type() != fs::file_type::directory;
+}
+
+// Paths that name a character device on one platform each: NUL on Windows, /dev/null elsewhere.
+constexpr std::array<std::string_view, 2> kDevicePaths{"NUL", "/dev/null"};
 
 TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
     const TempDirectory dir;
@@ -376,6 +424,102 @@ TEST(CheckCommand, TooLargeLimitIsTheFourGiBBoundary) {
     EXPECT_EQ(std::get<nex::PathOnly>(diagnostic->primary).path, "big.nex");
     EXPECT_TRUE(diagnostic->related.empty());
     EXPECT_FALSE(diagnostic->help.has_value());
+}
+
+TEST(CheckCommand, FileOverTheLimitIsNx0002WithItsSizeAndIsNotRead) {
+    const TempDirectory dir;
+    const std::string path = dir.file("eleven.nex");
+    // 11 bytes, with an invalid UTF-8 lead byte: reading the text would also report NX0101.
+    write_bytes(path, "let \xE2( = 1\n");
+
+    const nex::CheckRun text = run_with_limit({"check", path}, 10);
+    const nex::CheckRun json = run_with_limit({"check", "--json", path}, 10);
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with(
+        std::format("error[NX0002]: {} is too large: 11 bytes, the limit is 10\n", path)))
+        << text.err;
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(json.out, too_large_document(path, 11, 10));
+}
+
+TEST(CheckCommand, FileOverTheLimitIsNotCheckedAsUtf8) {
+    const TempDirectory dir;
+    const std::string path = dir.file("eleven.nex");
+    write_bytes(path, "let \xE2( = 1\n");
+
+    const nex::CheckRun json = run_with_limit({"check", "--json", path}, 10);
+
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document["diagnostics"].size(), 1U);
+    EXPECT_EQ(document["diagnostics"][0]["code"].get<std::string>(), "NX0002");
+    EXPECT_EQ(json.out.find("NX0101"), std::string::npos);
+}
+
+TEST(CheckCommand, FileExactlyAtTheLimitIsRead) {
+    const TempDirectory dir;
+    const std::string path = dir.file("ten.nex");
+    write_bytes(path, "let x = 1\n");  // 10 bytes
+
+    const nex::CheckRun json = run_with_limit({"check", "--json", path}, 10);
+
+    EXPECT_EQ(json.status, 0);
+    EXPECT_EQ(json.out, kEmptyDocument);
+    EXPECT_EQ(json.err, "");
+}
+
+TEST(CheckCommand, ReadStopsOnceTheTextPassesTheLimit) {
+    constexpr std::size_t kChunk = 64UZ * 1024UZ;
+    constexpr std::size_t kMebibyte = 1024UZ * 1024UZ;
+    std::istringstream input{std::string(kMebibyte, 'a')};
+
+    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, 10);
+
+    ASSERT_FALSE(text.has_value());
+    ASSERT_TRUE(std::holds_alternative<nex::TextTooLarge>(text.error()));
+    const std::uintmax_t seen = std::get<nex::TextTooLarge>(text.error()).size;
+    EXPECT_GT(seen, 10U);
+    EXPECT_LE(seen, 10U + kChunk);
+    EXPECT_LE(static_cast<std::streamoff>(input.tellg()),
+              static_cast<std::streamoff>(10U + kChunk));
+}
+
+TEST(CheckCommand, ReadAcceptsTextExactlyAtTheLimit) {
+    std::istringstream input{"0123456789"};
+
+    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, 10);
+
+    ASSERT_TRUE(text.has_value());
+    EXPECT_EQ(*text, "0123456789");
+}
+
+TEST(CheckCommand, NonRegularFileIsNx0001) {
+    const auto device = std::ranges::find_if(kDevicePaths, names_a_device);
+    if (device == kDevicePaths.end()) {
+        GTEST_SKIP() << "no character device path to test on this platform";
+    }
+    const std::string path{*device};
+
+    const nex::CheckRun text = run({"check", path});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with(
+        std::format("error[NX0001]: cannot read {}: not a regular file\n", path)))
+        << text.err;
+}
+
+// NUL is a device on Windows, where std::filesystem::status fails for it, so it gets the OS reason.
+// Elsewhere it is simply a missing file. Either way the result is NX0001.
+TEST(CheckCommand, DeviceNameIsNx0001) {
+    const nex::CheckRun text = run({"check", "NUL"});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with("error[NX0001]: cannot read NUL: ")) << text.err;
 }
 
 }  // namespace
