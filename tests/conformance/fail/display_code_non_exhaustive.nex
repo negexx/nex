@@ -1,5 +1,5 @@
 //! expect: NX0402 line 14
-//! covers: ex.display-code, rule.exhaustive-match
+//! covers: rule.exhaustive-match
 // Reference: Exhaustive match (the case unavailable has no arm).
 
 struct UserId { value: u64 }

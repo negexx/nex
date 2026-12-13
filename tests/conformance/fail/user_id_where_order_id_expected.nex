@@ -1,5 +1,5 @@
 //! expect: NX0401 line 14
-//! covers: ex.display-code, rule.nominal-identity
+//! covers: rule.nominal-identity
 // Reference: Nominal type identity (OrderId is not UserId).
 
 struct UserId { value: u64 }

@@ -1,5 +1,5 @@
 //! expect: NX0205 line 12
-//! covers: ex.select-field, rule.origin-mismatch
+//! covers: rule.origin-mismatch
 // Reference: Every return must match the origin (scratch is not the declared origin input).
 
 enum DecodeError { missing_length, truncated }

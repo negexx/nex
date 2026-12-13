@@ -1,7 +1,7 @@
-import pick.{larger}
+import pick.{choose}
 
 fn main() {
     let a: u32 = 3
     let b: u32 = 9
-    print(larger(a, b))
+    print(choose(a, b))
 }

@@ -1,5 +1,5 @@
 //! expect: NX0601 line 15
-//! covers: ex.min, rule.generic-constraints
+//! covers: rule.generic-constraints
 // Reference: Ordered and Copy constraints (Version satisfies neither constraint).
 
 fn min<T: Ordered + Copy>(a: T, b: T) -> T {

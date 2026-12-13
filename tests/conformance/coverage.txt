@@ -24,7 +24,7 @@ row.3 Clear the packet before the last use of the view is rejected
 row.4 Move an owner on one branch and read it after the merge is rejected
 row.5 Failing halfway through constructing into a buffer with try_push cleans up once (runs in a later slice)
 row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps (runs in a later slice)
-row.7 Changing a generic body in another module, two revisions that both pass (runs in a later slice)
+row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
 
 # Further rules of docs/language/reference.md
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
