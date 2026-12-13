@@ -74,3 +74,4 @@ Criterion: a reviewer can predict accept or reject for each program from the ref
 Criterion: ambiguities found are recorded as ADRs — docs/decisions/0004 to 0007 (plus 0008 for the C++ standard) — pass
 Master plan: slice 1 boxes 2 to 6 ticked from the evidence above
 Open: Finished line not written until the branch review decision is made
+Ruling: final branch review runs as an Opus 5.5 reviewer subagent at medium effort (the user said "run in opus medium" after codex rejected gpt-6.3-astra) — same prompt as the codex one, read-only — it is a Claude reviewer, not an external model, so its independence from the author is weaker; recorded as such
