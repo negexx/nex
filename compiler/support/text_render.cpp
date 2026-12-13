@@ -133,9 +133,9 @@ void append_cell(std::string& out, std::string_view text, const Cell& cell) {
 }
 
 // The number of decimal digits of number, and at least one.
-[[nodiscard]] constexpr std::size_t digit_count(std::uint32_t number) noexcept {
+[[nodiscard]] constexpr std::size_t digit_count(std::uint64_t number) noexcept {
     std::size_t digits = 1;
-    for (std::uint32_t rest = number; rest >= 10U; rest /= 10U) {
+    for (std::uint64_t rest = number; rest >= 10U; rest /= 10U) {
         ++digits;
     }
     return digits;
@@ -215,7 +215,7 @@ void append_cell(std::string& out, std::string_view text, const Cell& cell) {
 // The digits of the widest line number that the blocks print. A block prints its line only when its
 // span resolved, so when none does the width is one.
 [[nodiscard]] std::size_t number_width(const std::vector<Block>& blocks) noexcept {
-    std::uint32_t widest = 1U;
+    std::uint64_t widest = 1U;
     for (const Block& block : blocks) {
         if (const auto* snippet = std::get_if<Snippet>(&block.where)) {
             widest = std::max(widest, snippet->resolved.begin.line);

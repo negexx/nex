@@ -49,11 +49,11 @@ std::size_t SourceFile::content_end(std::size_t index) const noexcept {
 }
 
 std::expected<std::string_view, SourceError>
-SourceFile::line_text(std::uint32_t line) const noexcept {
+SourceFile::line_text(std::uint64_t line) const noexcept {
     if (line == 0 || line > line_starts_.size()) {
         return std::unexpected(SourceError::out_of_range);
     }
-    const std::size_t index = line - 1U;
+    const auto index = static_cast<std::size_t>(line - 1U);
     const std::size_t start = line_starts_[index];
     return std::string_view{text_}.substr(start, content_end(index) - start);
 }
@@ -72,7 +72,7 @@ std::expected<LineColumn, SourceError> SourceFile::locate(std::uint32_t offset) 
     std::size_t lower = line_starts_[index];
     if (index == 0 && bytes.starts_with(kByteOrderMark)) {
         if (offset < kByteOrderMark.size()) {
-            return LineColumn{.line = 1, .column = 1};
+            return LineColumn{.line = 1U, .column = 1U};
         }
         lower = kByteOrderMark.size();
     }
@@ -81,8 +81,8 @@ std::expected<LineColumn, SourceError> SourceFile::locate(std::uint32_t offset) 
     // every cell before it, so its column is the one after the last cell.
     const std::string_view content = bytes.substr(lower, content_end(index) - lower);
     const std::size_t cells = cell_index_of(content, offset - lower);
-    return LineColumn{.line = static_cast<std::uint32_t>(index + 1U),
-                      .column = static_cast<std::uint32_t>(cells + 1U)};
+    return LineColumn{.line = static_cast<std::uint64_t>(index) + 1U,
+                      .column = static_cast<std::uint64_t>(cells) + 1U};
 }
 
 std::expected<FileId, SourceError> SourceMap::add(std::string file_path, std::string file_text) {
@@ -127,7 +127,7 @@ std::expected<std::size_t, SourceError> SourceMap::line_count(FileId id) const n
 }
 
 std::expected<std::string_view, SourceError>
-SourceMap::line_text(FileId id, std::uint32_t line) const noexcept {
+SourceMap::line_text(FileId id, std::uint64_t line) const noexcept {
     return current_snapshot(id).and_then(
         [line](const SourceFile* file) { return file->line_text(line); });
 }

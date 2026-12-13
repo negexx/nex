@@ -25,6 +25,8 @@ A position has three numbers.
 - `line`: counting from 1. A line ends with LF or CR LF. A CR that is not followed by LF does not end a line.
 - `column`: counting from 1, in cells. A cell is one code point (Unicode scalar value) or, where the text is not valid UTF-8, one ill-formed byte, which a person sees as one U+FFFD. A byte order mark at the start of the file takes no column. An offset inside a multi-byte code point has the column of that code point. An offset on the line terminator (the CR or the LF of a CR LF, or an LF) and the offset at the end of the text have the column just after the last cell of the line. A CR that is not part of a CR LF is an ordinary cell.
 
+A file is at most 4294967295 bytes, so `offset` is at most 4294967295. `line` and `column` are at most the file size plus one, so at most 4294967296: a file of 4294967294 ASCII bytes and one ill-formed byte has an end column of 4294967296, and a file of 4294967295 LF bytes has an empty last line 4294967296. Clients keep them in 64 bits.
+
 ## JSON document
 
 `nex check --json` writes exactly one JSON document and a final LF to standard output, in UTF-8, and nothing else there.

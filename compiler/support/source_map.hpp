@@ -32,10 +32,12 @@ struct Span {
     std::uint32_t end{};
 };
 
-// A 1-based line, and a 1-based column counted in cells (see SourceFile::locate).
+// A 1-based line, and a 1-based column counted in cells (see SourceFile::locate). Both are 64 bits
+// wide: a file of 4294967295 bytes, the largest, can end at column or line 4294967296, one more
+// than any 32-bit offset, so a 32-bit number would wrap it to 0. At most the file size plus one.
 struct LineColumn {
-    std::uint32_t line{};
-    std::uint32_t column{};
+    std::uint64_t line{};
+    std::uint64_t column{};
 
     friend bool operator==(const LineColumn&, const LineColumn&) = default;
 };
@@ -94,7 +96,7 @@ public:
     // The line without its LF or CR LF terminator. Line 1 is the first line. The bytes are raw:
     // a byte order mark stays in line 1, although locate gives it no column.
     [[nodiscard]] std::expected<std::string_view, SourceError>
-    line_text(std::uint32_t line) const noexcept;
+    line_text(std::uint64_t line) const noexcept;
 
     // Offset may equal the text size, which is the end of the file. A column counts cells on its
     // line: a well-formed code point, or one ill-formed byte, is one cell. The column of offset is
@@ -132,7 +134,7 @@ public:
     [[nodiscard]] std::expected<std::string_view, SourceError> text(FileId id) const noexcept;
     [[nodiscard]] std::expected<std::size_t, SourceError> line_count(FileId id) const noexcept;
     [[nodiscard]] std::expected<std::string_view, SourceError>
-    line_text(FileId id, std::uint32_t line) const noexcept;
+    line_text(FileId id, std::uint64_t line) const noexcept;
     [[nodiscard]] std::expected<LineColumn, SourceError>
     locate(FileId id, std::uint32_t offset) const noexcept;
 

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -12,11 +13,12 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace {
 
-[[nodiscard]] constexpr nex::LineColumn at(std::uint32_t line, std::uint32_t column) noexcept {
+[[nodiscard]] constexpr nex::LineColumn at(std::uint64_t line, std::uint64_t column) noexcept {
     return nex::LineColumn{.line = line, .column = column};
 }
 
@@ -348,6 +350,36 @@ TEST(SourceMap, OffsetLimitIsUint32Max) {
     EXPECT_TRUE(nex::fits_in_offsets(0));
     EXPECT_TRUE(nex::fits_in_offsets(kLimit));
     EXPECT_FALSE(nex::fits_in_offsets(kLimit + 1));
+}
+
+TEST(SourceMap, LineAndColumnAreSixtyFourBitsWide) {
+    // A file of 4294967295 bytes can have a column or a line number of 4294967296 (the end column
+    // of a file of that many ASCII bytes and one ill-formed byte, or the empty last line after that
+    // many LFs), so 32 bits would wrap it to 0. Offsets stay 32 bits.
+    static_assert(std::same_as<decltype(nex::LineColumn::line), std::uint64_t>);
+    static_assert(std::same_as<decltype(nex::LineColumn::column), std::uint64_t>);
+    static_assert(std::same_as<decltype(nex::Span::begin), std::uint32_t>);
+    nex::SourceMap map;
+    const auto file = map.add("a.nex", "ab\ncd").value();
+
+    const auto position = map.locate(file, 4);
+
+    ASSERT_TRUE(position.has_value());
+    static_assert(std::same_as<std::remove_cvref_t<decltype(position->line)>, std::uint64_t>);
+    static_assert(std::same_as<std::remove_cvref_t<decltype(position->column)>, std::uint64_t>);
+    EXPECT_EQ(*position, at(2, 2));
+}
+
+TEST(SourceMap, LineNumbersAbove32BitsAreOutOfRangeAndDoNotWrap) {
+    nex::SourceMap map;
+    const auto file = map.add("a.nex", "one\ntwo\n").value();
+    constexpr std::uint64_t kFirstBeyond32Bits = std::uint64_t{1} << 32U;
+
+    // Line 4294967297 would be line 1 if it were cut to 32 bits.
+    EXPECT_EQ(map.line_text(file, kFirstBeyond32Bits),
+              std::unexpected(nex::SourceError::out_of_range));
+    EXPECT_EQ(map.line_text(file, kFirstBeyond32Bits + 1U),
+              std::unexpected(nex::SourceError::out_of_range));
 }
 
 TEST(SourceMap, ErrorNamesAreTheDiagnosticWording) {

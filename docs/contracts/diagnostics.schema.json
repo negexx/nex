@@ -65,8 +65,8 @@
       "required": ["offset", "line", "column"],
       "properties": {
         "offset": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-        "line": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
-        "column": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+        "line": { "type": "integer", "minimum": 1, "maximum": 4294967296 },
+        "column": { "type": "integer", "minimum": 1, "maximum": 4294967296 }
       }
     }
   }

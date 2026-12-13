@@ -540,6 +540,21 @@ TEST(JsonSchema, NullPathAndNullRangeAreAccepted) {
     EXPECT_EQ(schema_errors(validator, document), 0U);
 }
 
+TEST(JsonSchema, LineAndColumnUpToTheFileSizePlusOneAreAccepted) {
+    nlohmann::json_schema::json_validator validator;
+    ASSERT_TRUE(use_checked_in_schema(validator));
+    nlohmann::json document = parse_document(rich_document());
+    ASSERT_FALSE(document.is_discarded());
+    // A file of 4294967295 bytes: its end can be at offset 4294967295, and at line or column
+    // 4294967296, one more than the offset.
+    nlohmann::json& end = document["diagnostics"][0]["location"]["range"]["end"];
+    end["offset"] = 4294967295;
+    end["line"] = 4294967296;
+    end["column"] = 4294967296;
+
+    EXPECT_EQ(schema_errors(validator, document), 0U);
+}
+
 TEST(JsonSchema, NegativeControlsAreRejected) {
     nlohmann::json_schema::json_validator validator;
     ASSERT_TRUE(use_checked_in_schema(validator));
@@ -620,6 +635,16 @@ TEST(JsonSchema, NegativeControlsAreRejected) {
          .apply =
              [](nlohmann::json& document) {
                  document["diagnostics"][0]["location"]["range"] = "1:1";
+             }},
+        {.name = "line above 2^32",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"]["line"] = 4294967297;
+             }},
+        {.name = "column above 2^32",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"]["column"] = 4294967297;
              }},
         {.name = "offset above 2^32-1",
          .apply =

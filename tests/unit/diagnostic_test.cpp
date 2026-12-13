@@ -22,7 +22,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-[[nodiscard]] constexpr nex::LineColumn at(std::uint32_t line, std::uint32_t column) noexcept {
+[[nodiscard]] constexpr nex::LineColumn at(std::uint64_t line, std::uint64_t column) noexcept {
     return nex::LineColumn{.line = line, .column = column};
 }
 
