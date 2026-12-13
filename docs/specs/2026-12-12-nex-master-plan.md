@@ -72,14 +72,14 @@ Blocked by: 0.
 
 ### 2. C++23 build, source map and diagnostics
 Blocked by: 1.
-- [ ] A root `CMakeLists.txt` builds `nex_support` and the `nex` driver with `cxx_std_23` and compiler extensions disabled. The [checker build](../architecture.md#checker-build) succeeds with `NEX_ENABLE_LLVM=OFF` on a machine without LLVM.
-- [ ] The chosen standard library compiles the required `std::expected`, `std::variant`, `std::span` and `std::pmr` operations. Test invalid or stale source IDs and storage growth.
-- [ ] Spans and a source map handle multiple files and UTF-8 input.
-- [ ] Diagnostics carry a code, primary range, related locations and help text, rendered as text and as JSON with a schema version.
-- [ ] `nex check --json` runs on a file and emits a valid, schema-versioned document (initially empty or with I/O errors).
-- [ ] CTest discovers and passes compiler unit tests. Verify the documented configure, build and test commands on a clean checkout and update the project instructions.
-- [ ] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../contracts/cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
-- [ ] A vcpkg manifest and CMake presets reproduce the verified toolchain without machine-specific paths in tracked files. The default manifest holds test libraries only. A separate native feature holds zlib, zstd and libxml2 for LLVM, so the LLVM-free configuration never needs them.
+- [x] A root `CMakeLists.txt` builds `nex_support` and the `nex` driver with `cxx_std_23` and compiler extensions disabled. The [checker build](../architecture.md#checker-build) succeeds with `NEX_ENABLE_LLVM=OFF` on a machine without LLVM.
+- [x] The chosen standard library compiles the required `std::expected`, `std::variant`, `std::span` and `std::pmr` operations. Test invalid or stale source IDs and storage growth.
+- [x] Spans and a source map handle multiple files and UTF-8 input.
+- [x] Diagnostics carry a code, primary range, related locations and help text, rendered as text and as JSON with a schema version.
+- [x] `nex check --json` runs on a file and emits a valid, schema-versioned document (initially empty or with I/O errors).
+- [x] CTest discovers and passes compiler unit tests. Verify the documented configure, build and test commands on a clean checkout and update the project instructions.
+- [x] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../contracts/cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
+- [x] A vcpkg manifest and CMake presets reproduce the verified toolchain without machine-specific paths in tracked files. The default manifest holds test libraries only. A separate native feature holds zlib, zstd and libxml2 for LLVM, so the LLVM-free configuration never needs them.
 
 ### 3. Lexer and parser
 Blocked by: 2.
