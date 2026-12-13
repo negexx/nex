@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nex.invalid/schemas/diagnostics-1.json",
+  "title": "Nex diagnostics document, schema version 1",
+  "description": "The document that `nex check --json` writes to standard output. See docs/contracts/diagnostics-json.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "diagnostics"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/diagnostic" }
+    }
+  },
+  "definitions": {
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message", "location", "related", "help"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^NX[0-9]{4}$" },
+        "severity": { "enum": ["error", "warning", "note"] },
+        "message": { "type": "string" },
+        "location": { "$ref": "#/definitions/location" },
+        "related": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/related" }
+        },
+        "help": { "type": ["string", "null"] }
+      }
+    },
+    "related": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "location"],
+      "properties": {
+        "message": { "type": "string" },
+        "location": { "$ref": "#/definitions/location" }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "range"],
+      "properties": {
+        "path": { "type": ["string", "null"] },
+        "range": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/range" }]
+        }
+      }
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/definitions/position" },
+        "end": { "$ref": "#/definitions/position" }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offset", "line", "column"],
+      "properties": {
+        "offset": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "line": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "column": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+      }
+    }
+  }
+}
