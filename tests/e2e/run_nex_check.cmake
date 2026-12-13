@@ -3,9 +3,14 @@
 #   EXPECT_STDOUT  "json": standard output must be one JSON document that validates against SCHEMA,
 #                  with no carriage return and exactly one final LF; "empty": it must be empty
 #   EXPECT_STDERR  "": standard error must be empty; otherwise it must start with this text
-#   EXPECT_STDOUT_CONTAINS  optional: standard output must contain this text, such as a code
+#   EXPECT_CODE    optional, with "json" only: the document must hold exactly one diagnostic and its
+#                  code must be this text exactly. Without it the document must hold none.
 # NEX and VALIDATOR are the built executables, SCHEMA is the checked-in schema, and OUT_PREFIX
 # names the two files that hold the captured streams. CTest runs it with cmake -P, see CMakeLists.
+# A script run with cmake -P has no policy version of its own, so the minimum is set here: without
+# it CMake 3.28 reads if(... IN_LIST ...) with the old CMP0057 behaviour and rejects it.
+cmake_minimum_required(VERSION 3.28)
+
 foreach(name NEX VALIDATOR SCHEMA NEX_ARGS EXPECT_STATUS EXPECT_STDOUT EXPECT_STDERR OUT_PREFIX)
     if(NOT DEFINED ${name})
         message(FATAL_ERROR "run_nex_check.cmake: ${name} is not defined")
@@ -61,17 +66,26 @@ elseif("${EXPECT_STDOUT}" STREQUAL "json")
         message(FATAL_ERROR "nex ${NEX_ARGS}: standard output is not a valid document:\n"
             "${validation_output}${validation_errors}")
     endif()
+    # The code is read from the parsed document, so a text such as a file name that holds a code
+    # cannot satisfy it. The document is valid JSON here, the validator has accepted it.
+    file(READ "${stdout_file}" stdout_text)
+    string(JSON diagnostic_count LENGTH "${stdout_text}" diagnostics)
+    if(DEFINED EXPECT_CODE AND NOT "${EXPECT_CODE}" STREQUAL "")
+        if(NOT diagnostic_count EQUAL 1)
+            message(FATAL_ERROR
+                "nex ${NEX_ARGS}: the document holds ${diagnostic_count} diagnostics, expected 1")
+        endif()
+        string(JSON first_code GET "${stdout_text}" diagnostics 0 code)
+        if(NOT first_code STREQUAL EXPECT_CODE)
+            message(FATAL_ERROR "nex ${NEX_ARGS}: the diagnostic code is ${first_code}, "
+                "expected ${EXPECT_CODE}")
+        endif()
+    elseif(NOT diagnostic_count EQUAL 0)
+        message(FATAL_ERROR
+            "nex ${NEX_ARGS}: the document holds ${diagnostic_count} diagnostics, expected 0")
+    endif()
 else()
     message(FATAL_ERROR "run_nex_check.cmake: EXPECT_STDOUT must be json or empty")
-endif()
-
-if(DEFINED EXPECT_STDOUT_CONTAINS AND NOT "${EXPECT_STDOUT_CONTAINS}" STREQUAL "")
-    file(READ "${stdout_file}" stdout_text)
-    string(FIND "${stdout_text}" "${EXPECT_STDOUT_CONTAINS}" contains_position)
-    if(contains_position EQUAL -1)
-        message(FATAL_ERROR
-            "nex ${NEX_ARGS}: standard output does not contain ${EXPECT_STDOUT_CONTAINS}")
-    endif()
 endif()
 
 if("${EXPECT_STDERR}" STREQUAL "")
