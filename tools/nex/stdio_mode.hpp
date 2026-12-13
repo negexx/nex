@@ -9,7 +9,8 @@ enum class StandardStream { output, error };
 
 // Sets one standard stream to binary mode, so that the bytes written are the bytes given. False
 // when the mode cannot be set, for example because the stream is closed. Call it before the stream
-// is written.
+// is written. On POSIX there is no text mode; the call instead ignores SIGPIPE, so that a write to
+// a closed pipe fails and is reported instead of ending the process.
 [[nodiscard]] bool use_binary_mode(StandardStream stream) noexcept;
 
 }  // namespace nex
