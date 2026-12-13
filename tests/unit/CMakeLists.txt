@@ -10,3 +10,6 @@ nex_add_unit_test(utf8_test utf8_test.cpp)
 nex_add_unit_test(source_map_test source_map_test.cpp)
 nex_add_unit_test(diagnostic_test diagnostic_test.cpp)
 nex_add_unit_test(text_render_test text_render_test.cpp)
+nex_add_unit_test(json_render_test json_render_test.cpp)
+target_link_libraries(json_render_test PRIVATE nlohmann_json::nlohmann_json
+    nlohmann_json_schema_validator::validator)
