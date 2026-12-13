@@ -28,3 +28,4 @@ Step 3: implementer sonnet — high complexity; dispatched
 Step 4 scope now: ADR 0004 (diagnostic scheme), ADR 0007 (grammar judgment calls), registry rows incl. NX0202; ADR 0005 and 0006 open cases already resolved in a77c745
 Step 4a: ADR 0004 and 0007 written (commit e7a82a5, implementer haiku, DONE_WITH_CONCERNS); no review yet, to be read in the final pass
 Step 4 follow-up to do after step 3 lands (reference.md is being edited): reference "no spelling" claim for list patterns (about line 1075) contradicts features.md:67 and the grammar's own note; the reserved-word table attributes `await` to Nex.md although only `async` is named; the dangling `#views-and-origins` anchor must resolve; registry rows with real anchors
+Step 1: my own MSVC rebuild at 3e02562 -> corpus_lint_test all checks passed (exit 0); CLI clean fixture exit 0, uncovered-entry fixture exit 1
