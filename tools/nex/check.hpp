@@ -46,13 +46,30 @@ struct TextTooLarge {
     std::uintmax_t size{};
 };
 
-// Why reading a text stopped before its end: an I/O error, or a text over the limit.
-using ReadError = std::variant<std::error_code, TextTooLarge>;
+// A text that ended before the size measured for it: the stream stopped without a reported error,
+// for example because the file was shortened or a byte range of it was locked. size is the number
+// of bytes read.
+struct TextEndedEarly {
+    std::uintmax_t size{};
+    std::uintmax_t expected_size{};
+};
+
+// Why reading a text stopped before its end: an I/O error, a text over the limit, or a text that
+// ended before its measured size.
+using ReadError = std::variant<std::error_code, TextTooLarge, TextEndedEarly>;
 
 // Reads a stream to its end, in binary, and stops as soon as the text passes limit bytes. The text
 // that is kept never exceeds limit bytes: the chunk that passes the limit is discarded, so at most
-// one chunk beyond the limit is read.
-[[nodiscard]] std::expected<std::string, ReadError> read_bounded(std::istream& input,
-                                                                 std::uintmax_t limit);
+// one chunk beyond the limit is read. expected_size is the size measured before the read: a text
+// of fewer bytes is an error, because a file buffer that hits an I/O error ends the stream as if
+// the file had ended. A file that grew is read up to the limit.
+[[nodiscard]] std::expected<std::string, ReadError>
+read_bounded(std::istream& input, std::uintmax_t expected_size, std::uintmax_t limit);
+
+// Checks a stream that holds the text of the file at path, whose size was measured as
+// measured_size before it was read. This is what run_check does after it opens the file, and a
+// test seam: a test passes a stream that fails the way a locked file does.
+[[nodiscard]] CheckRun check_stream(std::string_view path, std::istream& input,
+                                    std::uintmax_t measured_size, std::uintmax_t limit, bool json);
 
 }  // namespace nex

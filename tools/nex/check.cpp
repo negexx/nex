@@ -36,6 +36,9 @@ namespace fs = std::filesystem;
 constexpr int kDiagnosticStatus = 1;
 constexpr int kUsageStatus = 2;
 
+// The reason of an NX0001 for a file that ended before its measured size and left no system reason.
+constexpr std::string_view kEndedEarlyReason{"the file ended before its measured size"};
+
 // The last line of every usage error.
 constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
 
@@ -155,47 +158,21 @@ struct CheckedFile {
     std::vector<Diagnostic> diagnostics;
 };
 
-// Reads the file and checks that its text is valid UTF-8. Only a regular file is opened, and a
-// file larger than limit bytes is reported without being read.
-[[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit) {
+// Checks the text of an open file whose size was measured as size bytes: a file larger than limit
+// bytes is reported without being read, and a text that is not valid UTF-8 is NX0101.
+[[nodiscard]] CheckedFile check_text(std::string_view path, std::istream& input,
+                                     std::uintmax_t size, std::uintmax_t limit) {
     CheckedFile checked;
-    const fs::path file{path};
-    std::error_code error;
-    const fs::file_status status = fs::status(file, error);
-    if (error) {
-        checked.diagnostics.push_back(cannot_read(path, error.message()));
+    if (size > limit) {
+        checked.diagnostics.push_back(too_large(path, size, limit));
         return checked;
     }
-    if (status.type() == fs::file_type::directory) {
-        const std::error_code reason = std::make_error_code(std::errc::is_a_directory);
-        checked.diagnostics.push_back(cannot_read(path, reason.message()));
-        return checked;
-    }
-    // A device, a FIFO or a socket is never opened: opening a FIFO can block, and a device has no
-    // size to check against the limit.
-    if (status.type() != fs::file_type::regular && status.type() != fs::file_type::not_found) {
-        checked.diagnostics.push_back(cannot_read(path, "not a regular file"));
-        return checked;
-    }
-    errno = 0;
-    std::ifstream input{file, std::ios::binary};
-    if (!input.is_open()) {
-        checked.diagnostics.push_back(cannot_read(path, last_error().message()));
-        return checked;
-    }
-    const std::expected<std::uintmax_t, std::error_code> size = stream_size(input);
-    if (!size) {
-        checked.diagnostics.push_back(cannot_read(path, size.error().message()));
-        return checked;
-    }
-    if (*size > limit) {
-        checked.diagnostics.push_back(too_large(path, *size, limit));
-        return checked;
-    }
-    std::expected<std::string, ReadError> text = read_bounded(input, limit);
+    std::expected<std::string, ReadError> text = read_bounded(input, size, limit);
     if (!text) {
         if (const auto* too_big = std::get_if<TextTooLarge>(&text.error())) {
             checked.diagnostics.push_back(too_large(path, too_big->size, limit));
+        } else if (std::holds_alternative<TextEndedEarly>(text.error())) {
+            checked.diagnostics.push_back(cannot_read(path, kEndedEarlyReason));
         } else {
             const std::error_code& io_error = std::get<std::error_code>(text.error());
             checked.diagnostics.push_back(cannot_read(path, io_error.message()));
@@ -218,15 +195,66 @@ struct CheckedFile {
     return checked;
 }
 
+// Reads the file and checks that its text is valid UTF-8. Only a regular file is opened, and a
+// file larger than limit bytes is reported without being read.
+[[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit) {
+    CheckedFile checked;
+    const fs::path file{path};
+    std::error_code error;
+    const fs::file_status status = fs::status(file, error);
+    if (error) {
+        checked.diagnostics.push_back(cannot_read(path, error.message()));
+        return checked;
+    }
+    if (status.type() == fs::file_type::directory) {
+        const std::error_code reason = std::make_error_code(std::errc::is_a_directory);
+        checked.diagnostics.push_back(cannot_read(path, reason.message()));
+        return checked;
+    }
+    // Advisory: a device, a FIFO or a socket is not opened, because opening a FIFO can block and a
+    // device has no size to check against the limit. A file that is replaced by one between this
+    // check and the open is not covered.
+    if (status.type() != fs::file_type::regular && status.type() != fs::file_type::not_found) {
+        checked.diagnostics.push_back(cannot_read(path, "not a regular file"));
+        return checked;
+    }
+    errno = 0;
+    std::ifstream input{file, std::ios::binary};
+    if (!input.is_open()) {
+        checked.diagnostics.push_back(cannot_read(path, last_error().message()));
+        return checked;
+    }
+    const std::expected<std::uintmax_t, std::error_code> size = stream_size(input);
+    if (!size) {
+        checked.diagnostics.push_back(cannot_read(path, size.error().message()));
+        return checked;
+    }
+    return check_text(path, input, *size, limit);
+}
+
 [[nodiscard]] bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
     return std::ranges::any_of(diagnostics, [](const Diagnostic& diagnostic) {
         return diagnostic.severity == Severity::error;
     });
 }
 
+// The status and the streams of a finished check: the JSON document on standard output, or the text
+// on standard error.
+[[nodiscard]] CheckRun finish(const CheckedFile& checked, bool json) {
+    CheckRun run{
+        .status = has_error(checked.diagnostics) ? kDiagnosticStatus : 0, .out = {}, .err = {}};
+    if (json) {
+        run.out = render_json(checked.map, checked.diagnostics);
+    } else {
+        run.err = render_text(checked.map, checked.diagnostics);
+    }
+    return run;
+}
+
 }  // namespace
 
-std::expected<std::string, ReadError> read_bounded(std::istream& input, std::uintmax_t limit) {
+std::expected<std::string, ReadError>
+read_bounded(std::istream& input, std::uintmax_t expected_size, std::uintmax_t limit) {
     std::string text;
     std::array<char, 64UZ * 1024UZ> chunk{};
     while (input) {
@@ -244,6 +272,17 @@ std::expected<std::string, ReadError> read_bounded(std::istream& input, std::uin
     if (input.bad()) {
         return std::unexpected(ReadError{last_error()});
     }
+    // A short read that sets eofbit and failbit but not badbit is what the MSVC file buffer does
+    // after an I/O error, such as a locked byte range, so only the size tells it from the end of
+    // the file. The reason is the one the C library recorded, or a fixed text when it recorded
+    // none.
+    if (text.size() < expected_size) {
+        if (errno != 0) {
+            return std::unexpected(ReadError{last_error()});
+        }
+        return std::unexpected(
+            ReadError{TextEndedEarly{.size = text.size(), .expected_size = expected_size}});
+    }
     return text;
 }
 
@@ -254,15 +293,12 @@ CheckRun run_check(std::span<const std::string_view> args, std::uintmax_t limit)
                         .out = {},
                         .err = std::format("nex: {}\n{}", request.error(), kUsageLine)};
     }
-    const CheckedFile checked = check_file(request->path, limit);
-    CheckRun run{
-        .status = has_error(checked.diagnostics) ? kDiagnosticStatus : 0, .out = {}, .err = {}};
-    if (request->json) {
-        run.out = render_json(checked.map, checked.diagnostics);
-    } else {
-        run.err = render_text(checked.map, checked.diagnostics);
-    }
-    return run;
+    return finish(check_file(request->path, limit), request->json);
+}
+
+CheckRun check_stream(std::string_view path, std::istream& input, std::uintmax_t measured_size,
+                      std::uintmax_t limit, bool json) {
+    return finish(check_text(path, input, measured_size, limit), json);
 }
 
 std::optional<Diagnostic> too_large_diagnostic(std::string_view path, std::uintmax_t size) {

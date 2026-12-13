@@ -19,10 +19,11 @@
 #include <format>
 #include <fstream>
 #include <ios>
+#include <istream>
 #include <limits>
 #include <optional>
 #include <random>
-#include <sstream>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -180,6 +181,31 @@ void write_bytes(const std::string& file, std::string_view bytes) {
 
 // Paths that name a character device on one platform each: NUL on Windows, /dev/null elsewhere.
 constexpr std::array<std::string_view, 2> kDevicePaths{"NUL", "/dev/null"};
+
+// The text of the file in a test that has no file: all 'a'. A stream buffer over a virtual text of
+// a given number of bytes, which counts the bytes it hands out. At the end of its text a read stops
+// short, and the stream sets eofbit and failbit but not badbit, as the MSVC file buffer does after
+// an I/O error such as a locked byte range.
+class VirtualText final : public std::streambuf {
+public:
+    explicit VirtualText(std::uintmax_t size) : remaining_{size} {}
+
+    // The bytes handed out so far.
+    [[nodiscard]] std::uintmax_t served() const noexcept { return served_; }
+
+protected:
+    std::streamsize xsgetn(char* out, std::streamsize count) override {
+        const std::uintmax_t given = std::min(static_cast<std::uintmax_t>(count), remaining_);
+        std::ranges::fill_n(out, static_cast<std::streamsize>(given), 'a');
+        remaining_ -= given;
+        served_ += given;
+        return static_cast<std::streamsize>(given);
+    }
+
+private:
+    std::uintmax_t remaining_;
+    std::uintmax_t served_ = 0;
+};
 
 TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
     const TempDirectory dir;
@@ -426,29 +452,42 @@ TEST(CheckCommand, TooLargeLimitIsTheFourGiBBoundary) {
     EXPECT_FALSE(diagnostic->help.has_value());
 }
 
-TEST(CheckCommand, FileOverTheLimitIsNx0002WithItsSizeAndIsNotRead) {
+// The size of the file in the over-limit tests: more than one 64 KiB read chunk, so that a check
+// that read the file would see a chunk that is not the whole file.
+constexpr std::size_t kOverLimitSize = 200UZ * 1024UZ;
+
+// A file of kOverLimitSize bytes that starts with an invalid UTF-8 lead byte: reading the text
+// would also report NX0101.
+[[nodiscard]] std::string over_limit_text() {
+    std::string text{"let \xE2( = 1\n"};
+    text.resize(kOverLimitSize, 'a');
+    return text;
+}
+
+TEST(CheckCommand, FileOverTheLimitIsNx0002WithItsMeasuredSizeAndIsNotRead) {
     const TempDirectory dir;
-    const std::string path = dir.file("eleven.nex");
-    // 11 bytes, with an invalid UTF-8 lead byte: reading the text would also report NX0101.
-    write_bytes(path, "let \xE2( = 1\n");
+    const std::string path = dir.file("big.nex");
+    write_bytes(path, over_limit_text());
 
     const nex::CheckRun text = run_with_limit({"check", path}, 10);
     const nex::CheckRun json = run_with_limit({"check", "--json", path}, 10);
 
+    // The size is the measured size of the file. A check that read the file would stop at the
+    // first 64 KiB chunk and report that instead.
     EXPECT_EQ(text.status, 1);
     EXPECT_EQ(text.out, "");
-    EXPECT_TRUE(text.err.starts_with(
-        std::format("error[NX0002]: {} is too large: 11 bytes, the limit is 10\n", path)))
+    EXPECT_TRUE(text.err.starts_with(std::format(
+        "error[NX0002]: {} is too large: {} bytes, the limit is 10\n", path, kOverLimitSize)))
         << text.err;
     EXPECT_EQ(json.status, 1);
     EXPECT_EQ(json.err, "");
-    EXPECT_EQ(json.out, too_large_document(path, 11, 10));
+    EXPECT_EQ(json.out, too_large_document(path, kOverLimitSize, 10));
 }
 
 TEST(CheckCommand, FileOverTheLimitIsNotCheckedAsUtf8) {
     const TempDirectory dir;
-    const std::string path = dir.file("eleven.nex");
-    write_bytes(path, "let \xE2( = 1\n");
+    const std::string path = dir.file("big.nex");
+    write_bytes(path, over_limit_text());
 
     const nex::CheckRun json = run_with_limit({"check", "--json", path}, 10);
 
@@ -456,7 +495,7 @@ TEST(CheckCommand, FileOverTheLimitIsNotCheckedAsUtf8) {
     ASSERT_FALSE(document.is_discarded());
     ASSERT_EQ(document["diagnostics"].size(), 1U);
     EXPECT_EQ(document["diagnostics"][0]["code"].get<std::string>(), "NX0002");
-    EXPECT_EQ(json.out.find("NX0101"), std::string::npos);
+    EXPECT_FALSE(json.out.contains("NX0101"));
 }
 
 TEST(CheckCommand, FileExactlyAtTheLimitIsRead) {
@@ -471,29 +510,102 @@ TEST(CheckCommand, FileExactlyAtTheLimitIsRead) {
     EXPECT_EQ(json.err, "");
 }
 
-TEST(CheckCommand, ReadStopsOnceTheTextPassesTheLimit) {
+TEST(CheckCommand, ReadStopsAfterAtMostOneChunkBeyondTheLimit) {
     constexpr std::size_t kChunk = 64UZ * 1024UZ;
-    constexpr std::size_t kMebibyte = 1024UZ * 1024UZ;
-    std::istringstream input{std::string(kMebibyte, 'a')};
+    constexpr std::uintmax_t kHuge = 256UZ * 1024UZ * 1024UZ;
+    VirtualText buffer{kHuge};
+    std::istream input{&buffer};
 
-    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, 10);
+    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, kHuge, 10);
 
     ASSERT_FALSE(text.has_value());
     ASSERT_TRUE(std::holds_alternative<nex::TextTooLarge>(text.error()));
-    const std::uintmax_t seen = std::get<nex::TextTooLarge>(text.error()).size;
-    EXPECT_GT(seen, 10U);
-    EXPECT_LE(seen, 10U + kChunk);
-    EXPECT_LE(static_cast<std::streamoff>(input.tellg()),
-              static_cast<std::streamoff>(10U + kChunk));
+    EXPECT_GT(std::get<nex::TextTooLarge>(text.error()).size, 10U);
+    // The buffer handed out one chunk, not the 256 MiB that it holds.
+    EXPECT_GT(buffer.served(), 10U);
+    EXPECT_LE(buffer.served(), 10U + kChunk);
 }
 
 TEST(CheckCommand, ReadAcceptsTextExactlyAtTheLimit) {
-    std::istringstream input{"0123456789"};
+    VirtualText buffer{10};
+    std::istream input{&buffer};
 
-    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, 10);
+    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, 10, 10);
 
     ASSERT_TRUE(text.has_value());
-    EXPECT_EQ(*text, "0123456789");
+    EXPECT_EQ(*text, "aaaaaaaaaa");
+}
+
+TEST(CheckCommand, ReadOfTheMeasuredSizeSucceedsInEveryForm) {
+    VirtualText buffer{10};
+    std::istream input{&buffer};
+
+    const nex::CheckRun json = nex::check_stream("ten.nex", input, 10, 100, true);
+
+    EXPECT_EQ(json.status, 0);
+    EXPECT_EQ(json.out, kEmptyDocument);
+    EXPECT_EQ(json.err, "");
+}
+
+TEST(CheckCommand, ReadThatEndsBeforeTheMeasuredSizeIsAnError) {
+    VirtualText buffer{5};
+    std::istream input{&buffer};
+
+    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, 10, 100);
+
+    // The stream ended with eofbit and failbit and no badbit, so only the size comparison can tell
+    // this from a file that is 5 bytes long.
+    EXPECT_TRUE(input.eof());
+    EXPECT_FALSE(input.bad());
+    ASSERT_FALSE(text.has_value());
+    ASSERT_TRUE(std::holds_alternative<nex::TextEndedEarly>(text.error()));
+    EXPECT_EQ(std::get<nex::TextEndedEarly>(text.error()).size, 5U);
+    EXPECT_EQ(std::get<nex::TextEndedEarly>(text.error()).expected_size, 10U);
+}
+
+// Checks a stream of 5 bytes that was measured as 10 bytes, in the given form.
+[[nodiscard]] nex::CheckRun check_short_stream(bool json) {
+    VirtualText buffer{5};
+    std::istream input{&buffer};
+    return nex::check_stream("short.nex", input, 10, 100, json);
+}
+
+TEST(CheckCommand, ReadThatEndsBeforeTheMeasuredSizeIsNx0001WithExitOneInJsonMode) {
+    const nex::CheckRun result = check_short_stream(true);
+
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.err, "");
+    const nlohmann::json document = parse_document(result.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document["diagnostics"].size(), 1U);
+    EXPECT_EQ(document["diagnostics"][0]["code"].get<std::string>(), "NX0001");
+    EXPECT_EQ(document["diagnostics"][0]["message"].get<std::string>(),
+              "cannot read short.nex: the file ended before its measured size");
+}
+
+TEST(CheckCommand, ReadThatEndsBeforeTheMeasuredSizeIsNx0001WithExitOneInTextMode) {
+    const nex::CheckRun result = check_short_stream(false);
+
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with(
+        "error[NX0001]: cannot read short.nex: the file ended before its measured size\n"))
+        << result.err;
+}
+
+TEST(CheckCommand, FileThatGrewAfterItsSizeWasMeasuredIsReadUpToTheLimit) {
+    VirtualText grown{20};
+    std::istream within{&grown};
+    VirtualText runaway{20};
+    std::istream beyond{&runaway};
+
+    const std::expected<std::string, nex::ReadError> kept = nex::read_bounded(within, 10, 100);
+    const std::expected<std::string, nex::ReadError> cut = nex::read_bounded(beyond, 10, 15);
+
+    ASSERT_TRUE(kept.has_value());
+    EXPECT_EQ(kept->size(), 20U);
+    ASSERT_FALSE(cut.has_value());
+    EXPECT_TRUE(std::holds_alternative<nex::TextTooLarge>(cut.error()));
 }
 
 TEST(CheckCommand, NonRegularFileIsNx0001) {
