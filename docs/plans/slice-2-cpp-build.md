@@ -9,7 +9,7 @@ Rules for every step: C++ follows `docs/contracts/cpp-style.md` (strict warnings
 
 | Topic | Decision |
 |---|---|
-| Columns | 1-based line and column, column counted in Unicode code points. Byte offsets are the stored truth and are in the JSON |
+| Columns | 1-based line and column, column counted in cells (a code point, or one ill-formed byte). Byte offsets are the stored truth and are in the JSON |
 | Malformed UTF-8 | `SourceMap` keeps raw bytes and `first_invalid_utf8()` finds the first bad byte. `nex check` reports `NX0101` there. New codes `NX0001` (file cannot be opened or read) and `NX0002` (file too large for 32-bit offsets) |
 | IDs | `FileId{index, revision}`. `replace` makes a new immutable snapshot. A lookup with an old revision returns `stale_id`, an unknown index `invalid_id` |
 | JSON | Hand-written writer in `nex_support`, `schema_version` 1. Contract `docs/contracts/diagnostics-json.md` plus `diagnostics.schema.json`. Tests parse with nlohmann-json and validate against the schema with a vcpkg validator library |
