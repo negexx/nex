@@ -78,6 +78,7 @@ Blocked by: 1.
 - [ ] Diagnostics carry a code, primary range, related locations and help text, rendered as text and as JSON with a schema version.
 - [ ] `nex check --json` runs on a file and emits a valid, schema-versioned document (initially empty or with I/O errors).
 - [ ] CTest discovers and passes compiler unit tests. Verify the documented configure, build and test commands on a clean checkout and update the project instructions.
+- [ ] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../contracts/cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
 - [ ] A vcpkg manifest and CMake presets reproduce the verified toolchain without machine-specific paths in tracked files. The default manifest holds test libraries only. A separate native feature holds zlib, zstd and libxml2 for LLVM, so the LLVM-free configuration never needs them.
 
 ### 3. Lexer and parser
@@ -87,6 +88,7 @@ Blocked by: 2.
 - [ ] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
 - [ ] Syntax errors recover and report more than one error per file where independent.
 - [ ] Source ranges are retained on every node.
+- [ ] All C++ in this slice follows [the C++ standard](../contracts/cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
 - [ ] `nex check` reports syntax diagnostics. A second parse of the same input gives identical output.
 
 ### 4. Names and modules
