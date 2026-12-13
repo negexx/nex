@@ -181,7 +181,7 @@ Assume `read_size` returns `usize` and `requested` fits. `const` requires a comp
 
 ### Scope
 
-Parameters are in scope throughout the body. A local enters scope after its initializer. Blocks restrict visibility to their lexical extent. A name in a nested scope may shadow an outer name. Duplicate bindings in the same scope are rejected (NX0303, see [duplicate declarations](#duplicate-declarations)). A method may use bare fields and distinguish shadowed ones with `self.field`.
+Parameters live in the outermost scope of the function body, so they are in scope throughout the body. A local enters scope after its initializer. Blocks restrict visibility to their lexical extent. A name in a nested scope may shadow an outer name, a parameter included. Duplicate bindings in the same scope are rejected (NX0303, see [duplicate declarations](#duplicate-declarations)). That includes a `let`, `var` or `const` in the outermost scope of a body that reuses a parameter's name. A method may use bare fields and distinguish shadowed ones with `self.field`.
 
 ```nex
 struct Counter {
@@ -221,8 +221,8 @@ Importing or re-exporting an item creates another binding to the same declaratio
 **Draft.** Two declarations of one name in one scope are rejected (NX0303), reported at the second declaration in source order. The scopes are:
 
 - A module, for its functions, types, constants, aliases, interfaces and imports. An import and a declaration of the same name conflict, and so do two imports that bind the same name.
-- A block, for its `let`, `var` and `const` bindings. A nested block may shadow an outer name, and that is not a conflict.
-- One declaration, for the parameters of a function, the fields of a struct and the cases of an enum.
+- A block, for its `let`, `var` and `const` bindings. The outermost block of a function body also holds the function's parameters, so a body-level `let`, `var` or `const` that reuses a parameter's name is a conflict, reported at the later declaration, which is the binding. A nested block may shadow an outer name, a parameter included, and that is not a conflict.
+- One declaration, for the parameters of a function (two parameters with one name), the fields of a struct and the cases of an enum.
 
 Functions are not overloaded, so a second `parse` with other parameters is a duplicate. The same name in two modules is not.
 
@@ -239,6 +239,14 @@ fn shadow() {
     }
     print(n)
 }
+
+fn shadow_param(n: usize) {
+    {
+        let n: usize = 2                // accepted: a nested block may shadow a parameter
+        print(n)
+    }
+    print(n)
+}
 ```
 
 ```text
@@ -249,6 +257,10 @@ fn parse(input: View<u8>, i: usize) -> u8 {   // rejected (NX0303): parse is alr
 fn twice() {
     let n: usize = 1
     let n: usize = 2                          // rejected (NX0303): n is already bound in this block
+}
+
+fn reuse(n: usize) {
+    let n: usize = 1                          // rejected (NX0303): n is already bound by the parameter
 }
 
 import records.{version}
@@ -612,7 +624,7 @@ test "valid input" {
 
 **Draft.** Each rejected corpus program has exactly one diagnostic, the one in its header. These rules stop one mistake from being reported twice.
 
-- A lexical or syntax error stops semantic checking of its file. See [lexical and syntax errors](#lexical-and-syntax-errors).
+- A lexical or syntax error in any file of a package stops semantic checking of every file of the package. See [lexical and syntax errors](#lexical-and-syntax-errors).
 - A program with a rejected signature is not checked further. The checker reports the signature and checks no body and no call of the program. A signature error is a diagnostic reported at a function header (a parameter, the `->` line, a `from` clause or a `throws` clause) or at a field or payload of a type declaration. Examples are NX0206, NX0208 and an unresolved type name (NX0301) in a header.
 - When two ownership rules apply to one call, the precedence in [edit exclusivity](#edit-exclusivity) picks one, with NX0201 before NX0203 and NX0204.
 
@@ -2657,7 +2669,7 @@ throw_stmt      = "throw" expr
 expr_stmt       = postfix_expr { "catch" [ catch_capture ] ( block | add_expr ) }
 ```
 
-One statement sits on each line. `if` and `for` are statements only. `match` is an expression and can also stand alone as a statement. `for` takes a half-open integer range. Other iterables are Later. `while` is not in the first grammar. An assignment is a statement and has no value, so `a = b = c` is an error. A `place` must end in a name, a member selection or an index, and the parser rejects anything else, such as `f() = 1`. An expression statement starts with a postfix expression, so `-b` or `+ b` cannot begin one. An expression statement must be a call, a call followed by `?` or `catch`, or a `match`. Any other expression statement, such as a bare name or a member read, is rejected (NX0103), reported at the first line of the statement. NX0103 belongs to the syntax group, so it also stops semantic checking of the file (see [lexical and syntax errors](#lexical-and-syntax-errors)). A bare `return` is followed by a line break or `}`.
+One statement sits on each line. `if` and `for` are statements only. `match` is an expression and can also stand alone as a statement. `for` takes a half-open integer range. Other iterables are Later. `while` is not in the first grammar. An assignment is a statement and has no value, so `a = b = c` is an error. A `place` must end in a name, a member selection or an index, and the parser rejects anything else, such as `f() = 1`. An expression statement starts with a postfix expression, so `-b` or `+ b` cannot begin one. An expression statement must be a call, a call followed by `?` or `catch`, or a `match`. Any other expression statement, such as a bare name or a member read, is rejected (NX0103), reported at the first line of the statement. NX0103 belongs to the syntax group, so it also stops semantic checking of the package (see [lexical and syntax errors](#lexical-and-syntax-errors)). A bare `return` is followed by a line break or `}`.
 
 The *head restriction* settles one ambiguity. The head of an `if` or a `match` is the expression after the keyword. The head of a `for` is the two expressions of its range. Directly in a head, a path followed by `{` is the head followed by its body, never a struct literal. Directly means outside any `(`, `[` or `{` nested in the head. Inside those, a struct literal is allowed again. `if count > body.len {` and `match result {` rely on this rule. A `{` after `catch`, or after the `|` that closes `catch |e|`, is the fallback block, because `catch` still needs its operand. A `match` inside a head has a head of its own, and its own head takes the first `{`. The lexer's match-body rule uses the same boundary.
 
@@ -2883,12 +2895,12 @@ An NX0101 diagnostic is reported at one place, by case.
 | Malformed UTF-8 | Its first bad byte |
 | A character that starts no token: a control character, a CR without LF, a non-ASCII character outside a comment or string, `&`, `'` or another character listed under punctuation tokens | That character |
 
-After a lexical or syntax error in a file, the checker reports the syntax diagnostics of that file and does no semantic checking of it. It runs no name, type, ownership, error or constant check on that file. It may report several independent syntax diagnostics for one file. Each corpus program has exactly one error, so a program with a syntax error has exactly one diagnostic. See [one diagnostic per program](#one-diagnostic-per-program).
+When any file of a package has a lexical or syntax error, the checker reports the syntax diagnostics of every file of the package and does no semantic checking of any file of the package. It runs no name, type, ownership, error or constant check on any file, even on a file that has no syntax error. Each file may have several independent syntax diagnostics. Each corpus program has exactly one error, so a program with a syntax error has exactly one diagnostic. See [one diagnostic per program](#one-diagnostic-per-program).
 
 ```text
 fn size(input: View<u8>) -> usize {
     let n = 1_                          // rejected (NX0101): trailing underscore, reported at the number token
-    return input.len + missing          // not reported: the file has a lexical error, so no name is resolved
+    return input.len + missing          // not reported: the package has a lexical error, so no name is resolved
 }
 ```
 
