@@ -9,6 +9,8 @@
 #include <memory_resource>
 #include <span>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -16,7 +18,7 @@ namespace {
 
 enum class ParseError { empty, not_digit };
 
-constexpr std::expected<int, ParseError> parse_digit(std::string_view text) noexcept {
+[[nodiscard]] constexpr std::expected<int, ParseError> parse_digit(std::string_view text) noexcept {
     if (text.empty()) {
         return std::unexpected(ParseError::empty);
     }
@@ -34,19 +36,19 @@ TEST(StdFeatures, LanguageLevelIsCxx23) {
 }
 
 TEST(StdFeatures, ExpectedCarriesValueOrError) {
-    constexpr auto ok = parse_digit("7");
-    constexpr auto empty = parse_digit("");
-    constexpr auto bad = parse_digit("x");
+    constexpr auto kOk = parse_digit("7");
+    constexpr auto kEmpty = parse_digit("");
+    constexpr auto kBad = parse_digit("x");
 
-    static_assert(ok.has_value());
-    EXPECT_EQ(ok.value(), 7);
-    ASSERT_FALSE(empty.has_value());
-    EXPECT_EQ(empty.error(), ParseError::empty);
-    ASSERT_FALSE(bad.has_value());
-    EXPECT_EQ(bad.error(), ParseError::not_digit);
+    static_assert(kOk.has_value());
+    EXPECT_EQ(kOk.value(), 7);
+    ASSERT_FALSE(kEmpty.has_value());
+    EXPECT_EQ(kEmpty.error(), ParseError::empty);
+    ASSERT_FALSE(kBad.has_value());
+    EXPECT_EQ(kBad.error(), ParseError::not_digit);
 
-    EXPECT_EQ(ok.transform([](int digit) { return digit * 2; }).value_or(-1), 14);
-    EXPECT_EQ(bad.transform([](int digit) { return digit * 2; }).value_or(-1), -1);
+    EXPECT_EQ(kOk.transform([](int digit) { return digit * 2; }).value_or(-1), 14);
+    EXPECT_EQ(kBad.transform([](int digit) { return digit * 2; }).value_or(-1), -1);
     EXPECT_EQ(parse_digit("4")
                   .and_then([](int digit) -> std::expected<int, ParseError> { return digit + 1; })
                   .value(),
@@ -65,7 +67,7 @@ TEST(StdFeatures, VariantHoldsOneAlternative) {
     const auto describe = [](const Value& value) {
         return std::visit(
             [](const auto& alternative) -> std::string {
-                using Alternative = std::decay_t<decltype(alternative)>;
+                using Alternative = std::remove_cvref_t<decltype(alternative)>;
                 if constexpr (std::is_same_v<Alternative, std::monostate>) {
                     return "none";
                 } else if constexpr (std::is_same_v<Alternative, int>) {
@@ -107,10 +109,8 @@ TEST(StdFeatures, PmrContainerGrowsInsideItsResource) {
             numbers.push_back(value);
         }
         EXPECT_EQ(numbers.size(), 100U);
+        // The upstream is null_memory_resource(), so growth beyond the arena would have thrown.
         EXPECT_EQ(numbers.get_allocator().resource(), &arena);
-        const auto* first = reinterpret_cast<const std::byte*>(numbers.data());
-        EXPECT_GE(first, storage.data());
-        EXPECT_LT(first, storage.data() + storage.size());
     }
     // Every object is destroyed before the resource releases its memory.
     arena.release();
