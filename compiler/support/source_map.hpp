@@ -1,0 +1,130 @@
+// The source map: immutable snapshots of source files, addressed by FileId, with spans and line
+// and column lookup. Text is kept as raw bytes. first_invalid_utf8 (utf8.hpp) checks it.
+#pragma once
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <limits>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nex {
+
+// One revision of one file: the slot index, and the revision number, which starts at 1.
+struct FileId {
+    std::uint32_t index{};
+    std::uint32_t revision{};
+
+    friend bool operator==(const FileId&, const FileId&) = default;
+    friend std::strong_ordering operator<=>(const FileId&, const FileId&) = default;
+};
+
+// A half-open byte range [begin, end) of one revision of a file. A plain value: it is checked
+// where it is used.
+struct Span {
+    FileId file{};
+    std::uint32_t begin{};
+    std::uint32_t end{};
+};
+
+// A 1-based line, and a 1-based column counted in code points.
+struct LineColumn {
+    std::uint32_t line{};
+    std::uint32_t column{};
+
+    friend bool operator==(const LineColumn&, const LineColumn&) = default;
+};
+
+enum class SourceError { invalid_id, stale_id, too_large, out_of_range };
+
+// True when a text of this size can be addressed with 32-bit byte offsets.
+[[nodiscard]] constexpr bool fits_in_offsets(std::size_t size) noexcept {
+    return size <= std::numeric_limits<std::uint32_t>::max();
+}
+
+class SourceMap;
+
+// One immutable snapshot of a file. Only SourceMap creates one. Each lives at a fixed address, so
+// a view of its text stays valid for as long as the map holds it.
+class SourceFile {
+public:
+    // Only SourceMap can name this key, so only SourceMap can construct a snapshot.
+    class Key {
+        friend class SourceMap;
+        Key() = default;
+    };
+
+    SourceFile(Key /*key*/, std::string file_path, std::string file_text,
+               std::uint32_t file_revision);
+    SourceFile(const SourceFile&) = delete;
+    SourceFile& operator=(const SourceFile&) = delete;
+    SourceFile(SourceFile&&) = delete;
+    SourceFile& operator=(SourceFile&&) = delete;
+    ~SourceFile() = default;
+
+    [[nodiscard]] std::string_view path() const noexcept { return path_; }
+
+    [[nodiscard]] std::string_view text() const noexcept { return text_; }
+
+    [[nodiscard]] std::uint32_t revision() const noexcept { return revision_; }
+
+    // A file has at least one line. A final LF starts an empty last line.
+    [[nodiscard]] std::size_t line_count() const noexcept { return line_starts_.size(); }
+
+    // The line without its LF or CR LF terminator. Line 1 is the first line.
+    [[nodiscard]] std::expected<std::string_view, SourceError>
+    line_text(std::uint32_t line) const noexcept;
+
+    // Offset may equal the text size, which is the end of the file.
+    [[nodiscard]] std::expected<LineColumn, SourceError>
+    locate(std::uint32_t offset) const noexcept;
+
+private:
+    std::string path_;
+    std::string text_;
+    std::uint32_t revision_;
+    // Offset of each line's first byte. The first entry is 0.
+    std::vector<std::uint32_t> line_starts_;
+};
+
+// Owns every snapshot it has created. A FileId names one revision of one slot. replace() adds the
+// next revision. The older snapshots stay alive, and their ids return stale_id.
+class SourceMap {
+public:
+    // Adds a file as revision 1 of a new slot. Returns too_large when the text cannot be addressed
+    // with 32-bit offsets.
+    [[nodiscard]] std::expected<FileId, SourceError> add(std::string file_path,
+                                                         std::string file_text);
+
+    // Adds the next revision of the file that id names, with the same path.
+    [[nodiscard]] std::expected<FileId, SourceError> replace(FileId id, std::string file_text);
+
+    [[nodiscard]] std::expected<std::string_view, SourceError> path(FileId id) const noexcept;
+    [[nodiscard]] std::expected<std::string_view, SourceError> text(FileId id) const noexcept;
+    [[nodiscard]] std::expected<std::size_t, SourceError> line_count(FileId id) const noexcept;
+    [[nodiscard]] std::expected<std::string_view, SourceError>
+    line_text(FileId id, std::uint32_t line) const noexcept;
+    [[nodiscard]] std::expected<LineColumn, SourceError>
+    locate(FileId id, std::uint32_t offset) const noexcept;
+
+    // The number of files added. replace does not change it.
+    [[nodiscard]] std::size_t size() const noexcept { return slots_.size(); }
+
+private:
+    struct Slot {
+        // revisions[n - 1] holds revision n. The last entry is current, and the others stay alive.
+        std::vector<std::unique_ptr<SourceFile>> revisions;
+    };
+
+    // The current snapshot that id names, or the reason id does not name one.
+    [[nodiscard]] std::expected<const SourceFile*, SourceError>
+    current_snapshot(FileId id) const noexcept;
+
+    std::vector<Slot> slots_;
+};
+
+}  // namespace nex

@@ -6,3 +6,5 @@ function(nex_add_unit_test name)
 endfunction()
 
 nex_add_unit_test(std_features_test std_features_test.cpp)
+nex_add_unit_test(utf8_test utf8_test.cpp)
+nex_add_unit_test(source_map_test source_map_test.cpp)

@@ -1,0 +1,346 @@
+// SourceMap: file slots and revisions, FileId checks, spans and line and column lookup. Columns
+// count code points, and a byte order mark at the start of a file is not a column.
+#include "support/source_map.hpp"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+[[nodiscard]] constexpr nex::LineColumn at(std::uint32_t line, std::uint32_t column) noexcept {
+    return nex::LineColumn{.line = line, .column = column};
+}
+
+// Every lookup, and replace, with an id that names no current snapshot fails with invalid_id.
+void expect_invalid_id(nex::SourceMap& map, nex::FileId bad) {
+    EXPECT_EQ(map.path(bad), std::unexpected(nex::SourceError::invalid_id));
+    EXPECT_EQ(map.text(bad), std::unexpected(nex::SourceError::invalid_id));
+    EXPECT_EQ(map.line_count(bad), std::unexpected(nex::SourceError::invalid_id));
+    EXPECT_EQ(map.line_text(bad, 1), std::unexpected(nex::SourceError::invalid_id));
+    EXPECT_EQ(map.locate(bad, 0), std::unexpected(nex::SourceError::invalid_id));
+    EXPECT_EQ(map.replace(bad, "x"), std::unexpected(nex::SourceError::invalid_id));
+}
+
+// The file added at position index (1 or more) answers its own path, text and lines.
+void expect_numbered_file(const nex::SourceMap& map, nex::FileId id, std::size_t index) {
+    SCOPED_TRACE(index);
+    const auto body = std::format("line {}\n", index);
+    EXPECT_EQ(map.path(id).value(), std::format("file-{}.nex", index));
+    EXPECT_EQ(map.text(id).value(), body);
+    EXPECT_EQ(map.locate(id, 5), at(1, 6));  // the first digit of the number
+    EXPECT_EQ(map.locate(id, static_cast<std::uint32_t>(body.size())), at(2, 1));
+}
+
+}  // namespace
+
+TEST(SourceMap, TwoFilesKeepIndependentLines) {
+    nex::SourceMap map;
+    const auto first = map.add("a.nex", "one\ntwo\n").value();
+    const auto second = map.add("b.nex", "x\r\ny").value();
+
+    EXPECT_EQ(map.size(), 2U);
+    EXPECT_EQ(map.path(first).value(), "a.nex");
+    EXPECT_EQ(map.path(second).value(), "b.nex");
+    EXPECT_EQ(map.line_count(first).value(), 3U);
+    EXPECT_EQ(map.line_count(second).value(), 2U);
+    EXPECT_EQ(map.line_text(first, 2).value(), "two");
+    EXPECT_EQ(map.line_text(second, 1).value(), "x");
+    EXPECT_EQ(map.locate(first, 4), at(2, 1));
+    EXPECT_EQ(map.locate(second, 3), at(2, 1));
+}
+
+TEST(SourceMap, LineFeedEndsItsLine) {
+    nex::SourceMap map;
+    const auto file = map.add("lf.nex", "ab\ncd").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 2U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "ab");
+    EXPECT_EQ(map.line_text(file, 2).value(), "cd");
+    EXPECT_EQ(map.locate(file, 0), at(1, 1));
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // the LF belongs to the line it ends
+    EXPECT_EQ(map.locate(file, 3), at(2, 1));  // the byte after the LF starts line 2
+    EXPECT_EQ(map.locate(file, 5), at(2, 3));  // end of file
+}
+
+TEST(SourceMap, CarriageReturnLineFeedIsOneLineEnd) {
+    nex::SourceMap map;
+    const auto file = map.add("crlf.nex", "ab\r\ncd").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 2U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "ab");  // the CR is not part of the text
+    EXPECT_EQ(map.line_text(file, 2).value(), "cd");
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));  // CR
+    EXPECT_EQ(map.locate(file, 3), at(1, 4));  // LF
+    EXPECT_EQ(map.locate(file, 4), at(2, 1));
+}
+
+TEST(SourceMap, BareCarriageReturnIsNotALineEnd) {
+    nex::SourceMap map;
+    const auto file = map.add("cr.nex", "ab\rcd\r").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 1U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "ab\rcd\r");
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));
+    EXPECT_EQ(map.locate(file, 3), at(1, 4));
+    EXPECT_EQ(map.locate(file, 6), at(1, 7));  // end of file after the trailing CR
+}
+
+TEST(SourceMap, FinalNewlineMakesAnEmptyLastLine) {
+    nex::SourceMap map;
+    const auto file = map.add("end.nex", "ab\n").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 2U);
+    EXPECT_EQ(map.line_text(file, 2).value(), "");
+    EXPECT_EQ(map.locate(file, 3), at(2, 1));
+    EXPECT_EQ(map.locate(file, 4), std::unexpected(nex::SourceError::out_of_range));
+}
+
+TEST(SourceMap, EmptyFileHasOneEmptyLine) {
+    nex::SourceMap map;
+    const auto file = map.add("empty.nex", "").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 1U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "");
+    EXPECT_EQ(map.locate(file, 0), at(1, 1));
+    EXPECT_EQ(map.locate(file, 1), std::unexpected(nex::SourceError::out_of_range));
+}
+
+TEST(SourceMap, LineTextForFirstEmptyAndLastLinesAndOutOfRangeLines) {
+    nex::SourceMap map;
+    const auto file = map.add("lines.nex", "first\r\n\r\nlast").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 3U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "first");
+    EXPECT_EQ(map.line_text(file, 2).value(), "");
+    EXPECT_EQ(map.line_text(file, 3).value(), "last");
+    EXPECT_EQ(map.line_text(file, 0), std::unexpected(nex::SourceError::out_of_range));
+    EXPECT_EQ(map.line_text(file, 4), std::unexpected(nex::SourceError::out_of_range));
+}
+
+TEST(SourceMap, ByteOrderMarkAtFileStartIsNoColumn) {
+    nex::SourceMap map;
+    // BOM, "ab", LF.
+    const auto file = map.add("bom.nex", "\xEF\xBB\xBF"
+                                         "ab\n")
+                          .value();
+
+    EXPECT_EQ(map.locate(file, 0), at(1, 1));  // inside the BOM
+    EXPECT_EQ(map.locate(file, 1), at(1, 1));  // inside the BOM
+    EXPECT_EQ(map.locate(file, 2), at(1, 1));  // inside the BOM
+    EXPECT_EQ(map.locate(file, 3), at(1, 1));  // 'a' is the first column
+    EXPECT_EQ(map.locate(file, 4), at(1, 2));  // 'b'
+    EXPECT_EQ(map.locate(file, 5), at(1, 3));  // LF
+    EXPECT_EQ(map.locate(file, 6), at(2, 1));
+}
+
+TEST(SourceMap, ByteOrderMarkOnlyFileEndsInColumnOne) {
+    nex::SourceMap map;
+    const auto file = map.add("bom-only.nex", "\xEF\xBB\xBF").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 1U);
+    EXPECT_EQ(map.locate(file, 2), at(1, 1));
+    EXPECT_EQ(map.locate(file, 3), at(1, 1));
+}
+
+TEST(SourceMap, ByteOrderMarkElsewhereIsOneColumn) {
+    nex::SourceMap map;
+    // "a", BOM at offset 1, "b". The BOM is an ordinary code point here.
+    const auto early = map.add("early.nex", "a\xEF\xBB\xBF"
+                                            "b")
+                           .value();
+    EXPECT_EQ(map.locate(early, 1), at(1, 2));
+    EXPECT_EQ(map.locate(early, 2), at(1, 2));  // inside the BOM: its code point
+    EXPECT_EQ(map.locate(early, 4), at(1, 3));  // 'b'
+
+    // "abc", BOM at offset 3, "d".
+    const auto late = map.add("late.nex", "abc\xEF\xBB\xBF"
+                                          "d")
+                          .value();
+    EXPECT_EQ(map.locate(late, 3), at(1, 4));
+    EXPECT_EQ(map.locate(late, 6), at(1, 5));  // 'd'
+}
+
+TEST(SourceMap, MultibyteCodePointsCountOneColumnEach) {
+    nex::SourceMap map;
+    // e-acute (C3 A9) at 0, euro sign (E2 82 AC) at 2, U+1F600 (F0 9F 98 80) at 5, x at 9, LF
+    // at 10.
+    const auto file = map.add("text.nex", "\xC3\xA9"
+                                          "\xE2\x82\xAC"
+                                          "\xF0\x9F\x98\x80"
+                                          "x\n")
+                          .value();
+
+    EXPECT_EQ(map.line_text(file, 1).value(), "\xC3\xA9"
+                                              "\xE2\x82\xAC"
+                                              "\xF0\x9F\x98\x80"
+                                              "x");
+    EXPECT_EQ(map.locate(file, 0), at(1, 1));
+    EXPECT_EQ(map.locate(file, 2), at(1, 2));
+    EXPECT_EQ(map.locate(file, 5), at(1, 3));
+    EXPECT_EQ(map.locate(file, 9), at(1, 4));
+    EXPECT_EQ(map.locate(file, 10), at(1, 5));
+    EXPECT_EQ(map.locate(file, 11), at(2, 1));
+}
+
+TEST(SourceMap, OffsetInsideAMultibyteSequenceMapsToItsCodePoint) {
+    nex::SourceMap map;
+    const auto file = map.add("inside.nex", "\xC3\xA9"
+                                            "\xE2\x82\xAC"
+                                            "\xF0\x9F\x98\x80"
+                                            "x\n")
+                          .value();
+
+    EXPECT_EQ(map.locate(file, 1), at(1, 1));  // second byte of e-acute
+    EXPECT_EQ(map.locate(file, 3), at(1, 2));  // second byte of the euro sign
+    EXPECT_EQ(map.locate(file, 4), at(1, 2));  // third byte of the euro sign
+    EXPECT_EQ(map.locate(file, 7), at(1, 3));  // third byte of U+1F600
+    EXPECT_EQ(map.locate(file, 8), at(1, 3));  // last byte of U+1F600
+}
+
+TEST(SourceMap, SpanOnALineEndAndAtEndOfFileGivesItsBounds) {
+    nex::SourceMap map;
+    const auto file = map.add("span.nex", "ab\ncd").value();
+    // The LF is the last byte of line 1.
+    const nex::Span line_end{.file = file, .begin = 2, .end = 3};
+    // "cd" through the end of the file.
+    const nex::Span tail{.file = file, .begin = 3, .end = 5};
+
+    EXPECT_EQ(map.locate(line_end.file, line_end.begin), at(1, 3));
+    EXPECT_EQ(map.locate(line_end.file, line_end.end), at(2, 1));
+    EXPECT_EQ(map.locate(tail.file, tail.end), at(2, 3));
+    EXPECT_EQ(map.text(tail.file).value().substr(tail.begin, tail.end - tail.begin), "cd");
+}
+
+TEST(SourceMap, LocateAcceptsEndOfFileAndRejectsPastIt) {
+    nex::SourceMap map;
+    const auto file = map.add("eof.nex", "ab").value();
+
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));
+    EXPECT_EQ(map.locate(file, 3), std::unexpected(nex::SourceError::out_of_range));
+    EXPECT_EQ(map.locate(file, std::numeric_limits<std::uint32_t>::max()),
+              std::unexpected(nex::SourceError::out_of_range));
+}
+
+TEST(SourceMap, UnknownIndexAndBadRevisionAreInvalidIds) {
+    nex::SourceMap map;
+    const auto file = map.add("a.nex", "text").value();
+    const std::array<nex::FileId, 3> bad_ids{
+        nex::FileId{.index = 7, .revision = 1},           // no such file
+        nex::FileId{.index = file.index, .revision = 0},  // revision 0 never exists
+        nex::FileId{.index = file.index, .revision = 2},  // above the current revision
+    };
+
+    for (const auto bad : bad_ids) {
+        expect_invalid_id(map, bad);
+    }
+    EXPECT_EQ(map.size(), 1U);
+    EXPECT_EQ(map.text(file).value(), "text");
+}
+
+TEST(SourceMap, ReplaceMakesTheOldIdStaleAndKeepsItsTextReadable) {
+    nex::SourceMap map;
+    const auto old_id = map.add("a.nex", "old").value();
+    const std::string_view old_text = map.text(old_id).value();
+
+    const auto new_id = map.replace(old_id, "new\ntext").value();
+
+    EXPECT_EQ(new_id.index, old_id.index);
+    EXPECT_EQ(new_id.revision, 2U);
+    EXPECT_EQ(map.size(), 1U);
+    EXPECT_EQ(map.path(old_id), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.text(old_id), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.line_count(old_id), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.line_text(old_id, 1), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.locate(old_id, 0), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.replace(old_id, "again"), std::unexpected(nex::SourceError::stale_id));
+
+    EXPECT_EQ(map.path(new_id).value(), "a.nex");
+    EXPECT_EQ(map.text(new_id).value(), "new\ntext");
+    EXPECT_EQ(map.line_count(new_id).value(), 2U);
+    EXPECT_EQ(map.locate(new_id, 4), at(2, 1));
+
+    // A view taken before the replace still reads the old bytes.
+    EXPECT_EQ(old_text, "old");
+}
+
+TEST(SourceMap, EveryEarlierRevisionIsStaleAfterAnotherReplace) {
+    nex::SourceMap map;
+    const auto first = map.add("a.nex", "one").value();
+    const auto second = map.replace(first, "two").value();
+    const auto third = map.replace(second, "three").value();
+
+    EXPECT_EQ(third.revision, 3U);
+    EXPECT_EQ(map.text(first), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.text(second), std::unexpected(nex::SourceError::stale_id));
+    EXPECT_EQ(map.text(third).value(), "three");
+}
+
+TEST(SourceMap, ReplacingOneFileLeavesAnotherCurrent) {
+    nex::SourceMap map;
+    const auto changed = map.add("a.nex", "a").value();
+    const auto other = map.add("b.nex", "b\nb").value();
+    const auto changed_again = map.replace(changed, "aa").value();
+
+    EXPECT_EQ(map.text(other).value(), "b\nb");
+    EXPECT_EQ(map.line_count(other).value(), 2U);
+    EXPECT_EQ(map.locate(other, 2), at(2, 1));
+    EXPECT_EQ(map.text(changed_again).value(), "aa");
+}
+
+TEST(SourceMap, FileIdComparesByIndexThenRevision) {
+    static_assert(nex::FileId{.index = 1, .revision = 2} == nex::FileId{.index = 1, .revision = 2});
+    static_assert(nex::FileId{.index = 0, .revision = 9} < nex::FileId{.index = 1, .revision = 0});
+    static_assert(nex::FileId{.index = 1, .revision = 1} < nex::FileId{.index = 1, .revision = 2});
+    SUCCEED();
+}
+
+TEST(SourceMap, OffsetLimitIsUint32Max) {
+    static_assert(sizeof(std::size_t) > sizeof(std::uint32_t),
+                  "the limit test needs 64-bit size_t");
+    constexpr auto kLimit = static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
+
+    EXPECT_TRUE(nex::fits_in_offsets(0));
+    EXPECT_TRUE(nex::fits_in_offsets(kLimit));
+    EXPECT_FALSE(nex::fits_in_offsets(kLimit + 1));
+}
+
+TEST(SourceMap, AddAcceptsSmallFilesIncludingEmptyOnes) {
+    nex::SourceMap map;
+
+    EXPECT_TRUE(map.add("empty.nex", "").has_value());
+    EXPECT_TRUE(map.add("big.nex", std::string(4096, 'x')).has_value());
+    EXPECT_EQ(map.size(), 2U);
+}
+
+TEST(SourceMap, EarlierViewsSurviveTenThousandAdds) {
+    constexpr std::size_t kFileCount = 10000;
+    nex::SourceMap map;
+    // Short text, so std::string keeps it inside its own object. A moved snapshot would change
+    // the address of this view.
+    const auto first = map.add("file-0.nex", "a\nb").value();
+    const std::string_view first_text = map.text(first).value();
+    const auto* const first_data = first_text.data();
+
+    std::vector<nex::FileId> ids{first};
+    ids.reserve(kFileCount);
+    for (std::size_t index = 1; index < kFileCount; ++index) {
+        ids.push_back(
+            map.add(std::format("file-{}.nex", index), std::format("line {}\n", index)).value());
+    }
+
+    EXPECT_EQ(map.size(), kFileCount);
+    EXPECT_EQ(first_text, "a\nb");
+    EXPECT_EQ(map.text(first).value().data(), first_data);
+    for (std::size_t index = 1; index < kFileCount; ++index) {
+        expect_numbered_file(map, ids[index], index);
+    }
+}

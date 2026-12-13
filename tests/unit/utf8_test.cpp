@@ -1,0 +1,119 @@
+// UTF-8 well-formedness (RFC 3629) and the byte order mark. The table holds one row per ill-formed
+// class, the boundary code points of each sequence length, and truncation at the end of the text.
+#include "support/utf8.hpp"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+struct Utf8Case {
+    std::string_view name;
+    std::string_view bytes;
+    // Offset of the first ill-formed byte, or nullopt when the bytes are well-formed.
+    std::optional<std::size_t> first_invalid;
+};
+
+constexpr std::array kUtf8Cases{
+    // Well-formed.
+    Utf8Case{.name = "empty", .bytes = "", .first_invalid = std::nullopt},
+    Utf8Case{.name = "ascii", .bytes = "Nex 0.2\n", .first_invalid = std::nullopt},
+    Utf8Case{.name = "two-byte U+00E9", .bytes = "\xC3\xA9", .first_invalid = std::nullopt},
+    Utf8Case{.name = "two-byte lowest U+0080", .bytes = "\xC2\x80", .first_invalid = std::nullopt},
+    Utf8Case{.name = "two-byte highest U+07FF", .bytes = "\xDF\xBF", .first_invalid = std::nullopt},
+    Utf8Case{.name = "three-byte U+20AC", .bytes = "\xE2\x82\xAC", .first_invalid = std::nullopt},
+    Utf8Case{
+        .name = "three-byte lowest U+0800", .bytes = "\xE0\xA0\x80", .first_invalid = std::nullopt},
+    Utf8Case{.name = "three-byte U+D7FF", .bytes = "\xED\x9F\xBF", .first_invalid = std::nullopt},
+    Utf8Case{.name = "three-byte U+E000", .bytes = "\xEE\x80\x80", .first_invalid = std::nullopt},
+    Utf8Case{.name = "three-byte highest U+FFFF",
+             .bytes = "\xEF\xBF\xBF",
+             .first_invalid = std::nullopt},
+    Utf8Case{.name = "four-byte lowest U+10000",
+             .bytes = "\xF0\x90\x80\x80",
+             .first_invalid = std::nullopt},
+    Utf8Case{
+        .name = "four-byte U+1F600", .bytes = "\xF0\x9F\x98\x80", .first_invalid = std::nullopt},
+    Utf8Case{.name = "four-byte highest U+10FFFF",
+             .bytes = "\xF4\x8F\xBF\xBF",
+             .first_invalid = std::nullopt},
+    Utf8Case{.name = "byte order mark", .bytes = "\xEF\xBB\xBF", .first_invalid = std::nullopt},
+    Utf8Case{.name = "byte order mark then text",
+             .bytes = "\xEF\xBB\xBF"
+                      "ab",
+             .first_invalid = std::nullopt},
+    // Ill-formed: the offset is the lead byte, or the stray byte itself.
+    Utf8Case{.name = "stray continuation after ASCII", .bytes = "A\x80", .first_invalid = 1U},
+    Utf8Case{.name = "lone continuation", .bytes = "\xBF", .first_invalid = 0U},
+    Utf8Case{.name = "stray continuation after text", .bytes = "\xC3\xA9\x80", .first_invalid = 2U},
+    Utf8Case{.name = "C0 overlong NUL", .bytes = "\xC0\x80", .first_invalid = 0U},
+    Utf8Case{.name = "C1 overlong", .bytes = "\xC1\xBF", .first_invalid = 0U},
+    Utf8Case{.name = "E0 overlong U+07FF", .bytes = "\xE0\x9F\xBF", .first_invalid = 0U},
+    Utf8Case{.name = "E0 overlong NUL", .bytes = "\xE0\x80\x80", .first_invalid = 0U},
+    Utf8Case{.name = "F0 overlong U+FFFF", .bytes = "\xF0\x8F\xBF\xBF", .first_invalid = 0U},
+    Utf8Case{.name = "F0 overlong NUL", .bytes = "\xF0\x80\x80\x80", .first_invalid = 0U},
+    Utf8Case{.name = "surrogate U+D800", .bytes = "\xED\xA0\x80", .first_invalid = 0U},
+    Utf8Case{.name = "surrogate U+DFFF", .bytes = "\xED\xBF\xBF", .first_invalid = 0U},
+    Utf8Case{.name = "F4 above U+10FFFF", .bytes = "\xF4\x90\x80\x80", .first_invalid = 0U},
+    Utf8Case{.name = "lead F5", .bytes = "\xF5\x80\x80\x80", .first_invalid = 0U},
+    Utf8Case{.name = "lead F8", .bytes = "\xF8\x88\x80\x80\x80", .first_invalid = 0U},
+    Utf8Case{.name = "lead FE", .bytes = "\xFE", .first_invalid = 0U},
+    Utf8Case{.name = "lead FF", .bytes = "\xFF", .first_invalid = 0U},
+    Utf8Case{.name = "bad second byte", .bytes = "\xE2\x28\xA1", .first_invalid = 0U},
+    Utf8Case{.name = "bad third byte", .bytes = "\xE2\x82\x28", .first_invalid = 0U},
+    Utf8Case{.name = "bad fourth byte", .bytes = "\xF0\x9F\x98\x41", .first_invalid = 0U},
+    Utf8Case{
+        .name = "invalid byte after valid text", .bytes = "a\xC3\xA9\xFF", .first_invalid = 3U},
+    Utf8Case{.name = "above U+10FFFF after valid text",
+             .bytes = "\xE2\x82\xAC\xF4\x90\x80\x80",
+             .first_invalid = 3U},
+    Utf8Case{.name = "byte order mark then invalid byte",
+             .bytes = "\xEF\xBB\xBF\xFF",
+             .first_invalid = 3U},
+    Utf8Case{.name = "first of two problems", .bytes = "\x80\xFF", .first_invalid = 0U},
+    // Truncated at the end of the text: the offset is the lead byte.
+    Utf8Case{.name = "truncated two-byte at end", .bytes = "\xC3", .first_invalid = 0U},
+    Utf8Case{.name = "truncated three-byte at end", .bytes = "\xE2\x82", .first_invalid = 0U},
+    Utf8Case{.name = "truncated four-byte at end", .bytes = "\xF0\x9F\x98", .first_invalid = 0U},
+    Utf8Case{.name = "truncated after valid text", .bytes = "ok\xE2\x82", .first_invalid = 2U},
+    Utf8Case{.name = "truncated then ASCII",
+             .bytes = "\xE2\x82"
+                      "A",
+             .first_invalid = 0U},
+};
+
+}  // namespace
+
+TEST(Utf8, ReportsTheOffsetOfTheFirstIllFormedByte) {
+    for (const auto& test_case : kUtf8Cases) {
+        SCOPED_TRACE(test_case.name);
+        EXPECT_EQ(nex::first_invalid_utf8(test_case.bytes), test_case.first_invalid);
+    }
+}
+
+TEST(Utf8, NulByteIsWellFormedAscii) {
+    const std::string bytes{'a', '\0', 'b'};
+    EXPECT_EQ(nex::first_invalid_utf8(bytes), std::nullopt);
+}
+
+TEST(Utf8, ContinuationBytesAreTheRangeEightyToBF) {
+    EXPECT_FALSE(nex::is_continuation_byte(static_cast<char>(0x7F)));
+    EXPECT_TRUE(nex::is_continuation_byte(static_cast<char>(0x80)));
+    EXPECT_TRUE(nex::is_continuation_byte(static_cast<char>(0xBF)));
+    EXPECT_FALSE(nex::is_continuation_byte(static_cast<char>(0xC0)));
+}
+
+TEST(Utf8, CheckedAtCompileTime) {
+    static_assert(nex::is_continuation_byte(static_cast<char>(0x80)));
+    static_assert(!nex::is_continuation_byte(static_cast<char>(0x7F)));
+    static_assert(!nex::first_invalid_utf8("\xE2\x82\xAC"));
+    static_assert(nex::first_invalid_utf8("a\xFF") == 1U);
+    static_assert(nex::first_invalid_utf8("\xE2\x82") == 0U);
+    static_assert(noexcept(nex::first_invalid_utf8(std::string_view{})));
+    SUCCEED();
+}
