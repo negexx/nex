@@ -23,7 +23,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace {
 
@@ -568,7 +567,7 @@ TEST(JsonSchema, NegativeControlsAreRejected) {
         void (*apply)(nlohmann::json&);
     };
 
-    const std::vector<Mutation> mutations{
+    constexpr auto kMutations = std::to_array<Mutation>({
         {.name = "schema_version is 2",
          .apply = [](nlohmann::json& document) { document["schema_version"] = 2; }},
         {.name = "schema_version missing",
@@ -651,9 +650,9 @@ TEST(JsonSchema, NegativeControlsAreRejected) {
              [](nlohmann::json& document) {
                  document["diagnostics"][0]["location"]["range"]["start"]["offset"] = 4294967296;
              }},
-    };
+    });
 
-    for (const Mutation& mutation : mutations) {
+    for (const Mutation& mutation : kMutations) {
         nlohmann::json mutated = base;
         mutation.apply(mutated);
         EXPECT_GT(schema_errors(validator, mutated), 0U) << mutation.name;

@@ -461,7 +461,7 @@ TEST(CheckCommand, UsageErrorsWriteOnlyTheReasonAndTheUsageLine) {
         std::string_view reason;
     };
 
-    const std::vector<UsageCase> cases{
+    const auto cases = std::to_array<UsageCase>({
         {.arguments = {}, .reason = "missing command"},
         {.arguments = {"frobnicate"}, .reason = "unknown command 'frobnicate'"},
         {.arguments = {"--json"}, .reason = "unknown command '--json'"},
@@ -474,7 +474,7 @@ TEST(CheckCommand, UsageErrorsWriteOnlyTheReasonAndTheUsageLine) {
         {.arguments = {"check", "--json", "--json", "f.nex"},
          .reason = "--json given more than once"},
         {.arguments = {"check", "f.nex", "--json"}, .reason = "--json must come before the file"},
-    };
+    });
 
     for (const UsageCase& test_case : cases) {
         const nex::CheckRun result = nex::run_check(test_case.arguments);
