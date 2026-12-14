@@ -3,9 +3,11 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 #include "support/text_render.hpp"
+#include "support/utf8.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,10 +25,6 @@ namespace {
     return nex::render_text(map, std::span<const nex::Diagnostic>{&diagnostic, 1});
 }
 
-// U+FFFD REPLACEMENT CHARACTER as UTF-8: the text shown for each character that is not shown as
-// itself.
-constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
-
 // count copies of the characters in unit.
 [[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
     std::string out;
@@ -38,7 +36,9 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 }
 
 // count copies of U+FFFD.
-[[nodiscard]] std::string replacements(std::size_t count) { return repeated(kReplacement, count); }
+[[nodiscard]] std::string replacements(std::size_t count) {
+    return repeated(nex::kReplacementCharacter, count);
+}
 
 // Encode the two- and three-byte controls used below without embedding them in source.
 [[nodiscard]] std::string utf8_of(std::uint32_t code_point) {
@@ -64,6 +64,18 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
         .related = {},
         .help = std::nullopt,
     };
+}
+
+// The whole output of malformed_at for a snippet on line 1 of w.nex: the arrow line at column, the
+// code line and the caret line.
+[[nodiscard]] std::string snippet_output(std::size_t column, std::string_view code,
+                                         std::string_view carets_line) {
+    return std::format("error[NX0101]: malformed token\n"
+                       " --> w.nex:1:{}\n"
+                       "  |\n"
+                       "1 | {}\n"
+                       "  | {}\n",
+                       column, code, carets_line);
 }
 
 }  // namespace
@@ -525,7 +537,7 @@ TEST(RenderText, MessageHelpRelatedAndPathsAreSanitised) {
                                                        "1 | ok\n"
                                                        "  | ^^\n"
                                                        "  = help: h{0}{0}{0}z\n",
-                                                       kReplacement));
+                                                       nex::kReplacementCharacter));
 }
 
 TEST(RenderText, BidiControlsInASourceLineAreShownAsReplacement) {
@@ -925,7 +937,7 @@ TEST(RenderText, TrailingSpacesOfMessageHelpAndPathAreNotPrinted) {
     EXPECT_EQ(render_one(map, diagnostic), std::format("error[NX0101]: msg {0}\n"
                                                        " --> p.nex\n"
                                                        "  = help: h {0}\n",
-                                                       kReplacement));
+                                                       nex::kReplacementCharacter));
 }
 
 TEST(RenderText, EmptyHelpIsAHelpLineWithNoTrailingSpace) {
@@ -942,4 +954,208 @@ TEST(RenderText, EmptyHelpIsAHelpLineWithNoTrailingSpace) {
     EXPECT_EQ(render_one(map, diagnostic), "error[NX0001]: cannot read file\n"
                                            " --> missing.nex\n"
                                            "  = help:\n");
+}
+
+TEST(RenderText, BlankAtTheWindowEndIsKeptBeforeDotsAndTrimmedWithout) {
+    nex::SourceMap map;
+    // 239 letters, a space, then a letter that is the 241st cell. The window of 240 cells ends in
+    // the space, and the dots follow it, so the space stays. Without the dots the line would end in
+    // it.
+    const auto kept = map.add("w.nex", std::string(239, 'a') + " b\n").value();
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = kept, .begin = 0, .end = 1})),
+              snippet_output(1, std::string(239, 'a') + " ...", "^"));
+
+    const auto trimmed = map.add("w.nex", std::string(239, 'a') + " \n").value();
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = trimmed, .begin = 0, .end = 1})),
+              snippet_output(1, std::string(239, 'a'), "^"));
+}
+
+TEST(RenderText, ByteOrderMarkBeforeALongLineMovesNeitherTheWindowNorTheColumn) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", "\xEF\xBB\xBF" + std::string(1000, 'a') + "\n").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 3, .end = 4})),
+              snippet_output(1, std::string(240, 'a') + "...", "^"));
+    EXPECT_EQ(
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = 503, .end = 504})),
+        snippet_output(501, "..." + std::string(240, 'a') + "...", std::string(83, ' ') + "^"));
+}
+
+TEST(RenderText, CrlfLongLineWindowEndsBeforeTheCarriageReturn) {
+    nex::SourceMap map;
+    const auto exact = map.add("w.nex", std::string(240, 'a') + "\r\n").value();
+    const auto longer = map.add("w.nex", std::string(241, 'a') + "\r\n").value();
+
+    // The CR is not a cell of the line: a line of 240 cells has no dots, and the span on its CR is
+    // one column past the last cell, so its window is the last 80 cells.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = exact, .begin = 240, .end = 241})),
+              snippet_output(241, "..." + std::string(80, 'a'), std::string(83, ' ') + "^"));
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = exact, .begin = 0, .end = 1})),
+              snippet_output(1, std::string(240, 'a'), "^"));
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = longer, .begin = 0, .end = 1})),
+              snippet_output(1, std::string(240, 'a') + "...", "^"));
+}
+
+TEST(RenderText, EmptyMessageHelpAndAPathEndingInABlankAreTrimmed) {
+    const nex::SourceMap map;
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "",
+        .primary = nex::PathOnly{.path = "p.nex  "},
+        .related = {},
+        .help = "",
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), "error[NX0101]:\n"
+                                           " --> p.nex\n"
+                                           "  = help:\n");
+}
+
+TEST(RenderText, LongLineAfterOtherLinesIsWindowedFromItsOwnStart) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", "head\r\n" + std::string(1000, 'a') + "\ntail\n").value();
+    const std::string window_at_middle = "..." + std::string(240, 'a') + "...";
+
+    // Line 2 starts at byte 6. The span is its cell 500.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 506, .end = 507})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:2:501\n"
+              "  |\n"
+              "2 | " +
+                  window_at_middle +
+                  "\n"
+                  "  | " +
+                  std::string(83, ' ') + "^\n");
+    // A span from the last cell into line 3 gets one caret, because only line 2's cell is under it.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 1005, .end = 1009})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:2:1000\n"
+              "  |\n"
+              "2 | ..." +
+                  std::string(81, 'a') +
+                  "\n"
+                  "  | " +
+                  std::string(83, ' ') + "^\n");
+}
+
+TEST(RenderText, NoLineEndsInABlankAfterTrimmingTabsAndSpaces) {
+    nex::SourceMap map;
+    // Line 1 ends in a tab and a space. Line 2, which starts at byte 5, is two tabs.
+    const auto file = map.add("x.nex", "ab\t \n\t\t\n").value();
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "bad ",
+        .primary = nex::Span{.file = file, .begin = 0, .end = 1},
+        .related = {nex::RelatedLocation{.span = nex::Span{.file = file, .begin = 5, .end = 6},
+                                         .message = "see "}},
+        .help = "fix ",
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), "error[NX0101]: bad\n"
+                                           " --> x.nex:1:1\n"
+                                           "  |\n"
+                                           "1 | ab\n"
+                                           "  | ^\n"
+                                           "note: see\n"
+                                           " --> x.nex:2:1\n"
+                                           "  |\n"
+                                           "2 |\n"
+                                           "  | ^\n"
+                                           "  = help: fix\n");
+}
+
+TEST(RenderText, RelatedLocationOnAWiderLineNumberWidensEveryBlockAndTheHelp) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", repeated("x\n", 99) + "y\n").value();
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "malformed token",
+        .primary = nex::Span{.file = file, .begin = 0, .end = 1},
+        .related = {nex::RelatedLocation{.span = nex::Span{.file = file, .begin = 198, .end = 199},
+                                         .message = "also here"}},
+        .help = "h",
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), "error[NX0101]: malformed token\n"
+                                           "   --> w.nex:1:1\n"
+                                           "    |\n"
+                                           "  1 | x\n"
+                                           "    | ^\n"
+                                           "note: also here\n"
+                                           "   --> w.nex:100:1\n"
+                                           "    |\n"
+                                           "100 | y\n"
+                                           "    | ^\n"
+                                           "    = help: h\n");
+}
+
+TEST(RenderText, WindowStartsAtTheFirstCellUpToCell80AndMovesFromCell81) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(1000, 'a') + "\n").value();
+
+    // Span cell 79 and 80 keep the window at the line's first cell. Cell 81 moves it one cell on,
+    // so dots come before and the span is 80 cells into the window, after 3 columns of dots.
+    for (const std::uint32_t cell : {79U, 80U}) {
+        EXPECT_EQ(
+            render_one(map, malformed_at(nex::Span{.file = file, .begin = cell, .end = cell + 1U})),
+            snippet_output(cell + 1U, std::string(240, 'a') + "...", std::string(cell, ' ') + "^"));
+    }
+    EXPECT_EQ(
+        render_one(map, malformed_at(nex::Span{.file = file, .begin = 81, .end = 82})),
+        snippet_output(82, "..." + std::string(240, 'a') + "...", std::string(83, ' ') + "^"));
+}
+
+TEST(RenderText, SpanOfAboutTheWindowSizeGetsCaretsUpToTheWindowEnd) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(1000, 'a') + "\n").value();
+
+    // The span's cells from the first one: 239 and 240 fit, 241 is cut to the 240 of the window.
+    for (const std::uint32_t cells : {239U, 240U, 241U}) {
+        EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = cells})),
+                  snippet_output(1, std::string(240, 'a') + "...",
+                                 std::string(std::min(cells, 240U), '^')));
+    }
+}
+
+TEST(RenderText, WindowOfThreeByteCellsAtTheStartEndsExactlyOrNeedsDots) {
+    nex::SourceMap map;
+    constexpr std::string_view kEuro{"\xE2\x82\xAC"};
+
+    for (const std::size_t total : {239U, 240U, 241U}) {
+        const auto file = map.add("w.nex", repeated(kEuro, total) + "\n").value();
+        EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = 3})),
+                  snippet_output(1,
+                                 repeated(kEuro, std::min<std::size_t>(240U, total)) +
+                                     (total > 240U ? "..." : ""),
+                                 "^"));
+    }
+}
+
+TEST(RenderText, WindowOfTwoByteCellsEndingAtTheLineEndHasNoDotsAfter) {
+    nex::SourceMap map;
+    constexpr std::string_view kEAcute{"\xC3\xA9"};
+
+    // The span is cell 100 (byte 200), so the window starts at cell 20 and would end at cell 260.
+    // A line of 259 or 260 cells ends the window with no dots, one of 261 cells needs them.
+    for (const std::size_t total : {259U, 260U, 261U}) {
+        const auto file = map.add("w.nex", repeated(kEAcute, total) + "\n").value();
+        EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 200, .end = 202})),
+                  snippet_output(101,
+                                 "..." +
+                                     repeated(kEAcute, std::min<std::size_t>(240U, total - 20U)) +
+                                     (total > 260U ? "..." : ""),
+                                 std::string(83, ' ') + "^"));
+    }
+}
+
+TEST(RenderText, ZeroLengthSpanAtTheEndOfALongLineShowsTheLastCells) {
+    nex::SourceMap map;
+    const auto file = map.add("w.nex", std::string(1000, 'a') + "\n").value();
+
+    // The window starts 80 cells before the end, so it holds the last 80 cells and no dots follow.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 1000, .end = 1000})),
+              snippet_output(1001, "..." + std::string(80, 'a'), std::string(83, ' ') + "^"));
 }

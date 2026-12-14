@@ -3,7 +3,9 @@
 // golden string is the whole output. The 4 GiB limit is tested through its size seam, because no
 // file that large is created.
 #include "nex/check.hpp"
+#include "parse_document.hpp"
 #include "support/diagnostic.hpp"
+#include "support/utf8.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -24,6 +26,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <streambuf>
 #include <string>
 #include <string_view>
@@ -38,12 +41,12 @@ namespace fs = std::filesystem;
 // The line that every usage error ends with.
 constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
 
-// U+FFFD REPLACEMENT CHARACTER as UTF-8, the text shown for each ill-formed byte.
-constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
-
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
     "{\n  \"schema_version\": 1,\n  \"diagnostics\": []\n}\n"};
+
+// The length of the one-line files that test a very long line.
+constexpr std::size_t kVeryLongLineLength = 1'048'576;
 
 // A directory that exists for one test. It and everything in it are removed when the test ends.
 class TempDirectory {
@@ -99,10 +102,7 @@ void write_bytes(std::string_view file, std::string_view bytes) {
     return nlohmann::json(std::string{text}).dump();
 }
 
-// Parses a document without exceptions. The caller checks is_discarded before it reads the result.
-[[nodiscard]] nlohmann::json parse_document(std::string_view text) {
-    return nlohmann::json::parse(text, nullptr, false);
-}
+using nex_test::parse_document;
 
 // The document for one NX0101 on line 1, at the byte offset that starts at the given column. The
 // range is one byte long.
@@ -138,7 +138,7 @@ void write_bytes(std::string_view file, std::string_view bytes) {
                        "  |\n"
                        "1 | let {1}( = 1\n"
                        "  |     ^\n",
-                       path_text, kReplacement);
+                       path_text, nex::kReplacementCharacter);
 }
 
 // The document for one NX0002 on the file at path, which has size bytes, against a limit.
@@ -247,7 +247,7 @@ TEST(CheckCommand, FileOfOnlyCrLfIsValid) {
 
 TEST(CheckCommand, VeryLongSingleLineIsValid) {
     const TempDirectory dir;
-    write_bytes(dir.file("long.nex"), std::string(1'048'576, 'a') + "\n");
+    write_bytes(dir.file("long.nex"), std::string(kVeryLongLineLength, 'a') + "\n");
 
     const nex::CheckRun result = run({"check", dir.file("long.nex")});
 
@@ -257,10 +257,9 @@ TEST(CheckCommand, VeryLongSingleLineIsValid) {
 }
 
 TEST(CheckCommand, InvalidByteAtTheEndOfAVeryLongLineGivesItsColumn) {
-    constexpr std::size_t kLength = 1'048'576;
     const TempDirectory dir;
     const std::string path = dir.file("long.nex");
-    write_bytes(path, std::string(kLength, 'a') + "\xFF\n");
+    write_bytes(path, std::string(kVeryLongLineLength, 'a') + "\xFF\n");
 
     const nex::CheckRun text = run({"check", path});
     const nex::CheckRun json = run({"check", "--json", path});
@@ -272,8 +271,8 @@ TEST(CheckCommand, InvalidByteAtTheEndOfAVeryLongLineGivesItsColumn) {
     ASSERT_FALSE(document.is_discarded());
     const nlohmann::json& start =
         document.at("diagnostics").at(0).at("location").at("range").at("start");
-    EXPECT_EQ(start.at("offset").get<std::size_t>(), kLength);
-    EXPECT_EQ(start.at("column").get<std::size_t>(), kLength + 1);
+    EXPECT_EQ(start.at("offset").get<std::size_t>(), kVeryLongLineLength);
+    EXPECT_EQ(start.at("column").get<std::size_t>(), kVeryLongLineLength + 1);
 }
 
 TEST(CheckCommand, MissingFileIsNx0001WithItsPathAsGiven) {
@@ -503,8 +502,8 @@ TEST(CheckCommand, TooLargeLimitIsTheFourGiBBoundary) {
     EXPECT_FALSE(diagnostic->help.has_value());
 }
 
-// The size of the file in the over-limit tests: more than one 64 KiB read chunk, so that a check
-// that read the file would see a chunk that is not the whole file.
+// The size of the file in the over-limit tests: more than one read chunk, so that a check that read
+// the file would see a chunk that is not the whole file.
 constexpr std::size_t kOverLimitSize = 200UZ * 1024UZ;
 
 // A file of kOverLimitSize bytes that starts with an invalid UTF-8 lead byte: reading the text
@@ -524,7 +523,7 @@ TEST(CheckCommand, FileOverTheLimitIsNx0002WithItsMeasuredSizeAndIsNotRead) {
     const nex::CheckRun json = run({"check", "--json", path}, 10);
 
     // The size is the measured size of the file. A check that read the file would stop at the
-    // first 64 KiB chunk and report that instead.
+    // first read chunk and report that instead.
     EXPECT_EQ(text.status, 1);
     EXPECT_EQ(text.out, "");
     EXPECT_TRUE(text.err.starts_with(std::format(
@@ -574,6 +573,65 @@ TEST(CheckCommand, ReadStopsAfterAtMostOneChunkBeyondTheLimit) {
     // The buffer handed out one chunk, not the 256 MiB that it holds.
     EXPECT_GT(buffer.served(), 10U);
     EXPECT_LE(buffer.served(), 10U + kReadChunk);
+}
+
+TEST(CheckCommand, ReadDoesNotAllocateTheMeasuredSizeBeyondTheLimit) {
+    constexpr std::uintmax_t kMeasuredSize = std::numeric_limits<std::uintmax_t>::max();
+    VirtualText buffer{5};
+    std::istream input{&buffer};
+
+    const std::expected<std::string, nex::ReadError> text =
+        nex::read_bounded(input, kMeasuredSize, 10);
+
+    ASSERT_FALSE(text.has_value());
+    ASSERT_TRUE(std::holds_alternative<nex::TextEndedEarly>(text.error()));
+    EXPECT_EQ(std::get<nex::TextEndedEarly>(text.error()).size, 5U);
+    EXPECT_EQ(std::get<nex::TextEndedEarly>(text.error()).expected_size, kMeasuredSize);
+}
+
+TEST(CheckCommand, ReadOfAFileLargerThanOneChunkKeepsEveryByte) {
+    constexpr std::uintmax_t kSize = (3UZ * kReadChunk) + 7UZ;
+    VirtualText buffer{kSize};
+    std::istream input{&buffer};
+
+    const std::expected<std::string, nex::ReadError> text = nex::read_bounded(input, kSize, kSize);
+
+    ASSERT_TRUE(text.has_value());
+    EXPECT_EQ(text->size(), kSize);
+}
+
+TEST(CheckCommand, ValidStreamLargerThanOneChunkIsNothingInBothForms) {
+    constexpr std::uintmax_t kSize = (2UZ * kReadChunk) + 1UZ;
+    VirtualText text_buffer{kSize};
+    std::istream text_input{&text_buffer};
+    VirtualText json_buffer{kSize};
+    std::istream json_input{&json_buffer};
+
+    const nex::CheckRun text = nex::check_stream("big.nex", text_input, kSize, kSize, false);
+    const nex::CheckRun json = nex::check_stream("big.nex", json_input, kSize, kSize, true);
+
+    EXPECT_EQ(text.status, 0);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(text.err, "");
+    EXPECT_EQ(json.status, 0);
+    EXPECT_EQ(json.out, kEmptyDocument);
+    EXPECT_EQ(json.err, "");
+}
+
+TEST(CheckCommand, InvalidStreamIsNx0101AtTheLeadByteThroughCheckStream) {
+    const std::string bytes = "let \xE2( = 1\n";
+    std::istringstream text_input{bytes};
+    std::istringstream json_input{bytes};
+
+    const nex::CheckRun text = nex::check_stream("bad.nex", text_input, bytes.size(), 100, false);
+    const nex::CheckRun json = nex::check_stream("bad.nex", json_input, bytes.size(), 100, true);
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(text.err, malformed_text("bad.nex"));
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(json.out, malformed_document(json_string("bad.nex"), 4, 5));
 }
 
 TEST(CheckCommand, ReadAcceptsTextExactlyAtTheLimit) {

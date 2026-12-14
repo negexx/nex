@@ -57,7 +57,7 @@ struct Request {
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     if (args.empty()) {
-        return std::unexpected(std::string{"missing command"});
+        return std::unexpected("missing command");
     }
     if (args.front() != "check") {
         return std::unexpected(std::format("unknown command '{}'", args.front()));
@@ -67,22 +67,22 @@ parse_request(std::span<const std::string_view> args) {
     for (const std::string_view argument : args.subspan(1)) {
         if (argument == "--json") {
             if (request.json) {
-                return std::unexpected(std::string{"--json given more than once"});
+                return std::unexpected("--json given more than once");
             }
             if (path) {
-                return std::unexpected(std::string{"--json must come before the file"});
+                return std::unexpected("--json must come before the file");
             }
             request.json = true;
         } else if (argument.starts_with('-')) {
             return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
-            return std::unexpected(std::string{"more than one file given"});
+            return std::unexpected("more than one file given");
         } else {
             path = argument;
         }
     }
     if (!path) {
-        return std::unexpected(std::string{"missing file"});
+        return std::unexpected("missing file");
     }
     request.path = *path;
     return request;

@@ -1,5 +1,6 @@
 // Diagnostic codes, severities and span resolution. The registry test reads
 // docs/contracts/diagnostic-codes.md, so a registered code without a registry row fails.
+#include "line_column.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -22,9 +23,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-[[nodiscard]] constexpr nex::LineColumn at(std::uint64_t line, std::uint64_t column) noexcept {
-    return nex::LineColumn{.line = line, .column = column};
-}
+using nex_test::at;
 
 // This file is tests/unit/diagnostic_test.cpp, so the repository root is three directories up.
 [[nodiscard]] fs::path registry_path() {

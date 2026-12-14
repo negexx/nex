@@ -41,23 +41,37 @@ constexpr std::size_t kBytesAfter = (kWindowCells + 2U) * kMaxCellBytes;
 // What looking up a span gives: its resolution, or the reason it has none.
 using Resolution = std::expected<ResolvedSpan, SourceError>;
 
+// The code points that are controls or that can hide or reorder the text around them.
+constexpr std::uint32_t kTab = 0x09U;
+constexpr std::uint32_t kFirstPrintableAscii = 0x20U;
+constexpr std::uint32_t kDelete = 0x7FU;
+constexpr std::uint32_t kLastC1Control = 0x9FU;
+constexpr std::uint32_t kArabicLetterMark = 0x061CU;
+constexpr std::uint32_t kLeftToRightMark = 0x200EU;
+constexpr std::uint32_t kRightToLeftMark = 0x200FU;
+constexpr std::uint32_t kLineSeparator = 0x2028U;
+constexpr std::uint32_t kRightToLeftOverride = 0x202EU;
+constexpr std::uint32_t kLeftToRightIsolate = 0x2066U;
+constexpr std::uint32_t kPopDirectionalIsolate = 0x2069U;
+
 // A code point that can hide or reorder the text around it when it is shown: the Arabic letter
 // mark, the directional marks, the line and paragraph separators, the embeddings and overrides, and
 // the isolates.
 [[nodiscard]] constexpr bool is_bidi_control(std::uint32_t value) noexcept {
-    return value == 0x061CU || value == 0x200EU || value == 0x200FU ||
-           (value >= 0x2028U && value <= 0x202EU) || (value >= 0x2066U && value <= 0x2069U);
+    return value == kArabicLetterMark || value == kLeftToRightMark || value == kRightToLeftMark ||
+           (value >= kLineSeparator && value <= kRightToLeftOverride) ||
+           (value >= kLeftToRightIsolate && value <= kPopDirectionalIsolate);
 }
 
 // A C0 control, DEL or a C1 control (U+0080 to U+009F).
 [[nodiscard]] constexpr bool is_control(std::uint32_t value) noexcept {
-    return value < 0x20U || (value >= 0x7FU && value <= 0x9FU);
+    return value < kFirstPrintableAscii || (value >= kDelete && value <= kLastC1Control);
 }
 
 // True when the code point value is shown as U+FFFD, so the output cannot carry it to a terminal:
 // a control and a bidi control. A tab stays a tab only where keep_tab is set.
 [[nodiscard]] constexpr bool is_replaced(std::uint32_t value, bool keep_tab) noexcept {
-    if (value == 0x09U && keep_tab) {
+    if (value == kTab && keep_tab) {
         return false;
     }
     return is_control(value) || is_bidi_control(value);

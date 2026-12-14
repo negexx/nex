@@ -21,13 +21,25 @@ namespace nex {
 
 namespace {
 
+// The ASCII bytes that are written as \u00xx when they have no short escape: the controls below the
+// space, and DEL.
+constexpr unsigned char kFirstPrintableAscii = 0x20U;
+constexpr char kDelete = 0x7F;
+
+// The spaces of indent per depth.
+constexpr std::size_t kIndentWidth = 2;
+
+// The size of one diagnostic with a range and no related location, the common case, so a long list
+// is written without growing the string many times.
+constexpr std::size_t kDiagnosticBytes = 384;
+
 // The contract also escapes DEL, which JSON itself permits.
 [[nodiscard]] constexpr bool is_control(char byte) noexcept {
-    return static_cast<unsigned char>(byte) < 0x20U || byte == 0x7F;
+    return static_cast<unsigned char>(byte) < kFirstPrintableAscii || byte == kDelete;
 }
 
 // Appends the start of a line: two spaces per depth.
-void append_indent(std::string& out, std::size_t depth) { out.append(2U * depth, ' '); }
+void append_indent(std::string& out, std::size_t depth) { out.append(kIndentWidth * depth, ' '); }
 
 // Appends the end of a line: a comma when one follows, and the LF.
 void append_line_end(std::string& out, bool comma) {
@@ -213,6 +225,7 @@ void append_diagnostic(std::string& out, const SourceMap& map, const Diagnostic&
 
 std::string render_json(const SourceMap& map, std::span<const Diagnostic> diagnostics) {
     std::string out;
+    out.reserve(diagnostics.size() * kDiagnosticBytes);
     append_line(out, 0, "{");
     append_line(out, 1, R"("schema_version": 1)", true);
     if (diagnostics.empty()) {

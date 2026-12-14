@@ -1,5 +1,6 @@
 // SourceMap: file slots and revisions, FileId checks, spans and line and column lookup. Columns
 // count code points, and a byte order mark at the start of a file is not a column.
+#include "line_column.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -15,13 +16,12 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
 
-[[nodiscard]] constexpr nex::LineColumn at(std::uint64_t line, std::uint64_t column) noexcept {
-    return nex::LineColumn{.line = line, .column = column};
-}
+using nex_test::at;
 
 // Every lookup, and replace, with an id that names no current snapshot fails with invalid_id.
 void expect_invalid_id(nex::SourceMap& map, nex::FileId bad) {
@@ -73,6 +73,38 @@ void expect_straddling_line(const nex::SourceMap& map, nex::FileId file, std::ui
         ++offset;
     }
     EXPECT_EQ(map.locate(file, start + kLineBytes), at(line + 1U, 1));
+}
+
+// Lines with every shape the index must handle: empty, with a CR inside, and ended by LF or CRLF.
+struct MixedLines {
+    std::vector<std::string> lines;
+    std::vector<std::uint32_t> starts;
+    std::string text;
+};
+
+[[nodiscard]] MixedLines make_mixed_lines(std::size_t count) {
+    MixedLines mixed;
+    for (std::size_t index = 0; index < count; ++index) {
+        std::string content = index % 11 == 0 ? "" : std::format("line {}", index);
+        if (index % 5 == 0 && !content.empty()) {
+            content += "\rx";
+        }
+        mixed.starts.push_back(static_cast<std::uint32_t>(mixed.text.size()));
+        mixed.text += content;
+        if (index + 1 < count) {
+            mixed.text += index % 3 == 0 ? "\r\n" : "\n";
+        }
+        mixed.lines.push_back(std::move(content));
+    }
+    return mixed;
+}
+
+// The file's line at index (0 based) has the text and the start that mixed recorded for it.
+void expect_indexed_line(const nex::SourceMap& map, nex::FileId id, std::size_t index,
+                         const MixedLines& mixed) {
+    SCOPED_TRACE(index);
+    EXPECT_EQ(map.line_text(id, index + 1).value(), mixed.lines[index]);
+    EXPECT_EQ(map.locate(id, mixed.starts[index]), at(index + 1, 1));
 }
 
 }  // namespace
@@ -553,4 +585,49 @@ TEST(SourceMap, FarApartLookupsOnOneLongMixedWidthLine) {
         EXPECT_EQ(map.locate(file, offset), at(1, cell + 1U));
     }
     EXPECT_EQ(map.locate(file, static_cast<std::uint32_t>(2U * kCells)), at(1, kCells + 1U));
+}
+
+TEST(SourceMap, TextOfOnlyLineFeedsHasOneMoreLineThanItHasLineFeeds) {
+    nex::SourceMap map;
+    const auto one = map.add("one.nex", "\n").value();
+    const auto two = map.add("two.nex", "\n\n").value();
+
+    EXPECT_EQ(map.line_count(one).value(), 2U);
+    EXPECT_EQ(map.line_text(one, 1).value(), "");
+    EXPECT_EQ(map.line_text(one, 2).value(), "");
+    EXPECT_EQ(map.locate(one, 0), at(1, 1));
+    EXPECT_EQ(map.locate(one, 1), at(2, 1));
+
+    EXPECT_EQ(map.line_count(two).value(), 3U);
+    EXPECT_EQ(map.line_text(two, 2).value(), "");
+    EXPECT_EQ(map.line_text(two, 3).value(), "");
+    EXPECT_EQ(map.locate(two, 1), at(2, 1));
+    EXPECT_EQ(map.locate(two, 2), at(3, 1));
+}
+
+TEST(SourceMap, LoneCarriageReturnsAloneDoNotSplitTheText) {
+    nex::SourceMap map;
+    const auto file = map.add("cr.nex", "\r\r").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 1U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "\r\r");
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));
+}
+
+TEST(SourceMap, EveryLineOfAFileOfThousandsOfMixedLinesIsIndexed) {
+    constexpr std::size_t kLineCount = 5000;
+    const MixedLines mixed = make_mixed_lines(kLineCount);
+    nex::SourceMap map;
+    const auto plain = map.add("mixed.nex", mixed.text).value();
+    const auto terminated = map.add("terminated.nex", mixed.text + "\n").value();
+
+    EXPECT_EQ(map.line_count(plain).value(), kLineCount);
+    EXPECT_EQ(map.line_count(terminated).value(), kLineCount + 1);
+    for (std::size_t index = 0; index < kLineCount; ++index) {
+        expect_indexed_line(map, plain, index, mixed);
+        expect_indexed_line(map, terminated, index, mixed);
+    }
+    EXPECT_EQ(map.line_text(terminated, kLineCount + 1).value(), "");
+    EXPECT_EQ(map.locate(terminated, static_cast<std::uint32_t>(mixed.text.size() + 1)),
+              at(kLineCount + 1, 1));
 }

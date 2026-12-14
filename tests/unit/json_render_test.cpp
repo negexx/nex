@@ -5,6 +5,7 @@
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"
+#include "support/utf8.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json-schema.hpp>
@@ -23,13 +24,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 
 namespace fs = std::filesystem;
-
-// U+FFFD REPLACEMENT CHARACTER as UTF-8: the text written for each ill-formed byte.
-constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 
 // A diagnostic with no related locations and no help. The tests add the parts they need.
 [[nodiscard]] nex::Diagnostic make_diagnostic(nex::DiagnosticCode code, nex::Severity severity,
@@ -492,7 +491,7 @@ TEST(JsonRender, EachByteAboveAsciiAloneIsOneReplacementCharacter) {
         const nlohmann::json document = parse_document(render_message(message));
 
         ASSERT_FALSE(document.is_discarded()) << "byte " << byte;
-        EXPECT_EQ(first_message(document), kReplacement) << "byte " << byte;
+        EXPECT_EQ(first_message(document), nex::kReplacementCharacter) << "byte " << byte;
     }
 }
 
@@ -503,9 +502,75 @@ TEST(JsonRender, IllFormedRunIsOneReplacementPerByte) {
     constexpr std::string_view kStacked{"\xE2\x82\x28"};
 
     EXPECT_EQ(first_message(parse_document(render_message(kTruncated))),
-              std::format("{}(", kReplacement));
+              std::format("{}(", nex::kReplacementCharacter));
     EXPECT_EQ(first_message(parse_document(render_message(kStacked))),
-              std::format("{0}{0}(", kReplacement));
+              std::format("{0}{0}(", nex::kReplacementCharacter));
+}
+
+TEST(JsonRender, EscapesApplyToPathHelpAndRelatedMessageInAThreeDiagnosticList) {
+    nex::Diagnostic first = make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error, "m",
+                                            nex::PathOnly{.path = "a\"b\\c"});
+    first.related = {nex::RelatedLocation{
+        .span = nex::Span{.file = nex::FileId{.index = 9, .revision = 1}, .begin = 0, .end = 0},
+        .message = "r\tx"}};
+    first.help = "h\n";
+    const std::vector<nex::Diagnostic> diagnostics{
+        first,
+        make_diagnostic(nex::codes::kMalformedToken, nex::Severity::warning, "w",
+                        nex::PathOnly{.path = "b"}),
+        make_diagnostic(nex::codes::kMalformedToken, nex::Severity::note, "n",
+                        nex::PathOnly{.path = "c"}),
+    };
+
+    constexpr std::string_view kExpected = R"json({
+  "schema_version": 1,
+  "diagnostics": [
+    {
+      "code": "NX0101",
+      "severity": "error",
+      "message": "m",
+      "location": {
+        "path": "a\"b\\c",
+        "range": null
+      },
+      "related": [
+        {
+          "message": "r\tx",
+          "location": {
+            "path": null,
+            "range": null
+          }
+        }
+      ],
+      "help": "h\n"
+    },
+    {
+      "code": "NX0101",
+      "severity": "warning",
+      "message": "w",
+      "location": {
+        "path": "b",
+        "range": null
+      },
+      "related": [],
+      "help": null
+    },
+    {
+      "code": "NX0101",
+      "severity": "note",
+      "message": "n",
+      "location": {
+        "path": "c",
+        "range": null
+      },
+      "related": [],
+      "help": null
+    }
+  ]
+}
+)json";
+
+    EXPECT_EQ(nex::render_json(nex::SourceMap{}, diagnostics), kExpected);
 }
 
 TEST(JsonRender, SameInputGivesTheSameDocument) {

@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
-#include <format>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -18,11 +17,15 @@ namespace {
 // run_check returns, so that a failure is never read as a diagnostic or a usage error.
 constexpr int kInternalStatus = 70;
 
-// Writes the bytes to the stream as they are. False when the write fails: fwrite stores fewer
-// bytes, fflush fails, or the stream's error indicator is set. The indicator is checked as well
-// because the UCRT buffers standard error briefly during fwrite, so a flush that fails can leave
-// fwrite with the full count and fflush returning 0 while the indicator is set. It is cleared
-// first, so that an error from before this write does not count.
+// Writes the bytes to the stream as they are. C stdio is used, not std::print, because the bytes
+// must reach the stream unchanged: the binary mode is set on the C runtime's descriptors
+// (stdio_mode.hpp), and std::print transcodes when the stream is a console.
+//
+// False when the write fails: fwrite stores fewer bytes, fflush fails, or the stream's error
+// indicator is set. The indicator is checked as well because the UCRT buffers standard error
+// briefly during fwrite, so a flush that fails can leave fwrite with the full count and fflush
+// returning 0 while the indicator is set. It is cleared first, so that an error from before this
+// write does not count.
 [[nodiscard]] bool write_bytes(std::FILE* stream, std::string_view bytes) noexcept {
     std::clearerr(stream);
     return std::fwrite(bytes.data(), 1U, bytes.size(), stream) == bytes.size() &&
@@ -57,7 +60,9 @@ int main(int argc, char** argv) {
         }
         return run.status;
     } catch (const std::exception& error) {
-        report(std::format("nex: internal error: {}\n", error.what()));
+        report("nex: internal error: ");
+        report(error.what());
+        report("\n");
         return kInternalStatus;
     }
 }

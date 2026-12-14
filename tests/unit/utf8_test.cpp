@@ -87,7 +87,71 @@ constexpr std::array kUtf8Cases{
              .first_invalid = 0U},
 };
 
+// Bytes that follow a run of ASCII in a test text, and where in them the first ill-formed byte is.
+struct Tail {
+    std::string_view bytes;
+    // Offset inside bytes of the first ill-formed byte, or nullopt when bytes are well-formed.
+    std::optional<std::size_t> invalid_at;
+};
+
+constexpr std::array kTails{
+    Tail{.bytes = "", .invalid_at = std::nullopt},
+    Tail{.bytes = "\xC3\xA9", .invalid_at = std::nullopt},
+    Tail{.bytes = "\xE2\x82\xAC", .invalid_at = std::nullopt},
+    Tail{.bytes = "\xF0\x9F\x98\x80", .invalid_at = std::nullopt},
+    Tail{.bytes = "\x80", .invalid_at = 0U},
+    Tail{.bytes = "\xFF", .invalid_at = 0U},
+    Tail{.bytes = "\xC3", .invalid_at = 0U},
+    Tail{.bytes = "\xE2\x82", .invalid_at = 0U},
+    Tail{.bytes = "\xF0\x9F\x98", .invalid_at = 0U},
+    Tail{.bytes = "\xC0\x80", .invalid_at = 0U},
+    Tail{.bytes = "\xE0\x80\x80", .invalid_at = 0U},
+    Tail{.bytes = "\xED\xA0\x80", .invalid_at = 0U},
+    Tail{.bytes = "\xF4\x90\x80\x80", .invalid_at = 0U},
+};
+
+constexpr std::size_t kLongestAsciiRun = 20;
+
+// A run of ASCII then the tail gives the offset first_invalid_utf8 should report. The same text
+// followed by one more bad byte gives the same offset when the tail is ill-formed, and the offset
+// of that byte when the tail is well-formed. The run lengths move every tail through a range of
+// offsets, so that a scan which steps over runs of ASCII is checked at each position.
+constexpr bool finds_the_first_invalid_byte_after_ascii(std::size_t run, const Tail& tail) {
+    const std::string text = std::string(run, 'a').append(tail.bytes);
+    const std::optional<std::size_t> expected =
+        tail.invalid_at ? std::optional{run + *tail.invalid_at} : std::nullopt;
+    const std::size_t after_tail = run + tail.invalid_at.value_or(tail.bytes.size());
+    return nex::first_invalid_utf8(text) == expected &&
+           nex::first_invalid_utf8(text + '\xFF') == after_tail;
+}
+
+constexpr bool finds_it_after_every_run_and_tail() {
+    for (std::size_t run = 0; run <= kLongestAsciiRun; ++run) {
+        for (const Tail& tail : kTails) {
+            if (!finds_the_first_invalid_byte_after_ascii(run, tail)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
+
+TEST(Utf8, ReportsTheOffsetAfterAsciiRunsOfEveryLength) {
+    for (std::size_t run = 0; run <= kLongestAsciiRun; ++run) {
+        for (const Tail& tail : kTails) {
+            SCOPED_TRACE(run);
+            SCOPED_TRACE(tail.bytes);
+            EXPECT_TRUE(finds_the_first_invalid_byte_after_ascii(run, tail));
+        }
+    }
+    static_assert(finds_it_after_every_run_and_tail());
+}
+
+TEST(Utf8, ReplacementCharacterIsU_FFFDAsUtf8) {
+    EXPECT_EQ(nex::kReplacementCharacter, "\xEF\xBF\xBD");
+}
 
 TEST(Utf8, ReportsTheOffsetOfTheFirstIllFormedByte) {
     for (const auto& test_case : kUtf8Cases) {

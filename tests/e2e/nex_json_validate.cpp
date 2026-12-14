@@ -19,12 +19,14 @@
 #include <optional>
 #include <print>
 #include <span>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace {
+
+// The exit status, as the comment at the top of the file describes it.
+enum class ExitStatus : int { pass = 0, fail = 1, usage = 2 };
 
 // Prints each error that the validator reports, and counts them.
 class PrintingErrors final : public nlohmann::json_schema::basic_error_handler {
@@ -43,13 +45,11 @@ private:
 
 // The JSON in a file, or nullopt when the file cannot be read or is not JSON.
 [[nodiscard]] std::optional<nlohmann::json> read_json(std::string_view path) {
-    const std::ifstream input{std::filesystem::path{path}, std::ios::binary};
+    std::ifstream input{std::filesystem::path{path}, std::ios::binary};
     if (!input.is_open()) {
         return std::nullopt;
     }
-    std::ostringstream text;
-    text << input.rdbuf();
-    nlohmann::json document = nlohmann::json::parse(text.view(), nullptr, false);
+    nlohmann::json document = nlohmann::json::parse(input, nullptr, false);
     if (document.is_discarded()) {
         return std::nullopt;
     }
@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
             std::println(
                 stderr,
                 "usage: nex_json_validate [--expect-invalid] <schema.json> <document.json>");
-            return 2;
+            return std::to_underlying(ExitStatus::usage);
         }
         const std::span<char*> files = arguments.last(2U);
         const std::optional<nlohmann::json> schema = read_json(files[0]);
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
         if (!schema || !document) {
             std::println(stderr,
                          "nex_json_validate: cannot read or parse the schema or the document");
-            return 1;
+            return std::to_underlying(ExitStatus::fail);
         }
         nlohmann::json_schema::json_validator validator;
         validator.set_root_schema(*schema);
@@ -88,9 +88,12 @@ int main(int argc, char** argv) {
             std::println(stderr, "nex_json_validate: the document is valid, an invalid one was "
                                  "expected");
         }
-        return valid == expect_invalid ? 1 : 0;
+        return std::to_underlying(valid == expect_invalid ? ExitStatus::fail : ExitStatus::pass);
     } catch (const std::exception& error) {
-        std::println(stderr, "nex_json_validate: {}", error.what());
-        return 1;
+        // Written in pieces: formatting a message inside a handler could itself throw.
+        std::fputs("nex_json_validate: ", stderr);
+        std::fputs(error.what(), stderr);
+        std::fputc('\n', stderr);
+        return std::to_underlying(ExitStatus::fail);
     }
 }
