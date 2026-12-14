@@ -1,16 +1,18 @@
 // The depth guard of the parser: one counter, shared by every recursive parsing function.
 //
-// The convention, written once (docs/architecture.md#syntax-tree-and-recovery repeats it):
-//   - Every recursive function takes one DepthGuard first, at the point where a level of nesting
-//     opens, and names its own DepthSite.
+// The convention, written once; cpp-style.md, architecture.md and parser.cpp point here:
+//   - A function takes a DepthGuard, and names a DepthSite, where a level of nesting opens. Not
+//     every recursive function does: misc-no-recursion reports each function of a recursive cycle,
+//     so each carries the suppression line, but a function in a cycle may take no guard of its
+//     own. What is required is that every cycle contains at least one guarded function.
 //   - The depth of a position is the number of live guards of any site, its own included. The
 //     leaf of a nest is a level too: a function that parses a leaf takes its guard like any other.
 //   - The limit is kMaxDepth: 256 live guards are fine, and the 257th is too deep. It reports
 //     NX0104 once, at its first token, and the parse stops there, so there is no cascade.
 //   - The counter does not tell sites apart. A DepthSite only names the guard of a function, for
-//     the tests and the inventory: depth_inventory_test (slice 3, step 11) counts the
-//     misc-no-recursion suppression lines of parser.cpp, its DepthGuard constructions and the
-//     DepthSite values, and requires the three to be equal.
+//     the tests and the inventory: depth_inventory_test (slice 3, step 11) checks that the
+//     DepthGuard constructions of parser.cpp use the DepthSite values, and lists each suppressed
+//     function with the guard that bounds its cycle.
 //
 // This bounds the number of guarded frames on the stack at once, whichever functions they are in,
 // not the tree's own height and not the stack use of one frame, which differs between functions.

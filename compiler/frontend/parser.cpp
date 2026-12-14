@@ -149,8 +149,9 @@ struct Outcome {
 // A recursive descent parser for the grammar of the reference, as far as this step has it: the
 // source file, imports, type aliases, types and, for an array length, a stub expression.
 //
-// Every recursive function takes a DepthGuard first, has one DepthSite and carries the
-// misc-no-recursion suppression line that cpp-style.md lists.
+// A function takes a DepthGuard where a level of nesting opens, and each recursive function
+// carries the misc-no-recursion suppression line that cpp-style.md lists. The convention is in
+// parser_depth.hpp.
 class Parser {
 public:
     Parser(std::string_view text, std::span<const Token> tokens, FileId file)

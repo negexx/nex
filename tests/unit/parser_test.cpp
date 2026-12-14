@@ -543,6 +543,8 @@ TEST(Parser, TheMessageSaysWhatWasWantedAndWhatWasFound) {
         Row{.source = "let x", .message = "expected an item, found `let`"},
         Row{.source = "import", .message = "expected a name, found the end of the file"},
         Row{.source = "import a as\nimport b", .message = "expected a name, found a line break"},
+        // TEMPORARY: this row depends on the double diagnostic for an error token that step 10
+        // removes (see ALexicalErrorTokenWhereATypeIsWanted...). Delete it with that test's update.
         Row{.source = "type T = $", .message = "expected a type, found a malformed token"},
         Row{.source = "type T = 5", .message = "expected a type, found a literal"},
         Row{.source = "type T = \"s\"", .message = "expected a type, found a literal"},
@@ -1105,9 +1107,13 @@ TEST(ParserDepth, ANestingErrorAfterGoodItemsKeepsThem) {
 TEST(DepthGuard, OneCounterIsSharedByEverySite) {
     // parse_expression does not recurse yet and parse_type is the only guarded function, so the
     // parser has no input that mixes two sites. The counter is tested directly instead: a second
-    // site is a value of the enum's underlying type that parser.cpp does not use. If each site had
-    // its own counter, alternating the two would allow 512 levels.
-    constexpr auto kOtherSite = std::bit_cast<nex::DepthSite>(std::ptrdiff_t{1});
+    // site is a value that no enumerator uses, built from the enumerators: one past the last entry
+    // of kDepthSites, so adding a site cannot make it an enumerator. If each site had its own
+    // counter, alternating the two would allow 512 levels.
+    constexpr auto kOtherSite =
+        std::bit_cast<nex::DepthSite>(static_cast<std::ptrdiff_t>(nex::kDepthSites.size()));
+    static_assert(std::ranges::none_of(nex::kDepthSites,
+                                       [](nex::DepthSite site) { return site == kOtherSite; }));
     nex::DepthState state;
     std::vector<std::unique_ptr<nex::DepthGuard>> guards;
     for (std::uint32_t level = 1; level <= nex::kMaxDepth; ++level) {
@@ -1191,28 +1197,93 @@ TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
     EXPECT_EQ(copy.items().size(), 0U);
 }
 
+// Adds count nodes of every category to a tree, each category a different count, so that a rollback
+// that swaps two arenas, or leaves one out, changes some count.
+struct Counts {
+    std::uint32_t decls;
+    std::uint32_t stmts;
+    std::uint32_t exprs;
+    std::uint32_t types;
+    std::uint32_t patterns;
+};
+
+void add_nodes(nex::SyntaxTree& tree, const Counts& counts) {
+    const nex::Span span{.file = tree.file(), .begin = 0, .end = 0};
+    for (std::uint32_t i = 0; i < counts.decls; ++i) {
+        [[maybe_unused]] const DeclId id =
+            tree.add(nex::DeclNode{.span = span, .data = nex::ErrorDecl{}});
+    }
+    for (std::uint32_t i = 0; i < counts.stmts; ++i) {
+        [[maybe_unused]] const StmtId id =
+            tree.add(nex::StmtNode{.span = span, .data = nex::ErrorStmt{}});
+    }
+    for (std::uint32_t i = 0; i < counts.exprs; ++i) {
+        [[maybe_unused]] const ExprId id =
+            tree.add(nex::ExprNode{.span = span, .data = nex::Literal{}});
+    }
+    for (std::uint32_t i = 0; i < counts.types; ++i) {
+        [[maybe_unused]] const TypeId id =
+            tree.add(nex::TypeNode{.span = span, .data = nex::ErrorType{}});
+    }
+    for (std::uint32_t i = 0; i < counts.patterns; ++i) {
+        [[maybe_unused]] const PatternId id =
+            tree.add(nex::PatternNode{.span = span, .data = nex::ErrorPattern{}});
+    }
+}
+
+void expect_counts(const nex::SyntaxTree& tree, const Counts& counts) {
+    EXPECT_EQ(tree.decl_count(), counts.decls);
+    EXPECT_EQ(tree.stmt_count(), counts.stmts);
+    EXPECT_EQ(tree.expr_count(), counts.exprs);
+    EXPECT_EQ(tree.type_count(), counts.types);
+    EXPECT_EQ(tree.pattern_count(), counts.patterns);
+    EXPECT_EQ(tree.node_count(), static_cast<std::uint64_t>(counts.decls) + counts.stmts +
+                                     counts.exprs + counts.types + counts.patterns);
+}
+
 TEST(SyntaxTree, RollbackTruncatesEveryArenaToItsMark) {
     const Parsed parsed = parse_text("");
     nex::SyntaxTree tree{parsed.fixture.id};
-    const nex::Span span{.file = parsed.fixture.id, .begin = 0, .end = 0};
-    const auto literal = nex::ExprNode{.span = span, .data = nex::Literal{}};
-    EXPECT_EQ(tree.add(literal), ExprId{.index = 0});
+    const Counts before{.decls = 1, .stmts = 2, .exprs = 3, .types = 4, .patterns = 5};
+    add_nodes(tree, before);
+    expect_counts(tree, before);
     const nex::SyntaxTree::Mark mark = tree.mark();
-    EXPECT_EQ(tree.add(literal), ExprId{.index = 1});
-    EXPECT_EQ(tree.add(nex::DeclNode{.span = span, .data = nex::ErrorDecl{}}), DeclId{.index = 0});
-    EXPECT_EQ(tree.add(nex::TypeNode{.span = span, .data = nex::ErrorType{}}), TypeId{.index = 0});
-    EXPECT_EQ(tree.node_count(), 4U);
+    add_nodes(tree, Counts{.decls = 7, .stmts = 6, .exprs = 11, .types = 8, .patterns = 9});
+    expect_counts(tree, Counts{.decls = 8, .stmts = 8, .exprs = 14, .types = 12, .patterns = 14});
 
-    EXPECT_EQ(tree.rollback(mark), 3U);
-    EXPECT_EQ(tree.expr_count(), 1U);
-    EXPECT_EQ(tree.decl_count(), 0U);
-    EXPECT_EQ(tree.type_count(), 0U);
-    EXPECT_FALSE(tree.contains(ExprId{.index = 1}));
-    EXPECT_TRUE(tree.contains(ExprId{.index = 0}));
+    EXPECT_EQ(tree.rollback(mark), 41U);
+    expect_counts(tree, before);
+    EXPECT_FALSE(tree.contains(ExprId{.index = 3}));
+    EXPECT_TRUE(tree.contains(ExprId{.index = 2}));
     // IDs above the mark are made again.
-    EXPECT_EQ(tree.add(literal), ExprId{.index = 1});
+    const nex::Span span{.file = tree.file(), .begin = 0, .end = 0};
+    EXPECT_EQ(tree.add(nex::StmtNode{.span = span, .data = nex::ErrorStmt{}}), StmtId{.index = 2});
+    EXPECT_EQ(tree.add(nex::PatternNode{.span = span, .data = nex::ErrorPattern{}}),
+              PatternId{.index = 5});
     // A rollback to the present is nothing.
     EXPECT_EQ(tree.rollback(tree.mark()), 0U);
+}
+
+TEST(SyntaxTree, ARollbackToAMarkAheadOfAnArenaLeavesThatArenaAlone) {
+    // A mark that does not come from this tree, or that a rollback has made stale, can name more
+    // nodes than an arena holds. The rollback clamps each field to the arena's size: it removes
+    // nothing from that arena, and the other arenas still go back to the mark.
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    add_nodes(tree, Counts{.decls = 5, .stmts = 5, .exprs = 5, .types = 5, .patterns = 5});
+    const nex::SyntaxTree::Mark stale = tree.mark();
+    EXPECT_EQ(tree.rollback(nex::SyntaxTree::Mark{
+                  .decls = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2}),
+              15U);
+    expect_counts(tree, Counts{.decls = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2});
+
+    EXPECT_EQ(tree.rollback(stale), 0U);
+    expect_counts(tree, Counts{.decls = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2});
+
+    EXPECT_EQ(tree.rollback(nex::SyntaxTree::Mark{
+                  .decls = 9, .stmts = 1, .exprs = 9, .types = 0, .patterns = 9}),
+              3U);
+    expect_counts(tree, Counts{.decls = 2, .stmts = 1, .exprs = 2, .types = 0, .patterns = 2});
 }
 
 TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItStale) {
@@ -1265,7 +1336,10 @@ TEST(ParseStats, CountNodesAndStepsOfAFileWithNoError) {
 TEST(ParseStats, CursorStepsOfOneTinyInputAreExact) {
     // import a: run peeks the first token (1), parse_item peeks it (1), advance import (1),
     // parse_path expects a name (peek and advance, 2) and peeks for a dot (1), parse_import peeks
-    // for as or a dot (1), run peeks the separator (1): 8 steps for 3 tokens.
+    // for as or a dot (1), run peeks the separator (1): 8 steps for 3 tokens. This is a count of
+    // the present implementation, kept exact on purpose: a parser change that moves it updates the
+    // number here deliberately, with the reason. The bounds that hold for every input are in the
+    // tests around this one.
     const Parsed parsed = parse_text("import a");
     EXPECT_EQ(parsed.result.parse_stats.cursor_steps, 8U);
 }
@@ -1523,8 +1597,16 @@ void expect_skipped_accounting(const Parsed& parsed) {
     EXPECT_EQ(region.end, tokens[tokens.size() - 2].end);
 }
 
+// The parser makes no statement and no pattern yet, so those arenas must be empty: each category
+// is reachable or zero.
+void expect_no_statements_or_patterns(const nex::SyntaxTree& tree) {
+    EXPECT_EQ(tree.stmt_count(), 0U);
+    EXPECT_EQ(tree.pattern_count(), 0U);
+}
+
 // Every node of the tree is reachable from items() exactly once: the arenas hold no node that a
 // rolled-back item left behind and none that two parents share. Iterative, with an explicit stack.
+// Step 4b's validator replaces this function.
 void expect_reachable_exactly_once(const Parsed& parsed) {
     const nex::SyntaxTree& tree = tree_of(parsed);
     std::vector<int> decl_seen(tree.decl_count(), 0);
@@ -1555,6 +1637,7 @@ void expect_reachable_exactly_once(const Parsed& parsed) {
             exprs.push_back(array->length);
         }
     }
+    expect_no_statements_or_patterns(tree);
     EXPECT_TRUE(std::ranges::all_of(decl_seen, [](int seen) { return seen == 1; }));
     EXPECT_TRUE(std::ranges::all_of(type_seen, [](int seen) { return seen == 1; }));
     EXPECT_TRUE(std::ranges::all_of(expr_seen, [](int seen) { return seen == 1; }));

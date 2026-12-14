@@ -16,13 +16,12 @@
 // makes a child's ID lower than its parent's. Across arenas there is no such order, because each
 // category numbers its own nodes (a declaration's type has an index in the type arena). items()
 // lists the top-level declarations in source order. Children are listed in source order inside a
-// node.
+// node. Names are the Span of the identifier token. Only the parser adds nodes to a tree in the
+// product; the add functions are public so that a test can build a tree with a planted fault.
 //
 // Post-order also makes a failed region easy to undo: every node that a failed item made comes
 // after every node that an earlier item made, so mark() before the item and rollback() after it
-// leaves the arenas as they were, and the tree holds only nodes that items() reaches. Names are the
-// Span of the identifier token. Only the parser adds nodes to a tree in the product; the add
-// functions are public so that a test can build a tree with a planted fault.
+// leaves the arenas as they were, and the tree holds only nodes that items() reaches.
 //
 // A node's span covers its tokens from the first to the last, and nothing else: no line break
 // that follows it, and nothing from a neighbour. One exception: the closing > of a type argument
@@ -33,6 +32,7 @@
 
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -268,17 +268,19 @@ public:
                     .patterns = pattern_count()};
     }
 
-    // Removes every node added after mark, which must come from this tree with no rollback to an
-    // earlier mark since. Their IDs are made again by later adds, so no ID of a removed node may be
-    // kept. items() is not changed: the caller has not added an item for the removed region.
-    // Returns how many nodes were removed.
-    std::uint64_t rollback(const Mark& mark) {
+    // Removes every node added after the mark, which should come from this tree with no rollback to
+    // an earlier mark since. Their IDs are made again by later adds, so no ID of a removed node may
+    // be kept. items() is not changed: the caller has not added an item for the removed region.
+    // A mark that names more nodes than an arena holds (a stale mark, or one from another tree)
+    // removes nothing from that arena: each field is clamped to the arena's size. Returns how many
+    // nodes were removed.
+    std::uint64_t rollback(const Mark& to) {
         const std::uint64_t before = node_count();
-        truncate(decls_, mark.decls);
-        truncate(stmts_, mark.stmts);
-        truncate(exprs_, mark.exprs);
-        truncate(types_, mark.types);
-        truncate(patterns_, mark.patterns);
+        truncate(decls_, to.decls);
+        truncate(stmts_, to.stmts);
+        truncate(exprs_, to.exprs);
+        truncate(types_, to.types);
+        truncate(patterns_, to.patterns);
         return before - node_count();
     }
 
@@ -307,7 +309,8 @@ private:
     }
 
     template <typename Node> static void truncate(std::vector<Node>& nodes, std::uint32_t size) {
-        nodes.erase(std::next(nodes.begin(), static_cast<std::ptrdiff_t>(size)), nodes.end());
+        const std::size_t keep = std::min<std::size_t>(size, nodes.size());
+        nodes.erase(std::next(nodes.begin(), static_cast<std::ptrdiff_t>(keep)), nodes.end());
     }
 
     template <typename Id, typename Node>
