@@ -4,7 +4,7 @@ Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `c
 
 - Format: [conformance-corpus.md](../../docs/contracts/conformance-corpus.md)
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
-- Checker: `tools/corpus_lint.cpp`. Its test: `tools/corpus_lint_test.cpp`. Fixtures: `tools/fixtures/`.
+- Checker: `tools/corpus_lint.cpp` (entry point) and `tools/corpus_lint.hpp` (shared implementation, not built on its own). Its test: `tools/corpus_lint_test.cpp`. Fixtures: `tools/fixtures/`.
 
 ## Hand build until slice 2
 
@@ -55,16 +55,16 @@ build/conformance/corpus_lint_test
 Both checks are part of every C++ step. `.clang-format` and `.clang-tidy` are at the repository root. The tools are clang-format and clang-tidy 23.1.7 from the LLVM `bin` directory. Both must report nothing.
 
 ```sh
-clang-format --dry-run --Werror tests/conformance/tools/corpus_lint.cpp tests/conformance/tools/corpus_lint_test.cpp
+clang-format --dry-run --Werror tests/conformance/tools/corpus_lint.cpp tests/conformance/tools/corpus_lint.hpp tests/conformance/tools/corpus_lint_test.cpp
 ```
 
 clang-tidy needs the MSVC and Windows SDK header paths. Run it in the same shell where `vcvars64.bat` has run, so that `INCLUDE` is set, and pass the compile line after `--`. `--driver-mode=cl` makes clang-tidy parse it like a `clang-cl` command, and the options are the ones the builds above use. There is no `compile_commands.json` until slice 2, which exports one for `clang-tidy -p`.
 
 ```bat
-clang-tidy tests\conformance\tools\corpus_lint.cpp tests\conformance\tools\corpus_lint_test.cpp -- --driver-mode=cl /std:c++23preview /EHsc /Zc:__cplusplus
+clang-tidy tests\conformance\tools\corpus_lint.cpp tests\conformance\tools\corpus_lint.hpp tests\conformance\tools\corpus_lint_test.cpp -- --driver-mode=cl /std:c++23preview /EHsc /Zc:__cplusplus
 ```
 
-A line `Suppressed N warnings` is normal: it counts diagnostics in system headers and the `NOLINT` lines, each of which names its reason. The exit code is 0 only when nothing is reported, because `.clang-tidy` makes every warning an error. Git Bash rewrites arguments that start with `/` (it turns `cmd.exe /d /c` into `cmd.exe D:/ C:/`, which starts nothing useful). Run these commands from `cmd.exe`, or from Git Bash with `MSYS_NO_PATHCONV=1` set, through a batch file that calls `vcvars64.bat` first.
+A line `Suppressed N warnings` is normal: it counts diagnostics in system headers. The exit code is 0 only when nothing is reported, because `.clang-tidy` makes every warning an error. Git Bash rewrites arguments that start with `/` (it turns `cmd.exe /d /c` into `cmd.exe D:/ C:/`, which starts nothing useful). Run these commands from `cmd.exe`, or from Git Bash with `MSYS_NO_PATHCONV=1` set, through a batch file that calls `vcvars64.bat` first.
 
 Notes:
 
