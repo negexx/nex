@@ -1,7 +1,10 @@
 // The lexer, step by step through the lexical grammar of docs/language/reference.md: names,
 // keywords, punctuation with longest match, comments, the byte order mark, numbers, strings,
 // character quotes and the malformed tokens of each. The ill-formed UTF-8 position is checked
-// against first_invalid_utf8 as an oracle, in comments, in code and in strings.
+// against first_invalid_utf8 as an oracle, in comments, in code and in strings. The last part
+// tests the nl token and the bracket stack (newlines and statement continuation, ADR 0005): each
+// rule in LF and CR LF form, every case of the ADR's verification list, the stack's treatment of
+// a closer that does not match, and linear time on deep and long inputs.
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
@@ -27,6 +30,7 @@ namespace {
 
 using nex::Token;
 using nex::TokenKind;
+using Kind = TokenKind;
 
 constexpr std::string_view kInvalidUtf8Message = "invalid UTF-8 byte sequence";
 
@@ -46,9 +50,27 @@ void expect_token_extents(const std::vector<Token>& tokens, std::size_t size) {
     }
 }
 
+// What holds for every nl token of every file: none is first, none is followed by another nl, and
+// none is directly before eof. A rule of the reference, not of one input.
+void expect_nl_neighbours(const std::vector<Token>& tokens, std::size_t index) {
+    EXPECT_GT(index, 0U) << "an nl is the first token";
+    ASSERT_LT(index + 1, tokens.size());
+    EXPECT_NE(tokens[index + 1].kind, TokenKind::nl) << "an nl follows an nl";
+    EXPECT_NE(tokens[index + 1].kind, TokenKind::eof) << "an nl is directly before eof";
+}
+
+void expect_nl_placement(const std::vector<Token>& tokens) {
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        if (tokens[index].kind == TokenKind::nl) {
+            expect_nl_neighbours(tokens, index);
+        }
+    }
+}
+
 // Lexes text, and checks what holds for every file: the result names the file, the tokens end
-// with exactly one eof token, an empty range at the end of the text, and the other tokens have
-// the extents that expect_token_extents describes.
+// with exactly one eof token, an empty range at the end of the text, the other tokens have
+// the extents that expect_token_extents describes, and the nl tokens are placed as
+// expect_nl_placement says.
 [[nodiscard]] nex::LexResult lex_text(std::string text) {
     const std::size_t size = text.size();
     const auto fixture = nex_test::make_fixture(std::move(text));
@@ -60,6 +82,7 @@ void expect_token_extents(const std::vector<Token>& tokens, std::size_t size) {
         EXPECT_EQ(result.tokens.back(), tok(TokenKind::eof, end, end));
     }
     expect_token_extents(result.tokens, size);
+    expect_nl_placement(result.tokens);
     return result;
 }
 
@@ -293,9 +316,13 @@ TEST(Lexer, ByteOrderMarkAnywhereElseIsAnError) {
 }
 
 TEST(Lexer, LineAndDocCommentsAreSkipped) {
-    expect_tokens("a // note\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 10, 11)});
-    expect_tokens("a // note\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 11, 12)});
-    expect_tokens("a /// doc\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 10, 11)});
+    // The line break after a comment is the nl, and the comment is not part of it.
+    expect_tokens("a // note\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 10),
+                                   tok(TokenKind::ident, 10, 11)});
+    expect_tokens("a // note\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 11),
+                                     tok(TokenKind::ident, 11, 12)});
+    expect_tokens("a /// doc\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 10),
+                                   tok(TokenKind::ident, 10, 11)});
     // A //! line is an ordinary line comment.
     expect_tokens("//! expect: pass\nx", {tok(TokenKind::ident, 17, 18)});
     // A comment at the end of the file with no line break.
@@ -325,10 +352,11 @@ TEST(Lexer, BlockCommentsNest) {
     EXPECT_TRUE(lex_text("/* outer /* nested */ still a comment */").diagnostics.empty());
 }
 
-TEST(Lexer, LineBreaksAreSkippedForNow) {
-    // Step 3 adds the nl token. Until then a line break is whitespace.
-    expect_tokens("a\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
-    expect_tokens("a\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 3, 4)});
+TEST(Lexer, ALineBreakBetweenTokensIsOneNlThatSpansTheBreak) {
+    expect_tokens("a\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 1, 2),
+                           tok(TokenKind::ident, 2, 3)});
+    expect_tokens("a\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 1, 3),
+                             tok(TokenKind::ident, 3, 4)});
     EXPECT_TRUE(lex_text("a\r\nb\n").diagnostics.empty());
 }
 
@@ -1039,8 +1067,10 @@ TEST(Lexer, ABackslashBeforeALineBreakIsNotAnEscape) {
         malformed_row("backslash before a line feed", "\"abc\\\nx", 0, 1, 0, 5));
     expect_one_malformed_token(
         malformed_row("backslash before a CR LF", "\"abc\\\r\nx", 0, 1, 0, 5));
-    expect_tokens("\"abc\\\nx", {tok(TokenKind::error, 0, 5), tok(TokenKind::ident, 6, 7)});
-    expect_tokens("\"abc\\\r\nx", {tok(TokenKind::error, 0, 5), tok(TokenKind::ident, 7, 8)});
+    expect_tokens("\"abc\\\nx", {tok(TokenKind::error, 0, 5), tok(TokenKind::nl, 5, 6),
+                                 tok(TokenKind::ident, 6, 7)});
+    expect_tokens("\"abc\\\r\nx", {tok(TokenKind::error, 0, 5), tok(TokenKind::nl, 5, 7),
+                                   tok(TokenKind::ident, 7, 8)});
     // A lone CR is an error of its own, and its diagnostic comes after the string's.
     const auto lone = lex_text("\"abc\\\rx");
     ASSERT_EQ(lone.diagnostics.size(), 2U);
@@ -1058,7 +1088,8 @@ TEST(Lexer, AStringHasOneOwnDiagnosticAndItsFirstProblemWins) {
     const auto escape_then_break = lex_text("\"a\\q\nb");
     ASSERT_EQ(escape_then_break.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(escape_then_break.diagnostics.front()).begin, 2U);
-    expect_tokens("\"a\\q\nb", {tok(TokenKind::error, 0, 4), tok(TokenKind::ident, 5, 6)});
+    expect_tokens("\"a\\q\nb", {tok(TokenKind::error, 0, 4), tok(TokenKind::nl, 4, 5),
+                                tok(TokenKind::ident, 5, 6)});
     const auto escape_then_eof = lex_text("\"\\q");
     ASSERT_EQ(escape_then_eof.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(escape_then_eof.diagnostics.front()).begin, 1U);
@@ -1165,7 +1196,7 @@ TEST(Lexer, ACharacterLiteralDoesNotCrossALineBreakAndHasNoEscapes) {
     EXPECT_EQ(span_of(across.diagnostics.front()).begin, 0U);
     EXPECT_EQ(span_of(across.diagnostics.back()).begin, 3U);
     expect_tokens("'x\n'", {tok(TokenKind::error, 0, 1), tok(TokenKind::ident, 1, 2),
-                            tok(TokenKind::error, 3, 4)});
+                            tok(TokenKind::nl, 2, 3), tok(TokenKind::error, 3, 4)});
     // "'\''": the first quote closes at the second, so the token is quote, backslash, quote. The
     // last quote has no closing quote, so it is a token of its own.
     expect_tokens("'\\''", {tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 4)});
@@ -1284,6 +1315,780 @@ TEST(Lexer, RandomSourcesReportTheFirstIllFormedByteAtItsOffset) {
                     << "source: " << hex(text);
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Newlines and the bracket stack. The rules are those of the reference's "Newlines and statement
+// continuation" and ADR 0005. A case is written in its LF form. expect_shape runs it in its CR LF
+// form too, and the two must give the same tokens at shifted offsets.
+// ---------------------------------------------------------------------------------------------
+
+// A token as one word of a shape: "id" for a name, "int", "flt" and "str" for literals, "rsv" for a
+// reserved word, "err" for an error token, "NL" for the nl token, and the spelling for a keyword,
+// punctuation or "_". So a shape reads like the source with the names blurred and the nl visible.
+[[nodiscard]] std::string shape_word(Kind kind, std::string_view spelling) {
+    switch (kind) {
+        case Kind::ident:
+            return "id";
+        case Kind::int_lit:
+            return "int";
+        case Kind::float_lit:
+            return "flt";
+        case Kind::string_lit:
+            return "str";
+        case Kind::reserved_word:
+            return "rsv";
+        case Kind::nl:
+            return "NL";
+        case Kind::error:
+            return "err";
+        case Kind::eof:
+            return "eof";
+        default:
+            return std::string{spelling};
+    }
+}
+
+[[nodiscard]] std::string shape_of(std::string_view text, const std::vector<Token>& tokens) {
+    std::string shape;
+    for (const Token& token : tokens) {
+        if (!shape.empty()) {
+            shape += ' ';
+        }
+        shape += shape_word(token.kind, text.substr(token.begin, token.end - token.begin));
+    }
+    return shape;
+}
+
+// The CR LF form of a text: a CR before every LF.
+[[nodiscard]] std::string crlf_form(std::string_view lf_text) {
+    std::string text;
+    for (const char character : lf_text) {
+        if (character == '\n') {
+            text += '\r';
+        }
+        text += character;
+    }
+    return text;
+}
+
+// An offset of the LF form as an offset of the CR LF form: one more for each LF before it.
+[[nodiscard]] std::uint32_t crlf_offset(std::string_view lf_text, std::uint32_t offset) {
+    const auto breaks = std::ranges::count(lf_text.substr(0, offset), '\n');
+    return offset + static_cast<std::uint32_t>(breaks);
+}
+
+// The tokens of the LF form of a text as the tokens of its CR LF form: the same kinds, and every
+// offset moved by the CRs before it.
+[[nodiscard]] std::vector<Token> crlf_tokens(std::string_view lf_text,
+                                             const std::vector<Token>& lf_tokens) {
+    std::vector<Token> moved(lf_tokens.size());
+    std::ranges::transform(lf_tokens, moved.begin(), [lf_text](const Token& token) {
+        return tok(token.kind, crlf_offset(lf_text, token.begin), crlf_offset(lf_text, token.end));
+    });
+    return moved;
+}
+
+// Lexes lf_text and checks that its shape is expected. Then lexes the CR LF form, whose tokens
+// must be the same ones with every offset moved by the CRs before it, so that an nl is two bytes
+// there.
+void expect_shape(std::string_view lf_text, std::string_view expected) {
+    SCOPED_TRACE(std::string{lf_text});
+    const std::vector<Token> lf_tokens = tokens_of(std::string{lf_text});
+    EXPECT_EQ(shape_of(lf_text, lf_tokens), expected);
+    EXPECT_EQ(tokens_of(crlf_form(lf_text)), crlf_tokens(lf_text, lf_tokens));
+}
+
+// One nl token of one form of a text: it is the line break, nothing between the token before it
+// and its first byte is a line break, and its line is one more than the line breaks before it,
+// which is also what the source map says. Returns the line.
+[[nodiscard]] std::uint64_t expect_nl_token(const nex_test::Fixture& fixture,
+                                            std::string_view line_break, const Token& token,
+                                            std::uint32_t previous_end) {
+    const std::string_view view = fixture.map.text(fixture.id).value();
+    EXPECT_EQ(view.substr(token.begin, token.end - token.begin), line_break);
+    EXPECT_FALSE(view.substr(previous_end, token.begin - previous_end).contains('\n'));
+    const auto located = fixture.map.locate(fixture.id, token.begin);
+    EXPECT_TRUE(located.has_value());
+    const std::uint64_t line = located ? located->line : 0U;
+    const auto breaks_before = std::ranges::count(view.substr(0, token.begin), '\n');
+    EXPECT_EQ(line, static_cast<std::uint64_t>(breaks_before) + 1U);
+    return line;
+}
+
+// The lines of the nl tokens of one form of a text. An nl spans its first line break: an LF, or a
+// CR LF in the CR LF form.
+void expect_nl_lines_in(const std::string& text, std::string_view line_break,
+                        const std::vector<std::uint64_t>& lines) {
+    SCOPED_TRACE(text);
+    const auto fixture = nex_test::make_fixture(text);
+    const nex::LexResult result = nex::lex(fixture.map, fixture.id).value();
+    std::vector<std::uint64_t> actual;
+    std::uint32_t previous_end = 0;
+    for (const Token& token : result.tokens) {
+        if (token.kind == Kind::nl) {
+            actual.push_back(expect_nl_token(fixture, line_break, token, previous_end));
+        }
+        previous_end = token.end;
+    }
+    EXPECT_EQ(actual, lines);
+}
+
+// expect_shape, and the line of each nl in both forms.
+void expect_lexed(std::string_view lf_text, std::string_view expected,
+                  const std::vector<std::uint64_t>& lines) {
+    expect_shape(lf_text, expected);
+    expect_nl_lines_in(std::string{lf_text}, "\n", lines);
+    expect_nl_lines_in(crlf_form(lf_text), "\r\n", lines);
+}
+
+[[nodiscard]] std::uint64_t bracket_operations_of(std::string_view text) {
+    return lex_text(std::string{text}).stats.bracket_operations;
+}
+
+TEST(LexerNewlines, ALineBreakBetweenTokensIsOneNlAndBlankLinesCollapse) {
+    expect_lexed("a\nb", "id NL id", {1});
+    expect_lexed("a\nb\nc", "id NL id NL id", {1, 2});
+    // The nl spans the first break, and its line is the line that the break ends.
+    expect_lexed("a\n\n\nb\nc", "id NL id NL id", {1, 4});
+    expect_lexed("a  \t \n  \t\n  b", "id NL id", {1});
+}
+
+// Rule 1: no nl before the first token or after the last token of a file.
+TEST(LexerNewlines, Rule1NoNlAtTheStartOrTheEndOfTheFile) {
+    expect_shape("\na", "id");
+    expect_shape("\n\n\na", "id");
+    expect_shape("a\n", "id");
+    expect_shape("a\n\n\n", "id");
+    expect_shape("a // c\n", "id");
+    expect_shape("a\n// c\n", "id");
+    expect_shape("\n// c\n\n/* d */\na", "id");
+    expect_shape("a /* x\n*/", "id");
+    expect_shape("/* x\n*/ a", "id");
+    expect_shape("\n", "");
+    expect_shape("\n\n", "");
+    expect_shape("// c\n", "");
+    expect_shape("/* x\n */", "");
+    expect_shape("// c\n/* x\n */\n\n", "");
+    // A byte order mark is not a token, so the first token is still first.
+    expect_shape("\xEF\xBB\xBF\na", "id");
+    expect_lexed("\xEF\xBB\xBF"
+                 "a\nb",
+                 "id NL id", {1});
+    // The last token of the file is not followed by an nl, whatever it is.
+    expect_shape("a +\n", "id +");
+    expect_shape("a &\n", "id err");
+    expect_shape("a /* x\n y", "id err");
+}
+
+// Rule 2: no nl while the innermost open bracket is ( or [.
+TEST(LexerNewlines, Rule2NoNlInsideParenthesesOrBrackets) {
+    expect_shape("f(a\nb)", "id ( id id )");
+    expect_shape("f(\na,\nb,\n)", "id ( id , id , )");
+    expect_shape("x[\n1\n]", "id [ int ]");
+    expect_shape("f(a\n\n// c\nb)", "id ( id id )");
+    expect_shape("f(a /* x\ny */ b)", "id ( id id )");
+    // The nl before a closing ( or [ is suppressed too: the closer is not yet popped.
+    expect_shape("f(a\n)", "id ( id )");
+    expect_shape("x[1\n]", "id [ int ]");
+    // Only the innermost bracket counts: a brace inside a paren has its own breaks, and a paren
+    // inside a brace has none.
+    expect_shape("f({a\nb})", "id ( { id NL id } )");
+    expect_shape("{(a\nb)}", "{ ( id id ) }");
+    expect_shape("[{a\nb}]", "[ { id NL id } ]");
+    expect_shape("{[a\nb]\nc}", "{ [ id id ] NL id }");
+    // After the bracket closes, breaks count again.
+    expect_shape("(a\nb)\nc", "( id id ) NL id");
+    expect_shape("[a\nb]\nc", "[ id id ] NL id");
+    expect_lexed("f(a\nb)\nc\nd", "id ( id id ) NL id NL id", {2, 3});
+}
+
+// Rule 3: no nl directly after { or directly before }.
+TEST(LexerNewlines, Rule3NoNlAfterABraceOpensOrBeforeItCloses) {
+    expect_shape("{\na\n}", "{ id }");
+    expect_shape("{\n\n}", "{ }");
+    expect_shape("{\n// c\na\n// d\n}", "{ id }");
+    expect_shape("{\na\nb\n}", "{ id NL id }");
+    expect_shape("{ a\n}\nb", "{ id } NL id");
+    expect_shape("{}\n{}", "{ } NL { }");
+    expect_shape("a {\nb\nc\n}", "id { id NL id }");
+    // An unmatched } is a } for this rule, and nothing follows it specially.
+    expect_shape("a\n}", "id }");
+    expect_shape("}\nb", "} NL id");
+}
+
+// The continuation tokens of rule 4: the reference's list, 26 of them.
+constexpr std::array kContinuationSpellings{
+    ",", ".",  "->", "=>", "=",  ":",  "from", "catch", "..", "+",  "-",  "*",  "/",
+    "%", "==", "!=", "<",  "<=", ">=", "&&",   "||",    "+=", "-=", "*=", "/=", "%=",
+};
+
+static_assert(kContinuationSpellings.size() == 26);
+
+// Rule 4: no nl after a continuation token.
+TEST(LexerNewlines, Rule4NoNlAfterAContinuationToken) {
+    for (const std::string_view spelling : kContinuationSpellings) {
+        SCOPED_TRACE(std::string{spelling});
+        const std::string shape = "id " + std::string{spelling} + " id";
+        expect_shape("a " + std::string{spelling} + "\nb", shape);
+        // Blank lines, comments and a block comment with a break are all joined.
+        expect_shape("a " + std::string{spelling} + "\n\n// c\n/* d\ne */\nb", shape);
+        expect_shape("a " + std::string{spelling} + "\n", "id " + std::string{spelling});
+    }
+    // The rule is about the token before the break, not the line after it.
+    expect_shape("{ a =\n}", "{ id = }");
+    expect_lexed("a +\nb\nc +\nd", "id + id NL id + id", {2});
+}
+
+struct Spelled {
+    std::string_view spelling;
+    std::string_view word;
+};
+
+// The tokens after which a line break is an nl. > is the one comparison that is not a
+// continuation, and each of the others cannot end a line that continues.
+TEST(LexerNewlines, Rule4TheListIsClosedAndGreaterThanIsNotOnIt) {
+    constexpr std::array kEnding{
+        Spelled{.spelling = ">", .word = ">"},
+        Spelled{.spelling = "?", .word = "?"},
+        Spelled{.spelling = "!", .word = "!"},
+        Spelled{.spelling = "|", .word = "|"},
+        Spelled{.spelling = ";", .word = ";"},
+        Spelled{.spelling = "^", .word = "^"},
+        Spelled{.spelling = "@", .word = "@"},
+        Spelled{.spelling = "return", .word = "return"},
+        Spelled{.spelling = "throw", .word = "throw"},
+        Spelled{.spelling = "throws", .word = "throws"},
+        Spelled{.spelling = "else", .word = "else"},
+        Spelled{.spelling = "as", .word = "as"},
+        Spelled{.spelling = "in", .word = "in"},
+        Spelled{.spelling = "let", .word = "let"},
+        Spelled{.spelling = "true", .word = "true"},
+        Spelled{.spelling = "self", .word = "self"},
+        Spelled{.spelling = "_", .word = "_"},
+        Spelled{.spelling = "1", .word = "int"},
+        Spelled{.spelling = "1.5", .word = "flt"},
+        Spelled{.spelling = "\"s\"", .word = "str"},
+        Spelled{.spelling = "sizeof", .word = "rsv"},
+    };
+    for (const auto& [spelling, word] : kEnding) {
+        SCOPED_TRACE(std::string{spelling});
+        expect_shape("a " + std::string{spelling} + "\nb", "id " + std::string{word} + " NL id");
+    }
+    expect_shape("(a)\nb", "( id ) NL id");
+    expect_shape("[a]\nb", "[ id ] NL id");
+    expect_shape("{a}\nb", "{ id } NL id");
+    // >= is a continuation and > is not, which the two lines show side by side.
+    expect_shape("a >=\nb", "id >= id");
+    expect_shape("a >\nb", "id > NL id");
+}
+
+// Rule 5: no nl before a line whose first token is . (not ..).
+TEST(LexerNewlines, Rule5NoNlBeforeALineThatStartsWithADot) {
+    expect_shape("a\n.b", "id . id");
+    expect_shape("a\n\n// c\n/* d */\n.b", "id . id");
+    expect_shape("a\n/* x\ny */ .b", "id . id");
+    expect_shape("a\n.b\n.c\n", "id . id . id");
+    expect_shape("{a\n.b}", "{ id . id }");
+    // .. is not a dot, and a dot that is not first on its line has nothing to join.
+    expect_shape("a\n..b", "id NL .. id");
+    expect_shape("a\nb.c", "id NL id . id");
+    // Rule 4 comes first, and it already joins.
+    expect_shape("a +\n.b", "id + . id");
+    // The surprise cases of the reference: return and throw take a leading-dot line.
+    expect_shape("return\n.x", "return . id");
+    expect_shape("throw\n.truncated", "throw . id");
+    expect_shape("return\nx", "return NL id");
+    expect_lexed("a\n.b\nc\n.d", "id . id NL id . id", {2});
+}
+
+// The exception to rule 5, in a match body: a line that starts with . begins an arm, unless rule 4
+// joined it.
+TEST(LexerNewlines, Rule5InAMatchBodyALeadingDotBeginsAnArmUnlessRule4JoinedIt) {
+    expect_lexed("match x {\n.a => 1\n.b => 2\n}", "match id { . id => int NL . id => int }", {2});
+    expect_lexed("return match r {\n.a =>\n.some(1)\n.b => .none\n}",
+                 "return match id { . id => . id ( int ) NL . id => . id }", {3});
+    // A chain cannot continue on its own line directly in an arm: the line is an arm.
+    expect_lexed("match x {\n.a => foo\n.bar()\n}", "match id { . id => id NL . id ( ) }", {2});
+    // Inside a paren in the body the break is suppressed by rule 2 before rule 5 is asked.
+    expect_shape("match x {\n.a => f(\n.b\n.c)\n}", "match id { . id => id ( . id . id ) }");
+}
+
+TEST(LexerNewlines, ABraceIsAMatchBodyOnlyWhenAMatchClaimedIt) {
+    expect_shape("if x {\na\n.b\n}", "if id { id . id }");
+    expect_shape("match x {\na\n.b\n}", "match id { id NL . id }");
+}
+
+TEST(LexerNewlines, AMatchBodyInCallArgumentsAndAtOnceInDeeperBrackets) {
+    expect_lexed("f(match x {\n.a => 1\n.b => 2\n}, 3)",
+                 "id ( match id { . id => int NL . id => int } , int )", {2});
+    // After the match body closes, the paren is the innermost bracket again.
+    expect_shape("f(match x {\n.a => 1\n.b => 2\n}\n, 3)",
+                 "id ( match id { . id => int NL . id => int } , int )");
+    // The match is in the paren, its { is outside it: the { is at another depth and not claimed.
+    expect_shape("f(match x)\n{\na\n.b\n}", "id ( match id ) NL { id . id }");
+    // A match is counted at its own depth: this { is inside a paren, the claimed one is not.
+    expect_shape("match a (b {\nc\n.d\n}) {\n.x => 1\n.y => 2\n}",
+                 "match id ( id { id . id } ) { . id => int NL . id => int }");
+}
+
+TEST(LexerNewlines, AMatchClaimsTheFirstBraceThatIsNotACatchBlock) {
+    // The ADR's case: the first { is the catch block, the second is the match body.
+    expect_lexed("match x catch { fallback() } {\n.a => 1\n}",
+                 "match id catch { id ( ) } { . id => int }", {});
+    expect_lexed("match x catch { fallback() } {\n.a => 1\n.b => 2\n}",
+                 "match id catch { id ( ) } { . id => int NL . id => int }", {2});
+    // The catch block is a plain brace: a line that starts with . in it joins, and the match body
+    // after it breaks between arms.
+    expect_shape("match x catch {\nf()\n.g()\n} {\n.a => 1\n.b => 2\n}",
+                 "match id catch { id ( ) . id ( ) } { . id => int NL . id => int }");
+    // The same after the | that closes catch |name|.
+    expect_shape("match x catch |e| {\nf()\n.g()\n} {\n.a => 1\n.b => 2\n}",
+                 "match id catch | id | { id ( ) . id ( ) } { . id => int NL . id => int }");
+    // Only the whole catch |name| is a catch head. A | that closes something else does not make
+    // the next { a catch block, so the match claims it.
+    expect_shape("match a |b| {\n.x => 1\n.y => 2\n}",
+                 "match id | id | { . id => int NL . id => int }");
+    expect_shape("match a catch |b {\n.x => 1\n.y => 2\n}",
+                 "match id catch | id { . id => int NL . id => int }");
+    expect_shape("match a || b {\n.x => 1\n.y => 2\n}",
+                 "match id || id { . id => int NL . id => int }");
+    // A catch block with no match is a plain brace, and a catch block does not use up a match.
+    expect_shape("x catch {\na\n.b\n}", "id catch { id . id }");
+}
+
+TEST(LexerNewlines, TwoMatchHeadsInOneStatementClaimTheirOwnBraces) {
+    expect_lexed("match match y {\n.a => 1\n.b => 2\n} {\n.c => 3\n.d => 4\n}",
+                 "match match id { . id => int NL . id => int } { . id => int NL . id => int }",
+                 {2, 5});
+    // A third brace has no match left to claim it.
+    expect_shape("match match y {\n.a => 1\n.b => 2\n} {\n.c => 3\n.d => 4\n}\n{\na\n.b\n}",
+                 "match match id { . id => int NL . id => int } { . id => int NL . id => int }"
+                 " NL { id . id }");
+    // A match in the head, in parentheses, has a head of its own.
+    expect_lexed("match f(match y {\n.a => 1\n.b => 2\n}) {\n.c => 3\n.d => 4\n}",
+                 "match id ( match id { . id => int NL . id => int } ) "
+                 "{ . id => int NL . id => int }",
+                 {2, 5});
+    // Two statements, one match each.
+    expect_lexed("match a {\n.x => 1\n.y => 2\n}\nmatch b {\n.x => 1\n.y => 2\n}",
+                 "match id { . id => int NL . id => int } NL match id "
+                 "{ . id => int NL . id => int }",
+                 {2, 4, 6});
+    // A used match claims no second brace.
+    expect_shape("match a {\n.x => 1\n.y => 2\n}\nb {\nc\n.d\n}",
+                 "match id { . id => int NL . id => int } NL id { id . id }");
+}
+
+TEST(LexerNewlines, ABlockArmContinuesAChainWithALeadingDotAndTheNextArmStillBreaks) {
+    expect_lexed("match x {\n.a => {\nfoo\n.bar()\n}\n.b => 1\n}",
+                 "match id { . id => { id . id ( ) } NL . id => int }", {5});
+    // An if block in an arm is a plain brace as well.
+    expect_lexed("match x {\n.a => if c {\nb\n.d\n}\n.z => 1\n}",
+                 "match id { . id => if id { id . id } NL . id => int }", {5});
+}
+
+TEST(LexerNewlines, AStatementThatEndsInGreaterThanEndsAtTheBreak) {
+    expect_lexed("type Bytes = View<u8>\nconst x = 1", "type id = id < id > NL const id = int",
+                 {1});
+    expect_lexed("let ok = a >\nb", "let id = id > NL id", {1});
+}
+
+TEST(LexerNewlines, AClosingGreaterThanThatStartsALineIsJoinedOnlyInsideAParenOrBracket) {
+    // Inside ( the break is suppressed: the parameter list's type argument list may break.
+    expect_shape("fn f(x: View<u8\n>) { }", "fn id ( id : id < id > ) { }");
+    expect_shape("f(View<u8\n>)", "id ( id < id > )");
+    expect_shape("[View<u8\n>; 2]", "[ id < id > ; int ]");
+    // At the top level, and in a { block, the break is an nl before the >.
+    expect_lexed("type Bytes = View<u8\n>", "type id = id < id NL >", {1});
+    expect_lexed("{\nlet a: View<u8\n>\n}", "{ let id : id < id NL > }", {2});
+    // A type argument list can break after < and after a comma at the top level.
+    expect_shape("type T = Pair<\nu8,\nu16\n>", "type id = id < id , id NL >");
+    expect_shape("type T = Pair<\nu8,\nu16>", "type id = id < id , id >");
+}
+
+TEST(LexerNewlines, ASignatureMayBreakBeforeArrowAndThrowsAndAfterThem) {
+    expect_lexed("fn select_field(a: u8)\n-> u8\nthrows E {\nreturn 1\n}",
+                 "fn id ( id : id ) NL -> id NL throws id { return int }", {1, 2});
+    // throws is not a continuation token, so a break after it is an nl.
+    expect_shape("fn f(a: u8) ->\nu8 throws\nE {\n}", "fn id ( id : id ) -> id throws NL id { }");
+    // The nl is there for from, else, catch and { too: the parser, not the lexer, rejects them.
+    expect_shape("fn f(a: u8) -> u8\nfrom E {\n}", "fn id ( id : id ) -> id NL from id { }");
+    expect_shape("if a {\n}\nelse {\n}", "if id { } NL else { }");
+    expect_shape("a\ncatch b", "id NL catch id");
+    expect_shape("fn f()\n{\n}", "fn id ( ) NL { }");
+}
+
+TEST(LexerNewlines, ACatchBlockBeforeAnOperatorHasNoBreakInItsBraces) {
+    expect_shape("x catch { fallback() } + 1", "id catch { id ( ) } + int");
+    expect_shape("(x catch { fallback() }) + 1", "( id catch { id ( ) } ) + int");
+    EXPECT_EQ(bracket_operations_of("x catch { fallback() } + 1"), 4U);
+    EXPECT_EQ(bracket_operations_of("(x catch { fallback() }) + 1"), 6U);
+}
+
+TEST(LexerNewlines, BlankAndCommentOnlyLinesAndBlockCommentsCollapseIntoTheFirstBreak) {
+    expect_lexed("a\n\n// c\n/* d */\n/* e\nf */\nb", "id NL id", {1});
+    // A block comment with a line break counts as a break at its position, and the nl spans the
+    // first break in the comment.
+    expect_lexed("a /* x\ny */ b", "id NL id", {1});
+    expect_lexed("a /* x */\nb", "id NL id", {1});
+    expect_lexed("a\n/* x\ny */ b", "id NL id", {1});
+    expect_lexed("a /* \n\n */\n b", "id NL id", {1});
+    expect_lexed("a\nb /* x\ny */ c\nd", "id NL id NL id NL id", {1, 2, 3});
+    expect_lexed("a // c\n// d\nb", "id NL id", {1});
+    // A block comment with no break is whitespace.
+    expect_shape("a /* x */ b", "id id");
+    // A break in a block comment after a continuation token, or inside a paren, is suppressed.
+    expect_shape("a +/* x\ny */ b", "id + id");
+    expect_shape("f(a /* x\ny */ b)", "id ( id id )");
+    // A comment with a break does not hide a leading dot from rule 5.
+    expect_shape("a /* x\ny */ .b", "id . id");
+}
+
+TEST(LexerNewlines, TheNlSpanIsTheFirstBreakOfTheRun) {
+    expect_tokens("a\nb", {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 2), tok(Kind::ident, 2, 3)});
+    expect_tokens("a\r\nb", {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 3), tok(Kind::ident, 3, 4)});
+    expect_tokens("a\n\n\nb",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 2), tok(Kind::ident, 4, 5)});
+    expect_tokens("a\r\n\r\nb",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 3), tok(Kind::ident, 5, 6)});
+    // The first break of the run may be inside a block comment, or after one.
+    expect_tokens("a /* x\ny */ b",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 12, 13)});
+    expect_tokens("a /* x\r\ny */ b",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 8), tok(Kind::ident, 13, 14)});
+    expect_tokens("a /* x */\n/* y\n*/ b",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 9, 10), tok(Kind::ident, 18, 19)});
+    expect_tokens("a // c\nb",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 7, 8)});
+    // A byte order mark counts in the offsets.
+    expect_tokens("\xEF\xBB\xBF"
+                  "a\nb",
+                  {tok(Kind::ident, 3, 4), tok(Kind::nl, 4, 5), tok(Kind::ident, 5, 6)});
+}
+
+TEST(LexerNewlines, ALoneCarriageReturnIsNotALineBreak) {
+    expect_tokens("a\rb", {tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2), tok(Kind::ident, 2, 3)});
+    expect_tokens("a /* x\ry */ b", {tok(Kind::ident, 0, 1), tok(Kind::ident, 12, 13)});
+    // A CR before a CR LF is the lone one, and the CR LF after it is the break.
+    expect_tokens("a\r\r\nb", {tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2), tok(Kind::nl, 2, 4),
+                               tok(Kind::ident, 4, 5)});
+    // In a block comment a CR before the LF is part of the break, and one after it is not.
+    expect_tokens("a /* x\n\ry */ b",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 13, 14)});
+    expect_tokens("a /* \r\r\n */ b",
+                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 8), tok(Kind::ident, 12, 13)});
+    // A CR at the very end is an error, and no nl follows it.
+    expect_tokens("a\r", {tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2)});
+}
+
+// The decisions where the reference is silent, each pinned.
+TEST(LexerNewlines, AnErrorTokenIsAnOrdinaryTokenForTheRules) {
+    // An error token ends a line like any token: an nl follows it, and an nl precedes it.
+    expect_lexed("&\nb", "err NL id", {1});
+    expect_lexed("a\n&", "id NL err", {1});
+    expect_lexed("a\n&\nb", "id NL err NL id", {1, 2});
+    // It is not a continuation token, and it is not a dot.
+    expect_shape("a #\nb", "id err NL id");
+    expect_shape("a\n#b", "id NL err id");
+    // The first token of the file may be an error, and no nl precedes it.
+    expect_shape("\n&", "err");
+    // An unterminated string is an error token that stops before the break: the nl follows it.
+    expect_lexed("\"abc\nx", "err NL id", {1});
+    expect_lexed("\"abc\\\nx", "err NL id", {1});
+    expect_lexed("'x\ny", "err id NL id", {1});
+    // An unterminated block comment swallows its breaks: no nl is inside it or after it.
+    expect_shape("a /* x\n y", "id err");
+    expect_shape("a\n/* x\n y", "id NL err");
+}
+
+TEST(LexerNewlines, AKeywordLikeReturnEndsALineLikeAnyOtherToken) {
+    expect_lexed("return\nx", "return NL id", {1});
+    expect_shape("{ return\n}", "{ return }");
+    expect_shape("{ return\nx\n}", "{ return NL id }");
+}
+
+TEST(LexerNewlines, ACloserWithNoOpenerOrWithABraceInnermostKeepsTheNlBeforeIt) {
+    // Only } is exempt from a break before it. ) and ] are exempt only through rule 2, that is,
+    // when the innermost bracket is ( or [.
+    expect_shape("a\n)", "id NL )");
+    expect_shape("a\n]", "id NL ]");
+    expect_shape("{a\n)}", "{ id NL ) }");
+    expect_shape("{a\n]}", "{ id NL ] }");
+    expect_shape("(a\n)", "( id )");
+}
+
+// A closer that does not match the innermost bracket must leave the stack as it was, so that the
+// text after it is read as it would be without the closer. The one exception is } : it closes the
+// ( and [ that are still open inside its brace, because no } can sit in a ( in a valid file, and
+// the brace's lines should not be swallowed by a paren that was never closed.
+TEST(LexerNewlines, AnUnmatchedCloserIsIgnoredByTheStack) {
+    // ) with an empty stack, ] with a paren on top, ) with a bracket or a brace on top.
+    expect_shape(")\na", ") NL id");
+    expect_shape("( ]\na", "( ] id");
+    expect_shape("[ )\na", "[ ) id");
+    expect_shape("{ )\na\n}", "{ ) NL id }");
+    expect_shape("{ a\n)\nb\n}", "{ id NL ) NL id }");
+    expect_shape("( ) )\na", "( ) ) NL id");
+    // A } with no brace open pops nothing, even when parens are open.
+    expect_shape("}\na", "} NL id");
+    expect_shape("( }\na", "( } id");
+    expect_shape("[ ( }\na", "[ ( } id");
+}
+
+TEST(LexerNewlines, ACloseBraceClosesTheUnclosedParensAndBracketsInsideItsBrace) {
+    expect_shape("{ ( }\na", "{ ( } NL id");
+    expect_shape("{ [ ( }\na", "{ [ ( } NL id");
+    expect_shape("{ { ( }\na\n.b\n}", "{ { ( } NL id . id }");
+    // A match body is a brace for this.
+    expect_shape("match x { (\n.a }\nb", "match id { ( . id } NL id");
+    // A ) or ] still pops nothing through a brace.
+    expect_shape("( { )\na", "( { ) NL id");
+}
+
+TEST(LexerNewlines, BracketOperationsCountEveryPushAndPopThatHappens) {
+    EXPECT_EQ(bracket_operations_of(""), 0U);
+    EXPECT_EQ(bracket_operations_of("a b\nc"), 0U);
+    EXPECT_EQ(bracket_operations_of("("), 1U);
+    EXPECT_EQ(bracket_operations_of("()"), 2U);
+    EXPECT_EQ(bracket_operations_of("([{}])"), 6U);
+    EXPECT_EQ(bracket_operations_of("match x { }"), 2U);
+    EXPECT_EQ(bracket_operations_of("f(a\nb)"), 2U);
+    // An unmatched closer is not an operation.
+    EXPECT_EQ(bracket_operations_of(")"), 0U);
+    EXPECT_EQ(bracket_operations_of("}"), 0U);
+    EXPECT_EQ(bracket_operations_of("}{"), 1U);
+    EXPECT_EQ(bracket_operations_of("( ]"), 1U);
+    EXPECT_EQ(bracket_operations_of("( { )"), 2U);
+    EXPECT_EQ(bracket_operations_of("[ )"), 1U);
+    EXPECT_EQ(bracket_operations_of("( [ ) ]"), 3U);
+    EXPECT_EQ(bracket_operations_of("[ }"), 1U);
+    EXPECT_EQ(bracket_operations_of("{{}"), 3U);
+    // A } that closes parens inside its brace counts each pop.
+    EXPECT_EQ(bracket_operations_of("{ ( }"), 4U);
+    EXPECT_EQ(bracket_operations_of("{ ( [ ( }"), 8U);
+    EXPECT_EQ(bracket_operations_of("{ { ( }\na\n.b\n}"), 6U);
+    // Brackets in a comment, a string or an error are not brackets.
+    EXPECT_EQ(bracket_operations_of("// ( { [\n\"(\" /* ) */ '(' &"), 0U);
+}
+
+// The count of units of the deep and long inputs below. The scan is one pass, so doubling the
+// count doubles bytes_examined.
+constexpr std::size_t kHuge = 100000;
+
+// Lexes make(kHuge) and make(2 * kHuge), where make(count) is count units of some input. Each
+// bytes_examined stays within four steps a byte, and doubling the count doubles it. Returns the
+// first result.
+template <typename Make> [[nodiscard]] nex::LexResult expect_linear_in_count(Make make) {
+    const std::string small = make(kHuge);
+    const std::string large = make(2 * kHuge);
+    nex::LexResult small_result = lex_text(small);
+    const nex::LexResult large_result = lex_text(large);
+    const auto small_count = small_result.stats.bytes_examined;
+    const auto large_count = large_result.stats.bytes_examined;
+    EXPECT_LE(small_count, 4 * small.size());
+    EXPECT_LE(large_count, 4 * large.size());
+    const double ratio = static_cast<double>(large_count) / static_cast<double>(small_count);
+    EXPECT_GT(ratio, 1.9);
+    EXPECT_LT(ratio, 2.1);
+    return small_result;
+}
+
+[[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
+    std::string text;
+    text.reserve(unit.size() * count);
+    for (std::size_t index = 0; index < count; ++index) {
+        text += unit;
+    }
+    return text;
+}
+
+[[nodiscard]] std::ptrdiff_t count_kind(const nex::LexResult& result, Kind kind) {
+    return std::ranges::count(result.tokens, kind, &Token::kind);
+}
+
+TEST(LexerNewlines, ManyLinesAreLinear) {
+    const nex::LexResult lf =
+        expect_linear_in_count([](std::size_t count) { return repeated("a\n", count); });
+    // The break after the last name is no nl: 100,000 names and 99,999 breaks.
+    EXPECT_EQ(count_kind(lf, Kind::nl), 99999);
+    EXPECT_EQ(count_kind(lf, Kind::ident), 100000);
+    const nex::LexResult crlf =
+        expect_linear_in_count([](std::size_t count) { return repeated("a\r\n", count); });
+    EXPECT_EQ(count_kind(crlf, Kind::nl), 99999);
+    // Blank lines and comments collapse into one nl, and are still read once.
+    const nex::LexResult blank = expect_linear_in_count(
+        [](std::size_t count) { return "a" + repeated("\n\n// c\n/* d\n*/\n", count) + "b"; });
+    EXPECT_EQ(count_kind(blank, Kind::nl), 1);
+}
+
+TEST(LexerNewlines, ADeepStackOfParensAndBracketsIsOneOperationAnOpener) {
+    const nex::LexResult open =
+        expect_linear_in_count([](std::size_t count) { return repeated("(", count); });
+    EXPECT_EQ(open.stats.bracket_operations, kHuge);
+    EXPECT_EQ(open.tokens.size(), kHuge + 1);
+    // Closed again, one pop each.
+    const nex::LexResult closed = expect_linear_in_count(
+        [](std::size_t count) { return repeated("(", count) + repeated(")", count); });
+    EXPECT_EQ(closed.stats.bracket_operations, 2 * kHuge);
+    // Every break in them is suppressed.
+    const nex::LexResult lines =
+        expect_linear_in_count([](std::size_t count) { return repeated("[\n", count); });
+    EXPECT_EQ(lines.stats.bracket_operations, kHuge);
+    EXPECT_EQ(count_kind(lines, Kind::nl), 0);
+}
+
+TEST(LexerNewlines, ADeepStackOfBracesIsOneOperationAnOpener) {
+    const nex::LexResult open =
+        expect_linear_in_count([](std::size_t count) { return repeated("{", count); });
+    EXPECT_EQ(open.stats.bracket_operations, kHuge);
+    const nex::LexResult lines =
+        expect_linear_in_count([](std::size_t count) { return repeated("{\n", count); });
+    EXPECT_EQ(lines.stats.bracket_operations, kHuge);
+    EXPECT_EQ(count_kind(lines, Kind::nl), 0);
+    // One } closes every ( open inside its brace: each is popped once, so this is still linear.
+    const nex::LexResult healed =
+        expect_linear_in_count([](std::size_t count) { return "{" + repeated("(", count) + "}"; });
+    EXPECT_EQ(healed.stats.bracket_operations, 2 * (kHuge + 1));
+}
+
+// A match keyword that finds no brace is one increment of the counter of its own bracket, and is
+// never looked at again: no rescan, so n of them are n steps.
+TEST(LexerNewlines, ManyMatchKeywordsThatNeverMeetABraceAreLinear) {
+    const nex::LexResult result =
+        expect_linear_in_count([](std::size_t count) { return repeated("match ", count); });
+    EXPECT_EQ(count_kind(result, Kind::kw_match), static_cast<std::ptrdiff_t>(kHuge));
+    EXPECT_EQ(result.stats.bracket_operations, 0U);
+    // With a line break after each: match ends a line like any word, so the breaks are nl tokens.
+    const nex::LexResult lines =
+        expect_linear_in_count([](std::size_t count) { return repeated("match\n", count); });
+    EXPECT_EQ(count_kind(lines, Kind::kw_match), static_cast<std::ptrdiff_t>(kHuge));
+    EXPECT_EQ(count_kind(lines, Kind::nl), static_cast<std::ptrdiff_t>(kHuge - 1));
+    EXPECT_EQ(lines.stats.bracket_operations, 0U);
+}
+
+// A match keyword is counted at its own bracket depth, so n nested "match {" make n match bodies,
+// and a line that starts with . in the innermost is an arm: one nl. With one brace more, the last
+// brace has no match to claim it, and the dot joins. Both are linear.
+TEST(LexerNewlines, ManyNestedMatchBodiesAreClaimedInLinearTime) {
+    const nex::LexResult claimed = expect_linear_in_count(
+        [](std::size_t count) { return repeated("match { ", count) + "a\n.b"; });
+    EXPECT_EQ(count_kind(claimed, Kind::nl), 1);
+    EXPECT_EQ(claimed.stats.bracket_operations, kHuge);
+    const nex::LexResult one_more = expect_linear_in_count(
+        [](std::size_t count) { return repeated("match { ", count) + "{ a\n.b"; });
+    EXPECT_EQ(count_kind(one_more, Kind::nl), 0);
+    EXPECT_EQ(one_more.stats.bracket_operations, kHuge + 1);
+    // n matches at one depth and n braces after them claim only the first brace: the others are
+    // inside it, at another depth.
+    const nex::LexResult flat = expect_linear_in_count([](std::size_t count) {
+        return repeated("match ", count) + repeated("{ ", count) + "a\n.b";
+    });
+    EXPECT_EQ(count_kind(flat, Kind::nl), 0);
+    EXPECT_EQ(flat.stats.bracket_operations, kHuge);
+}
+
+// The tokens after which the lexer must emit no nl, by kind, listed again here on purpose so that
+// the property below does not use the lexer's own table.
+constexpr std::array kContinuationKinds{
+    Kind::comma,       Kind::dot,           Kind::arrow,         Kind::fat_arrow,
+    Kind::equal,       Kind::colon,         Kind::kw_from,       Kind::kw_catch,
+    Kind::dot_dot,     Kind::plus,          Kind::minus,         Kind::star,
+    Kind::slash,       Kind::percent,       Kind::equal_equal,   Kind::bang_equal,
+    Kind::less,        Kind::less_equal,    Kind::greater_equal, Kind::amp_amp,
+    Kind::pipe_pipe,   Kind::plus_equal,    Kind::minus_equal,   Kind::star_equal,
+    Kind::slash_equal, Kind::percent_equal,
+};
+
+// What every nl of every source satisfies, whatever the brackets are: it is not first, not last,
+// not next to another nl (lex_text checks those), it does not follow a continuation token or {,
+// it does not precede }, and it spans the first break of its run: an LF, or a CR LF, with no LF
+// between the token before it and its first byte. And the stack's count: each opener is pushed
+// once and popped at most once.
+// The nl at index spans a break, the first of its run: nothing between the token before it and its
+// first byte is an LF.
+void expect_nl_spans_first_break(std::string_view text, const Token& before, const Token& nl) {
+    const std::string_view line_break = text.substr(nl.begin, nl.end - nl.begin);
+    EXPECT_TRUE(line_break == "\n" || line_break == "\r\n") << hex(text);
+    EXPECT_FALSE(text.substr(before.end, nl.begin - before.end).contains('\n')) << hex(text);
+}
+
+void expect_nl_token_properties(std::string_view text, const std::vector<Token>& tokens,
+                                std::size_t index) {
+    ASSERT_GT(index, 0U);
+    ASSERT_LT(index + 1, tokens.size());
+    const Token& before = tokens[index - 1];
+    EXPECT_NE(before.kind, Kind::l_brace) << hex(text);
+    EXPECT_NE(tokens[index + 1].kind, Kind::r_brace) << hex(text);
+    EXPECT_FALSE(std::ranges::contains(kContinuationKinds, before.kind)) << hex(text);
+    expect_nl_spans_first_break(text, before, tokens[index]);
+}
+
+[[nodiscard]] bool is_opener(Kind kind) {
+    return kind == Kind::l_paren || kind == Kind::l_bracket || kind == Kind::l_brace;
+}
+
+void expect_newline_properties(std::string_view text, const nex::LexResult& result) {
+    for (std::size_t index = 0; index < result.tokens.size(); ++index) {
+        if (result.tokens[index].kind == Kind::nl) {
+            expect_nl_token_properties(text, result.tokens, index);
+        }
+    }
+    const auto openers = static_cast<std::uint64_t>(std::ranges::count_if(
+        result.tokens, [](const Token& token) { return is_opener(token.kind); }));
+    EXPECT_GE(result.stats.bracket_operations, openers) << hex(text);
+    EXPECT_LE(result.stats.bracket_operations, 2 * openers) << hex(text);
+}
+
+TEST(LexerNewlines, RandomSourcesPlaceTheirNlTokensByTheRules) {
+    std::seed_seq seed{0x6E6C31U, 0x726E64U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        const std::string text = random_source(rng);
+        expect_newline_properties(text, lex_text(text));
+    }
+}
+
+// Pieces that make brackets, match, catch, dots and the continuation tokens meet at random.
+constexpr std::array kSoupPieces{
+    "a",    "x", "1", "match", "catch", "from",    "return",   "(",  ")",  "[",
+    "]",    "{", "}", ".",     "..",    ",",       "=>",       "=",  "->", ":",
+    "+",    ">", "|", "||",    "// c",  "/* c */", "/* c\n*/", "\n", "\n", "\n",
+    "\r\n", " ", " ", "\r",    "\"",    "&",       "'",
+};
+
+[[nodiscard]] std::string random_soup(std::mt19937_64& rng) {
+    const std::size_t count = rng() % 41U;
+    std::string text;
+    for (std::size_t index = 0; index < count; ++index) {
+        text += kSoupPieces.at(rng() % kSoupPieces.size());
+        if ((rng() % 3U) == 0U) {
+            text += ' ';
+        }
+    }
+    return text;
+}
+
+TEST(LexerNewlines, RandomTokenSoupsPlaceTheirNlTokensByTheRules) {
+    std::seed_seq seed{0x736F75U, 0x703233U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        const std::string text = random_soup(rng);
+        expect_newline_properties(text, lex_text(text));
+    }
+}
+
+// The same source in LF and in CR LF form: the same tokens at shifted offsets. Lone CRs are left
+// out, because the conversion adds a CR before every LF and would turn one into a CR LF break.
+TEST(LexerNewlines, RandomSoupsGiveTheSameTokensInLfAndCrlfForm) {
+    std::seed_seq seed{0x63726C66U, 0x323032U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 5000; ++round) {
+        std::string text = random_soup(rng);
+        std::erase(text, '\r');
+        const std::vector<Token> lf_tokens = tokens_of(text);
+        EXPECT_EQ(tokens_of(crlf_form(text)), crlf_tokens(text, lf_tokens)) << hex(text);
     }
 }
 

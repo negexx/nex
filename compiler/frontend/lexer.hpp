@@ -3,6 +3,11 @@
 // most one diagnostic of its own. The file's first ill-formed UTF-8 sequence always has its
 // diagnostic, at its lead byte, even inside a token that has a problem of its own, and no later
 // one has a diagnostic.
+//
+// A line break yields an nl token unless a rule of the reference's "Newlines and statement
+// continuation" suppresses it (ADR 0005). The lexer applies them with a stack of the open brackets,
+// the token before the break and the token after it. An nl spans the first line break of its run of
+// breaks, blanks and comments: an LF, or a CR LF. A CR with no LF is not a line break.
 #pragma once
 
 #include "frontend/token.hpp"
@@ -23,7 +28,8 @@ struct LexStats {
     // adapter. The count is the same on every machine and run, and at most a small constant times
     // the file size, which is what a linear-time test needs.
     std::uint64_t bytes_examined{};
-    // Pushes and pops of the bracket stack. Always 0 until the lexer has a bracket stack (step 3).
+    // Pushes and pops of the bracket stack that happened: one for each ( [ or { and one for each
+    // bracket that a closer popped. A closer that pops nothing counts none.
     std::uint64_t bracket_operations{};
 };
 

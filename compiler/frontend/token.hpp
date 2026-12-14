@@ -83,7 +83,8 @@ enum class TokenKind {
     reserved_word,
     // The lone "_".
     underscore,
-    // A line break that ends a statement or an item.
+    // A line break that no newline rule suppresses (see lexer.hpp). It spans the first line break
+    // of its run: an LF, or a CR LF. It is never first, never last and never next to another nl.
     nl,
     // A malformed run of source. It has at most one diagnostic of its own. It also has the file's
     // first ill-formed UTF-8 diagnostic when it holds that byte, and no later ill-formed byte has
