@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "nex",
+  "version-semver": "0.0.0",
+  "description": "Nex compiler. The default manifest holds test libraries only; the native feature holds the libraries LLVM needs.",
+  "builtin-baseline": "3e169054dfb52ed75fa3159a81282db4b401ae03",
+  "dependencies": [
+    "gtest",
+    "nlohmann-json",
+    "json-schema-validator"
+  ],
+  "features": {
+    "native": {
+      "description": "Libraries that the LLVM development package links (slice 10). Not needed by the LLVM-free checker build.",
+      "dependencies": [
+        "zlib",
+        "zstd",
+        "libxml2"
+      ]
+    }
+  },
+  "overrides": [
+    { "name": "gtest", "version-semver": "1.17.0", "port-version": 3 },
+    { "name": "nlohmann-json", "version-semver": "3.12.0", "port-version": 2 },
+    { "name": "json-schema-validator", "version": "2.4.0" },
+    { "name": "zlib", "version": "1.3.2", "port-version": 1 },
+    { "name": "zstd", "version": "1.5.7" },
+    { "name": "libxml2", "version": "2.15.3" }
+  ]
+}

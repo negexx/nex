@@ -5,3 +5,5 @@
 *.cmd text eol=crlf
 # Conformance fixtures keep their exact bytes, so the CRLF fixture stays CRLF.
 tests/conformance/tools/fixtures/** -text
+# End-to-end fixtures hold bytes that are not UTF-8 on purpose.
+tests/e2e/fixtures/** -text

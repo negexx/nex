@@ -1,6 +1,6 @@
 # Nex compiler architecture
 
-**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. No compiler targets have been implemented yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
+**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Slice 2 has implemented the build, the source map, diagnostics and the `nex check` driver shell; there is no language checker or compiler yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
@@ -68,25 +68,27 @@ Keep LLVM headers, compile definitions, handles and library version checks in `n
 | Native output | LLVM C++ API and platform driver with LLD preferred where verified, otherwise the platform linker | Slice 10. Record the SDK, runtime and linker used by each target |
 | Measurement | CTest correctness fixtures and optional Google Benchmark for C++ components | Keep compiler measurements separate from the common C, C++, Rust and Nex application harness |
 
-The commands below are the **planned build interface** once the corresponding slices exist. Run them from the repository root in an initialized developer shell. Use `target_compile_features` with `cxx_std_23`, disable compiler extensions and probe required library features. CMake's host build type controls the compiler binary. Nex's own build profiles control the code that binary emits.
+The commands below are the build interface. Slice 2 implements the checker build; the native build is slice 10. Run them from the repository root in an initialized developer shell. The project uses `target_compile_features` with `cxx_std_23`, disables compiler extensions and probes required library features. CMake's host build type controls the compiler binary. Nex's own build profiles control the code that binary emits.
 
 ### Checker build
 
 From slice 2, the default `NEX_ENABLE_LLVM=OFF` configuration must skip LLVM discovery entirely. From slice 8, `nex check` performs ownership checking. A checker-only driver should explain how to enable native output when asked to build an executable.
 
 ```sh
-cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_ENABLE_LLVM=OFF
-cmake --build build/check
-ctest --test-dir build/check --output-on-failure --no-tests=error
+cmake --preset clang-cl-debug
+cmake --build --preset clang-cl-debug
+ctest --preset clang-cl-debug
 ```
+
+The presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
 
 On Windows, verify that the active compiler, standard library headers and x64 libraries come from the same MSVC toolset version. If the debug database service fails with C1902, try `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` in a fresh configuration using CMake 3.25 or newer with policy CMP0141 set to NEW.
 
-**Local probe, 12 December 2026.** A standalone CMake project using MSVC 19.52, CMake 4.3.3 and Ninja 1.13.2 compiled and ran a CTest case exercising `std::expected`, `std::variant`, `std::span` and PMR storage. The temporary developer shell needed matching MSVC header and library paths and embedded debug information. CMake selected MSVC's latest language mode for `cxx_std_23`. Keep source within C++23 and verify portability with a second compiler. At that time CMake did not discover an LLVM package. See the verified toolchain below.
+**Local probe, 12 December 2026.** A standalone CMake project using MSVC 19.52, CMake 4.3.3 and Ninja 1.13.2 compiled and ran a CTest case exercising `std::expected`, `std::variant`, `std::span` and PMR storage. The temporary developer shell needed matching MSVC header and library paths and embedded debug information. CMake selected MSVC's latest language mode for `cxx_std_23`, which is the C++26 draft; the repository overrides it to `/std:c++23preview` and a test asserts `__cplusplus == 202302`. Keep source within C++23 and verify portability with a second compiler. At that time CMake did not discover an LLVM package. See the verified toolchain below.
 
 ### Verified local toolchain
 
-Recorded 12 December 2026 on Windows 11 x86-64. A throwaway probe outside the repository built a checked 32-bit addition with LLVM's C++ API, passed the LLVM verifier, emitted an x86-64 COFF object (`addl`, `jo`, `ud2`) and linked it into a separately compiled C host. The input `2 + 3` printed `5`. The input `2147483647 + 1` terminated with `0xC000001D` (illegal instruction), the trap. The result held with `clang-cl` 23.1.7 in Release and with MSVC `cl` 19.51 in Debug. No repository tests have run on this setup yet.
+Recorded 12 December 2026 on Windows 11 x86-64. A throwaway probe outside the repository built a checked 32-bit addition with LLVM's C++ API, passed the LLVM verifier, emitted an x86-64 COFF object (`addl`, `jo`, `ud2`) and linked it into a separately compiled C host. The input `2 + 3` printed `5`. The input `2147483647 + 1` terminated with `0xC000001D` (illegal instruction), the trap. The result held with `clang-cl` 23.1.7 in Release and with MSVC `cl` 19.51 in Debug. Slice 2 later ran the repository's tests on this setup with the presets above.
 
 | Component | Version | Notes |
 |---|---|---|

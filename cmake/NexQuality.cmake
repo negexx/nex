@@ -1,0 +1,93 @@
+# format-check and tidy: the C++ gate of docs/contracts/cpp-style.md, as build targets.
+# Both tools are pinned to the LLVM release of the verified toolchain because their output
+# changes between releases. They are found on PATH.
+
+set(NEX_CLANG_TOOLS_VERSION 23.1.7)
+
+# Every C++ file the project owns, except fixtures (they are test data, not C++).
+file(GLOB_RECURSE NEX_CXX_SOURCES CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/compiler/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/*.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/*.cpp")
+file(GLOB_RECURSE NEX_CXX_HEADERS CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/compiler/*.hpp"
+    "${PROJECT_SOURCE_DIR}/tools/*.hpp"
+    "${PROJECT_SOURCE_DIR}/tests/*.hpp")
+list(FILTER NEX_CXX_SOURCES EXCLUDE REGEX "/fixtures/")
+list(FILTER NEX_CXX_HEADERS EXCLUDE REGEX "/fixtures/")
+
+# Defines a target that fails with a reason, so that a missing or wrong tool is never a pass.
+function(nex_unavailable_target name reason)
+    add_custom_target(${name}
+        COMMAND ${CMAKE_COMMAND} -E echo "${name}: ${reason}"
+        COMMAND ${CMAKE_COMMAND} -E false
+        VERBATIM)
+endfunction()
+
+# Sets <result> to the tool's path, or to NOTFOUND with <result>_REASON explaining why.
+function(nex_find_clang_tool result tool)
+    # Look again on every configure, so that fixing PATH takes effect without --fresh.
+    unset(NEX_${tool}_PROGRAM CACHE)
+    find_program(NEX_${tool}_PROGRAM NAMES ${tool})
+    if(NOT NEX_${tool}_PROGRAM)
+        set(${result} NOTFOUND PARENT_SCOPE)
+        set(${result}_REASON "${tool} ${NEX_CLANG_TOOLS_VERSION} not found on PATH" PARENT_SCOPE)
+        return()
+    endif()
+    execute_process(COMMAND "${NEX_${tool}_PROGRAM}" --version
+        RESULT_VARIABLE version_status
+        OUTPUT_VARIABLE version_text OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT version_status EQUAL 0)
+        set(${result} NOTFOUND PARENT_SCOPE)
+        set(${result}_REASON "${NEX_${tool}_PROGRAM} cannot run (${version_status})" PARENT_SCOPE)
+        return()
+    endif()
+    string(REPLACE "." "\\." version_pattern "${NEX_CLANG_TOOLS_VERSION}")
+    if(NOT version_text MATCHES "version ${version_pattern}([^0-9.]|$)")
+        set(${result} NOTFOUND PARENT_SCOPE)
+        set(${result}_REASON
+            "${NEX_${tool}_PROGRAM} is not version ${NEX_CLANG_TOOLS_VERSION}; put that release first on PATH"
+            PARENT_SCOPE)
+        return()
+    endif()
+    set(${result} "${NEX_${tool}_PROGRAM}" PARENT_SCOPE)
+endfunction()
+
+nex_find_clang_tool(NEX_CLANG_FORMAT clang-format)
+if(NEX_CLANG_FORMAT)
+    add_custom_target(format-check
+        COMMAND "${NEX_CLANG_FORMAT}" --dry-run --Werror ${NEX_CXX_SOURCES} ${NEX_CXX_HEADERS}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        COMMENT "clang-format --dry-run --Werror on every project source"
+        USES_TERMINAL VERBATIM)
+else()
+    nex_unavailable_target(format-check "${NEX_CLANG_FORMAT_REASON}")
+endif()
+
+# clang-tidy reads compile_commands.json, so it needs the compile lines of a Windows-style
+# compiler (cl or clang-cl) in a shell where the MSVC environment is set. Use a clang-cl or
+# msvc preset. The other presets get a tidy target that says so and fails.
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    nex_find_clang_tool(NEX_CLANG_TIDY clang-tidy)
+    # clang-tidy compiles each file it checks, so it cannot check a file of another platform: it is
+    # not in the compile database and the host headers lack its names (SIGPIPE on Windows). Such a
+    # file keeps format-check, and tidy checks it on its own platform.
+    set(NEX_TIDY_SOURCES ${NEX_CXX_SOURCES})
+    if(WIN32)
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_posix\\.cpp$")
+    else()
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_windows\\.cpp$")
+    endif()
+    if(NEX_CLANG_TIDY)
+        add_custom_target(tidy
+            COMMAND "${NEX_CLANG_TIDY}" -p "${CMAKE_BINARY_DIR}" --quiet ${NEX_TIDY_SOURCES}
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            COMMENT "clang-tidy on every project source of this platform"
+            USES_TERMINAL VERBATIM)
+    else()
+        nex_unavailable_target(tidy "${NEX_CLANG_TIDY_REASON}")
+    endif()
+else()
+    nex_unavailable_target(tidy
+        "needs the compile commands of cl or clang-cl; use a clang-cl or msvc preset")
+endif()

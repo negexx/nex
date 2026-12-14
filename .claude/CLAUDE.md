@@ -25,15 +25,19 @@ See the [language reference](../docs/language/reference.md), [feature status](..
 
 ## Commands
 
-The repository has no compiler yet. The only code is the corpus checker `corpus_lint` under `tests/conformance/tools/`; its strict build, test and run commands are in [the conformance README](../tests/conformance/README.md), and it must pass on the corpus before a corpus change is done. Once slice 2 adds the root CMake project, use these planned commands in a configured C++23 developer shell.
+The root CMake project builds `nex_support` (source map, diagnostics, text and JSON rendering) and the `nex` driver, which so far runs only `nex check [--json] <file>` (file read, UTF-8 check). There is no language checker yet. The conformance corpus is still checked only by `corpus_lint`, which CTest now builds and runs as `corpus_lint_test` and `corpus_lint_corpus`; its hand build is in [the conformance README](../tests/conformance/README.md).
+
+Requirements, all on Windows x86-64 for now (the presets have a Windows condition): CMake 3.28 or newer, Ninja, a vcpkg checkout with `VCPKG_ROOT` set to it, and a shell where the MSVC environment is set up (`vcvars64.bat`) for `clang-cl-*` and `msvc-*`. Presets: `clang-cl-debug` (the default), `clang-cl-release`, `msvc-debug`, `msvc-release`, `gcc-debug`, `gcc-release` (MinGW g++). Use the pinned LLVM 23.1.7 tools first on `PATH`; `format-check` and `tidy` stop with a message on any other `clang-format` or `clang-tidy` version.
 
 ```sh
-cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_ENABLE_LLVM=OFF
-cmake --build build/check
-ctest --test-dir build/check --output-on-failure --no-tests=error
+cmake --preset clang-cl-debug
+cmake --build --preset clang-cl-debug
+ctest --preset clang-cl-debug
+cmake --build --preset clang-cl-debug --target format-check
+cmake --build --preset clang-cl-debug --target tidy
 ```
 
-See the architecture for the separate native configuration in slice 10. CTest tests the compiler. The planned `nex test` command tests Nex packages.
+`tidy` needs a `clang-cl-*` or `msvc-*` preset (it reads that compile database) and takes minutes on `msvc-*`. A configure installs the test libraries through vcpkg (GoogleTest, nlohmann-json, json-schema-validator; versions pinned in `vcpkg.json`). Without vcpkg, `cmake -S . -B build/lib -G Ninja -DNEX_BUILD_TESTS=OFF` builds only the library and the driver. The `native` vcpkg feature (zlib, zstd, libxml2) is for slice 10 and is not used by any target yet. `NEX_ENABLE_LLVM=ON` stops at configure until slice 10; see the architecture for that configuration. CTest tests the compiler. The planned `nex test` command tests Nex packages.
 
 ## Model routing
 
