@@ -36,8 +36,7 @@ struct CheckRun {
                                  std::uintmax_t limit = kSourceSizeLimit);
 
 // The NX0002 diagnostic for a file of size bytes, or nothing when a 32-bit byte offset can address
-// the whole file. A test seam: it pins the 4 GiB boundary without such a file. run_check decides
-// with size > limit before it reads, and the default limit is the same 4294967295.
+// the whole file. This also covers a stream read with a custom limit above the offset bound.
 [[nodiscard]] std::optional<Diagnostic> too_large_diagnostic(std::string_view path,
                                                              std::uintmax_t size);
 
@@ -63,6 +62,8 @@ using ReadError = std::variant<std::error_code, TextTooLarge, TextEndedEarly>;
 // one chunk beyond the limit is read. expected_size is the size measured before the read: a text
 // of fewer bytes is an error, because a file buffer that hits an I/O error ends the stream as if
 // the file had ended. A file that grew is read up to the limit.
+// Linear in bytes read. Storage covers the larger of the bytes retained and the measured size
+// when the latter fits both the limit and the offset range, plus a fixed-size chunk.
 [[nodiscard]] std::expected<std::string, ReadError>
 read_bounded(std::istream& input, std::uintmax_t expected_size, std::uintmax_t limit);
 

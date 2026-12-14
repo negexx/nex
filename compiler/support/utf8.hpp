@@ -13,6 +13,9 @@ namespace nex {
 // The byte order mark U+FEFF as UTF-8: EF BB BF.
 inline constexpr std::string_view kByteOrderMark{"\xEF\xBB\xBF"};
 
+// UTF-8 encoding of U+FFFD, used by both diagnostic renderers.
+inline constexpr std::string_view kReplacementCharacter{"\xEF\xBF\xBD"};
+
 // A continuation byte is 10xxxxxx (80 to BF). It can only follow a lead byte.
 [[nodiscard]] constexpr bool is_continuation_byte(char byte) noexcept {
     return (static_cast<std::uint8_t>(byte) & 0xC0U) == 0x80U;

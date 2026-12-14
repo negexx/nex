@@ -21,6 +21,9 @@ namespace nex {
 // U+FFFD. So a line feed in them stays on one line. A source line gets the same treatment, except
 // that a tab stays a tab. A span far into a long line shows a window of at most 240 cells of that
 // line, with three dots where cells are left out, and its carets sit under the window's cells.
+//
+// Time is linear in bytes processed plus one resolve per span. The source window has a
+// fixed byte bound. Extra space beyond the result is linear in the largest related list.
 [[nodiscard]] std::string render_text(const SourceMap& map,
                                       std::span<const Diagnostic> diagnostics);
 

@@ -49,7 +49,7 @@ private:
     }
     std::ostringstream text;
     text << input.rdbuf();
-    nlohmann::json document = nlohmann::json::parse(text.str(), nullptr, false);
+    nlohmann::json document = nlohmann::json::parse(text.view(), nullptr, false);
     if (document.is_discarded()) {
         return std::nullopt;
     }

@@ -14,8 +14,8 @@
 
 namespace {
 
-// The status of an internal failure, EX_SOFTWARE of sysexits.h. Outside the 0 to 2 that the
-// contract names, so that a failure is never read as a diagnostic.
+// The status of an internal failure, EX_SOFTWARE of sysexits.h. Outside the 0, 1 and 2 that
+// run_check returns, so that a failure is never read as a diagnostic or a usage error.
 constexpr int kInternalStatus = 70;
 
 // Writes the bytes to the stream as they are. False when the write fails: fwrite stores fewer
@@ -31,17 +31,15 @@ constexpr int kInternalStatus = 70;
 
 // Tells the user about a failure on standard error. It is best effort, and it never throws: the
 // failed stream may be standard error itself.
-void report(std::string_view message) { static_cast<void>(write_bytes(stderr, message)); }
+void report(std::string_view message) noexcept { static_cast<void>(write_bytes(stderr, message)); }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
         const std::span<char*> raw{argv, static_cast<std::size_t>(argc)};
-        std::vector<std::string_view> arguments;
-        for (const char* argument : raw | std::views::drop(1)) {
-            arguments.emplace_back(argument);
-        }
+        const auto arguments =
+            raw | std::views::drop(1) | std::ranges::to<std::vector<std::string_view>>();
         const nex::CheckRun run = nex::run_check(arguments);
         // Each stream is set to binary mode only when this run writes to it. A text run writes
         // standard error alone, so a closed standard output does not fail it.

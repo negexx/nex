@@ -42,6 +42,25 @@ void expect_numbered_file(const nex::SourceMap& map, nex::FileId id, std::size_t
     EXPECT_EQ(map.locate(id, static_cast<std::uint32_t>(body.size())), at(2, 1));
 }
 
+// U+1F600 as UTF-8, a four-byte code point.
+constexpr std::string_view kGrinning{"\xF0\x9F\x98\x80"};
+
+// count copies of unit.
+[[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
+    std::string out;
+    out.reserve(unit.size() * count);
+    for (std::size_t index = 0; index < count; ++index) {
+        out += unit;
+    }
+    return out;
+}
+
+// A line of 4100 bytes with its LF: 4094 'a', U+1F600 at bytes 4094 to 4097, so that byte 4096 is
+// inside it, and 'b'. The code point is cell 4095 and the 'b' is cell 4096.
+[[nodiscard]] std::string straddling_line() {
+    return std::format("{}{}b\n", std::string(4094, 'a'), kGrinning);
+}
+
 }  // namespace
 
 TEST(SourceMap, TwoFilesKeepIndependentLines) {
@@ -480,4 +499,54 @@ TEST(SourceMap, BomOnlyFileHasOneColumnAtEveryOffset) {
     EXPECT_EQ(map.locate(file, 0), at(1, 1));
     EXPECT_EQ(map.locate(file, 2), at(1, 1));
     EXPECT_EQ(map.locate(file, 3), at(1, 1));  // end of file, after the BOM: no cell
+}
+
+TEST(SourceMap, FourByteCodePointAcrossByte4096OnEachOfSeveralLongLines) {
+    constexpr std::uint32_t kLineBytes = 4100;
+    nex::SourceMap map;
+    const auto file = map.add("long.nex", repeated(straddling_line(), 3)).value();
+
+    EXPECT_EQ(map.line_count(file).value(), 4U);
+    for (std::uint32_t line = 1; line <= 3; ++line) {
+        SCOPED_TRACE(line);
+        const std::uint32_t start = (line - 1U) * kLineBytes;
+        EXPECT_EQ(map.line_text(file, line).value().size(), 4099U);
+        EXPECT_EQ(map.locate(file, start + 4093U), at(line, 4094));  // the last 'a'
+        EXPECT_EQ(map.locate(file, start + 4094U), at(line, 4095));  // lead byte
+        EXPECT_EQ(map.locate(file, start + 4095U), at(line, 4095));
+        EXPECT_EQ(map.locate(file, start + 4096U), at(line, 4095));  // byte 4096 of the line
+        EXPECT_EQ(map.locate(file, start + 4097U), at(line, 4095));  // last byte
+        EXPECT_EQ(map.locate(file, start + 4098U), at(line, 4096));  // 'b'
+        EXPECT_EQ(map.locate(file, start + 4099U), at(line, 4097));  // LF
+        EXPECT_EQ(map.locate(file, start + kLineBytes), at(line + 1U, 1));
+    }
+}
+
+TEST(SourceMap, CheckpointsExcludeTheInitialBomAndTheCrLfTerminator) {
+    nex::SourceMap map;
+    // The second line starts with two stray continuation bytes. Its columns start over at 1.
+    const std::string line = repeated("\xC3\xA9", 4096);
+    const auto file = map.add("mixed.nex", "\xEF\xBB\xBF" + line + "\r\n\x80\x80" + line).value();
+    EXPECT_EQ(map.locate(file, 4099), at(1, 2049));
+    EXPECT_EQ(map.locate(file, 4100), at(1, 2049));
+    EXPECT_EQ(map.locate(file, 8195), at(1, 4097));
+    EXPECT_EQ(map.locate(file, 8196), at(1, 4097));
+    EXPECT_EQ(map.locate(file, 8197), at(2, 1));
+    EXPECT_EQ(map.locate(file, 8199), at(2, 3));
+    EXPECT_EQ(map.locate(file, 16391), at(2, 4099));
+}
+
+TEST(SourceMap, FarApartLookupsOnOneLongMixedWidthLine) {
+    constexpr std::size_t kCells = 20000;
+    nex::SourceMap map;
+    const auto file = map.add("long.nex", repeated("\xC3\xA9", kCells) + "\n").value();
+
+    for (std::size_t step = 0; step < 100; ++step) {
+        const std::size_t cell = (step * 7919U) % kCells;
+        // Either byte of the e-acute that is cell number cell.
+        const auto offset = static_cast<std::uint32_t>(2U * cell + step % 2U);
+        SCOPED_TRACE(offset);
+        EXPECT_EQ(map.locate(file, offset), at(1, cell + 1U));
+    }
+    EXPECT_EQ(map.locate(file, static_cast<std::uint32_t>(2U * kCells)), at(1, kCells + 1U));
 }

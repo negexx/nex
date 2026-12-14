@@ -11,11 +11,14 @@
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <source_location>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -41,10 +44,10 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 }
 
 // Renders one error with the given message and a path-only location, which needs no source map.
-[[nodiscard]] std::string render_message(std::string message) {
-    const std::vector<nex::Diagnostic> diagnostics{
-        make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error, std::move(message),
-                        nex::PathOnly{.path = "src/m.nex"})};
+[[nodiscard]] std::string render_message(std::string_view message) {
+    const std::array diagnostics{make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error,
+                                                 std::string{message},
+                                                 nex::PathOnly{.path = "src/m.nex"})};
     return nex::render_json(nex::SourceMap{}, diagnostics);
 }
 
@@ -54,8 +57,8 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 }
 
 // The message of the first diagnostic of a document.
-[[nodiscard]] std::string first_message(nlohmann::json document) {
-    return document["diagnostics"][0]["message"].get<std::string>();
+[[nodiscard]] std::string first_message(const nlohmann::json& document) {
+    return document.at("diagnostics").at(0U).at("message").get<std::string>();
 }
 
 // This file is tests/unit/json_render_test.cpp, so the repository root is three directories up.
@@ -89,7 +92,7 @@ private:
     }
     std::ostringstream text;
     text << input.rdbuf();
-    const nlohmann::json schema = nlohmann::json::parse(text.str(), nullptr, false);
+    const nlohmann::json schema = parse_document(text.view());
     if (schema.is_discarded()) {
         return false;
     }
@@ -108,7 +111,7 @@ private:
 // The input of the rich document. A struct, because the map must outlive the spans of the list.
 struct RichInput {
     nex::SourceMap map;
-    std::vector<nex::Diagnostic> diagnostics;
+    std::array<nex::Diagnostic, 3> diagnostics;
 };
 
 // Every kind of location in one list: a span that resolves, a path only, and spans that do not
@@ -128,7 +131,7 @@ struct RichInput {
     }
 
     nex::Diagnostic resolved =
-        make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error, every_byte,
+        make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error, std::move(every_byte),
                         nex::Span{.file = source, .begin = 4, .end = 5});
     resolved.related = {
         nex::RelatedLocation{.span = nex::Span{.file = other, .begin = 4, .end = 7},
@@ -138,20 +141,18 @@ struct RichInput {
     };
     resolved.help = "replace the byte";
 
-    const nex::Diagnostic path_only =
-        make_diagnostic(nex::codes::kCannotReadFile, nex::Severity::error,
-                        "cannot read src/missing.nex", nex::PathOnly{.path = "src/missing.nex"});
-
     nex::Diagnostic unresolved =
         make_diagnostic(nex::codes::kMalformedToken, nex::Severity::warning, "stale span",
                         nex::Span{.file = stale, .begin = 0, .end = 1});
     unresolved.help = "fix the id";
 
-    std::vector<nex::Diagnostic> diagnostics;
-    diagnostics.push_back(resolved);
-    diagnostics.push_back(path_only);
-    diagnostics.push_back(unresolved);
-    return RichInput{.map = std::move(map), .diagnostics = std::move(diagnostics)};
+    return RichInput{
+        .map = std::move(map),
+        .diagnostics = {std::move(resolved),
+                        make_diagnostic(nex::codes::kCannotReadFile, nex::Severity::error,
+                                        "cannot read src/missing.nex",
+                                        nex::PathOnly{.path = "src/missing.nex"}),
+                        std::move(unresolved)}};
 }
 
 // The rendered rich document.
@@ -165,9 +166,9 @@ struct RichInput {
 TEST(JsonRender, ContractExampleIsTheDocumentByteForByte) {
     nex::SourceMap map;
     const nex::FileId file = map.add("src/a.nex", "let x = 1\nlet \xE2( = 1\n").value();
-    const std::vector<nex::Diagnostic> diagnostics{make_diagnostic(
-        nex::codes::kMalformedToken, nex::Severity::error, "invalid UTF-8 byte sequence",
-        nex::Span{.file = file, .begin = 14, .end = 15})};
+    const std::array diagnostics{make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error,
+                                                 "invalid UTF-8 byte sequence",
+                                                 nex::Span{.file = file, .begin = 14, .end = 15})};
 
     constexpr std::string_view kExpected = R"json({
   "schema_version": 1,
@@ -200,7 +201,7 @@ TEST(JsonRender, EmptyListIsAnEmptyDiagnosticsArray) {
 }
 )json";
 
-    EXPECT_EQ(nex::render_json(nex::SourceMap{}, std::vector<nex::Diagnostic>{}), kExpected);
+    EXPECT_EQ(nex::render_json(nex::SourceMap{}, std::span<const nex::Diagnostic>{}), kExpected);
 }
 
 TEST(JsonRender, TwoDiagnosticsWithRelatedLocationsInTwoFiles) {
@@ -225,7 +226,7 @@ TEST(JsonRender, TwoDiagnosticsWithRelatedLocationsInTwoFiles) {
                              .message = "and here"},
     };
 
-    const std::vector<nex::Diagnostic> diagnostics{first, second};
+    const std::array diagnostics{std::move(first), std::move(second)};
     constexpr std::string_view kExpected = R"json({
   "schema_version": 1,
   "diagnostics": [
@@ -297,15 +298,14 @@ TEST(JsonRender, TwoDiagnosticsWithRelatedLocationsInTwoFiles) {
 }
 
 TEST(JsonRender, PathOnlyHasANullRangeWithOrWithoutHelp) {
-    std::vector<nex::Diagnostic> diagnostics;
     nex::Diagnostic with_help =
         make_diagnostic(nex::codes::kCannotReadFile, nex::Severity::error,
                         "cannot read src/c.nex: no such file", nex::PathOnly{.path = "src/c.nex"});
     with_help.help = "check the path";
-    diagnostics.push_back(with_help);
-    diagnostics.push_back(make_diagnostic(nex::codes::kCannotReadFile, nex::Severity::error,
-                                          "cannot read src/d.nex: is a directory",
-                                          nex::PathOnly{.path = "src/d.nex"}));
+    const std::array diagnostics{std::move(with_help),
+                                 make_diagnostic(nex::codes::kCannotReadFile, nex::Severity::error,
+                                                 "cannot read src/d.nex: is a directory",
+                                                 nex::PathOnly{.path = "src/d.nex"})};
 
     constexpr std::string_view kExpected = R"json({
   "schema_version": 1,
@@ -355,7 +355,7 @@ TEST(JsonRender, UnresolvedPrimaryAndRelatedHaveNullPathAndNullRange) {
             .message = "unknown file"},
     };
 
-    const std::vector<nex::Diagnostic> diagnostics{diagnostic};
+    const std::array diagnostics{std::move(diagnostic)};
     constexpr std::string_view kExpected = R"json({
   "schema_version": 1,
   "diagnostics": [
@@ -396,7 +396,7 @@ TEST(JsonRender, ZeroLengthAndMultiLineSpans) {
     nex::SourceMap map;
     const nex::FileId file = map.add("src/a.nex", "let x = 1\nlet y = 2\n").value();
 
-    const std::vector<nex::Diagnostic> diagnostics{
+    const std::array diagnostics{
         make_diagnostic(nex::codes::kMalformedToken, nex::Severity::note, "empty span",
                         nex::Span{.file = file, .begin = 5, .end = 5}),
         make_diagnostic(nex::codes::kMalformedToken, nex::Severity::error, "spans two lines",
@@ -493,20 +493,20 @@ TEST(JsonRender, EachByteAboveAsciiAloneIsOneReplacementCharacter) {
         const nlohmann::json document = parse_document(render_message(message));
 
         ASSERT_FALSE(document.is_discarded()) << "byte " << byte;
-        EXPECT_EQ(first_message(document), std::string{kReplacement}) << "byte " << byte;
+        EXPECT_EQ(first_message(document), kReplacement) << "byte " << byte;
     }
 }
 
 TEST(JsonRender, IllFormedRunIsOneReplacementPerByte) {
     // E2 28: a truncated sequence, then "(". E2 82 28: a truncated sequence, a stray continuation
     // byte, then "(".
-    const std::string truncated{"\xE2\x28"};
-    const std::string stacked{"\xE2\x82\x28"};
+    constexpr std::string_view kTruncated{"\xE2\x28"};
+    constexpr std::string_view kStacked{"\xE2\x82\x28"};
 
-    EXPECT_EQ(first_message(parse_document(render_message(truncated))),
-              std::string{kReplacement} + "(");
-    EXPECT_EQ(first_message(parse_document(render_message(stacked))),
-              std::string{kReplacement} + std::string{kReplacement} + "(");
+    EXPECT_EQ(first_message(parse_document(render_message(kTruncated))),
+              std::format("{}(", kReplacement));
+    EXPECT_EQ(first_message(parse_document(render_message(kStacked))),
+              std::format("{0}{0}(", kReplacement));
 }
 
 TEST(JsonRender, SameInputGivesTheSameDocument) {
@@ -531,10 +531,10 @@ TEST(JsonSchema, RichDocumentParsesAndValidatesWithNoErrors) {
 TEST(JsonSchema, NullPathAndNullRangeAreAccepted) {
     nlohmann::json_schema::json_validator validator;
     ASSERT_TRUE(use_checked_in_schema(validator));
-    const std::string text{
+    constexpr std::string_view kText{
         R"json({"schema_version":1,"diagnostics":[{"code":"NX0101","severity":"error","message":"m","location":{"path":null,"range":null},"related":[{"message":"r","location":{"path":null,"range":null}}],"help":null},{"code":"NX0001","severity":"error","message":"m","location":{"path":"src/c.nex","range":null},"related":[],"help":null}]})json"};
 
-    const nlohmann::json document = parse_document(text);
+    const nlohmann::json document = parse_document(kText);
 
     ASSERT_FALSE(document.is_discarded());
     EXPECT_EQ(schema_errors(validator, document), 0U);

@@ -6,46 +6,41 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace {
 
 // Renders one diagnostic on its own.
 [[nodiscard]] std::string render_one(const nex::SourceMap& map, const nex::Diagnostic& diagnostic) {
-    return nex::render_text(map, std::vector<nex::Diagnostic>{diagnostic});
+    return nex::render_text(map, std::span<const nex::Diagnostic>{&diagnostic, 1});
 }
 
 // U+FFFD REPLACEMENT CHARACTER as UTF-8: the text shown for each character that is not shown as
 // itself.
 constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 
-// count copies of U+FFFD.
-[[nodiscard]] std::string replacements(std::size_t count) {
-    std::string out;
-    for (std::size_t index = 0; index < count; ++index) {
-        out += kReplacement;
-    }
-    return out;
-}
-
 // count copies of the characters in unit.
 [[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
     std::string out;
+    out.reserve(unit.size() * count);
     for (std::size_t index = 0; index < count; ++index) {
         out += unit;
     }
     return out;
 }
 
-// The UTF-8 bytes of one code point up to U+FFFF, built from its number. The bidi controls are
-// given as numbers, so no string literal in this file holds one.
+// count copies of U+FFFD.
+[[nodiscard]] std::string replacements(std::size_t count) { return repeated(kReplacement, count); }
+
+// Encode the two- and three-byte controls used below without embedding them in source.
 [[nodiscard]] std::string utf8_of(std::uint32_t code_point) {
     std::string out;
     if (code_point < 0x800U) {
@@ -76,7 +71,7 @@ constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
 TEST(RenderText, AnEmptyListRendersNothing) {
     const nex::SourceMap map;
 
-    EXPECT_EQ(nex::render_text(map, std::vector<nex::Diagnostic>{}), "");
+    EXPECT_EQ(nex::render_text(map, {}), "");
 }
 
 TEST(RenderText, SingleLineCaretsCoverTheSpan) {
@@ -401,7 +396,7 @@ note: also here
 
 TEST(RenderText, DiagnosticsAreSeparatedByOneBlankLine) {
     const nex::SourceMap map;
-    const std::vector<nex::Diagnostic> diagnostics{
+    const std::array<nex::Diagnostic, 2> diagnostics{
         nex::Diagnostic{
             .code = nex::codes::kCannotReadFile,
             .severity = nex::Severity::error,
@@ -853,4 +848,98 @@ TEST(RenderText, BomOnlyFileRendersAnEmptyCodeLine) {
               "  |\n"
               "1 |\n"
               "  | ^\n");
+}
+
+TEST(RenderText, TabsInAMixedWidthWindowStayTabsInTheCodeLineAndThePadding) {
+    nex::SourceMap map;
+    constexpr std::string_view kEAcute{"\xC3\xA9"};
+    constexpr std::string_view kEuro{"\xE2\x82\xAC"};
+    // Cells 0 to 119 are euro signs (360 bytes), cell 120 is a tab, cells 121 to 198 are e-acutes,
+    // cell 199 is a tab, cell 200 is the x at byte 518, and 200 e-acutes follow.
+    const auto file = map.add("w.nex", repeated(kEuro, 120) + "\t" + repeated(kEAcute, 78) + "\tx" +
+                                           repeated(kEAcute, 200) + "\n")
+                          .value();
+
+    // The window is cells 120 to 359: it starts on the tab, which is the cell 80 before the x, at
+    // the edge between the three-byte and the two-byte characters, and ends inside the e-acutes.
+    // The carets are padded by the three dots, the first tab, 78 spaces and the second tab.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 518, .end = 519})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:1:201\n"
+              "  |\n"
+              "1 | ...\t" +
+                  repeated(kEAcute, 78) + "\tx" + repeated(kEAcute, 159) +
+                  "...\n"
+                  "  |    \t" +
+                  std::string(78, ' ') + "\t^\n");
+}
+
+TEST(RenderText, SpanEndingInsideAScalarCoversThatCharacter) {
+    nex::SourceMap map;
+    // e-acute at 0 and 1, euro sign at 2 to 4, z. The span begins inside the e-acute and ends
+    // inside the euro sign, so both characters get a caret.
+    const auto file = map.add("s.nex", "\xC3\xA9\xE2\x82\xACz\n").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 1, .end = 3})),
+              "error[NX0101]: malformed token\n"
+              " --> s.nex:1:1\n"
+              "  |\n"
+              "1 | \xC3\xA9\xE2\x82\xACz\n"
+              "  | ^^\n");
+}
+
+TEST(RenderText, SpanEndingInsideOrJustPastTheLastWindowCellGetsCaretsOnlyUnderTheWindow) {
+    nex::SourceMap map;
+    constexpr std::string_view kEuro{"\xE2\x82\xAC"};
+    // 400 euro signs of three bytes. A span from cell 100, at byte 300, shows cells 20 to 259.
+    const auto file = map.add("w.nex", repeated(kEuro, 400) + "\n").value();
+    const std::string expected = "error[NX0101]: malformed token\n"
+                                 " --> w.nex:1:101\n"
+                                 "  |\n"
+                                 "1 | ..." +
+                                 repeated(kEuro, 240) +
+                                 "...\n"
+                                 "  | " +
+                                 std::string(83, ' ') + std::string(160, '^') + "\n";
+
+    // Byte 778 is inside cell 259, the last cell of the window, and byte 781 is inside cell 260,
+    // the first cell after it.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 300, .end = 778})),
+              expected);
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 300, .end = 781})),
+              expected);
+}
+
+TEST(RenderText, TrailingSpacesOfMessageHelpAndPathAreNotPrinted) {
+    const nex::SourceMap map;
+    // A tab in text that is not source is shown as U+FFFD, so it is not trailing whitespace.
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kMalformedToken,
+        .severity = nex::Severity::error,
+        .message = "msg \t  ",
+        .primary = nex::PathOnly{.path = "p.nex  "},
+        .related = {},
+        .help = "h \t ",
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), std::format("error[NX0101]: msg {0}\n"
+                                                       " --> p.nex\n"
+                                                       "  = help: h {0}\n",
+                                                       kReplacement));
+}
+
+TEST(RenderText, EmptyHelpIsAHelpLineWithNoTrailingSpace) {
+    const nex::SourceMap map;
+    const nex::Diagnostic diagnostic{
+        .code = nex::codes::kCannotReadFile,
+        .severity = nex::Severity::error,
+        .message = "cannot read file",
+        .primary = nex::PathOnly{.path = "missing.nex"},
+        .related = {},
+        .help = "",
+    };
+
+    EXPECT_EQ(render_one(map, diagnostic), "error[NX0001]: cannot read file\n"
+                                           " --> missing.nex\n"
+                                           "  = help:\n");
 }

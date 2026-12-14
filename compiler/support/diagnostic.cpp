@@ -15,18 +15,18 @@ std::expected<ResolvedSpan, SourceError> resolve(const SourceMap& map, Span span
     if (!path) {
         return std::unexpected(path.error());
     }
-    const auto text = map.text(span.file);
-    if (!text) {
-        return std::unexpected(text.error());
-    }
-    if (span.begin > span.end || span.end > text->size()) {
+    if (span.begin > span.end) {
         return std::unexpected(SourceError::out_of_range);
     }
+    // The id is valid here, so locate fails only with out_of_range, for an offset past the text.
+    // That checks the end against the text size without a second lookup of the text.
     const auto begin_position = map.locate(span.file, span.begin);
     if (!begin_position) {
         return std::unexpected(begin_position.error());
     }
-    const auto end_position = map.locate(span.file, span.end);
+    // A span with no length has one position.
+    const auto end_position =
+        span.begin == span.end ? begin_position : map.locate(span.file, span.end);
     if (!end_position) {
         return std::unexpected(end_position.error());
     }
