@@ -1,6 +1,6 @@
 # Slice 3: lexer and parser (spec)
 
-Status: **draft for approval, revision 2**, 14 December 2026. Revision 2 adds the user's constraints 1A, 2B, 3B, 4A and 6A. Mode: standard. Tracker item: #4 in `docs/backlog.md`. Parent: [master plan, slice 3](2026-12-12-nex-master-plan.md#3-lexer-and-parser). Blocked by slice 2, which is finished on branch `ultraflow/slice-2` and not yet merged.
+Status: **approved, revision 3**, 14 December 2026. Revision 2 added the user's constraints 1A, 2B, 3B, 4A and 6A. Revision 3 (approved by the user after the plan check) makes three corrections that the plan found: the slice 2 test inputs, `misc-no-recursion`, and ill-formed UTF-8 and `'a'` ([plan](../plans/slice-3-lexer-parser.md#spec-corrections-found-while-planning)). Mode: standard. Tracker item: #4 in `docs/backlog.md`. Parent: [master plan, slice 3](2026-12-12-nex-master-plan.md#3-lexer-and-parser). Blocked by slice 2, which is finished on branch `ultraflow/slice-2` and not yet merged.
 
 Tags on the criteria say where each one comes from: **[plan]** the master plan, **[backlog]** the slice 3 notes in `docs/backlog.md`, **[ADR 0005]** its Verification section, **[Q1]** to **[Q7]** the answers given in the brainstorm, **[1A]**, **[2B]**, **[3B]**, **[4A]**, **[6A]** the user's additions after the first draft (revision 2 of this spec), **[proposed]** added by this spec and open to veto at approval.
 
@@ -25,7 +25,7 @@ The grammar in `docs/language/reference.md` was written by hand and has never be
 
 - **Grammar and rules.** The reference's [Grammar](../language/reference.md#grammar) (115 productions), [ADR 0005](../decisions/0005-statement-continuation.md) (newline rules), [ADR 0006](../decisions/0006-origin-clause.md) (`from` clause) and [ADR 0007](../decisions/0007-grammar-judgment-calls.md) bind the parser. A defect found in them stops the work: record an ADR that supersedes the row, fix the reference, and ask the user before changing a corpus program (master plan, Constraints).
 - **Diagnostics.** Codes NX0101, NX0102, NX0103 as registered. NX0101 for malformed UTF-8 is reported at the lead byte of the first ill-formed sequence, as slice 2 ruled and [diagnostics-json.md](../contracts/diagnostics-json.md#source-input-errors) states; `nex check` stops reporting it from the source reader once the lexer does. NX0102 is reported at the line of the first token that cannot continue the parse; a line break counts as a token on the line it ends and the end of the file counts on the last line ([reference](../language/reference.md#lexical-and-syntax-errors)). The corpus matches code and line only.
-- **C++.** [cpp-style](../contracts/cpp-style.md) and [ADR 0008](../decisions/0008-cpp-coding-standard.md): C++23 only, strict warnings as errors on all six presets, `clang-format` and `clang-tidy` 23.1.7 clean, no new suppression. Recoverable errors are values, with no exceptions in the frontend.
+- **C++.** [cpp-style](../contracts/cpp-style.md) and [ADR 0008](../decisions/0008-cpp-coding-standard.md): C++23 only, strict warnings as errors on all six presets, `clang-format` and `clang-tidy` 23.1.7 clean, no new suppression except `NOLINTNEXTLINE(misc-no-recursion)` with a reason on each recursive-descent function of the parser, listed in cpp-style.md (revision 3: recursive descent is mandated by the architecture and bounded by the depth guard; the test tree walkers are iterative and need none). Recoverable errors are values, with no exceptions in the frontend.
 - **Architecture.** A target `nex_frontend` in `compiler/frontend/`, depending only on `nex_support`. Headers are included as `frontend/<name>.hpp`. Tree IDs are typed and a vector growth never invalidates a saved reference ([architecture](../architecture.md#host-implementation-rules)).
 - **Rebase hygiene.** Two refactors of slice 2's C++ are in flight in other sessions, and slice 2 has not merged. Slice 3 adds new directories and keeps its edits to shared files small and separable (see [Shared files touched](#shared-files-touched)).
 
@@ -38,7 +38,7 @@ Header-level names, not only documented contracts, because the contracts describ
 | `SourceMap::add`, `SourceMap::text`, `SourceMap::path`, `FileId`, `Span{file, begin, end}` (`support/source_map.hpp`) | The input text, and the span of every token, node and diagnostic. A tree carries the `FileId` of the revision it was parsed from |
 | `Diagnostic`, `DiagnosticCode`, `Severity`, `Location`, `RelatedLocation`, `codes::kMalformedToken` (`support/diagnostic.hpp`) | Syntax diagnostics are ordinary `Diagnostic` values. `NX0102`, `NX0103` and `NX0104` are built with `DiagnosticCode::code<N>()` as constants of `nex_frontend` (`frontend/syntax_codes.hpp`), so `support`'s compiled-in list of codes stays untouched. A later cleanup can move them |
 | `utf8_sequence_size`, `kByteOrderMark` (`support/utf8.hpp`) | The lexer's one UTF-8 adapter, a small function in `lexer.cpp`. Tests compare it with `first_invalid_utf8` as an oracle |
-| `render_text`, `render_json` and `run_check` (`tools/nex/check.hpp`) | Unchanged. Slice 3 hands `run_check` diagnostics and the existing renderers print them |
+| `render_text`, `render_json` (`support/text_render.hpp`, `support/json_render.hpp`) and `run_check` (`tools/nex/check.hpp`) | Unchanged. Slice 3 hands `run_check` diagnostics and the existing renderers print them |
 | The [diagnostics contract](../contracts/diagnostics-json.md) and its schema | Syntax diagnostics must validate against the schema with no change to it |
 
 ## Approach
@@ -115,7 +115,7 @@ Recovery synchronises only on the lexer's own tokens, never on raw text or on a 
 2. Comments and doc comments are not retained.
 3. The public parser entry is the whole file. Tests that need an expression, statement, type or pattern wrap it in a `fn` body or declaration, so no fragment entry point exists only for tests.
 4. The depth limit is 256, counted per level of nesting through the one guard that every recursive path takes.
-5. A lexical error is always reported, even inside a region that the parser skips.
+5. A lexical error is always reported, even inside a region that the parser skips. The one exception is ill-formed UTF-8: only the first ill-formed sequence of a file gets a diagnostic (as slice 2 does, and its test `OnlyTheFirstInvalidByteIsReported` pins); later ones are `error` tokens with no diagnostic (revision 3).
 6. The ADR for these decisions takes the next free number at write time (0010 today).
 7. A test-only executable `nex_syntax_dump` exists for the two-process comparison.
 
@@ -129,7 +129,7 @@ Each edit is a few lines, and none is in `compiler/support/`.
 | `tools/nex/CMakeLists.txt` | Link `nex_frontend` into `nex_cli` |
 | `tools/nex/check.cpp` | Replace the `first_invalid_utf8` check and its `malformed_utf8` helper with a call to `parse` |
 | `tests/unit/CMakeLists.txt` | One block at the end for the frontend tests |
-| `tests/e2e/CMakeLists.txt`, `tests/e2e/run_nex_check.cmake` | One block at the end for the whole-corpus run and the two-process comparison. The script gains a check of the diagnostic's line, read from the JSON with CMake's `string(JSON)`, and keeps its slice 2 behaviour for existing tests |
+| `tests/e2e/CMakeLists.txt` and a new `tests/e2e/run_corpus_case.cmake` | One block at the end for the whole-corpus run and the two-process comparison. The new script checks the diagnostic's line, read from the JSON with CMake's `string(JSON)`. `run_nex_check.cmake` is not modified (revision 3) |
 | `docs/contracts/diagnostic-codes.md` | One row: NX0104 |
 | `docs/contracts/diagnostics-json.md` | One paragraph in the `nex check` section: syntax diagnostics, and NX0101 now comes from the lexer |
 | `docs/architecture.md` | Status line, the `nex_frontend` row, a short section on tokens, tree and recovery |
@@ -162,7 +162,7 @@ Each edit is a few lines, and none is in `compiler/support/`.
 Lexer
 
 - [ ] Every token kind of the lexical grammar has an accepting test, including longest match (`..` over `.`, `->`, `=>`, `==`, `<=`), `0..n`, `1.` as `1` then `.`, `1_000.5`, `2.5e-3`, `1e9`, `0b1010_0101`, `0xdead_BEEF`, string escapes, the byte order mark, nested block comments, and the contextual words as ordinary identifiers. [plan]
-- [ ] Each row of the reference's table of malformed tokens gives exactly one NX0101 at the stated place: bad digit separator (`1_`, `1__0`, `0x_FF`), number running into a letter, digit or `_` (`10u8`, `0b102`, `30s`), `0x` and `0b` with no digits, unterminated string and comment, unknown escape, a character that starts no token (`&`, `'a'`, `é`, a control character, a CR without LF), and ill-formed UTF-8. [plan]
+- [ ] Each row of the reference's table of malformed tokens gives exactly one NX0101 at the stated place: bad digit separator (`1_`, `1__0`, `0x_FF`), number running into a letter, digit or `_` (`10u8`, `0b102`, `30s`), `0x` and `0b` with no digits, unterminated string and comment, unknown escape, a character that starts no token (`&`, `é`, a control character, a CR without LF), ill-formed UTF-8 (the first sequence of a file only), and `'a'` (one token, one NX0101 at the opening `'`). [plan]
 - [ ] The lexer agrees with `first_invalid_utf8` on the offset of the first ill-formed sequence, over every one-byte and two-byte input and generated longer cases. [proposed]
 - [ ] Each of the five newline rules has a test in LF and in CRLF form, plus: a `match` nested in call arguments, `match x catch { fallback() } {` then the arm `.a => 1` then `}`, two `match` heads in one statement, a block arm whose body continues a chain with a leading dot, a line ending in `>`, a closing `>` that starts a line inside `(` and the same break at the top level, a signature with `->` and `throws` on their own lines, and `x catch { fallback() } + 1` rejected beside `(x catch { fallback() }) + 1` accepted. [ADR 0005]
 
@@ -194,12 +194,12 @@ Tree
 
 Driver and registry
 
-- [ ] `nex check` and `nex check --json` report syntax diagnostics; NX0101 for ill-formed UTF-8 now comes from the lexer, with the same code and position, and the slice 2 tests pass unchanged. [plan]
+- [ ] `nex check` and `nex check --json` report syntax diagnostics; NX0101 for ill-formed UTF-8 now comes from the lexer, with the same code and position, and the slice 2 tests keep their assertions. Test inputs that are not valid Nex modules (`let answer = 42`, a run of `a`, `let <bad byte>( = 1`) are rewritten to valid Nex and their expected columns recomputed, because the grammar rejects them (revision 3). [plan]
 - [ ] `diagnostic-codes.md` has the NX0104 row, `corpus_lint` still passes on the corpus, and `nex_frontend` defines NX0102, NX0103 and NX0104 as constants. [Q7]
 
 Quality and records
 
-- [ ] All C++ follows cpp-style: the strict flag sets build with no warning on `clang-cl`, `msvc` and `gcc` presets in Debug and Release, `format-check` is clean on all six, `tidy` is clean on the four `clang-cl` and `msvc` presets, with no new suppression, and the reviewer checks the idiom checklist. [plan]
+- [ ] All C++ follows cpp-style: the strict flag sets build with no warning on `clang-cl`, `msvc` and `gcc` presets in Debug and Release, `format-check` is clean on all six, `tidy` is clean on the four `clang-cl` and `msvc` presets, with no new suppression other than the `misc-no-recursion` ones above, and the reviewer checks the idiom checklist. [plan]
 - [ ] `ctest` passes on all six presets: the 162 existing tests and the new ones. Any test skipped on a platform is named. [plan]
 - [ ] The ADR is written, `docs/architecture.md` and `docs/contracts/diagnostics-json.md` are updated, the master plan's slice 3 boxes are ticked on this evidence only, and the ledger records every measurement with the machine, compiler, command and number of runs. [plan]
 
