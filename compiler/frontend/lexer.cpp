@@ -221,16 +221,10 @@ private:
         report(message, begin, diagnostic_end);
     }
 
-    // Records one ill-formed UTF-8 sequence, and returns true only for the first one of the file.
-    // Every sequence is recorded, so no later one is ever reported.
-    [[nodiscard]] bool note_invalid_utf8() noexcept {
-        return !std::exchange(invalid_utf8_seen_, true);
-    }
-
-    // The first ill-formed UTF-8 sequence of the file is reported, at its lead byte, whatever token
-    // holds it. Later ones are not reported.
+    // Reports the file's first ill-formed UTF-8 sequence, at its lead byte, whatever token holds
+    // it. Every call marks its sequence as seen, so a later one is not reported.
     void report_invalid_utf8(std::size_t at) {
-        if (note_invalid_utf8()) {
+        if (!std::exchange(invalid_utf8_seen_, true)) {
             report(kInvalidUtf8Message, at, at + 1);
         }
     }
@@ -522,12 +516,18 @@ private:
 
     // One character of a string body at the scan position, which is neither the closing quote nor
     // a line break. A backslash and the character after it are an escape when that character is in
-    // kStringEscapes. Otherwise the backslash is an unknown escape, and the character after it is
-    // scanned on its own. An ill-formed byte is one byte of the body, reported as the file's first
-    // one when it is, as report_invalid_utf8 decides.
+    // kStringEscapes. A backslash before a line break, or at the end of the file, is not an escape:
+    // it is one byte, and the string is then unterminated. Otherwise the backslash is an unknown
+    // escape, and the character after it is scanned on its own. An ill-formed byte is one byte of
+    // the body, reported as the file's first one when it is, as report_invalid_utf8 decides.
     void scan_string_character(char current, Body& body) {
         if (current == '\\' && position_ + 1 < text_.size()) {
-            if (kStringEscapes.contains(byte_at(position_ + 1))) {
+            const char next = byte_at(position_ + 1);
+            if (next == '\n' || next == '\r') {
+                ++position_;
+                return;
+            }
+            if (kStringEscapes.contains(next)) {
                 position_ += 2;
                 return;
             }
