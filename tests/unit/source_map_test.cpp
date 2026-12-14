@@ -1,5 +1,6 @@
 // SourceMap: file slots and revisions, FileId checks, spans and line and column lookup. Columns
 // count code points, and a byte order mark at the start of a file is not a column.
+#include "line_column.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -11,16 +12,16 @@
 #include <expected>
 #include <format>
 #include <limits>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
 
-[[nodiscard]] constexpr nex::LineColumn at(std::uint64_t line, std::uint64_t column) noexcept {
-    return nex::LineColumn{.line = line, .column = column};
-}
+using nex_test::at;
 
 // Every lookup, and replace, with an id that names no current snapshot fails with invalid_id.
 void expect_invalid_id(nex::SourceMap& map, nex::FileId bad) {
@@ -40,6 +41,70 @@ void expect_numbered_file(const nex::SourceMap& map, nex::FileId id, std::size_t
     EXPECT_EQ(map.text(id).value(), body);
     EXPECT_EQ(map.locate(id, 5), at(1, 6));  // the first digit of the number
     EXPECT_EQ(map.locate(id, static_cast<std::uint32_t>(body.size())), at(2, 1));
+}
+
+// U+1F600 as UTF-8, a four-byte code point.
+constexpr std::string_view kGrinning{"\xF0\x9F\x98\x80"};
+
+[[nodiscard]] std::string repeated(std::string_view unit, std::size_t count) {
+    std::string out;
+    out.reserve(unit.size() * count);
+    for (std::size_t index = 0; index < count; ++index) {
+        out += unit;
+    }
+    return out;
+}
+
+// A line of 4100 bytes with its LF: 4094 'a', U+1F600 at bytes 4094 to 4097, so that byte 4096 is
+// inside it, and 'b'. The code point is cell 4095 and the 'b' is cell 4096.
+[[nodiscard]] std::string straddling_line() {
+    return std::format("{}{}b\n", std::string(4094, 'a'), kGrinning);
+}
+
+void expect_straddling_line(const nex::SourceMap& map, nex::FileId file, std::uint32_t line) {
+    constexpr std::uint32_t kLineBytes = 4100;
+    const std::uint32_t start = (line - 1U) * kLineBytes;
+    EXPECT_EQ(map.line_text(file, line).value().size(), kLineBytes - 1U);
+    // The last 'a', all four bytes of U+1F600, 'b' and LF.
+    constexpr std::array kColumns{4094U, 4095U, 4095U, 4095U, 4095U, 4096U, 4097U};
+    std::uint32_t offset = start + 4093U;
+    for (const auto column : kColumns) {
+        EXPECT_EQ(map.locate(file, offset), at(line, column)) << offset;
+        ++offset;
+    }
+    EXPECT_EQ(map.locate(file, start + kLineBytes), at(line + 1U, 1));
+}
+
+// Lines with every shape the index must handle: empty, with a CR inside, and ended by LF or CRLF.
+struct MixedLines {
+    std::vector<std::string> lines;
+    std::vector<std::uint32_t> starts;
+    std::string text;
+};
+
+[[nodiscard]] MixedLines make_mixed_lines(std::size_t count) {
+    MixedLines mixed;
+    for (std::size_t index = 0; index < count; ++index) {
+        std::string content = index % 11 == 0 ? "" : std::format("line {}", index);
+        if (index % 5 == 0 && !content.empty()) {
+            content += "\rx";
+        }
+        mixed.starts.push_back(static_cast<std::uint32_t>(mixed.text.size()));
+        mixed.text += content;
+        if (index + 1 < count) {
+            mixed.text += index % 3 == 0 ? "\r\n" : "\n";
+        }
+        mixed.lines.push_back(std::move(content));
+    }
+    return mixed;
+}
+
+// The file's line at index (0 based) has the text and the start that mixed recorded for it.
+void expect_indexed_line(const nex::SourceMap& map, nex::FileId id, std::size_t index,
+                         const MixedLines& mixed) {
+    SCOPED_TRACE(index);
+    EXPECT_EQ(map.line_text(id, index + 1).value(), mixed.lines[index]);
+    EXPECT_EQ(map.locate(id, mixed.starts[index]), at(index + 1, 1));
 }
 
 }  // namespace
@@ -416,8 +481,8 @@ TEST(SourceMap, EarlierViewsSurviveTenThousandAdds) {
     EXPECT_EQ(map.size(), kFileCount);
     EXPECT_EQ(first_text, "a\nb");
     EXPECT_EQ(map.text(first).value().data(), first_data);
-    for (std::size_t index = 1; index < kFileCount; ++index) {
-        expect_numbered_file(map, ids[index], index);
+    for (const auto [index, id] : std::views::enumerate(ids) | std::views::drop(1)) {
+        expect_numbered_file(map, id, static_cast<std::size_t>(index));
     }
 }
 
@@ -480,4 +545,89 @@ TEST(SourceMap, BomOnlyFileHasOneColumnAtEveryOffset) {
     EXPECT_EQ(map.locate(file, 0), at(1, 1));
     EXPECT_EQ(map.locate(file, 2), at(1, 1));
     EXPECT_EQ(map.locate(file, 3), at(1, 1));  // end of file, after the BOM: no cell
+}
+
+TEST(SourceMap, FourByteCodePointAcrossByte4096OnEachOfSeveralLongLines) {
+    nex::SourceMap map;
+    const auto file = map.add("long.nex", repeated(straddling_line(), 3)).value();
+
+    EXPECT_EQ(map.line_count(file).value(), 4U);
+    for (std::uint32_t line = 1; line <= 3; ++line) {
+        SCOPED_TRACE(line);
+        expect_straddling_line(map, file, line);
+    }
+}
+
+TEST(SourceMap, CheckpointsExcludeTheInitialBomAndTheCrLfTerminator) {
+    nex::SourceMap map;
+    // The second line starts with two stray continuation bytes. Its columns start over at 1.
+    const std::string line = repeated("\xC3\xA9", 4096);
+    const auto file = map.add("mixed.nex", "\xEF\xBB\xBF" + line + "\r\n\x80\x80" + line).value();
+    EXPECT_EQ(map.locate(file, 4099), at(1, 2049));
+    EXPECT_EQ(map.locate(file, 4100), at(1, 2049));
+    EXPECT_EQ(map.locate(file, 8195), at(1, 4097));
+    EXPECT_EQ(map.locate(file, 8196), at(1, 4097));
+    EXPECT_EQ(map.locate(file, 8197), at(2, 1));
+    EXPECT_EQ(map.locate(file, 8199), at(2, 3));
+    EXPECT_EQ(map.locate(file, 16391), at(2, 4099));
+}
+
+TEST(SourceMap, FarApartLookupsOnOneLongMixedWidthLine) {
+    constexpr std::size_t kCells = 20000;
+    nex::SourceMap map;
+    const auto file = map.add("long.nex", repeated("\xC3\xA9", kCells) + "\n").value();
+
+    for (std::size_t step = 0; step < 100; ++step) {
+        const std::size_t cell = (step * 7919U) % kCells;
+        // Either byte of the e-acute that is cell number cell.
+        const auto offset = static_cast<std::uint32_t>((2U * cell) + (step % 2U));
+        SCOPED_TRACE(offset);
+        EXPECT_EQ(map.locate(file, offset), at(1, cell + 1U));
+    }
+    EXPECT_EQ(map.locate(file, static_cast<std::uint32_t>(2U * kCells)), at(1, kCells + 1U));
+}
+
+TEST(SourceMap, TextOfOnlyLineFeedsHasOneMoreLineThanItHasLineFeeds) {
+    nex::SourceMap map;
+    const auto one = map.add("one.nex", "\n").value();
+    const auto two = map.add("two.nex", "\n\n").value();
+
+    EXPECT_EQ(map.line_count(one).value(), 2U);
+    EXPECT_EQ(map.line_text(one, 1).value(), "");
+    EXPECT_EQ(map.line_text(one, 2).value(), "");
+    EXPECT_EQ(map.locate(one, 0), at(1, 1));
+    EXPECT_EQ(map.locate(one, 1), at(2, 1));
+
+    EXPECT_EQ(map.line_count(two).value(), 3U);
+    EXPECT_EQ(map.line_text(two, 2).value(), "");
+    EXPECT_EQ(map.line_text(two, 3).value(), "");
+    EXPECT_EQ(map.locate(two, 1), at(2, 1));
+    EXPECT_EQ(map.locate(two, 2), at(3, 1));
+}
+
+TEST(SourceMap, LoneCarriageReturnsAloneDoNotSplitTheText) {
+    nex::SourceMap map;
+    const auto file = map.add("cr.nex", "\r\r").value();
+
+    EXPECT_EQ(map.line_count(file).value(), 1U);
+    EXPECT_EQ(map.line_text(file, 1).value(), "\r\r");
+    EXPECT_EQ(map.locate(file, 2), at(1, 3));
+}
+
+TEST(SourceMap, EveryLineOfAFileOfThousandsOfMixedLinesIsIndexed) {
+    constexpr std::size_t kLineCount = 5000;
+    const MixedLines mixed = make_mixed_lines(kLineCount);
+    nex::SourceMap map;
+    const auto plain = map.add("mixed.nex", mixed.text).value();
+    const auto terminated = map.add("terminated.nex", mixed.text + "\n").value();
+
+    EXPECT_EQ(map.line_count(plain).value(), kLineCount);
+    EXPECT_EQ(map.line_count(terminated).value(), kLineCount + 1);
+    for (std::size_t index = 0; index < kLineCount; ++index) {
+        expect_indexed_line(map, plain, index, mixed);
+        expect_indexed_line(map, terminated, index, mixed);
+    }
+    EXPECT_EQ(map.line_text(terminated, kLineCount + 1).value(), "");
+    EXPECT_EQ(map.locate(terminated, static_cast<std::uint32_t>(mixed.text.size() + 1)),
+              at(kLineCount + 1, 1));
 }

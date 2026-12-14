@@ -48,8 +48,9 @@ describe_alternative(std::string_view /*alternative*/) noexcept {
     return "text";
 }
 
-// std::visit fails to compile if an alternative has no describe_alternative overload.
-[[nodiscard]] std::string_view describe(const Value& value) {
+// std::visit fails to compile if an alternative has no describe_alternative overload. It is not
+// noexcept: visiting a valueless variant throws.
+[[nodiscard]] constexpr std::string_view describe(const Value& value) {
     return std::visit([](const auto& alternative) { return describe_alternative(alternative); },
                       value);
 }
@@ -82,7 +83,7 @@ TEST(StdFeatures, ExpectedCarriesValueOrError) {
 }
 
 TEST(StdFeatures, VariantHoldsOneAlternative) {
-    const std::vector<Value> values{Value{}, Value{3}, Value{std::string("nex")}};
+    const std::array values{Value{}, Value{3}, Value{std::string("nex")}};
 
     EXPECT_TRUE(std::holds_alternative<std::monostate>(values[0]));
     ASSERT_NE(std::get_if<int>(&values[1]), nullptr);

@@ -84,14 +84,14 @@ public:
     SourceFile& operator=(SourceFile&&) = delete;
     ~SourceFile() = default;
 
-    [[nodiscard]] std::string_view path() const noexcept { return path_; }
+    [[nodiscard]] constexpr std::string_view path() const noexcept { return path_; }
 
-    [[nodiscard]] std::string_view text() const noexcept { return text_; }
+    [[nodiscard]] constexpr std::string_view text() const noexcept { return text_; }
 
-    [[nodiscard]] std::uint32_t revision() const noexcept { return revision_; }
+    [[nodiscard]] constexpr std::uint32_t revision() const noexcept { return revision_; }
 
     // A file has at least one line. A final LF starts an empty last line.
-    [[nodiscard]] std::size_t line_count() const noexcept { return line_starts_.size(); }
+    [[nodiscard]] constexpr std::size_t line_count() const noexcept { return line_starts_.size(); }
 
     // The line without its LF or CR LF terminator. Line 1 is the first line. The bytes are raw:
     // a byte order mark stays in line 1, although locate gives it no column.
@@ -103,19 +103,38 @@ public:
     // one more than the cells that start before the cell holding offset. An offset on the line's
     // terminator, or at the end of the file, is the column after the last cell. A byte order mark
     // at the start of line 1 is no cell.
+    //
+    // Two binary searches and at most one checkpoint interval plus one UTF-8 sequence.
+    // Time is logarithmic in the line and checkpoint counts, with constant extra space.
     [[nodiscard]] std::expected<LineColumn, SourceError>
     locate(std::uint32_t offset) const noexcept;
 
 private:
+    // Absolute byte offset and count of preceding cells on the same line. The line start
+    // distinguishes this line's checkpoints from those of earlier lines.
+    struct Checkpoint {
+        std::uint32_t offset{};
+        std::uint32_t cells{};
+    };
+
+    // The offset where the cells of line index (0-based) start: the line start, or just past a
+    // byte order mark on line 1.
+    [[nodiscard]] std::size_t content_begin(std::size_t index) const noexcept;
+
     // The offset just past the text of line index (0-based): the LF or the CR before it is
     // excluded. The last line ends at the end of the file.
     [[nodiscard]] std::size_t content_end(std::size_t index) const noexcept;
+
+    void append_checkpoints(std::size_t index);
 
     std::string path_;
     std::string text_;
     std::uint32_t revision_;
     // Offset of each line's first byte. The first entry is 0.
     std::vector<std::uint32_t> line_starts_;
+    // Sorted by offset. Only lines longer than the checkpoint interval have any, so most files have
+    // none. Immutable once the snapshot exists.
+    std::vector<Checkpoint> checkpoints_;
 };
 
 // Owns every snapshot it has created. A FileId names one revision of one slot. replace() adds the
@@ -123,11 +142,13 @@ private:
 class SourceMap {
 public:
     // Adds a file as revision 1 of a new slot. Returns too_large when the text cannot be addressed
-    // with 32-bit offsets.
+    // with 32-bit offsets. Indexing takes linear time and stores one offset per line and
+    // a sparse column index for long lines.
     [[nodiscard]] std::expected<FileId, SourceError> add(std::string file_path,
                                                          std::string file_text);
 
-    // Adds the next revision of the file that id names, with the same path.
+    // Adds the next revision of the file that id names, with the same path and indexing cost as
+    // add.
     [[nodiscard]] std::expected<FileId, SourceError> replace(FileId id, std::string file_text);
 
     [[nodiscard]] std::expected<std::string_view, SourceError> path(FileId id) const noexcept;
@@ -135,11 +156,12 @@ public:
     [[nodiscard]] std::expected<std::size_t, SourceError> line_count(FileId id) const noexcept;
     [[nodiscard]] std::expected<std::string_view, SourceError>
     line_text(FileId id, std::uint64_t line) const noexcept;
+    // Same time and space bounds as SourceFile::locate.
     [[nodiscard]] std::expected<LineColumn, SourceError>
     locate(FileId id, std::uint32_t offset) const noexcept;
 
     // The number of files added. replace does not change it.
-    [[nodiscard]] std::size_t size() const noexcept { return slots_.size(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return slots_.size(); }
 
 private:
     struct Slot {

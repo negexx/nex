@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -20,17 +21,39 @@ namespace nex {
 
 namespace {
 
-// U+FFFD REPLACEMENT CHARACTER, written for each ill-formed byte.
-constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
+// The ASCII bytes that are written as \u00xx when they have no short escape: the controls below the
+// space, and DEL.
+constexpr unsigned char kFirstPrintableAscii = 0x20U;
+constexpr char kDelete = 0x7F;
 
-// Appends one line: two spaces per depth, the text, a comma when one follows, and the LF.
-void append_line(std::string& out, std::size_t depth, std::string_view text, bool comma = false) {
-    out.append(2U * depth, ' ');
-    out += text;
+// The spaces of indent per depth.
+constexpr std::size_t kIndentWidth = 2;
+
+// The size of one diagnostic with a range and no related location, the common case, so a long list
+// is written without growing the string many times.
+constexpr std::size_t kDiagnosticBytes = 384;
+
+// The contract also escapes DEL, which JSON itself permits.
+[[nodiscard]] constexpr bool is_control(char byte) noexcept {
+    return static_cast<unsigned char>(byte) < kFirstPrintableAscii || byte == kDelete;
+}
+
+// Appends the start of a line: two spaces per depth.
+void append_indent(std::string& out, std::size_t depth) { out.append(kIndentWidth * depth, ' '); }
+
+// Appends the end of a line: a comma when one follows, and the LF.
+void append_line_end(std::string& out, bool comma) {
     if (comma) {
         out.push_back(',');
     }
     out.push_back('\n');
+}
+
+// Appends one line: two spaces per depth, the text, a comma when one follows, and the LF.
+void append_line(std::string& out, std::size_t depth, std::string_view text, bool comma = false) {
+    append_indent(out, depth);
+    out += text;
+    append_line_end(out, comma);
 }
 
 // Appends one well-formed code point, escaped where JSON needs it. A code point of more than one
@@ -66,8 +89,8 @@ void append_sequence(std::string& out, std::string_view sequence) {
         default:
             break;
     }
-    if (byte < 0x20 || byte == 0x7F) {
-        out += std::format(R"(\u{:04x})", static_cast<std::uint32_t>(byte));
+    if (is_control(byte)) {
+        std::format_to(std::back_inserter(out), R"(\u{:04x})", static_cast<std::uint32_t>(byte));
     } else {
         out.push_back(byte);
     }
@@ -84,30 +107,36 @@ void append_string(std::string& out, std::string_view text) {
             append_sequence(out, text.substr(at, *size));
             at += *size;
         } else {
-            out += kReplacement;
+            out += kReplacementCharacter;
             at += 1U;
         }
     }
     out.push_back('"');
 }
 
-// The text of a member, "key": value, where the value is a string or null. The caller adds the
-// comma.
-[[nodiscard]] std::string member(std::string_view key, std::optional<std::string_view> value) {
-    std::string text = std::format(R"("{}": )", key);
+// Appends one member line at depth, "key": value, where the value is a string or null. The key is
+// one of the fixed keys of the schema and is written as it is.
+void append_member(std::string& out, std::size_t depth, std::string_view key,
+                   std::optional<std::string_view> value, bool comma) {
+    append_indent(out, depth);
+    out.push_back('"');
+    out += key;
+    out += R"(": )";
     if (value) {
-        append_string(text, *value);
+        append_string(out, *value);
     } else {
-        text += "null";
+        out += "null";
     }
-    return text;
+    append_line_end(out, comma);
 }
 
-// The text of a position object on one line: "key": { "offset": n, "line": n, "column": n }.
-[[nodiscard]] std::string position_member(std::string_view key, std::uint32_t offset,
-                                          LineColumn at) {
-    return std::format(R"("{}": {{ "offset": {}, "line": {}, "column": {} }})", key, offset,
-                       at.line, at.column);
+// Appends one position line at depth: "key": { "offset": n, "line": n, "column": n }.
+void append_position(std::string& out, std::size_t depth, std::string_view key,
+                     std::uint32_t offset, LineColumn at, bool comma) {
+    append_indent(out, depth);
+    std::format_to(std::back_inserter(out), R"("{}": {{ "offset": {}, "line": {}, "column": {} }})",
+                   key, offset, at.line, at.column);
+    append_line_end(out, comma);
 }
 
 // What a location prints: its path, and its range when it has one. A span that does not resolve
@@ -141,16 +170,15 @@ struct Place {
 // the comma when comma is set.
 void append_location(std::string& out, std::size_t depth, const Place& place, bool comma) {
     append_line(out, depth, R"("location": {)");
-    append_line(out, depth + 1, member("path", place.path), true);
+    append_member(out, depth + 1, "path", place.path, true);
     if (place.range) {
         const ResolvedSpan& range = *place.range;
         append_line(out, depth + 1, R"("range": {)");
-        append_line(out, depth + 2, position_member("start", range.begin_offset, range.begin),
-                    true);
-        append_line(out, depth + 2, position_member("end", range.end_offset, range.end));
+        append_position(out, depth + 2, "start", range.begin_offset, range.begin, true);
+        append_position(out, depth + 2, "end", range.end_offset, range.end, false);
         append_line(out, depth + 1, "}");
     } else {
-        append_line(out, depth + 1, member("range", std::nullopt));
+        append_member(out, depth + 1, "range", std::nullopt, false);
     }
     append_line(out, depth, "}", comma);
 }
@@ -159,7 +187,7 @@ void append_location(std::string& out, std::size_t depth, const Place& place, bo
 void append_related_entry(std::string& out, const SourceMap& map, const RelatedLocation& related,
                           std::size_t depth, bool comma) {
     append_line(out, depth, "{");
-    append_line(out, depth + 1, member("message", related.message), true);
+    append_member(out, depth + 1, "message", related.message, true);
     append_location(out, depth + 1, place_of_span(map, related.span), false);
     append_line(out, depth, "}", comma);
 }
@@ -184,12 +212,12 @@ void append_related(std::string& out, const SourceMap& map,
 void append_diagnostic(std::string& out, const SourceMap& map, const Diagnostic& diagnostic,
                        std::size_t depth, bool comma) {
     append_line(out, depth, "{");
-    append_line(out, depth + 1, member("code", diagnostic.code.text()), true);
-    append_line(out, depth + 1, member("severity", to_string(diagnostic.severity)), true);
-    append_line(out, depth + 1, member("message", diagnostic.message), true);
+    append_member(out, depth + 1, "code", diagnostic.code.text(), true);
+    append_member(out, depth + 1, "severity", to_string(diagnostic.severity), true);
+    append_member(out, depth + 1, "message", diagnostic.message, true);
     append_location(out, depth + 1, place_of(map, diagnostic.primary), true);
     append_related(out, map, diagnostic.related, depth + 1);
-    append_line(out, depth + 1, member("help", diagnostic.help));
+    append_member(out, depth + 1, "help", diagnostic.help, false);
     append_line(out, depth, "}", comma);
 }
 
@@ -197,6 +225,7 @@ void append_diagnostic(std::string& out, const SourceMap& map, const Diagnostic&
 
 std::string render_json(const SourceMap& map, std::span<const Diagnostic> diagnostics) {
     std::string out;
+    out.reserve(diagnostics.size() * kDiagnosticBytes);
     append_line(out, 0, "{");
     append_line(out, 1, R"("schema_version": 1)", true);
     if (diagnostics.empty()) {

@@ -17,24 +17,71 @@ namespace nex {
 
 namespace {
 
-// Offset of each line's first byte: 0, then the byte after every LF. A CR that is not followed by
-// an LF does not end a line.
-[[nodiscard]] std::vector<std::uint32_t> line_starts_of(std::string_view text) {
-    std::vector<std::uint32_t> starts{0U};
-    for (const auto [position, byte] : std::views::enumerate(text)) {
-        if (byte == '\n') {
-            starts.push_back(static_cast<std::uint32_t>(position + 1));
-        }
-    }
-    return starts;
-}
+// Space checkpoints by bytes, rounding forward to the next cell boundary.
+constexpr std::size_t kCheckpointInterval = 4096;
+
+// For very short lines a byte scan beats restarting a search at every newline.
+constexpr std::size_t kShortLineBytes = 16;
 
 }  // namespace
 
 SourceFile::SourceFile(Key /*key*/, std::string file_path, std::string file_text,
                        std::uint32_t file_revision)
-    : path_{std::move(file_path)}, text_{std::move(file_text)}, revision_{file_revision},
-      line_starts_{line_starts_of(text_)} {}
+    : path_{std::move(file_path)}, text_{std::move(file_text)}, revision_{file_revision} {
+    const auto breaks = static_cast<std::size_t>(std::ranges::count(text_, '\n'));
+    line_starts_.reserve(breaks + 1U);
+    line_starts_.push_back(0U);
+    if (breaks <= text_.size() / kShortLineBytes) {
+        std::size_t start = 0;
+        for (std::size_t line = 0; line < breaks; ++line) {
+            start = text_.find('\n', start) + 1U;
+            line_starts_.push_back(static_cast<std::uint32_t>(start));
+        }
+    } else {
+        for (const auto [position, byte] : std::views::enumerate(text_)) {
+            if (byte == '\n') {
+                line_starts_.push_back(static_cast<std::uint32_t>(position + 1));
+            }
+        }
+    }
+    if (text_.size() <= kCheckpointInterval) {
+        return;
+    }
+    for (const auto [index, start] : std::views::enumerate(line_starts_)) {
+        const auto line = static_cast<std::size_t>(index);
+        const std::size_t next = line + 1U < line_count() ? line_starts_[line + 1U] : text_.size();
+        if (next - start > kCheckpointInterval) {
+            append_checkpoints(line);
+        }
+    }
+}
+
+std::size_t SourceFile::content_begin(std::size_t index) const noexcept {
+    if (index == 0 && std::string_view{text_}.starts_with(kByteOrderMark)) {
+        return kByteOrderMark.size();
+    }
+    return line_starts_[index];
+}
+
+void SourceFile::append_checkpoints(std::size_t index) {
+    const std::size_t begin = content_begin(index);
+    const std::string_view content =
+        std::string_view{text_}.substr(begin, content_end(index) - begin);
+    // One walk over the line's cells, the same walk as cell_index_of, so the boundaries agree.
+    std::size_t at = 0;
+    std::size_t cells = 0;
+    std::size_t next_mark = kCheckpointInterval;
+    while (at < content.size()) {
+        if (at >= next_mark) {
+            // The first cell boundary at or after the mark, so a code point is never split.
+            checkpoints_.push_back({.offset = static_cast<std::uint32_t>(begin + at),
+                                    .cells = static_cast<std::uint32_t>(cells)});
+            next_mark = at + kCheckpointInterval;
+        }
+        at += cell_size(content.substr(at));
+        ++cells;
+    }
+}
 
 std::size_t SourceFile::content_end(std::size_t index) const noexcept {
     if (index + 1U >= line_starts_.size()) {
@@ -68,19 +115,31 @@ std::expected<LineColumn, SourceError> SourceFile::locate(std::uint32_t offset) 
     const auto next_start = std::ranges::upper_bound(line_starts_, offset);
     const auto index = static_cast<std::size_t>(next_start - line_starts_.begin()) - 1U;
 
-    // Columns on line 1 do not include a byte order mark at the start of the file.
-    std::size_t lower = line_starts_[index];
-    if (index == 0 && bytes.starts_with(kByteOrderMark)) {
-        if (offset < kByteOrderMark.size()) {
-            return LineColumn{.line = 1U, .column = 1U};
+    // Columns on line 1 do not include a byte order mark at the start of the file. Only that mark
+    // can put offset before the cells of its own line.
+    std::size_t lower = content_begin(index);
+    if (offset < lower) {
+        return LineColumn{.line = 1U, .column = 1U};
+    }
+
+    // Start from the closest checkpoint on this line at or before offset, if the line has one.
+    // Its cell count stands for the cells before it, so only the bytes after it are scanned.
+    std::size_t cells_before = 0;
+    if (offset - lower >= kCheckpointInterval) {
+        const auto after = std::ranges::upper_bound(checkpoints_, offset, {}, &Checkpoint::offset);
+        if (after != checkpoints_.begin()) {
+            const Checkpoint& closest = *(after - 1);
+            if (closest.offset >= lower) {
+                lower = closest.offset;
+                cells_before = closest.cells;
+            }
         }
-        lower = kByteOrderMark.size();
     }
 
     // The cells of the line's text before offset. An offset past the text (on its terminator) has
     // every cell before it, so its column is the one after the last cell.
     const std::string_view content = bytes.substr(lower, content_end(index) - lower);
-    const std::size_t cells = cell_index_of(content, offset - lower);
+    const std::size_t cells = cells_before + cell_index_of(content, offset - lower);
     return LineColumn{.line = static_cast<std::uint64_t>(index) + 1U,
                       .column = static_cast<std::uint64_t>(cells) + 1U};
 }

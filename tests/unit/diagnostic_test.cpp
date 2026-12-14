@@ -1,5 +1,6 @@
 // Diagnostic codes, severities and span resolution. The registry test reads
 // docs/contracts/diagnostic-codes.md, so a registered code without a registry row fails.
+#include "line_column.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -13,18 +14,16 @@
 #include <format>
 #include <fstream>
 #include <source_location>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
 
 namespace {
 
 namespace fs = std::filesystem;
 
-[[nodiscard]] constexpr nex::LineColumn at(std::uint64_t line, std::uint64_t column) noexcept {
-    return nex::LineColumn{.line = line, .column = column};
-}
+using nex_test::at;
 
 // This file is tests/unit/diagnostic_test.cpp, so the repository root is three directories up.
 [[nodiscard]] fs::path registry_path() {
@@ -95,17 +94,17 @@ TEST(DiagnosticCode, RegisteredCodesAreTheThreeDefinedSoFar) {
 
 TEST(DiagnosticCode, EveryRegisteredCodeHasARegistryRow) {
     const fs::path registry = registry_path();
-    std::ifstream input{registry};
+    const std::ifstream input{registry};
     ASSERT_TRUE(input.is_open()) << registry.string();
 
-    std::vector<std::string> rows;
-    for (std::string line; std::getline(input, line);) {
-        rows.push_back(line);
-    }
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    const std::string_view text = contents.view();
     for (const nex::DiagnosticCode code : nex::codes::registered_codes()) {
+        // A row starts at the beginning of a line: the first line of the file, or after a line
+        // feed.
         const std::string prefix = std::format("| {} |", code.text());
-        const bool found = std::ranges::any_of(
-            rows, [&prefix](std::string_view row) { return row.starts_with(prefix); });
+        const bool found = text.starts_with(prefix) || text.contains(std::format("\n{}", prefix));
         EXPECT_TRUE(found) << prefix;
     }
 }

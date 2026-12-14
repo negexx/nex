@@ -83,8 +83,7 @@ inline constexpr DiagnosticCode kCannotReadFile = DiagnosticCode::code<1>();
 inline constexpr DiagnosticCode kSourceTooLarge = DiagnosticCode::code<2>();
 inline constexpr DiagnosticCode kMalformedToken = DiagnosticCode::code<101>();
 
-inline constexpr std::array<DiagnosticCode, 3> kRegistered{kCannotReadFile, kSourceTooLarge,
-                                                           kMalformedToken};
+inline constexpr std::array kRegistered{kCannotReadFile, kSourceTooLarge, kMalformedToken};
 
 // Every registered code, in code order.
 [[nodiscard]] constexpr std::span<const DiagnosticCode> registered_codes() noexcept {
@@ -144,6 +143,7 @@ struct ResolvedSpan {
 // Looks up both ends of a span. An id that names no current snapshot gives its error. A span whose
 // begin is after its end, or whose end is past the text, is out_of_range. The end is the position
 // of end_offset, so a span that ends on a line break is on that line.
+// At most two locate calls and constant extra space.
 [[nodiscard]] std::expected<ResolvedSpan, SourceError> resolve(const SourceMap& map,
                                                                Span span) noexcept;
 

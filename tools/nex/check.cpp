@@ -42,9 +42,13 @@ constexpr std::string_view kEndedEarlyReason{"the file ended before its measured
 // The last line of every usage error.
 constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
 
-// The arguments of one check: the file, and whether the JSON document is wanted.
+// The bytes asked of the stream at a time. A read stops at most one chunk beyond the limit.
+constexpr std::size_t kChunkBytes = 64UZ * 1024UZ;
+
+// The arguments of one check: the file, and whether the JSON document is wanted. The path is a view
+// of an argument, so a Request is valid only while the arguments it was parsed from are.
 struct Request {
-    std::string path;
+    std::string_view path;
     bool json = false;
 };
 
@@ -53,7 +57,7 @@ struct Request {
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     if (args.empty()) {
-        return std::unexpected(std::string{"missing command"});
+        return std::unexpected("missing command");
     }
     if (args.front() != "check") {
         return std::unexpected(std::format("unknown command '{}'", args.front()));
@@ -63,24 +67,24 @@ parse_request(std::span<const std::string_view> args) {
     for (const std::string_view argument : args.subspan(1)) {
         if (argument == "--json") {
             if (request.json) {
-                return std::unexpected(std::string{"--json given more than once"});
+                return std::unexpected("--json given more than once");
             }
             if (path) {
-                return std::unexpected(std::string{"--json must come before the file"});
+                return std::unexpected("--json must come before the file");
             }
             request.json = true;
         } else if (argument.starts_with('-')) {
             return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
-            return std::unexpected(std::string{"more than one file given"});
+            return std::unexpected("more than one file given");
         } else {
             path = argument;
         }
     }
     if (!path) {
-        return std::unexpected(std::string{"missing file"});
+        return std::unexpected("missing file");
     }
-    request.path = std::string(*path);
+    request.path = *path;
     return request;
 }
 
@@ -179,19 +183,23 @@ struct CheckedFile {
         }
         return checked;
     }
-    const std::optional<std::size_t> invalid = first_invalid_utf8(*text);
+    // Only a diagnostic needs an indexed snapshot. A caller may set a limit above the offset
+    // bound, so enforce that bound even when the file has no UTF-8 error.
     const std::size_t text_size = text->size();
+    const std::optional<std::size_t> invalid = first_invalid_utf8(*text);
+    if (!invalid) {
+        if (auto oversized = too_large_diagnostic(path, text_size)) {
+            checked.diagnostics.push_back(std::move(*oversized));
+        }
+        return checked;
+    }
     const std::expected<FileId, SourceError> id =
         checked.map.add(std::string(path), std::move(*text));
     if (!id) {
-        // Only a text too large for 32-bit offsets fails here: the file grew after its size was
-        // read.
         checked.diagnostics.push_back(too_large(path, text_size, kSourceSizeLimit));
         return checked;
     }
-    if (invalid) {
-        checked.diagnostics.push_back(malformed_utf8(*id, *invalid));
-    }
+    checked.diagnostics.push_back(malformed_utf8(*id, *invalid));
     return checked;
 }
 
@@ -256,7 +264,11 @@ struct CheckedFile {
 std::expected<std::string, ReadError>
 read_bounded(std::istream& input, std::uintmax_t expected_size, std::uintmax_t limit) {
     std::string text;
-    std::array<char, 64UZ * 1024UZ> chunk{};
+    // The size is a hint. A stream may shrink or grow, and an over-limit hint is untrusted.
+    if (expected_size <= limit && fits_in_offsets(expected_size)) {
+        text.reserve(expected_size);
+    }
+    std::array<char, kChunkBytes> chunk{};
     while (input) {
         errno = 0;
         input.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
