@@ -255,11 +255,12 @@ One option is set: `bugprone-exception-escape.CheckMain: false`. A tool's `main`
 
 ### NOLINT in use
 
-Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. This is the only one in the repository:
+Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. These are the only ones in the repository:
 
 | File | Check | Reason |
 |---|---|---|
 | `stdio_mode_windows.cpp`, on `#include <io.h>` and on the `_setmode` line | `misc-include-cleaner` | The UCRT declares `_setmode` in `corecrt_io.h` and `_fileno` in `stdio.h`, MinGW has only `io.h`, and `<stdio.h>` is itself rejected by `modernize-deprecated-headers`, so no one portable header satisfies the check for both toolchains |
+| `compiler/frontend/parser.cpp`, on each recursive-descent function (one line directly above the function's name line) | `misc-no-recursion` | Bounded by the parser depth guard: every such function takes a `DepthGuard` and has a `DepthSite`, and the architecture mandates recursive descent ([syntax tree and recovery](../architecture.md#syntax-tree-and-recovery)). The check reports each function of a recursive cycle at its definition |
 
 A suppression that a rewrite avoids is rewritten instead. For example, with the MSVC standard library `misc-include-cleaner` reports `operator""sv` as having no header, however the literal namespace is brought in, so a string-view literal is written `std::string_view("_.-")` and needs no `NOLINT`.
 

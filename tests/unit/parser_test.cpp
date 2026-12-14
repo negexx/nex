@@ -1,0 +1,1397 @@
+// The syntax tree and the parser core (slice 3, step 4a): items (imports and type aliases), types
+// (named types with type arguments, array types with a length), the stub expressions of an array
+// length, the first-error rule, the depth guard, the tree's ID rules and the operation counts.
+// Every parse asserts through the tree accessors and the diagnostics. Rejected inputs are checked
+// in LF and CR LF form, with and without a byte order mark, with code, offset and line.
+#include "frontend/lexer.hpp"
+#include "frontend/parser.hpp"
+#include "frontend/parser_depth.hpp"
+#include "frontend/syntax.hpp"
+#include "frontend/syntax_codes.hpp"
+#include "frontend/token.hpp"
+#include "parse_fixture.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <optional>
+#include <random>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using nex::DeclId;
+using nex::ExprId;
+using nex::PatternId;
+using nex::StmtId;
+using nex::TypeId;
+
+// The IDs of the five categories are distinct types: one cannot stand for another, and an index
+// does not convert to an ID by accident.
+static_assert(!std::is_convertible_v<DeclId, ExprId>);
+static_assert(!std::is_convertible_v<TypeId, ExprId>);
+static_assert(!std::is_convertible_v<StmtId, PatternId>);
+static_assert(!std::is_convertible_v<std::uint32_t, DeclId>);
+static_assert(DeclId{1} < DeclId{2});
+static_assert(DeclId{2} == DeclId{2});
+
+// A parsed file: the fixture that owns the text, and the result.
+struct Parsed {
+    nex_test::Fixture fixture;
+    nex::ParseResult result;
+};
+
+[[nodiscard]] Parsed parse_text(std::string text) {
+    nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
+    nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
+    return Parsed{.fixture = std::move(fixture), .result = std::move(result)};
+}
+
+[[nodiscard]] const nex::SyntaxTree& tree_of(const Parsed& parsed) { return parsed.result.tree; }
+
+[[nodiscard]] std::string spelling(const Parsed& parsed, nex::Span span) {
+    const std::string_view text = parsed.fixture.map.text(parsed.fixture.id).value();
+    return std::string{text.substr(span.begin, span.end - span.begin)};
+}
+
+[[nodiscard]] std::string path_text(const Parsed& parsed, const nex::Path& path) {
+    std::string joined;
+    for (const nex::Span segment : path.segments) {
+        joined += joined.empty() ? "" : ".";
+        joined += spelling(parsed, segment);
+    }
+    return joined;
+}
+
+[[nodiscard]] std::uint64_t line_of(const Parsed& parsed, std::uint32_t offset) {
+    return parsed.fixture.map.locate(parsed.fixture.id, offset).value().line;
+}
+
+[[nodiscard]] nex::Span span_of(const nex::Diagnostic& diagnostic) {
+    return std::get<nex::Span>(diagnostic.primary);
+}
+
+[[nodiscard]] const nex::DeclNode& item_at(const Parsed& parsed, std::size_t index) {
+    return tree_of(parsed).decl(tree_of(parsed).items()[index]);
+}
+
+template <typename Alternative>
+[[nodiscard]] const Alternative& item_as(const Parsed& parsed, std::size_t index) {
+    return std::get<Alternative>(item_at(parsed, index).data);
+}
+
+[[nodiscard]] bool is_error_decl(const nex::DeclNode& node) {
+    return std::holds_alternative<nex::ErrorDecl>(node.data);
+}
+
+// A type as text with one canonical spacing, from its structure and not from the source spacing.
+// Iterative on purpose: a test walker needs no recursion suppression. The work stack holds what is
+// still to be written, the next piece last.
+[[nodiscard]] std::string describe_type(const Parsed& parsed, TypeId root) {
+    using Work = std::variant<TypeId, std::string>;
+    std::vector<Work> stack;
+    stack.emplace_back(root);
+    std::string out;
+    while (!stack.empty()) {
+        const Work work = std::move(stack.back());
+        stack.pop_back();
+        if (const auto* text = std::get_if<std::string>(&work)) {
+            out += *text;
+            continue;
+        }
+        const nex::TypeNode& node = tree_of(parsed).type(std::get<TypeId>(work));
+        if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
+            out += path_text(parsed, named->path);
+            if (!named->type_args.empty()) {
+                out += '<';
+                stack.emplace_back(std::string{">"});
+                for (std::size_t index = named->type_args.size(); index > 0; --index) {
+                    stack.emplace_back(named->type_args[index - 1]);
+                    if (index > 1) {
+                        stack.emplace_back(std::string{", "});
+                    }
+                }
+            }
+        } else if (const auto* array = std::get_if<nex::ArrayType>(&node.data)) {
+            const nex::ExprNode& length = tree_of(parsed).expr(array->length);
+            out += '[';
+            stack.emplace_back(std::string{"]"});
+            stack.emplace_back("; " + spelling(parsed, length.span));
+            stack.emplace_back(array->element);
+        } else {
+            out += "<error>";
+        }
+    }
+    return out;
+}
+
+// The text of a file whose only item is `type T = <type_text>`, parsed, with that item's type.
+struct OneAlias {
+    Parsed parsed;
+    TypeId type;
+};
+
+[[nodiscard]] OneAlias parse_alias(std::string_view type_text) {
+    Parsed parsed = parse_text(std::format("type T = {}", type_text));
+    EXPECT_TRUE(parsed.result.diagnostics.empty()) << type_text;
+    EXPECT_EQ(tree_of(parsed).items().size(), 1U) << type_text;
+    const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
+    const TypeId type = alias.type;
+    return OneAlias{.parsed = std::move(parsed), .type = type};
+}
+
+// The line break and byte order mark variants of one source. The sources of the tables are written
+// with LF and no BOM, and an offset in them is turned into the offset in each variant.
+struct Variant {
+    bool crlf;
+    bool bom;
+};
+
+constexpr std::array kVariants{
+    Variant{.crlf = false, .bom = false},
+    Variant{.crlf = true, .bom = false},
+    Variant{.crlf = false, .bom = true},
+    Variant{.crlf = true, .bom = true},
+};
+
+constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
+
+[[nodiscard]] std::string with_variant(std::string_view lf, Variant variant) {
+    std::string text;
+    if (variant.bom) {
+        text += kByteOrderMark;
+    }
+    for (const char character : lf) {
+        if (character == '\n' && variant.crlf) {
+            text += '\r';
+        }
+        text += character;
+    }
+    return text;
+}
+
+// The offset that lf_offset of the LF source has in the variant. An LF turned into CR LF moves
+// everything after its CR one byte on, and a line break token starts at the CR.
+[[nodiscard]] std::uint32_t offset_in(std::string_view lf, std::size_t lf_offset, Variant variant) {
+    std::size_t shifted = lf_offset + (variant.bom ? kByteOrderMark.size() : 0U);
+    if (variant.crlf) {
+        shifted += static_cast<std::size_t>(std::ranges::count(lf.substr(0, lf_offset), '\n'));
+    }
+    return static_cast<std::uint32_t>(shifted);
+}
+
+// The offset of needle in source, plus extra. An empty needle is the end of the source.
+[[nodiscard]] std::size_t where(std::string_view source, std::string_view needle,
+                                std::size_t extra = 0) {
+    if (needle.empty()) {
+        return source.size();
+    }
+    const std::size_t found = source.find(needle);
+    EXPECT_NE(found, std::string_view::npos) << needle;
+    return found + extra;
+}
+
+struct Rejected {
+    std::string_view name;
+    std::string source;
+    // Offset of the first token that cannot continue the parse, in the LF form of the source.
+    std::size_t offset;
+    std::uint64_t line;
+    // Items that are fine before the error declaration.
+    std::size_t good_items;
+};
+
+// The one diagnostic of a rejected source: NX0102 at the offset of the row, on the line of the row.
+void expect_rejection_diagnostic(const Parsed& parsed, const Rejected& row, Variant variant) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
+    EXPECT_EQ(diagnostic.severity, nex::Severity::error);
+    EXPECT_EQ(span_of(diagnostic).file, parsed.fixture.id);
+    EXPECT_EQ(span_of(diagnostic).begin, offset_in(row.source, row.offset, variant));
+}
+
+// The tree of a rejected source: the good items, then one error declaration.
+void expect_rejection_tree(const Parsed& parsed, const Rejected& row) {
+    ASSERT_EQ(tree_of(parsed).items().size(), row.good_items + 1);
+    EXPECT_TRUE(is_error_decl(item_at(parsed, row.good_items)));
+    EXPECT_GT(parsed.result.parse_stats.tokens_skipped, 0U);
+}
+
+void expect_rejected(const Rejected& row) {
+    for (const Variant variant : kVariants) {
+        SCOPED_TRACE(std::format("{} crlf={} bom={}", row.name, variant.crlf, variant.bom));
+        const Parsed parsed = parse_text(with_variant(row.source, variant));
+        expect_rejection_diagnostic(parsed, row, variant);
+        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+        EXPECT_EQ(line_of(parsed, span_of(parsed.result.diagnostics.front()).begin), row.line);
+        expect_rejection_tree(parsed, row);
+    }
+}
+
+// ----- Empty files -----
+
+TEST(Parser, EmptyFileHasNoItemsAndNoDiagnostics) {
+    const Parsed parsed = parse_text("");
+    EXPECT_TRUE(tree_of(parsed).items().empty());
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(tree_of(parsed).file(), parsed.fixture.id);
+}
+
+TEST(Parser, OnlyCommentsAndBlankLinesHaveNoItems) {
+    for (const std::string_view text :
+         {"// one\n", "/* block\n   spanning lines */\n\n", "/// doc\n//! also\n\n\n   \t\n",
+          "\n\n\n", "   ", "\xEF\xBB\xBF", "\xEF\xBB\xBF// only a comment\r\n"}) {
+        SCOPED_TRACE(std::string{text});
+        const Parsed parsed = parse_text(std::string{text});
+        EXPECT_TRUE(tree_of(parsed).items().empty());
+        EXPECT_TRUE(parsed.result.diagnostics.empty());
+        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+    }
+}
+
+// ----- Imports -----
+
+TEST(Parser, ImportOfAPath) {
+    const Parsed parsed = parse_text("import a.b");
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const nex::DeclNode& node = item_at(parsed, 0);
+    EXPECT_EQ(node.span.file, parsed.fixture.id);
+    EXPECT_EQ(node.span.begin, 0U);
+    EXPECT_EQ(node.span.end, 10U);
+    const auto& import = std::get<nex::ImportDecl>(node.data);
+    EXPECT_FALSE(import.pub);
+    EXPECT_EQ(path_text(parsed, import.path), "a.b");
+    ASSERT_EQ(import.path.segments.size(), 2U);
+    EXPECT_EQ(import.path.segments[1].begin, 9U);
+    EXPECT_TRUE(std::holds_alternative<nex::ImportPlain>(import.tail));
+}
+
+TEST(Parser, ImportWithAnAlias) {
+    const Parsed parsed = parse_text("import records as rec\n");
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const auto& import = item_as<nex::ImportDecl>(parsed, 0);
+    EXPECT_EQ(path_text(parsed, import.path), "records");
+    const auto* alias = std::get_if<nex::ImportAlias>(&import.tail);
+    ASSERT_NE(alias, nullptr);
+    EXPECT_EQ(spelling(parsed, alias->name), "rec");
+    // The item ends with its last token and not with the line break.
+    EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "import records as rec");
+}
+
+TEST(Parser, ImportWithAListOfNames) {
+    const Parsed parsed = parse_text("import std.fs.{File, IoError}");
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const auto& import = item_as<nex::ImportDecl>(parsed, 0);
+    EXPECT_EQ(path_text(parsed, import.path), "std.fs");
+    const auto* list = std::get_if<nex::ImportList>(&import.tail);
+    ASSERT_NE(list, nullptr);
+    ASSERT_EQ(list->items.size(), 2U);
+    EXPECT_EQ(spelling(parsed, list->items[0].name), "File");
+    EXPECT_FALSE(list->items[0].alias.has_value());
+    EXPECT_EQ(spelling(parsed, list->items[1].name), "IoError");
+    EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "import std.fs.{File, IoError}");
+}
+
+TEST(Parser, ImportListWithAliasesAndATrailingComma) {
+    const Parsed parsed = parse_text("import m.{x, y as z,}\nimport records.{version as current}");
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const auto& first = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
+    ASSERT_EQ(first.items.size(), 2U);
+    EXPECT_EQ(spelling(parsed, first.items[0].name), "x");
+    EXPECT_FALSE(first.items[0].alias.has_value());
+    EXPECT_EQ(spelling(parsed, first.items[1].name), "y");
+    const std::optional<nex::Span> alias_of_y = first.items[1].alias;
+    ASSERT_TRUE(alias_of_y.has_value());
+    EXPECT_EQ(spelling(parsed, *alias_of_y), "z");
+    EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "import m.{x, y as z,}");
+    const auto& second = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 1).tail);
+    ASSERT_EQ(second.items.size(), 1U);
+    EXPECT_EQ(spelling(parsed, second.items[0].name), "version");
+    const std::optional<nex::Span> alias_of_version = second.items[0].alias;
+    ASSERT_TRUE(alias_of_version.has_value());
+    EXPECT_EQ(spelling(parsed, *alias_of_version), "current");
+}
+
+TEST(Parser, ImportListMayBreakAfterBracesAndCommas) {
+    const Parsed parsed = parse_text("import m.{\n    x,\n    y as z,\n}\n");
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail).items.size(), 2U);
+}
+
+TEST(Parser, PubImportIsPubAndItsSpanStartsAtPub) {
+    const Parsed parsed = parse_text("pub import version.{version}\npub import decoder");
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_TRUE(item_as<nex::ImportDecl>(parsed, 0).pub);
+    EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "pub import version.{version}");
+    EXPECT_TRUE(item_as<nex::ImportDecl>(parsed, 1).pub);
+    EXPECT_EQ(spelling(parsed, item_at(parsed, 1).span), "pub import decoder");
+}
+
+TEST(Parser, ItemsAreSeparatedByLineBreaksAndKeepSourceOrder) {
+    const Parsed parsed =
+        parse_text("// first\nimport a\n\n/* between */\nimport b\r\nimport c.d // last\n");
+    ASSERT_EQ(tree_of(parsed).items().size(), 3U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(path_text(parsed, item_as<nex::ImportDecl>(parsed, 0).path), "a");
+    EXPECT_EQ(path_text(parsed, item_as<nex::ImportDecl>(parsed, 1).path), "b");
+    EXPECT_EQ(path_text(parsed, item_as<nex::ImportDecl>(parsed, 2).path), "c.d");
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+}
+
+TEST(Parser, TheImportPathStopsBeforeADotAndABrace) {
+    const Parsed parsed = parse_text("import a.b.{c}");
+    const auto& import = item_as<nex::ImportDecl>(parsed, 0);
+    EXPECT_EQ(path_text(parsed, import.path), "a.b");
+    EXPECT_TRUE(std::holds_alternative<nex::ImportList>(import.tail));
+}
+
+TEST(Parser, EveryRejectedImportFormHasItsCodeOffsetAndLine) {
+    const std::vector<Rejected> rows{
+        {.name = "wildcard",
+         .source = "import records.*\n",
+         .offset = where("import records.*\n", "*"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "empty list",
+         .source = "import records.{}\n",
+         .offset = where("import records.{}\n", "}"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "alias and list",
+         .source = "import records as rec.{version}\n",
+         .offset = where("import records as rec.{version}\n", ".{"),
+         .line = 1,
+         .good_items = 1},
+        {.name = "missing comma",
+         .source = "import records.{a b}\n",
+         .offset = where("import records.{a b}\n", "b}"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "statement at the top level",
+         .source = "let x = 1\n",
+         .offset = 0,
+         .line = 1,
+         .good_items = 0},
+        {.name = "error on a later line",
+         .source = "import a\nimport b.*\n",
+         .offset = where("import a\nimport b.*\n", "*"),
+         .line = 2,
+         .good_items = 1},
+        {.name = "line break between names of a list",
+         .source = "import a.{\n    x\n    y\n}\n",
+         .offset = where("import a.{\n    x\n    y\n}\n", "x\n", 1),
+         .line = 2,
+         .good_items = 0},
+        {.name = "end of file after import",
+         .source = "import",
+         .offset = where("import", ""),
+         .line = 1,
+         .good_items = 0},
+        {.name = "end of file on the last line",
+         .source = "import a\nimport b as",
+         .offset = where("import a\nimport b as", ""),
+         .line = 2,
+         .good_items = 1},
+        {.name = "end of file after pub",
+         .source = "import a\n\npub",
+         .offset = where("import a\n\npub", ""),
+         .line = 3,
+         .good_items = 1},
+        {.name = "end of file after a dot",
+         .source = "import a.",
+         .offset = where("import a.", ""),
+         .line = 1,
+         .good_items = 0},
+        {.name = "two imports on one line",
+         .source = "import a import b\n",
+         .offset = where("import a import b\n", "import b"),
+         .line = 1,
+         .good_items = 1},
+        {.name = "alias without a name",
+         .source = "import a as\nimport b\n",
+         .offset = where("import a as\nimport b\n", "as\n", 2),
+         .line = 1,
+         .good_items = 0},
+        {.name = "keyword as a name",
+         .source = "import type\n",
+         .offset = where("import type\n", "type"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "pub before a statement",
+         .source = "pub let x\n",
+         .offset = where("pub let x\n", "let"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "error after comments and blank lines",
+         .source = "// c\n\nimport a.*\n",
+         .offset = where("// c\n\nimport a.*\n", "*"),
+         .line = 3,
+         .good_items = 0},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+TEST(Parser, ALineBreakThatCannotContinueIsTheOffendingTokenOnTheLineItEnds) {
+    // as ends no continuation, so the break after it is an nl, and no production accepts it there.
+    for (const Variant variant : kVariants) {
+        const Parsed parsed = parse_text(with_variant("import a as\nimport b\n", variant));
+        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+        const nex::Span span = span_of(parsed.result.diagnostics.front());
+        // The nl spans its first line break: an LF, or a CR LF.
+        EXPECT_EQ(spelling(parsed, span), variant.crlf ? "\r\n" : "\n");
+        EXPECT_EQ(line_of(parsed, span.begin), 1U);
+    }
+}
+
+TEST(Parser, AnEndOfFileErrorIsOnTheLineOfTheEnd) {
+    const Parsed parsed = parse_text("import a\nimport b as");
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Span span = span_of(parsed.result.diagnostics.front());
+    const auto size = static_cast<std::uint32_t>(std::string_view{"import a\nimport b as"}.size());
+    EXPECT_EQ(span.begin, size);
+    EXPECT_EQ(span.end, size);
+    EXPECT_EQ(line_of(parsed, span.begin), 2U);
+}
+
+// ----- Type aliases and types -----
+
+TEST(Parser, TypeAliasOfANamedType) {
+    const OneAlias alias = parse_alias("View<u8>");
+    EXPECT_EQ(describe_type(alias.parsed, alias.type), "View<u8>");
+    const auto& declaration = item_as<nex::TypeAlias>(alias.parsed, 0);
+    EXPECT_FALSE(declaration.pub);
+    EXPECT_EQ(spelling(alias.parsed, declaration.name), "T");
+    EXPECT_EQ(spelling(alias.parsed, item_at(alias.parsed, 0).span), "type T = View<u8>");
+}
+
+TEST(Parser, PubTypeAlias) {
+    const Parsed parsed = parse_text("pub type Bytes = View<u8>\n");
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
+    EXPECT_TRUE(alias.pub);
+    EXPECT_EQ(spelling(parsed, alias.name), "Bytes");
+    EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "pub type Bytes = View<u8>");
+}
+
+TEST(Parser, EveryTypeFormOfTheReference) {
+    struct Form {
+        std::string_view source;
+        std::string_view described;
+    };
+
+    constexpr std::array kForms{
+        Form{.source = "View<u8>", .described = "View<u8>"},
+        Form{.source = "ViewMut<f32>", .described = "ViewMut<f32>"},
+        Form{.source = "[u8; 16]", .described = "[u8; 16]"},
+        Form{.source = "[T; n]", .described = "[T; n]"},
+        Form{.source = "Option<View<u8>>", .described = "Option<View<u8>>"},
+        Form{.source = "Result<void, IoError>", .described = "Result<void, IoError>"},
+        Form{.source = "fs.File", .described = "fs.File"},
+        Form{.source = "u8", .described = "u8"},
+        Form{.source = "[[u8; 2]; 3]", .described = "[[u8; 2]; 3]"},
+        Form{.source = "[View<u8>; N]", .described = "[View<u8>; N]"},
+        Form{.source = "Result<[u8; 4], a.b.E>", .described = "Result<[u8; 4], a.b.E>"},
+        Form{.source = "A<B<C<D>>, E>", .described = "A<B<C<D>>, E>"},
+        Form{.source = "Option  <  u8  >", .described = "Option<u8>"},
+        Form{.source = "[ u8 ;\n 4\n ]", .described = "[u8; 4]"},
+        Form{.source = "[T; 4.5]", .described = "[T; 4.5]"},
+        Form{.source = "[T; \"x\"]", .described = "[T; \"x\"]"},
+        Form{.source = "[T; true]", .described = "[T; true]"},
+        Form{.source = "Result<\n    void,\n    IoError>", .described = "Result<void, IoError>"},
+        Form{.source = "[Option<u8\n>; 4]", .described = "[Option<u8>; 4]"},
+    };
+    for (const Form& form : kForms) {
+        SCOPED_TRACE(std::string{form.source});
+        const OneAlias alias = parse_alias(form.source);
+        EXPECT_EQ(describe_type(alias.parsed, alias.type), form.described);
+    }
+}
+
+TEST(Parser, ATypeMayContinueOnTheNextLineAfterTheEquals) {
+    const Parsed parsed = parse_text("type T =\n    u8\ntype U = [u8; 4]\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(tree_of(parsed).items().size(), 2U);
+}
+
+TEST(Parser, NamedTypeNodesCarryPathAndArgumentsAndTheirSpans) {
+    const OneAlias alias = parse_alias("Option<fs.File>");
+    const nex::TypeNode& node = tree_of(alias.parsed).type(alias.type);
+    EXPECT_EQ(spelling(alias.parsed, node.span), "Option<fs.File>");
+    const auto& named = std::get<nex::NamedType>(node.data);
+    EXPECT_EQ(path_text(alias.parsed, named.path), "Option");
+    ASSERT_EQ(named.type_args.size(), 1U);
+    const nex::TypeNode& argument = tree_of(alias.parsed).type(named.type_args[0]);
+    EXPECT_EQ(spelling(alias.parsed, argument.span), "fs.File");
+    // A type with no arguments has an empty list.
+    const OneAlias plain = parse_alias("u8");
+    EXPECT_TRUE(
+        std::get<nex::NamedType>(tree_of(plain.parsed).type(plain.type).data).type_args.empty());
+}
+
+TEST(Parser, ArrayTypeNodesCarryElementAndLength) {
+    const OneAlias alias = parse_alias("[u8; 16]");
+    const nex::TypeNode& node = tree_of(alias.parsed).type(alias.type);
+    EXPECT_EQ(spelling(alias.parsed, node.span), "[u8; 16]");
+    const auto& array = std::get<nex::ArrayType>(node.data);
+    EXPECT_EQ(spelling(alias.parsed, tree_of(alias.parsed).type(array.element).span), "u8");
+    const nex::ExprNode& length = tree_of(alias.parsed).expr(array.length);
+    EXPECT_EQ(spelling(alias.parsed, length.span), "16");
+    const auto* literal = std::get_if<nex::Literal>(&length.data);
+    ASSERT_NE(literal, nullptr);
+    EXPECT_EQ(literal->kind, nex::LiteralKind::integer);
+}
+
+TEST(Parser, ArrayLengthStubReadsLiteralsAndPaths) {
+    struct Case {
+        std::string_view length;
+        nex::LiteralKind kind;
+    };
+
+    for (const Case& row : {Case{.length = "4", .kind = nex::LiteralKind::integer},
+                            Case{.length = "0x1F", .kind = nex::LiteralKind::integer},
+                            Case{.length = "2.5", .kind = nex::LiteralKind::floating},
+                            Case{.length = "\"s\"", .kind = nex::LiteralKind::string},
+                            Case{.length = "true", .kind = nex::LiteralKind::boolean_true},
+                            Case{.length = "false", .kind = nex::LiteralKind::boolean_false}}) {
+        SCOPED_TRACE(std::string{row.length});
+        const OneAlias alias = parse_alias(std::format("[u8; {}]", row.length));
+        const auto& array = std::get<nex::ArrayType>(tree_of(alias.parsed).type(alias.type).data);
+        const auto* literal =
+            std::get_if<nex::Literal>(&tree_of(alias.parsed).expr(array.length).data);
+        ASSERT_NE(literal, nullptr);
+        EXPECT_EQ(literal->kind, row.kind);
+    }
+    const OneAlias named = parse_alias("[u8; config.size]");
+    const auto& array = std::get<nex::ArrayType>(tree_of(named.parsed).type(named.type).data);
+    const auto* path = std::get_if<nex::PathExpr>(&tree_of(named.parsed).expr(array.length).data);
+    ASSERT_NE(path, nullptr);
+    EXPECT_EQ(path_text(named.parsed, path->path), "config.size");
+}
+
+TEST(Parser, ChildrenAreCreatedBeforeTheirParents) {
+    // Post-order creation: a child's ID is lower than its parent's, so a pass that goes through
+    // the IDs in order sees children first.
+    const OneAlias alias = parse_alias("Option<[u8; 4]>");
+    const auto& named = std::get<nex::NamedType>(tree_of(alias.parsed).type(alias.type).data);
+    ASSERT_EQ(named.type_args.size(), 1U);
+    EXPECT_LT(named.type_args[0], alias.type);
+    const auto& array =
+        std::get<nex::ArrayType>(tree_of(alias.parsed).type(named.type_args[0]).data);
+    EXPECT_LT(array.element, named.type_args[0]);
+    EXPECT_LT(alias.type.index, tree_of(alias.parsed).type_count());
+    EXPECT_EQ(tree_of(alias.parsed).items().size(), 1U);
+    EXPECT_EQ(tree_of(alias.parsed).decl_count(), 1U);
+    EXPECT_EQ(tree_of(alias.parsed).type_count(), 3U);
+    EXPECT_EQ(tree_of(alias.parsed).expr_count(), 1U);
+}
+
+TEST(Parser, EveryRejectedTypeFormHasItsCodeOffsetAndLine) {
+    const std::vector<Rejected> rows{
+        {.name = "empty argument list",
+         .source = "type T = View<>\n",
+         .offset = where("type T = View<>\n", "<>", 1),
+         .line = 1,
+         .good_items = 0},
+        {.name = "array without a length",
+         .source = "type T = [u8]\n",
+         .offset = where("type T = [u8]\n", "]"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "array with an empty length",
+         .source = "type T = [u8; ]\n",
+         .offset = where("type T = [u8; ]\n", "]"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "unclosed argument list",
+         .source = "type T = View<u8",
+         .offset = where("type T = View<u8", ""),
+         .line = 1,
+         .good_items = 0},
+        {.name = "tuple type",
+         .source = "type T = (u8, u8)\n",
+         .offset = where("type T = (u8, u8)\n", "("),
+         .line = 1,
+         .good_items = 0},
+        {.name = "missing equals",
+         .source = "type Bytes View<u8>\n",
+         .offset = where("type Bytes View<u8>\n", "View"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "missing name",
+         .source = "type = u8\n",
+         .offset = where("type = u8\n", "="),
+         .line = 1,
+         .good_items = 0},
+        {.name = "trailing comma in arguments",
+         .source = "type T = Option<u8,>\n",
+         .offset = where("type T = Option<u8,>\n", ",>", 1),
+         .line = 1,
+         .good_items = 0},
+        {.name = "closing angle on its own line at the top level",
+         .source = "type T = Result<void,\n    IoError\n>\n",
+         .offset = where("type T = Result<void,\n    IoError\n>\n", "IoError\n", 7),
+         .line = 2,
+         .good_items = 0},
+        {.name = "two types",
+         .source = "type T = u8 u8\n",
+         .offset = where("type T = u8 u8\n", "u8 u8", 3),
+         .line = 1,
+         .good_items = 1},
+        {.name = "extra closing angle",
+         .source = "type T = View<u8>>\n",
+         .offset = where("type T = View<u8>>\n", ">>", 1),
+         .line = 1,
+         .good_items = 1},
+        {.name = "unclosed array",
+         .source = "type A = u8\ntype T = [u8; 4",
+         .offset = where("type A = u8\ntype T = [u8; 4", ""),
+         .line = 2,
+         .good_items = 1},
+        {.name = "missing semicolon in an array",
+         .source = "type T = [u8, 4]\n",
+         .offset = where("type T = [u8, 4]\n", ", 4"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "keyword as a type name",
+         .source = "type T = fn\n",
+         .offset = where("type T = fn\n", "fn"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "underscore as a type",
+         .source = "type T = _\n",
+         .offset = where("type T = _\n", "_"),
+         .line = 1,
+         .good_items = 0},
+        {.name = "a dot with no name after it",
+         .source = "type T = a.",
+         .offset = where("type T = a.", ""),
+         .line = 1,
+         .good_items = 0},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+// ----- The split of >= -----
+
+TEST(Parser, GreaterEqualAfterTypeArgumentsIsSplit) {
+    // Option<u8>= is Option<u8> then =, so the parse fails at the = and not at the >=.
+    expect_rejected({.name = "split",
+                     .source = "type T = Option<u8>= 1\n",
+                     .offset = where("type T = Option<u8>= 1\n", ">=", 1),
+                     .line = 1,
+                     .good_items = 1});
+    expect_rejected({.name = "split on a later line",
+                     .source = "type A = u8\ntype T = Option<u8>= 1\n",
+                     .offset = where("type A = u8\ntype T = Option<u8>= 1\n", ">=", 1),
+                     .line = 2,
+                     .good_items = 2});
+    expect_rejected({.name = "nested split",
+                     .source = "type T = Option<Option<u8>>= 1\n",
+                     .offset = where("type T = Option<Option<u8>>= 1\n", ">>=", 2),
+                     .line = 1,
+                     .good_items = 1});
+}
+
+TEST(Parser, TheSplitLeavesTheAliasEndingAfterTheGreaterSign) {
+    const std::string source = "type T = Option<u8>= 1";
+    const Parsed parsed = parse_text(source);
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+    const std::size_t greater_equal = source.find(">=");
+    const nex::DeclNode& alias = item_at(parsed, 0);
+    EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(alias.data));
+    EXPECT_EQ(alias.span.end, greater_equal + 1);
+    EXPECT_EQ(spelling(parsed, alias.span), "type T = Option<u8>");
+    const nex::DeclNode& error = item_at(parsed, 1);
+    EXPECT_TRUE(is_error_decl(error));
+    // The error declaration starts where the alias ends, at the = that the split left, and runs to
+    // the end of the last token.
+    EXPECT_EQ(error.span.begin, greater_equal + 1);
+    EXPECT_EQ(error.span.end, source.size());
+    EXPECT_EQ(spelling(parsed, span_of(parsed.result.diagnostics.front())), "=");
+    // The >= and the 1 are skipped: the > is part of the alias, so the token counts as skipped.
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 2U);
+}
+
+TEST(Parser, GreaterEqualOutsideTypeArgumentsIsNotSplit) {
+    const Parsed parsed = parse_text("type T = u8>= 1");
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Span span = span_of(parsed.result.diagnostics.front());
+    EXPECT_EQ(spelling(parsed, span), ">=");
+}
+
+TEST(Parser, AGreaterEqualAfterAnArrayIsNotSplit) {
+    const Parsed parsed = parse_text("type T = [Option<u8>; 2]>= 1");
+    // The array closes, then >= cannot continue: it is the offending token, whole.
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    EXPECT_EQ(spelling(parsed, span_of(parsed.result.diagnostics.front())), ">=");
+}
+
+// ----- The first error ends the parse -----
+
+TEST(Parser, TheFirstErrorMakesTheRestOfTheFileOneErrorDeclaration) {
+    const std::string source = "import a.*\ntype T = u8\n";
+    const Parsed parsed = parse_text(source);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    const nex::DeclNode& error = item_at(parsed, 0);
+    EXPECT_TRUE(is_error_decl(error));
+    // From the first token of the failed item to the end of the last token before eof.
+    EXPECT_EQ(error.span.file, parsed.fixture.id);
+    EXPECT_EQ(error.span.begin, 0U);
+    EXPECT_EQ(error.span.end, source.size() - 1);
+    // import a . * type T = u8: the * ends no item, so it continues the line and there is no nl.
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 8U);
+}
+
+TEST(Parser, AnErrorAfterGoodItemsKeepsThemAndStartsTheErrorAtTheBadItem) {
+    const std::string source = "import a\ntype T = u8\nimport b.*\nimport c\n";
+    const Parsed parsed = parse_text(source);
+    ASSERT_EQ(tree_of(parsed).items().size(), 3U);
+    EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(item_at(parsed, 0).data));
+    EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 1).data));
+    const nex::DeclNode& error = item_at(parsed, 2);
+    EXPECT_TRUE(is_error_decl(error));
+    EXPECT_EQ(error.span.begin, source.find("import b"));
+    EXPECT_EQ(error.span.end, source.size() - 1);
+}
+
+TEST(Parser, ABadSeparatorStartsTheErrorDeclarationAtTheOffendingToken) {
+    const std::string source = "type A = u8 type B = u8\n";
+    const Parsed parsed = parse_text(source);
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+    EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 0).data));
+    EXPECT_EQ(item_at(parsed, 0).span.end, source.find(" type B"));
+    EXPECT_EQ(item_at(parsed, 1).span.begin, source.find("type B"));
+    EXPECT_EQ(item_at(parsed, 1).span.end, source.size() - 1);
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 4U);
+}
+
+TEST(Parser, ANestedNodeOfAFailedItemIsNotInTheItemList) {
+    // The nodes that the failed item created stay in the arenas, but the item list holds only the
+    // error declaration, and a node counted by nodes_created is a node in the tree.
+    const Parsed parsed = parse_text("type T = [u8; ]\n");
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, tree.decl_count() + tree.stmt_count() +
+                                                           tree.expr_count() + tree.type_count() +
+                                                           tree.pattern_count());
+}
+
+TEST(Parser, ALexicalErrorInsideTheSkippedRegionIsStillReported) {
+    const Parsed parsed = parse_text("import a.*\nimport $b\n");
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    EXPECT_EQ(parsed.result.diagnostics[0].code, nex::kUnexpectedToken);
+    EXPECT_EQ(parsed.result.diagnostics[1].code, nex::codes::kMalformedToken);
+}
+
+TEST(Parser, LexicalAndSyntaxDiagnosticsAreMergedInOffsetOrder) {
+    // The comment holds an ill-formed byte: NX0101 at offset 3, found first by the lexer, then the
+    // syntax error at the let.
+    const Parsed parsed = parse_text("// \xFF\nlet x = 1\n");
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    EXPECT_EQ(parsed.result.diagnostics[0].code, nex::codes::kMalformedToken);
+    EXPECT_EQ(span_of(parsed.result.diagnostics[0]).begin, 3U);
+    EXPECT_EQ(parsed.result.diagnostics[1].code, nex::kUnexpectedToken);
+    EXPECT_EQ(span_of(parsed.result.diagnostics[1]).begin, 5U);
+}
+
+TEST(Parser, ASyntaxErrorBeforeALexicalErrorComesFirst) {
+    // The lexer finds the $ later in its pass, but it is later in the file, and the order is by
+    // offset whichever component reported it.
+    const Parsed parsed = parse_text("let x\ntype T = u8 $\n");
+    ASSERT_GE(parsed.result.diagnostics.size(), 2U);
+    EXPECT_EQ(parsed.result.diagnostics[0].code, nex::kUnexpectedToken);
+    EXPECT_EQ(parsed.result.diagnostics[1].code, nex::codes::kMalformedToken);
+    EXPECT_LT(span_of(parsed.result.diagnostics[0]).begin,
+              span_of(parsed.result.diagnostics[1]).begin);
+}
+
+TEST(Parser, ADiagnosticHasNoRelatedLocationsOrHelp) {
+    const Parsed parsed = parse_text("let x\n");
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_TRUE(diagnostic.related.empty());
+    EXPECT_FALSE(diagnostic.help.has_value());
+    EXPECT_FALSE(diagnostic.message.empty());
+    EXPECT_TRUE(diagnostic.message.contains("let")) << diagnostic.message;
+}
+
+// ----- The depth guard -----
+
+// The depth of a type is the number of types on its longest path from the whole type down to a
+// leaf, the leaf included: each of them is one live call of the guarded function. The generators
+// below make a type of the given depth: depth - 1 enclosing constructs around the leaf u8.
+[[nodiscard]] std::string nested_arrays(std::size_t depth) {
+    std::string text = "type T = ";
+    text.append(depth - 1, '[');
+    text += "u8";
+    for (std::size_t level = 1; level < depth; ++level) {
+        text += "; 1]";
+    }
+    return text;
+}
+
+[[nodiscard]] std::string nested_arguments(std::size_t depth) {
+    std::string text = "type T = ";
+    for (std::size_t level = 1; level < depth; ++level) {
+        text += "Option<";
+    }
+    text += "u8";
+    text.append(depth - 1, '>');
+    return text;
+}
+
+// Arrays and argument lists alternate: array, Option<, array, Option<...
+[[nodiscard]] std::string nested_mixed(std::size_t depth) {
+    std::string text = "type T = ";
+    std::string closers;
+    for (std::size_t level = 1; level < depth; ++level) {
+        if (level % 2 == 1) {
+            text += '[';
+            closers.insert(0, "; 1]");
+        } else {
+            text += "Option<";
+            closers.insert(0, ">");
+        }
+    }
+    return text + "u8" + closers;
+}
+
+void expect_nesting_diagnostic(const Parsed& parsed, std::size_t offset) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, nex::kNestingTooDeep);
+    EXPECT_EQ(diagnostic.severity, nex::Severity::error);
+    EXPECT_EQ(span_of(diagnostic).begin, offset);
+    EXPECT_EQ(line_of(parsed, span_of(diagnostic).begin), 1U);
+}
+
+void expect_depth_limit(std::string_view name, const std::string& at_limit,
+                        const std::string& over_limit, std::size_t over_offset) {
+    SCOPED_TRACE(std::string{name});
+    const Parsed fine = parse_text(at_limit);
+    EXPECT_TRUE(fine.result.diagnostics.empty());
+    ASSERT_EQ(tree_of(fine).items().size(), 1U);
+    EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(fine, 0).data));
+
+    const Parsed deep = parse_text(over_limit);
+    expect_nesting_diagnostic(deep, over_offset);
+    ASSERT_EQ(tree_of(deep).items().size(), 1U);
+    EXPECT_TRUE(is_error_decl(item_at(deep, 0)));
+}
+
+TEST(ParserDepth, TheLimitIs256) { EXPECT_EQ(nex::kMaxDepth, 256U); }
+
+TEST(ParserDepth, ArraysNestedTo256AreFineAnd257IsOneNestingError) {
+    // The 257th type of the path is the leaf, after 256 [ that start at offsets 9 to 264: it is at
+    // offset 9 + 256, and the diagnostic points at the token of the type that is too deep.
+    expect_depth_limit("arrays", nested_arrays(256), nested_arrays(257), 9 + 256);
+}
+
+TEST(ParserDepth, ArgumentListsNestedTo256AreFineAnd257IsOneNestingError) {
+    // Each enclosing level is "Option<", seven bytes, so the leaf is at 9 + 256 * 7.
+    expect_depth_limit("arguments", nested_arguments(256), nested_arguments(257), 9 + (256 * 7));
+}
+
+TEST(ParserDepth, ArraysAndArgumentListsShareOneLimit) {
+    // 256 enclosing levels alternate array and argument list, 128 of each, starting with an array.
+    expect_depth_limit("mixed", nested_mixed(256), nested_mixed(257), 9 + (128 * 1) + (128 * 7));
+}
+
+TEST(ParserDepth, AHundredThousandLevelsGiveOneNestingErrorAndNoCrash) {
+    for (const std::string& text : {nested_arrays(100000), nested_arguments(100000)}) {
+        const Parsed parsed = parse_text(text);
+        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+        EXPECT_EQ(parsed.result.diagnostics.front().code, nex::kNestingTooDeep);
+        ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+        EXPECT_TRUE(is_error_decl(item_at(parsed, 0)));
+    }
+}
+
+TEST(ParserDepth, TheGuardIsReleasedSoSiblingsAndLaterItemsMayBeAsDeep) {
+    // Three items, each of depth 256.
+    const std::string text =
+        nested_arrays(256) + "\n" + nested_arrays(256) + "\n" + nested_arrays(256);
+    const Parsed parsed = parse_text(text);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(tree_of(parsed).items().size(), 3U);
+
+    // Result<...> is one level, and each of its three arguments has depth 255: 256 in all.
+    std::string siblings = "type T = Result<";
+    for (std::size_t sibling = 0; sibling < 3; ++sibling) {
+        siblings += sibling == 0 ? "" : ", ";
+        siblings.append(254, '[');
+        siblings += "u8";
+        for (std::size_t level = 0; level < 254; ++level) {
+            siblings += "; 1]";
+        }
+    }
+    siblings += '>';
+    const Parsed wide = parse_text(siblings);
+    EXPECT_TRUE(wide.result.diagnostics.empty());
+    // One level more in the last argument is too deep.
+    const Parsed over = parse_text(siblings.replace(siblings.rfind("u8"), 2, "[u8; 1]"));
+    ASSERT_EQ(over.result.diagnostics.size(), 1U);
+    EXPECT_EQ(over.result.diagnostics.front().code, nex::kNestingTooDeep);
+}
+
+TEST(ParserDepth, ANestingErrorAfterGoodItemsKeepsThem) {
+    const Parsed parsed = parse_text("import a\n" + nested_arrays(257));
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    EXPECT_EQ(parsed.result.diagnostics.front().code, nex::kNestingTooDeep);
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+    EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(item_at(parsed, 0).data));
+    EXPECT_TRUE(is_error_decl(item_at(parsed, 1)));
+}
+
+// ----- IDs, the tree and the source map -----
+
+TEST(SyntaxTree, ContainsIsFalseForAnOutOfRangeIdOfEachCategory) {
+    const Parsed parsed = parse_text("import a.b\ntype T = [Option<u8>; 4]\n");
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    constexpr std::uint32_t kMax = std::numeric_limits<std::uint32_t>::max();
+    ASSERT_GT(tree.decl_count(), 0U);
+    ASSERT_GT(tree.type_count(), 0U);
+    ASSERT_GT(tree.expr_count(), 0U);
+
+    EXPECT_TRUE(tree.contains(DeclId{.index = tree.decl_count() - 1}));
+    EXPECT_FALSE(tree.contains(DeclId{.index = tree.decl_count()}));
+    EXPECT_FALSE(tree.contains(DeclId{.index = kMax}));
+    EXPECT_TRUE(tree.contains(TypeId{.index = tree.type_count() - 1}));
+    EXPECT_FALSE(tree.contains(TypeId{.index = tree.type_count()}));
+    EXPECT_FALSE(tree.contains(TypeId{.index = kMax}));
+    EXPECT_TRUE(tree.contains(ExprId{.index = tree.expr_count() - 1}));
+    EXPECT_FALSE(tree.contains(ExprId{.index = tree.expr_count()}));
+    EXPECT_FALSE(tree.contains(ExprId{.index = kMax}));
+    // This step creates no statement and no pattern, so every ID of those is out of range.
+    EXPECT_EQ(tree.stmt_count(), 0U);
+    EXPECT_EQ(tree.pattern_count(), 0U);
+    EXPECT_FALSE(tree.contains(StmtId{.index = 0}));
+    EXPECT_FALSE(tree.contains(StmtId{.index = kMax}));
+    EXPECT_FALSE(tree.contains(PatternId{.index = 0}));
+    EXPECT_FALSE(tree.contains(PatternId{.index = kMax}));
+}
+
+TEST(SyntaxTree, EachCategoryHasItsOwnIndexSpace) {
+    // "type T = u8": one declaration (ID 0), one type (ID 0), and no expression at all.
+    const Parsed parsed = parse_text("type T = u8");
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    EXPECT_TRUE(tree.contains(DeclId{.index = 0}));
+    EXPECT_TRUE(tree.contains(TypeId{.index = 0}));
+    EXPECT_FALSE(tree.contains(ExprId{.index = 0}));
+    EXPECT_FALSE(tree.contains(DeclId{.index = 1}));
+}
+
+TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::Span span{.file = parsed.fixture.id, .begin = 0, .end = 0};
+    const ExprId literal = tree.add(
+        nex::ExprNode{.span = span, .data = nex::Literal{.kind = nex::LiteralKind::integer}});
+    EXPECT_EQ(literal.index, 0U);
+    EXPECT_TRUE(tree.contains(literal));
+    const nex::SyntaxTree copy = tree;
+    EXPECT_EQ(copy.expr_count(), 1U);
+    EXPECT_EQ(copy.file(), parsed.fixture.id);
+    const DeclId error = tree.add(nex::DeclNode{.span = span, .data = nex::ErrorDecl{}});
+    tree.add_item(error);
+    ASSERT_EQ(tree.items().size(), 1U);
+    EXPECT_EQ(tree.items()[0], error);
+    EXPECT_EQ(copy.items().size(), 0U);
+}
+
+TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItStale) {
+    nex::SourceMap map;
+    const nex::FileId first = map.add("a.nex", "import a\n").value();
+    const nex::ParseResult result = nex::parse(map, first).value();
+    EXPECT_EQ(result.tree.file(), first);
+
+    const nex::FileId second = map.replace(first, "import b\n").value();
+    ASSERT_NE(first, second);
+    // The tree still names the revision it was parsed from, and the map says that revision is old.
+    EXPECT_EQ(result.tree.file(), first);
+    const auto stale = map.text(result.tree.file());
+    ASSERT_FALSE(stale.has_value());
+    EXPECT_EQ(stale.error(), nex::SourceError::stale_id);
+    // Every span of the tree names that revision too.
+    EXPECT_EQ(result.tree.decl(result.tree.items()[0]).span.file, first);
+    // The new revision parses on its own.
+    const nex::ParseResult again = nex::parse(map, second).value();
+    EXPECT_EQ(again.tree.file(), second);
+}
+
+TEST(SyntaxTree, ParseOfAStaleOrUnknownIdIsTheSourceError) {
+    nex::SourceMap map;
+    const nex::FileId first = map.add("a.nex", "import a\n").value();
+    const nex::FileId second = map.replace(first, "import b\n").value();
+    ASSERT_NE(first, second);
+    const auto stale = nex::parse(map, first);
+    ASSERT_FALSE(stale.has_value());
+    EXPECT_EQ(stale.error(), nex::SourceError::stale_id);
+    const auto unknown = nex::parse(map, nex::FileId{});
+    ASSERT_FALSE(unknown.has_value());
+    EXPECT_EQ(unknown.error(), nex::SourceError::invalid_id);
+}
+
+// ----- Counts -----
+
+TEST(ParseStats, CountNodesAndStepsOfAFileWithNoError) {
+    const Parsed parsed = parse_text("import a.b\ntype T = Option<[u8; 4]>\n");
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, tree.decl_count() + tree.stmt_count() +
+                                                           tree.expr_count() + tree.type_count() +
+                                                           tree.pattern_count());
+    // 2 declarations, 3 types (u8, the array, Option) and 1 expression (the length).
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, 6U);
+    EXPECT_GT(parsed.result.parse_stats.cursor_steps, 0U);
+    EXPECT_GT(parsed.result.lex_stats.bytes_examined, 0U);
+}
+
+TEST(ParseStats, TokensSkippedPlusConsumedTokensAreAllTheTokens) {
+    for (const std::string_view text :
+         {"import a.*\ntype T = u8\n", "import a\nimport b.*", "type T = Option<u8>= 1\n",
+          "type A = u8 type B = u8", "import", "let x\n", "type T = [u8;\n"}) {
+        SCOPED_TRACE(std::string{text});
+        const Parsed parsed = parse_text(std::string{text});
+        const std::vector<nex::Token> tokens =
+            nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens;
+        ASSERT_FALSE(tree_of(parsed).items().empty());
+        const nex::DeclNode& last = item_at(parsed, tree_of(parsed).items().size() - 1);
+        ASSERT_TRUE(is_error_decl(last));
+        // Consumed: the tokens that end at or before the error declaration, and the eof token.
+        // Skipped: every other token.
+        const auto before = static_cast<std::size_t>(std::ranges::count_if(
+            tokens, [&](const nex::Token& token) { return token.end <= last.span.begin; }));
+        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped + before + 1, tokens.size());
+        EXPECT_EQ(tokens.back().kind, nex::TokenKind::eof);
+    }
+}
+
+// ----- Properties over generated sources -----
+
+// The pieces of the lexer test's random sources: characters that start and continue tokens, line
+// breaks, and bytes that may be ill-formed or are a byte order mark.
+constexpr std::array kLexicalPieces{
+    "0",
+    "1",
+    "_",
+    ".",
+    "e",
+    "E",
+    "+",
+    "-",
+    "x",
+    "b",
+    "a",
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    "\"",
+    "'",
+    "\\",
+    "/",
+    "*",
+    "//",
+    "/*",
+    "*/",
+    "&",
+    "0x",
+    "0b",
+    "1e",
+    "1.5",
+    "\xC3\xA9",
+    "\x80",
+    "\xE2\x82",
+    "\xF0\x9F\x98\x80",
+    "\xEF\xBB\xBF",
+};
+
+// Pieces that the grammar of this step uses, so that many sources get deep into it.
+constexpr std::array kTokenPieces{
+    "import", "pub",   "type", "as", "a", "b",  "T",  "Option", "View", "u8",     ".",  ",",  "{",
+    "}",      "[",     "]",    "<",  ">", ">=", "=",  ";",      "(",    ")",      "\n", "\n", "4",
+    "true",   "\"s\"", "_",    "fn", "?", ".{", ">>", "=>",     "\r\n", "// c\n", " ",
+};
+
+// Valid files that the mutation test cuts and splices.
+constexpr std::array kSeedSources{
+    "import a.b\ntype T = Option<[u8; 4]>\n",
+    "pub import m.{x, y as z,}\npub type Bytes = View<u8>\n",
+    "type A = Result<void, IoError>\ntype B = [[u8; 2]; 3]\nimport s as t\n",
+    "import records.{version as current}\n// c\ntype T =\n    [View<u8>; n]\r\n",
+};
+
+template <std::size_t Count>
+[[nodiscard]] std::string random_pieces(std::mt19937_64& rng,
+                                        const std::array<const char*, Count>& pieces,
+                                        std::size_t most) {
+    const std::size_t count = rng() % (most + 1);
+    std::string text;
+    for (std::size_t index = 0; index < count; ++index) {
+        text += pieces.at(rng() % pieces.size());
+        // Most pieces are separated, so that names do not run together all the time.
+        if (rng() % 4 != 0) {
+            text += ' ';
+        }
+    }
+    return text;
+}
+
+[[nodiscard]] std::string mutated(std::mt19937_64& rng) {
+    std::string text = kSeedSources.at(rng() % kSeedSources.size());
+    const std::size_t edits = 1 + (rng() % 3);
+    for (std::size_t edit = 0; edit < edits; ++edit) {
+        const std::size_t at = rng() % (text.size() + 1);
+        if (rng() % 2 == 0 && at < text.size()) {
+            text.erase(at, 1 + (rng() % 3));
+        } else {
+            text.insert(at, kTokenPieces.at(rng() % kTokenPieces.size()));
+        }
+    }
+    return text;
+}
+
+[[nodiscard]] bool same_diagnostic(const nex::Diagnostic& left, const nex::Diagnostic& right) {
+    const nex::Span left_span = span_of(left);
+    const nex::Span right_span = span_of(right);
+    return left.code == right.code && left.severity == right.severity &&
+           left.message == right.message && left_span.file == right_span.file &&
+           left_span.begin == right_span.begin && left_span.end == right_span.end &&
+           left.related.empty() && right.related.empty() && left.help == right.help;
+}
+
+// A line per node of every category: its span and which alternative it holds. Two parses of one
+// text give the same string.
+[[nodiscard]] std::string fingerprint(const nex::SyntaxTree& tree) {
+    std::string out;
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        const nex::DeclNode& node = tree.decl(DeclId{.index = index});
+        out += std::format("d{} {}..{} #{}\n", index, node.span.begin, node.span.end,
+                           node.data.index());
+    }
+    for (std::uint32_t index = 0; index < tree.type_count(); ++index) {
+        const nex::TypeNode& node = tree.type(TypeId{.index = index});
+        out += std::format("t{} {}..{} #{}\n", index, node.span.begin, node.span.end,
+                           node.data.index());
+    }
+    for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
+        const nex::ExprNode& node = tree.expr(ExprId{.index = index});
+        out += std::format("e{} {}..{} #{}\n", index, node.span.begin, node.span.end,
+                           node.data.index());
+    }
+    for (const DeclId item : tree.items()) {
+        out += std::format("item {}\n", item.index);
+    }
+    return out;
+}
+
+void expect_same_diagnostics(const Parsed& left, const Parsed& right) {
+    ASSERT_EQ(left.result.diagnostics.size(), right.result.diagnostics.size());
+    for (std::size_t index = 0; index < left.result.diagnostics.size(); ++index) {
+        EXPECT_TRUE(
+            same_diagnostic(left.result.diagnostics[index], right.result.diagnostics[index]));
+    }
+}
+
+void expect_same_stats(const nex::ParseStats& left, const nex::ParseStats& right) {
+    EXPECT_EQ(left.cursor_steps, right.cursor_steps);
+    EXPECT_EQ(left.nodes_created, right.nodes_created);
+    EXPECT_EQ(left.tokens_skipped, right.tokens_skipped);
+}
+
+// A span of the tree or of a diagnostic names this file and lies inside it.
+void expect_span_inside(const Parsed& parsed, nex::Span span, std::size_t size) {
+    EXPECT_EQ(span.file, parsed.fixture.id);
+    EXPECT_LE(span.begin, span.end);
+    EXPECT_LE(span.end, size);
+}
+
+// The diagnostics ascend by offset and are errors with a lexical or a syntax code. Returns how
+// many of them are syntax diagnostics.
+[[nodiscard]] std::size_t check_diagnostics(const Parsed& parsed, std::size_t size) {
+    std::size_t syntax_diagnostics = 0;
+    std::uint32_t previous_begin = 0;
+    for (const nex::Diagnostic& diagnostic : parsed.result.diagnostics) {
+        const nex::Span span = span_of(diagnostic);
+        expect_span_inside(parsed, span, size);
+        EXPECT_GE(span.begin, previous_begin);
+        previous_begin = span.begin;
+        EXPECT_EQ(diagnostic.severity, nex::Severity::error);
+        const bool lexical = diagnostic.code == nex::codes::kMalformedToken;
+        EXPECT_TRUE(lexical || diagnostic.code == nex::kUnexpectedToken ||
+                    diagnostic.code == nex::kNestingTooDeep);
+        syntax_diagnostics += lexical ? 0U : 1U;
+    }
+    return syntax_diagnostics;
+}
+
+void expect_node_spans(const Parsed& parsed, std::size_t size) {
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        expect_span_inside(parsed, tree.decl(DeclId{.index = index}).span, size);
+    }
+    for (std::uint32_t index = 0; index < tree.type_count(); ++index) {
+        expect_span_inside(parsed, tree.type(TypeId{.index = index}).span, size);
+    }
+    for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
+        expect_span_inside(parsed, tree.expr(ExprId{.index = index}).span, size);
+    }
+}
+
+// The items are in the tree, ordered and disjoint, and only the last may be an error declaration,
+// which it is exactly when there is a syntax diagnostic.
+void expect_items(const Parsed& parsed, std::size_t syntax_diagnostics) {
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    const std::span<const DeclId> items = tree.items();
+    for (std::size_t index = 0; index < items.size(); ++index) {
+        ASSERT_TRUE(tree.contains(items[index]));
+        const bool is_last = index + 1 == items.size();
+        EXPECT_EQ(is_error_decl(tree.decl(items[index])), is_last && syntax_diagnostics == 1);
+        if (!is_last) {
+            EXPECT_LE(tree.decl(items[index]).span.end, tree.decl(items[index + 1]).span.begin);
+        }
+    }
+}
+
+void expect_node_count(const Parsed& parsed) {
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, tree.decl_count() + tree.stmt_count() +
+                                                           tree.expr_count() + tree.type_count() +
+                                                           tree.pattern_count());
+}
+
+// Consumed tokens, the skipped ones and the eof token are all the tokens, and the error
+// declaration ends where the last token before the eof ends.
+void expect_skipped_accounting(const Parsed& parsed) {
+    const std::vector<nex::Token> tokens =
+        nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens;
+    ASSERT_GE(tokens.size(), 2U);
+    ASSERT_FALSE(tree_of(parsed).items().empty());
+    const nex::Span region = tree_of(parsed).decl(tree_of(parsed).items().back()).span;
+    const auto consumed = static_cast<std::size_t>(std::ranges::count_if(
+        tokens, [&](const nex::Token& token) { return token.end <= region.begin; }));
+    EXPECT_EQ(consumed + parsed.result.parse_stats.tokens_skipped + 1, tokens.size());
+    EXPECT_EQ(region.end, tokens[tokens.size() - 2].end);
+}
+
+// What holds for every source: parse returns, a second parse gives the same result, the
+// diagnostics ascend by offset and name this file, at most one of them is a syntax diagnostic (the
+// first error ends the parse), every span of the tree is inside the file, the items are ordered
+// and disjoint, the error declaration is last and the counts add up.
+void expect_parse_invariants(const std::string& text) {
+    SCOPED_TRACE(text);
+    const Parsed parsed = parse_text(text);
+    const Parsed again = parse_text(text);
+    expect_same_diagnostics(parsed, again);
+    expect_same_stats(parsed.result.parse_stats, again.result.parse_stats);
+    EXPECT_EQ(fingerprint(tree_of(parsed)), fingerprint(tree_of(again)));
+
+    const std::size_t syntax_diagnostics = check_diagnostics(parsed, text.size());
+    EXPECT_LE(syntax_diagnostics, 1U);
+    expect_node_spans(parsed, text.size());
+    expect_items(parsed, syntax_diagnostics);
+    expect_node_count(parsed);
+    if (syntax_diagnostics == 0) {
+        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+    } else {
+        expect_skipped_accounting(parsed);
+    }
+}
+
+TEST(ParserProperties, RandomLexicalSourcesAlwaysParseAndAreDeterministic) {
+    std::seed_seq seed{0x70617273U, 0x6C657831U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        expect_parse_invariants(random_pieces(rng, kLexicalPieces, 23));
+    }
+}
+
+TEST(ParserProperties, RandomTokenSoupAlwaysParsesAndIsDeterministic) {
+    std::seed_seq seed{0x70617273U, 0x6C657832U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        expect_parse_invariants(random_pieces(rng, kTokenPieces, 24));
+    }
+}
+
+TEST(ParserProperties, MutatedValidSourcesAlwaysParseAndAreDeterministic) {
+    std::seed_seq seed{0x70617273U, 0x6C657833U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        expect_parse_invariants(mutated(rng));
+    }
+}
+
+TEST(ParserProperties, TheSeedSourcesThemselvesAreValid) {
+    for (const char* source : kSeedSources) {
+        SCOPED_TRACE(source);
+        const Parsed parsed = parse_text(source);
+        EXPECT_TRUE(parsed.result.diagnostics.empty());
+        EXPECT_GT(tree_of(parsed).items().size(), 0U);
+    }
+}
+
+// ----- Linear work -----
+
+[[nodiscard]] std::string repeated_items(std::string_view item, std::size_t count) {
+    std::string text;
+    text.reserve(item.size() * count);
+    for (std::size_t index = 0; index < count; ++index) {
+        text += item;
+    }
+    return text;
+}
+
+TEST(ParserScaling, CursorStepsStayLinearOnAHundredThousandItems) {
+    // The bound of the plan: at most four steps for each token, and a fixed allowance.
+    for (const std::string_view item : {"type T = u8\n", "pub type T = Option<[u8; 4]>\n",
+                                        "import a.b.{x, y as z,}\n", "import records as rec\n"}) {
+        SCOPED_TRACE(std::string{item});
+        const Parsed parsed = parse_text(repeated_items(item, 100000));
+        EXPECT_TRUE(parsed.result.diagnostics.empty());
+        EXPECT_EQ(tree_of(parsed).items().size(), 100000U);
+        const std::size_t tokens =
+            nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens.size();
+        EXPECT_LE(parsed.result.parse_stats.cursor_steps, (4 * tokens) + 1024);
+    }
+}
+
+TEST(ParserScaling, CursorStepsStayLinearWhenTheFirstItemFailsOnALongFile) {
+    // The failed item and the skip to the end of the file together are linear too.
+    const std::string text = "import a.*\n" + repeated_items("type T = u8\n", 100000);
+    const Parsed parsed = parse_text(text);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const std::size_t tokens =
+        nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens.size();
+    EXPECT_LE(parsed.result.parse_stats.cursor_steps, (4 * tokens) + 1024);
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, tokens - 1);
+}
+
+}  // namespace

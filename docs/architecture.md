@@ -57,6 +57,20 @@ Keep LLVM headers, compile definitions, handles and library version checks in `n
 - **Failures.** Use `std::expected` for operations that can return a value or a diagnostic ID. A separate diagnostic collection allows multiple errors. Convert LLVM errors inside the adapter. Keep C++ exceptions out of the C interface and model Nex traps, overflow and `Result` explicitly.
 - **Optimization.** Attach LLVM attributes only when justified by the exact Nex operation. Preserve source ranges during lowering. Test aliasing, arithmetic edges, cleanup after moves and early returns in debug and release.
 
+## Syntax tree and recovery
+
+Step 4a of slice 3 added the tree and the parser core (`compiler/frontend/syntax.hpp`, `parser.hpp`, `parser.cpp`, `parser_depth.hpp`). Step 15 completes this section.
+
+**Tree.** One `SyntaxTree` per parsed file revision holds five vectors, one per category: declarations, statements, expressions, types and patterns. A node is a `Span` and a `std::variant` of small structs, with an `Error` alternative for a skipped region. Children are typed IDs (`DeclId`, `StmtId`, `ExprId`, `TypeId`, `PatternId`, each a plain 32-bit index), never pointers, so a vector that grows invalidates nothing. Nodes are added children first, so a child's ID is lower than its parent's. `items()` lists the top-level declarations in source order. A name is the `Span` of its identifier token, and a path is a list of those. `contains(id)` says whether an ID is in range for that tree and category, and the accessors require it.
+
+**ID locality.** An ID means something only with the tree that made it. The tree exposes the `FileId` of the revision it was parsed from. Anything that keeps an ID beyond the tree, or across a tree, cache or revision, pairs it with that `FileId`, and `SourceMap` reports an old revision as `stale_id`. An in-range ID used with the wrong tree cannot be detected.
+
+**Parsing.** `parse(map, file)` lexes the file, parses the tokens by recursive descent (Pratt for expressions from step 5) and returns the tree, the lexical and syntax diagnostics together, stably sorted by begin offset, and the counts `LexStats` and `ParseStats`. The parser reads tokens through one cursor (`peek`, `advance`, `split_greater_equal`): a `>=` that closes a type argument list is read as `>` and `=`, with the tokens unchanged. Until recovery exists (step 10), the first syntax error ends the parse: it gets one diagnostic (NX0102), and the rest of the file, from the first token that no completed item holds up to the last token before the end of the file, becomes one error declaration.
+
+**Depth limit.** Every recursive parsing function takes one `DepthGuard` first. A guard counts the live calls of its own `DepthSite`, one site for each guarded function, and the 257th live call reports NX0104 once, at its first token, and stops that path. The depth of a construct is the number of live calls on its path, a leaf included. The limit is 256. It is a limit of this compiler and not a rule of the language ([NX0104](contracts/diagnostic-codes.md)). It bounds the stack of the parser and of every pass that follows the tree's own depth. The tree's destructor and copy are flat vector operations and do not recurse.
+
+**`misc-no-recursion`.** `.clang-tidy` enables `misc-*`, which includes `misc-no-recursion`. Recursive descent is the architecture, so each recursive function of `parser.cpp` carries `// NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard` on the line before it, and the row is listed in [cpp-style](contracts/cpp-style.md#nolint-in-use). The check reports every function of a recursive cycle at its definition, and nowhere else, so the function that a cycle passes through also needs the comment. The test walkers are iterative.
+
 ## Toolchain
 
 | Area | Baseline | When needed |

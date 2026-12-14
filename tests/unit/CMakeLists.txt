@@ -27,3 +27,5 @@ function(nex_add_frontend_test name)
 endfunction()
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
+nex_add_frontend_test(parser_test parser_test.cpp)
+nex_add_frontend_test(syntax_codes_test syntax_codes_test.cpp)

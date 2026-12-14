@@ -1,7 +1,6 @@
-// The syntax diagnostic codes of the front end. NX0102 and NX0103 have rows in
-// docs/contracts/diagnostic-codes.md. The row of NX0104 is added in step 4a of the slice 3 plan.
-// They are built here with DiagnosticCode::code<N>(), so the list in support/diagnostic.hpp stays
-// as it is.
+// The syntax diagnostic codes of the front end. Each has a row in
+// docs/contracts/diagnostic-codes.md. They are built here with DiagnosticCode::code<N>(), so the
+// list in support/diagnostic.hpp stays as it is.
 #pragma once
 
 #include "support/diagnostic.hpp"
