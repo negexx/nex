@@ -8,8 +8,9 @@
 // Until recovery exists (slice 3, step 10), the first syntax error ends the parse: it gets one
 // diagnostic, and the rest of the file, from the first token that no completed item holds, up to
 // the last token before the end of the file, becomes one error declaration, the last item of the
-// tree. The skipped tokens are all counted in ParseStats::tokens_skipped, the ones that the failed
-// item had already read included.
+// tree. The nodes that the failed item made are removed from the tree first, so the tree holds
+// only nodes that items() reaches. The skipped tokens are all counted in
+// ParseStats::tokens_skipped, the ones that the failed item had already read included.
 #pragma once
 
 #include "frontend/lexer.hpp"
@@ -28,8 +29,9 @@ struct ParseStats {
     // Calls of the token cursor: each peek, advance and split of a >= counts one. Linear in the
     // number of tokens: a token is looked at a small, fixed number of times.
     std::uint64_t cursor_steps{};
-    // Nodes added to the tree, of every category. Nodes of an item that then failed stay in the
-    // arenas and count.
+    // Nodes created, of every category: the work done, not what the tree holds. A failed item's
+    // nodes are rolled back out of the tree and stay counted. Equal to the number of nodes in the
+    // tree when no item failed, and at least that many when one did.
     std::uint64_t nodes_created{};
     // The tokens of the error declaration, not counting the end of the file. Zero when the parse
     // found no syntax error.

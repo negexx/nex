@@ -165,8 +165,11 @@ public:
                 break;
             }
             const std::size_t first_index = cursor_.index();
+            const SyntaxTree::Mark mark = tree_.mark();
             const Parsed<DeclId> item = parse_item();
             if (!item) {
+                // The failed item's nodes are removed: the error declaration stands for them.
+                rolled_back_ += tree_.rollback(mark);
                 skip_rest_of_file(first_index, first.begin);
                 break;
             }
@@ -204,9 +207,9 @@ private:
         return Span{.file = file_, .begin = begin, .end = cursor_.last_end()};
     }
 
+    // The nodes in the tree and those that a rollback removed.
     [[nodiscard]] std::uint64_t nodes_created() const noexcept {
-        return static_cast<std::uint64_t>(tree_.decl_count()) + tree_.stmt_count() +
-               tree_.expr_count() + tree_.type_count() + tree_.pattern_count();
+        return tree_.node_count() + rolled_back_;
     }
 
     // How a token reads in a message: the spelling of a keyword or punctuation token, the kind of
@@ -510,6 +513,7 @@ private:
     std::vector<Diagnostic> diagnostics_;
     DepthState depth_;
     std::uint64_t tokens_skipped_ = 0;
+    std::uint64_t rolled_back_ = 0;
 };
 
 // The begin offset of a diagnostic, for the merge: every diagnostic of this slice has a span.

@@ -1,28 +1,30 @@
-// The depth guard of the parser: a count of the live calls of each recursive parsing function.
-// Every such function takes one DepthGuard first, and there is one DepthSite for each. At
-// kMaxDepth live calls of one site the parser reports NX0104 and stops that path, which bounds the
-// nesting that the parser follows by recursion (not the tree's own height, and not the stack use
-// of one level, which differs between functions).
+// The depth guard of the parser: one counter, shared by every recursive parsing function.
 //
-// The depth of a call is the number of live calls of the same site, itself included, so a leaf
-// that is parsed by a guarded function is one level. The limit is a limit of this compiler, not a
-// rule of the language (docs/architecture.md#syntax-tree-and-recovery).
+// The convention, written once (docs/architecture.md#syntax-tree-and-recovery repeats it):
+//   - Every recursive function takes one DepthGuard first, at the point where a level of nesting
+//     opens, and names its own DepthSite.
+//   - The depth of a position is the number of live guards of any site, its own included. The
+//     leaf of a nest is a level too: a function that parses a leaf takes its guard like any other.
+//   - The limit is kMaxDepth: 256 live guards are fine, and the 257th is too deep. It reports
+//     NX0104 once, at its first token, and the parse stops there, so there is no cascade.
+//   - The counter does not tell sites apart. A DepthSite only names the guard of a function, for
+//     the tests and the inventory: depth_inventory_test (slice 3, step 11) counts the
+//     misc-no-recursion suppression lines of parser.cpp, its DepthGuard constructions and the
+//     DepthSite values, and requires the three to be equal.
 //
-// Each recursive function of parser.cpp has one NOLINTNEXTLINE(misc-no-recursion) on the line
-// before it, one DepthGuard and one DepthSite value: depth_inventory_test (slice 3, step 11)
-// counts all three.
+// This bounds the number of guarded frames on the stack at once, whichever functions they are in,
+// not the tree's own height and not the stack use of one frame, which differs between functions.
+// The limit is a limit of this compiler, not a rule of the language.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
-#include <utility>
 
 namespace nex {
 
-// The most live calls of one site. The call after that is too deep.
+// The most live guards. The one after that is too deep.
 inline constexpr std::uint32_t kMaxDepth = 256;
 
 // One value for each recursive parser function that takes a guard.
@@ -34,30 +36,21 @@ enum class DepthSite : std::ptrdiff_t {
 // Every DepthSite, in declaration order.
 inline constexpr std::array kDepthSites{DepthSite::type};
 
-// The live calls of each site. The parser holds one.
+// The live guards. The parser holds one.
 class DepthState {
-public:
-    [[nodiscard]] std::uint32_t depth(DepthSite site) const noexcept {
-        return *std::next(live_.begin(), std::to_underlying(site));
-    }
-
 private:
     friend class DepthGuard;
 
-    // The counter of a site. A site is below kDepthSites.size(), the size of the array.
-    [[nodiscard]] std::uint32_t& live(DepthSite site) noexcept {
-        return *std::next(live_.begin(), std::to_underlying(site));
-    }
-
-    std::array<std::uint32_t, kDepthSites.size()> live_{};
+    std::uint32_t live_{};
 };
 
-// Counts one live call of a site while it exists. It does not stop anything: the function that
-// holds it asks too_deep() and returns early.
+// Counts one level while it exists. It stops nothing: the function that holds it asks too_deep()
+// and returns early.
 class DepthGuard {
 public:
-    DepthGuard(DepthState& state, DepthSite site) noexcept
-        : live_{state.live(site)}, depth_{++live_.get()} {}
+    // The site names the function that takes the guard. The counter ignores it.
+    DepthGuard(DepthState& state, DepthSite /*site*/) noexcept
+        : live_{state.live_}, depth_{++live_.get()} {}
 
     DepthGuard(const DepthGuard&) = delete;
     DepthGuard& operator=(const DepthGuard&) = delete;
@@ -66,7 +59,7 @@ public:
 
     ~DepthGuard() { --live_.get(); }
 
-    // True when this call is the one past the limit.
+    // True when this guard is the one past the limit.
     [[nodiscard]] bool too_deep() const noexcept { return depth_ > kMaxDepth; }
 
 private:

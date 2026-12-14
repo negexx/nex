@@ -17,10 +17,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <random>
 #include <span>
@@ -889,16 +891,46 @@ TEST(Parser, ABadSeparatorStartsTheErrorDeclarationAtTheOffendingToken) {
     EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 4U);
 }
 
-TEST(Parser, TheNodesOfAFailedItemStayInTheArenasAndOnlyTheErrorDeclarationIsAnItem) {
-    // u8 was parsed before the length failed: one type stays. The array was never made.
+TEST(Parser, TheNodesOfAFailedItemAreRolledBackOutOfTheArenas) {
+    // u8 was parsed before the length failed, and the failed item's nodes are gone: the tree holds
+    // the error declaration and nothing else.
     const Parsed parsed = parse_text("type T = [u8; ]\n");
     const nex::SyntaxTree& tree = tree_of(parsed);
     ASSERT_EQ(tree.items().size(), 1U);
     EXPECT_TRUE(is_error_decl(item_at(parsed, 0)));
+    EXPECT_EQ(tree.items()[0], DeclId{.index = 0});
     EXPECT_EQ(tree.decl_count(), 1U);
+    EXPECT_EQ(tree.type_count(), 0U);
+    EXPECT_EQ(tree.expr_count(), 0U);
+    EXPECT_EQ(tree.node_count(), 1U);
+    // The work counter keeps what was created: the type u8 and the error declaration.
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, 2U);
+}
+
+TEST(Parser, ARollbackKeepsTheEarlierItemsAndTheirNodes) {
+    // Two good items (a declaration and a type each), then a failed item that made a type and an
+    // expression before it failed, then the error declaration.
+    const Parsed parsed = parse_text("type A = u8\nimport b\ntype T = [Option<u8>; n");
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    ASSERT_EQ(tree.items().size(), 3U);
+    EXPECT_TRUE(is_error_decl(item_at(parsed, 2)));
+    EXPECT_EQ(tree.items()[2], DeclId{.index = 2});
+    EXPECT_EQ(tree.decl_count(), 3U);
     EXPECT_EQ(tree.type_count(), 1U);
     EXPECT_EQ(tree.expr_count(), 0U);
-    EXPECT_EQ(parsed.result.parse_stats.nodes_created, 2U);
+    EXPECT_EQ(describe_type(parsed, std::get<nex::TypeAlias>(item_at(parsed, 0).data).type), "u8");
+    // Created: the three declarations, u8, then u8, Option<u8> and n of the failed item.
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, 3U + 1U + 3U);
+}
+
+TEST(Parser, AnItemThatEndsBeforeAFailedSeparatorIsNotRolledBack) {
+    // The alias is complete: only the token after it fails, so its nodes stay.
+    const Parsed parsed = parse_text("type T = Option<u8>= 1");
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    ASSERT_EQ(tree.items().size(), 2U);
+    EXPECT_EQ(tree.decl_count(), 2U);
+    EXPECT_EQ(tree.type_count(), 2U);
+    EXPECT_EQ(parsed.result.parse_stats.nodes_created, 4U);
 }
 
 TEST(Parser, ALexicalErrorInsideTheSkippedRegionIsStillReported) {
@@ -1068,6 +1100,41 @@ TEST(ParserDepth, ANestingErrorAfterGoodItemsKeepsThem) {
     EXPECT_TRUE(is_error_decl(item_at(parsed, 1)));
 }
 
+// ----- The depth counter -----
+
+TEST(DepthGuard, OneCounterIsSharedByEverySite) {
+    // parse_expression does not recurse yet and parse_type is the only guarded function, so the
+    // parser has no input that mixes two sites. The counter is tested directly instead: a second
+    // site is a value of the enum's underlying type that parser.cpp does not use. If each site had
+    // its own counter, alternating the two would allow 512 levels.
+    constexpr auto kOtherSite = std::bit_cast<nex::DepthSite>(std::ptrdiff_t{1});
+    nex::DepthState state;
+    std::vector<std::unique_ptr<nex::DepthGuard>> guards;
+    for (std::uint32_t level = 1; level <= nex::kMaxDepth; ++level) {
+        const nex::DepthSite site = level % 2 == 0 ? nex::DepthSite::type : kOtherSite;
+        guards.push_back(std::make_unique<nex::DepthGuard>(state, site));
+        EXPECT_FALSE(guards.back()->too_deep()) << level;
+    }
+    // The 257th live guard is too deep, whichever site it names.
+    const nex::DepthGuard over{state, kOtherSite};
+    EXPECT_TRUE(over.too_deep());
+    const nex::DepthGuard over_again{state, nex::DepthSite::type};
+    EXPECT_TRUE(over_again.too_deep());
+}
+
+TEST(DepthGuard, AReleasedGuardFreesItsLevel) {
+    nex::DepthState state;
+    std::vector<std::unique_ptr<nex::DepthGuard>> guards;
+    for (std::uint32_t level = 1; level <= nex::kMaxDepth; ++level) {
+        guards.push_back(std::make_unique<nex::DepthGuard>(state, nex::DepthSite::type));
+    }
+    guards.pop_back();
+    const nex::DepthGuard again{state, nex::DepthSite::type};
+    EXPECT_FALSE(again.too_deep());
+    const nex::DepthGuard one_more{state, nex::DepthSite::type};
+    EXPECT_TRUE(one_more.too_deep());
+}
+
 // ----- IDs, the tree and the source map -----
 
 TEST(SyntaxTree, ContainsIsFalseForAnOutOfRangeIdOfEachCategory) {
@@ -1122,6 +1189,30 @@ TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
     ASSERT_EQ(tree.items().size(), 1U);
     EXPECT_EQ(tree.items()[0], error);
     EXPECT_EQ(copy.items().size(), 0U);
+}
+
+TEST(SyntaxTree, RollbackTruncatesEveryArenaToItsMark) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::Span span{.file = parsed.fixture.id, .begin = 0, .end = 0};
+    const auto literal = nex::ExprNode{.span = span, .data = nex::Literal{}};
+    EXPECT_EQ(tree.add(literal), ExprId{.index = 0});
+    const nex::SyntaxTree::Mark mark = tree.mark();
+    EXPECT_EQ(tree.add(literal), ExprId{.index = 1});
+    EXPECT_EQ(tree.add(nex::DeclNode{.span = span, .data = nex::ErrorDecl{}}), DeclId{.index = 0});
+    EXPECT_EQ(tree.add(nex::TypeNode{.span = span, .data = nex::ErrorType{}}), TypeId{.index = 0});
+    EXPECT_EQ(tree.node_count(), 4U);
+
+    EXPECT_EQ(tree.rollback(mark), 3U);
+    EXPECT_EQ(tree.expr_count(), 1U);
+    EXPECT_EQ(tree.decl_count(), 0U);
+    EXPECT_EQ(tree.type_count(), 0U);
+    EXPECT_FALSE(tree.contains(ExprId{.index = 1}));
+    EXPECT_TRUE(tree.contains(ExprId{.index = 0}));
+    // IDs above the mark are made again.
+    EXPECT_EQ(tree.add(literal), ExprId{.index = 1});
+    // A rollback to the present is nothing.
+    EXPECT_EQ(tree.rollback(tree.mark()), 0U);
 }
 
 TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItStale) {
@@ -1399,12 +1490,12 @@ void expect_items(const Parsed& parsed, std::size_t syntax_diagnostics) {
 }
 
 // The work counter is the number of nodes in the tree when no item failed, and at least that many
-// when one did: the nodes of a failed item are created and then not kept (or kept, before the arena
-// rollback of the shared-depth commit).
+// when one did: the nodes of a failed item are created and then rolled back out of the tree.
 void expect_node_count(const Parsed& parsed, std::size_t syntax_diagnostics) {
     const nex::SyntaxTree& tree = tree_of(parsed);
     const std::uint64_t in_tree = std::uint64_t{tree.decl_count()} + tree.stmt_count() +
                                   tree.expr_count() + tree.type_count() + tree.pattern_count();
+    EXPECT_EQ(tree.node_count(), in_tree);
     if (syntax_diagnostics == 0) {
         EXPECT_EQ(parsed.result.parse_stats.nodes_created, in_tree);
     } else {
@@ -1432,6 +1523,43 @@ void expect_skipped_accounting(const Parsed& parsed) {
     EXPECT_EQ(region.end, tokens[tokens.size() - 2].end);
 }
 
+// Every node of the tree is reachable from items() exactly once: the arenas hold no node that a
+// rolled-back item left behind and none that two parents share. Iterative, with an explicit stack.
+void expect_reachable_exactly_once(const Parsed& parsed) {
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    std::vector<int> decl_seen(tree.decl_count(), 0);
+    std::vector<int> type_seen(tree.type_count(), 0);
+    std::vector<int> expr_seen(tree.expr_count(), 0);
+    std::vector<TypeId> types;
+    std::vector<ExprId> exprs;
+    for (const DeclId item : tree.items()) {
+        ++decl_seen.at(item.index);
+        if (const auto* alias = std::get_if<nex::TypeAlias>(&tree.decl(item).data)) {
+            types.push_back(alias->type);
+        }
+    }
+    while (!types.empty() || !exprs.empty()) {
+        if (!exprs.empty()) {
+            ++expr_seen.at(exprs.back().index);
+            exprs.pop_back();
+            continue;
+        }
+        const TypeId id = types.back();
+        types.pop_back();
+        ++type_seen.at(id.index);
+        const nex::TypeNode& node = tree.type(id);
+        if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
+            types.insert(types.end(), named->type_args.begin(), named->type_args.end());
+        } else if (const auto* array = std::get_if<nex::ArrayType>(&node.data)) {
+            types.push_back(array->element);
+            exprs.push_back(array->length);
+        }
+    }
+    EXPECT_TRUE(std::ranges::all_of(decl_seen, [](int seen) { return seen == 1; }));
+    EXPECT_TRUE(std::ranges::all_of(type_seen, [](int seen) { return seen == 1; }));
+    EXPECT_TRUE(std::ranges::all_of(expr_seen, [](int seen) { return seen == 1; }));
+}
+
 // What holds for every source: parse returns, a second parse gives the same result, the
 // diagnostics ascend by offset and name this file, at most one of them is a syntax diagnostic (the
 // first error ends the parse), every span of the tree is inside the file, the items are ordered
@@ -1449,6 +1577,7 @@ void expect_parse_invariants(const std::string& text) {
     expect_node_spans(parsed, text.size());
     expect_items(parsed, syntax_diagnostics);
     expect_node_count(parsed, syntax_diagnostics);
+    expect_reachable_exactly_once(parsed);
     expect_cursor_steps(parsed);
     if (syntax_diagnostics == 0) {
         EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);

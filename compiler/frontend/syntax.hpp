@@ -12,11 +12,17 @@
 // cache or revision, pairs it with the tree's file(), which names the revision the tree was parsed
 // from, and SourceMap then calls an old revision stale.
 //
-// Creation order is post-order: a node is added after all of its children, so a child's ID is
-// lower than its parent's, and items() lists the top-level declarations in source order. Children
-// are listed in source order inside a node. Names are the Span of the identifier token. Only the
-// parser adds nodes to a tree in the product; the add functions are public so that a test can
-// build a tree with a planted fault.
+// Creation order is post-order: a node is added after all of its children. Inside one arena that
+// makes a child's ID lower than its parent's. Across arenas there is no such order, because each
+// category numbers its own nodes (a declaration's type has an index in the type arena). items()
+// lists the top-level declarations in source order. Children are listed in source order inside a
+// node.
+//
+// Post-order also makes a failed region easy to undo: every node that a failed item made comes
+// after every node that an earlier item made, so mark() before the item and rollback() after it
+// leaves the arenas as they were, and the tree holds only nodes that items() reaches. Names are the
+// Span of the identifier token. Only the parser adds nodes to a tree in the product; the add
+// functions are public so that a test can build a tree with a planted fault.
 //
 // A node's span covers its tokens from the first to the last, and nothing else: no line break
 // that follows it, and nothing from a neighbour. One exception: the closing > of a type argument
@@ -30,6 +36,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <utility>
@@ -238,6 +245,43 @@ public:
 
     [[nodiscard]] std::uint32_t pattern_count() const noexcept { return count_of(patterns_); }
 
+    // The number of nodes in all five arenas.
+    [[nodiscard]] std::uint64_t node_count() const noexcept {
+        return std::uint64_t{decl_count()} + stmt_count() + expr_count() + type_count() +
+               pattern_count();
+    }
+
+    // The size of each arena at one moment.
+    struct Mark {
+        std::uint32_t decls{};
+        std::uint32_t stmts{};
+        std::uint32_t exprs{};
+        std::uint32_t types{};
+        std::uint32_t patterns{};
+    };
+
+    [[nodiscard]] Mark mark() const noexcept {
+        return Mark{.decls = decl_count(),
+                    .stmts = stmt_count(),
+                    .exprs = expr_count(),
+                    .types = type_count(),
+                    .patterns = pattern_count()};
+    }
+
+    // Removes every node added after mark, which must come from this tree with no rollback to an
+    // earlier mark since. Their IDs are made again by later adds, so no ID of a removed node may be
+    // kept. items() is not changed: the caller has not added an item for the removed region.
+    // Returns how many nodes were removed.
+    std::uint64_t rollback(const Mark& mark) {
+        const std::uint64_t before = node_count();
+        truncate(decls_, mark.decls);
+        truncate(stmts_, mark.stmts);
+        truncate(exprs_, mark.exprs);
+        truncate(types_, mark.types);
+        truncate(patterns_, mark.patterns);
+        return before - node_count();
+    }
+
     // Adds a node and returns its ID. The parser's functions. A tree holds fewer than 2^32 nodes
     // of a category: every node covers a token, and a file under 4 GiB has fewer tokens.
     [[nodiscard]] DeclId add(DeclNode node) { return append<DeclId>(decls_, std::move(node)); }
@@ -260,6 +304,10 @@ private:
     template <typename Node>
     [[nodiscard]] static std::uint32_t count_of(const std::vector<Node>& nodes) noexcept {
         return static_cast<std::uint32_t>(nodes.size());
+    }
+
+    template <typename Node> static void truncate(std::vector<Node>& nodes, std::uint32_t size) {
+        nodes.erase(std::next(nodes.begin(), static_cast<std::ptrdiff_t>(size)), nodes.end());
     }
 
     template <typename Id, typename Node>
