@@ -18,6 +18,7 @@ include(NexOptions)
 include(NexQuality)
 
 add_subdirectory(compiler/support)
+add_subdirectory(compiler/frontend)
 add_subdirectory(tools/nex)
 
 if(NEX_BUILD_TESTS)
