@@ -6,8 +6,14 @@
 // never pointers or references, so a vector that grows invalidates nothing that a node holds.
 // A node holds no container either: a list (the segments of a path, the arguments of a type, the
 // items of an import list) is a handle, and SyntaxTree::list(handle) reads it. The tree owns the
-// storage of every list, so a node stays a small value that is copied and destroyed flat, and no
-// input makes either recurse.
+// storage of every list: one contiguous pool for each kind of element, and a handle is where its
+// list starts in the pool and how many elements it has. A node stays a small value that is copied
+// and destroyed flat, and no input makes either recurse.
+//
+// The tree knows its file, so a list of spans does not store it. Its pool holds the offsets of each
+// span (8 bytes for a segment, where a Span has 16), and list() gives a read-only view that builds
+// the Span, with the tree's file, when an element is read. Every span that is added to such a list
+// must name the tree's file. A list of IDs is stored as it is, and list() returns a std::span.
 //
 // IDs are local to their tree, list handles included. An ID is a plain index and means something
 // only with the tree that made it: it is never shared between two trees, and an in-range ID used
@@ -41,6 +47,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -86,10 +93,13 @@ struct PatternId {
 };
 
 // A handle to a list of one tree, read with SyntaxTree::list. One type for each kind of list, so
-// that one cannot stand for another. Like an ID, a handle means something only with its tree.
+// that one cannot stand for another. A handle is where the list starts in the pool of its kind of
+// element and how many elements it has. The empty list has no storage: it is the default handle.
+// Like an ID, a handle means something only with its tree.
 // A list of path segments: spans of identifier tokens.
 struct SegmentListId {
-    std::uint32_t index{};
+    std::uint32_t first{};
+    std::uint32_t count{};
 
     friend bool operator==(const SegmentListId&, const SegmentListId&) = default;
     friend std::strong_ordering operator<=>(const SegmentListId&, const SegmentListId&) = default;
@@ -97,7 +107,8 @@ struct SegmentListId {
 
 // A list of types: the arguments of a named type.
 struct TypeListId {
-    std::uint32_t index{};
+    std::uint32_t first{};
+    std::uint32_t count{};
 
     friend bool operator==(const TypeListId&, const TypeListId&) = default;
     friend std::strong_ordering operator<=>(const TypeListId&, const TypeListId&) = default;
@@ -105,12 +116,61 @@ struct TypeListId {
 
 // A list of import items: the names of an import list.
 struct ImportItemListId {
-    std::uint32_t index{};
+    std::uint32_t first{};
+    std::uint32_t count{};
 
     friend bool operator==(const ImportItemListId&, const ImportItemListId&) = default;
     friend std::strong_ordering operator<=>(const ImportItemListId&,
                                             const ImportItemListId&) = default;
 };
+
+// Builds the value of one stored element, with the tree's file: the function object of the views
+// that SyntaxTree::list gives for the lists that the tree stores in a compact local form.
+template <typename Codec> class Decode {
+public:
+    explicit Decode(FileId file) noexcept : file_{file} {}
+
+    [[nodiscard]] auto operator()(const Codec::Local& local) const noexcept {
+        return Codec::decode(local, file_);
+    }
+
+private:
+    FileId file_;
+};
+
+// A read-only view of a list that the tree stores in a compact local form and rebuilds as an
+// element is read: a random-access, sized range of Codec::Value elements, which it gives by value
+// and so cannot be written through. The codec turns a stored Codec::Local into a Codec::Value with
+// the tree's file. Like a std::span, the view looks at the tree's storage, so an add to the tree
+// or a rollback may invalidate it. Unlike a std::span, an iterator of it looks at the view object
+// as well (that is how std::views::transform is made), so keep the view in a variable while one of
+// its iterators is used: a range-for over the result of list(), or passing the result to an
+// algorithm, is fine, and an iterator taken from a temporary view is not.
+template <typename Codec>
+using LocalList =
+    std::ranges::transform_view<std::span<const typename Codec::Local>, Decode<Codec>>;
+
+// A span without its file, which is the tree's: the two offsets.
+struct LocalSpan {
+    std::uint32_t begin{};
+    std::uint32_t end{};
+};
+
+struct SpanCodec {
+    using Local = LocalSpan;
+    using Value = Span;
+
+    [[nodiscard]] static constexpr Local encode(const Span& span) noexcept {
+        return Local{.begin = span.begin, .end = span.end};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Span{.file = file, .begin = local.begin, .end = local.end};
+    }
+};
+
+// The list of path segments, as list() gives it.
+using SegmentList = LocalList<SpanCodec>;
 
 // IDENT { "." IDENT }: at least one segment, each the span of an identifier token.
 struct Path {
@@ -200,6 +260,42 @@ struct ImportItem {
     std::optional<Span> alias;
 };
 
+// An import item without its file, which is the tree's. The alias is the last two offsets, and
+// has_alias says whether they mean anything.
+struct LocalImportItem {
+    std::uint32_t name_begin{};
+    std::uint32_t name_end{};
+    std::uint32_t alias_begin{};
+    std::uint32_t alias_end{};
+    bool has_alias{};
+};
+
+struct ImportItemCodec {
+    using Local = LocalImportItem;
+    using Value = ImportItem;
+
+    [[nodiscard]] static constexpr Local encode(const ImportItem& item) noexcept {
+        const Span alias = item.alias.value_or(Span{});
+        return Local{.name_begin = item.name.begin,
+                     .name_end = item.name.end,
+                     .alias_begin = alias.begin,
+                     .alias_end = alias.end,
+                     .has_alias = item.alias.has_value()};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        std::optional<Span> alias;
+        if (local.has_alias) {
+            alias = Span{.file = file, .begin = local.alias_begin, .end = local.alias_end};
+        }
+        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+                     .alias = alias};
+    }
+};
+
+// The list of import items, as list() gives it.
+using ImportItemList = LocalList<ImportItemCodec>;
+
 // "." "{" import_item { "," import_item } [ "," ] "}": at least one item, a trailing comma not
 // kept.
 struct ImportList {
@@ -255,16 +351,17 @@ public:
 
     [[nodiscard]] bool contains(PatternId id) const noexcept { return id.index < patterns_.size(); }
 
+    // True when the list lies inside the storage of this tree.
     [[nodiscard]] bool contains(SegmentListId id) const noexcept {
-        return id.index < segment_lists_.size();
+        return within(id, segment_pool_.size());
     }
 
     [[nodiscard]] bool contains(TypeListId id) const noexcept {
-        return id.index < type_lists_.size();
+        return within(id, type_pool_.size());
     }
 
     [[nodiscard]] bool contains(ImportItemListId id) const noexcept {
-        return id.index < import_lists_.size();
+        return within(id, import_pool_.size());
     }
 
     [[nodiscard]] const DeclNode& decl(DeclId id) const { return decls_[id.index]; }
@@ -279,17 +376,21 @@ public:
 
     // The elements of a list, in source order. The handle must be one of this tree (contains).
     // The view is valid until the tree is changed: an add or a rollback may move or remove the
-    // storage that it views.
-    [[nodiscard]] std::span<const Span> list(SegmentListId id) const {
-        return segment_lists_[id.index];
+    // storage that it looks at. Segments and import items are rebuilt, with this tree's file, as
+    // they are read.
+    [[nodiscard]] SegmentList list(SegmentListId id) const {
+        return SegmentList{std::span<const LocalSpan>{segment_pool_}.subspan(id.first, id.count),
+                           Decode<SpanCodec>{file_}};
     }
 
     [[nodiscard]] std::span<const TypeId> list(TypeListId id) const {
-        return type_lists_[id.index];
+        return std::span<const TypeId>{type_pool_}.subspan(id.first, id.count);
     }
 
-    [[nodiscard]] std::span<const ImportItem> list(ImportItemListId id) const {
-        return import_lists_[id.index];
+    [[nodiscard]] ImportItemList list(ImportItemListId id) const {
+        return ImportItemList{
+            std::span<const LocalImportItem>{import_pool_}.subspan(id.first, id.count),
+            Decode<ImportItemCodec>{file_}};
     }
 
     // The number of nodes of each category: the IDs of a category are 0 up to its count.
@@ -309,8 +410,9 @@ public:
                pattern_count();
     }
 
-    // The size of each arena and of the storage of each kind of list at one moment. The list
-    // fields count lists, and not nodes: node_count and rollback's result count nodes only.
+    // The size of each arena and of the pool of each kind of list element at one moment. The pool
+    // fields count elements of lists, and not nodes: node_count and rollback's result count nodes
+    // only.
     struct Mark {
         std::uint32_t decls{};
         std::uint32_t stmts{};
@@ -330,17 +432,18 @@ public:
                     .exprs = expr_count(),
                     .types = type_count(),
                     .patterns = pattern_count(),
-                    .segments = count_of(segment_lists_),
-                    .type_args = count_of(type_lists_),
-                    .import_items = count_of(import_lists_)};
+                    .segments = count_of(segment_pool_),
+                    .type_args = count_of(type_pool_),
+                    .import_items = count_of(import_pool_)};
     }
 
-    // Removes every node and every list added after the mark, which should come from this tree with
-    // no rollback to an earlier mark since. Their IDs and handles are made again by later adds, so
-    // none of a removed node or list may be kept. items() is not changed: the caller has not added
-    // an item for the removed region. A mark that names more nodes or lists than an arena or a
-    // list storage holds (a stale mark, or one from another tree) removes nothing from that one:
-    // each field is clamped to its size. Returns how many nodes were removed, not counting lists.
+    // Removes every node and every list element added after the mark, which should come from this
+    // tree with no rollback to an earlier mark since. Their IDs and handles are made again by later
+    // adds, so none of a removed node or list may be kept. items() is not changed: the caller has
+    // not added an item for the removed region. A mark that names more nodes or list elements than
+    // an arena or a pool holds (a stale mark, or one from another tree) removes nothing from that
+    // one: each field is clamped to its size. Returns how many nodes were removed, not counting
+    // lists.
     std::uint64_t rollback(const Mark& to) {
         const std::uint64_t before = node_count();
         truncate(decls_, to.decls);
@@ -348,9 +451,9 @@ public:
         truncate(exprs_, to.exprs);
         truncate(types_, to.types);
         truncate(patterns_, to.patterns);
-        truncate(segment_lists_, to.segments);
-        truncate(type_lists_, to.type_args);
-        truncate(import_lists_, to.import_items);
+        truncate(segment_pool_, to.segments);
+        truncate(type_pool_, to.type_args);
+        truncate(import_pool_, to.import_items);
         return before - node_count();
     }
 
@@ -368,23 +471,27 @@ public:
 
     [[nodiscard]] PatternId add(PatternNode node) { return append<PatternId>(patterns_, node); }
 
-    // Adds a list, a copy of the elements, and returns its handle. Create the elements' own nodes
-    // first, as for any node: a list is added after everything that it names. An empty list is a
-    // list. The parser's functions.
+    // Adds a list, a copy of the elements, to the end of the pool of its kind and returns its
+    // handle. Create the elements' own nodes first, as for any node: a list is added after
+    // everything that it names. Every span must name this tree's file. The empty list takes no
+    // storage and is the default handle. The parser's functions.
     [[nodiscard]] SegmentListId add_list(std::span<const Span> elements) {
-        return append_list<SegmentListId>(segment_lists_, elements);
+        return append_list<SegmentListId, SpanCodec>(segment_pool_, elements);
     }
 
     [[nodiscard]] TypeListId add_list(std::span<const TypeId> elements) {
-        return append_list<TypeListId>(type_lists_, elements);
+        return append_list<TypeListId, IdentityCodec>(type_pool_, elements);
     }
 
     [[nodiscard]] ImportItemListId add_list(std::span<const ImportItem> elements) {
-        return append_list<ImportItemListId>(import_lists_, elements);
+        return append_list<ImportItemListId, ImportItemCodec>(import_pool_, elements);
     }
 
     // Adds id to the top-level declarations, after the ones before it.
-    void add_item(DeclId id) { items_.push_back(id); }
+    void add_item(DeclId id) {
+        make_room(items_, 1);
+        items_.push_back(id);
+    }
 
 private:
     template <typename Node>
@@ -397,18 +504,51 @@ private:
         nodes.erase(std::next(nodes.begin(), static_cast<std::ptrdiff_t>(keep)), nodes.end());
     }
 
+    // Makes room in a vector for that many more elements, doubling a full vector. The growth of
+    // std::vector differs between standard libraries (1.5 in MSVC's, 2 in libstdc++), and the
+    // growth of every arena and pool of a tree is what its allocations are. Doubling gives every
+    // build the same number: 1 + log2(n) for a vector that ends with n elements.
+    template <typename Element>
+    static void make_room(std::vector<Element>& elements, std::size_t extra) {
+        const std::size_t needed = elements.size() + extra;
+        if (needed > elements.capacity()) {
+            elements.reserve(std::max(needed, 2 * elements.capacity()));
+        }
+    }
+
     template <typename Id, typename Node>
     [[nodiscard]] static Id append(std::vector<Node>& nodes, Node node) {
         const Id id{.index = count_of(nodes)};
+        make_room(nodes, 1);
         nodes.push_back(node);
         return id;
     }
 
-    template <typename Handle, typename Element>
-    [[nodiscard]] static Handle append_list(std::vector<std::vector<Element>>& lists,
-                                            std::span<const Element> elements) {
-        const Handle handle{.index = count_of(lists)};
-        lists.emplace_back(elements.begin(), elements.end());
+    // Stores IDs as they are.
+    struct IdentityCodec {
+        using Local = TypeId;
+        using Value = TypeId;
+
+        [[nodiscard]] static constexpr Local encode(const Value& id) noexcept { return id; }
+    };
+
+    template <typename Handle>
+    [[nodiscard]] static bool within(const Handle& handle, std::size_t pool_size) noexcept {
+        return std::uint64_t{handle.first} + handle.count <= pool_size;
+    }
+
+    template <typename Handle, typename Codec>
+    [[nodiscard]] static Handle append_list(std::vector<typename Codec::Local>& pool,
+                                            std::span<const typename Codec::Value> elements) {
+        if (elements.empty()) {
+            return Handle{};
+        }
+        const Handle handle{.first = count_of(pool),
+                            .count = static_cast<std::uint32_t>(elements.size())};
+        make_room(pool, elements.size());
+        for (const typename Codec::Value& element : elements) {
+            pool.push_back(Codec::encode(element));
+        }
         return handle;
     }
 
@@ -419,10 +559,19 @@ private:
     std::vector<ExprNode> exprs_;
     std::vector<TypeNode> types_;
     std::vector<PatternNode> patterns_;
-    std::vector<std::vector<Span>> segment_lists_;
-    std::vector<std::vector<TypeId>> type_lists_;
-    std::vector<std::vector<ImportItem>> import_lists_;
+    std::vector<LocalSpan> segment_pool_;
+    std::vector<TypeId> type_pool_;
+    std::vector<LocalImportItem> import_pool_;
 };
+
+static_assert(std::ranges::random_access_range<SegmentList>);
+static_assert(std::ranges::sized_range<SegmentList>);
+static_assert(std::ranges::view<SegmentList>);
+static_assert(std::ranges::random_access_range<ImportItemList>);
+static_assert(std::ranges::sized_range<ImportItemList>);
+static_assert(std::ranges::view<ImportItemList>);
+static_assert(std::is_trivially_copyable_v<LocalSpan>);
+static_assert(std::is_trivially_copyable_v<LocalImportItem>);
 
 // The nodes stay flat: copying or destroying an arena runs no code per node.
 static_assert(std::is_trivially_copyable_v<DeclNode>);

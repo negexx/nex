@@ -21,10 +21,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1457,12 +1459,78 @@ TEST(SyntaxTreeLists, AListCanBePlantedByHandAndKeepsItsOrder) {
     EXPECT_EQ(tree.node_count(), 0U);
 }
 
-TEST(SyntaxTreeLists, AnEmptyListIsAList) {
+TEST(SyntaxTreeLists, AnEmptyListIsAListThatNeedsNoStorage) {
     const Parsed parsed = parse_text("");
     nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::SyntaxTree::Mark empty = tree.mark();
     const nex::TypeListId none = tree.add_list(std::span<const TypeId>{});
     EXPECT_TRUE(tree.contains(none));
     EXPECT_TRUE(tree.list(none).empty());
+    EXPECT_EQ(tree.mark(), empty);
+    // The empty list is the default handle, and every node that has none holds it.
+    EXPECT_EQ(none, nex::TypeListId{});
+}
+
+TEST(SyntaxTreeLists, TheOffsetsOfAListSurviveItsLocalForm) {
+    // The segments and the import items are stored as offsets alone. The largest offsets, and an
+    // alias that is present and empty at offset 0, come back as they went in.
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    constexpr std::uint32_t kLargest = std::numeric_limits<std::uint32_t>::max();
+    const auto span_at = [&](std::uint32_t begin, std::uint32_t end) {
+        return nex::Span{.file = tree.file(), .begin = begin, .end = end};
+    };
+    const std::array<nex::Span, 2> names{span_at(0, 0), span_at(kLargest - 1, kLargest)};
+    const std::array<nex::ImportItem, 2> items{
+        nex::ImportItem{.name = span_at(kLargest - 1, kLargest), .alias = span_at(0, 0)},
+        nex::ImportItem{.name = span_at(0, 0), .alias = std::nullopt}};
+    const nex::SegmentListId segment_list = tree.add_list(names);
+    const nex::ImportItemListId item_list = tree.add_list(items);
+    EXPECT_TRUE(std::ranges::equal(tree.list(segment_list), names, same_span));
+    EXPECT_TRUE(std::ranges::equal(tree.list(item_list), items, same_item));
+}
+
+TEST(SyntaxTreeLists, TheViewOfSegmentsIsARandomAccessRangeOfSpans) {
+    const Parsed parsed = parse_text("import a.b.c.d\n");
+    const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
+    const auto segments = tree_of(parsed).list(path.segments);
+    EXPECT_EQ(segments.end() - segments.begin(), 4);
+    EXPECT_TRUE(segments.begin() < segments.end());
+    const auto third = segments.begin() + 2;
+    EXPECT_EQ(spelling(parsed, *third), "c");
+    EXPECT_EQ(spelling(parsed, third[1]), "d");
+    EXPECT_EQ(spelling(parsed, *(third - 1)), "b");
+    EXPECT_EQ(spelling(parsed, segments.front()), "a");
+    EXPECT_EQ(spelling(parsed, segments.back()), "d");
+    EXPECT_EQ(spelling(parsed, segments[2]), "c");
+}
+
+TEST(SyntaxTreeLists, AnIteratorOfAViewIsUsedWhileTheViewIsKept) {
+    // The view is a variable for as long as its iterators are used.
+    const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
+    const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
+    const auto segments = tree_of(parsed).list(path.segments);
+    auto position = segments.begin();
+    EXPECT_EQ(spelling(parsed, *position), "a");
+    EXPECT_EQ(spelling(parsed, *++position), "b");
+    EXPECT_EQ(++position, segments.end());
+    const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
+    const auto items = tree_of(parsed).list(list.items);
+    EXPECT_EQ(spelling(parsed, (*std::next(items.begin())).name), "y");
+}
+
+TEST(SyntaxTreeLists, ViewsWalkBackwardAndGiveTheirCounts) {
+    const Parsed parsed = parse_text("import a.b.c.{x, y}\n");
+    const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
+    const auto segments = tree_of(parsed).list(path.segments);
+    std::vector<std::string> backward;
+    for (const nex::Span segment : std::views::reverse(segments)) {
+        backward.push_back(spelling(parsed, segment));
+    }
+    EXPECT_EQ(backward, (std::vector<std::string>{"c", "b", "a"}));
+    EXPECT_EQ(std::ranges::distance(segments), 3);
+    const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
+    EXPECT_EQ(std::ranges::distance(tree_of(parsed).list(list.items)), 2);
 }
 
 TEST(SyntaxTreeLists, ANodePlantedWithHandlesReadsThemBackThroughTheTree) {

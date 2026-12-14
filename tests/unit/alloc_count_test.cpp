@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -471,6 +472,73 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
     }
 }
 
+// ----- The pass rule of the storage checkpoint -----
+
+// From this many nodes on, the literal rule holds: at most 0.01 heap allocations per node, besides
+// the fixed cost below.
+constexpr std::uint64_t kLargeTree = 10000;
+constexpr double kMostAllocationsPerNode = 0.01;
+
+// The allocations of a parse that makes no node, a parse of an empty file: the fixed cost of the
+// parse itself. In a build of the MSVC library that checks iterators it is the container proxy that
+// each vector of the tree gets every time the tree is moved, which is not an allocation of the
+// layout.
+[[nodiscard]] std::uint64_t fixed_allocations() {
+    static const std::uint64_t fixed = tree_allocations(measure({.name = "empty", .text = ""}));
+    return fixed;
+}
+
+// A tree smaller than kLargeTree has too few nodes for any layout to meet 0.01 a node: its vectors
+// alone (the arenas that it fills, the items, the pools) allocate at least once each, so a tree of
+// 256 nodes could make 2 allocations at most, and has 5 vectors. What a small tree can show is that
+// no allocation grows with its nodes. The tree doubles its vectors when they are full
+// (SyntaxTree::make_room), so a vector of n elements has made at most 1 + log2(n) allocations, and
+// kGrowingVectors counts the vectors that a parse grows: the five arenas, the items and the three
+// pools.
+constexpr std::uint64_t kGrowingVectors = 9;
+
+[[nodiscard]] std::uint64_t growth_steps(std::uint64_t elements) {
+    return 1 +
+           static_cast<std::uint64_t>(std::ceil(std::log2(static_cast<double>(elements) + 1.0)));
+}
+
+// The most tree allocations that a workload may make.
+[[nodiscard]] std::uint64_t allocation_budget(const Measurement& measured) {
+    if (measured.nodes_created >= kLargeTree) {
+        return fixed_allocations() +
+               static_cast<std::uint64_t>(kMostAllocationsPerNode *
+                                          static_cast<double>(measured.nodes_created));
+    }
+    return fixed_allocations() + (kGrowingVectors * growth_steps(measured.nodes_created));
+}
+
+void expect_within_budget(const Measurement& measured) {
+    SCOPED_TRACE(measured.name);
+    EXPECT_LE(tree_allocations(measured), allocation_budget(measured)) << std::format(
+        "{} tree allocations for {} nodes, {:.5f} a node", tree_allocations(measured),
+        measured.nodes_created, allocations_per_node(measured));
+}
+
+TEST(StorageWorkloads, TheTreeAllocationsAreWithinTheBudgetOfTheirSize) {
+    for (const Measurement& measured : measurements()) {
+        expect_within_budget(measured);
+    }
+}
+
+// The bytes that a parse keeps are no more than those of the layout of commit 1, which every
+// build with a row in the baseline table recorded. A build without a row has nothing to compare.
+TEST(StorageWorkloads, TheLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
+    const std::vector<Measurement>& all = measurements();
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        const std::optional<BaselineFigures> baseline = baseline_of(index);
+        if (!baseline.has_value()) {
+            GTEST_SKIP() << "no baseline row for the build " << kThisBuild;
+        }
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(all.at(index).live_bytes, baseline->live_bytes);
+    }
+}
+
 void print_measurement(const Measurement& measured, const BaselineFigures& baseline) {
     std::println("{:<22} {:>9} {:>9} {:>9} {:>9} {:>9} {:>10.5f} {:>12} {:>10} {:>12}",
                  measured.name, measured.tokens, measured.nodes_created, measured.lex_allocations,
@@ -482,7 +550,8 @@ void print_measurement(const Measurement& measured, const BaselineFigures& basel
 // Prints one table: every figure that the test log and the report of the step need, and next to
 // it the baseline of commit 1 (not asserted at this commit).
 TEST(StorageWorkloads, ReportTheAllocationsAndTheLiveBytes) {
-    std::println("build: {}", kThisBuild);
+    std::println("build: {}; fixed cost of a parse: {} allocations", kThisBuild,
+                 fixed_allocations());
     std::println("{:<22} {:>9} {:>9} {:>9} {:>9} {:>9} {:>10} {:>12} {:>10} {:>12}", "workload",
                  "tokens", "nodes", "lex alloc", "parse all", "tree all", "tree/node", "live bytes",
                  "base tree", "base live");
