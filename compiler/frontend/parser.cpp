@@ -9,6 +9,7 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -146,6 +147,15 @@ private:
 // list allocates for itself. When the list is finished, the tree takes one copy of the elements
 // (add_list). The destructor takes the elements off the stack on every way out of the function,
 // the error returns included, so a failed parse leaves nothing behind for the next list.
+//
+// The contract, for a function that gathers:
+//   - One Gathered for each element type in a function, declared where the list starts and kept
+//     until the function returns. A nested list of the same type is gathered by a function that
+//     the first one calls, which takes its own Gathered above the first one's elements and ends
+//     before the first one pushes again: the lifetimes nest like the calls do.
+//   - elements() is read at the point of add_list, and no later. The span points into the stack,
+//     so any push (by this list or by one that is nested in it) can move it. add_list copies it.
+//   - Only push() adds to the list, and nothing but the destructor removes from it.
 template <typename Element> class Gathered {
 public:
     explicit Gathered(std::vector<Element>& stack) : stack_{stack}, base_{stack.size()} {}
@@ -157,6 +167,7 @@ public:
 
     ~Gathered() {
         std::vector<Element>& stack = stack_.get();
+        assert(stack.size() >= base_);
         stack.erase(std::next(stack.begin(), static_cast<std::ptrdiff_t>(base_)), stack.end());
     }
 
@@ -164,6 +175,7 @@ public:
 
     // The elements pushed so far by this list, and not those of a parent that is still gathering.
     [[nodiscard]] std::span<const Element> elements() const noexcept {
+        assert(stack_.get().size() >= base_);
         return std::span<const Element>{stack_.get()}.subspan(base_);
     }
 

@@ -39,6 +39,7 @@
 // begins at the = that is left.
 #pragma once
 
+#include "frontend/list_view.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -123,32 +124,6 @@ struct ImportItemListId {
     friend std::strong_ordering operator<=>(const ImportItemListId&,
                                             const ImportItemListId&) = default;
 };
-
-// Builds the value of one stored element, with the tree's file: the function object of the views
-// that SyntaxTree::list gives for the lists that the tree stores in a compact local form.
-template <typename Codec> class Decode {
-public:
-    explicit Decode(FileId file) noexcept : file_{file} {}
-
-    [[nodiscard]] auto operator()(const Codec::Local& local) const noexcept {
-        return Codec::decode(local, file_);
-    }
-
-private:
-    FileId file_;
-};
-
-// A read-only view of a list that the tree stores in a compact local form and rebuilds as an
-// element is read: a random-access, sized range of Codec::Value elements, which it gives by value
-// and so cannot be written through. The codec turns a stored Codec::Local into a Codec::Value with
-// the tree's file. Like a std::span, the view looks at the tree's storage, so an add to the tree
-// or a rollback may invalidate it. Unlike a std::span, an iterator of it looks at the view object
-// as well (that is how std::views::transform is made), so keep the view in a variable while one of
-// its iterators is used: a range-for over the result of list(), or passing the result to an
-// algorithm, is fine, and an iterator taken from a temporary view is not.
-template <typename Codec>
-using LocalList =
-    std::ranges::transform_view<std::span<const typename Codec::Local>, Decode<Codec>>;
 
 // A span without its file, which is the tree's: the two offsets.
 struct LocalSpan {
@@ -379,8 +354,8 @@ public:
     // storage that it looks at. Segments and import items are rebuilt, with this tree's file, as
     // they are read.
     [[nodiscard]] SegmentList list(SegmentListId id) const {
-        return SegmentList{std::span<const LocalSpan>{segment_pool_}.subspan(id.first, id.count),
-                           Decode<SpanCodec>{file_}};
+        return local_list<SpanCodec>(
+            std::span<const LocalSpan>{segment_pool_}.subspan(id.first, id.count), file_);
     }
 
     [[nodiscard]] std::span<const TypeId> list(TypeListId id) const {
@@ -388,9 +363,8 @@ public:
     }
 
     [[nodiscard]] ImportItemList list(ImportItemListId id) const {
-        return ImportItemList{
-            std::span<const LocalImportItem>{import_pool_}.subspan(id.first, id.count),
-            Decode<ImportItemCodec>{file_}};
+        return local_list<ImportItemCodec>(
+            std::span<const LocalImportItem>{import_pool_}.subspan(id.first, id.count), file_);
     }
 
     // The number of nodes of each category: the IDs of a category are 0 up to its count.
@@ -495,7 +469,7 @@ public:
 
 private:
     template <typename Node>
-    [[nodiscard]] static std::uint32_t count_of(const std::vector<Node>& nodes) noexcept {
+    [[nodiscard]] static constexpr std::uint32_t count_of(const std::vector<Node>& nodes) noexcept {
         return static_cast<std::uint32_t>(nodes.size());
     }
 
@@ -533,7 +507,8 @@ private:
     };
 
     template <typename Handle>
-    [[nodiscard]] static bool within(const Handle& handle, std::size_t pool_size) noexcept {
+    [[nodiscard]] static constexpr bool within(const Handle& handle,
+                                               std::size_t pool_size) noexcept {
         return std::uint64_t{handle.first} + handle.count <= pool_size;
     }
 
@@ -567,9 +542,11 @@ private:
 static_assert(std::ranges::random_access_range<SegmentList>);
 static_assert(std::ranges::sized_range<SegmentList>);
 static_assert(std::ranges::view<SegmentList>);
+static_assert(std::ranges::borrowed_range<SegmentList>);
 static_assert(std::ranges::random_access_range<ImportItemList>);
 static_assert(std::ranges::sized_range<ImportItemList>);
 static_assert(std::ranges::view<ImportItemList>);
+static_assert(std::ranges::borrowed_range<ImportItemList>);
 static_assert(std::is_trivially_copyable_v<LocalSpan>);
 static_assert(std::is_trivially_copyable_v<LocalImportItem>);
 

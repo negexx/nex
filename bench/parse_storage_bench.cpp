@@ -33,6 +33,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -40,6 +41,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -171,7 +173,14 @@ int main(int argc, char** argv) {
     const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
     if (arguments.size() > 1) {
         const std::string_view argument{arguments[1]};
-        std::from_chars(std::to_address(argument.begin()), std::to_address(argument.end()), rounds);
+        const char* const first = std::to_address(argument.begin());
+        const char* const last = std::to_address(argument.end());
+        const std::from_chars_result parsed = std::from_chars(first, last, rounds);
+        if (parsed.ec != std::errc{} || parsed.ptr != last) {
+            std::println(stderr, "parse_storage_bench: the rounds must be a number, not '{}'",
+                         argument);
+            return 2;
+        }
     }
     rounds = std::max(rounds, kLeastRounds);
 

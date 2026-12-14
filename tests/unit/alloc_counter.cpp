@@ -78,6 +78,8 @@ void raw_release(void* block) noexcept { std::free(block); }
     const std::uintptr_t first = std::bit_cast<std::uintptr_t>(block) + sizeof(Header);
     const std::uintptr_t user = (first + aligned - 1) & ~(aligned - 1);
     const Header header{.block = block, .size = size};
+    // memcpy, because the header sits at an address that is not aligned for Header (it ends at the
+    // user pointer, and the alignment is the user's), and a store through a Header* would not be.
     std::memcpy(std::bit_cast<void*>(user - sizeof(Header)), &header, sizeof header);
     ++counters().allocations;
     counters().live_bytes += static_cast<std::int64_t>(size);

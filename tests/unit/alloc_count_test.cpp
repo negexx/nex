@@ -477,7 +477,8 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
 // From this many nodes on, the literal rule holds: at most 0.01 heap allocations per node, besides
 // the fixed cost below.
 constexpr std::uint64_t kLargeTree = 10000;
-constexpr double kMostAllocationsPerNode = 0.01;
+// At most one allocation for each 100 nodes: 0.01 a node, without a floating-point product.
+constexpr std::uint64_t kNodesPerAllocation = 100;
 
 // The allocations of a parse that makes no node, a parse of an empty file: the fixed cost of the
 // parse itself. In a build of the MSVC library that checks iterators it is the container proxy that
@@ -493,8 +494,11 @@ constexpr double kMostAllocationsPerNode = 0.01;
 // 256 nodes could make 2 allocations at most, and has 5 vectors. What a small tree can show is that
 // no allocation grows with its nodes. The tree doubles its vectors when they are full
 // (SyntaxTree::make_room), so a vector of n elements has made at most 1 + log2(n) allocations, and
-// kGrowingVectors counts the vectors that a parse grows: the five arenas, the items and the three
-// pools.
+// kGrowingVectors is an upper bound for the vectors that a parse grows, not an exact count: the
+// five arenas, the items and the three pools of the tree, and also the parser's scratch stacks and
+// the diagnostics, which grow too but hold few elements in these workloads. The bound is for a
+// tree that grows each of its vectors up to the size that the workload needs, which no workload
+// does for all of them.
 constexpr std::uint64_t kGrowingVectors = 9;
 
 [[nodiscard]] std::uint64_t growth_steps(std::uint64_t elements) {
@@ -505,9 +509,7 @@ constexpr std::uint64_t kGrowingVectors = 9;
 // The most tree allocations that a workload may make.
 [[nodiscard]] std::uint64_t allocation_budget(const Measurement& measured) {
     if (measured.nodes_created >= kLargeTree) {
-        return fixed_allocations() +
-               static_cast<std::uint64_t>(kMostAllocationsPerNode *
-                                          static_cast<double>(measured.nodes_created));
+        return fixed_allocations() + (measured.nodes_created / kNodesPerAllocation);
     }
     return fixed_allocations() + (kGrowingVectors * growth_steps(measured.nodes_created));
 }

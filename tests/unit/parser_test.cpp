@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -1505,18 +1506,72 @@ TEST(SyntaxTreeLists, TheViewOfSegmentsIsARandomAccessRangeOfSpans) {
     EXPECT_EQ(spelling(parsed, segments[2]), "c");
 }
 
-TEST(SyntaxTreeLists, AnIteratorOfAViewIsUsedWhileTheViewIsKept) {
-    // The view is a variable for as long as its iterators are used.
+TEST(SyntaxTreeLists, AnIteratorOutlivesTheTemporaryViewThatGaveIt) {
+    // list() gives its view by value, and the iterator names the tree's storage, not the view.
     const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
     const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
-    const auto segments = tree_of(parsed).list(path.segments);
-    auto position = segments.begin();
+    auto position = tree_of(parsed).list(path.segments).begin();
     EXPECT_EQ(spelling(parsed, *position), "a");
     EXPECT_EQ(spelling(parsed, *++position), "b");
-    EXPECT_EQ(++position, segments.end());
+    EXPECT_EQ(++position, tree_of(parsed).list(path.segments).end());
     const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
-    const auto items = tree_of(parsed).list(list.items);
-    EXPECT_EQ(spelling(parsed, (*std::next(items.begin())).name), "y");
+    const auto item = std::next(tree_of(parsed).list(list.items).begin());
+    EXPECT_EQ(spelling(parsed, (*item).name), "y");
+}
+
+TEST(SyntaxTreeLists, AViewIsTakenInTheInitStatementOfAFor) {
+    const Parsed parsed = parse_text("import a.b.c\n");
+    const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
+    std::vector<std::string> names;
+    for (auto at = tree_of(parsed).list(path.segments).begin();
+         at != tree_of(parsed).list(path.segments).end(); ++at) {
+        names.push_back(spelling(parsed, *at));
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"a", "b", "c"}));
+}
+
+TEST(SyntaxTreeLists, AnAlgorithmOfATemporaryViewReturnsAUsableIterator) {
+    const Parsed parsed = parse_text("import a.b.c\n");
+    const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
+    const nex::Span second = tree_of(parsed).list(path.segments)[1];
+    const auto found =
+        std::ranges::find(tree_of(parsed).list(path.segments), second.begin, &nex::Span::begin);
+    static_assert(
+        std::same_as<std::remove_cv_t<decltype(found)>, nex::LocalListIterator<nex::SpanCodec>>);
+    EXPECT_EQ(spelling(parsed, *found), "b");
+    EXPECT_EQ(found - tree_of(parsed).list(path.segments).begin(), 1);
+    const auto missing =
+        std::ranges::find(tree_of(parsed).list(path.segments), 9999U, &nex::Span::begin);
+    EXPECT_EQ(missing, tree_of(parsed).list(path.segments).end());
+}
+
+TEST(SyntaxTreeLists, TheViewOfAnEmptyListIsEmpty) {
+    const Parsed parsed = parse_text("");
+    const auto none = tree_of(parsed).list(nex::SegmentListId{});
+    EXPECT_TRUE(none.empty());
+    EXPECT_EQ(none.size(), 0U);
+    EXPECT_EQ(none.begin(), none.end());
+    EXPECT_EQ(std::ranges::distance(none), 0);
+    EXPECT_TRUE(tree_of(parsed).list(nex::ImportItemListId{}).empty());
+    EXPECT_TRUE(tree_of(parsed).list(nex::TypeListId{}).empty());
+    EXPECT_EQ(std::ranges::find(none, 0U, &nex::Span::begin), none.end());
+}
+
+TEST(SyntaxTreeLists, ASpanOfAnotherFileIsRelabelledWithTheFileOfTheTree) {
+    // A list of spans names the tree's file once: add_list keeps the two offsets of each span, and
+    // list() builds the span back with the file of the tree. So a span of another file comes back
+    // as a span of the tree's file. That is not an error that the tree finds: the spans that are
+    // added must name the tree's file (the parser's do).
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::FileId other{.index = tree.file().index + 1, .revision = tree.file().revision};
+    const std::array<nex::Span, 1> foreign{nex::Span{.file = other, .begin = 3, .end = 5}};
+    const nex::SegmentListId handle = tree.add_list(foreign);
+    const nex::Span read = tree.list(handle).front();
+    EXPECT_EQ(read.file, tree.file());
+    EXPECT_NE(read.file, other);
+    EXPECT_EQ(read.begin, 3U);
+    EXPECT_EQ(read.end, 5U);
 }
 
 TEST(SyntaxTreeLists, ViewsWalkBackwardAndGiveTheirCounts) {
@@ -1624,15 +1679,20 @@ TEST(SyntaxTreeLists, ARollbackGoesBackInOneListStorageWhileAnotherIsClamped) {
 }
 
 TEST(Parser, TheListsOfAFailedItemAreRolledBackWithItsNodes) {
-    // Each failed item has made lists (path segments, type arguments, import items) before it
-    // fails, in an item that is still open. Its tree must end as the tree of a file that holds the
-    // two good items and an error declaration that made no list.
+    // A failed item can leave two kinds of list behind. A list that it finished is in the pools of
+    // the tree: its path segments, and in the last two type cases a finished type-argument list
+    // (the inner Option<a>) before the failure. A list that it was still gathering is on the
+    // parser's stack and was never added. Rollback must remove the first kind with the item's
+    // nodes, and the second must not be there, so the tree ends as the tree of a file that holds
+    // the two good items and an error declaration, whose mark is that of the reference.
     const std::string good = "type A = Option<a.b>\nimport m.{x as y}\n";
     const Parsed reference = parse_text(good + "let");
     ASSERT_EQ(tree_of(reference).items().size(), 3U);
     for (const std::string_view failing : {
              "type T = Option<c.d, Option<e.f, [u8; ]>>",
              "type T = Option<c.d, e.f.g",
+             "type T = Option<Option<a>, 3>",
+             "type T = [Option<a>; ]",
              "import p.q.{x, y as z,",
              "import p.q.{x, y as z",
              "pub import p.q.{x, y.z}",
