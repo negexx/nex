@@ -1,5 +1,5 @@
 // Storage checkpoint of the syntax tree (slice 3, step 4a'): how many heap allocations a parse
-// makes and how many bytes it keeps, on seven generated files, and the proof that a change of
+// makes and how many bytes it keeps, on eight generated files, and the proof that a change of
 // storage does not change what the tree says.
 //
 // This test is its own executable because it replaces the global allocation functions to count
@@ -301,11 +301,6 @@ struct Measurement {
     return measured.parse_allocations - measured.lex_allocations;
 }
 
-[[nodiscard]] double allocations_per_node(const Measurement& measured) noexcept {
-    return static_cast<double>(tree_allocations(measured)) /
-           static_cast<double>(measured.nodes_created);
-}
-
 [[nodiscard]] Measurement measure(const nex_test::Workload& workload) {
     const nex_test::Fixture fixture = nex_test::make_fixture(workload.text);
     Measurement measured{.name = workload.name};
@@ -356,7 +351,7 @@ struct Expected {
     std::uint64_t nodes_created;
 };
 
-constexpr std::array<Expected, 7> kExpected{{
+constexpr std::array<Expected, 8> kExpected{{
     {.name = "single-name",
      .tree_digest = 0x3d6efebf9b14bc52ULL,
      .diagnostics_digest = 0xa8c7f832281a39c5ULL,
@@ -393,6 +388,12 @@ constexpr std::array<Expected, 7> kExpected{{
      .items = 1,
      .diagnostics = 0,
      .nodes_created = 256},
+    {.name = "nested-255-repeated",
+     .tree_digest = 0xdc07d4b16c77bb9dULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 50,
+     .diagnostics = 0,
+     .nodes_created = 12800},
     {.name = "error-in-every-item",
      .tree_digest = 0xf8f8ae22e1d2a31dULL,
      .diagnostics_digest = 0xfbd72003cc59b170ULL,
@@ -402,26 +403,27 @@ constexpr std::array<Expected, 7> kExpected{{
 }};
 
 // What the layout of commit 1 of step 4a' (a vector for every list) costs on each workload: the
-// tree allocations and the live bytes after the parse, as the workloads are measured here. Counts
+// tree allocations and the live bytes after the parse, as the workloads are measured here. The row
+// of nested-255-repeated was measured later, on that layout (commit 63474f3), in each build. Counts
 // depend on the standard library (a vector's growth, and in a debug build of the MSVC library the
 // allocation that every container makes for its iterator checks), so there is one row for each
 // build that was measured. A build that has no row is only reported.
 struct Baseline {
     std::string_view build;
-    std::array<std::uint64_t, 7> tree_allocations;
-    std::array<std::int64_t, 7> live_bytes;
+    std::array<std::uint64_t, 8> tree_allocations;
+    std::array<std::int64_t, 8> live_bytes;
 };
 
 constexpr std::array<Baseline, 3> kBaselines{{
     {.build = "msvc-stl, iterator debugging on",
-     .tree_allocations = {78731, 78732, 133034, 78731, 88711, 2382, 62},
-     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 560}},
+     .tree_allocations = {78731, 78732, 133034, 78731, 88711, 2382, 123935, 62},
+     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 560}},
     {.build = "msvc-stl, iterator debugging off",
-     .tree_allocations = {10121, 10122, 25148, 10121, 20101, 558, 10},
-     .live_bytes = {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 320}},
+     .tree_allocations = {10121, 10122, 25148, 10121, 20101, 558, 25549, 10},
+     .live_bytes = {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 1641925, 320}},
     {.build = "libstdc++",
-     .tree_allocations = {10076, 10077, 25094, 10076, 20065, 540, 11},
-     .live_bytes = {2257152, 2417152, 3790640, 2257152, 3038400, 24604, 306}},
+     .tree_allocations = {10076, 10077, 25094, 10076, 20065, 540, 25511, 11},
+     .live_bytes = {2257152, 2417152, 3790640, 2257152, 3038400, 24604, 1503312, 306}},
 }};
 
 // A debug build of the MSVC library gives every container a pointer to its iterator checks.
@@ -472,53 +474,95 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
     }
 }
 
-// ----- The pass rule of the storage checkpoint -----
-
-// From this many nodes on, the literal rule holds: at most 0.01 heap allocations per node, besides
-// the fixed cost below.
+// ----- The pass rule of the storage checkpoint (as amended after step 4a') -----
+//
+// Every workload is accounted in the same way, and the table of the report shows each figure:
+//   raw       the tree allocations of the workload (parse minus lex);
+//   fixed     the tree allocations of a parse of an empty file in this build. In the MSVC library
+//             with iterator checks every vector gets a proxy block each time the tree is moved,
+//             so the fixed overhead is about 42 there and 0 with the other builds. It is not an
+//             allocation of the storage layout;
+//   adjusted  raw minus fixed: what the workload itself costs;
+//   budget    what adjusted may be at most (below).
+//
+// The budget of a workload of at least kLargeTree nodes is the literal rule: one allocation for
+// each 100 nodes, 0.01 a node. A smaller tree has too few nodes for any layout to meet it: its
+// vectors alone (the arenas that it fills, the items, the pools) allocate at least once each, so a
+// tree of 256 nodes could make 2 allocations at most, and has 9 vectors that grow. The budget of a
+// small tree is the growth bound: the tree doubles its vectors when they are full (make_room), so a
+// vector of n elements has made at most 1 + log2(n) allocations, and kGrowingVectors is an upper
+// bound for the number of vectors a parse grows, not an exact count: the five arenas, the items and
+// the three pools of the tree, and also the parser's scratch stacks and the diagnostics, which grow
+// too but hold few elements in these workloads. The bound is for a tree that grows each of its
+// vectors to the size that the workload needs, which no workload does for all of them.
+//
+// The growth bound also holds for the large workloads, where it is looser than the literal rule. An
+// adjusted count above it is an increase that no growing container explains, and the report says
+// UNEXPLAINED INCREASE.
 constexpr std::uint64_t kLargeTree = 10000;
 // At most one allocation for each 100 nodes: 0.01 a node, without a floating-point product.
 constexpr std::uint64_t kNodesPerAllocation = 100;
+constexpr std::uint64_t kGrowingVectors = 9;
 
-// The allocations of a parse that makes no node, a parse of an empty file: the fixed cost of the
-// parse itself. In a build of the MSVC library that checks iterators it is the container proxy that
-// each vector of the tree gets every time the tree is moved, which is not an allocation of the
-// layout.
+// The allocations of a parse that makes no node, a parse of an empty file.
 [[nodiscard]] std::uint64_t fixed_allocations() {
     static const std::uint64_t fixed = tree_allocations(measure({.name = "empty", .text = ""}));
     return fixed;
 }
-
-// A tree smaller than kLargeTree has too few nodes for any layout to meet 0.01 a node: its vectors
-// alone (the arenas that it fills, the items, the pools) allocate at least once each, so a tree of
-// 256 nodes could make 2 allocations at most, and has 5 vectors. What a small tree can show is that
-// no allocation grows with its nodes. The tree doubles its vectors when they are full
-// (SyntaxTree::make_room), so a vector of n elements has made at most 1 + log2(n) allocations, and
-// kGrowingVectors is an upper bound for the vectors that a parse grows, not an exact count: the
-// five arenas, the items and the three pools of the tree, and also the parser's scratch stacks and
-// the diagnostics, which grow too but hold few elements in these workloads. The bound is for a
-// tree that grows each of its vectors up to the size that the workload needs, which no workload
-// does for all of them.
-constexpr std::uint64_t kGrowingVectors = 9;
 
 [[nodiscard]] std::uint64_t growth_steps(std::uint64_t elements) {
     return 1 +
            static_cast<std::uint64_t>(std::ceil(std::log2(static_cast<double>(elements) + 1.0)));
 }
 
-// The most tree allocations that a workload may make.
-[[nodiscard]] std::uint64_t allocation_budget(const Measurement& measured) {
-    if (measured.nodes_created >= kLargeTree) {
-        return fixed_allocations() + (measured.nodes_created / kNodesPerAllocation);
+// The figures of one workload in the accounting above.
+struct Account {
+    std::uint64_t nodes{};
+    std::uint64_t raw{};
+    std::uint64_t fixed{};
+    std::uint64_t adjusted{};
+    std::uint64_t growth_bound{};
+    std::uint64_t budget{};
+    bool literal{};
+};
+
+[[nodiscard]] Account account_of(const Measurement& measured) {
+    Account account{.nodes = measured.nodes_created,
+                    .raw = tree_allocations(measured),
+                    .fixed = fixed_allocations()};
+    account.adjusted = account.raw > account.fixed ? account.raw - account.fixed : 0;
+    account.growth_bound = kGrowingVectors * growth_steps(account.nodes);
+    account.literal = account.nodes >= kLargeTree;
+    account.budget = account.literal ? account.nodes / kNodesPerAllocation : account.growth_bound;
+    return account;
+}
+
+[[nodiscard]] double per_node(std::uint64_t allocations, std::uint64_t nodes) noexcept {
+    return static_cast<double>(allocations) / static_cast<double>(nodes);
+}
+
+// How the budget was derived, for the report.
+[[nodiscard]] std::string budget_rule(const Account& account) {
+    if (account.literal) {
+        return std::format("{} nodes / {} = {}", account.nodes, kNodesPerAllocation,
+                           account.budget);
     }
-    return fixed_allocations() + (kGrowingVectors * growth_steps(measured.nodes_created));
+    return std::format("{} vectors x (1 + ceil(log2({} + 1))) = {}", kGrowingVectors, account.nodes,
+                       account.budget);
+}
+
+[[nodiscard]] bool unexplained_increase(const Account& account) noexcept {
+    return account.adjusted > account.growth_bound;
 }
 
 void expect_within_budget(const Measurement& measured) {
     SCOPED_TRACE(measured.name);
-    EXPECT_LE(tree_allocations(measured), allocation_budget(measured)) << std::format(
-        "{} tree allocations for {} nodes, {:.5f} a node", tree_allocations(measured),
-        measured.nodes_created, allocations_per_node(measured));
+    const Account account = account_of(measured);
+    EXPECT_LE(account.adjusted, account.budget)
+        << std::format("raw {} - fixed {} = adjusted {} for {} nodes ({:.5f} a node); budget {}",
+                       account.raw, account.fixed, account.adjusted, account.nodes,
+                       per_node(account.adjusted, account.nodes), budget_rule(account));
+    EXPECT_FALSE(unexplained_increase(account));
 }
 
 TEST(StorageWorkloads, TheTreeAllocationsAreWithinTheBudgetOfTheirSize) {
@@ -541,27 +585,45 @@ TEST(StorageWorkloads, TheLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
     }
 }
 
-void print_measurement(const Measurement& measured, const BaselineFigures& baseline) {
-    std::println("{:<22} {:>9} {:>9} {:>9} {:>9} {:>9} {:>10.5f} {:>12} {:>10} {:>12}",
-                 measured.name, measured.tokens, measured.nodes_created, measured.lex_allocations,
-                 measured.parse_allocations, tree_allocations(measured),
-                 allocations_per_node(measured), measured.live_bytes, baseline.tree_allocations,
-                 baseline.live_bytes);
+void print_account(const Measurement& measured) {
+    const Account account = account_of(measured);
+    std::println("{:<22} {:>8} {:>8} {:>6} {:>9} {:>9.5f} {:>9.5f} {:>7}  {}", measured.name,
+                 account.nodes, account.raw, account.fixed, account.adjusted,
+                 per_node(account.raw, account.nodes), per_node(account.adjusted, account.nodes),
+                 account.budget, budget_rule(account));
 }
 
-// Prints one table: every figure that the test log and the report of the step need, and next to
-// it the baseline of commit 1 (not asserted at this commit).
+void print_bytes(const Measurement& measured, const BaselineFigures& baseline) {
+    std::println("{:<22} {:>9} {:>9} {:>9} {:>12} {:>12} {:>10}", measured.name, measured.tokens,
+                 measured.lex_allocations, measured.parse_allocations, measured.live_bytes,
+                 baseline.live_bytes, baseline.tree_allocations);
+}
+
+// Prints the tables that the test log and the report of the step need: the accounting of the
+// allocations of every workload, the live bytes next to the baseline of commit 1 (asserted by the
+// test above), and the digests.
 TEST(StorageWorkloads, ReportTheAllocationsAndTheLiveBytes) {
-    std::println("build: {}; fixed cost of a parse: {} allocations", kThisBuild,
+    std::println("build: {}; fixed overhead of a parse (an empty file): {} allocations", kThisBuild,
                  fixed_allocations());
-    std::println("{:<22} {:>9} {:>9} {:>9} {:>9} {:>9} {:>10} {:>12} {:>10} {:>12}", "workload",
-                 "tokens", "nodes", "lex alloc", "parse all", "tree all", "tree/node", "live bytes",
-                 "base tree", "base live");
+    std::println("{:<22} {:>8} {:>8} {:>6} {:>9} {:>9} {:>9} {:>7}  {}", "workload", "nodes", "raw",
+                 "fixed", "adjusted", "raw/node", "adj/node", "budget", "budget rule");
     const std::vector<Measurement>& all = measurements();
-    for (std::size_t index = 0; index < all.size(); ++index) {
-        print_measurement(all.at(index), baseline_of(index).value_or(BaselineFigures{}));
+    for (const Measurement& measured : all) {
+        print_account(measured);
     }
-    for (const Measurement& measured : measurements()) {
+    for (const Measurement& measured : all) {
+        if (unexplained_increase(account_of(measured))) {
+            std::println("UNEXPLAINED INCREASE: {}: adjusted {} above the growth bound {}",
+                         measured.name, account_of(measured).adjusted,
+                         account_of(measured).growth_bound);
+        }
+    }
+    std::println("{:<22} {:>9} {:>9} {:>9} {:>12} {:>12} {:>10}", "workload", "tokens", "lex all",
+                 "parse all", "live bytes", "base live", "base tree");
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        print_bytes(all.at(index), baseline_of(index).value_or(BaselineFigures{}));
+    }
+    for (const Measurement& measured : all) {
         std::println("{:<22} items {:>6} diagnostics {} tree {:#018x} diagnostics {:#018x}",
                      measured.name, measured.items, measured.diagnostics, measured.tree_digest,
                      measured.diagnostics_digest);

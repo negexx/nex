@@ -1,9 +1,11 @@
 // Informational measurement of how the syntax tree is stored (slice 3, step 4a'): the time that
-// lexing, parsing and destroying the tree take, and the allocations and live bytes of a parse, on
-// the seven generated files of tests/unit/storage_workloads.hpp. It is not a test and asserts
-// nothing; a time is supporting evidence, and the counts are the primary figures.
+// lexing, parsing and destroying the tree take, on the generated files of
+// tests/unit/storage_workloads.hpp. It is not a test and asserts nothing; a time is supporting
+// evidence. The counts (allocations, bytes) come from tests/unit/alloc_count_test.cpp, which is
+// the executable that counts: this one is linked with the default allocation functions, so the
+// times are those of the code, not of a counting allocator.
 //
-// Build and run on a release preset:
+// Build and run on a release preset (see bench/README.md for the comparison of two builds):
 //   cmake --build --preset clang-cl-release --target parse_storage_bench
 //   build/clang-cl-release/bench/parse_storage_bench.exe [rounds]
 //
@@ -12,15 +14,12 @@
 // repetitions that makes the sample last some twenty milliseconds. The table gives the median of
 // the rounds and the minimum and maximum. At least 7 rounds run.
 //   lex      lex(map, file), the token vector kept alive until the clock stops.
-//   parse()  parse(map, file): the lexer runs inside it, so it includes the lex time. There is no
-//            public entry that takes tokens, so the time of the parser alone is the difference of
-//            the two medians, printed as "parser alone".
+//   parser   parse(map, file) minus lex(map, file), of the same repetitions: there is no public
+//            entry that takes tokens, and parse() runs the lexer inside it. The difference is taken
+//            for each round before the median.
 //   destroy  the destruction of the ParseResult (the tree and the diagnostics).
-//   total    parse() and destroy of the same repetition: the number that a storage change moves.
-// The counting allocation functions are linked in for the counts and stay in for the times; each
-// block costs a few instructions more than with the default ones, the same before and after a
-// change of storage.
-#include "alloc_counter.hpp"
+//   total    parse() and destroy of the same repetition (the lexer included): the number that a
+//            storage change moves.
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -137,33 +136,6 @@ struct Spread {
     return Spread{.median = median_of(seconds) * 1e6, .min = low * 1e6, .max = high * 1e6};
 }
 
-// The figures of one workload, the allocations as the test defines them (alloc_count_test.cpp).
-struct Counts {
-    std::uint64_t nodes_created{};
-    std::uint64_t tokens{};
-    std::uint64_t lex_allocations{};
-    std::uint64_t parse_allocations{};
-    std::int64_t live_bytes{};
-};
-
-[[nodiscard]] Counts count(const nex_test::Fixture& fixture) {
-    Counts counts;
-    const nex_test::AllocStats before_lex = nex_test::alloc_stats();
-    {
-        const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
-        counts.tokens = lexed.tokens.size();
-    }
-    counts.lex_allocations = nex_test::alloc_stats().allocations - before_lex.allocations;
-    const nex_test::AllocStats before = nex_test::alloc_stats();
-    const std::expected<nex::ParseResult, nex::SourceError> parsed =
-        nex::parse(fixture.map, fixture.id);
-    const nex_test::AllocStats after = nex_test::alloc_stats();
-    counts.parse_allocations = after.allocations - before.allocations;
-    counts.live_bytes = after.live_bytes - before.live_bytes;
-    counts.nodes_created = parsed->parse_stats.nodes_created;
-    return counts;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -195,17 +167,6 @@ int main(int argc, char** argv) {
         "parse_storage_bench: {} rounds, rotated; node sizes: decl {} type {} expr {} bytes",
         rounds, sizeof(nex::DeclNode), sizeof(nex::TypeNode), sizeof(nex::ExprNode));
 
-    std::println("\nAllocations and live bytes (one parse, the definitions of alloc_count_test)");
-    std::println("{:<22} {:>9} {:>9} {:>10} {:>10} {:>10} {:>12}", "workload", "tokens", "nodes",
-                 "lex alloc", "parse all", "tree all", "live bytes");
-    for (std::size_t index = 0; index < workloads.size(); ++index) {
-        const Counts counts = count(fixtures[index]);
-        std::println("{:<22} {:>9} {:>9} {:>10} {:>10} {:>10} {:>12}", workloads[index].name,
-                     counts.tokens, counts.nodes_created, counts.lex_allocations,
-                     counts.parse_allocations, counts.parse_allocations - counts.lex_allocations,
-                     counts.live_bytes);
-    }
-
     std::uint64_t checksum = 0;
     std::vector<std::size_t> repetitions;
     repetitions.reserve(fixtures.size());
@@ -213,7 +174,7 @@ int main(int argc, char** argv) {
         repetitions.push_back(repetitions_for(fixture, checksum));
     }
     std::vector<std::vector<double>> lex(workloads.size());
-    std::vector<std::vector<double>> parse(workloads.size());
+    std::vector<std::vector<double>> parser(workloads.size());
     std::vector<std::vector<double>> destroy(workloads.size());
     std::vector<std::vector<double>> total(workloads.size());
     for (std::size_t round = 0; round < rounds; ++round) {
@@ -221,27 +182,24 @@ int main(int argc, char** argv) {
             const std::size_t index = (step + round) % workloads.size();
             const Sample sample = take_sample(fixtures[index], repetitions[index], checksum);
             lex[index].push_back(sample.lex);
-            parse[index].push_back(sample.parse);
+            parser[index].push_back(sample.parse - sample.lex);
             destroy[index].push_back(sample.destroy);
             total[index].push_back(sample.parse + sample.destroy);
         }
     }
 
+    // One row for each phase of each workload. bench/compare_parse_storage.ps1 reads these rows.
     std::println("\nTimes in microseconds per run: median [min .. max] of {} rounds", rounds);
     const auto print_row = [](std::string_view name, std::string_view what, const Spread& spread) {
-        std::println("{:<22} {:<12} {:>12.1f} [{:>12.1f} ..{:>12.1f}]", name, what, spread.median,
+        std::println("{:<22} {:<8} {:>12.1f} [{:>12.1f} ..{:>12.1f}]", name, what, spread.median,
                      spread.min, spread.max);
     };
     for (std::size_t index = 0; index < workloads.size(); ++index) {
         const std::string& name = workloads[index].name;
-        const Spread lexed = spread_of(lex[index]);
-        const Spread parsed = spread_of(parse[index]);
-        print_row(name, "lex", lexed);
-        print_row(name, "parse()", parsed);
+        print_row(name, "lex", spread_of(lex[index]));
+        print_row(name, "parser", spread_of(parser[index]));
         print_row(name, "destroy", spread_of(destroy[index]));
         print_row(name, "total", spread_of(total[index]));
-        std::println("{:<22} {:<12} {:>12.1f}  (parse() median minus lex median)", name,
-                     "parser alone", parsed.median - lexed.median);
     }
     std::println("\nchecksum {} (read so that the work is not dropped)", checksum);
     return 0;
