@@ -4,10 +4,20 @@
 
 #include "support/source_map.hpp"
 
+#include <filesystem>
+#include <source_location>
 #include <string>
 #include <utility>
 
 namespace nex_test {
+
+// The repository root, found from the location of this header (tests/unit/parse_fixture.hpp), so it
+// does not depend on the file that includes it or on the working directory. Tests read docs/ and
+// tests/conformance/ below it.
+[[nodiscard]] inline std::filesystem::path repo_root() {
+    const std::filesystem::path here{std::source_location::current().file_name()};
+    return here.parent_path().parent_path().parent_path();
+}
 
 // A map with one file and the id of its first revision. The map owns the text.
 struct Fixture {

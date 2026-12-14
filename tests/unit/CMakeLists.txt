@@ -17,12 +17,13 @@ target_link_libraries(json_render_test PRIVATE nlohmann_json::nlohmann_json
 nex_add_unit_test(check_command_test check_command_test.cpp)
 target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
 
-# Front end tests link nex_frontend and run from the repository root, so that they can read docs/
-# and tests/conformance/ by relative path.
+# Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
+# parse_fixture.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
+# makes CMake write its discovery JSON into that directory, the source tree.
 function(nex_add_frontend_test name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE nex_frontend nex_options GTest::gtest_main)
-    gtest_discover_tests(${name} WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    gtest_discover_tests(${name})
 endfunction()
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)

@@ -102,11 +102,11 @@ constexpr std::array kWords{
 };
 
 // The kind of a whole name: a keyword, a reserved word, the wildcard, or an ident.
-[[nodiscard]] constexpr TokenKind classify_word(std::string_view word) noexcept {
-    if (word == "_") {
+[[nodiscard]] constexpr TokenKind classify_word(std::string_view name) noexcept {
+    if (name == "_") {
         return TokenKind::underscore;
     }
-    const auto found = std::ranges::find(kWords, word, &Word::spelling);
+    const auto found = std::ranges::find(kWords, name, &Word::spelling);
     return found == kWords.end() ? TokenKind::ident : found->kind;
 }
 
@@ -125,6 +125,7 @@ public:
         while (position_ < text_.size()) {
             scan_one();
         }
+        // SourceMap rejects text above UINT32_MAX bytes, so every offset here fits in 32 bits.
         const auto end = static_cast<std::uint32_t>(text_.size());
         tokens_.push_back(Token{.kind = TokenKind::eof, .begin = end, .end = end});
         return LexResult{.file = file_,
@@ -161,6 +162,8 @@ private:
         }
     }
 
+    // The casts to 32 bits here and in report are safe: SourceMap rejects text above UINT32_MAX
+    // bytes, and every offset is at most the size of the text.
     void emit(TokenKind kind, std::size_t begin, std::size_t end) {
         tokens_.push_back(Token{.kind = kind,
                                 .begin = static_cast<std::uint32_t>(begin),
@@ -205,7 +208,8 @@ private:
         } else if (current == '/' && next_is('/')) {
             skip_line_comment();
         } else if (current == '/' && next_is('*')) {
-            skip_block_comment();
+            // Step 3 uses the result: a block comment that holds a line break counts as one.
+            static_cast<void>(skip_block_comment());
         } else if (is_name_start(current)) {
             scan_word();
         } else if (const std::optional<Punctuation> punctuation = scan_punctuation(current)) {
@@ -360,25 +364,30 @@ private:
     }
 
     // A block comment, nested to any depth. One that never closes is an error token from its
-    // outermost "/*" to the end of the file, reported at that "/*".
-    void skip_block_comment() {
+    // outermost "/*" to the end of the file, reported at that "/*". The result is true when the
+    // comment holds a line break, which is an LF, alone or after a CR. A CR with no LF is comment
+    // content here (a block_char of the reference), not a line break and not an error.
+    bool skip_block_comment() {
         const std::size_t opening = position_;
         std::size_t depth = 0;
+        bool has_line_break = false;
         while (position_ < text_.size()) {
             const char current = byte_at(position_);
+            has_line_break = has_line_break || current == '\n';
             if (current == '/' && next_is('*')) {
                 ++depth;
                 position_ += 2;
             } else if (current == '*' && next_is('/')) {
                 position_ += 2;
                 if (--depth == 0) {
-                    return;
+                    return has_line_break;
                 }
             } else {
                 skip_comment_character(current);
             }
         }
         malformed("unterminated block comment", opening, text_.size(), opening + 2);
+        return has_line_break;
     }
 
     std::string_view text_;

@@ -15,9 +15,13 @@ namespace nex {
 
 // What the lexer did, in plain counts that are the same on every machine and every run.
 struct LexStats {
-    // Source bytes the scanner inspected, counted at each scan step.
+    // A count of scan steps, not of bytes: every read of a source byte counts one, so a byte that
+    // is read twice counts twice. A non-ASCII lead byte is counted by the byte read and again, with
+    // the rest of its sequence, by the UTF-8 adapter; an ill-formed sequence counts one for the
+    // adapter. The count is the same on every machine and run, and at most a small constant times
+    // the file size, which is what a linear-time test needs.
     std::uint64_t bytes_examined{};
-    // Pushes and pops of the bracket stack.
+    // Pushes and pops of the bracket stack. Always 0 until the lexer has a bracket stack (step 3).
     std::uint64_t bracket_operations{};
 };
 
@@ -29,7 +33,9 @@ struct LexResult {
 };
 
 // Lexes the current text of file. A file id that names no current snapshot gives its error. Time is
-// linear in the size of the text.
+// linear in the size of the text. The diagnostics of the result come in the order the lexer found
+// them, which is not promised to ascend by offset (an unterminated block comment is reported after
+// what it holds); parse sorts them.
 [[nodiscard]] std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file);
 
 }  // namespace nex

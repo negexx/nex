@@ -15,7 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
+#include <filesystem>
 #include <optional>
 #include <random>
 #include <string>
@@ -223,6 +223,11 @@ TEST(Lexer, ContextualWordsAreOrdinaryNames) {
                   {tok(TokenKind::ident, 0, 4), tok(TokenKind::ident, 5, 9),
                    tok(TokenKind::ident, 10, 14), tok(TokenKind::ident, 15, 19),
                    tok(TokenKind::ident, 20, 26)});
+    // Words that no document defines as forms or types are names too.
+    for (const std::string_view text :
+         {"while", "loop", "break", "continue", "u8", "Option", "usize"}) {
+        expect_tokens(text, {tok(TokenKind::ident, 0, static_cast<std::uint32_t>(text.size()))});
+    }
     expect_tokens("option.take()", {tok(TokenKind::ident, 0, 6), tok(TokenKind::dot, 6, 7),
                                     tok(TokenKind::ident, 7, 11), tok(TokenKind::l_paren, 11, 12),
                                     tok(TokenKind::r_paren, 12, 13)});
@@ -311,6 +316,24 @@ TEST(Lexer, LineBreaksAreSkippedForNow) {
     expect_tokens("a\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
     expect_tokens("a\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 3, 4)});
     EXPECT_TRUE(lex_text("a\r\nb\n").diagnostics.empty());
+}
+
+TEST(Lexer, ALoneCarriageReturnEndsALineComment) {
+    // "// a" is the comment. The CR with no LF after it is its own error, then lexing goes on.
+    const auto result = lex_text("// a\rb");
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(result.diagnostics.front().code, nex::codes::kMalformedToken);
+    EXPECT_EQ(span_of(result.diagnostics.front()).begin, 4U);
+    EXPECT_EQ(span_of(result.diagnostics.front()).end, 5U);
+    expect_tokens("// a\rb", {tok(TokenKind::error, 4, 5), tok(TokenKind::ident, 5, 6)});
+}
+
+TEST(Lexer, ALoneCarriageReturnInABlockCommentIsCommentText) {
+    // The reference's block_char is any scalar value that does not begin "/*" or "*/", and a CR
+    // with no LF is not a line break. It is content: no diagnostic, no token.
+    EXPECT_TRUE(lex_text("/* a\rb */x").diagnostics.empty());
+    expect_tokens("/* a\rb */x", {tok(TokenKind::ident, 9, 10)});
+    expect_tokens("/*\r*/x", {tok(TokenKind::ident, 5, 6)});
 }
 
 // One malformed input, the range of its diagnostic, and the range of its one error token.
@@ -490,15 +513,39 @@ TEST(Lexer, WellFormedNonAsciiInACommentIsFine) {
     EXPECT_TRUE(lex_text("/* \xC3\xA9 */").diagnostics.empty());
 }
 
-// The offset of every invalid-UTF-8 diagnostic of text.
-[[nodiscard]] std::vector<std::uint32_t> invalid_utf8_offsets(const nex::LexResult& result) {
-    std::vector<std::uint32_t> offsets;
+TEST(Lexer, AnIllFormedByteInACommentConsumesExactlyOneByte) {
+    // The lead byte E2 is ill-formed before an LF, and the LF still ends the line comment.
+    const auto line = lex_text("// \xE2\nx");
+    ASSERT_EQ(line.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(line.diagnostics.front()).begin, 3U);
+    expect_tokens("// \xE2\nx", {tok(TokenKind::ident, 5, 6)});
+    // The same before the "*/" that closes a block comment.
+    const auto block = lex_text("/* \xE2*/x");
+    ASSERT_EQ(block.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(block.diagnostics.front()).begin, 3U);
+    expect_tokens("/* \xE2*/x", {tok(TokenKind::ident, 6, 7)});
+}
+
+TEST(Lexer, DiagnosticsAreInTheOrderTheLexerFoundThem) {
+    // A lexer detail, not a promise: an unterminated block comment is reported when the end of the
+    // file is reached, so after the ill-formed byte that it holds. parse sorts the diagnostics.
+    const auto result = lex_text("/* \x80");
+    ASSERT_EQ(result.diagnostics.size(), 2U);
+    EXPECT_EQ(result.diagnostics.front().message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(result.diagnostics.front()).begin, 3U);
+    EXPECT_EQ(span_of(result.diagnostics.back()).begin, 0U);
+}
+
+// The begin and end offsets of every invalid-UTF-8 diagnostic of a result.
+[[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>>
+invalid_utf8_ranges(const nex::LexResult& result) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
     for (const nex::Diagnostic& diagnostic : result.diagnostics) {
         if (diagnostic.message == kInvalidUtf8Message) {
-            offsets.push_back(span_of(diagnostic).begin);
+            ranges.emplace_back(span_of(diagnostic).begin, span_of(diagnostic).end);
         }
     }
-    return offsets;
+    return ranges;
 }
 
 [[nodiscard]] std::string hex(std::string_view bytes) {
@@ -513,19 +560,31 @@ TEST(Lexer, WellFormedNonAsciiInACommentIsFine) {
     return out;
 }
 
-// body has no LF or CR, so "//" and body are one line comment. The lexer's invalid UTF-8
-// diagnostic is where first_invalid_utf8 says the first ill-formed sequence of body is, and there
-// is none when it says the body is well-formed.
-void expect_agrees_with_the_oracle(std::string_view body) {
-    std::string text{"//"};
+// Lexes before + body + after. The lexer's invalid UTF-8 diagnostic is where first_invalid_utf8
+// says the first ill-formed sequence of body is, one byte long, and there is none when it says the
+// body is well-formed.
+void expect_agrees_in_context(std::string_view before, std::string_view body,
+                              std::string_view after) {
+    std::string text{before};
     text += body;
+    text += after;
     const nex::LexResult result = lex_text(std::move(text));
     const std::optional<std::size_t> first = nex::first_invalid_utf8(body);
-    std::vector<std::uint32_t> expected;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> expected;
     if (first) {
-        expected.push_back(static_cast<std::uint32_t>(*first + 2));
+        const auto begin = static_cast<std::uint32_t>(before.size() + *first);
+        expected.emplace_back(begin, begin + 1);
     }
-    EXPECT_EQ(invalid_utf8_offsets(result), expected) << "body: " << hex(body);
+    EXPECT_EQ(invalid_utf8_ranges(result), expected)
+        << "context: " << before << "..." << after << " body: " << hex(body);
+}
+
+// body has no LF or CR. It is checked in a line comment, in code (after a space) and in a block
+// comment, where the lexer reads the same bytes by different paths.
+void expect_agrees_with_the_oracle(std::string_view body) {
+    expect_agrees_in_context("//", body, "");
+    expect_agrees_in_context(" ", body, "");
+    expect_agrees_in_context("/*", body, "*/");
 }
 
 TEST(Lexer, UtfOracleEveryOneByteInput) {
@@ -591,7 +650,8 @@ TEST(Lexer, BytesExaminedGrowsWithTheInputAndNoFaster) {
     const std::string large = repeated_source(2000);
     const auto small_count = lex_text(small).stats.bytes_examined;
     const auto large_count = lex_text(large).stats.bytes_examined;
-    // Every byte is looked at, and none is looked at more than a few times.
+    // The count is of scan steps. For this ASCII input every byte is looked at at least once, and
+    // none is looked at more than a few times.
     EXPECT_GE(small_count, small.size());
     EXPECT_LE(small_count, 4 * small.size());
     // Doubling the input doubles the count.
@@ -600,7 +660,21 @@ TEST(Lexer, BytesExaminedGrowsWithTheInputAndNoFaster) {
     EXPECT_LT(ratio, 2.1);
 }
 
-TEST(Lexer, BytesExaminedOfAnEmptyFileIsZero) { EXPECT_EQ(lex_text("").stats.bytes_examined, 0U); }
+TEST(Lexer, BytesExaminedCountsScanStepsExactlyOnTinyInputs) {
+    EXPECT_EQ(lex_text("").stats.bytes_examined, 0U);
+    // "a": the byte is read to choose the scan, and again by the loop over the name.
+    EXPECT_EQ(lex_text("a").stats.bytes_examined, 2U);
+    // "//": the first slash, and the second one that makes it a comment.
+    EXPECT_EQ(lex_text("//").stats.bytes_examined, 2U);
+    // "a->b": a is 2 reads, plus the '-' that ends the name; "->" reads '-' and '>'; b is 2 reads.
+    EXPECT_EQ(lex_text("a->b").stats.bytes_examined, 7U);
+    // A byte order mark counts its three bytes once.
+    EXPECT_EQ(lex_text("\xEF\xBB\xBF").stats.bytes_examined, 3U);
+    // A non-ASCII lead byte is read, and then the whole sequence is looked at by the UTF-8
+    // adapter, so the count is more than the 2 bytes of the file. An ill-formed byte counts 1 more.
+    EXPECT_EQ(lex_text("\xC3\xA9").stats.bytes_examined, 3U);
+    EXPECT_EQ(lex_text("\x80").stats.bytes_examined, 2U);
+}
 
 TEST(Lexer, ALongRunOfOneKindOfTokenIsLinear) {
     // Comments, names and unterminated comments scan each byte a bounded number of times.
@@ -640,6 +714,11 @@ TEST(Lexer, StaleAndUnknownFileIdsGiveTheSourceError) {
     const auto unknown = nex::lex(map, nex::FileId{.index = 9, .revision = 1});
     ASSERT_FALSE(unknown.has_value());
     EXPECT_EQ(unknown.error(), nex::SourceError::invalid_id);
+}
+
+TEST(Lexer, RepoRootFindsTheReference) {
+    EXPECT_TRUE(
+        std::filesystem::exists(nex_test::repo_root() / "docs" / "language" / "reference.md"));
 }
 
 TEST(Lexer, SameInputGivesTheSameResult) {
