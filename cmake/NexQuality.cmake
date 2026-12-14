@@ -80,11 +80,23 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID 
         list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_windows\\.cpp$")
     endif()
     if(NEX_CLANG_TIDY)
-        add_custom_target(tidy
-            COMMAND "${NEX_CLANG_TIDY}" -p "${CMAKE_BINARY_DIR}" --quiet ${NEX_TIDY_SOURCES}
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-            COMMENT "clang-tidy on every project source of this platform"
-            USES_TERMINAL VERBATIM)
+        # One target per file, so that the build tool runs the files side by side: clang-tidy
+        # checks each file on its own, so the findings are those of one run over all of them.
+        # The build tool stops at the first failure unless it is told to go on, so use
+        # "cmake --build <preset> --target tidy -- -k 0" to see the findings of every file.
+        set(NEX_TIDY_TARGETS "")
+        foreach(source IN LISTS NEX_TIDY_SOURCES)
+            file(RELATIVE_PATH relative "${PROJECT_SOURCE_DIR}" "${source}")
+            string(MAKE_C_IDENTIFIER "tidy_${relative}" file_target)
+            add_custom_target(${file_target}
+                COMMAND "${NEX_CLANG_TIDY}" -p "${CMAKE_BINARY_DIR}" --quiet "${source}"
+                WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                COMMENT "clang-tidy ${relative}"
+                VERBATIM)
+            list(APPEND NEX_TIDY_TARGETS ${file_target})
+        endforeach()
+        add_custom_target(tidy COMMENT "clang-tidy on every project source of this platform")
+        add_dependencies(tidy ${NEX_TIDY_TARGETS})
     else()
         nex_unavailable_target(tidy "${NEX_CLANG_TIDY_REASON}")
     endif()

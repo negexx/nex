@@ -37,7 +37,7 @@ cmake --build --preset clang-cl-debug --target format-check
 cmake --build --preset clang-cl-debug --target tidy
 ```
 
-`tidy` needs a `clang-cl-*` or `msvc-*` preset (it reads that compile database) and takes minutes on `msvc-*`. A configure installs the test libraries through vcpkg (GoogleTest, nlohmann-json, json-schema-validator; versions pinned in `vcpkg.json`). Without vcpkg, `cmake -S . -B build/lib -G Ninja -DNEX_BUILD_TESTS=OFF` builds only the library and the driver. The `native` vcpkg feature (zlib, zstd, libxml2) is for slice 10 and is not used by any target yet. `NEX_ENABLE_LLVM=ON` stops at configure until slice 10; see the architecture for that configuration. CTest tests the compiler. The planned `nex test` command tests Nex packages.
+`tidy` needs a `clang-cl-*` or `msvc-*` preset (it reads that compile database) and takes minutes on `msvc-*`. It has one target per file, so the build tool runs the files side by side; add `-- -k 0` after the target to see the findings of every file instead of stopping at the first failing one. A configure installs the test libraries through vcpkg (GoogleTest, nlohmann-json, json-schema-validator; versions pinned in `vcpkg.json`). Without vcpkg, `cmake -S . -B build/lib -G Ninja -DNEX_BUILD_TESTS=OFF` builds only the library and the driver. The `native` vcpkg feature (zlib, zstd, libxml2) is for slice 10 and is not used by any target yet. `NEX_ENABLE_LLVM=ON` stops at configure until slice 10; see the architecture for that configuration. CTest tests the compiler. The planned `nex test` command tests Nex packages.
 
 ## Model routing
 
