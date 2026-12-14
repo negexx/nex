@@ -4,13 +4,16 @@
 // A node is a source range and a std::variant of one small struct for each production or group
 // of productions, with an Error alternative that stands for a skipped region. Children are IDs,
 // never pointers or references, so a vector that grows invalidates nothing that a node holds.
-// A tree is destroyed and copied by flat vector operations, so no input makes either recurse.
+// A node holds no container either: a list (the segments of a path, the arguments of a type, the
+// items of an import list) is a handle, and SyntaxTree::list(handle) reads it. The tree owns the
+// storage of every list, so a node stays a small value that is copied and destroyed flat, and no
+// input makes either recurse.
 //
-// IDs are local to their tree. An ID is a plain index and means something only with the tree
-// that made it: it is never shared between two trees, and an in-range ID used with the wrong tree
-// cannot be detected. Whatever keeps an ID past the life of its tree, or passes it across a tree,
-// cache or revision, pairs it with the tree's file(), which names the revision the tree was parsed
-// from, and SourceMap then calls an old revision stale.
+// IDs are local to their tree, list handles included. An ID is a plain index and means something
+// only with the tree that made it: it is never shared between two trees, and an in-range ID used
+// with the wrong tree cannot be detected. Whatever keeps an ID past the life of its tree, or passes
+// it across a tree, cache or revision, pairs it with the tree's file(), which names the revision
+// the tree was parsed from, and SourceMap then calls an old revision stale.
 //
 // Creation order is post-order: a node is added after all of its children. Inside one arena that
 // makes a child's ID lower than its parent's. Across arenas there is no such order, because each
@@ -39,6 +42,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -81,9 +85,36 @@ struct PatternId {
     friend std::strong_ordering operator<=>(const PatternId&, const PatternId&) = default;
 };
 
+// A handle to a list of one tree, read with SyntaxTree::list. One type for each kind of list, so
+// that one cannot stand for another. Like an ID, a handle means something only with its tree.
+// A list of path segments: spans of identifier tokens.
+struct SegmentListId {
+    std::uint32_t index{};
+
+    friend bool operator==(const SegmentListId&, const SegmentListId&) = default;
+    friend std::strong_ordering operator<=>(const SegmentListId&, const SegmentListId&) = default;
+};
+
+// A list of types: the arguments of a named type.
+struct TypeListId {
+    std::uint32_t index{};
+
+    friend bool operator==(const TypeListId&, const TypeListId&) = default;
+    friend std::strong_ordering operator<=>(const TypeListId&, const TypeListId&) = default;
+};
+
+// A list of import items: the names of an import list.
+struct ImportItemListId {
+    std::uint32_t index{};
+
+    friend bool operator==(const ImportItemListId&, const ImportItemListId&) = default;
+    friend std::strong_ordering operator<=>(const ImportItemListId&,
+                                            const ImportItemListId&) = default;
+};
+
 // IDENT { "." IDENT }: at least one segment, each the span of an identifier token.
 struct Path {
-    std::vector<Span> segments;
+    SegmentListId segments;
 };
 
 // ----- Expressions. This step has only what an array length needs. -----
@@ -115,7 +146,7 @@ struct ExprNode {
 // is a syntax error.
 struct NamedType {
     Path path;
-    std::vector<TypeId> type_args;
+    TypeListId type_args;
 };
 
 // "[" type ";" expr "]"
@@ -172,7 +203,7 @@ struct ImportItem {
 // "." "{" import_item { "," import_item } [ "," ] "}": at least one item, a trailing comma not
 // kept.
 struct ImportList {
-    std::vector<ImportItem> items;
+    ImportItemListId items;
 };
 
 // [ "pub" ] "import" path [ "as" IDENT | "." import_list ]. The span starts at pub when there is
@@ -224,6 +255,18 @@ public:
 
     [[nodiscard]] bool contains(PatternId id) const noexcept { return id.index < patterns_.size(); }
 
+    [[nodiscard]] bool contains(SegmentListId id) const noexcept {
+        return id.index < segment_lists_.size();
+    }
+
+    [[nodiscard]] bool contains(TypeListId id) const noexcept {
+        return id.index < type_lists_.size();
+    }
+
+    [[nodiscard]] bool contains(ImportItemListId id) const noexcept {
+        return id.index < import_lists_.size();
+    }
+
     [[nodiscard]] const DeclNode& decl(DeclId id) const { return decls_[id.index]; }
 
     [[nodiscard]] const StmtNode& stmt(StmtId id) const { return stmts_[id.index]; }
@@ -233,6 +276,21 @@ public:
     [[nodiscard]] const TypeNode& type(TypeId id) const { return types_[id.index]; }
 
     [[nodiscard]] const PatternNode& pattern(PatternId id) const { return patterns_[id.index]; }
+
+    // The elements of a list, in source order. The handle must be one of this tree (contains).
+    // The view is valid until the tree is changed: an add or a rollback may move or remove the
+    // storage that it views.
+    [[nodiscard]] std::span<const Span> list(SegmentListId id) const {
+        return segment_lists_[id.index];
+    }
+
+    [[nodiscard]] std::span<const TypeId> list(TypeListId id) const {
+        return type_lists_[id.index];
+    }
+
+    [[nodiscard]] std::span<const ImportItem> list(ImportItemListId id) const {
+        return import_lists_[id.index];
+    }
 
     // The number of nodes of each category: the IDs of a category are 0 up to its count.
     [[nodiscard]] std::uint32_t decl_count() const noexcept { return count_of(decls_); }
@@ -251,13 +309,19 @@ public:
                pattern_count();
     }
 
-    // The size of each arena at one moment.
+    // The size of each arena and of the storage of each kind of list at one moment. The list
+    // fields count lists, and not nodes: node_count and rollback's result count nodes only.
     struct Mark {
         std::uint32_t decls{};
         std::uint32_t stmts{};
         std::uint32_t exprs{};
         std::uint32_t types{};
         std::uint32_t patterns{};
+        std::uint32_t segments{};
+        std::uint32_t type_args{};
+        std::uint32_t import_items{};
+
+        friend bool operator==(const Mark&, const Mark&) = default;
     };
 
     [[nodiscard]] Mark mark() const noexcept {
@@ -265,15 +329,18 @@ public:
                     .stmts = stmt_count(),
                     .exprs = expr_count(),
                     .types = type_count(),
-                    .patterns = pattern_count()};
+                    .patterns = pattern_count(),
+                    .segments = count_of(segment_lists_),
+                    .type_args = count_of(type_lists_),
+                    .import_items = count_of(import_lists_)};
     }
 
-    // Removes every node added after the mark, which should come from this tree with no rollback to
-    // an earlier mark since. Their IDs are made again by later adds, so no ID of a removed node may
-    // be kept. items() is not changed: the caller has not added an item for the removed region.
-    // A mark that names more nodes than an arena holds (a stale mark, or one from another tree)
-    // removes nothing from that arena: each field is clamped to the arena's size. Returns how many
-    // nodes were removed.
+    // Removes every node and every list added after the mark, which should come from this tree with
+    // no rollback to an earlier mark since. Their IDs and handles are made again by later adds, so
+    // none of a removed node or list may be kept. items() is not changed: the caller has not added
+    // an item for the removed region. A mark that names more nodes or lists than an arena or a
+    // list storage holds (a stale mark, or one from another tree) removes nothing from that one:
+    // each field is clamped to its size. Returns how many nodes were removed, not counting lists.
     std::uint64_t rollback(const Mark& to) {
         const std::uint64_t before = node_count();
         truncate(decls_, to.decls);
@@ -281,23 +348,40 @@ public:
         truncate(exprs_, to.exprs);
         truncate(types_, to.types);
         truncate(patterns_, to.patterns);
+        truncate(segment_lists_, to.segments);
+        truncate(type_lists_, to.type_args);
+        truncate(import_lists_, to.import_items);
         return before - node_count();
     }
 
     // Adds a node and returns its ID. The parser's functions. A tree holds fewer than 2^32 nodes
-    // of a category: every node covers a token, and a file under 4 GiB has fewer tokens.
-    [[nodiscard]] DeclId add(DeclNode node) { return append<DeclId>(decls_, std::move(node)); }
+    // of a category: every node covers a token, and a file under 4 GiB has fewer tokens. Every
+    // node is trivially copyable (it holds spans, IDs and handles, never a container), so there is
+    // nothing to move.
+    [[nodiscard]] DeclId add(DeclNode node) { return append<DeclId>(decls_, node); }
 
-    // A statement and a pattern node are trivially copyable until steps 6 and 7 give them real
-    // alternatives, so there is nothing to move yet. When they have some, clang-tidy asks for
-    // std::move here.
     [[nodiscard]] StmtId add(StmtNode node) { return append<StmtId>(stmts_, node); }
 
-    [[nodiscard]] ExprId add(ExprNode node) { return append<ExprId>(exprs_, std::move(node)); }
+    [[nodiscard]] ExprId add(ExprNode node) { return append<ExprId>(exprs_, node); }
 
-    [[nodiscard]] TypeId add(TypeNode node) { return append<TypeId>(types_, std::move(node)); }
+    [[nodiscard]] TypeId add(TypeNode node) { return append<TypeId>(types_, node); }
 
     [[nodiscard]] PatternId add(PatternNode node) { return append<PatternId>(patterns_, node); }
+
+    // Adds a list, a copy of the elements, and returns its handle. Create the elements' own nodes
+    // first, as for any node: a list is added after everything that it names. An empty list is a
+    // list. The parser's functions.
+    [[nodiscard]] SegmentListId add_list(std::span<const Span> elements) {
+        return append_list<SegmentListId>(segment_lists_, elements);
+    }
+
+    [[nodiscard]] TypeListId add_list(std::span<const TypeId> elements) {
+        return append_list<TypeListId>(type_lists_, elements);
+    }
+
+    [[nodiscard]] ImportItemListId add_list(std::span<const ImportItem> elements) {
+        return append_list<ImportItemListId>(import_lists_, elements);
+    }
 
     // Adds id to the top-level declarations, after the ones before it.
     void add_item(DeclId id) { items_.push_back(id); }
@@ -316,8 +400,16 @@ private:
     template <typename Id, typename Node>
     [[nodiscard]] static Id append(std::vector<Node>& nodes, Node node) {
         const Id id{.index = count_of(nodes)};
-        nodes.push_back(std::move(node));
+        nodes.push_back(node);
         return id;
+    }
+
+    template <typename Handle, typename Element>
+    [[nodiscard]] static Handle append_list(std::vector<std::vector<Element>>& lists,
+                                            std::span<const Element> elements) {
+        const Handle handle{.index = count_of(lists)};
+        lists.emplace_back(elements.begin(), elements.end());
+        return handle;
     }
 
     FileId file_;
@@ -327,6 +419,16 @@ private:
     std::vector<ExprNode> exprs_;
     std::vector<TypeNode> types_;
     std::vector<PatternNode> patterns_;
+    std::vector<std::vector<Span>> segment_lists_;
+    std::vector<std::vector<TypeId>> type_lists_;
+    std::vector<std::vector<ImportItem>> import_lists_;
 };
+
+// The nodes stay flat: copying or destroying an arena runs no code per node.
+static_assert(std::is_trivially_copyable_v<DeclNode>);
+static_assert(std::is_trivially_copyable_v<StmtNode>);
+static_assert(std::is_trivially_copyable_v<ExprNode>);
+static_assert(std::is_trivially_copyable_v<TypeNode>);
+static_assert(std::is_trivially_copyable_v<PatternNode>);
 
 }  // namespace nex

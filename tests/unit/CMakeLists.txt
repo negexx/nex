@@ -29,3 +29,7 @@ endfunction()
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)
 nex_add_frontend_test(syntax_codes_test syntax_codes_test.cpp)
+
+# The allocation test replaces the global allocation functions to count them, so it is its own
+# executable and no other test links alloc_counter.cpp. See alloc_count_test.cpp.
+nex_add_frontend_test(alloc_count_test alloc_count_test.cpp alloc_counter.cpp)

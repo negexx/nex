@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <span>
@@ -137,6 +138,38 @@ private:
     bool split_ = false;
     std::uint32_t last_end_ = 0;
     std::uint64_t steps_ = 0;
+};
+
+// The elements of one list that a function is gathering. Every list of one element type is
+// gathered on one stack that the parser owns and reuses, so a list that holds a nested parent (the
+// arguments of a type are types, which have arguments) takes the elements above its base, and no
+// list allocates for itself. When the list is finished, the tree takes one copy of the elements
+// (add_list). The destructor takes the elements off the stack on every way out of the function,
+// the error returns included, so a failed parse leaves nothing behind for the next list.
+template <typename Element> class Gathered {
+public:
+    explicit Gathered(std::vector<Element>& stack) : stack_{stack}, base_{stack.size()} {}
+
+    Gathered(const Gathered&) = delete;
+    Gathered& operator=(const Gathered&) = delete;
+    Gathered(Gathered&&) = delete;
+    Gathered& operator=(Gathered&&) = delete;
+
+    ~Gathered() {
+        std::vector<Element>& stack = stack_.get();
+        stack.erase(std::next(stack.begin(), static_cast<std::ptrdiff_t>(base_)), stack.end());
+    }
+
+    void push(const Element& element) { stack_.get().push_back(element); }
+
+    // The elements pushed so far by this list, and not those of a parent that is still gathering.
+    [[nodiscard]] std::span<const Element> elements() const noexcept {
+        return std::span<const Element>{stack_.get()}.subspan(base_);
+    }
+
+private:
+    std::reference_wrapper<std::vector<Element>> stack_;
+    std::size_t base_;
 };
 
 // What a parse of the tokens gives, before parse merges the lexical diagnostics in.
@@ -314,7 +347,7 @@ private:
     // import_decl = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]. At "import".
     [[nodiscard]] Parsed<DeclId> parse_import(std::uint32_t begin, bool pub) {
         cursor_.advance();
-        Parsed<Path> path = parse_path(PathEnd::before_import_list);
+        const Parsed<Path> path = parse_path(PathEnd::before_import_list);
         if (!path) {
             return stop();
         }
@@ -330,15 +363,14 @@ private:
         } else if (next.kind == Kind::dot) {
             // The path stopped before this dot only because a { follows it.
             cursor_.advance();
-            Parsed<ImportList> list = parse_import_list();
+            const Parsed<ImportList> list = parse_import_list();
             if (!list) {
                 return stop();
             }
-            tail = std::move(*list);
+            tail = *list;
         }
-        return tree_.add(DeclNode{
-            .span = span_from(begin),
-            .data = ImportDecl{.pub = pub, .path = std::move(*path), .tail = std::move(tail)}});
+        return tree_.add(DeclNode{.span = span_from(begin),
+                                  .data = ImportDecl{.pub = pub, .path = *path, .tail = tail}});
     }
 
     // import_list = "{" import_item { "," import_item } [ "," ] "}". The "." is consumed.
@@ -346,7 +378,7 @@ private:
         if (!expect(Kind::l_brace, "`{`")) {
             return stop();
         }
-        ImportList list;
+        Gathered<ImportItem> items{scratch_items_};
         while (true) {
             const Parsed<Token> name = expect(Kind::ident, "a name");
             if (!name) {
@@ -361,7 +393,7 @@ private:
                 }
                 item.alias = token_span(*alias);
             }
-            list.items.push_back(item);
+            items.push(item);
             if (cursor_.peek().kind != Kind::comma) {
                 break;
             }
@@ -373,7 +405,7 @@ private:
         if (!expect(Kind::r_brace, "`,` or `}`")) {
             return stop();
         }
-        return list;
+        return ImportList{.items = tree_.add_list(items.elements())};
     }
 
     // type_decl = [ "pub" ] "type" IDENT "=" type. At "type".
@@ -400,7 +432,8 @@ private:
         if (!first) {
             return stop();
         }
-        Path path{.segments = {token_span(*first)}};
+        Gathered<Span> segments{scratch_segments_};
+        segments.push(token_span(*first));
         while (cursor_.peek().kind == Kind::dot) {
             if (end == PathEnd::before_import_list && cursor_.peek(1).kind == Kind::l_brace) {
                 break;
@@ -410,9 +443,9 @@ private:
             if (!segment) {
                 return stop();
             }
-            path.segments.push_back(token_span(*segment));
+            segments.push(token_span(*segment));
         }
-        return path;
+        return Path{.segments = tree_.add_list(segments.elements())};
     }
 
     // ----- Types -----
@@ -442,11 +475,11 @@ private:
         if (first.kind != Kind::ident) {
             return report(Problem::unexpected_token, first, "a type");
         }
-        Parsed<Path> path = parse_path(PathEnd::whole);
+        const Parsed<Path> path = parse_path(PathEnd::whole);
         if (!path) {
             return stop();
         }
-        std::vector<TypeId> type_args;
+        Gathered<TypeId> type_args{scratch_types_};
         if (cursor_.peek().kind == Kind::less) {
             cursor_.advance();
             while (true) {
@@ -454,7 +487,7 @@ private:
                 if (!argument) {
                     return stop();
                 }
-                type_args.push_back(*argument);
+                type_args.push(*argument);
                 if (cursor_.peek().kind != Kind::comma) {
                     break;
                 }
@@ -466,7 +499,7 @@ private:
         }
         return tree_.add(TypeNode{
             .span = span_from(first.begin),
-            .data = NamedType{.path = std::move(*path), .type_args = std::move(type_args)}});
+            .data = NamedType{.path = *path, .type_args = tree_.add_list(type_args.elements())}});
     }
 
     // The rest of an array type after its element: ";" expr "]".
@@ -499,12 +532,11 @@ private:
         if (first.kind != Kind::ident) {
             return report(Problem::unexpected_token, first, "an expression");
         }
-        Parsed<Path> path = parse_path(PathEnd::whole);
+        const Parsed<Path> path = parse_path(PathEnd::whole);
         if (!path) {
             return stop();
         }
-        return tree_.add(
-            ExprNode{.span = span_from(first.begin), .data = PathExpr{.path = std::move(*path)}});
+        return tree_.add(ExprNode{.span = span_from(first.begin), .data = PathExpr{.path = *path}});
     }
 
     std::string_view text_;
@@ -513,6 +545,10 @@ private:
     SyntaxTree tree_;
     std::vector<Diagnostic> diagnostics_;
     DepthState depth_;
+    // The stacks on which lists are gathered, one for each element type (see Gathered).
+    std::vector<Span> scratch_segments_;
+    std::vector<TypeId> scratch_types_;
+    std::vector<ImportItem> scratch_items_;
     std::uint64_t tokens_skipped_ = 0;
     std::uint64_t rolled_back_ = 0;
 };

@@ -71,7 +71,7 @@ struct Parsed {
 
 [[nodiscard]] std::string path_text(const Parsed& parsed, const nex::Path& path) {
     std::string joined;
-    for (const nex::Span segment : path.segments) {
+    for (const nex::Span segment : tree_of(parsed).list(path.segments)) {
         joined += joined.empty() ? "" : ".";
         joined += spelling(parsed, segment);
     }
@@ -117,11 +117,12 @@ template <typename Alternative>
         const nex::TypeNode& node = tree_of(parsed).type(std::get<TypeId>(work));
         if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
             out += path_text(parsed, named->path);
-            if (!named->type_args.empty()) {
+            const std::span<const TypeId> arguments = tree_of(parsed).list(named->type_args);
+            if (!arguments.empty()) {
                 out += '<';
                 stack.emplace_back(std::string{">"});
-                for (std::size_t index = named->type_args.size(); index > 0; --index) {
-                    stack.emplace_back(named->type_args[index - 1]);
+                for (std::size_t index = arguments.size(); index > 0; --index) {
+                    stack.emplace_back(arguments[index - 1]);
                     if (index > 1) {
                         stack.emplace_back(std::string{", "});
                     }
@@ -278,8 +279,9 @@ TEST(Parser, ImportOfAPath) {
     const auto& import = std::get<nex::ImportDecl>(node.data);
     EXPECT_FALSE(import.pub);
     EXPECT_EQ(path_text(parsed, import.path), "a.b");
-    ASSERT_EQ(import.path.segments.size(), 2U);
-    EXPECT_EQ(import.path.segments[1].begin, 9U);
+    const auto segments = tree_of(parsed).list(import.path.segments);
+    ASSERT_EQ(segments.size(), 2U);
+    EXPECT_EQ(segments[1].begin, 9U);
     EXPECT_TRUE(std::holds_alternative<nex::ImportPlain>(import.tail));
 }
 
@@ -304,10 +306,11 @@ TEST(Parser, ImportWithAListOfNames) {
     EXPECT_EQ(path_text(parsed, import.path), "std.fs");
     const auto* list = std::get_if<nex::ImportList>(&import.tail);
     ASSERT_NE(list, nullptr);
-    ASSERT_EQ(list->items.size(), 2U);
-    EXPECT_EQ(spelling(parsed, list->items[0].name), "File");
-    EXPECT_FALSE(list->items[0].alias.has_value());
-    EXPECT_EQ(spelling(parsed, list->items[1].name), "IoError");
+    const auto items = tree_of(parsed).list(list->items);
+    ASSERT_EQ(items.size(), 2U);
+    EXPECT_EQ(spelling(parsed, items[0].name), "File");
+    EXPECT_FALSE(items[0].alias.has_value());
+    EXPECT_EQ(spelling(parsed, items[1].name), "IoError");
     EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "import std.fs.{File, IoError}");
 }
 
@@ -316,18 +319,20 @@ TEST(Parser, ImportListWithAliasesAndATrailingComma) {
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const auto& first = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
-    ASSERT_EQ(first.items.size(), 2U);
-    EXPECT_EQ(spelling(parsed, first.items[0].name), "x");
-    EXPECT_FALSE(first.items[0].alias.has_value());
-    EXPECT_EQ(spelling(parsed, first.items[1].name), "y");
-    const std::optional<nex::Span> alias_of_y = first.items[1].alias;
+    const auto first_items = tree_of(parsed).list(first.items);
+    ASSERT_EQ(first_items.size(), 2U);
+    EXPECT_EQ(spelling(parsed, first_items[0].name), "x");
+    EXPECT_FALSE(first_items[0].alias.has_value());
+    EXPECT_EQ(spelling(parsed, first_items[1].name), "y");
+    const std::optional<nex::Span> alias_of_y = first_items[1].alias;
     ASSERT_TRUE(alias_of_y.has_value());
     EXPECT_EQ(spelling(parsed, *alias_of_y), "z");
     EXPECT_EQ(spelling(parsed, item_at(parsed, 0).span), "import m.{x, y as z,}");
     const auto& second = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 1).tail);
-    ASSERT_EQ(second.items.size(), 1U);
-    EXPECT_EQ(spelling(parsed, second.items[0].name), "version");
-    const std::optional<nex::Span> alias_of_version = second.items[0].alias;
+    const auto second_items = tree_of(parsed).list(second.items);
+    ASSERT_EQ(second_items.size(), 1U);
+    EXPECT_EQ(spelling(parsed, second_items[0].name), "version");
+    const std::optional<nex::Span> alias_of_version = second_items[0].alias;
     ASSERT_TRUE(alias_of_version.has_value());
     EXPECT_EQ(spelling(parsed, *alias_of_version), "current");
 }
@@ -336,7 +341,8 @@ TEST(Parser, ImportListMayBreakAfterBracesAndCommas) {
     const Parsed parsed = parse_text("import m.{\n    x,\n    y as z,\n}\n");
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
-    EXPECT_EQ(std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail).items.size(), 2U);
+    const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
+    EXPECT_EQ(tree_of(parsed).list(list.items).size(), 2U);
 }
 
 TEST(Parser, PubImportIsPubAndItsSpanStartsAtPub) {
@@ -644,13 +650,14 @@ TEST(Parser, NamedTypeNodesCarryPathAndArgumentsAndTheirSpans) {
     EXPECT_EQ(spelling(alias.parsed, node.span), "Option<fs.File>");
     const auto& named = std::get<nex::NamedType>(node.data);
     EXPECT_EQ(path_text(alias.parsed, named.path), "Option");
-    ASSERT_EQ(named.type_args.size(), 1U);
-    const nex::TypeNode& argument = tree_of(alias.parsed).type(named.type_args[0]);
+    const auto arguments = tree_of(alias.parsed).list(named.type_args);
+    ASSERT_EQ(arguments.size(), 1U);
+    const nex::TypeNode& argument = tree_of(alias.parsed).type(arguments[0]);
     EXPECT_EQ(spelling(alias.parsed, argument.span), "fs.File");
     // A type with no arguments has an empty list.
     const OneAlias plain = parse_alias("u8");
-    EXPECT_TRUE(
-        std::get<nex::NamedType>(tree_of(plain.parsed).type(plain.type).data).type_args.empty());
+    const auto& plain_named = std::get<nex::NamedType>(tree_of(plain.parsed).type(plain.type).data);
+    EXPECT_TRUE(tree_of(plain.parsed).list(plain_named.type_args).empty());
 }
 
 TEST(Parser, ArrayTypeNodesCarryElementAndLength) {
@@ -698,11 +705,11 @@ TEST(Parser, ChildrenAreCreatedBeforeTheirParents) {
     // the IDs in order sees children first.
     const OneAlias alias = parse_alias("Option<[u8; 4]>");
     const auto& named = std::get<nex::NamedType>(tree_of(alias.parsed).type(alias.type).data);
-    ASSERT_EQ(named.type_args.size(), 1U);
-    EXPECT_LT(named.type_args[0], alias.type);
-    const auto& array =
-        std::get<nex::ArrayType>(tree_of(alias.parsed).type(named.type_args[0]).data);
-    EXPECT_LT(array.element, named.type_args[0]);
+    const auto arguments = tree_of(alias.parsed).list(named.type_args);
+    ASSERT_EQ(arguments.size(), 1U);
+    EXPECT_LT(arguments[0], alias.type);
+    const auto& array = std::get<nex::ArrayType>(tree_of(alias.parsed).type(arguments[0]).data);
+    EXPECT_LT(array.element, arguments[0]);
     EXPECT_LT(alias.type.index, tree_of(alias.parsed).type_count());
     EXPECT_EQ(tree_of(alias.parsed).items().size(), 1U);
     EXPECT_EQ(tree_of(alias.parsed).decl_count(), 1U);
@@ -1319,6 +1326,266 @@ TEST(SyntaxTree, ParseOfAStaleOrUnknownIdIsTheSourceError) {
     EXPECT_EQ(unknown.error(), nex::SourceError::invalid_id);
 }
 
+// ----- Lists -----
+
+// Every list of a node is read through SyntaxTree::list: the node holds a handle and no container.
+
+[[nodiscard]] bool same_span(const nex::Span& left, const nex::Span& right) {
+    return left.file == right.file && left.begin == right.begin && left.end == right.end;
+}
+
+[[nodiscard]] bool same_item(const nex::ImportItem& left, const nex::ImportItem& right) {
+    return same_span(left.name, right.name) && left.alias.has_value() == right.alias.has_value() &&
+           (!left.alias.has_value() || same_span(*left.alias, *right.alias));
+}
+
+// The text of each span of a list, in order.
+[[nodiscard]] std::vector<std::string> spelled(const Parsed& parsed, const auto& spans) {
+    std::vector<std::string> out;
+    for (const nex::Span span : spans) {
+        out.push_back(spelling(parsed, span));
+    }
+    return out;
+}
+
+TEST(SyntaxTreeLists, ThePathOfAnImportIsAListOfSegments) {
+    const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
+    const auto& import = item_as<nex::ImportDecl>(parsed, 0);
+    const auto segments = tree_of(parsed).list(import.path.segments);
+    EXPECT_EQ(segments.size(), 2U);
+    EXPECT_FALSE(segments.empty());
+    EXPECT_EQ(spelled(parsed, segments), (std::vector<std::string>{"a", "b"}));
+    EXPECT_EQ(segments[0].file, parsed.fixture.id);
+    EXPECT_EQ(segments[1].begin, 9U);
+}
+
+TEST(SyntaxTreeLists, TheItemsOfAnImportListAreAListOfItems) {
+    const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
+    const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
+    const auto items = tree_of(parsed).list(list.items);
+    ASSERT_EQ(items.size(), 2U);
+    EXPECT_EQ(spelling(parsed, items[0].name), "x");
+    EXPECT_FALSE(items[0].alias.has_value());
+    EXPECT_EQ(spelling(parsed, items[1].name), "y");
+    const std::optional<nex::Span> alias = items[1].alias;
+    ASSERT_TRUE(alias.has_value());
+    EXPECT_EQ(spelling(parsed, *alias), "z");
+    EXPECT_EQ(alias->file, parsed.fixture.id);
+}
+
+TEST(SyntaxTreeLists, TheArgumentsOfANamedTypeAreAListOfTypes) {
+    const Parsed parsed = parse_text("type T = Option<fs.File, [u8; 4]>\n");
+    const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
+    const auto& named = std::get<nex::NamedType>(tree_of(parsed).type(alias.type).data);
+    EXPECT_EQ(path_text(parsed, named.path), "Option");
+    const std::span<const TypeId> arguments = tree_of(parsed).list(named.type_args);
+    ASSERT_EQ(arguments.size(), 2U);
+    EXPECT_EQ(describe_type(parsed, arguments[0]), "fs.File");
+    EXPECT_EQ(describe_type(parsed, arguments[1]), "[u8; 4]");
+}
+
+TEST(SyntaxTreeLists, AListInsideAListHasItsOwnElements) {
+    const Parsed parsed = parse_text("type T = Option<fs.File, u8>\n");
+    const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
+    const auto& named = std::get<nex::NamedType>(tree_of(parsed).type(alias.type).data);
+    const std::span<const TypeId> arguments = tree_of(parsed).list(named.type_args);
+    ASSERT_EQ(arguments.size(), 2U);
+    const auto& file = std::get<nex::NamedType>(tree_of(parsed).type(arguments[0]).data);
+    EXPECT_EQ(tree_of(parsed).list(file.path.segments).size(), 2U);
+    EXPECT_TRUE(tree_of(parsed).list(file.type_args).empty());
+    const auto& byte = std::get<nex::NamedType>(tree_of(parsed).type(arguments[1]).data);
+    EXPECT_EQ(spelled(parsed, tree_of(parsed).list(byte.path.segments)),
+              (std::vector<std::string>{"u8"}));
+    EXPECT_EQ(tree_of(parsed).list(named.path.segments).size(), 1U);
+}
+
+// One list of each kind, from fixed material, planted in a tree by hand.
+struct Material {
+    std::array<nex::Span, 3> names;
+    std::array<nex::ImportItem, 2> items;
+    std::array<TypeId, 3> types;
+};
+
+[[nodiscard]] Material material_of(const nex::SyntaxTree& tree) {
+    const auto span_at = [&](std::uint32_t begin, std::uint32_t end) {
+        return nex::Span{.file = tree.file(), .begin = begin, .end = end};
+    };
+    return Material{.names = {span_at(1, 2), span_at(4, 6), span_at(8, 9)},
+                    .items = {nex::ImportItem{.name = span_at(1, 2), .alias = span_at(6, 7)},
+                              nex::ImportItem{.name = span_at(9, 12), .alias = std::nullopt}},
+                    .types = {TypeId{.index = 9}, TypeId{.index = 2}, TypeId{.index = 5}}};
+}
+
+struct Planted {
+    nex::SegmentListId segments;
+    nex::ImportItemListId items;
+    nex::TypeListId types;
+};
+
+[[nodiscard]] Planted plant(nex::SyntaxTree& tree, const Material& material) {
+    return Planted{.segments = tree.add_list(material.names),
+                   .items = tree.add_list(material.items),
+                   .types = tree.add_list(material.types)};
+}
+
+[[nodiscard]] bool contains_all(const nex::SyntaxTree& tree, const Planted& planted) {
+    return tree.contains(planted.segments) && tree.contains(planted.items) &&
+           tree.contains(planted.types);
+}
+
+[[nodiscard]] bool contains_none(const nex::SyntaxTree& tree, const Planted& planted) {
+    return !tree.contains(planted.segments) && !tree.contains(planted.items) &&
+           !tree.contains(planted.types);
+}
+
+// True when every list of the planted set still reads as the material.
+[[nodiscard]] bool reads_as(const nex::SyntaxTree& tree, const Planted& planted,
+                            const Material& material) {
+    return std::ranges::equal(tree.list(planted.segments), material.names, same_span) &&
+           std::ranges::equal(tree.list(planted.items), material.items, same_item) &&
+           std::ranges::equal(tree.list(planted.types), material.types);
+}
+
+TEST(SyntaxTreeLists, AListCanBePlantedByHandAndKeepsItsOrder) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const Material material = material_of(tree);
+    const Planted planted = plant(tree, material);
+    EXPECT_TRUE(contains_all(tree, planted));
+    EXPECT_TRUE(reads_as(tree, planted, material));
+    // The lists are not nodes.
+    EXPECT_EQ(tree.node_count(), 0U);
+}
+
+TEST(SyntaxTreeLists, AnEmptyListIsAList) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::TypeListId none = tree.add_list(std::span<const TypeId>{});
+    EXPECT_TRUE(tree.contains(none));
+    EXPECT_TRUE(tree.list(none).empty());
+}
+
+TEST(SyntaxTreeLists, ANodePlantedWithHandlesReadsThemBackThroughTheTree) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const Planted planted = plant(tree, material_of(tree));
+    const nex::Span span{.file = tree.file(), .begin = 0, .end = 12};
+    const TypeId node = tree.add(
+        nex::TypeNode{.span = span,
+                      .data = nex::NamedType{.path = nex::Path{.segments = planted.segments},
+                                             .type_args = planted.types}});
+    const auto& named = std::get<nex::NamedType>(tree.type(node).data);
+    EXPECT_EQ(tree.list(named.path.segments).size(), 3U);
+    EXPECT_EQ(tree.list(named.type_args).size(), 3U);
+    // A copy of the tree keeps its own lists.
+    const nex::SyntaxTree copy = tree;
+    EXPECT_TRUE(reads_as(copy, planted, material_of(copy)));
+}
+
+TEST(SyntaxTreeLists, RollbackRemovesTheListsOfTheRolledBackRegion) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const Material material = material_of(tree);
+    const Planted kept = plant(tree, material);
+    const nex::SyntaxTree::Mark mark = tree.mark();
+    add_nodes(tree, Counts{.decls = 2, .stmts = 0, .exprs = 0, .types = 0, .patterns = 0});
+    const Planted dropped = plant(tree, material);
+    ASSERT_TRUE(contains_all(tree, dropped));
+
+    // The count of removed nodes is nodes only: the lists are not in it.
+    EXPECT_EQ(tree.rollback(mark), 2U);
+    EXPECT_TRUE(contains_none(tree, dropped));
+    EXPECT_TRUE(contains_all(tree, kept));
+    EXPECT_TRUE(reads_as(tree, kept, material));
+    EXPECT_EQ(tree.mark(), mark);
+}
+
+TEST(SyntaxTreeLists, TheHandlesAboveTheMarkAreMadeAgainAfterARollback) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const Material material = material_of(tree);
+    static_cast<void>(plant(tree, material));
+    const nex::SyntaxTree::Mark mark = tree.mark();
+    const Planted dropped = plant(tree, material);
+    static_cast<void>(tree.rollback(mark));
+    const Planted again = plant(tree, material);
+    EXPECT_EQ(again.segments, dropped.segments);
+    EXPECT_EQ(again.items, dropped.items);
+    EXPECT_EQ(again.types, dropped.types);
+    // A rollback to the present removes nothing, not even a list.
+    EXPECT_EQ(tree.rollback(tree.mark()), 0U);
+    EXPECT_TRUE(contains_all(tree, again));
+}
+
+TEST(SyntaxTreeLists, ARollbackOfListsAloneRemovesNoNode) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::SyntaxTree::Mark before = tree.mark();
+    const Planted lone = plant(tree, material_of(tree));
+    ASSERT_TRUE(contains_all(tree, lone));
+    EXPECT_EQ(tree.rollback(before), 0U);
+    EXPECT_TRUE(contains_none(tree, lone));
+}
+
+TEST(SyntaxTreeLists, ARollbackToAMarkAheadOfAListStorageLeavesThatStorageAlone) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const Material material = material_of(tree);
+    const Planted first = plant(tree, material);
+    const nex::SyntaxTree::Mark stale = tree.mark();
+    static_cast<void>(tree.rollback(nex::SyntaxTree::Mark{}));
+    ASSERT_TRUE(contains_none(tree, first));
+
+    // The stale mark names more list storage than the tree holds: it removes nothing.
+    EXPECT_EQ(tree.rollback(stale), 0U);
+    EXPECT_TRUE(contains_none(tree, first));
+    EXPECT_EQ(tree.mark(), nex::SyntaxTree::Mark{});
+}
+
+TEST(SyntaxTreeLists, ARollbackGoesBackInOneListStorageWhileAnotherIsClamped) {
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const Planted planted = plant(tree, material_of(tree));
+    nex::SyntaxTree::Mark half = tree.mark();
+    half.segments = 0;
+    half.type_args = 99;
+    static_cast<void>(tree.rollback(half));
+    EXPECT_FALSE(tree.contains(planted.segments));
+    EXPECT_TRUE(tree.contains(planted.types));
+    EXPECT_TRUE(tree.contains(planted.items));
+}
+
+TEST(Parser, TheListsOfAFailedItemAreRolledBackWithItsNodes) {
+    // Each failed item has made lists (path segments, type arguments, import items) before it
+    // fails, in an item that is still open. Its tree must end as the tree of a file that holds the
+    // two good items and an error declaration that made no list.
+    const std::string good = "type A = Option<a.b>\nimport m.{x as y}\n";
+    const Parsed reference = parse_text(good + "let");
+    ASSERT_EQ(tree_of(reference).items().size(), 3U);
+    for (const std::string_view failing : {
+             "type T = Option<c.d, Option<e.f, [u8; ]>>",
+             "type T = Option<c.d, e.f.g",
+             "import p.q.{x, y as z,",
+             "import p.q.{x, y as z",
+             "pub import p.q.{x, y.z}",
+         }) {
+        SCOPED_TRACE(std::string{failing});
+        const Parsed parsed = parse_text(good + std::string{failing});
+        ASSERT_EQ(tree_of(parsed).items().size(), 3U);
+        EXPECT_TRUE(is_error_decl(item_at(parsed, 2)));
+        EXPECT_EQ(tree_of(parsed).mark(), tree_of(reference).mark());
+    }
+}
+
+TEST(Parser, TheListsOfTheGoodItemsBeforeAFailedItemStillRead) {
+    const Parsed parsed =
+        parse_text("type A = Option<a.b>\nimport m.{x as y}\nimport p.q.{x, y.z}");
+    ASSERT_EQ(tree_of(parsed).items().size(), 3U);
+    EXPECT_EQ(describe_type(parsed, item_as<nex::TypeAlias>(parsed, 0).type), "Option<a.b>");
+    const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 1).tail);
+    EXPECT_EQ(tree_of(parsed).list(list.items).size(), 1U);
+}
+
 // ----- Counts -----
 
 TEST(ParseStats, CountNodesAndStepsOfAFileWithNoError) {
@@ -1631,7 +1898,8 @@ void expect_reachable_exactly_once(const Parsed& parsed) {
         ++type_seen.at(id.index);
         const nex::TypeNode& node = tree.type(id);
         if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
-            types.insert(types.end(), named->type_args.begin(), named->type_args.end());
+            const std::span<const TypeId> arguments = tree.list(named->type_args);
+            types.insert(types.end(), arguments.begin(), arguments.end());
         } else if (const auto* array = std::get_if<nex::ArrayType>(&node.data)) {
             types.push_back(array->element);
             exprs.push_back(array->length);
