@@ -65,12 +65,13 @@ void expect_straddling_line(const nex::SourceMap& map, nex::FileId file, std::ui
     constexpr std::uint32_t kLineBytes = 4100;
     const std::uint32_t start = (line - 1U) * kLineBytes;
     EXPECT_EQ(map.line_text(file, line).value().size(), kLineBytes - 1U);
-    EXPECT_EQ(map.locate(file, start + 4093U), at(line, 4094));  // last 'a'
-    for (std::uint32_t byte = 4094; byte < 4098; ++byte) {
-        EXPECT_EQ(map.locate(file, start + byte), at(line, 4095)) << byte;
+    // The last 'a', all four bytes of U+1F600, 'b' and LF.
+    constexpr std::array kColumns{4094U, 4095U, 4095U, 4095U, 4095U, 4096U, 4097U};
+    std::uint32_t offset = start + 4093U;
+    for (const auto column : kColumns) {
+        EXPECT_EQ(map.locate(file, offset), at(line, column)) << offset;
+        ++offset;
     }
-    EXPECT_EQ(map.locate(file, start + 4098U), at(line, 4096));  // 'b'
-    EXPECT_EQ(map.locate(file, start + 4099U), at(line, 4097));  // LF
     EXPECT_EQ(map.locate(file, start + kLineBytes), at(line + 1U, 1));
 }
 
