@@ -242,3 +242,30 @@ Ported from the first refactor: `std::unexpected("...")`, named code points in `
 Not ported, measured (clang-cl Release, 9 runs): replacing Codex's line index, which counts the LFs, reserves exactly and then searches, by a plain `find` loop (alone, and with the long-line detection in the same pass). `SourceMap::add` of ten million short lines 77.0 to 64.8 ms (61.4 ms fused), 100 MB and 1000 MB within noise (spreads 3.5 to 27.8 percent), peak working set of the ten million lines 119 to 143 MiB, allocations 10 times more. Not kept: it wins only on tiny lines and costs memory.
 
 Review of the merge diff by an independent reviewer: three missing includes in the tests (`<vector>`, `<algorithm>`, `<sstream>`, which `tidy` also reported on the first gate), a duplicate U+FFFD constant in the tests, one comment and one test name. All fixed.
+
+### Merged tree against its parents (clang-cl Release, 9 runs per scenario, 2 rounds with the three trees rotated; median of the two round medians; the spread of the 9 runs inside one round is up to 20 percent for `render_text` plain and under 10 percent for most other rows, so differences under about 10 percent are not claimed)
+
+Command per tree and round: `bench.py --label pair2-<tree>-r<round> --tree <tree> --compiler clangcl --runs 9 --only <the scenarios below>`; old is `git archive 6077c08`, merged is this branch at 932d84e, Codex is its tip 0e724bf.
+
+| scenario | old | merged | Codex | merged vs Codex | peak working set old / merged / Codex (MiB) |
+|---|---|---|---|---|---|
+| `nex check` 1000 MiB valid | 2398 ms | 1423 ms | 1430 ms | -0.5% | 1877 / 1005 / 1005 |
+| `nex check` 1000 MiB bad byte at the end | 2404 ms | 1602 ms | 1610 ms | -0.4% | 1877 / 1066 / 1066 |
+| `SourceMap::add` 1000 MB | 355 ms | 184 ms | 182 ms | +0.7% | 1097 / 1066 / 1066 |
+| `SourceMap::add` 10 M short lines | 85.6 ms | 78.4 ms | 78.0 ms | +0.5% | 143 / 119 / 119 |
+| `SourceMap::add` of a 5 MB line | 1.14 ms | 3.92 ms | 4.01 ms | -2.4% | 10 / 10 / 10 |
+| `render_text` 100000 plain | 286 ms | 136 ms | 144 ms | -5.9% | 57 / 62 / 62 |
+| `render_text` 100000 rich | 749 ms | 331 ms | 354 ms | -6.7% | 122 / 133 / 133 |
+| `render_json` 100000 plain | 151 ms | 84.4 ms | 99.3 ms | -15.0% | 81 / 61 / 81 |
+| `render_json` 100000 rich | 387 ms | 254 ms | 272 ms | -6.7% | 241 / 211 / 241 |
+| one diagnostic mid-line on a 5 MB line, text | 11.8 ms | 7.6 us | 7.6 us | +0.1% | 10 / 10 / 10 |
+| one diagnostic mid-line on a 5 MB line, JSON | 3.40 ms | 5.2 us | 5.6 us | -6.4% | 10 / 10 / 10 |
+| `locate` on a 5 MB line | 1.70 ms | 1.54 us | 1.55 us | -0.2% | 24 / 24 / 24 |
+
+The merge keeps everything Codex measured: equal within 1 percent where the merge changed nothing. The one difference beyond the spread is `render_json`, 15 percent faster on 100000 plain diagnostics (rounds 84.0 and 84.8 ms against 101.5 and 97.1 ms) with 25 percent less peak memory, which is the up-front `reserve`. The 6 to 7 percent in `render_text` is inside the run-to-run spread, and the only change to `text_render.cpp` is the named constants, so it is not claimed. Costs that remain, both inherited from Codex: adding a 5 MB line takes 3.9 ms against 1.1 ms (the column index), and the peak working set of `render_text` with 100000 diagnostics is 62 MiB against 57.
+
+### Verification of the merged tree (932d84e)
+
+- Six presets (clang-cl, MSVC, g++, Debug and Release): build with warnings as errors, no warning; `ctest` 196 of 196 (one skip on Windows); `format-check` clean; `tidy` at 23.1.7 on the four clang-cl and MSVC presets, 17 of 17 files, no diagnostic. The first run of this gate found three missing includes in the merged tests, which are fixed in this commit.
+- Differential, old (6077c08) against this tree, harness outside the repository: full run on clang-cl Release, seeds 1 to 5, 0 differences in 291,155,402 cases (check 12,817; render 2,466,792; lookup 94,493,850; cells 20,011,081; firstinvalid 173,688,245; checkstream 460,817; api 22,800). Quick runs (about 100 M cases) on clang-cl Debug, MSVC Release and g++ Release: 0 differences each. MSVC Debug and g++ Debug were not run: they repeat the same sources under other code generation and were stopped on purpose.
+- Still not verified: Linux and `stdio_mode_posix.cpp` (not built here), the `ferror` path of the final write, the e2e script on a real CMake 3.28 (checked on 3.29.6), the unreachable "not a regular file" branch on Windows, the 4 GiB branch of `fits_in_offsets`, and benchmarks on MSVC and g++ for the merged tree (only clang-cl was measured for it).
