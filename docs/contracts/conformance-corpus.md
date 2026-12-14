@@ -1,6 +1,6 @@
 # Conformance corpus format
 
-Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cpp`.
+Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cpp` (the entry point) with `corpus_lint.hpp` (the implementation).
 
 The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/language/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No Nex compiler exists yet, so no program in the corpus has been compiled or run.
 

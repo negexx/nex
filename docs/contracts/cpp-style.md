@@ -1,6 +1,6 @@
 # C++ coding standard
 
-Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository from slice 3 on, and the corpus checker `tests/conformance/tools/corpus_lint.cpp` already follows it. No compiler exists yet, so no compiler code has been written against it.
+Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository from slice 3 on, and the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test already follow it. No compiler exists yet, so no compiler code has been written against it.
 
 The compiler is C++23 ([ADR 0002](../decisions/0002-cpp23-compiler.md)) and most of its code will be written by agents. This file says which C++ is acceptable, so that code is modern, uniform and checked by tools instead of by memory. Readers who write C++ for this repository read it first. Reviewers use the [checklist](#review-checklist).
 
@@ -27,12 +27,12 @@ All C++ the project owns: compiler libraries, the driver, tools (`corpus_lint`),
 
 | Kind | Rule | Example |
 |---|---|---|
-| Types: class, struct, enum, union, alias, concept, template parameter | `PascalCase` | `Report`, `Registry`, `Revision` |
+| Types: class, struct, enum, union, alias, concept, template parameter | `PascalCase` | `Report`, `Registry`, `Revisions` |
 | Functions, methods, variables, parameters, data members, namespaces | `snake_case` | `split_lines`, `block_size` |
 | Enumerators | `snake_case` | `Kind::at_line` |
 | Private and protected data members of a class | `snake_case_` with a trailing underscore. Members of a plain `struct` have none | `count_` |
 | Constants: every `constexpr` variable and every `const` variable at namespace or class scope | `kPascalCase` | `kMaxNumber` |
-| Macros (see the macro rule) | `UPPER_SNAKE_CASE` | `CORPUS_LINT_NO_MAIN` |
+| Macros (see the macro rule) | `UPPER_SNAKE_CASE` | none in the repository |
 | Files | `snake_case.cpp`, `snake_case.hpp`. A test is `<unit>_test.cpp` | `corpus_lint_test.cpp` |
 
 `readability-identifier-naming` enforces everything above except file names. A name says what the thing is, not its type: no Hungarian prefixes and no `m_`.
@@ -71,7 +71,7 @@ Write the "use" form. The "not" form is what older code does. Each row has a rea
 | Aliases | `using Registry = std::map<...>;` | `typedef` | Reads left to right and works for templates |
 | Casts | `static_cast`, `const_cast`, `std::bit_cast`. No cast at all where the conversion is implicit and safe | C-style `(T)x` and functional `T(x)` casts | Each cast names its conversion and can be searched (`-Wold-style-cast`) |
 | Null | `nullptr` | `NULL`, `0` | It has a pointer type |
-| Macros | None, except `#pragma once` in place of include-guard macros and the test seam `CORPUS_LINT_NO_MAIN`. Constants are `constexpr`, operations are functions, conditions are `if constexpr` | `#define` constants and function-like macros, `#ifndef` guards | Macros ignore scope and types. Reading `__cplusplus` or a feature-test macro is fine |
+| Macros | None, except `#pragma once` in place of include-guard macros. Constants are `constexpr`, operations are functions, conditions are `if constexpr` | `#define` constants and function-like macros, `#ifndef` guards | Macros ignore scope and types. Reading `__cplusplus` or a feature-test macro is fine |
 | Namespaces | Qualified names (`std::ranges::all_of`), anonymous namespaces for file-local code, `namespace fs = std::filesystem;` in a `.cpp`, and a literal namespace such as `using namespace std::string_view_literals;` inside a function or in a `.cpp` | `using namespace std;` or any `using namespace` at file or header scope except a literal namespace in a `.cpp`; `static` on file-local functions | A header cannot change the meaning of its includer's names |
 | Values | Immutable value types, results returned by value, structs of values passed by value or `const&`. A function may take a non-`const` reference to a parameter it mutates by design (a sink or accumulator such as `Report&`) | An out-parameter that delivers a result, a mutable global, a singleton | Easier to reason about and to test |
 | Errors | Recoverable errors are values: `std::expected<T, E>` or a diagnostic sink, as in the [architecture](../architecture.md#host-implementation-rules). Exceptions only for an unrecoverable failure at a process boundary, such as a tool that cannot read its input | `throw` for an expected outcome (bad source text, a failed check), exceptions as control flow | Compiler errors are data that tests can compare. [ADR 0002](../decisions/0002-cpp23-compiler.md) does not decide an exception policy and slice 2 may refine this row. LLVM in `nex_llvm` is built without RTTI and exceptions, so code that links it neither throws nor catches nor uses `dynamic_cast` or `typeid` |
@@ -79,7 +79,7 @@ Write the "use" form. The "not" form is what older code does. Each row has a rea
 
 ### Canonical example
 
-The corpus checker's predicates, before and after. Both versions behave the same, and `corpus_lint_test` checks the second.
+An illustration of the style change, from the corpus checker's predicates before the refactor of 14 December 2026. The two versions behave the same. The checker now derives the widths from `kCodePrefix` and `kCodeDigits` instead of the literals shown.
 
 Before, C++11 to C++17 style:
 
@@ -140,7 +140,7 @@ constexpr bool is_registry_row(std::string_view line) noexcept {
 }
 ```
 
-What changed: the helpers are `constexpr` and `noexcept`; `std::ranges::all_of(text, is_digit)` replaces the iterator pair; the character ranges have names (`is_lowercase`) and the punctuation is one `contains`; `starts_with` replaces `substr` comparisons, and `is_registry_row` reuses `is_code` instead of repeating its digits. These are file-local predicates, so `[[nodiscard]]` is optional on them (see the Results row).
+What changed: the helpers are `constexpr` and `noexcept`; `std::ranges::all_of(text, is_digit)` replaces the iterator pair; the character ranges have names (`is_lowercase`) and the punctuation is one `contains`; `starts_with` replaces `substr` comparisons, and a registry-row test reuses the code predicate instead of repeating its digits. These are file-local predicates, so `[[nodiscard]]` is optional on them (see the Results row).
 
 ## Warnings
 
@@ -242,7 +242,7 @@ Checks that are turned off. The counts are diagnostics on `corpus_lint.cpp` and 
 | Check | Reason | Hits |
 |---|---|---|
 | `modernize-use-trailing-return-type` | The codebase writes the return type first; the owner asked for it off | 38 |
-| `readability-magic-numbers`, `cppcoreguidelines-avoid-magic-numbers` | The `6` and `10` in `is_code` and `is_registry_row` are the canonical example, and a named constant for each hurts a three-line predicate. Tests and tables are literal by nature | 5 |
+| `readability-magic-numbers`, `cppcoreguidelines-avoid-magic-numbers` | The `6` and `10` in the canonical example's `is_code` and `is_registry_row` are literal there, and a named constant for each would hurt a three-line predicate. The checker itself now derives them from `kCodePrefix` and `kCodeDigits`. Tests and tables are literal by nature | 5 |
 | `readability-identifier-length` | `c`, `i`, `a` and `b` are normal names in a three-line lambda or loop. Review judges names | 14 |
 | `bugprone-easily-swappable-parameters` | Flags every adjacent pair of same-typed parameters, such as `Report::add(path, line, id, message)`. A strong type for each would be churn. Tests and review catch swapped arguments | 1 |
 | `cppcoreguidelines-owning-memory` | Needs `gsl::owner`, which the project does not use, so it cannot report anything useful. The no-owning-pointer rule is checked by review and by `modernize-make-unique`, `cppcoreguidelines-no-malloc` and `cppcoreguidelines-avoid-c-arrays` | 0 |
@@ -255,12 +255,7 @@ One option is set: `bugprone-exception-escape.CheckMain: false`. A tool's `main`
 
 ### NOLINT in use
 
-Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. These two are the only ones in the repository:
-
-| File | Check | Reason |
-|---|---|---|
-| `corpus_lint.cpp`, on `corpus_lint_run` | `misc-use-internal-linkage` | The test includes the file and calls the function in the same translation unit, and no header declares it |
-| `corpus_lint_test.cpp`, on `#include "corpus_lint.cpp"` | `bugprone-suspicious-include` | The test compiles the tool into itself to call `corpus_lint_run` in process, the seam that [the slice 1 plan](../plans/slice-1-language-reference.md) names |
+Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. There are none in the repository.
 
 A suppression that a rewrite avoids is rewritten instead. For example, with the MSVC standard library `misc-include-cleaner` reports `operator""sv` as having no header, however the literal namespace is brought in, so a string-view literal is written `std::string_view("_.-")` and needs no `NOLINT`.
 
