@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -297,7 +298,7 @@ private:
     // The tokens before the one that is being added, not counting nl tokens.
     void remember(TokenKind kind) {
         seen_token_ = true;
-        std::ranges::shift_left(recent_, 1);
+        std::ranges::rotate(recent_, std::next(recent_.begin()));
         recent_.back() = kind;
     }
 

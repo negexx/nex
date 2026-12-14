@@ -44,7 +44,8 @@ struct ParseResult {
 };
 
 // Parses the current text of file. A file id that names no current snapshot gives its error.
-// Time is linear in the size of the text.
+// Scanning and parsing are linear in the size of the text. Merging and ordering the diagnostics is
+// O(d log d) in their number d, which the counters of LexStats and ParseStats do not cover.
 [[nodiscard]] std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file);
 
 }  // namespace nex

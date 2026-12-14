@@ -1,7 +1,8 @@
-// The depth guard of the parser. Every recursive parsing function takes one DepthGuard first, and
-// there is one DepthSite for each such function, so a function that can reach itself cannot
-// overflow the stack on a deep input: at kMaxDepth live calls of one site the parser reports
-// NX0104 and stops that path.
+// The depth guard of the parser: a count of the live calls of each recursive parsing function.
+// Every such function takes one DepthGuard first, and there is one DepthSite for each. At
+// kMaxDepth live calls of one site the parser reports NX0104 and stops that path, which bounds the
+// nesting that the parser follows by recursion (not the tree's own height, and not the stack use
+// of one level, which differs between functions).
 //
 // The depth of a call is the number of live calls of the same site, itself included, so a leaf
 // that is parsed by a guarded function is one level. The limit is a limit of this compiler, not a

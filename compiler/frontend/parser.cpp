@@ -109,7 +109,7 @@ public:
     }
 
     // The end of the last token that advance or split_greater_equal consumed.
-    [[nodiscard]] std::uint32_t last_end() const noexcept { return last_end_; }
+    [[nodiscard]] constexpr std::uint32_t last_end() const noexcept { return last_end_; }
 
     // The index of the current token. A split token is still at its own index.
     [[nodiscard]] std::size_t index() const noexcept { return index_; }
@@ -195,12 +195,12 @@ public:
 private:
     // ----- Helpers -----
 
-    [[nodiscard]] Span token_span(const Token& token) const noexcept {
+    [[nodiscard]] constexpr Span token_span(const Token& token) const noexcept {
         return Span{.file = file_, .begin = token.begin, .end = token.end};
     }
 
     // From begin to the end of the last token consumed.
-    [[nodiscard]] Span span_from(std::uint32_t begin) const noexcept {
+    [[nodiscard]] constexpr Span span_from(std::uint32_t begin) const noexcept {
         return Span{.file = file_, .begin = begin, .end = cursor_.last_end()};
     }
 
@@ -233,8 +233,8 @@ private:
     // The one place that makes a syntax diagnostic: its code from the problem, at the token. For
     // unexpected_token, expected says what the grammar wanted there. Returns the failure to hand
     // up.
-    std::unexpected<Stop> report(Problem problem, const Token& token,
-                                 std::string_view expected = {}) {
+    [[nodiscard]] std::unexpected<Stop> report(Problem problem, const Token& token,
+                                               std::string_view expected = {}) {
         const bool too_deep = problem == Problem::nesting_too_deep;
         std::string message = too_deep
                                   ? std::format("nesting too deep: more than {} levels", kMaxDepth)
@@ -249,7 +249,7 @@ private:
     }
 
     // Consumes a token of the kind, or reports that what was wanted is missing.
-    Parsed<Token> expect(Kind kind, std::string_view what) {
+    [[nodiscard]] Parsed<Token> expect(Kind kind, std::string_view what) {
         const Token token = cursor_.peek();
         if (token.kind != kind) {
             return report(Problem::unexpected_token, token, what);
@@ -259,7 +259,7 @@ private:
 
     // Consumes the > that closes a type argument list. A >= is split: its > closes the list and
     // the = is the next token.
-    Parsed<Token> expect_close_angle() {
+    [[nodiscard]] Parsed<Token> expect_close_angle() {
         const Token token = cursor_.peek();
         if (token.kind == Kind::greater) {
             return cursor_.advance();
@@ -288,7 +288,7 @@ private:
     // ----- Items -----
 
     // item = [ "pub" ] ( import_decl | type_decl ) in this step.
-    Parsed<DeclId> parse_item() {
+    [[nodiscard]] Parsed<DeclId> parse_item() {
         const Token first = cursor_.peek();
         bool pub = false;
         Token head = first;
@@ -308,7 +308,7 @@ private:
     }
 
     // import_decl = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]. At "import".
-    Parsed<DeclId> parse_import(std::uint32_t begin, bool pub) {
+    [[nodiscard]] Parsed<DeclId> parse_import(std::uint32_t begin, bool pub) {
         cursor_.advance();
         Parsed<Path> path = parse_path(PathEnd::before_import_list);
         if (!path) {
@@ -338,7 +338,7 @@ private:
     }
 
     // import_list = "{" import_item { "," import_item } [ "," ] "}". The "." is consumed.
-    Parsed<ImportList> parse_import_list() {
+    [[nodiscard]] Parsed<ImportList> parse_import_list() {
         if (!expect(Kind::l_brace, "`{`")) {
             return stop();
         }
@@ -373,7 +373,7 @@ private:
     }
 
     // type_decl = [ "pub" ] "type" IDENT "=" type. At "type".
-    Parsed<DeclId> parse_type_alias(std::uint32_t begin, bool pub) {
+    [[nodiscard]] Parsed<DeclId> parse_type_alias(std::uint32_t begin, bool pub) {
         cursor_.advance();
         const Parsed<Token> name = expect(Kind::ident, "a name");
         if (!name || !expect(Kind::equal, "`=`")) {
@@ -391,7 +391,7 @@ private:
     // ----- Paths -----
 
     // path = IDENT { "." IDENT }
-    Parsed<Path> parse_path(PathEnd end) {
+    [[nodiscard]] Parsed<Path> parse_path(PathEnd end) {
         const Parsed<Token> first = expect(Kind::ident, "a name");
         if (!first) {
             return stop();
@@ -421,7 +421,7 @@ private:
     // through it, so its guard counts the nesting of both. The array's remaining tokens are read by
     // finish_array_type, which does not recurse.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-    Parsed<TypeId> parse_type() {
+    [[nodiscard]] Parsed<TypeId> parse_type() {
         const DepthGuard guard{depth_, DepthSite::type};
         const Token first = cursor_.peek();
         if (guard.too_deep()) {
@@ -466,7 +466,7 @@ private:
     }
 
     // The rest of an array type after its element: ";" expr "]".
-    Parsed<TypeId> finish_array_type(std::uint32_t begin, TypeId element) {
+    [[nodiscard]] Parsed<TypeId> finish_array_type(std::uint32_t begin, TypeId element) {
         if (!expect(Kind::semicolon, "`;`")) {
             return stop();
         }
@@ -486,7 +486,7 @@ private:
     // The entry point for an expression. This step has a stub that reads a literal or a path, which
     // is enough for an array length. Step 5 of the slice 3 plan replaces this one function with the
     // Pratt parser, and nothing that calls it changes.
-    Parsed<ExprId> parse_expression() {
+    [[nodiscard]] Parsed<ExprId> parse_expression() {
         const Token first = cursor_.peek();
         if (const std::optional<LiteralKind> kind = literal_kind(first.kind)) {
             cursor_.advance();
@@ -513,7 +513,7 @@ private:
 };
 
 // The begin offset of a diagnostic, for the merge: every diagnostic of this slice has a span.
-[[nodiscard]] std::uint32_t begin_offset(const Diagnostic& diagnostic) noexcept {
+[[nodiscard]] constexpr std::uint32_t begin_offset(const Diagnostic& diagnostic) noexcept {
     const Span* span = std::get_if<Span>(&diagnostic.primary);
     return span != nullptr ? span->begin : 0;
 }
