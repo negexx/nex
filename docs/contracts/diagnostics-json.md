@@ -103,7 +103,7 @@ These are the group 00 codes of the [registry](diagnostic-codes.md).
 
 | Code | When | Primary location | Message |
 |---|---|---|---|
-| NX0001 | The file does not exist, is a directory, is not a regular file or cannot be read | The path as given, no range | `cannot read <path>: <reason>`, where the reason is the operating system's text, or the literal `not a regular file` for a device, FIFO or socket that the driver sees as one (a device name such as `NUL` on Windows can instead give the operating system's own text) |
+| NX0001 | The file does not exist, is a directory, is not a regular file or cannot be read | The path as given, no range | `cannot read <path>: <reason>`, where the reason is the operating system's text, the literal `the file ended before its measured size` when a read stops short of the size taken before it (the file changed or an I/O error cut the read), or the literal `not a regular file` for a device, FIFO or socket that the driver sees as one (a device name such as `NUL` on Windows can instead give the operating system's own text) |
 | NX0002 | The file is 4 GiB or more, so a byte offset would not fit 32 bits | The path as given, no range | `<path> is too large: <size> bytes, the limit is 4294967295` |
 
 Malformed UTF-8 in a file that was read is NX0101, reported at the lead byte of the first ill-formed sequence (or at the stray byte itself), with a range of one byte. Slice 3's lexer reports the same code at the same place, and `nex check` stops reporting it from the source reader once the lexer does. `corpus_lint` and the conformance runner match a diagnostic by code and line only, never by message.

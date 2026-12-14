@@ -69,11 +69,20 @@ endif()
 # msvc preset. The other presets get a tidy target that says so and fails.
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     nex_find_clang_tool(NEX_CLANG_TIDY clang-tidy)
+    # clang-tidy compiles each file it checks, so it cannot check a file of another platform: it is
+    # not in the compile database and the host headers lack its names (SIGPIPE on Windows). Such a
+    # file keeps format-check, and tidy checks it on its own platform.
+    set(NEX_TIDY_SOURCES ${NEX_CXX_SOURCES})
+    if(WIN32)
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_posix\\.cpp$")
+    else()
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_windows\\.cpp$")
+    endif()
     if(NEX_CLANG_TIDY)
         add_custom_target(tidy
-            COMMAND "${NEX_CLANG_TIDY}" -p "${CMAKE_BINARY_DIR}" --quiet ${NEX_CXX_SOURCES}
+            COMMAND "${NEX_CLANG_TIDY}" -p "${CMAKE_BINARY_DIR}" --quiet ${NEX_TIDY_SOURCES}
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-            COMMENT "clang-tidy on every project source"
+            COMMENT "clang-tidy on every project source of this platform"
             USES_TERMINAL VERBATIM)
     else()
         nex_unavailable_target(tidy "${NEX_CLANG_TIDY_REASON}")
