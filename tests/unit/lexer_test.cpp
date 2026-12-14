@@ -1712,12 +1712,13 @@ TEST(LexerNewlines, ASignatureMayBreakBeforeArrowAndThrowsAndAfterThem) {
     expect_lexed("fn select_field(a: u8)\n-> u8\nthrows E {\nreturn 1\n}",
                  "fn id ( id : id ) NL -> id NL throws id { return int }", {1, 2});
     // throws is not a continuation token, so a break after it is an nl.
-    expect_shape("fn f(a: u8) ->\nu8 throws\nE {\n}", "fn id ( id : id ) -> id throws NL id { }");
+    expect_lexed("fn f(a: u8) ->\nu8 throws\nE {\n}", "fn id ( id : id ) -> id throws NL id { }",
+                 {2});
     // The nl is there for from, else, catch and { too: the parser, not the lexer, rejects them.
-    expect_shape("fn f(a: u8) -> u8\nfrom E {\n}", "fn id ( id : id ) -> id NL from id { }");
-    expect_shape("if a {\n}\nelse {\n}", "if id { } NL else { }");
-    expect_shape("a\ncatch b", "id NL catch id");
-    expect_shape("fn f()\n{\n}", "fn id ( ) NL { }");
+    expect_lexed("fn f(a: u8) -> u8\nfrom E {\n}", "fn id ( id : id ) -> id NL from id { }", {1});
+    expect_lexed("if a {\n}\nelse {\n}", "if id { } NL else { }", {2});
+    expect_lexed("a\ncatch b", "id NL catch id", {1});
+    expect_lexed("fn f()\n{\n}", "fn id ( ) NL { }", {1});
 }
 
 TEST(LexerNewlines, ACatchBlockBeforeAnOperatorHasNoBreakInItsBraces) {
@@ -2025,7 +2026,7 @@ void expect_nl_token_properties(std::string_view text, const std::vector<Token>&
     expect_nl_spans_first_break(text, before, tokens[index]);
 }
 
-[[nodiscard]] bool is_opener(Kind kind) {
+[[nodiscard]] constexpr bool is_opener(Kind kind) noexcept {
     return kind == Kind::l_paren || kind == Kind::l_bracket || kind == Kind::l_brace;
 }
 
@@ -2090,6 +2091,187 @@ TEST(LexerNewlines, RandomSoupsGiveTheSameTokensInLfAndCrlfForm) {
         const std::vector<Token> lf_tokens = tokens_of(text);
         EXPECT_EQ(tokens_of(crlf_form(text)), crlf_tokens(text, lf_tokens)) << hex(text);
     }
+}
+
+// An error token next to the rules: it is a token like any other.
+TEST(LexerNewlines, AnErrorTokenNextToOperatorsAndBrackets) {
+    expect_lexed("a + &\nb", "id + err NL id", {1});
+    expect_lexed("{ &\nb }", "{ err NL id }", {1});
+    expect_shape("( & )\n", "( err )");
+}
+
+TEST(LexerNewlines, NestedMatchesAndTheTokensAroundALeadingDot) {
+    // The inner match body closes, and the outer body is innermost again: .c is an arm.
+    expect_lexed("match x {\n.a => match y {\n.b => 1\n}\n.c => 2\n}",
+                 "match id { . id => match id { . id => int } NL . id => int }", {4});
+    expect_lexed("f(match x catch { g() } {\n.a => 1\n.b => 2\n})",
+                 "id ( match id catch { id ( ) } { . id => int NL . id => int } )", {2});
+    // .5 is a dot and then an int: a float has its digits first, so rule 5 joins the line.
+    expect_lexed("a\n.5", "id . int", {});
+    // A comment directly before the leading dot does not hide it.
+    expect_lexed("a // c\n.b", "id . id", {});
+    // A CR in a block comment is content, so the comment holds no break, and the LF after it is the
+    // nl.
+    expect_lexed("a /* x\r*/\nb", "id NL id", {1});
+}
+
+// The nl between the | that closes catch |e| and the { is kept, and the { is still a catch block:
+// the lookbehind skips nl tokens. For a file with a break there the parser rejects the nl (and
+// NL before { is not allowed), so which way the { is read is arbitrary. This pins it: the brace is
+// plain, so the second arm joins the first.
+TEST(LexerNewlines, ABreakBetweenACatchCaptureAndItsBraceIsKeptAndTheBraceStaysACatchBlock) {
+    expect_lexed("match x catch |e|\n{\n.a => 1\n.b => 2\n}",
+                 "match id catch | id | NL { . id => int . id => int }", {1});
+}
+
+// An independent oracle for the nl tokens of balanced sources. A source is built piece by piece, so
+// the oracle knows which pieces are tokens and which hold a break, and it walks them with its own
+// bracket stack of characters. It has no match keyword (the one rule that needs the claim logic)
+// and no unmatched closer, so every nl it expects is by rules 1 to 5 alone, and the lexer's
+// deviation for } never applies.
+struct Piece {
+    std::string text;
+    bool is_token;
+    bool has_break;
+};
+
+constexpr std::array kOracleAtoms{"a", "b", "x", "1", "_", "return", "else",  ">",
+                                  "?", "!", "|", ";", "^", "@",      "throws"};
+
+[[nodiscard]] std::string_view random_token(std::mt19937_64& rng) {
+    // Half of the tokens are continuation tokens, so that rule 4 is met often.
+    if (rng() % 2U == 0U) {
+        return kContinuationSpellings.at(rng() % kContinuationSpellings.size());
+    }
+    return kOracleAtoms.at(rng() % kOracleAtoms.size());
+}
+
+constexpr std::array kOracleSeparators{" ",  "\n",      "\n\n",     "// c\n",
+                                       "  ", "/* c */", "/* c\n*/", " \t "};
+
+// A space, which keeps tokens apart, and up to two more blanks, comments or breaks.
+void add_separator(std::mt19937_64& rng, std::vector<Piece>& pieces) {
+    pieces.push_back(Piece{.text = " ", .is_token = false, .has_break = false});
+    for (std::size_t extra = rng() % 3U; extra > 0; --extra) {
+        const std::string_view text = kOracleSeparators.at(rng() % kOracleSeparators.size());
+        pieces.push_back(
+            Piece{.text = std::string{text}, .is_token = false, .has_break = text.contains('\n')});
+    }
+}
+
+// The pieces of a source that is bracket-balanced and nests properly: openers are tracked on an
+// explicit stack, and the closers that remain are added at the end.
+[[nodiscard]] std::vector<Piece> random_balanced_pieces(std::mt19937_64& rng) {
+    constexpr std::array kPairs{std::pair{"(", ")"}, std::pair{"[", "]"}, std::pair{"{", "}"}};
+    std::vector<Piece> pieces;
+    std::vector<std::string_view> closers;
+    add_separator(rng, pieces);
+    for (std::size_t step = rng() % 30U; step > 0; --step) {
+        const std::uint64_t pick = rng() % 10U;
+        std::string_view text;
+        if (pick < 2U && closers.size() < 4U) {
+            const auto& [opener, closer] = kPairs.at(rng() % kPairs.size());
+            text = opener;
+            closers.emplace_back(closer);
+        } else if (pick < 4U && !closers.empty()) {
+            text = closers.back();
+            closers.pop_back();
+        } else {
+            text = random_token(rng);
+        }
+        pieces.push_back(Piece{.text = std::string{text}, .is_token = true, .has_break = false});
+        add_separator(rng, pieces);
+    }
+    while (!closers.empty()) {
+        pieces.push_back(
+            Piece{.text = std::string{closers.back()}, .is_token = true, .has_break = false});
+        closers.pop_back();
+        add_separator(rng, pieces);
+    }
+    return pieces;
+}
+
+[[nodiscard]] std::string text_of(const std::vector<Piece>& pieces) {
+    std::string text;
+    for (const Piece& piece : pieces) {
+        text += piece.text;
+    }
+    return text;
+}
+
+// Whether a break before next, after previous, in a bracket stack of open characters, is an nl.
+[[nodiscard]] bool oracle_keeps_break(const std::vector<char>& open, std::string_view previous,
+                                      std::string_view next) {
+    if (previous.empty()) {
+        return false;  // rule 1
+    }
+    if (!open.empty() && (open.back() == '(' || open.back() == '[')) {
+        return false;  // rule 2
+    }
+    if (previous == "{" || next == "}") {
+        return false;  // rule 3
+    }
+    const bool continues =
+        std::ranges::any_of(kContinuationSpellings,
+                            [previous](std::string_view spelling) { return spelling == previous; });
+    return !continues && next != ".";  // rules 4 and 5, with no match body
+}
+
+// For each token piece, whether an nl comes directly before it.
+[[nodiscard]] std::vector<bool> oracle_nl_flags(const std::vector<Piece>& pieces) {
+    std::vector<bool> flags;
+    std::vector<char> open;
+    std::string_view previous;
+    bool pending = false;
+    for (const Piece& piece : pieces) {
+        if (!piece.is_token) {
+            pending = pending || piece.has_break;
+            continue;
+        }
+        flags.push_back(pending && oracle_keeps_break(open, previous, piece.text));
+        pending = false;
+        if (piece.text == "(" || piece.text == "[" || piece.text == "{") {
+            open.push_back(piece.text.front());
+        } else if (piece.text == ")" || piece.text == "]" || piece.text == "}") {
+            open.pop_back();
+        }
+        previous = piece.text;
+    }
+    return flags;
+}
+
+// For each token of the lexer that is not an nl, whether an nl comes directly before it.
+[[nodiscard]] std::vector<bool> lexed_nl_flags(const std::string& text) {
+    std::vector<bool> flags;
+    bool after_nl = false;
+    for (const Token& token : tokens_of(text)) {
+        EXPECT_NE(token.kind, Kind::error) << hex(text);
+        if (token.kind == Kind::nl) {
+            after_nl = true;
+        } else {
+            flags.push_back(after_nl);
+            after_nl = false;
+        }
+    }
+    return flags;
+}
+
+TEST(LexerNewlines, BalancedSourcesHaveTheNlTokensOfAnIndependentOracle) {
+    std::seed_seq seed{0x6F7261U, 0x636C65U};
+    std::mt19937_64 rng{seed};
+    std::size_t with_nl = 0;
+    for (int round = 0; round < 20000; ++round) {
+        const std::vector<Piece> pieces = random_balanced_pieces(rng);
+        const std::string text = text_of(pieces);
+        const std::vector<bool> expected = oracle_nl_flags(pieces);
+        const std::vector<bool> lf = lexed_nl_flags(text);
+        EXPECT_EQ(lf, expected) << hex(text);
+        EXPECT_EQ(lexed_nl_flags(crlf_form(text)), expected) << hex(text);
+        with_nl += std::ranges::count(expected, true) > 0 ? 1U : 0U;
+    }
+    // The generator reaches the rules: many sources have an nl, and many have none.
+    EXPECT_GT(with_nl, 3000U);
+    EXPECT_LT(with_nl, 19000U);
 }
 
 }  // namespace

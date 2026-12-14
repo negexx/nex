@@ -835,7 +835,7 @@ private:
     // result is empty. Otherwise the result is the first line break in the comment, if it holds
     // one, which is an LF, with the CR before it when that is there. A CR with no LF is comment
     // content here (a block_char of the reference), not a line break and not an error.
-    std::optional<LineBreak> skip_block_comment() {
+    [[nodiscard]] std::optional<LineBreak> skip_block_comment() {
         const std::size_t opening = position_;
         std::size_t depth = 0;
         std::optional<LineBreak> first_break;
