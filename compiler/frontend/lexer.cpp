@@ -21,6 +21,13 @@ namespace nex {
 namespace {
 
 constexpr std::string_view kInvalidUtf8Message = "invalid UTF-8 byte sequence";
+constexpr std::string_view kNumberRunMessage = "number runs into a letter, digit or underscore";
+constexpr std::string_view kNoDigitsMessage = "0x or 0b must be directly followed by a digit";
+constexpr std::string_view kUnknownEscapeMessage = "unknown string escape";
+constexpr std::string_view kUnterminatedStringMessage = "unterminated string";
+constexpr std::string_view kCharacterLiteralMessage = "character literals are not in the grammar";
+// The characters that make an escape with a backslash: n r t 0 \ and ".
+constexpr std::string_view kStringEscapes{"nrt0\\\""};
 
 [[nodiscard]] constexpr bool is_letter(char character) noexcept {
     return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
@@ -47,6 +54,22 @@ constexpr std::string_view kInvalidUtf8Message = "invalid UTF-8 byte sequence";
 
 [[nodiscard]] constexpr bool is_ascii(char character) noexcept {
     return static_cast<std::uint8_t>(character) < 0x80U;
+}
+
+// The radix of a number: decimal, or one of the prefixed forms 0b and 0x.
+enum class Radix { decimal, binary, hexadecimal };
+
+[[nodiscard]] constexpr bool is_digit_of(char character, Radix radix) noexcept {
+    switch (radix) {
+        case Radix::decimal:
+            return is_digit(character);
+        case Radix::binary:
+            return character == '0' || character == '1';
+        case Radix::hexadecimal:
+            return is_digit(character) || (character >= 'a' && character <= 'f') ||
+                   (character >= 'A' && character <= 'F');
+    }
+    std::unreachable();
 }
 
 struct Word {
@@ -115,6 +138,29 @@ struct Punctuation {
     TokenKind kind;
     std::size_t length;
 };
+
+// A problem of a string or a character literal that has a diagnostic: its message, and the range
+// the diagnostic covers.
+struct Problem {
+    std::string_view message;
+    std::size_t begin;
+    std::size_t end;
+};
+
+// What a string or a character literal has been found to hold, as its body is scanned.
+struct Body {
+    // A malformed token is one error token. A well-formed one is a string_lit.
+    bool malformed = false;
+    // The first problem of the body that has a diagnostic, in the order the scan met them.
+    std::optional<Problem> diagnosed;
+};
+
+// Gives the body this problem, unless it already has a problem with a diagnostic.
+void offer(Body& body, Problem problem) noexcept {
+    if (!body.diagnosed) {
+        body.diagnosed = problem;
+    }
+}
 
 class Lexer {
 public:
@@ -190,10 +236,16 @@ private:
         report(message, begin, diagnostic_end);
     }
 
+    // Records one ill-formed UTF-8 sequence. True only for the first one of the file, the one that
+    // is reported. Every sequence is recorded, including one whose diagnostic goes to another
+    // problem of its token, so a later one is never reported.
+    [[nodiscard]] bool note_invalid_utf8() noexcept {
+        return !std::exchange(invalid_utf8_seen_, true);
+    }
+
     // The first ill-formed UTF-8 sequence of the file is reported. Later ones are not.
     void report_invalid_utf8(std::size_t at) {
-        if (!invalid_utf8_reported_) {
-            invalid_utf8_reported_ = true;
+        if (note_invalid_utf8()) {
             report(kInvalidUtf8Message, at, at + 1);
         }
     }
@@ -212,6 +264,12 @@ private:
             static_cast<void>(skip_block_comment());
         } else if (is_name_start(current)) {
             scan_word();
+        } else if (is_digit(current)) {
+            scan_number();
+        } else if (current == '"') {
+            scan_string();
+        } else if (current == '\'') {
+            scan_quote();
         } else if (const std::optional<Punctuation> punctuation = scan_punctuation(current)) {
             emit(punctuation->kind, position_, position_ + punctuation->length);
             position_ += punctuation->length;
@@ -312,9 +370,244 @@ private:
         return Punctuation{.kind = single, .length = 1};
     }
 
+    // True when the byte at index exists and is expected. Counts the look.
+    [[nodiscard]] bool byte_is(std::size_t index, char expected) {
+        return index < text_.size() && byte_at(index) == expected;
+    }
+
+    // True when the byte at index exists and is a digit of radix. Counts the look.
+    [[nodiscard]] bool digit_at(std::size_t index, Radix radix) {
+        return index < text_.size() && is_digit_of(byte_at(index), radix);
+    }
+
+    // True when the byte at index exists and is a letter, a digit or "_": the bytes a number may
+    // not run into. Counts the look.
+    [[nodiscard]] bool name_part_at(std::size_t index) {
+        return index < text_.size() && is_name_part(byte_at(index));
+    }
+
+    // The end of the digits of radix that start at index. An underscore is allowed only between
+    // two digits. Returns index when no digit starts there.
+    [[nodiscard]] std::size_t digits_end(std::size_t index, Radix radix) {
+        if (!digit_at(index, radix)) {
+            return index;
+        }
+        std::size_t end = index + 1;
+        for (;;) {
+            if (digit_at(end, radix)) {
+                ++end;
+            } else if (byte_is(end, '_') && digit_at(end + 1, radix)) {
+                end += 2;
+            } else {
+                return end;
+            }
+        }
+    }
+
+    // The end of an exponent at index: e or E, an optional sign, then decimal digits. Returns index
+    // when no exponent starts there.
+    [[nodiscard]] std::size_t exponent_end(std::size_t index) {
+        if (!byte_is(index, 'e') && !byte_is(index, 'E')) {
+            return index;
+        }
+        std::size_t digits = index + 1;
+        if (byte_is(digits, '+') || byte_is(digits, '-')) {
+            ++digits;
+        }
+        return digit_at(digits, Radix::decimal) ? digits_end(digits, Radix::decimal) : index;
+    }
+
+    // A number that starts with a digit: an INT_LIT or a FLOAT_LIT of the grammar, or a malformed
+    // run. The grammar's token is the longest one that matches at the start. What follows it is
+    // decided by finish_number.
+    void scan_number() {
+        const std::size_t begin = position_;
+        if (byte_is(begin, '0') && byte_is(begin + 1, 'x')) {
+            scan_prefixed_number(begin, Radix::hexadecimal);
+        } else if (byte_is(begin, '0') && byte_is(begin + 1, 'b')) {
+            scan_prefixed_number(begin, Radix::binary);
+        } else {
+            scan_decimal_number(begin);
+        }
+    }
+
+    // 0x or 0b and the digits of that radix. With no digit right after the prefix, the number is
+    // malformed.
+    void scan_prefixed_number(std::size_t begin, Radix radix) {
+        const std::size_t digits_begin = begin + 2;
+        const std::size_t end = digits_end(digits_begin, radix);
+        if (end == digits_begin) {
+            malformed_number(kNoDigitsMessage, begin, digits_begin, false);
+        } else {
+            finish_number(begin, end, TokenKind::int_lit, false);
+        }
+    }
+
+    // Digits, then an optional point and digits, then an optional exponent. The point is taken
+    // only when a digit follows it, and the exponent only when a digit follows its e and the
+    // optional sign.
+    void scan_decimal_number(std::size_t begin) {
+        std::size_t end = digits_end(begin, Radix::decimal);
+        TokenKind kind = TokenKind::int_lit;
+        if (byte_is(end, '.') && digit_at(end + 1, Radix::decimal)) {
+            end = digits_end(end + 1, Radix::decimal);
+            kind = TokenKind::float_lit;
+        }
+        const std::size_t exponent_stop = exponent_end(end);
+        if (exponent_stop != end) {
+            end = exponent_stop;
+            kind = TokenKind::float_lit;
+        }
+        finish_number(begin, end, kind, true);
+    }
+
+    // The grammar's token from begin to valid_end. A letter, a digit or "_" right after it makes
+    // the number malformed. Otherwise the token is kind, and the next character starts the next
+    // token.
+    void finish_number(std::size_t begin, std::size_t valid_end, TokenKind kind, bool decimal) {
+        if (name_part_at(valid_end)) {
+            malformed_number(kNumberRunMessage, begin, valid_end, decimal);
+            return;
+        }
+        emit(kind, begin, valid_end);
+        position_ = valid_end;
+    }
+
+    // One malformed number: one error token over the run from begin, and one diagnostic at the
+    // first character of the number. The run starts at from.
+    void malformed_number(std::string_view message, std::size_t begin, std::size_t from,
+                          bool decimal) {
+        const std::size_t end = malformed_number_end(from, decimal);
+        malformed(message, begin, end, begin + 1);
+        position_ = end;
+    }
+
+    // The end of a malformed number's run, from the index from. It takes every letter, digit and
+    // "_", and for a decimal number a sign right after an e or E of the run. A radix number has no
+    // exponent, so its sign is not taken.
+    [[nodiscard]] std::size_t malformed_number_end(std::size_t from, bool decimal) {
+        std::size_t end = from;
+        while (name_part_at(end) ||
+               (decimal && end > from && (byte_is(end, '+') || byte_is(end, '-')) &&
+                (byte_is(end - 1, 'e') || byte_is(end - 1, 'E')))) {
+            ++end;
+        }
+        return end;
+    }
+
+    // A string literal: the quote, the body and the closing quote. A line break or the end of the
+    // file before the closing quote leaves the string unterminated, which is a problem found last.
+    // A malformed string is one error token over everything scanned, and it has at most one
+    // diagnostic: the first of its problems that has one, in scan order. An ill-formed byte has a
+    // diagnostic only as the file's first one (see note_invalid_utf8).
+    void scan_string() {
+        const std::size_t opening = position_;
+        Body body;
+        bool closed = false;
+        position_ = opening + 1;
+        while (position_ < text_.size()) {
+            const char current = byte_at(position_);
+            if (current == '"') {
+                closed = true;
+                ++position_;
+                break;
+            }
+            if (current == '\n' || current == '\r') {
+                break;
+            }
+            scan_string_character(current, body);
+        }
+        if (!closed) {
+            body.malformed = true;
+            offer(body, Problem{.message = kUnterminatedStringMessage,
+                                .begin = opening,
+                                .end = opening + 1});
+        }
+        if (!body.malformed) {
+            emit(TokenKind::string_lit, opening, position_);
+            return;
+        }
+        emit(TokenKind::error, opening, position_);
+        if (body.diagnosed) {
+            report(body.diagnosed->message, body.diagnosed->begin, body.diagnosed->end);
+        }
+    }
+
+    // One character of a string body at the scan position, which is neither the closing quote nor
+    // a line break. A backslash and the character after it are an escape when that character is in
+    // kStringEscapes. Otherwise the backslash is an unknown escape, and the character after it is
+    // scanned on its own. An ill-formed byte is one byte of the body.
+    void scan_string_character(char current, Body& body) {
+        if (current == '\\' && position_ + 1 < text_.size()) {
+            if (kStringEscapes.contains(byte_at(position_ + 1))) {
+                position_ += 2;
+                return;
+            }
+            body.malformed = true;
+            offer(body, Problem{.message = kUnknownEscapeMessage,
+                                .begin = position_,
+                                .end = position_ + 1});
+            ++position_;
+            return;
+        }
+        if (is_ascii(current)) {
+            ++position_;
+            return;
+        }
+        const std::optional<std::size_t> length = utf8_sequence_at(position_);
+        if (length) {
+            position_ += *length;
+            return;
+        }
+        body.malformed = true;
+        if (note_invalid_utf8()) {
+            offer(
+                body,
+                Problem{.message = kInvalidUtf8Message, .begin = position_, .end = position_ + 1});
+        }
+        ++position_;
+    }
+
+    // A single quote. Character literals are not in the grammar, so the quote and the text up to a
+    // closing quote on the same line are one error token. With no closing quote before the line
+    // break or the end of the file, the quote alone is the token. The one diagnostic is at the
+    // opening quote, so an ill-formed byte inside a closed one is only recorded, never reported.
+    void scan_quote() {
+        const std::size_t opening = position_;
+        std::size_t at = opening + 1;
+        bool closed = false;
+        bool ill_formed = false;
+        while (at < text_.size()) {
+            const char current = byte_at(at);
+            if (current == '\'') {
+                closed = true;
+                break;
+            }
+            if (current == '\n' || current == '\r') {
+                break;
+            }
+            if (is_ascii(current)) {
+                ++at;
+            } else {
+                const std::optional<std::size_t> length = utf8_sequence_at(at);
+                ill_formed = ill_formed || !length;
+                at += length.value_or(1);
+            }
+        }
+        if (!closed) {
+            malformed(kCharacterLiteralMessage, opening, opening + 1, opening + 1);
+            position_ = opening + 1;
+            return;
+        }
+        if (ill_formed) {
+            static_cast<void>(note_invalid_utf8());
+        }
+        malformed(kCharacterLiteralMessage, opening, at + 1, opening + 1);
+        position_ = at + 1;
+    }
+
     // A character that starts no token: a control character, a non-ASCII character, ill-formed
-    // UTF-8, or one of & # $ ~ and the backtick. Digits and quotes land here too until the literals
-    // are lexed (the next step replaces that).
+    // UTF-8, or one of & # $ ~ and the backtick.
     void scan_bad_character(char current) {
         if (is_ascii(current)) {
             const std::string_view message = is_control(current)
@@ -393,7 +686,7 @@ private:
     std::string_view text_;
     FileId file_;
     std::size_t position_ = 0;
-    bool invalid_utf8_reported_ = false;
+    bool invalid_utf8_seen_ = false;
     std::vector<Token> tokens_;
     std::vector<Diagnostic> diagnostics_;
     LexStats stats_;

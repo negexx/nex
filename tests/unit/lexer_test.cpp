@@ -1,7 +1,7 @@
 // The lexer, step by step through the lexical grammar of docs/language/reference.md: names,
-// keywords, punctuation with longest match, comments, the byte order mark and the malformed
-// tokens that need no number or string. The ill-formed UTF-8 position is checked against
-// first_invalid_utf8 as an oracle.
+// keywords, punctuation with longest match, comments, the byte order mark, numbers, strings,
+// character quotes and the malformed tokens of each. The ill-formed UTF-8 position is checked
+// against first_invalid_utf8 as an oracle, in comments, in code and in strings.
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
@@ -34,8 +34,21 @@ constexpr std::string_view kInvalidUtf8Message = "invalid UTF-8 byte sequence";
     return Token{.kind = kind, .begin = begin, .end = end};
 }
 
-// Lexes text, and checks what holds for every file: the result names the file, and the tokens end
-// with exactly one eof token, an empty range at the end of the text.
+// Every token but the last is non-empty, ends no later than the next one begins, and lies inside
+// the text. The last token is eof, which lex_text checks.
+void expect_token_extents(const std::vector<Token>& tokens, std::size_t size) {
+    const auto text_end = static_cast<std::uint32_t>(size);
+    for (std::size_t index = 0; index + 1 < tokens.size(); ++index) {
+        const Token& token = tokens[index];
+        EXPECT_LT(token.begin, token.end);
+        EXPECT_LE(token.end, tokens[index + 1].begin);
+        EXPECT_LE(token.end, text_end);
+    }
+}
+
+// Lexes text, and checks what holds for every file: the result names the file, the tokens end
+// with exactly one eof token, an empty range at the end of the text, and the other tokens have
+// the extents that expect_token_extents describes.
 [[nodiscard]] nex::LexResult lex_text(std::string text) {
     const std::size_t size = text.size();
     const auto fixture = nex_test::make_fixture(std::move(text));
@@ -46,6 +59,7 @@ constexpr std::string_view kInvalidUtf8Message = "invalid UTF-8 byte sequence";
         const auto end = static_cast<std::uint32_t>(size);
         EXPECT_EQ(result.tokens.back(), tok(TokenKind::eof, end, end));
     }
+    expect_token_extents(result.tokens, size);
     return result;
 }
 
@@ -579,12 +593,16 @@ void expect_agrees_in_context(std::string_view before, std::string_view body,
         << "context: " << before << "..." << after << " body: " << hex(body);
 }
 
-// body has no LF or CR. It is checked in a line comment, in code (after a space) and in a block
-// comment, where the lexer reads the same bytes by different paths.
+// body has no LF or CR. It is checked in a line comment, in code (after a space), in a block
+// comment, where the lexer reads the same bytes by different paths, and in a string literal when
+// the body has no quote or backslash, which would end the string or start an escape.
 void expect_agrees_with_the_oracle(std::string_view body) {
     expect_agrees_in_context("//", body, "");
     expect_agrees_in_context(" ", body, "");
     expect_agrees_in_context("/*", body, "*/");
+    if (!body.contains('"') && !body.contains('\\')) {
+        expect_agrees_in_context("\"", body, "\"");
+    }
 }
 
 TEST(Lexer, UtfOracleEveryOneByteInput) {
@@ -678,7 +696,8 @@ TEST(Lexer, BytesExaminedCountsScanStepsExactlyOnTinyInputs) {
 
 TEST(Lexer, ALongRunOfOneKindOfTokenIsLinear) {
     // Comments, names and unterminated comments scan each byte a bounded number of times.
-    for (const std::string_view unit : {"abc ", "// x\n", "/* x */", "&", "..", "\x80"}) {
+    for (const std::string_view unit : {"abc ", "// x\n", "/* x */", "&", "..", "\x80", "1_000.5 ",
+                                        R"("ab" )", R"("a\q" )", "'x\n", "0x_ "}) {
         std::string small;
         std::string large;
         for (int index = 0; index < 500; ++index) {
@@ -733,6 +752,358 @@ TEST(Lexer, SameInputGivesTheSameResult) {
                   span_of(second.diagnostics[index]).begin);
     }
     EXPECT_EQ(first.stats.bytes_examined, second.stats.bytes_examined);
+}
+
+// Numbers. The rules are the reference's Literals section, and where it is silent the test that
+// pins a result states the rule.
+
+TEST(Lexer, IntegerLiteralsOfEachRadix) {
+    expect_tokens("4_096", {tok(TokenKind::int_lit, 0, 5)});
+    expect_tokens("0", {tok(TokenKind::int_lit, 0, 1)});
+    // There is no octal prefix: a leading zero is an ordinary decimal digit.
+    expect_tokens("007", {tok(TokenKind::int_lit, 0, 3)});
+    expect_tokens("0b1010_0101", {tok(TokenKind::int_lit, 0, 11)});
+    expect_tokens("0b0", {tok(TokenKind::int_lit, 0, 3)});
+    expect_tokens("0xFF", {tok(TokenKind::int_lit, 0, 4)});
+    expect_tokens("0xdead_BEEF", {tok(TokenKind::int_lit, 0, 11)});
+    expect_tokens("0x0_1", {tok(TokenKind::int_lit, 0, 5)});
+}
+
+TEST(Lexer, FloatLiterals) {
+    expect_tokens("1_000.5", {tok(TokenKind::float_lit, 0, 7)});
+    expect_tokens("2.5e-3", {tok(TokenKind::float_lit, 0, 6)});
+    expect_tokens("1e9", {tok(TokenKind::float_lit, 0, 3)});
+    expect_tokens("2.5E+3", {tok(TokenKind::float_lit, 0, 6)});
+    expect_tokens("1e1_0", {tok(TokenKind::float_lit, 0, 5)});
+    expect_tokens("1_0.0_1", {tok(TokenKind::float_lit, 0, 7)});
+    expect_tokens("0.5", {tok(TokenKind::float_lit, 0, 3)});
+}
+
+// A point after a number belongs to it only when a digit follows the point: "1." is 1 and then
+// ".", and "0..n" is 0, "..", n.
+TEST(Lexer, APointJoinsANumberOnlyWhenADigitFollowsIt) {
+    expect_tokens("1.", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot, 1, 2)});
+    expect_tokens(".5", {tok(TokenKind::dot, 0, 1), tok(TokenKind::int_lit, 1, 2)});
+    expect_tokens("0..n", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot_dot, 1, 3),
+                           tok(TokenKind::ident, 3, 4)});
+    expect_tokens("1..2", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot_dot, 1, 3),
+                           tok(TokenKind::int_lit, 3, 4)});
+    expect_tokens("1+2,3", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::plus, 1, 2),
+                            tok(TokenKind::int_lit, 2, 3), tok(TokenKind::comma, 3, 4),
+                            tok(TokenKind::int_lit, 4, 5)});
+    // The reference's rejected lines, as the lexer sees them: the point of "1." is a dot, and the
+    // parser rejects the line. ".5" is a dot and an integer.
+    expect_tokens("let x = 1.", {tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
+                                 tok(TokenKind::equal, 6, 7), tok(TokenKind::int_lit, 8, 9),
+                                 tok(TokenKind::dot, 9, 10)});
+    expect_tokens("let y = .5", {tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
+                                 tok(TokenKind::equal, 6, 7), tok(TokenKind::dot, 8, 9),
+                                 tok(TokenKind::int_lit, 9, 10)});
+}
+
+// What ends a numeric run, when no letter, digit or "_" follows the token. The grammar's token is
+// the longest that matches at the start. A float takes its point, and its exponent, only when a
+// digit follows them. A radix literal takes no point and no exponent. The next character then
+// starts the next token.
+TEST(Lexer, WhatEndsANumericRun) {
+    // 1.5.2 is the float 1.5, a dot (no digit joins it) and the integer 2.
+    expect_tokens("1.5.2", {tok(TokenKind::float_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                            tok(TokenKind::int_lit, 4, 5)});
+    // 1.e3 has no digit after the point: the integer 1, a dot and the name e3.
+    expect_tokens("1.e3", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot, 1, 2),
+                           tok(TokenKind::ident, 2, 4)});
+    expect_tokens("0b1.0", {tok(TokenKind::int_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                            tok(TokenKind::int_lit, 4, 5)});
+    expect_tokens("0x1.8", {tok(TokenKind::int_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                            tok(TokenKind::int_lit, 4, 5)});
+    // 1e5.5: the exponent ends the float, and the point after it is a dot.
+    expect_tokens("1e5.5", {tok(TokenKind::float_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                            tok(TokenKind::int_lit, 4, 5)});
+}
+
+// A number followed directly by a letter, a digit or "_" is malformed: one error token over the
+// whole run, and one NX0101 at the number's first character. The run takes every letter, digit
+// and "_" after the token the grammar matched. For a decimal number it also takes a "+" or "-"
+// right after an e or E of the run, so "1e+" is one run. For a radix number the sign is not part
+// of the run. A 0x or 0b with no digit right after the prefix is malformed too.
+TEST(Lexer, EachMalformedNumberIsOneErrorTokenWithItsDiagnostic) {
+    const std::array rows{
+        malformed_row("doubled underscore", "1__0", 0, 1, 0, 4),
+        malformed_row("trailing underscore", "1_", 0, 1, 0, 2),
+        malformed_row("two trailing underscores", "1__", 0, 1, 0, 3),
+        malformed_row("2 is not a binary digit", "0b102", 0, 1, 0, 5),
+        malformed_row("0x with no digits", "0x", 0, 1, 0, 2),
+        malformed_row("0b with no digits", "0b", 0, 1, 0, 2),
+        malformed_row("0x with only an underscore", "0x_", 0, 1, 0, 3),
+        malformed_row("underscore before the first hex digit", "0x_FF", 0, 1, 0, 5),
+        malformed_row("underscore before the first binary digit", "0b_1", 0, 1, 0, 4),
+        malformed_row("decimal digit right after 0b", "0b2", 0, 1, 0, 3),
+        malformed_row("suffix u8", "10u8", 0, 1, 0, 4),
+        malformed_row("suffix s", "30s", 0, 1, 0, 3),
+        malformed_row("letters after digits", "12abc", 0, 1, 0, 5),
+        malformed_row("exponent with no digit", "1e", 0, 1, 0, 2),
+        malformed_row("exponent sign with no digit", "1e+", 0, 1, 0, 3),
+        malformed_row("exponent minus with no digit", "1e-", 0, 1, 0, 3),
+        malformed_row("suffix after an exponent", "1e+5x", 0, 1, 0, 5),
+        malformed_row("fraction followed by a letter", "1.5x", 0, 1, 0, 4),
+        malformed_row("empty exponent after a fraction", "1.5e", 0, 1, 0, 4),
+        malformed_row("exponent then letter after a fraction", "1.5e3e", 0, 1, 0, 6),
+        malformed_row("underscore after a fraction", "1.0_", 0, 1, 0, 4),
+        malformed_row("underscore after an exponent", "1e5_", 0, 1, 0, 4),
+        malformed_row("underscore after digits", "1_000_", 0, 1, 0, 6),
+        malformed_row("uppercase radix is not a prefix", "0X1F", 0, 1, 0, 4),
+        malformed_row("uppercase binary is not a prefix", "0B1", 0, 1, 0, 3),
+        malformed_row("zero then x is not a prefix", "00x1", 0, 1, 0, 4),
+        malformed_row("a name that starts with a digit", "let 1st = 2", 4, 5, 4, 7),
+        // A sign after an e of a second e is part of a decimal run: "1ee+" is one run.
+        malformed_row("sign after a second e", "1ee+", 0, 1, 0, 4),
+        // The sign rule is for decimal numbers only, so "+" is a token after the run.
+        malformed_row("sign after a binary exponent letter", "0b1e+", 0, 1, 0, 4),
+        // The non-ASCII character is not part of the number: it is the lexical error that follows.
+        malformed_row("non-ASCII character after a number", "1\xC3\xA9", 1, 3, 1, 3),
+        malformed_row("number after a byte order mark",
+                      "\xEF\xBB\xBF"
+                      "1_",
+                      3, 4, 3, 5),
+    };
+    for (const Malformed& row : rows) {
+        expect_one_malformed_token(row);
+    }
+}
+
+// Strings. The escapes are \n \r \t \0 \\ and \" (Literals section). A string holds any scalar
+// value except the quote, the backslash, LF and CR.
+
+TEST(Lexer, StringLiteralsSpanTheirQuotes) {
+    expect_tokens("\"\"", {tok(TokenKind::string_lit, 0, 2)});
+    expect_tokens("\"abc\"", {tok(TokenKind::string_lit, 0, 5)});
+    expect_tokens(R"("a""b")",
+                  {tok(TokenKind::string_lit, 0, 3), tok(TokenKind::string_lit, 3, 6)});
+    expect_tokens("\"a\"b", {tok(TokenKind::string_lit, 0, 3), tok(TokenKind::ident, 3, 4)});
+}
+
+TEST(Lexer, EveryEscapeIsPartOfOneString) {
+    // In the third one from the end, the backslash escapes the backslash, so the quote after it
+    // closes the string: a backslash before a closing quote does not take that quote.
+    constexpr std::array kTexts{R"("\n")", R"("\r")", R"("\t")",        R"("\0")",
+                                R"("\\")", R"("\"")", R"("say \"hi\"")"};
+    for (const std::string_view text : kTexts) {
+        expect_tokens(text,
+                      {tok(TokenKind::string_lit, 0, static_cast<std::uint32_t>(text.size()))});
+    }
+}
+
+TEST(Lexer, StringsInCode) {
+    expect_tokens("let s = \"x\"",
+                  {tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
+                   tok(TokenKind::equal, 6, 7), tok(TokenKind::string_lit, 8, 11)});
+    expect_tokens("f(\"x\", 1)", {tok(TokenKind::ident, 0, 1), tok(TokenKind::l_paren, 1, 2),
+                                  tok(TokenKind::string_lit, 2, 5), tok(TokenKind::comma, 5, 6),
+                                  tok(TokenKind::int_lit, 7, 8), tok(TokenKind::r_paren, 8, 9)});
+}
+
+TEST(Lexer, StringContentIsAnyScalarValueExceptQuoteBackslashAndLineBreaks) {
+    // Text that is a comment, a quote or a number outside a string is content inside one.
+    for (const std::string_view text :
+         {"\"// x\"", "\"/* x\"", "\"'\"", "\"1_ 0x\"", "\"&\"", "\"let x\""}) {
+        expect_tokens(text,
+                      {tok(TokenKind::string_lit, 0, static_cast<std::uint32_t>(text.size()))});
+    }
+    // A tab and another control character are content. The control-character error applies
+    // outside comments and strings only.
+    expect_tokens("\"a\tb\"", {tok(TokenKind::string_lit, 0, 5)});
+    expect_tokens("\"a\x01"
+                  "b\"",
+                  {tok(TokenKind::string_lit, 0, 5)});
+    // The reference's example "caf\xC3\xA9\n" is one string of nine bytes.
+    expect_tokens("\"caf\xC3\xA9\\n\"", {tok(TokenKind::string_lit, 0, 9)});
+}
+
+// Each malformed string is one error token over the string, and one diagnostic: the first of its
+// problems that has one, in the order the scan meets them. An unterminated string is found last.
+TEST(Lexer, EachMalformedStringIsOneErrorTokenWithItsDiagnostic) {
+    const std::array rows{
+        malformed_row("unknown escape at the backslash", R"("a\qb")", 2, 3, 0, 6),
+        malformed_row("backslash then a space", R"("\ ")", 1, 2, 0, 4),
+        malformed_row("upper-case escape letter", R"("\N")", 1, 2, 0, 4),
+        malformed_row("hex escape is not in the set", R"("\x41")", 1, 2, 0, 6),
+        malformed_row("unterminated at the end of the file", "\"abc", 0, 1, 0, 4),
+        malformed_row("a lone quote at the end of the file", "\"", 0, 1, 0, 1),
+        malformed_row("unterminated at a line feed", "\"abc\nx", 0, 1, 0, 4),
+        malformed_row("unterminated at a CR LF", "\"abc\r\nx", 0, 1, 0, 4),
+        malformed_row("backslash at the end of the file", "\"\\", 0, 1, 0, 2),
+        malformed_row("escaped quote then the end of the file", R"("\")", 0, 1, 0, 3),
+        malformed_row("ill-formed byte in a string",
+                      "\"a\x80"
+                      "b\"",
+                      2, 3, 0, 5),
+        malformed_row("ill-formed byte in an unterminated string", "\"\x80", 1, 2, 0, 2),
+    };
+    for (const Malformed& row : rows) {
+        expect_one_malformed_token(row);
+    }
+}
+
+TEST(Lexer, AStringHasOneDiagnosticAndTheFirstProblemWins) {
+    // The unknown escape comes before the line break that ends the string. The diagnostic is at the
+    // backslash, and the error token runs up to the line break.
+    const auto escape_then_break = lex_text("\"a\\q\nb");
+    ASSERT_EQ(escape_then_break.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(escape_then_break.diagnostics.front()).begin, 2U);
+    expect_tokens("\"a\\q\nb", {tok(TokenKind::error, 0, 4), tok(TokenKind::ident, 5, 6)});
+    const auto escape_then_eof = lex_text("\"\\q");
+    ASSERT_EQ(escape_then_eof.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(escape_then_eof.diagnostics.front()).begin, 1U);
+    // An ill-formed byte before an unknown escape is the diagnostic, and the escape is not
+    // reported.
+    const auto byte_then_escape = lex_text("\"\x80\\q\"");
+    ASSERT_EQ(byte_then_escape.diagnostics.size(), 1U);
+    EXPECT_EQ(byte_then_escape.diagnostics.front().message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(byte_then_escape.diagnostics.front()).begin, 1U);
+    // An unknown escape before an ill-formed byte is the diagnostic. The byte is then the file's
+    // first ill-formed sequence, but it has no diagnostic of its own, so the byte in the comment
+    // after it has none either.
+    const auto escape_then_byte = lex_text("\"\\q\x80\" // \x80");
+    ASSERT_EQ(escape_then_byte.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(escape_then_byte.diagnostics.front()).begin, 1U);
+}
+
+TEST(Lexer, AStringWithALaterIllFormedByteIsAnErrorTokenWithNoDiagnostic) {
+    // The comment holds the file's first ill-formed byte. The string's byte is a later one: the
+    // string is an error token, and it has no diagnostic of its own.
+    const auto result = lex_text("// \x80\n\"\x80\"");
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(result.diagnostics.front()).begin, 3U);
+    expect_tokens("// \x80\n\"\x80\"", {tok(TokenKind::error, 5, 8)});
+}
+
+TEST(Lexer, AnUnterminatedStringEndsAtALoneCarriageReturnWhichIsItsOwnError) {
+    // The string's error token stops before the CR. The CR is the lexical error of its own. The
+    // diagnostics come in the order the lexer reports them: the string's, then the CR's.
+    const auto result = lex_text("\"abc\rx");
+    ASSERT_EQ(result.diagnostics.size(), 2U);
+    EXPECT_EQ(span_of(result.diagnostics.front()).begin, 0U);
+    EXPECT_EQ(span_of(result.diagnostics.back()).begin, 4U);
+    expect_tokens("\"abc\rx", {tok(TokenKind::error, 0, 4), tok(TokenKind::error, 4, 5),
+                               tok(TokenKind::ident, 5, 6)});
+}
+
+// A quote outside a string and comment: character literals are not in the grammar. The quote,
+// and the text up to a closing quote on the same line, are one error token with one diagnostic at
+// the opening quote. With no closing quote on the line, the quote alone is the token.
+TEST(Lexer, AQuoteIsOneErrorTokenWithItsDiagnostic) {
+    const std::array rows{
+        malformed_row("character literal", "'a'", 0, 1, 0, 3),
+        malformed_row("empty character literal", "''", 0, 1, 0, 2),
+        malformed_row("longer character literal", "'abc'", 0, 1, 0, 5),
+        malformed_row("quote at the end of the file", "'", 0, 1, 0, 1),
+        malformed_row("quote before a line feed", "'\nx", 0, 1, 0, 1),
+        malformed_row("quote before a CR LF", "'\r\nx", 0, 1, 0, 1),
+        malformed_row("no closing quote on the line", "'abc", 0, 1, 0, 1),
+        malformed_row("non-ASCII character literal", "'\xC3\xA9'", 0, 1, 0, 4),
+        malformed_row("ill-formed byte in a character literal", "'\x80'", 0, 1, 0, 3),
+        // No escape inside a character literal: the backslash is one more character of it.
+        malformed_row("backslash is not an escape here", "'\\'", 0, 1, 0, 3),
+    };
+    for (const Malformed& row : rows) {
+        expect_one_malformed_token(row);
+    }
+}
+
+TEST(Lexer, ACharacterLiteralDoesNotCrossALineBreakAndHasNoEscapes) {
+    // The closing quote must be on the same line: "'x" then a line feed, then a quote, is two error
+    // tokens with two diagnostics.
+    const auto across = lex_text("'x\n'");
+    ASSERT_EQ(across.diagnostics.size(), 2U);
+    EXPECT_EQ(span_of(across.diagnostics.front()).begin, 0U);
+    EXPECT_EQ(span_of(across.diagnostics.back()).begin, 3U);
+    expect_tokens("'x\n'", {tok(TokenKind::error, 0, 1), tok(TokenKind::ident, 1, 2),
+                            tok(TokenKind::error, 3, 4)});
+    // "'\''": the first quote closes at the second, so the token is quote, backslash, quote. The
+    // last quote has no closing quote, so it is a token of its own.
+    expect_tokens("'\\''", {tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 4)});
+    expect_tokens("'a'b", {tok(TokenKind::error, 0, 3), tok(TokenKind::ident, 3, 4)});
+}
+
+TEST(Lexer, DigitsAndQuotesInCommentsAreNotTokens) {
+    expect_tokens("// 1_ 'x\n2", {tok(TokenKind::int_lit, 9, 10)});
+    expect_tokens("/* 0x 'a */ 3", {tok(TokenKind::int_lit, 12, 13)});
+}
+
+TEST(Lexer, LiteralOffsetsCountTheByteOrderMark) {
+    expect_tokens("\xEF\xBB\xBF"
+                  "42",
+                  {tok(TokenKind::int_lit, 3, 5)});
+    expect_tokens("\xEF\xBB\xBF"
+                  "\"x\"",
+                  {tok(TokenKind::string_lit, 3, 6)});
+    expect_one_malformed_token(malformed_row("quote after a byte order mark",
+                                             "\xEF\xBB\xBF"
+                                             "'",
+                                             3, 4, 3, 4));
+}
+
+// Every one- and two-byte input lexes to a result whose tokens end with eof. lex_text checks the
+// rest of the result for each.
+TEST(Lexer, EveryOneAndTwoByteInputLexes) {
+    for (int first = 0; first < 256; ++first) {
+        static_cast<void>(lex_text(std::string{static_cast<char>(first)}));
+        for (int second = 0; second < 256; ++second) {
+            static_cast<void>(
+                lex_text(std::string{static_cast<char>(first), static_cast<char>(second)}));
+        }
+    }
+}
+
+// Random sources, built from the pieces that start and continue tokens, the bytes that may be
+// ill-formed, and the line breaks. The seed is fixed, so every run lexes the same 20,000 inputs.
+// lex_text checks that the tokens are ordered, disjoint, inside the text and end with eof.
+TEST(Lexer, RandomSourcesGiveOrderedTokensInsideTheFile) {
+    constexpr std::array kPieces{
+        "0",
+        "1",
+        "_",
+        ".",
+        "e",
+        "E",
+        "+",
+        "-",
+        "x",
+        "b",
+        "a",
+        " ",
+        "\t",
+        "\n",
+        "\r",
+        "\"",
+        "'",
+        "\\",
+        "/",
+        "*",
+        "//",
+        "/*",
+        "*/",
+        "&",
+        "0x",
+        "0b",
+        "1e",
+        "1.5",
+        "\xC3\xA9",
+        "\x80",
+        "\xE2\x82",
+        "\xF0\x9F\x98\x80",
+        "\xEF\xBB\xBF",
+    };
+    std::seed_seq seed{0x6E6578U, 0x323032U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        const std::size_t count = rng() % 24U;
+        std::string text;
+        for (std::size_t index = 0; index < count; ++index) {
+            text += kPieces.at(rng() % kPieces.size());
+        }
+        static_cast<void>(lex_text(std::move(text)));
+    }
 }
 
 }  // namespace
