@@ -85,8 +85,9 @@ enum class TokenKind {
     underscore,
     // A line break that ends a statement or an item.
     nl,
-    // A malformed run of source, with one diagnostic (the first ill-formed UTF-8 sequence of a file
-    // is the only one that is reported and not repeated).
+    // A malformed run of source. It has at most one diagnostic of its own. It also has the file's
+    // first ill-formed UTF-8 diagnostic when it holds that byte, and no later ill-formed byte has
+    // one.
     error,
     // The end of the file, an empty range at the file size. It ends every token list.
     eof,

@@ -594,14 +594,20 @@ void expect_agrees_in_context(std::string_view before, std::string_view body,
 }
 
 // body has no LF or CR. It is checked in a line comment, in code (after a space), in a block
-// comment, where the lexer reads the same bytes by different paths, and in a string literal when
-// the body has no quote or backslash, which would end the string or start an escape.
+// comment, where the lexer reads the same bytes by different paths, in a string literal, after an
+// unknown escape (the string's own problem, which must not hide the byte), and in a character
+// literal. A string body with a quote or backslash, and a quote body with a quote, would end the
+// literal early, so those bodies are not wrapped.
 void expect_agrees_with_the_oracle(std::string_view body) {
     expect_agrees_in_context("//", body, "");
     expect_agrees_in_context(" ", body, "");
     expect_agrees_in_context("/*", body, "*/");
     if (!body.contains('"') && !body.contains('\\')) {
         expect_agrees_in_context("\"", body, "\"");
+        expect_agrees_in_context("\"\\q", body, "\"");
+    }
+    if (!body.contains('\'')) {
+        expect_agrees_in_context("'", body, "'");
     }
 }
 
@@ -919,8 +925,10 @@ TEST(Lexer, StringContentIsAnyScalarValueExceptQuoteBackslashAndLineBreaks) {
     expect_tokens("\"caf\xC3\xA9\\n\"", {tok(TokenKind::string_lit, 0, 9)});
 }
 
-// Each malformed string is one error token over the string, and one diagnostic: the first of its
-// problems that has one, in the order the scan meets them. An unterminated string is found last.
+// Each malformed string is one error token over the string, with one diagnostic of its own: its
+// first own problem, in the order the scan meets them. An unterminated string is found last. An
+// ill-formed byte in it has a diagnostic of its own when it is the file's first one, which these
+// rows are, and then the string has no other problem, so each row has exactly one diagnostic.
 TEST(Lexer, EachMalformedStringIsOneErrorTokenWithItsDiagnostic) {
     const std::array rows{
         malformed_row("unknown escape at the backslash", R"("a\qb")", 2, 3, 0, 6),
@@ -937,14 +945,13 @@ TEST(Lexer, EachMalformedStringIsOneErrorTokenWithItsDiagnostic) {
                       "\"a\x80"
                       "b\"",
                       2, 3, 0, 5),
-        malformed_row("ill-formed byte in an unterminated string", "\"\x80", 1, 2, 0, 2),
     };
     for (const Malformed& row : rows) {
         expect_one_malformed_token(row);
     }
 }
 
-TEST(Lexer, AStringHasOneDiagnosticAndTheFirstProblemWins) {
+TEST(Lexer, AStringHasOneOwnDiagnosticAndItsFirstProblemWins) {
     // The unknown escape comes before the line break that ends the string. The diagnostic is at the
     // backslash, and the error token runs up to the line break.
     const auto escape_then_break = lex_text("\"a\\q\nb");
@@ -954,18 +961,56 @@ TEST(Lexer, AStringHasOneDiagnosticAndTheFirstProblemWins) {
     const auto escape_then_eof = lex_text("\"\\q");
     ASSERT_EQ(escape_then_eof.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(escape_then_eof.diagnostics.front()).begin, 1U);
-    // An ill-formed byte before an unknown escape is the diagnostic, and the escape is not
-    // reported.
+    // An ill-formed byte, the file's first, has its own diagnostic wherever it is, and the escape
+    // after it still has its own. The order is the order of the scan.
     const auto byte_then_escape = lex_text("\"\x80\\q\"");
-    ASSERT_EQ(byte_then_escape.diagnostics.size(), 1U);
-    EXPECT_EQ(byte_then_escape.diagnostics.front().message, kInvalidUtf8Message);
-    EXPECT_EQ(span_of(byte_then_escape.diagnostics.front()).begin, 1U);
-    // An unknown escape before an ill-formed byte is the diagnostic. The byte is then the file's
-    // first ill-formed sequence, but it has no diagnostic of its own, so the byte in the comment
-    // after it has none either.
+    ASSERT_EQ(byte_then_escape.diagnostics.size(), 2U);
+    EXPECT_EQ(byte_then_escape.diagnostics[0].message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(byte_then_escape.diagnostics[0]).begin, 1U);
+    EXPECT_EQ(span_of(byte_then_escape.diagnostics[1]).begin, 2U);
+    // "\q" then the ill-formed byte: the escape at 1 and the byte at 3, in scan order. The byte in
+    // the comment is a later one, so it has no diagnostic.
     const auto escape_then_byte = lex_text("\"\\q\x80\" // \x80");
-    ASSERT_EQ(escape_then_byte.diagnostics.size(), 1U);
-    EXPECT_EQ(span_of(escape_then_byte.diagnostics.front()).begin, 1U);
+    ASSERT_EQ(escape_then_byte.diagnostics.size(), 2U);
+    EXPECT_EQ(escape_then_byte.diagnostics[0].message, "unknown string escape");
+    EXPECT_EQ(span_of(escape_then_byte.diagnostics[0]).begin, 1U);
+    EXPECT_EQ(escape_then_byte.diagnostics[1].message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(escape_then_byte.diagnostics[1]).begin, 3U);
+}
+
+// The file's first ill-formed byte is reported at its offset, whatever else its literal holds. A
+// literal's own problem is reported once, with its own range. Later ill-formed bytes are not.
+TEST(Lexer, AnIllFormedByteInALiteralIsReportedAlongsideItsOwnProblem) {
+    // A string of only the ill-formed byte: an error token, and the byte's diagnostic.
+    const auto only_byte = lex_text("\"\x80\"");
+    ASSERT_EQ(only_byte.diagnostics.size(), 1U);
+    EXPECT_EQ(only_byte.diagnostics.front().message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(only_byte.diagnostics.front()).begin, 1U);
+    expect_tokens("\"\x80\"", {tok(TokenKind::error, 0, 3)});
+    // An unterminated string holding the byte: the byte's diagnostic is found first, and the
+    // unterminated one, at the opening quote, comes at the end of the scan.
+    const auto unterminated = lex_text("\"\x80");
+    ASSERT_EQ(unterminated.diagnostics.size(), 2U);
+    EXPECT_EQ(unterminated.diagnostics[0].message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(unterminated.diagnostics[0]).begin, 1U);
+    EXPECT_EQ(unterminated.diagnostics[1].message, "unterminated string");
+    EXPECT_EQ(span_of(unterminated.diagnostics[1]).begin, 0U);
+    expect_tokens("\"\x80", {tok(TokenKind::error, 0, 2)});
+    // A character literal holding the byte: its own diagnostic at the opening quote, then the
+    // byte's, which is the file's first.
+    const auto quoted = lex_text("'\x80'");
+    ASSERT_EQ(quoted.diagnostics.size(), 2U);
+    EXPECT_EQ(quoted.diagnostics[0].message, "character literals are not in the grammar");
+    EXPECT_EQ(span_of(quoted.diagnostics[0]).begin, 0U);
+    EXPECT_EQ(quoted.diagnostics[1].message, kInvalidUtf8Message);
+    EXPECT_EQ(span_of(quoted.diagnostics[1]).begin, 1U);
+    expect_tokens("'\x80'", {tok(TokenKind::error, 0, 3)});
+    // A later ill-formed byte, in a string after the character literal, has no diagnostic.
+    const auto later = lex_text("'\x80'\"\x80\"");
+    ASSERT_EQ(later.diagnostics.size(), 2U);
+    EXPECT_EQ(span_of(later.diagnostics[0]).begin, 0U);
+    EXPECT_EQ(span_of(later.diagnostics[1]).begin, 1U);
+    expect_tokens("'\x80'\"\x80\"", {tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 6)});
 }
 
 TEST(Lexer, AStringWithALaterIllFormedByteIsAnErrorTokenWithNoDiagnostic) {
@@ -989,8 +1034,10 @@ TEST(Lexer, AnUnterminatedStringEndsAtALoneCarriageReturnWhichIsItsOwnError) {
 }
 
 // A quote outside a string and comment: character literals are not in the grammar. The quote,
-// and the text up to a closing quote on the same line, are one error token with one diagnostic at
-// the opening quote. With no closing quote on the line, the quote alone is the token.
+// and the text up to a closing quote on the same line, are one error token with one diagnostic of
+// its own, at the opening quote. With no closing quote on the line, the quote alone is the token.
+// An ill-formed byte inside a closed one adds its own diagnostic when it is the file's first: see
+// AnIllFormedByteInALiteralIsReportedAlongsideItsOwnProblem.
 TEST(Lexer, AQuoteIsOneErrorTokenWithItsDiagnostic) {
     const std::array rows{
         malformed_row("character literal", "'a'", 0, 1, 0, 3),
@@ -1001,7 +1048,6 @@ TEST(Lexer, AQuoteIsOneErrorTokenWithItsDiagnostic) {
         malformed_row("quote before a CR LF", "'\r\nx", 0, 1, 0, 1),
         malformed_row("no closing quote on the line", "'abc", 0, 1, 0, 1),
         malformed_row("non-ASCII character literal", "'\xC3\xA9'", 0, 1, 0, 4),
-        malformed_row("ill-formed byte in a character literal", "'\x80'", 0, 1, 0, 3),
         // No escape inside a character literal: the backslash is one more character of it.
         malformed_row("backslash is not an escape here", "'\\'", 0, 1, 0, 3),
     };
@@ -1055,54 +1101,79 @@ TEST(Lexer, EveryOneAndTwoByteInputLexes) {
     }
 }
 
-// Random sources, built from the pieces that start and continue tokens, the bytes that may be
-// ill-formed, and the line breaks. The seed is fixed, so every run lexes the same 20,000 inputs.
-// lex_text checks that the tokens are ordered, disjoint, inside the text and end with eof.
+// The pieces of random sources: the characters that start and continue tokens, the line breaks,
+// and the bytes that may be ill-formed or are a byte order mark.
+constexpr std::array kSourcePieces{
+    "0",
+    "1",
+    "_",
+    ".",
+    "e",
+    "E",
+    "+",
+    "-",
+    "x",
+    "b",
+    "a",
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    "\"",
+    "'",
+    "\\",
+    "/",
+    "*",
+    "//",
+    "/*",
+    "*/",
+    "&",
+    "0x",
+    "0b",
+    "1e",
+    "1.5",
+    "\xC3\xA9",
+    "\x80",
+    "\xE2\x82",
+    "\xF0\x9F\x98\x80",
+    "\xEF\xBB\xBF",
+};
+
+// One random source of up to 23 pieces, from the generator.
+[[nodiscard]] std::string random_source(std::mt19937_64& rng) {
+    const std::size_t count = rng() % 24U;
+    std::string text;
+    for (std::size_t index = 0; index < count; ++index) {
+        text += kSourcePieces.at(rng() % kSourcePieces.size());
+    }
+    return text;
+}
+
+// The seed is fixed, so every run lexes the same 20,000 sources. lex_text checks that the tokens
+// are ordered, disjoint, inside the text and end with eof.
 TEST(Lexer, RandomSourcesGiveOrderedTokensInsideTheFile) {
-    constexpr std::array kPieces{
-        "0",
-        "1",
-        "_",
-        ".",
-        "e",
-        "E",
-        "+",
-        "-",
-        "x",
-        "b",
-        "a",
-        " ",
-        "\t",
-        "\n",
-        "\r",
-        "\"",
-        "'",
-        "\\",
-        "/",
-        "*",
-        "//",
-        "/*",
-        "*/",
-        "&",
-        "0x",
-        "0b",
-        "1e",
-        "1.5",
-        "\xC3\xA9",
-        "\x80",
-        "\xE2\x82",
-        "\xF0\x9F\x98\x80",
-        "\xEF\xBB\xBF",
-    };
     std::seed_seq seed{0x6E6578U, 0x323032U};
     std::mt19937_64 rng{seed};
     for (int round = 0; round < 20000; ++round) {
-        const std::size_t count = rng() % 24U;
-        std::string text;
-        for (std::size_t index = 0; index < count; ++index) {
-            text += kPieces.at(rng() % kPieces.size());
+        static_cast<void>(lex_text(random_source(rng)));
+    }
+}
+
+// The same kind of random sources, in code. The first ill-formed byte of the whole source has its
+// NX0101 at first_invalid_utf8's offset, one byte long, and no other source byte has one, whatever
+// the other pieces around it are.
+TEST(Lexer, RandomSourcesReportTheFirstIllFormedByteAtItsOffset) {
+    std::seed_seq seed{0x75746638U, 0x66697273U};
+    std::mt19937_64 rng{seed};
+    for (int round = 0; round < 20000; ++round) {
+        const std::string text = random_source(rng);
+        const nex::LexResult result = lex_text(text);
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> expected;
+        if (const std::optional<std::size_t> first = nex::first_invalid_utf8(text)) {
+            const auto begin = static_cast<std::uint32_t>(*first);
+            expected.emplace_back(begin, begin + 1);
         }
-        static_cast<void>(lex_text(std::move(text)));
+        EXPECT_EQ(invalid_utf8_ranges(result), expected) << "source: " << hex(text);
     }
 }
 

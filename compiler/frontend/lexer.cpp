@@ -139,28 +139,13 @@ struct Punctuation {
     std::size_t length;
 };
 
-// A problem of a string or a character literal that has a diagnostic: its message, and the range
-// the diagnostic covers.
-struct Problem {
-    std::string_view message;
-    std::size_t begin;
-    std::size_t end;
-};
-
 // What a string or a character literal has been found to hold, as its body is scanned.
 struct Body {
     // A malformed token is one error token. A well-formed one is a string_lit.
     bool malformed = false;
-    // The first problem of the body that has a diagnostic, in the order the scan met them.
-    std::optional<Problem> diagnosed;
+    // The literal's own diagnostic is given: its first own problem. Later own problems have none.
+    bool own_reported = false;
 };
-
-// Gives the body this problem, unless it already has a problem with a diagnostic.
-void offer(Body& body, Problem problem) noexcept {
-    if (!body.diagnosed) {
-        body.diagnosed = problem;
-    }
-}
 
 class Lexer {
 public:
@@ -236,17 +221,29 @@ private:
         report(message, begin, diagnostic_end);
     }
 
-    // Records one ill-formed UTF-8 sequence. True only for the first one of the file, the one that
-    // is reported. Every sequence is recorded, including one whose diagnostic goes to another
-    // problem of its token, so a later one is never reported.
+    // Records one ill-formed UTF-8 sequence, and returns true only for the first one of the file.
+    // Every sequence is recorded, so no later one is ever reported.
     [[nodiscard]] bool note_invalid_utf8() noexcept {
         return !std::exchange(invalid_utf8_seen_, true);
     }
 
-    // The first ill-formed UTF-8 sequence of the file is reported. Later ones are not.
+    // The first ill-formed UTF-8 sequence of the file is reported, at its lead byte, whatever token
+    // holds it. Later ones are not reported.
     void report_invalid_utf8(std::size_t at) {
         if (note_invalid_utf8()) {
             report(kInvalidUtf8Message, at, at + 1);
+        }
+    }
+
+    // A literal's own problem, such as an unknown escape or no closing quote. It makes the literal
+    // malformed. The first own problem of the literal is reported, as the scan meets it, and a
+    // later one has no diagnostic.
+    void report_own_problem(Body& body, std::string_view message, std::size_t begin,
+                            std::size_t end) {
+        body.malformed = true;
+        if (!body.own_reported) {
+            body.own_reported = true;
+            report(message, begin, end);
         }
     }
 
@@ -496,10 +493,10 @@ private:
     }
 
     // A string literal: the quote, the body and the closing quote. A line break or the end of the
-    // file before the closing quote leaves the string unterminated, which is a problem found last.
-    // A malformed string is one error token over everything scanned, and it has at most one
-    // diagnostic: the first of its problems that has one, in scan order. An ill-formed byte has a
-    // diagnostic only as the file's first one (see note_invalid_utf8).
+    // file before the closing quote leaves the string unterminated, which is an own problem found
+    // last. A malformed string is one error token over everything scanned. Its own problems give
+    // it one diagnostic, the first met. An ill-formed byte in it has its diagnostic only as the
+    // file's first one, and then it is reported whatever else the string holds.
     void scan_string() {
         const std::size_t opening = position_;
         Body body;
@@ -518,35 +515,23 @@ private:
             scan_string_character(current, body);
         }
         if (!closed) {
-            body.malformed = true;
-            offer(body, Problem{.message = kUnterminatedStringMessage,
-                                .begin = opening,
-                                .end = opening + 1});
+            report_own_problem(body, kUnterminatedStringMessage, opening, opening + 1);
         }
-        if (!body.malformed) {
-            emit(TokenKind::string_lit, opening, position_);
-            return;
-        }
-        emit(TokenKind::error, opening, position_);
-        if (body.diagnosed) {
-            report(body.diagnosed->message, body.diagnosed->begin, body.diagnosed->end);
-        }
+        emit(body.malformed ? TokenKind::error : TokenKind::string_lit, opening, position_);
     }
 
     // One character of a string body at the scan position, which is neither the closing quote nor
     // a line break. A backslash and the character after it are an escape when that character is in
     // kStringEscapes. Otherwise the backslash is an unknown escape, and the character after it is
-    // scanned on its own. An ill-formed byte is one byte of the body.
+    // scanned on its own. An ill-formed byte is one byte of the body, reported as the file's first
+    // one when it is, as report_invalid_utf8 decides.
     void scan_string_character(char current, Body& body) {
         if (current == '\\' && position_ + 1 < text_.size()) {
             if (kStringEscapes.contains(byte_at(position_ + 1))) {
                 position_ += 2;
                 return;
             }
-            body.malformed = true;
-            offer(body, Problem{.message = kUnknownEscapeMessage,
-                                .begin = position_,
-                                .end = position_ + 1});
+            report_own_problem(body, kUnknownEscapeMessage, position_, position_ + 1);
             ++position_;
             return;
         }
@@ -560,23 +545,20 @@ private:
             return;
         }
         body.malformed = true;
-        if (note_invalid_utf8()) {
-            offer(
-                body,
-                Problem{.message = kInvalidUtf8Message, .begin = position_, .end = position_ + 1});
-        }
+        report_invalid_utf8(position_);
         ++position_;
     }
 
     // A single quote. Character literals are not in the grammar, so the quote and the text up to a
-    // closing quote on the same line are one error token. With no closing quote before the line
-    // break or the end of the file, the quote alone is the token. The one diagnostic is at the
-    // opening quote, so an ill-formed byte inside a closed one is only recorded, never reported.
+    // closing quote on the same line are one error token, with one diagnostic of its own at the
+    // opening quote. With no closing quote before the line break or the end of the file, the quote
+    // alone is the token. An ill-formed byte inside a closed one is reported after the quote's
+    // diagnostic, when it is the file's first ill-formed sequence.
     void scan_quote() {
         const std::size_t opening = position_;
         std::size_t at = opening + 1;
         bool closed = false;
-        bool ill_formed = false;
+        std::optional<std::size_t> first_ill_formed;
         while (at < text_.size()) {
             const char current = byte_at(at);
             if (current == '\'') {
@@ -590,7 +572,9 @@ private:
                 ++at;
             } else {
                 const std::optional<std::size_t> length = utf8_sequence_at(at);
-                ill_formed = ill_formed || !length;
+                if (!length && !first_ill_formed) {
+                    first_ill_formed = at;
+                }
                 at += length.value_or(1);
             }
         }
@@ -599,10 +583,10 @@ private:
             position_ = opening + 1;
             return;
         }
-        if (ill_formed) {
-            static_cast<void>(note_invalid_utf8());
-        }
         malformed(kCharacterLiteralMessage, opening, at + 1, opening + 1);
+        if (first_ill_formed) {
+            report_invalid_utf8(*first_ill_formed);
+        }
         position_ = at + 1;
     }
 

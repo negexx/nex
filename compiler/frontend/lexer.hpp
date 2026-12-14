@@ -1,8 +1,8 @@
 // The lexer: one eager pass over one file of the source map. The result holds every token, ending
-// with one eof token, and every lexical diagnostic. A malformed token has one error token. It has
-// one diagnostic too, with two exceptions: ill-formed UTF-8, where only the first sequence of a
-// file has a diagnostic, and a string or character literal, which reports only its first problem
-// that has one.
+// with one eof token, and every lexical diagnostic. A malformed token has one error token and at
+// most one diagnostic of its own. The file's first ill-formed UTF-8 sequence always has its
+// diagnostic, at its lead byte, even inside a token that has a problem of its own, and no later
+// one has a diagnostic.
 #pragma once
 
 #include "frontend/token.hpp"
