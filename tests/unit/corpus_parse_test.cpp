@@ -46,8 +46,8 @@ struct CorpusFile {
 // What the header of a case expects.
 struct Expectation {
     bool ok = false;
-    std::optional<nex::DiagnosticCode> code;
-    std::string path;  // the file that the diagnostic is on; empty for a single-file case
+    std::uint16_t code = 0;  // the number of the code, 0 for none
+    std::string path;        // the file that the diagnostic is on; empty for a single-file case
     std::size_t line = 0;
 };
 
@@ -105,13 +105,13 @@ struct CorpusCase {
 [[nodiscard]] std::optional<Expectation> parse_expectation(std::string_view value) {
     const std::vector<std::string_view> words = words_of(value);
     if (words.size() == 1 && words.front() == "ok") {
-        return Expectation{.ok = true, .code = std::nullopt, .path = "", .line = 0};
+        return Expectation{.ok = true, .code = 0, .path = "", .line = 0};
     }
     if (words.size() == 3 && words[1] == "line") {
         const auto code = nex::DiagnosticCode::parse(words[0]);
         const auto line = number_of(words[2]);
         if (code && line) {
-            return Expectation{.ok = false, .code = code, .path = "", .line = *line};
+            return Expectation{.ok = false, .code = code->number(), .path = "", .line = *line};
         }
     }
     if (words.size() == 2) {
@@ -121,7 +121,7 @@ struct CorpusCase {
             const auto line = number_of(words[1].substr(colon + 1));
             if (line) {
                 return Expectation{.ok = false,
-                                   .code = code,
+                                   .code = code->number(),
                                    .path = std::string{words[1].substr(0, colon)},
                                    .line = *line};
             }
@@ -195,12 +195,10 @@ struct CorpusCase {
 // ----- What the parser must give -----
 
 // A syntax program is a fail/ case that expects NX0101 to NX0103.
-[[nodiscard]] bool is_syntax_code(const nex::DiagnosticCode& code) {
-    return code.number() >= 101 && code.number() <= 103;
-}
+[[nodiscard]] bool is_syntax_code(std::uint16_t number) { return number >= 101 && number <= 103; }
 
 [[nodiscard]] bool is_syntax_program(const CorpusCase& program) {
-    return !program.pass && program.expectation.code && is_syntax_code(*program.expectation.code);
+    return !program.pass && is_syntax_code(program.expectation.code);
 }
 
 // TEMPORARY (step 10): the three NX0101 programs whose lexical error the parser also reports as a
@@ -237,7 +235,7 @@ constexpr std::array<std::string_view, 3> kTemporaryDoubles{
 [[nodiscard]] std::vector<std::string>
 named_file_problems(const CorpusCase& program, std::string_view text,
                     const std::vector<nex::Diagnostic>& diagnostics) {
-    const nex::DiagnosticCode code = program.expectation.code.value();
+    const std::uint16_t code = program.expectation.code;
     const std::string shown = show(diagnostics);
     const std::size_t wanted = is_temporary_double(program) ? 2U : 1U;
     if (diagnostics.size() != wanted) {
@@ -248,9 +246,9 @@ named_file_problems(const CorpusCase& program, std::string_view text,
                             wanted, temporary, shown)};
     }
     std::vector<std::string> problems;
-    if (diagnostics.front().code != code) {
-        problems.push_back(std::format("{}: the code is {}, expected {}", program.id,
-                                       diagnostics.front().code.text(), code.text()));
+    if (diagnostics.front().code.number() != code) {
+        problems.push_back(std::format("{}: the code is {}, expected NX{:04}", program.id,
+                                       diagnostics.front().code.text(), code));
     }
     const std::size_t line = nex_test::line_of(text, begin_of(diagnostics.front()));
     if (line != program.expectation.line) {
@@ -319,44 +317,38 @@ TEST(Corpus, EveryCaseHasAHeaderFileAndAReadableExpectation) {
     for (const CorpusCase& program : load_corpus()) {
         ASSERT_FALSE(program.files.empty()) << program.id;
         const Expectation& expectation = program.expectation;
-        EXPECT_TRUE(expectation.ok || expectation.code.has_value()) << program.id;
+        EXPECT_TRUE(expectation.ok || expectation.code != 0) << program.id;
         EXPECT_EQ(expectation.ok, program.pass) << program.id;
     }
 }
 
+// How many fail/ programs expect the code, and how many expect a code that is not a syntax code.
+[[nodiscard]] std::size_t programs_expecting(const std::vector<CorpusCase>& corpus,
+                                             std::uint16_t number) {
+    return static_cast<std::size_t>(std::ranges::count_if(corpus, [number](const CorpusCase& c) {
+        return is_syntax_program(c) && c.expectation.code == number;
+    }));
+}
+
 TEST(Corpus, SevenProgramsAreSyntaxProgramsAndEveryOtherOneIsSemantic) {
-    std::size_t lexical = 0;
-    std::size_t unexpected = 0;
-    std::size_t statement = 0;
-    std::size_t semantic = 0;
-    for (const CorpusCase& program : load_corpus()) {
-        if (!is_syntax_program(program)) {
-            semantic += program.pass ? 0U : 1U;
-            continue;
-        }
-        const std::uint16_t number = program.expectation.code->number();
-        lexical += number == 101 ? 1U : 0U;
-        unexpected += number == 102 ? 1U : 0U;
-        statement += number == 103 ? 1U : 0U;
-    }
-    EXPECT_EQ(lexical, 3U);
-    EXPECT_EQ(unexpected, 3U);
-    EXPECT_EQ(statement, 1U);
-    EXPECT_EQ(semantic, 62U);
+    const std::vector<CorpusCase> corpus = load_corpus();
+    EXPECT_EQ(programs_expecting(corpus, 101), 3U);
+    EXPECT_EQ(programs_expecting(corpus, 102), 3U);
+    EXPECT_EQ(programs_expecting(corpus, 103), 1U);
+    const auto semantic = std::ranges::count_if(
+        corpus, [](const CorpusCase& c) { return !c.pass && !is_syntax_program(c); });
+    EXPECT_EQ(semantic, 62);
 }
 
 TEST(Corpus, TheTemporaryListIsExactlyTheNx0101Programs) {
     std::vector<std::string> found;
     for (const CorpusCase& program : load_corpus()) {
-        if (is_syntax_program(program) && program.expectation.code->number() == 101) {
+        if (is_syntax_program(program) && program.expectation.code == 101) {
             found.push_back(program.id);
         }
     }
     std::ranges::sort(found);
-    std::vector<std::string> listed;
-    for (const std::string_view id : kTemporaryDoubles) {
-        listed.emplace_back(id);
-    }
+    std::vector<std::string> listed{kTemporaryDoubles.begin(), kTemporaryDoubles.end()};
     std::ranges::sort(listed);
     EXPECT_EQ(found, listed);
 }
@@ -379,11 +371,11 @@ TEST(Corpus, EveryProgramGivesWhatItsHeaderExpects) {
 }
 
 [[nodiscard]] CorpusCase syntax_case(std::string id, nex::DiagnosticCode code, std::size_t line) {
-    return CorpusCase{.id = std::move(id),
-                      .pass = false,
-                      .files = {},
-                      .expectation =
-                          Expectation{.ok = false, .code = code, .path = "", .line = line}};
+    return CorpusCase{
+        .id = std::move(id),
+        .pass = false,
+        .files = {},
+        .expectation = Expectation{.ok = false, .code = code.number(), .path = "", .line = line}};
 }
 
 constexpr std::string_view kThreeLines = "a\nb\nc\n";
@@ -456,20 +448,19 @@ TEST(CorpusChecker, ASemanticOrPassProgramMustBeSilent) {
 }
 
 TEST(CorpusChecker, TheHeaderFormsAreRead) {
-    EXPECT_EQ(parse_expectation("ok")->ok, true);
-    const auto line = parse_expectation("NX0102 line 5");
-    ASSERT_TRUE(line.has_value());
-    EXPECT_EQ(line->code->number(), 102U);
-    EXPECT_EQ(line->line, 5U);
-    const auto path = parse_expectation("NX0303 src/main.nex:6");
-    ASSERT_TRUE(path.has_value());
-    EXPECT_EQ(path->path, "src/main.nex");
-    EXPECT_EQ(path->line, 6U);
+    EXPECT_TRUE(parse_expectation("ok").value_or(Expectation{}).ok);
+    const Expectation line = parse_expectation("NX0102 line 5").value_or(Expectation{});
+    EXPECT_EQ(line.code, 102U);
+    EXPECT_EQ(line.line, 5U);
+    const Expectation path = parse_expectation("NX0303 src/main.nex:6").value_or(Expectation{});
+    EXPECT_EQ(path.code, 303U);
+    EXPECT_EQ(path.path, "src/main.nex");
+    EXPECT_EQ(path.line, 6U);
     EXPECT_FALSE(parse_expectation("NX0102").has_value());
     EXPECT_FALSE(parse_expectation("NX0102 line x").has_value());
-    const auto bom = expectation_of("\xEF\xBB\xBF//! expect: ok\r\n//! covers: a\r\n");
-    ASSERT_TRUE(bom.has_value());
-    EXPECT_TRUE(bom->ok);
+    EXPECT_TRUE(expectation_of("\xEF\xBB\xBF//! expect: ok\r\n//! covers: a\r\n")
+                    .value_or(Expectation{})
+                    .ok);
     EXPECT_FALSE(expectation_of("fn f() {}\n//! expect: ok\n").has_value());
 }
 

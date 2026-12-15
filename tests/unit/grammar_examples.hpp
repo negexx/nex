@@ -84,7 +84,7 @@ struct Example {
 
 // The program of an example, in LF form: the fragment between the wrapper's two texts.
 [[nodiscard]] inline std::string program_of(const Example& example) {
-    const Wrapper& wrapper = kWrappers[static_cast<std::size_t>(example.context)];
+    const Wrapper& wrapper = kWrappers.at(static_cast<std::size_t>(example.context));
     return std::string{wrapper.before} + example.fragment + std::string{wrapper.after};
 }
 

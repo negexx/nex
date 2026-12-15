@@ -26,6 +26,8 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <iterator>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -145,11 +147,10 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
 }
 
 [[nodiscard]] std::vector<ReferenceProduction> table_productions() {
-    std::vector<ReferenceProduction> table;
-    for (const nex_test::ProductionInfo& info : nex_test::kProductions) {
-        table.push_back(ReferenceProduction{.name = std::string{info.name}, .layer = info.layer});
-    }
-    return table;
+    return nex_test::kProductions | std::views::transform([](const nex_test::ProductionInfo& info) {
+               return ReferenceProduction{.name = std::string{info.name}, .layer = info.layer};
+           }) |
+           std::ranges::to<std::vector>();
 }
 
 // ----- Checking an example -----
@@ -158,13 +159,12 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
     std::vector<std::string> problems;
     const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
     const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
+    problems.reserve(lexed.diagnostics.size() + 1);
     for (const nex::Diagnostic& diagnostic : lexed.diagnostics) {
         problems.push_back("a lexical diagnostic: " + diagnostic.message);
     }
-    std::vector<nex::TokenKind> kinds;
-    for (const nex::Token& token : lexed.tokens) {
-        kinds.push_back(token.kind);
-    }
+    std::vector<nex::TokenKind> kinds =
+        lexed.tokens | std::views::transform(&nex::Token::kind) | std::ranges::to<std::vector>();
     if (!kinds.empty() && kinds.back() == nex::TokenKind::eof) {
         kinds.pop_back();
     }
@@ -179,15 +179,14 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
     std::vector<std::string> problems;
     const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
     const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id).value();
+    problems.reserve(parsed.diagnostics.size());
     for (const nex::Diagnostic& diagnostic : parsed.diagnostics) {
         problems.push_back(std::string{diagnostic.code.text()} + ": " + diagnostic.message);
     }
     const std::string_view source = fixture.map.text(fixture.id).value();
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
-    for (std::string& problem :
-         nex_test::validate_syntax(parsed.tree, source, tokens, fixture.id)) {
-        problems.push_back(std::move(problem));
-    }
+    std::ranges::move(nex_test::validate_syntax(parsed.tree, source, tokens, fixture.id),
+                      std::back_inserter(problems));
     return problems;
 }
 
@@ -238,6 +237,14 @@ TEST(GrammarExamples, TheLexicalProductionsAreThirtyFiveAndTheSyntacticOnesEight
     EXPECT_EQ(static_cast<std::ptrdiff_t>(nex_test::kProductions.size()) - lexical, 80);
 }
 
+// A lexer row has no context and has tokens; a parser row has a context and a fragment.
+void expect_row_of_its_kind(const Example& row) {
+    const bool lexical = info_of(row.production).layer == Layer::lexer;
+    EXPECT_EQ(row.context == Context::none, lexical) << info_of(row.production).name;
+    EXPECT_EQ(row.tokens.empty(), !lexical) << info_of(row.production).name;
+    EXPECT_FALSE(row.fragment.empty() && !lexical) << info_of(row.production).name;
+}
+
 TEST(GrammarExamples, EveryProductionHasAnExampleOfItsOwnKind) {
     const std::vector<Example> rows = nex_test::grammar_examples();
     for (const nex_test::ProductionInfo& info : nex_test::kProductions) {
@@ -246,10 +253,7 @@ TEST(GrammarExamples, EveryProductionHasAnExampleOfItsOwnKind) {
         EXPECT_TRUE(has_row) << info.name << " has no example";
     }
     for (const Example& row : rows) {
-        const bool lexical = info_of(row.production).layer == Layer::lexer;
-        EXPECT_EQ(row.context == Context::none, lexical) << info_of(row.production).name;
-        EXPECT_EQ(row.tokens.empty(), !lexical) << info_of(row.production).name;
-        EXPECT_FALSE(row.fragment.empty() && !lexical) << info_of(row.production).name;
+        expect_row_of_its_kind(row);
     }
 }
 

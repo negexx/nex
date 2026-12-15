@@ -121,3 +121,11 @@ nex_add_frontend_test(grammar_examples_test grammar_examples_test.cpp)
 target_link_libraries(grammar_examples_test PRIVATE nex_syntax_test_support)
 nex_add_frontend_test(corpus_parse_test corpus_parse_test.cpp)
 target_link_libraries(corpus_parse_test PRIVATE nex_syntax_test_support)
+
+# Generated programs and their mutations (slice 3, step 9). The generator and the mutator are
+# test-only. The test makes thousands of programs and mutants, so it is slow in a Debug build.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(generated_program_test generated_program_test.cpp program_generator.cpp
+    program_mutator.cpp)
+target_link_libraries(generated_program_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)

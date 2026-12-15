@@ -336,7 +336,7 @@ static_assert(static_cast<std::size_t>(Production::attr_arg) + 1 == kProductionC
 }
 
 [[nodiscard]] constexpr const ProductionInfo& info_of(Production production) noexcept {
-    return kProductions[index_of(production)];
+    return kProductions.at(index_of(production));
 }
 
 }  // namespace nex_test
