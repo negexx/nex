@@ -2281,7 +2281,7 @@ void check_syntax_diagnostic(const nex::Span& span, std::span<const nex::Span> r
     }
     const bool at_end_of_before =
         before.has_value() && offset <= next_token_begin(tokens, regions[*before].end);
-    const bool before_is_open = at_end_of_before && !has_diagnostic[*before] &&
+    const bool before_is_open = at_end_of_before && !has_diagnostic.at(*before) &&
                                 !(inside && holds_malformed_token(regions[*before], tokens));
     if (before_is_open) {
         return before;
@@ -2309,13 +2309,13 @@ void check_silent_regions(std::span<const nex::Span> regions, std::span<const ne
         const std::optional<std::size_t> owner =
             region_of(regions, tokens, span->begin, has_diagnostic);
         if (owner) {
-            has_diagnostic[*owner] = true;
+            has_diagnostic.at(*owner) = true;
         }
     }
     std::uint64_t explained = 0;
     std::uint64_t unexplained = 0;
     for (std::size_t index = 0; index < regions.size(); ++index) {
-        if (has_diagnostic[index] || holds_malformed_token(regions[index], tokens)) {
+        if (has_diagnostic.at(index) || holds_malformed_token(regions[index], tokens)) {
             ++explained;
         } else {
             ++unexplained;

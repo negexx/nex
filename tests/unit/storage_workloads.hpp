@@ -124,7 +124,7 @@ inline constexpr std::size_t kNestedFailureLines = 2000;
 //  1. error-in-every-item:      `type T = [u8; ]`, 5,000 times (the builder of workload 8 above)
 //  2. error-in-every-statement: one function of 5,000 statements `let = 1`
 //  3. error-in-every-member:    5,000 structs `struct S { a: u8, b }`, each with a field with no
-//  type
+//                               type
 //  4. unclosed-bracket-in-every-item: `fn f(` and a good function, 5,000 times
 //  5. nested-failure:           the family above at depth kNestedFailureDepth
 [[nodiscard]] inline std::vector<Workload> recovery_workloads() {

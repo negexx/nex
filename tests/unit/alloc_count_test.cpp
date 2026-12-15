@@ -1033,12 +1033,23 @@ TEST(RecoveryWorkloads, EveryWorkloadParsesToItsRecordedStructure) {
     }
 }
 
-// The first workload is the one of commit 1 at index 7, and parses as the test of that index says.
+// The first workload is the one of commit 1 at index 7: the line `type T = [u8; ]` 5,000 times. The
+// text is pinned here literally (made by a loop of its own, not by the builder of the workloads),
+// so that a change of the builder fails, and the workload parses to the structure recorded for it.
 TEST(RecoveryWorkloads, TheFirstWorkloadIsTheErrorInEveryItemWorkloadOfCommit1) {
-    EXPECT_EQ(nex_test::recovery_workloads().front().text,
-              nex_test::storage_workloads().at(kRevisitedWorkload).text);
-    EXPECT_EQ(nex_test::recovery_workloads().front().name,
-              nex_test::storage_workloads().at(kRevisitedWorkload).name);
+    constexpr std::string_view kLine = "type T = [u8; ]\n";
+    constexpr std::size_t kRepeats = 5000;
+    std::string literal;
+    for (std::size_t index = 0; index < kRepeats; ++index) {
+        literal += kLine;
+    }
+    EXPECT_EQ(nex_test::recovery_workloads().front().text, literal);
+    EXPECT_EQ(nex_test::storage_workloads().at(kRevisitedWorkload).text, literal);
+    EXPECT_EQ(nex_test::recovery_workloads().front().name, "error-in-every-item");
+    EXPECT_EQ(nex_test::storage_workloads().at(kRevisitedWorkload).name, "error-in-every-item");
+    const Measurement& first = recovery_measurements().front();
+    EXPECT_EQ(first.tree_digest, kRecoveryExpected.front().structure.tree_digest);
+    EXPECT_EQ(first.diagnostics_digest, kRecoveryExpected.front().structure.diagnostics_digest);
 }
 
 TEST(RecoveryWorkloads, TheAdjustedAllocationsAreWithinTheRecordedCeilings) {
@@ -1068,7 +1079,10 @@ TEST(RecoveryWorkloads, TheNetLiveBytesAreWithinTheRecordedCeilings) {
 
 // One region costs at most so many allocations (the row of the build) and live bytes, and one
 // diagnostic so many bytes of its own (the Diagnostic object and its message): the figures that
-// the memory of an error-dense file is made of, per region, whatever the size of the file.
+// the memory of an error-dense file is made of, per region, for a file of about 5,000 regions. The
+// figure per region is not the same whatever the size: the lists of the tree and of the diagnostics
+// are vectors, whose capacity grows by steps, so the bytes of a region depend on how full the last
+// step is (the bound is above the worst of the four workloads).
 TEST(RecoveryWorkloads, OneRegionAndOneDiagnosticCostAtMostTheRecordedFigures) {
     const std::vector<Measurement>& all = recovery_measurements();
     const auto row = std::ranges::find(kRecoveryRows, kThisBuild, &RecoveryRow::build);
@@ -1083,6 +1097,10 @@ TEST(RecoveryWorkloads, OneRegionAndOneDiagnosticCostAtMostTheRecordedFigures) {
                       row->allocations_per_region_hundredths * measured.regions);
         }
     }
+    if (row == kRecoveryRows.end()) {
+        GTEST_SKIP() << "the sizes were checked; no row of allocations for the build "
+                     << kThisBuild;
+    }
 }
 
 void print_recovery_row(const Measurement& measured) {
@@ -1094,11 +1112,13 @@ void print_recovery_row(const Measurement& measured) {
     const double per_diagnostic =
         static_cast<double>(measured.diagnostic_bytes) /
         static_cast<double>(std::max<std::size_t>(measured.diagnostics, 1));
+    // A million regions of per_region_bytes each, in megabytes of a million bytes: the same number.
+    const double megabytes_per_million_regions = per_region_bytes;
     std::println("{:<32} {:>7} {:>7} {:>8} {:>9} {:>8} {:>10} {:>9.2f} {:>10} {:>9.1f} {:>9.1f} "
                  "{:>9.1f}",
                  measured.name, measured.regions, measured.diagnostics, measured.nodes_created,
                  account.raw, account.adjusted, net, per_region_allocations, measured.live_bytes,
-                 per_region_bytes, per_diagnostic, per_region_bytes * 1e6 / 1e6);
+                 per_region_bytes, per_diagnostic, megabytes_per_million_regions);
 }
 
 // Prints the table of the report: per workload the regions, the diagnostics, the allocations (raw
