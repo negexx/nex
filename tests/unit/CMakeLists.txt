@@ -103,6 +103,8 @@ add_test(NAME NexSyntaxDump.NoArgumentExitsTwo
         -P "${nex_dump_check}")
 
 # The declaration nodes: structs, enums, interfaces, impls and attributes (slice 3, step 8). The
-# tree test builds every node by hand; the parser test of step 8b comes with the parser.
+# tree test builds every node by hand, and the parser test parses programs of them.
 nex_add_frontend_test(declaration_tree_test declaration_tree_test.cpp)
 target_link_libraries(declaration_tree_test PRIVATE nex_syntax_test_support)
+nex_add_frontend_test(declaration_test declaration_test.cpp)
+target_link_libraries(declaration_test PRIVATE nex_syntax_test_support)

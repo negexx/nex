@@ -407,13 +407,8 @@ private:
         describe(tree().fn(id), entry);
     }
 
-    // The name, the generics, the parameters, the result, the from clause and the throws type of
-    // a signature, as a function and a method signature print them.
-    // A function: its name, its generics and parameters as text, then its children in source order:
-    // the parameter types, the result, the throws type and the body. The parameter types go with
-    // the parameter list, under its label, as the arguments of a call go with its argument list, so
-    // that adding or reordering a parameter changes one label. The result, the throws type and the
-    // body have labels of their own.
+    // A function: its signature, then its body. The result, the throws type and the body have
+    // labels of their own.
     void describe(const nex::FnDecl& fn, Entry& entry) const {
         field(entry, "pub", fn.pub ? "true" : "false");
         describe_signature(fn.signature, entry);
@@ -423,6 +418,11 @@ private:
         }
     }
 
+    // The name, the generics and parameters as text, then the children in source order: the
+    // parameter types and the result and throws types. The parameter types go with the parameter
+    // list, under its label, as the arguments of a call go with its argument list, so that adding
+    // or reordering a parameter changes one label. The signature of a function, a method and a
+    // method signature is printed alike.
     void describe_signature(const nex::FnSignature& signature, Entry& entry) const {
         field(entry, "name", name_at(signature.name));
         field(entry, "generics", generics_of(signature.generics));

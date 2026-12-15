@@ -27,7 +27,9 @@ namespace nex_test {
 // offsets off (no #index, no begin..end, no offsets on names) and the header off, and it can leave
 // out one field, named by its label as the dump writes it: pub, name, path, tail, alias (the alias
 // of an import item), type, args, element, length, kind, spelling, init, inner, op, operand, lhs,
-// rhs, callee, base, subscript, lower, upper, elements, fields, capture or handler. A child is a
+// rhs, callee, base, subscript, lower, upper, elements, fields, capture, handler, attributes,
+// item (the declaration under its attributes), conformance, members, methods, cases, sigs,
+// receiver or default. A child is a
 // field: leaving out its label leaves out the child.
 struct DumpOptions {
     bool offsets = true;

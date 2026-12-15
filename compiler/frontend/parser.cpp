@@ -322,6 +322,13 @@ struct ConstParts {
     ExprId init;
 };
 
+// What a struct or an enum declares before its body: IDENT [ generics ] [ ":" path ].
+struct TypeHead {
+    Span name;
+    GenericListId generics;
+    std::optional<Path> conformance;
+};
+
 // One "if" of a chain of "else if": where it begins, its condition and its block. The chain is
 // gathered on a stack while it is read, and its If nodes are built from the last one back (the
 // nested If of an else must exist before the If that holds it).
@@ -542,10 +549,33 @@ private:
 
     // ----- Items -----
 
-    // item = [ "pub" ] ( import_decl | type_decl | const_decl | fn_decl ) | test_decl
-    //      | comptime_assert. A test and a compile-time assert take no pub.
+    // item = { attribute [ NL ] } ( import_decl | const_decl | type_decl | struct_decl | enum_decl
+    //        | interface_decl | impl_decl | fn_decl | test_decl | comptime_assert ). The attributes
+    // make an AttributedDecl that holds the declaration, and a declaration with none is itself the
+    // item: the span of the wrapper begins at the first attribute.
     [[nodiscard]] Parsed<DeclId> parse_item() {
         const Token first = cursor_.peek();
+        if (first.kind != Kind::at) {
+            return parse_plain_item(first);
+        }
+        const Parsed<AttributeListId> attributes = parse_attributes();
+        if (!attributes) {
+            return stop();
+        }
+        const Parsed<DeclId> inner = parse_plain_item(cursor_.peek());
+        if (!inner) {
+            return stop();
+        }
+        return tree_.add(
+            DeclNode{.span = span_from(first.begin),
+                     .data = AttributedDecl{.attributes = *attributes, .inner = *inner}});
+    }
+
+    // An item without attributes: [ "pub" ] ( import_decl | type_decl | const_decl | struct_decl |
+    // enum_decl | interface_decl | fn_decl ) | impl_decl | test_decl | comptime_assert. A test, an
+    // impl and a compile-time assert take no pub. first is the token that
+    // begins it.
+    [[nodiscard]] Parsed<DeclId> parse_plain_item(const Token& first) {
         bool pub = false;
         Token head = first;
         if (first.kind == Kind::kw_pub) {
@@ -562,6 +592,17 @@ private:
                 return parse_const(first.begin, pub);
             case Kind::kw_fn:
                 return parse_fn(first.begin, pub);
+            case Kind::kw_struct:
+                return parse_struct(first.begin, pub);
+            case Kind::kw_enum:
+                return parse_enum(first.begin, pub);
+            case Kind::kw_interface:
+                return parse_interface(first.begin, pub);
+            case Kind::kw_impl:
+                if (!pub) {
+                    return parse_impl(first.begin);
+                }
+                break;
             case Kind::kw_comptime:
                 if (!pub) {
                     return parse_comptime_item(first.begin);
@@ -973,6 +1014,424 @@ private:
         }
         return tree_.add(
             DeclNode{.span = span_from(begin), .data = ComptimeAssert{.condition = *condition}});
+    }
+
+    // ----- Attributes -----
+
+    // { attribute [ NL ] }: the attributes before an item or a member, as a list (empty when the
+    // next token is no "@"). A line break may follow each attribute (the lexer emits one where the
+    // attribute ends a line).
+    [[nodiscard]] Parsed<AttributeListId> parse_attributes() {
+        Gathered<Attribute> attributes{scratch_attributes_};
+        while (cursor_.peek().kind == Kind::at) {
+            const Parsed<Attribute> attribute = parse_attribute();
+            if (!attribute) {
+                return stop();
+            }
+            attributes.push(*attribute);
+            if (cursor_.peek().kind == Kind::nl) {
+                cursor_.advance();
+            }
+        }
+        return tree_.add_list<AttributeKind>(attributes.elements());
+    }
+
+    // attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]. At "@". Any name
+    // parses: resolution decides whether the attribute exists.
+    [[nodiscard]] Parsed<Attribute> parse_attribute() {
+        const Token at = cursor_.advance();
+        // TEMPORARY (step 10): a malformed token (Kind::error) where a name is wanted, as in
+        // `@$`, is also reported by the lexer (NX0101), so there are two diagnostics at one offset.
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        const bool has_parens = cursor_.peek().kind == Kind::l_paren;
+        AttrArgListId args;
+        if (has_parens) {
+            const Parsed<AttrArgListId> list = parse_attribute_arguments();
+            if (!list) {
+                return stop();
+            }
+            args = *list;
+        }
+        return Attribute{.span = span_from(at.begin),
+                         .name = token_span(*name),
+                         .args = args,
+                         .has_parens = has_parens};
+    }
+
+    // "(" [ attr_arg { "," attr_arg } [ "," ] ] ")". At "(".
+    [[nodiscard]] Parsed<AttrArgListId> parse_attribute_arguments() {
+        cursor_.advance();
+        Gathered<AttrArg> args{scratch_attr_args_};
+        while (cursor_.peek().kind != Kind::r_paren) {
+            const Parsed<AttrArg> arg = parse_attribute_argument();
+            if (!arg) {
+                return stop();
+            }
+            args.push(*arg);
+            if (cursor_.peek().kind != Kind::comma) {
+                break;
+            }
+            cursor_.advance();
+        }
+        // TEMPORARY (step 10): a malformed token (Kind::error) here, as in `@a(b $)`, is also
+        // reported by the lexer (NX0101), so there are two diagnostics at one offset.
+        if (!expect(Kind::r_paren, "`,` or `)`")) {
+            return stop();
+        }
+        return tree_.add_list<AttrArgKind>(args.elements());
+    }
+
+    // attr_arg = path | INT_LIT | STRING_LIT
+    [[nodiscard]] Parsed<AttrArg> parse_attribute_argument() {
+        const Token first = cursor_.peek();
+        switch (first.kind) {
+            case Kind::int_lit:
+            case Kind::string_lit:
+                cursor_.advance();
+                return AttrArg{.form = first.kind == Kind::int_lit ? AttrArgForm::integer
+                                                                   : AttrArgForm::string,
+                               .span = token_span(first),
+                               .path = Path{}};
+            case Kind::ident: {
+                const Parsed<Path> path = parse_path(PathEnd::whole);
+                if (!path) {
+                    return stop();
+                }
+                return AttrArg{
+                    .form = AttrArgForm::path, .span = span_from(first.begin), .path = *path};
+            }
+            default:
+                // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by
+                // the lexer (NX0101), so there are two diagnostics at one offset.
+                return report(Problem::unexpected_token, first, "a name, an integer or a string");
+        }
+    }
+
+    // ----- Structs, enums, interfaces and impls -----
+
+    // At the keyword. The brace of the body stays on this line: a line break before it is the
+    // syntax error that the reference lists, found by the caller's expect.
+    [[nodiscard]] Parsed<TypeHead> parse_type_head() {
+        cursor_.advance();
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        const Parsed<GenericListId> generics = parse_generics();
+        if (!generics) {
+            return stop();
+        }
+        std::optional<Path> conformance;
+        if (cursor_.peek().kind == Kind::colon) {
+            cursor_.advance();
+            const Parsed<Path> path = parse_path(PathEnd::whole);
+            if (!path) {
+                return stop();
+            }
+            conformance = *path;
+        }
+        return TypeHead{
+            .name = token_span(*name), .generics = *generics, .conformance = conformance};
+    }
+
+    // Consumes the separator of a list that is written as list_sep, a comma or a line break, and
+    // says whether there was one. The lexer emits no line break before "}" and none after a comma,
+    // so one trailing separator is what the loops that call this allow, and no more.
+    [[nodiscard]] bool take_list_separator() {
+        const Kind separator = cursor_.peek().kind;
+        if (separator != Kind::comma && separator != Kind::nl) {
+            return false;
+        }
+        cursor_.advance();
+        return true;
+    }
+
+    // The receiver that a method names before its "fn": nothing consumed when "fn" is next, the
+    // word consumed for "static", "read", "edit" or "take" followed by "fn", and nothing for any
+    // other token, which then is no method. A word that is not followed by "fn" is a name: a
+    // field called take stays a field.
+    [[nodiscard]] std::optional<Receiver> take_receiver() {
+        const Token first = cursor_.peek();
+        if (first.kind == Kind::kw_fn) {
+            return Receiver::none;
+        }
+        if (cursor_.peek(1).kind != Kind::kw_fn) {
+            return std::nullopt;
+        }
+        const std::optional<Receiver> receiver = receiver_of(first);
+        if (receiver) {
+            cursor_.advance();
+        }
+        return receiver;
+    }
+
+    // The receiver that a word is: "static", or "read", "edit" or "take" (names, spelled).
+    [[nodiscard]] std::optional<Receiver> receiver_of(const Token& token) const noexcept {
+        if (token.kind == Kind::kw_static) {
+            return Receiver::static_fn;
+        }
+        switch (access_mode_of(token).value_or(AccessMode::implicit_read)) {
+            case AccessMode::read:
+                return Receiver::read;
+            case AccessMode::edit:
+                return Receiver::edit;
+            case AccessMode::take:
+                return Receiver::take;
+            case AccessMode::implicit_read:
+                return std::nullopt;
+        }
+        std::unreachable();
+    }
+
+    // struct_decl = [ "pub" ] "struct" IDENT [ generics ] [ ":" path ] struct_body. At "struct".
+    [[nodiscard]] Parsed<DeclId> parse_struct(std::uint32_t begin, bool pub) {
+        const Parsed<TypeHead> head = parse_type_head();
+        if (!head) {
+            return stop();
+        }
+        // TEMPORARY (step 10): a malformed token (Kind::error) at any "expected" of a declaration,
+        // as in `struct S $`, is also reported by the lexer (NX0101), so there are two diagnostics
+        // at one offset. The same holds for every report below.
+        if (!expect(Kind::l_brace, "`{`")) {
+            return stop();
+        }
+        Gathered<MemberId> members{scratch_members_};
+        while (cursor_.peek().kind != Kind::r_brace) {
+            const Parsed<MemberId> member = parse_struct_member();
+            if (!member) {
+                return stop();
+            }
+            members.push(*member);
+            if (!take_list_separator()) {
+                break;
+            }
+        }
+        if (!expect(Kind::r_brace, "`,`, a line break or `}`")) {
+            return stop();
+        }
+        const StructId id =
+            tree_.add(StructDecl{.pub = pub,
+                                 .name = head->name,
+                                 .generics = head->generics,
+                                 .conformance = head->conformance,
+                                 .members = tree_.add_list<StructMemberKind>(members.elements())});
+        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+    }
+
+    // struct_member = { attribute [ NL ] } ( field | method_decl ), with the attributes kept in the
+    // node. field = [ "pub" ] IDENT ":" type [ "=" expr ].
+    [[nodiscard]] Parsed<MemberId> parse_struct_member() {
+        const std::uint32_t begin = cursor_.peek().begin;
+        const Parsed<AttributeListId> attributes = parse_attributes();
+        if (!attributes) {
+            return stop();
+        }
+        const bool pub = cursor_.peek().kind == Kind::kw_pub;
+        if (pub) {
+            cursor_.advance();
+        }
+        if (const std::optional<Receiver> receiver = take_receiver()) {
+            return parse_method(begin, *attributes, pub, *receiver);
+        }
+        const Token name = cursor_.peek();
+        if (name.kind != Kind::ident) {
+            return report(Problem::unexpected_token, name, "a field or a method");
+        }
+        cursor_.advance();
+        if (!expect(Kind::colon, "`:`")) {
+            return stop();
+        }
+        const Parsed<TypeId> type = parse_type();
+        if (!type) {
+            return stop();
+        }
+        std::optional<ExprId> default_value;
+        if (cursor_.peek().kind == Kind::equal) {
+            cursor_.advance();
+            const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
+            if (!value) {
+                return stop();
+            }
+            default_value = *value;
+        }
+        return tree_.add(MemberNode{.span = span_from(begin),
+                                    .attributes = *attributes,
+                                    .data = Field{.pub = pub,
+                                                  .name = token_span(name),
+                                                  .type = *type,
+                                                  .default_value = default_value}});
+    }
+
+    // A method of a struct or of an impl, after its receiver word: "fn" fn_sig fn_body. The pub is
+    // that of the function.
+    [[nodiscard]] Parsed<MemberId> parse_method(std::uint32_t begin, AttributeListId attributes,
+                                                bool pub, Receiver receiver) {
+        const Parsed<FnId> fn = parse_fn_declaration(pub);
+        if (!fn) {
+            return stop();
+        }
+        return tree_.add(MemberNode{.span = span_from(begin),
+                                    .attributes = attributes,
+                                    .data = MethodDecl{.receiver = receiver, .fn = *fn}});
+    }
+
+    // enum_decl = [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] enum_body. At "enum".
+    [[nodiscard]] Parsed<DeclId> parse_enum(std::uint32_t begin, bool pub) {
+        const Parsed<TypeHead> head = parse_type_head();
+        if (!head || !expect(Kind::l_brace, "`{`")) {
+            return stop();
+        }
+        Gathered<EnumCase> cases{scratch_cases_};
+        while (cursor_.peek().kind != Kind::r_brace) {
+            const Parsed<EnumCase> enum_case = parse_enum_case();
+            if (!enum_case) {
+                return stop();
+            }
+            cases.push(*enum_case);
+            if (!take_list_separator()) {
+                break;
+            }
+        }
+        if (!expect(Kind::r_brace, "`,`, a line break or `}`")) {
+            return stop();
+        }
+        const EnumId id =
+            tree_.add(EnumDecl{.pub = pub,
+                               .name = head->name,
+                               .generics = head->generics,
+                               .conformance = head->conformance,
+                               .cases = tree_.add_list<EnumCaseKind>(cases.elements())});
+        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+    }
+
+    // enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
+    [[nodiscard]] Parsed<EnumCase> parse_enum_case() {
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        PayloadTypeListId payload;
+        if (cursor_.peek().kind == Kind::l_paren) {
+            cursor_.advance();
+            Gathered<TypeId> types{scratch_types_};
+            while (true) {
+                const Parsed<TypeId> type = parse_type();
+                if (!type) {
+                    return stop();
+                }
+                types.push(*type);
+                if (cursor_.peek().kind != Kind::comma) {
+                    break;
+                }
+                cursor_.advance();
+                if (cursor_.peek().kind == Kind::r_paren) {
+                    break;
+                }
+            }
+            if (!expect(Kind::r_paren, "`,` or `)`")) {
+                return stop();
+            }
+            payload = tree_.add_list<PayloadTypeKind>(types.elements());
+        }
+        return EnumCase{.name = token_span(*name), .payload = payload};
+    }
+
+    // interface_decl = [ "pub" ] "interface" IDENT "{" [ method_sig { list_sep method_sig }
+    // [ list_sep ] ] "}". At "interface".
+    [[nodiscard]] Parsed<DeclId> parse_interface(std::uint32_t begin, bool pub) {
+        cursor_.advance();
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name || !expect(Kind::l_brace, "`{`")) {
+            return stop();
+        }
+        Gathered<SigId> sigs{scratch_sigs_};
+        while (cursor_.peek().kind != Kind::r_brace) {
+            const Parsed<SigId> sig = parse_method_sig();
+            if (!sig) {
+                return stop();
+            }
+            sigs.push(*sig);
+            if (!take_list_separator()) {
+                break;
+            }
+        }
+        if (!expect(Kind::r_brace, "`,`, a line break or `}`")) {
+            return stop();
+        }
+        const InterfaceId id =
+            tree_.add(InterfaceDecl{.pub = pub,
+                                    .name = token_span(*name),
+                                    .sigs = tree_.add_list<SigListKind>(sigs.elements())});
+        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+    }
+
+    // method_sig = [ receiver_mode ] "fn" fn_sig. There is no body: a "{" after it is not a
+    // separator.
+    [[nodiscard]] Parsed<SigId> parse_method_sig() {
+        const Token first = cursor_.peek();
+        const std::optional<Receiver> receiver = take_receiver();
+        if (!receiver) {
+            return report(Problem::unexpected_token, first, "a method signature");
+        }
+        cursor_.advance();
+        const Parsed<FnSignature> signature = parse_fn_signature();
+        if (!signature) {
+            return stop();
+        }
+        return tree_.add(
+            SigNode{.span = span_from(first.begin),
+                    .data = MethodSig{.receiver = *receiver, .signature = *signature}});
+    }
+
+    // impl_decl = "impl" path "for" type "{" [ method_decl { list_sep method_decl } [ list_sep ] ]
+    // "}". At "impl".
+    [[nodiscard]] Parsed<DeclId> parse_impl(std::uint32_t begin) {
+        cursor_.advance();
+        const Parsed<Path> path = parse_path(PathEnd::whole);
+        if (!path || !expect(Kind::kw_for, "`for`")) {
+            return stop();
+        }
+        const Parsed<TypeId> type = parse_type();
+        if (!type || !expect(Kind::l_brace, "`{`")) {
+            return stop();
+        }
+        Gathered<MemberId> methods{scratch_members_};
+        while (cursor_.peek().kind != Kind::r_brace) {
+            const Parsed<MemberId> method = parse_impl_method();
+            if (!method) {
+                return stop();
+            }
+            methods.push(*method);
+            if (!take_list_separator()) {
+                break;
+            }
+        }
+        if (!expect(Kind::r_brace, "`,`, a line break or `}`")) {
+            return stop();
+        }
+        const ImplId id =
+            tree_.add(ImplDecl{.path = *path,
+                               .type = *type,
+                               .methods = tree_.add_list<ImplMethodKind>(methods.elements())});
+        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+    }
+
+    // method_decl = [ "pub" ] [ receiver_mode ] "fn" fn_sig fn_body, with no attribute: the
+    // grammar gives an attribute to an item and to a struct member only.
+    [[nodiscard]] Parsed<MemberId> parse_impl_method() {
+        const Token first = cursor_.peek();
+        const bool pub = first.kind == Kind::kw_pub;
+        if (pub) {
+            cursor_.advance();
+        }
+        const std::optional<Receiver> receiver = take_receiver();
+        if (!receiver) {
+            return report(Problem::unexpected_token, cursor_.peek(), "a method");
+        }
+        return parse_method(first.begin, AttributeListId{}, pub, *receiver);
     }
 
     // ----- Paths -----
@@ -2030,6 +2489,11 @@ private:
     std::vector<Arm> scratch_arms_;
     std::vector<PatternId> scratch_patterns_;
     std::vector<IfPart> scratch_ifs_;
+    std::vector<Attribute> scratch_attributes_;
+    std::vector<AttrArg> scratch_attr_args_;
+    std::vector<MemberId> scratch_members_;
+    std::vector<EnumCase> scratch_cases_;
+    std::vector<SigId> scratch_sigs_;
     std::uint64_t tokens_skipped_ = 0;
     std::uint64_t rolled_back_ = 0;
 };
