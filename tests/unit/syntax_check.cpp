@@ -2258,6 +2258,38 @@ void check_syntax_diagnostic(const nex::Span& span, std::span<const nex::Span> r
     return false;
 }
 
+// The error node that a syntax diagnostic at offset belongs to: the one that holds the offset, and
+// the one before it, at whose end the diagnostic may be (a body that is not closed is reported at
+// the token that ends it, which is also the first token of the next region). The earlier one takes
+// the diagnostic if it has none yet.
+[[nodiscard]] std::optional<std::size_t> region_of(std::span<const nex::Span> regions,
+                                                   std::span<const nex::Token> tokens,
+                                                   std::uint32_t offset,
+                                                   const std::vector<bool>& has_diagnostic) {
+    const auto holder =
+        std::ranges::upper_bound(regions, offset, std::ranges::less{}, &nex::Span::begin);
+    if (holder == regions.begin()) {
+        return std::nullopt;
+    }
+    const auto last = static_cast<std::size_t>(std::prev(holder) - regions.begin());
+    const bool inside = offset < regions[last].end;
+    std::optional<std::size_t> before;
+    if (!inside) {
+        before = last;
+    } else if (last > 0) {
+        before = last - 1;
+    }
+    const bool at_end_of_before =
+        before.has_value() && offset <= next_token_begin(tokens, regions[*before].end);
+    if (at_end_of_before && !has_diagnostic[*before]) {
+        return before;
+    }
+    if (inside) {
+        return last;
+    }
+    return at_end_of_before ? before : std::nullopt;
+}
+
 // The inverse of the rule that a diagnostic lies in an error node: every error node (ErrorDecl,
 // ErrorStmt) has a reason to be there. It holds a syntax diagnostic (its own, in it or at the token
 // after it), or a malformed token, or it is one of the silent regions that the parser counts: the
@@ -2272,27 +2304,10 @@ void check_silent_regions(std::span<const nex::Span> regions, std::span<const ne
         if (span == nullptr || !is_syntax_code(diagnostic.code)) {
             continue;
         }
-        const auto holder =
-            std::ranges::upper_bound(regions, span->begin, std::ranges::less{}, &nex::Span::begin);
-        if (holder == regions.begin()) {
-            continue;
-        }
-        // The region that holds the offset, and the one before it, at whose end the diagnostic may
-        // be (a body that is not closed is reported at the token that ends it, which is also the
-        // first token of the next region). The earlier one takes the diagnostic if it has none.
-        auto last = static_cast<std::size_t>(std::prev(holder) - regions.begin());
-        const bool inside = span->begin < regions[last].end;
-        const std::optional<std::size_t> before =
-            inside ? (last > 0 ? std::optional<std::size_t>{last - 1} : std::nullopt)
-                   : std::optional<std::size_t>{last};
-        const bool at_end_of_before =
-            before.has_value() && span->begin <= next_token_begin(tokens, regions[*before].end);
-        if (at_end_of_before && !has_diagnostic[*before]) {
-            has_diagnostic[*before] = true;
-        } else if (inside) {
-            has_diagnostic[last] = true;
-        } else if (at_end_of_before) {
-            has_diagnostic[*before] = true;
+        const std::optional<std::size_t> owner =
+            region_of(regions, tokens, span->begin, has_diagnostic);
+        if (owner) {
+            has_diagnostic[*owner] = true;
         }
     }
     std::uint64_t explained = 0;

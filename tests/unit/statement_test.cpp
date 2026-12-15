@@ -648,6 +648,16 @@ TEST(StatementForms, ABareReturnAndAThrowWithoutAValue) {
     }
 }
 
+[[nodiscard]] std::size_t count_error_statements(const nex::SyntaxTree& tree) {
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        if (std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)) {
+            ++found;
+        }
+    }
+    return found;
+}
+
 // A throw with no value, and a statement after it that is no call: two statements, two regions.
 // The throw is one error statement with the NX0102 at its line break; `x` is a statement of its own
 // that is no call (NX0103), and an error statement of its own. Two mistakes, two diagnostics.
@@ -660,14 +670,7 @@ TEST(StatementForms, AThrowWithoutAValueBeforeAStatementThatIsNoCallIsTwoRegions
     EXPECT_EQ(parsed.result.diagnostics[1].message, kNx0103Message);
     EXPECT_EQ(parsed.result.parse_stats.error_regions, 2U);
     EXPECT_EQ(parsed.result.tree.items().size(), 1U);
-    std::size_t error_statements = 0;
-    for (std::uint32_t index = 0; index < parsed.result.tree.stmt_count(); ++index) {
-        error_statements += std::holds_alternative<nex::ErrorStmt>(
-                                parsed.result.tree.stmt(nex::StmtId{.index = index}).data)
-                                ? 1U
-                                : 0U;
-    }
-    EXPECT_EQ(error_statements, 2U);
+    EXPECT_EQ(count_error_statements(parsed.result.tree), 2U);
 }
 
 // A line that starts with an operator does not continue the line before it: the new statement

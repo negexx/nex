@@ -504,6 +504,21 @@ TEST(RecoveryUnclosedBrace, AStructLiteralInAFunctionIsOneDiagnosticForOneMistak
                  .diagnostics = {"NX0102 5:1 expected `}`, found `fn`"}});
 }
 
+// An unclosed brace, then the item, then one more function: one diagnostic at the item, and the
+// brace is the only error node.
+void expect_brace_ends_at(std::string_view head, const Ender& row, bool crlf) {
+    SCOPED_TRACE(std::string{head} + std::string{row.source});
+    const std::string lf = std::string{head} + std::string{row.source} + "\nfn after() { }\n";
+    const Parsed parsed = parse_checked(crlf ? with_crlf(lf) : lf);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    EXPECT_EQ(parsed.result.diagnostics.front().message,
+              std::format("expected `}}`, found {}", row.found));
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+    EXPECT_EQ(parsed.result.tree.items().size(), 3U);
+    EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
+    EXPECT_EQ(outline(parsed, false).front(), "ErrorDecl");
+}
+
 TEST(RecoveryUnclosedBrace, EveryTokenThatStartsAnItemEndsTheBrace) {
     const std::array rows{
         Ender{.source = "pub fn good() { }", .found = "`pub`"},
@@ -520,19 +535,8 @@ TEST(RecoveryUnclosedBrace, EveryTokenThatStartsAnItemEndsTheBrace) {
          {"const c = Foo {\n  x: 1\n\n", "const c = match x {\n  .a => 1\n\n",
           "fn a() {\n  let c = Foo {\n  x: 1\n\n"}) {
         for (const Ender& row : rows) {
-            SCOPED_TRACE(std::string{head} + std::string{row.source});
-            for (const std::string& text :
-                 {std::string{head} + std::string{row.source} + "\nfn after() { }\n",
-                  with_crlf(std::string{head} + std::string{row.source} + "\nfn after() { }\n")}) {
-                const Parsed parsed = parse_checked(text);
-                ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-                EXPECT_EQ(parsed.result.diagnostics.front().message,
-                          std::format("expected `}}`, found {}", row.found));
-                EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
-                EXPECT_EQ(parsed.result.tree.items().size(), 3U);
-                EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
-                EXPECT_EQ(outline(parsed, false).front(), "ErrorDecl");
-            }
+            expect_brace_ends_at(head, row, false);
+            expect_brace_ends_at(head, row, true);
         }
     }
 }
