@@ -156,3 +156,13 @@ set(nex_frontend_test_labels slow)
 nex_add_frontend_test(recovery_scaling_test recovery_scaling_test.cpp)
 target_link_libraries(recovery_scaling_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
+
+# The depth limit audit (slice 3, step 11): the depth tests for each site and for mixed sites, and
+# the inventory of the recursive functions of parser.cpp (a scan of the source). The depth test
+# builds 100,000-level inputs, so it is slow, as the other depth tests are.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(depth_test depth_test.cpp)
+target_link_libraries(depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+nex_add_frontend_test(depth_inventory_test depth_inventory_test.cpp)
+target_link_libraries(depth_inventory_test PRIVATE nex_syntax_test_support)
