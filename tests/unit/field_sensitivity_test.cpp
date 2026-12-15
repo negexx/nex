@@ -11,6 +11,7 @@
 #include "parse_fixture.hpp"
 #include "source_fixture.hpp"
 #include "support/source_map.hpp"
+#include "syntax_check.hpp"
 #include "syntax_dump.hpp"
 
 #include <gtest/gtest.h>
