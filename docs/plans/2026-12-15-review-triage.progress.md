@@ -9,3 +9,6 @@ Issue: #6
 - Step 1: implementer sonnet — high complexity.
 - Step 1: review PASS_WITH_MINORS (sonnet reviewer). Fixed: cpp-style.md line 14 reworded for the allowed `#pragma warning`. Accepted: no test reaches the `native_path` error branch (needs code page 65001 or an unmappable byte); the redundant-looking `std::span` stays because clang-tidy `bugprone-suspicious-stringview-data-usage` flags `path.data()` beside a length; the e2e gate skips silently at configure time on other code pages, which the plan accepts.
 - Step 1: complete (commits 328a722..80cd302 plus the cpp-style wording commit, check: ctest gcc-debug, clang-cl-debug, msvc-debug 200/200, format-check and tidy clean -> pass)
+- Step 2: review skipped — a CMake filter and contract text with no program logic; I read the diff and ran the check myself (tests-off tidy on clang-cl: 8 files, exit 0; before the edit it failed with 621 errors in 8 test files).
+- Step 2: complete (commits 98176c9..7d48abf, check: tidy with NEX_BUILD_TESTS=OFF on clang-cl-debug -> exit 0; tests-on tidy and format-check clean per the implementer's report)
+- Note: the implementer commits carry a `Co-Authored-By: Claude Sonnet 5.5` trailer because the briefs asked for it; Haiku 5.5 wrote step 2. Left as is, to keep one trailer across the branch.
