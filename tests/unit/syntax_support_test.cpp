@@ -1177,6 +1177,20 @@ TEST(SyntaxSupportExpressions, TheDumpOfEveryExpressionKindIsItsGoldenText) {
               kEverythingDump);
 }
 
+// The parser makes the nodes in the order that it reads them, so the indices differ from the
+// hand-built tree, which numbers a node after its children. The shape and the fields do not, and
+// the digest (which follows the tree from its items, with the spans) is the same.
+TEST(SyntaxSupportExpressions, ParsingTheTextOfEveryKindGivesTheHandBuiltTree) {
+    const nex_test::Parsed parsed = nex_test::parse_checked(std::string{kEverything});
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kEverything});
+    const nex::SyntaxTree built = everything_tree(fixture.id);
+    EXPECT_EQ(nex_test::digest(parsed.result.tree), nex_test::digest(built));
+    const nex_test::DumpOptions shape{.offsets = false, .header = false};
+    const std::string_view text = fixture.map.text(fixture.id).value();
+    EXPECT_EQ(nex_test::dump(parsed.result.tree, text, shape), nex_test::dump(built, text, shape));
+}
+
 // ----- Expressions: the planted faults of the validator -----
 
 // "const c = a + b": const 0..5, c 6..7, a 10..11, + 12..13, b 14..15.

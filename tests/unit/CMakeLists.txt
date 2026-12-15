@@ -48,6 +48,10 @@ nex_add_frontend_test(syntax_support_test syntax_support_test.cpp)
 target_link_libraries(field_sensitivity_test PRIVATE nex_syntax_test_support)
 target_link_libraries(syntax_support_test PRIVATE nex_syntax_test_support)
 target_link_libraries(parser_test PRIVATE nex_syntax_test_support)
+
+# Expressions and constants (slice 3, step 5). expression_tools.hpp is shared by the three.
+nex_add_frontend_test(expression_test expression_test.cpp)
+target_link_libraries(expression_test PRIVATE nex_syntax_test_support)
 target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
 
 # nex_syntax_dump: a good file prints its tree and exits 0, a missing file exits 1, and no argument

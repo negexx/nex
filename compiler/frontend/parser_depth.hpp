@@ -33,10 +33,17 @@ inline constexpr std::uint32_t kMaxDepth = 256;
 enum class DepthSite : std::ptrdiff_t {
     // parse_type: array types and type argument lists nest through it.
     type,
+    // parse_expression: every expression that sits inside another construct goes through it, so
+    // parentheses, call arguments, subscript bounds and array and struct literal elements each
+    // open a level here. The leaf of a nest is such an expression. A binary or catch chain is a
+    // loop and opens none.
+    expression,
+    // parse_unary, after a prefix operator: the operand of "-" and "!" is one level deeper.
+    prefix,
 };
 
 // Every DepthSite, in declaration order.
-inline constexpr std::array kDepthSites{DepthSite::type};
+inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, DepthSite::prefix};
 
 // The live guards. The parser holds one.
 class DepthState {

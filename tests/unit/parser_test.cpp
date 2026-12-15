@@ -2037,46 +2037,6 @@ void expect_no_statements_or_patterns(const nex::SyntaxTree& tree) {
     EXPECT_EQ(tree.pattern_count(), 0U);
 }
 
-// Every node of the tree is reachable from items() exactly once: the arenas hold no node that a
-// rolled-back item left behind and none that two parents share. Iterative, with an explicit stack.
-// Step 4b's validator replaces this function.
-void expect_reachable_exactly_once(const Parsed& parsed) {
-    const nex::SyntaxTree& tree = tree_of(parsed);
-    std::vector<int> decl_seen(tree.decl_count(), 0);
-    std::vector<int> type_seen(tree.type_count(), 0);
-    std::vector<int> expr_seen(tree.expr_count(), 0);
-    std::vector<TypeId> types;
-    std::vector<ExprId> exprs;
-    for (const DeclId item : tree.items()) {
-        ++decl_seen.at(item.index);
-        if (const auto* alias = std::get_if<nex::TypeAlias>(&tree.decl(item).data)) {
-            types.push_back(alias->type);
-        }
-    }
-    while (!types.empty() || !exprs.empty()) {
-        if (!exprs.empty()) {
-            ++expr_seen.at(exprs.back().index);
-            exprs.pop_back();
-            continue;
-        }
-        const TypeId id = types.back();
-        types.pop_back();
-        ++type_seen.at(id.index);
-        const nex::TypeNode& node = tree.type(id);
-        if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
-            const std::span<const TypeId> arguments = tree.list(named->type_args);
-            types.insert(types.end(), arguments.begin(), arguments.end());
-        } else if (const auto* array = std::get_if<nex::ArrayType>(&node.data)) {
-            types.push_back(array->element);
-            exprs.push_back(array->length);
-        }
-    }
-    expect_no_statements_or_patterns(tree);
-    EXPECT_TRUE(std::ranges::all_of(decl_seen, [](int seen) { return seen == 1; }));
-    EXPECT_TRUE(std::ranges::all_of(type_seen, [](int seen) { return seen == 1; }));
-    EXPECT_TRUE(std::ranges::all_of(expr_seen, [](int seen) { return seen == 1; }));
-}
-
 // What holds for every source: parse returns, a second parse gives the same result, the
 // diagnostics ascend by offset and name this file, at most one of them is a syntax diagnostic (the
 // first error ends the parse), every span of the tree is inside the file, the items are ordered
@@ -2094,7 +2054,8 @@ void expect_parse_invariants(const std::string& text) {
     expect_node_spans(parsed, text.size());
     expect_items(parsed, syntax_diagnostics);
     expect_node_count(parsed, syntax_diagnostics);
-    expect_reachable_exactly_once(parsed);
+    // Every node is reachable from items() exactly once: validate_syntax, in parse_checked.
+    expect_no_statements_or_patterns(tree_of(parsed));
     expect_cursor_steps(parsed);
     if (syntax_diagnostics == 0) {
         EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
