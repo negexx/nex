@@ -1113,6 +1113,20 @@ public:
         return pool<Kind>().view(id, file_);
     }
 
+    // The declaration of an item under its attributes: the inner declaration of an AttributedDecl,
+    // and the declaration itself when it has no attribute, so that a consumer need not know that an
+    // item with attributes is wrapped.
+    [[nodiscard]] DeclId declaration_of(DeclId id) const {
+        const auto* wrapper = std::get_if<AttributedDecl>(&decl(id).data);
+        return wrapper != nullptr ? wrapper->inner : id;
+    }
+
+    // The attributes of an item, in order: the empty list for a declaration with none.
+    [[nodiscard]] auto attributes_of(DeclId id) const {
+        const auto* wrapper = std::get_if<AttributedDecl>(&decl(id).data);
+        return list(wrapper != nullptr ? wrapper->attributes : AttributeListId{});
+    }
+
     // The number of nodes of each category: the IDs of a category are 0 up to its count.
     [[nodiscard]] std::uint32_t decl_count() const noexcept {
         return tree_storage::count_of(decls_);

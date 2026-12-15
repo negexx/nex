@@ -8,10 +8,10 @@
 // A program with a syntax error has one item, an error declaration that covers the rest of the
 // file: the recovery of step 10 is not there yet, so a second item never follows an error.
 #include "frontend/syntax.hpp"
-#include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 #include "syntax_dump.hpp"
 
 #include <gtest/gtest.h>
@@ -520,6 +520,160 @@ TEST(DeclarationRejected, Impls) {
     }
 }
 
+// The four bodies need a separator between two members, and allow no more than one: a second comma
+// is the start of a member that is not there, and a line break before a comma is the separator
+// already.
+TEST(DeclarationRejected, MissingAndDoubledSeparators) {
+    const std::array rows{
+        Rejected{.program = "struct S { fn f() { } fn g() { } }\n",
+                 .needle = "fn",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `,`, a line break or `}`, found `fn`"},
+        Rejected{.program = "enum E { a(u8) b }\n",
+                 .needle = "b",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `,`, a line break or `}`, found a name"},
+        Rejected{.program = "interface I { fn f() fn g() }\n",
+                 .needle = "fn",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `,`, a line break or `}`, found `fn`"},
+        Rejected{.program = "impl I for S { fn f() { } fn g() { } }\n",
+                 .needle = "fn",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `,`, a line break or `}`, found `fn`"},
+        Rejected{.program = "enum E { a,, }\n",
+                 .needle = ",",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `,`"},
+        Rejected{.program = "interface I { fn f(),, }\n",
+                 .needle = ",",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a method signature, found `,`"},
+        Rejected{.program = "impl I for S { fn f() { },, }\n",
+                 .needle = ",",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a method, found `,`"},
+        Rejected{.program = "struct S { a: u8\n, b: u8 }\n",
+                 .needle = ",",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a field or a method, found `,`"},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+// What the grammar does not give a declaration: generics or a conformance on an interface, generics
+// on an impl, a method in an enum, a receiver word after an attribute at module level, an attribute
+// after pub, and an attribute with no name before a method of an impl.
+TEST(DeclarationRejected, WhatTheGrammarLeavesOut) {
+    const std::array rows{
+        Rejected{.program = "interface I<T> { }\n",
+                 .needle = "<",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `{`, found `<`"},
+        Rejected{.program = "interface I: J { }\n",
+                 .needle = ":",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `{`, found `:`"},
+        Rejected{.program = "impl<T> I for S { }\n",
+                 .needle = "<",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `<`"},
+        Rejected{.program = "enum E { fn f() { } }\n",
+                 .needle = "fn",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `fn`"},
+        Rejected{.program = "@a edit fn f() { }\n",
+                 .needle = "edit",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found a name"},
+        Rejected{.program = "struct S { pub @a x: u8 }\n",
+                 .needle = "@",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a field or a method, found `@`"},
+        Rejected{.program = "impl I for S { @ fn f() { } }\n",
+                 .needle = "@",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a method, found `@`"},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+// An item before the declaration that fails stays in the tree: the rollback takes out what the
+// failing declaration added (its members, functions, cases, payload types and signatures) and
+// nothing of the first item, in each of the four kinds of declaration. The items are two, the
+// first a struct and the second an error declaration, and parse_checked validates the tree.
+TEST(DeclarationRejected, AGoodItemBeforeTheFailingDeclarationSurvives) {
+    const std::array rows{
+        Rejected{.program = "struct A { }\nenum E { a b }\n",
+                 .needle = "b",
+                 .occurrence = 0,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected `,`, a line break or `}`, found a name"},
+        Rejected{.program = "struct A { }\nstruct S { a: u8, fn f() { }, b }\n",
+                 .needle = "}",
+                 .occurrence = 2,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected `:`, found `}`"},
+        Rejected{.program = "struct A { }\nenum E { a(u8), b(u8 u8) }\n",
+                 .needle = "u8",
+                 .occurrence = 2,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected `,` or `)`, found a name"},
+        Rejected{.program = "struct A { }\ninterface I { fn f(a: u8), fn g( }\n",
+                 .needle = "}",
+                 .occurrence = 1,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected a name, found `}`"},
+        Rejected{.program = "struct A { }\nimpl I for S { fn f() { }, fn g() }\n",
+                 .needle = "}",
+                 .occurrence = 2,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected `->`, `throws`, `{` or `=>`, found `}`"},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
 // The four wrong attribute lines of the reference, and the other ways to break an attribute.
 TEST(DeclarationRejected, Attributes) {
     const std::array rows{
@@ -589,16 +743,21 @@ struct EndRow {
     std::string_view message;
 };
 
+// The one diagnostic of a parse is NX0102 with the message, at the end of the text.
+void expect_diagnostic_at_the_end(const nex::Diagnostic& diagnostic, std::string_view message,
+                                  std::size_t text_size) {
+    EXPECT_EQ(diagnostic.code, kNx0102);
+    EXPECT_EQ(diagnostic.message, message);
+    EXPECT_EQ(std::get<nex::Span>(diagnostic.primary).begin, text_size);
+}
+
 void expect_rejected_at_the_end(const EndRow& row) {
     for (const nex_test::Form form : kForms) {
         SCOPED_TRACE(std::string{row.program});
         const std::string text = nex_test::in_form(row.program, form);
         const nex_test::Parsed parsed = nex_test::parse_checked(text);
         ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-        const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
-        EXPECT_EQ(diagnostic.code, kNx0102);
-        EXPECT_EQ(diagnostic.message, row.message);
-        EXPECT_EQ(std::get<nex::Span>(diagnostic.primary).begin, text.size());
+        expect_diagnostic_at_the_end(parsed.result.diagnostics.front(), row.message, text.size());
         EXPECT_EQ(parsed.result.tree.items().size(), 1U);
     }
 }
@@ -714,6 +873,21 @@ decl #6 ImplDecl 603..697 path=[a@608..609,Closable@610..618] methods=2
 )golden");
 }
 
+// A struct literal is allowed as the default of a field: the head restriction is of if, for and
+// match only, and a field default is none of those.
+TEST(DeclarationTree, AStructLiteralIsAFieldDefault) {
+    const nex_test::Parsed parsed = nex_test::parse_checked("struct S { p: P = P { x: 1 } }\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value(),
+                             nex_test::DumpOptions{.offsets = false, .header = false, .omit = {}}),
+              R"golden(decl StructDecl pub=false name=S generics=[] conformance=none members=1
+  member Field pub=false name=p
+    type NamedType path=[P] args=0
+    expr StructLiteral path=[P] fields=[x]
+      expr Literal kind=integer spelling="1"
+)golden");
+}
+
 TEST(DeclarationTree, EveryArenaOfTheDeclarationsHoldsItsNodes) {
     const nex_test::Parsed parsed = nex_test::parse_checked(std::string{kEveryConstruct});
     const nex::SyntaxTree& tree = parsed.result.tree;
@@ -816,14 +990,15 @@ TEST(DeclarationTree, TheReceiverOfEachMethodIsItsWord) {
                                                             "}\n");
     ASSERT_TRUE(parsed.result.diagnostics.empty());
     const nex::SyntaxTree& tree = parsed.result.tree;
-    constexpr std::array expected_struct{nex::Receiver::none, nex::Receiver::edit,
+    constexpr std::array kExpectedStruct{nex::Receiver::none, nex::Receiver::edit,
                                          nex::Receiver::take, nex::Receiver::read,
                                          nex::Receiver::static_fn};
-    constexpr std::array expected_interface{nex::Receiver::static_fn, nex::Receiver::read,
+    constexpr std::array kExpectedInterface{nex::Receiver::static_fn, nex::Receiver::read,
                                             nex::Receiver::take, nex::Receiver::edit,
                                             nex::Receiver::none};
-    expect_struct_receivers(tree, tree.items()[0], expected_struct);
-    expect_interface_receivers(tree, tree.items()[1], expected_interface);
+    ASSERT_EQ(tree.items().size(), 2U);
+    expect_struct_receivers(tree, tree.items()[0], kExpectedStruct);
+    expect_interface_receivers(tree, tree.items()[1], kExpectedInterface);
 }
 
 // An item with attributes is wrapped, one without is not, and the wrapper is never nested: the
@@ -843,6 +1018,24 @@ TEST(DeclarationTree, AnAttributedItemIsWrappedAndAPlainOneIsNot) {
     EXPECT_EQ(wrapper.span.end, tree.decl(attributed->inner).span.end);
     EXPECT_TRUE(std::holds_alternative<nex::StructId>(tree.decl(attributed->inner).data));
     EXPECT_TRUE(std::holds_alternative<nex::StructId>(tree.decl(tree.items()[1]).data));
+}
+
+// declaration_of and attributes_of hide the wrapper: an item with attributes gives its inner
+// declaration and its list, and one without gives itself and an empty list.
+TEST(DeclarationTree, DeclarationOfAndAttributesOfHideTheWrapper) {
+    const nex_test::Parsed parsed = nex_test::parse_checked("@a(1) @b\nstruct S { }\nenum E { }\n");
+    ASSERT_TRUE(parsed.result.diagnostics.empty());
+    const nex::SyntaxTree& tree = parsed.result.tree;
+    ASSERT_EQ(tree.items().size(), 2U);
+    const nex::DeclId wrapped = tree.items()[0];
+    const nex::DeclId plain = tree.items()[1];
+    EXPECT_NE(tree.declaration_of(wrapped), wrapped);
+    EXPECT_TRUE(
+        std::holds_alternative<nex::StructId>(tree.decl(tree.declaration_of(wrapped)).data));
+    EXPECT_EQ(tree.attributes_of(wrapped).size(), 2U);
+    EXPECT_EQ(tree.declaration_of(plain), plain);
+    EXPECT_TRUE(std::holds_alternative<nex::EnumId>(tree.decl(tree.declaration_of(plain)).data));
+    EXPECT_TRUE(tree.attributes_of(plain).empty());
 }
 
 // ----- Temporary: the malformed token gives two diagnostics -----

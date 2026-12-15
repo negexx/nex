@@ -312,8 +312,11 @@ constexpr std::array<Baseline, 3> kBaselines{{
      .empty_live_bytes = 0},
 }};
 
-// The baselines below depend on the size of the nodes: a larger node changes every figure. Step 8
-// re-records the baselines: change both together.
+// The baselines above depend on the size of the nodes: a larger node changes every figure. Step 8
+// did not re-record them: it added rows of its own for new workloads (kDeclarationBaselines) and a
+// table of the allocations of the eight workloads on the layout of step 8 (kRecordedAdjusted), and
+// left every row of commit 1 as it was. A change to a size below changes the figures of the rows
+// that depend on it, and the sizes and the rows are changed together.
 // DeclNode is 52 bytes, as on commit 1: FnDecl is 84 bytes and lives in the function arena, so the
 // declaration holds only an FnId. Binding is 32 bytes, so StmtNode is 52 (the statements are in no
 // baseline workload). ExprNode and TypeNode are unchanged: the match and the block handler of step
@@ -326,6 +329,20 @@ static_assert(sizeof(nex::StmtNode) == 52);
 static_assert(sizeof(nex::ExprNode) == 48);
 static_assert(sizeof(nex::TypeNode) == 36);
 static_assert(sizeof(nex::PatternNode) == 40);
+// The nodes that live out of line, in arenas of their own, so that DeclNode stays at 52 bytes (step
+// 6 for the function, step 8 for the others). The rows of the declaration workloads below depend on
+// them: change them with the recorded rows.
+static_assert(sizeof(nex::FnDecl) == 84);
+static_assert(sizeof(nex::FnSignature) == 72);
+static_assert(sizeof(nex::StructDecl) == 48);
+static_assert(sizeof(nex::EnumDecl) == 48);
+static_assert(sizeof(nex::InterfaceDecl) == 28);
+static_assert(sizeof(nex::ImplDecl) == 20);
+static_assert(sizeof(nex::MemberNode) == 60);
+static_assert(sizeof(nex::SigNode) == 92);
+static_assert(sizeof(nex::Field) == 32);
+static_assert(sizeof(nex::MethodDecl) == 8);
+static_assert(sizeof(nex::MethodSig) == 76);
 
 // A debug build of the MSVC library gives every container a pointer to its iterator checks.
 constexpr bool kContainersCheckIterators = sizeof(std::vector<int>) > 3 * sizeof(void*);
@@ -391,13 +408,13 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
 // The budget of a workload of at least kLargeTree nodes is the literal rule: one allocation for
 // each 100 nodes, 0.01 a node. A smaller tree has too few nodes for any layout to meet it, so its
 // budget is the growth bound, which counts every container that a parse grows:
-//   - the tree's: the five arenas, the items, and one pool for each kind of list (the size of
+//   - the tree's: the arenas (kArenas), the items, and one pool for each kind of list (the size of
 //     SyntaxTree::Pools, so a new kind of list raises the bound by its own term). The tree
 //     doubles each when it is full (make_room), so a container that ends with n elements has made
 //     at most 1 + ceil(log2(n + 1)) allocations;
 //   - the parser's, which grow by the library's factor (1.5 in the MSVC library and 2 in
-//     libstdc++, so the bound uses 1.5): the three scratch stacks, the parser's diagnostics and the
-//     merged diagnostics, that is at most 1 + ceil(log1.5(n + 1)) each;
+//     libstdc++, so the bound uses 1.5): the scratch stacks (kScratchStacks), the parser's
+//     diagnostics and the merged diagnostics, that is at most 1 + ceil(log1.5(n + 1)) each;
 //   - the buffer that the merge's stable_sort may take: one allocation.
 // n is the larger of the nodes that the parser created and the most elements that a container
 // holds at the end (the workloads that are small have no list longer than their node count). The
@@ -508,6 +525,39 @@ void expect_within_budget(const Measurement& measured) {
 TEST(StorageWorkloads, TheTreeAllocationsAreWithinTheBudgetOfTheirSize) {
     for (const Measurement& measured : measurements()) {
         expect_within_budget(measured);
+    }
+}
+
+// The growth bound above is an upper bound over every container that a parse can grow, with the
+// full count of the arenas and pools of the tree, so for a small tree it is far above what the
+// parse does (about 600 for the 256-node deep type, which makes 31): a layout that allocated once
+// for each node would still pass it. The adjusted allocations of the eight workloads on the layout
+// of step 8 are therefore recorded per build, and no workload may make more. The fixed overhead of
+// a parse of an empty file is subtracted first, as everywhere above, so the rows hold what each
+// workload itself costs: the fixed overhead was 149 allocations on msvc-stl with iterator debugging
+// on, and none on the two other builds, when the rows were recorded. A change of layout that makes
+// a workload allocate less lowers its row.
+struct RecordedAdjusted {
+    std::string_view build;
+    std::array<std::uint64_t, 8> adjusted;
+};
+
+constexpr std::array<RecordedAdjusted, 3> kRecordedAdjusted{{
+    {.build = "msvc-stl, iterator debugging on", .adjusted = {61, 62, 91, 61, 65, 31, 61, 17}},
+    {.build = "msvc-stl, iterator debugging off", .adjusted = {61, 62, 91, 61, 65, 31, 61, 8}},
+    {.build = "libstdc++", .adjusted = {61, 62, 91, 61, 65, 31, 61, 9}},
+}};
+
+TEST(StorageWorkloads, TheAdjustedAllocationsAreNoMoreThanTheRecordedOnes) {
+    const auto row = std::ranges::find(kRecordedAdjusted, kThisBuild, &RecordedAdjusted::build);
+    if (row == kRecordedAdjusted.end()) {
+        GTEST_SKIP() << "no row for the build " << kThisBuild;
+    }
+    const std::vector<Measurement>& all = measurements();
+    ASSERT_EQ(all.size(), row->adjusted.size());
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(account_of(all.at(index)).adjusted, row->adjusted.at(index));
     }
 }
 

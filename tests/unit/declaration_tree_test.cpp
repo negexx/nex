@@ -18,9 +18,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -49,6 +51,8 @@ enum class Fault : std::uint8_t {
     integer_with_path,
     missing_payload_type,
     empty_wrapper,
+    wrapper_ends_early,
+    method_function_listed_twice,
 };
 
 [[nodiscard]] std::uint32_t offset_of_needle(std::string_view needle, std::size_t occurrence) {
@@ -207,6 +211,9 @@ private:
         if (fault_ != Fault::wrapper_begins_late) {
             span.begin = offset_of_needle("@a", 0);
         }
+        if (fault_ == Fault::wrapper_ends_early) {
+            span.end -= 1;
+        }
         return tree_.add(nex::DeclNode{
             .span = span, .data = nex::AttributedDecl{.attributes = attributes, .inner = inner}});
     }
@@ -258,6 +265,12 @@ private:
         std::vector<nex::MemberId> methods{method};
         if (fault_ == Fault::impl_holds_field) {
             methods.push_back(field_member());
+        }
+        if (fault_ == Fault::method_function_listed_twice) {
+            methods.push_back(tree_.add(nex::MemberNode{
+                .span = at("pub fn h", 0, "{ }"),
+                .attributes = {},
+                .data = nex::MethodDecl{.receiver = nex::Receiver::none, .fn = fn}}));
         }
         const nex::ImplId id =
             tree_.add(nex::ImplDecl{.path = path_of({part("impl J", 5, 1)}),
@@ -353,17 +366,20 @@ TEST(DeclarationTree, TheDumpIsDeterministicAndNamesEveryNode) {
     }
 }
 
+// A struct, an enum, an interface and an impl hold an ID, as a function does, so a declaration is
+// no larger than before; the items of the hand-built tree are the four kinds, the first under its
+// attributes.
 TEST(DeclarationTree, ADeclarationHoldsItsPayloadOutOfLine) {
-    // A struct, an enum, an interface and an impl hold an ID, as a function does, so a declaration
-    // is no larger than before.
     static_assert(sizeof(nex::DeclNode) == 52);
-    EXPECT_TRUE(std::holds_alternative<nex::StructId>(nex::DeclData{nex::StructId{}}));
     const Planted planted = plant(Fault::none);
-    EXPECT_EQ(planted.tree.items().size(), 4U);
-    EXPECT_TRUE(std::holds_alternative<nex::AttributedDecl>(
-        planted.tree.decl(planted.tree.items()[0]).data));
-    EXPECT_TRUE(
-        std::holds_alternative<nex::EnumId>(planted.tree.decl(planted.tree.items()[1]).data));
+    const nex::SyntaxTree& tree = planted.tree;
+    ASSERT_EQ(tree.items().size(), 4U);
+    const auto* wrapper = std::get_if<nex::AttributedDecl>(&tree.decl(tree.items()[0]).data);
+    ASSERT_NE(wrapper, nullptr);
+    EXPECT_TRUE(std::holds_alternative<nex::StructId>(tree.decl(wrapper->inner).data));
+    EXPECT_TRUE(std::holds_alternative<nex::EnumId>(tree.decl(tree.items()[1]).data));
+    EXPECT_TRUE(std::holds_alternative<nex::InterfaceId>(tree.decl(tree.items()[2]).data));
+    EXPECT_TRUE(std::holds_alternative<nex::ImplId>(tree.decl(tree.items()[3]).data));
 }
 
 TEST(DeclarationTree, EveryPlantedFaultIsReported) {
@@ -387,6 +403,10 @@ TEST(DeclarationTree, EveryPlantedFaultIsReported) {
              .message = "has a path in an argument that is no path"},
         Case{.fault = Fault::missing_payload_type, .message = "names no type node #99"},
         Case{.fault = Fault::empty_wrapper, .message = "has no attribute"},
+        Case{.fault = Fault::wrapper_ends_early,
+             .message = "does not end where its declaration ends"},
+        Case{.fault = Fault::method_function_listed_twice,
+             .message = "MethodDecl #2 at offset 143: is reachable twice"},
     };
     for (const Case& planted_case : cases) {
         const Planted planted = plant(planted_case.fault);
@@ -396,16 +416,21 @@ TEST(DeclarationTree, EveryPlantedFaultIsReported) {
     }
 }
 
-TEST(DeclarationTree, TheDigestSeesEveryDeclarationField) {
-    const Planted base = plant(Fault::none);
-    EXPECT_EQ(nex_test::digest(base.tree), nex_test::digest(plant(Fault::none).tree));
-    // A different struct (a member listed twice) and a different attribute list give other digests.
-    EXPECT_NE(nex_test::digest(base.tree),
-              nex_test::digest(plant(Fault::member_listed_twice).tree));
-    EXPECT_NE(nex_test::digest(base.tree),
-              nex_test::digest(plant(Fault::arguments_without_parentheses).tree));
-    EXPECT_NE(nex_test::digest(base.tree), nex_test::digest(plant(Fault::integer_with_path).tree));
-    EXPECT_NE(nex_test::digest(base.tree), nex_test::digest(plant(Fault::impl_holds_field).tree));
+// The digest of a tree changes with each planted fault, which each change one thing in a different
+// node (a member, an attribute, an argument, a payload type, a wrapper's span, a shared function):
+// it is the same for the same tree and different for each of the others.
+TEST(DeclarationTree, TheDigestChangesWithEachPlantedChange) {
+    const std::uint64_t base = nex_test::digest(plant(Fault::none).tree);
+    EXPECT_EQ(base, nex_test::digest(plant(Fault::none).tree));
+    constexpr std::array kChanges{Fault::impl_holds_field,    Fault::impl_method_has_attribute,
+                                  Fault::wrapper_in_wrapper,  Fault::wrapper_begins_late,
+                                  Fault::member_listed_twice, Fault::arguments_without_parentheses,
+                                  Fault::integer_with_path,   Fault::empty_wrapper,
+                                  Fault::wrapper_ends_early,  Fault::method_function_listed_twice};
+    for (const Fault change : kChanges) {
+        EXPECT_NE(base, nex_test::digest(plant(change).tree))
+            << "fault " << static_cast<int>(change);
+    }
 }
 
 TEST(DeclarationTree, ARollbackRemovesEveryDeclarationArena) {

@@ -362,8 +362,9 @@ struct Outcome {
 };
 
 // A recursive descent parser for the grammar of the reference: the source file, imports, type
-// aliases, constants, functions, tests, compile-time asserts, types, expressions (match and the
-// block of a catch included), patterns, and blocks with their statements (if and for included).
+// aliases, constants, functions, structs, enums, interfaces and impls (with their members, methods
+// and attributes), tests, compile-time asserts, types, expressions (match and the block of a catch
+// included), patterns, and blocks with their statements (if and for included).
 //
 // A function takes a DepthGuard where a level of nesting opens, and each recursive function
 // carries the misc-no-recursion suppression line that cpp-style.md lists. The convention is in
@@ -566,15 +567,13 @@ private:
         if (!inner) {
             return stop();
         }
-        return tree_.add(
-            DeclNode{.span = span_from(first.begin),
-                     .data = AttributedDecl{.attributes = *attributes, .inner = *inner}});
+        const AttributedDecl wrapper{.attributes = *attributes, .inner = *inner};
+        return tree_.add(DeclNode{.span = span_from(first.begin), .data = wrapper});
     }
 
     // An item without attributes: [ "pub" ] ( import_decl | type_decl | const_decl | struct_decl |
     // enum_decl | interface_decl | fn_decl ) | impl_decl | test_decl | comptime_assert. A test, an
-    // impl and a compile-time assert take no pub. first is the token that
-    // begins it.
+    // impl and a compile-time assert take no pub. first is the token that begins it.
     [[nodiscard]] Parsed<DeclId> parse_plain_item(const Token& first) {
         bool pub = false;
         Token head = first;

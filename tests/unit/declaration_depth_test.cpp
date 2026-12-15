@@ -134,19 +134,25 @@ void expect_fits(const Parsed& parsed) {
 
 // The one diagnostic of a program that is too deep: NX0104 at the offset of its 257th level, on
 // line 1, and the item is an error declaration.
-void expect_stops_at(const Parsed& parsed, std::size_t offset) {
-    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+void expect_nesting_diagnostic(const Parsed& parsed, const nex::Diagnostic& diagnostic,
+                               std::size_t offset) {
     EXPECT_EQ(diagnostic.code, nex::kNestingTooDeep);
     const nex::Span span = std::get<nex::Span>(diagnostic.primary);
     EXPECT_EQ(span.begin, offset);
     EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
+}
+
+void expect_one_error_item(const Parsed& parsed) {
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
     EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(
         parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
 }
 
-TEST(DeclarationDepth, TheLimitIsTheOneOfTheGuard) { EXPECT_EQ(kLimit, 256U); }
+void expect_stops_at(const Parsed& parsed, std::size_t offset) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    expect_nesting_diagnostic(parsed, parsed.result.diagnostics.front(), offset);
+    expect_one_error_item(parsed);
+}
 
 // A declaration is no level: the first level inside it is the first of the limit, so 255 and 256
 // levels fit and 257 do not, in every place that a declaration holds a type, an expression or a
@@ -162,8 +168,8 @@ TEST(DeclarationDepth, EveryPlaceAcceptsTheLimitAndRejectsOneMore) {
     }
 }
 
-// The same chain of 100,000 levels in the three places where it is cheapest to build: a type, an
-// expression and a body. Each is one nesting error at the 257th level, and no crash.
+// The same chain of 100,000 levels in each of the seven places of kShapes. Each is one nesting
+// error at the 257th level, and no crash.
 TEST(DeclarationDepth, AChainOf100000LevelsIsOneNestingErrorAndNoCrash) {
     for (const Shape& shape : kShapes) {
         SCOPED_TRACE(std::string{shape.name});
@@ -259,6 +265,30 @@ TEST(DeclarationScale, AnItemOfTenThousandAttributesParses) {
         &parsed.result.tree.decl(parsed.result.tree.items()[0]).data);
     ASSERT_NE(wrapper, nullptr);
     EXPECT_EQ(parsed.result.tree.list(wrapper->attributes).size(), kMany);
+}
+
+TEST(DeclarationScale, AStructOfTenThousandAttributedFieldsParses) {
+    const Parsed parsed = parse_checked(
+        "struct S {\n" +
+        repeated(kMany, [](std::size_t i) { return std::format("    @a{}(1) x{}: u8,\n", i, i); }) +
+        "}\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(parsed.result.tree.items().size(), 1U);
+    EXPECT_EQ(parsed.result.tree.member_count(), kMany);
+}
+
+TEST(DeclarationScale, AnAttributeOfTenThousandArgumentsParses) {
+    const Parsed parsed = parse_checked(
+        "@a(" + repeated(kMany, [](std::size_t i) { return std::format("{}, ", i); }) +
+        ")\nstruct S { }\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    ASSERT_EQ(parsed.result.tree.items().size(), 1U);
+    const auto* wrapper = std::get_if<nex::AttributedDecl>(
+        &parsed.result.tree.decl(parsed.result.tree.items()[0]).data);
+    ASSERT_NE(wrapper, nullptr);
+    const auto attributes = parsed.result.tree.list(wrapper->attributes);
+    ASSERT_EQ(attributes.size(), 1U);
+    EXPECT_EQ(parsed.result.tree.list(attributes[0].args).size(), kMany);
 }
 
 TEST(DeclarationScale, AFileOfTenThousandStructsParses) {

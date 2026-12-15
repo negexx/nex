@@ -1564,11 +1564,9 @@ void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Con
     }
 }
 
-// The fields of a signature in order: the name, the generics, the parameters, and whether there is
-// a result, a from clause and a throws type.
-void digest_signature(Digest& hash, const SyntaxTree& tree, const nex::FnSignature& signature) {
-    hash.span(signature.name);
-    const nex::GenericParamList generics = tree.list(signature.generics);
+// The generic parameters of a list: the count, then each name and its constraint paths.
+void digest_generics(Digest& hash, const SyntaxTree& tree, nex::GenericListId handle) {
+    const nex::GenericParamList generics = tree.list(handle);
     hash.number(generics.size());
     for (const nex::GenericParam param : generics) {
         hash.span(param.name);
@@ -1578,6 +1576,13 @@ void digest_signature(Digest& hash, const SyntaxTree& tree, const nex::FnSignatu
             digest_path(hash, tree, constraint);
         }
     }
+}
+
+// The fields of a signature in order: the name, the generics, the parameters, and whether there is
+// a result, a from clause and a throws type.
+void digest_signature(Digest& hash, const SyntaxTree& tree, const nex::FnSignature& signature) {
+    hash.span(signature.name);
+    digest_generics(hash, tree, signature.generics);
     const nex::ParamList params = tree.list(signature.params);
     hash.number(params.size());
     for (const nex::Param param : params) {
@@ -1920,19 +1925,6 @@ void digest_conformance(Digest& hash, const SyntaxTree& tree,
     hash.number(conformance.has_value() ? 1U : 0U);
     if (conformance.has_value()) {
         digest_path(hash, tree, *conformance);
-    }
-}
-
-void digest_generics(Digest& hash, const SyntaxTree& tree, nex::GenericListId handle) {
-    const nex::GenericParamList generics = tree.list(handle);
-    hash.number(generics.size());
-    for (const nex::GenericParam param : generics) {
-        hash.span(param.name);
-        const std::span<const nex::Path> constraints = tree.list(param.constraints);
-        hash.number(constraints.size());
-        for (const nex::Path& constraint : constraints) {
-            digest_path(hash, tree, constraint);
-        }
     }
 }
 
