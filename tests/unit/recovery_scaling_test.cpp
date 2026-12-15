@@ -30,6 +30,7 @@
 #include "frontend/parser.hpp"
 #include "parse_fixture.hpp"
 #include "source_fixture.hpp"
+#include "storage_workloads.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -67,7 +68,7 @@ constexpr std::uint64_t kCheckedTokens = 12000;
 [[nodiscard]] Cost cost_of(std::string text) {
     const nex_test::Fixture counted = nex_test::make_fixture(text);
     const std::uint64_t tokens = nex::lex(counted.map, counted.id).value().tokens.size();
-    nex::ParseResult result = [&]() {
+    const nex::ParseResult result = [&] {
         if (tokens <= kCheckedTokens) {
             return nex_test::parse_checked(std::move(text)).result;
         }
@@ -254,6 +255,7 @@ constexpr std::array<std::size_t, 3> kFlatSizes{1000, 4000, 16000};
 // How the costs of every family were measured, once each: a flat family at its three sizes.
 [[nodiscard]] std::vector<Cost> flat_costs(const FlatFamily& family) {
     std::vector<Cost> costs;
+    costs.reserve(kFlatSizes.size());
     for (const std::size_t size : kFlatSizes) {
         costs.push_back(cost_of(family.build(size)));
     }
@@ -289,12 +291,7 @@ TEST(RecoveryScalingFlat, EveryFamilyIsLinearWithTheSameConstantAtEverySize) {
 // ----- The nested-failure family -----
 
 [[nodiscard]] std::string nested_failure(std::size_t depth, std::size_t inner_lines) {
-    std::string text = "fn f() {\n";
-    text += repeated(depth, "if a {\n");
-    text += repeated(inner_lines, "g(1, 2, 3)\n");
-    text += repeated(depth, "} else 1\n");
-    text += "}\n";
-    return text;
+    return nex_test::nested_failure_text(depth, inner_lines);
 }
 
 constexpr std::size_t kInnerLines = 2000;

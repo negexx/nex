@@ -56,10 +56,16 @@ inline constexpr std::size_t kNestedRepeats = 50;
 //  5. import lists:        import a.b.{x, y as z, w}
 //  6. one deep type:       255 levels of Option< ... >, in one alias (a small tree: 256 nodes)
 //  7. the deep type repeated: the same alias 50 times (12,800 nodes)
-//  8. an error in every item: the first one ends the parse, and the rest of the file is one error
-//                          declaration (until recovery exists). It makes 2 nodes today, so it
-//                          cannot show how allocations scale under recovery: revisit it after
-//                          step 10 (error recovery), when a parse goes on after an error.
+//  8. an error in every item: `type T = [u8; ]` 5,000 times. Since recovery (step 10b) each is an
+//                          error declaration with its own diagnostic, which no row of commit 1
+//                          describes: it is excluded from the comparisons with commit 1, and the
+//                          recovery workloads below (recovery_workloads) replace it.
+[[nodiscard]] inline Workload error_in_every_item_workload() {
+    return {.name = "error-in-every-item", .text = repeat_each(kErrorItems, [](std::size_t) {
+                                               return std::string{"type T = [u8; ]\n"};
+                                           })};
+}
+
 [[nodiscard]] inline std::vector<Workload> storage_workloads() {
     std::vector<Workload> workloads;
     workloads.push_back(
@@ -90,10 +96,56 @@ inline constexpr std::size_t kNestedRepeats = 50;
     workloads.push_back(
         {.name = "nested-255-repeated",
          .text = repeat_each(kNestedRepeats, [](std::size_t) { return deep_alias(); })});
+    workloads.push_back(error_in_every_item_workload());
+    return workloads;
+}
+
+// The reviewer's nested-failure family (step 10b): `fn f() {`, then `depth` lines `if a {`, then
+// `inner_lines` lines `g(1, 2, 3)`, then `depth` lines `} else 1`, then `}`. The `1` after `else`
+// fails the innermost `if`, then the one around it, and so on out to the function, and each failing
+// level scans again the tokens inside it.
+[[nodiscard]] inline std::string nested_failure_text(std::size_t depth, std::size_t inner_lines) {
+    std::string text = "fn f() {\n";
+    text += repeat_each(depth, [](std::size_t) { return std::string{"if a {\n"}; });
+    text += repeat_each(inner_lines, [](std::size_t) { return std::string{"g(1, 2, 3)\n"}; });
+    text += repeat_each(depth, [](std::size_t) { return std::string{"} else 1\n"}; });
+    text += "}\n";
+    return text;
+}
+
+// How deep and how long the nested-failure workload of the allocation test is: 64 levels of failing
+// `if` around 2,000 lines, about 18,000 tokens.
+inline constexpr std::size_t kNestedFailureDepth = 64;
+inline constexpr std::size_t kNestedFailureLines = 2000;
+
+// The workloads of error recovery (slice 3, step 10c), measured apart from the eight above, with
+// rows of their own (alloc_count_test.cpp), in a fixed order. Each of the first four has 5,000
+// regions, so that the figures are per region; the fifth has 64 regions and about 12,000 nodes.
+//  1. error-in-every-item:      `type T = [u8; ]`, 5,000 times (the builder of workload 8 above)
+//  2. error-in-every-statement: one function of 5,000 statements `let = 1`
+//  3. error-in-every-member:    5,000 structs `struct S { a: u8, b }`, each with a field with no
+//  type
+//  4. unclosed-bracket-in-every-item: `fn f(` and a good function, 5,000 times
+//  5. nested-failure:           the family above at depth kNestedFailureDepth
+[[nodiscard]] inline std::vector<Workload> recovery_workloads() {
+    std::vector<Workload> workloads;
+    workloads.push_back(error_in_every_item_workload());
     workloads.push_back(
-        {.name = "error-in-every-item", .text = repeat_each(kErrorItems, [](std::size_t) {
-                                            return std::string{"type T = [u8; ]\n"};
-                                        })});
+        {.name = "error-in-every-statement",
+         .text =
+             "fn f() {\n" +
+             repeat_each(kErrorItems, [](std::size_t) { return std::string{"    let = 1\n"}; }) +
+             "}\n"});
+    workloads.push_back(
+        {.name = "error-in-every-member", .text = repeat_each(kErrorItems, [](std::size_t) {
+                                              return std::string{"struct S { a: u8, b }\n"};
+                                          })});
+    workloads.push_back({.name = "unclosed-bracket-in-every-item",
+                         .text = repeat_each(kErrorItems, [](std::size_t) {
+                             return std::string{"fn f(\nfn ok() { }\n"};
+                         })});
+    workloads.push_back({.name = "nested-failure",
+                         .text = nested_failure_text(kNestedFailureDepth, kNestedFailureLines)});
     return workloads;
 }
 

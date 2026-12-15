@@ -28,6 +28,7 @@
 #include "frontend/syntax.hpp"
 #include "source_fixture.hpp"
 #include "storage_workloads.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 #include "syntax_check.hpp"
 
@@ -140,7 +141,30 @@ struct Measurement {
     std::uint64_t diagnostics_digest{};
     std::size_t diagnostics{};
     std::size_t items{};
+    // The recovery regions that the parser entered, and the bytes that the diagnostics hold: the
+    // vector's capacity of Diagnostic objects, and the heap bytes of their message, help and
+    // related lists (a message that fits the string's own buffer holds none).
+    std::uint64_t regions{};
+    std::uint64_t diagnostic_bytes{};
 };
+
+// The heap bytes of a string: none while it fits the buffer that a string has in itself, else its
+// capacity and the terminator.
+[[nodiscard]] std::uint64_t heap_bytes_of(const std::string& text) {
+    return text.capacity() > std::string{}.capacity() ? text.capacity() + 1 : 0;
+}
+
+// What the diagnostics of a parse keep: the vector of Diagnostic objects, and what each holds on
+// the heap.
+[[nodiscard]] std::uint64_t diagnostic_bytes_of(const std::vector<nex::Diagnostic>& diagnostics) {
+    std::uint64_t bytes = std::uint64_t{diagnostics.capacity()} * sizeof(nex::Diagnostic);
+    for (const nex::Diagnostic& diagnostic : diagnostics) {
+        bytes += heap_bytes_of(diagnostic.message);
+        bytes += diagnostic.help.has_value() ? heap_bytes_of(*diagnostic.help) : 0U;
+        bytes += std::uint64_t{diagnostic.related.capacity()} * sizeof(nex::RelatedLocation);
+    }
+    return bytes;
+}
 
 // The allocations that the parser, the tree and the diagnostics add to the lexer's own.
 [[nodiscard]] std::uint64_t tree_allocations(const Measurement& measured) noexcept {
@@ -184,11 +208,14 @@ struct Measurement {
     measured.diagnostics_digest = nex_test::diagnostics_digest(result.diagnostics);
     measured.diagnostics = result.diagnostics.size();
     measured.items = result.tree.items().size();
+    measured.regions = result.parse_stats.error_regions;
+    measured.diagnostic_bytes = diagnostic_bytes_of(result.diagnostics);
     return measured;
 }
 
 [[nodiscard]] std::vector<Measurement> measure_all(const std::vector<nex_test::Workload>& all) {
     std::vector<Measurement> measured;
+    measured.reserve(all.size());
     for (const nex_test::Workload& workload : all) {
         measured.push_back(measure(workload));
     }
@@ -211,10 +238,11 @@ struct Measurement {
 // The workload that recovery changes (slice 3 step 10b). Until step 10 the parser stopped at the
 // first error, so the file of 5,000 errors was one error declaration and two nodes, and its rows in
 // kExpected, kBaselines and the two recorded tables are those of that parse. With recovery it is
-// 5,000 items, 5,000 diagnostics and 10,000 nodes created, which no row of commit 1 describes: the
-// plan (amendment (f)) revisits the workload after step 10, and step 10c re-measures it. Until
-// then the rows of this index are neither compared nor re-recorded, and a test below pins what the
-// workload parses to now.
+// 5,000 items, 5,000 diagnostics and 10,000 nodes created, which no row of commit 1 describes. The
+// rows of this index are neither compared nor re-recorded (the commit-1 rows stay as they were),
+// and a test below pins what the workload parses to now. What the plan's amendment (f) asks for,
+// the allocations and bytes of a parse that goes on after an error, is measured by the recovery
+// workloads of step 10c (RecoveryWorkloads, at the end), with rows of their own.
 constexpr std::size_t kRevisitedWorkload = 7;
 
 [[nodiscard]] bool is_revisited(std::size_t index) noexcept { return index == kRevisitedWorkload; }
@@ -875,6 +903,228 @@ TEST(DeclarationWorkloads, ReportTheAllocationsAndTheLiveBytes) {
     for (const Measurement& measured : all) {
         std::println("{:<22} {} {}", measured.name, tree_allocations(measured),
                      measured.live_bytes);
+    }
+    SUCCEED();
+}
+
+// ----- The workloads of recovery (step 10c) -----
+//
+// The error-in-every-item workload of commit 1 is no longer comparable with its row (it made two
+// nodes then, and makes 10,000 now), and the amended pass rule (f) asks for its replacement: the
+// allocations and the bytes of a parse that goes on after an error. The five workloads of
+// recovery_workloads() have rows of their own, recorded at step 10c on the layout of that step:
+//   - the exact structure (regions, diagnostics, items, nodes created, digests);
+//   - per build, the adjusted allocations (raw less the fixed cost of a parse of an empty file, as
+//     in the accounting above; the iterator checks of the MSVC library with iterator debugging on
+//     add their blocks to the raw count, and so have a row of their own) and the net live bytes
+//     (live bytes less those of a parse of an empty file). A count or a size may be at most the row
+//     plus kCeilingSlackPercent percent: a row is a ceiling, and one that has to go up is a
+//     decision to take and to record, as for the rows above;
+//   - per region, for the four workloads of 5,000 regions: allocations, net live bytes and bytes
+//     of diagnostics (the Diagnostic objects and their message strings) for one region and one
+//     diagnostic, with one bound that holds for every build. They are the figures that the
+//     decision on bounded memory for an error-dense file (D6) takes, and are reported by
+//     ReportTheRecoveryWorkloads, with the extrapolation to a million regions.
+// What is allocated is what the tree and the diagnostics keep, plus the allocations that the parse
+// makes and frees again (the parser's own diagnostics, the message of each diagnostic, a
+// rolled-back region's lists), which only the allocation counts show, not the live bytes.
+constexpr std::size_t kRecoveryWorkloads = 5;
+// The workloads whose figures are per region: the first four, each with 5,000 regions.
+constexpr std::size_t kRegionWorkloads = 4;
+constexpr std::uint64_t kCeilingSlackPercent = 5;
+
+[[nodiscard]] const std::vector<Measurement>& recovery_measurements() {
+    static const std::vector<Measurement> all = measure_all(nex_test::recovery_workloads());
+    return all;
+}
+
+struct RecoveryExpected {
+    Expected structure;
+    std::uint64_t regions{};
+};
+
+constexpr std::array<RecoveryExpected, kRecoveryWorkloads> kRecoveryExpected{{
+    {.structure = {.name = "error-in-every-item",
+                   .tree_digest = 0x7e63c588924da20dULL,
+                   .diagnostics_digest = 0x4ddb9d2cde47408cULL,
+                   .items = 5000,
+                   .diagnostics = 5000,
+                   .nodes_created = 10000},
+     .regions = 5000},
+    {.structure = {.name = "error-in-every-statement",
+                   .tree_digest = 0xba7cdd0b05965f33ULL,
+                   .diagnostics_digest = 0xc2e529bb219702ccULL,
+                   .items = 1,
+                   .diagnostics = 5000,
+                   .nodes_created = 5003},
+     .regions = 5000},
+    {.structure = {.name = "error-in-every-member",
+                   .tree_digest = 0xd33a9cb799560062ULL,
+                   .diagnostics_digest = 0xf7444efb91a7b690ULL,
+                   .items = 5000,
+                   .diagnostics = 5000,
+                   .nodes_created = 15000},
+     .regions = 5000},
+    {.structure = {.name = "unclosed-bracket-in-every-item",
+                   .tree_digest = 0xfad13037bfe0c4adULL,
+                   .diagnostics_digest = 0x13938244e8269263ULL,
+                   .items = 10000,
+                   .diagnostics = 5000,
+                   .nodes_created = 20000},
+     .regions = 5000},
+    {.structure = {.name = "nested-failure",
+                   .tree_digest = 0x788e7a8571692fb1ULL,
+                   .diagnostics_digest = 0xbef7355cc1060118ULL,
+                   .items = 1,
+                   .diagnostics = 64,
+                   .nodes_created = 12195},
+     .regions = 64},
+}};
+
+// The figures of one build. A raw count differs by build because the MSVC library with iterator
+// debugging on gives each container a proxy block that it allocates again for every copy or move:
+// about 17 more allocations for each region (18.27 against 1.01), which are no allocation of the
+// tree or the parser. The other two builds make one allocation for each region, the message of its
+// diagnostic (a message longer than the string's own buffer). So the per-region figure has a row
+// for each build, in hundredths of an allocation, with about 5% above what was measured.
+struct RecoveryRow {
+    std::string_view build;
+    std::array<std::uint64_t, kRecoveryWorkloads> adjusted;
+    std::array<std::int64_t, kRecoveryWorkloads> net_live_bytes;
+    std::uint64_t allocations_per_region_hundredths;
+};
+
+constexpr std::array<RecoveryRow, 3> kRecoveryRows{{
+    {.build = "msvc-stl, iterator debugging on",
+     .adjusted = {91335, 91343, 91337, 91362, 1252},
+     .net_live_bytes = {1607857, 1515161, 1527901, 2787563, 745670},
+     .allocations_per_region_hundredths = 1918},
+    {.build = "msvc-stl, iterator debugging off",
+     .adjusted = {5056, 5064, 5058, 5083, 171},
+     .net_live_bytes = {1287833, 1195137, 1207877, 2467523, 741526},
+     .allocations_per_region_hundredths = 107},
+    {.build = "libstdc++",
+     .adjusted = {5048, 5048, 5050, 5075, 154},
+     .net_live_bytes = {1217716, 1190020, 1202760, 2407328, 740652},
+     .allocations_per_region_hundredths = 107},
+}};
+
+// The bounds per region and per diagnostic, for the four workloads of 5,000 regions, the same in
+// every build: the largest figure measured (557.5 live bytes for a region of the workload that
+// also keeps the good function after it, 224 bytes for a diagnostic with iterator debugging on)
+// and about 10% above it.
+constexpr std::int64_t kMostLiveBytesPerRegion = 620;
+constexpr std::uint64_t kMostDiagnosticBytes = 250;
+
+[[nodiscard]] constexpr std::uint64_t with_slack(std::uint64_t ceiling) noexcept {
+    return ceiling + (ceiling * kCeilingSlackPercent / 100);
+}
+
+[[nodiscard]] constexpr std::int64_t with_slack(std::int64_t ceiling) noexcept {
+    return ceiling + (ceiling * static_cast<std::int64_t>(kCeilingSlackPercent) / 100);
+}
+
+TEST(RecoveryWorkloads, EveryWorkloadParsesToItsRecordedStructure) {
+    const std::vector<Measurement>& all = recovery_measurements();
+    ASSERT_EQ(all.size(), kRecoveryExpected.size());
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        expect_expected(all.at(index), kRecoveryExpected.at(index).structure);
+        EXPECT_EQ(all.at(index).regions, kRecoveryExpected.at(index).regions) << all.at(index).name;
+    }
+}
+
+// The first workload is the one of commit 1 at index 7, and parses as the test of that index says.
+TEST(RecoveryWorkloads, TheFirstWorkloadIsTheErrorInEveryItemWorkloadOfCommit1) {
+    EXPECT_EQ(nex_test::recovery_workloads().front().text,
+              nex_test::storage_workloads().at(kRevisitedWorkload).text);
+    EXPECT_EQ(nex_test::recovery_workloads().front().name,
+              nex_test::storage_workloads().at(kRevisitedWorkload).name);
+}
+
+TEST(RecoveryWorkloads, TheAdjustedAllocationsAreWithinTheRecordedCeilings) {
+    const auto row = std::ranges::find(kRecoveryRows, kThisBuild, &RecoveryRow::build);
+    if (row == kRecoveryRows.end()) {
+        GTEST_SKIP() << "no row for the build " << kThisBuild;
+    }
+    const std::vector<Measurement>& all = recovery_measurements();
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(account_of(all.at(index)).adjusted, with_slack(row->adjusted.at(index)));
+    }
+}
+
+TEST(RecoveryWorkloads, TheNetLiveBytesAreWithinTheRecordedCeilings) {
+    const auto row = std::ranges::find(kRecoveryRows, kThisBuild, &RecoveryRow::build);
+    if (row == kRecoveryRows.end()) {
+        GTEST_SKIP() << "no row for the build " << kThisBuild;
+    }
+    const std::vector<Measurement>& all = recovery_measurements();
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(),
+                  with_slack(row->net_live_bytes.at(index)));
+    }
+}
+
+// One region costs at most so many allocations (the row of the build) and live bytes, and one
+// diagnostic so many bytes of its own (the Diagnostic object and its message): the figures that
+// the memory of an error-dense file is made of, per region, whatever the size of the file.
+TEST(RecoveryWorkloads, OneRegionAndOneDiagnosticCostAtMostTheRecordedFigures) {
+    const std::vector<Measurement>& all = recovery_measurements();
+    const auto row = std::ranges::find(kRecoveryRows, kThisBuild, &RecoveryRow::build);
+    for (std::size_t index = 0; index < kRegionWorkloads; ++index) {
+        const Measurement& measured = all.at(index);
+        SCOPED_TRACE(measured.name);
+        EXPECT_LE((measured.live_bytes - empty_live_bytes()),
+                  kMostLiveBytesPerRegion * static_cast<std::int64_t>(measured.regions));
+        EXPECT_LE(measured.diagnostic_bytes, kMostDiagnosticBytes * measured.diagnostics);
+        if (row != kRecoveryRows.end()) {
+            EXPECT_LE(account_of(measured).adjusted * 100,
+                      row->allocations_per_region_hundredths * measured.regions);
+        }
+    }
+}
+
+void print_recovery_row(const Measurement& measured) {
+    const Account account = account_of(measured);
+    const std::int64_t net = measured.live_bytes - empty_live_bytes();
+    const auto regions = static_cast<double>(measured.regions);
+    const double per_region_allocations = static_cast<double>(account.adjusted) / regions;
+    const double per_region_bytes = static_cast<double>(net) / regions;
+    const double per_diagnostic =
+        static_cast<double>(measured.diagnostic_bytes) /
+        static_cast<double>(std::max<std::size_t>(measured.diagnostics, 1));
+    std::println("{:<32} {:>7} {:>7} {:>8} {:>9} {:>8} {:>10} {:>9.2f} {:>10} {:>9.1f} {:>9.1f} "
+                 "{:>9.1f}",
+                 measured.name, measured.regions, measured.diagnostics, measured.nodes_created,
+                 account.raw, account.adjusted, net, per_region_allocations, measured.live_bytes,
+                 per_region_bytes, per_diagnostic, per_region_bytes * 1e6 / 1e6);
+}
+
+// Prints the table of the report: per workload the regions, the diagnostics, the allocations (raw
+// and adjusted), the net live bytes, the figures per region, the bytes that the diagnostics hold
+// for each diagnostic, and the extrapolation to a million regions (a file of a million error lines
+// at the same cost per region: the bytes for a region are the megabytes of 10^6 bytes for 10^6).
+TEST(RecoveryWorkloads, ReportTheRecoveryWorkloads) {
+    std::println(
+        "build: {}; fixed overhead of a parse (an empty file): {} allocations and {} bytes",
+        kThisBuild, fixed_allocations(), empty_live_bytes());
+    std::println("{:<32} {:>7} {:>7} {:>8} {:>9} {:>8} {:>10} {:>9} {:>10} {:>9} {:>9} {:>9}",
+                 "workload", "regions", "diag", "nodes", "raw", "adjusted", "net bytes",
+                 "alloc/reg", "live bytes", "bytes/reg", "bytes/dg", "MB per 1M");
+    for (const Measurement& measured : recovery_measurements()) {
+        print_recovery_row(measured);
+    }
+    for (const Measurement& measured : recovery_measurements()) {
+        std::println(
+            "{:<32} items {:>6} diagnostics {} nodes {} tree {:#018x} diagnostics {:#018x}",
+            measured.name, measured.items, measured.diagnostics, measured.nodes_created,
+            measured.tree_digest, measured.diagnostics_digest);
+    }
+    std::println("adjusted allocations and net live bytes, as the rows record them:");
+    for (const Measurement& measured : recovery_measurements()) {
+        std::println("{:<32} {} {}", measured.name, account_of(measured).adjusted,
+                     measured.live_bytes - empty_live_bytes());
     }
     SUCCEED();
 }
