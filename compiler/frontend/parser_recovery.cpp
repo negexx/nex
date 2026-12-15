@@ -123,7 +123,9 @@ void RegionScanner::close_brace() {
 // of a line, other than a boundary token, does not end a region: it is more likely a keyword used
 // where a name or an expression was wanted than the start of the next item. The token that the
 // parser failed at (past_error is false) ends a region only as a line break or a closing brace: a
-// keyword used as a name, as in `let type = 1`, does not cut the statement or the item in two.
+// keyword used as a name, as in `let type = 1`, does not cut the statement or the item in two. An
+// item with an unclosed brace of its expression (braced_item) also ends at the line break before a
+// token that ends a function body, whatever is open.
 bool RegionScanner::stops_at(const RecoveryTokens& source, RegionKind kind, std::size_t index,
                              bool past_error) const noexcept {
     const TokenKind token = source.kind_at(index);
@@ -133,6 +135,10 @@ bool RegionScanner::stops_at(const RecoveryTokens& source, RegionKind kind, std:
         return block_level || (past_error && source.ends_function_body(index));
     }
     if (past_error && source.is_boundary(index)) {
+        return true;
+    }
+    if (kind == RegionKind::braced_item && token == TokenKind::nl &&
+        source.ends_function_body(index + 1)) {
         return true;
     }
     return token == TokenKind::nl && braces_ == 0 && source.starts_item(index + 1);

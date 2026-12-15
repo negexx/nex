@@ -907,9 +907,8 @@ TEST(SyntaxSupport, AnErrorDeclThatIsNotTheLastItemIsValid) {
 [[nodiscard]] std::vector<std::string>
 recovery_messages_of(const nex_test::Fixture& fixture, const nex::SyntaxTree& tree,
                      std::span<const nex::Diagnostic> diagnostics, const nex::ParseStats& stats) {
-    const std::string_view text = fixture.map.text(fixture.id).value();
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
-    return nex_test::validate_recovery(tree, text, tokens, diagnostics, stats);
+    return nex_test::validate_recovery(tree, tokens, diagnostics, stats);
 }
 
 [[nodiscard]] nex::Diagnostic syntax_diagnostic_at(nex::Span span) {
@@ -1001,6 +1000,81 @@ TEST(SyntaxSupport, ASyntaxDiagnosticAtAMalformedTokenIsReported) {
     const std::vector<std::string> messages = recovery_messages_of(
         fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
     EXPECT_TRUE(reported(messages, "the syntax diagnostic at offset 9 is at a malformed token"))
+        << listing(messages);
+}
+
+// ----- The inverse: an error node has a reason to be there -----
+
+TEST(SyntaxSupport, AnErrorNodeAndNoDiagnosticAtAllIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, {}, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
+    EXPECT_TRUE(reported(messages, "the tree has an error node and the parse has no diagnostic"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, AnErrorExprAndNoDiagnosticAtAllIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const a = $");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId expression =
+        tree.add(nex::ExprNode{.span = range_in(10, 11), .data = nex::ErrorExpr{}});
+    tree.add_item(tree.add(nex::DeclNode{
+        .span = range_in(0, 11),
+        .data = nex::ConstDecl{
+            .pub = false, .name = range_in(6, 7), .type = std::nullopt, .init = expression}}));
+    const std::vector<std::string> messages =
+        recovery_messages_of(fixture, tree, {}, nex::ParseStats{});
+    EXPECT_TRUE(reported(messages, "the tree has an error node and the parse has no diagnostic"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, AnErrorNodeWithNoDiagnosticAndNoMalformedTokenIsReported) {
+    // The only diagnostic is a lexical one elsewhere, so the error node has no reason to be there.
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<nex::Diagnostic> planted{
+        diagnostic_at(span_in(fixture.id, 19, 20), "planted")};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
+    EXPECT_TRUE(reported(messages, "1 error nodes have no diagnostic and no malformed token, and "
+                                   "the parse counts 0 silent regions"))
+        << listing(messages);
+}
+
+// Two error nodes, the first with a diagnostic and the second the rest of the same mistake.
+[[nodiscard]] nex::SyntaxTree two_error_nodes(const nex_test::Fixture& fixture) {
+    nex::SyntaxTree tree{fixture.id};
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 10), .data = nex::ErrorDecl{}}));
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(11, 21), .data = nex::ErrorDecl{}}));
+    return tree;
+}
+
+TEST(SyntaxSupport, ASilentRegionThatTheParseCountsIsValid) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("import a.*\nimport b.*");
+    const nex::SyntaxTree tree = two_error_nodes(fixture);
+    const std::vector<nex::Diagnostic> planted{syntax_diagnostic_at(span_in(fixture.id, 9, 10))};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted,
+        nex::ParseStats{.tokens_skipped = 8, .error_regions = 2, .silent_regions = 1});
+    EXPECT_TRUE(messages.empty()) << listing(messages);
+    // Not counted, the second node is unexplained.
+    const std::vector<std::string> uncounted = recovery_messages_of(
+        fixture, tree, planted, nex::ParseStats{.tokens_skipped = 8, .error_regions = 2});
+    EXPECT_TRUE(reported(uncounted, "1 error nodes have no diagnostic and no malformed token, and "
+                                    "the parse counts 0 silent regions"))
+        << listing(uncounted);
+}
+
+TEST(SyntaxSupport, MoreSilentRegionsThanRegionsThatExplainThemAreReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("import a.*\nimport b.*");
+    const nex::SyntaxTree tree = two_error_nodes(fixture);
+    const std::vector<nex::Diagnostic> planted{syntax_diagnostic_at(span_in(fixture.id, 9, 10))};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted,
+        nex::ParseStats{.tokens_skipped = 8, .error_regions = 2, .silent_regions = 2});
+    EXPECT_TRUE(reported(
+        messages, "2 silent regions, and 1 error nodes with a diagnostic or a malformed token"))
         << listing(messages);
 }
 

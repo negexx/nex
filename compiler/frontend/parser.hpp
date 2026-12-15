@@ -47,6 +47,12 @@ struct ParseStats {
     // at an end of file that already had one, so the syntax diagnostics are at most this many, and
     // the error nodes of the tree at most this many.
     std::uint64_t error_regions{};
+    // Of those, the regions that began at a token that cannot follow an item or a statement that
+    // held a region of its own already (a diagnostic or a malformed token), and have no diagnostic
+    // for that reason: the rest of the
+    // same mistake, as the `garbage` of `fn a() { let = 1 }  garbage`. A region with no diagnostic
+    // otherwise holds a malformed token, whose NX0101 is the diagnostic.
+    std::uint64_t silent_regions{};
 };
 
 struct ParseResult {

@@ -36,7 +36,11 @@
 // exactly ParseStats::tokens_skipped; there are no more error nodes and no more syntax diagnostics
 // (NX0102, NX0103, NX0104) than ParseStats::error_regions; every syntax diagnostic lies inside an
 // error node, or at the first token after one (the line break or the token that ended its region),
-// and none is at the begin of a malformed token; and the diagnostics are in ascending order.
+// and none is at the begin of a malformed token; and the diagnostics are in ascending order. The
+// inverse holds too: a tree with an error node of any kind has a diagnostic, and each error node
+// (ErrorDecl, ErrorStmt) holds a malformed token or a syntax diagnostic, or is one of the
+// ParseStats::silent_regions (the rest of a mistake that the region before it reported), of which
+// there are no more than error nodes with a diagnostic or a malformed token.
 //
 // digest and diagnostics_digest are a 64-bit rolling hash (FNV-1a) of the tree and of the
 // diagnostics. The digest of a tree is the counts, then each node reached from items() in
@@ -76,9 +80,8 @@ validate_diagnostics(std::string_view text, std::span<const nex::Token> tokens,
 
 // The problems of the error nodes and of the diagnostics of a parse together, as messages.
 [[nodiscard]] std::vector<std::string>
-validate_recovery(const nex::SyntaxTree& tree, std::string_view text,
-                  std::span<const nex::Token> tokens, std::span<const nex::Diagnostic> diagnostics,
-                  const nex::ParseStats& stats);
+validate_recovery(const nex::SyntaxTree& tree, std::span<const nex::Token> tokens,
+                  std::span<const nex::Diagnostic> diagnostics, const nex::ParseStats& stats);
 
 // A structural digest of a tree: its counts, then every node reached from items() in pre-order,
 // with the kind, span, ID and children (and the list elements) of each.

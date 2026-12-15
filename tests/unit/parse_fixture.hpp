@@ -117,8 +117,7 @@ template <typename ParseOnce>
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
     expect_no_problems(validate_syntax(first.tree, source, tokens, fixture.id));
     expect_no_problems(validate_diagnostics(source, tokens, first.diagnostics));
-    expect_no_problems(
-        validate_recovery(first.tree, source, tokens, first.diagnostics, first.parse_stats));
+    expect_no_problems(validate_recovery(first.tree, tokens, first.diagnostics, first.parse_stats));
     return Parsed{.fixture = std::move(fixture), .result = std::move(first)};
 }
 

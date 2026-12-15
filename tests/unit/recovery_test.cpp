@@ -381,7 +381,7 @@ TEST(RecoveryUnclosedBody, EveryTokenThatEndsAFunctionBodyIsPinned) {
         Ender{.source = "fn g() { }", .found = "`fn`"},
         Ender{.source = "pub fn g() { }", .found = "`pub`"},
         Ender{.source = "@a fn g() { }", .found = "`@`"},
-        Ender{.source = "test \"t\" { }", .found = "a name"},
+        Ender{.source = "test \"t\" { }", .found = "`test`"},
     };
     EXPECT_EQ(rows.size(), nex::kFunctionBodyEnderKinds.size() + 1U);
     for (const Ender& row : rows) {
@@ -401,7 +401,7 @@ TEST(RecoveryUnclosedBody, EveryTokenThatEndsATypeBodyIsPinned) {
         Ender{.source = "type T = u8", .found = "`type`"},
         Ender{.source = "const x = 1", .found = "`const`"},
         Ender{.source = "comptime assert(true)", .found = "`comptime`"},
-        Ender{.source = "test \"t\" { }", .found = "a name"},
+        Ender{.source = "test \"t\" { }", .found = "`test`"},
     };
     EXPECT_EQ(rows.size(), nex::kTypeBodyEnderKinds.size() + 1U);
     for (const std::string_view head :
@@ -451,7 +451,7 @@ TEST(RecoveryUnclosedBody, AnOperandThatIsWantedEndsTheBodyAtAnEnderAndAKeywordA
 TEST(RecoveryUnclosedBody, ATestItemInsideAnOpenCallEndsTheBodyAndATestNameDoesNot) {
     const Parsed item = parse_checked("fn a() {\n  f(\ntest \"t\" { }\n");
     EXPECT_EQ(diagnostics_of(item),
-              (std::vector<std::string>{"NX0102 3:1 expected an expression, found a name"}));
+              (std::vector<std::string>{"NX0102 3:1 expected an expression, found `test`"}));
     EXPECT_EQ(outline(item, true),
               (std::vector<std::string>{"ErrorDecl 0..13", "TestDecl 14..26", "BlockStmt 23..26"}));
     // `test` alone is a name, so a call that holds it is valid.
@@ -470,6 +470,174 @@ TEST(RecoveryUnclosedBody, AStaleBracketInAnUnclosedBraceDoesNotHideTheItemsAfte
                  .nodes = {"ErrorDecl 0..13", "FnDecl 14..24", "BlockStmt 21..24", "FnDecl 25..35",
                            "BlockStmt 32..35"},
                  .diagnostics = {"NX0102 3:1 expected an expression, found `fn`"}});
+}
+
+// ----- An unclosed brace of a constant -----
+
+// The `{` of a struct literal or a match in a constant is not closed, and items follow. Spec: the
+// independent valid items still parse. The tokens that end a function body end the brace too, so
+// there is one NX0102 at the first of them ("expected `}`"), the constant is one error declaration
+// up to it, and the items that follow parse. (The brace is read as a body of the module: see
+// Body::module_brace in parser.cpp, and braced_item in parser_recovery.hpp for the scan.)
+TEST(RecoveryUnclosedBrace, AStructLiteralOfAConstantEndsAtTheNextItem) {
+    expect_case({.name = "h",
+                 .source = "const c = Foo {\n    x: 1\n\nfn good() { }\nfn good2() { }",
+                 .nodes = {"ErrorDecl 0..24", "FnDecl 26..39", "BlockStmt 36..39", "FnDecl 40..54",
+                           "BlockStmt 51..54"},
+                 .diagnostics = {"NX0102 4:1 expected `}`, found `fn`"}});
+}
+
+TEST(RecoveryUnclosedBrace, AMatchOfAConstantEndsAtTheNextItem) {
+    expect_case({.name = "l",
+                 .source = "const c = match x {\n    .a => 1\n\nfn good() { }\nfn good2() { }",
+                 .nodes = {"ErrorDecl 0..31", "FnDecl 33..46", "BlockStmt 43..46", "FnDecl 47..61",
+                           "BlockStmt 58..61"},
+                 .diagnostics = {"NX0102 4:1 expected `}`, found `fn`"}});
+}
+
+TEST(RecoveryUnclosedBrace, AStructLiteralInAFunctionIsOneDiagnosticForOneMistake) {
+    // The function is one error declaration up to the `fn`, and both functions after it parse.
+    expect_case({.name = "j",
+                 .source = "fn a() {\n  let c = Foo {\n    x: 1\n\nfn good() { }\nfn good2() { }",
+                 .nodes = {"ErrorDecl 0..33", "FnDecl 35..48", "BlockStmt 45..48", "FnDecl 49..63",
+                           "BlockStmt 60..63"},
+                 .diagnostics = {"NX0102 5:1 expected `}`, found `fn`"}});
+}
+
+TEST(RecoveryUnclosedBrace, EveryTokenThatStartsAnItemEndsTheBrace) {
+    const std::array rows{
+        Ender{.source = "pub fn good() { }", .found = "`pub`"},
+        Ender{.source = "@inline fn good() { }", .found = "`@`"},
+        Ender{.source = "struct S { }", .found = "`struct`"},
+        Ender{.source = "enum E { A }", .found = "`enum`"},
+        Ender{.source = "interface I { }", .found = "`interface`"},
+        Ender{.source = "impl I for S { }", .found = "`impl`"},
+        Ender{.source = "import a", .found = "`import`"},
+        Ender{.source = "type T = u8", .found = "`type`"},
+        Ender{.source = "test \"t\" { }", .found = "`test`"},
+    };
+    for (const std::string_view head :
+         {"const c = Foo {\n  x: 1\n\n", "const c = match x {\n  .a => 1\n\n",
+          "fn a() {\n  let c = Foo {\n  x: 1\n\n"}) {
+        for (const Ender& row : rows) {
+            SCOPED_TRACE(std::string{head} + std::string{row.source});
+            for (const std::string& text :
+                 {std::string{head} + std::string{row.source} + "\nfn after() { }\n",
+                  with_crlf(std::string{head} + std::string{row.source} + "\nfn after() { }\n")}) {
+                const Parsed parsed = parse_checked(text);
+                ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+                EXPECT_EQ(parsed.result.diagnostics.front().message,
+                          std::format("expected `}}`, found {}", row.found));
+                EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+                EXPECT_EQ(parsed.result.tree.items().size(), 3U);
+                EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
+                EXPECT_EQ(outline(parsed, false).front(), "ErrorDecl");
+            }
+        }
+    }
+}
+
+TEST(RecoveryUnclosedBrace, AnUnclosedParenthesisInsideTheBraceDoesNotHideTheNextItem) {
+    // The lexer's rule R is off inside a brace, so the `(` is still open at the next item: the
+    // item that starts there ends the brace where an expression is wanted.
+    expect_case(
+        {.name = "nested paren",
+         .source = "const c = Foo {\n x: f(1,\n\nstruct S { }\nfn after() { }\n",
+         .nodes = {"ErrorDecl 0..24", "StructDecl 26..38", "FnDecl 39..53", "BlockStmt 50..53"},
+         .diagnostics = {"NX0102 4:1 expected an expression, found `struct`"}});
+}
+
+TEST(RecoveryUnclosedBrace, AnErrorInsideTheBraceEndsItAtTheNextItemToo) {
+    // The mistake is skipped, not an unclosed brace: the scan stops at the line break before the
+    // item.
+    expect_case({.name = "skip",
+                 .source = "const c = Foo {\n x: 1 +* 2\n\npub fn good() { }\n",
+                 .nodes = {"ErrorDecl 0..26", "FnDecl 28..45", "BlockStmt 42..45"},
+                 .diagnostics = {"NX0102 2:8 expected an expression, found `*`"}});
+}
+
+TEST(RecoveryUnclosedBrace, TheBraceThatIsOpenAtTheEndOfTheFileIsReportedOnce) {
+    expect_case(
+        {.name = "eof struct literal",
+         .source = "const c = Foo {\n x: 1\n",
+         .nodes = {"ErrorDecl 0..21"},
+         .diagnostics = {"NX0102 3:1 expected `,`, a line break or `}`, found the end of the "
+                         "file"}});
+    expect_case(
+        {.name = "eof match",
+         .source = "const c = match x {\n .a => 1\n",
+         .nodes = {"ErrorDecl 0..28"},
+         .diagnostics = {"NX0102 3:1 expected `,`, a line break or `}`, found the end of the "
+                         "file"}});
+}
+
+// A documented limitation: where a field name is wanted, a keyword that starts an item ends the
+// brace, even when the literal is balanced. The constant is one error declaration up to the `{`,
+// and the rest of the line, `fn: 1 }`, is a region of its own: two diagnostics for the one
+// mistake. (A keyword is never a field name, so the mistake is rare.)
+TEST(RecoveryUnclosedBrace, AKeywordAsAFieldNameInABalancedLiteralIsTwoRegions) {
+    const Parsed parsed = parse_checked("const c = Foo { fn: 1 }\nfn after() { }\n");
+    EXPECT_EQ(parsed.result.diagnostics.size(), 2U);
+    EXPECT_EQ(parsed.result.tree.items().size(), 3U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 2U);
+}
+
+// ----- Limitations that are documented, and pinned so that a change of them is seen -----
+
+// An error region has the diagnostic, and the rest of the same mistake has none: a token that
+// cannot follow a statement or an item that held a region of its own is a silent error node
+// (counted in ParseStats::silent_regions). The tokens that follow `}` on the same line are such a
+// rest, and so is a valid item on the same line: the parser needs no line break between the region
+// and what follows it, but a complete item after a region is swallowed when it does not start the
+// line.
+TEST(RecoveryLimits, TokensAfterTheClosingBraceOfAFunctionWithARegionAreASilentErrorDeclaration) {
+    // `garbage` is a silent ErrorDecl: one diagnostic for the function, and `fn b` parses.
+    expect_case({.name = "d",
+                 .source = "fn a() {\n    let = 1\n}  garbage\nfn b() { }\n",
+                 .nodes = {"FnDecl 0..22", "BlockStmt 7..22", "ErrorStmt 13..20",
+                           "ErrorDecl 24..31", "FnDecl 32..42", "BlockStmt 39..42"},
+                 .diagnostics = {"NX0102 2:9 expected a name, found `=`"}});
+    const Parsed parsed = parse_checked("fn a() {\n    let = 1\n}  garbage\nfn b() { }\n");
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 2U);
+    EXPECT_EQ(parsed.result.parse_stats.silent_regions, 1U);
+}
+
+TEST(RecoveryLimits, AValidItemOnTheLineOfAFunctionWithARegionIsSwallowedSilently) {
+    // The valid `fn b() { }` after the `}` on the same line is part of the silent ErrorDecl: the
+    // parser needs the line break that the lexer only emits at the end of a line.
+    expect_case({.name = "o",
+                 .source = "fn a() { let = 1 } fn b() { }\nfn c() { }\n",
+                 .nodes = {"FnDecl 0..18", "BlockStmt 7..18", "ErrorStmt 9..16", "ErrorDecl 19..29",
+                           "FnDecl 30..40", "BlockStmt 37..40"},
+                 .diagnostics = {"NX0102 1:14 expected a name, found `=`"}});
+    const Parsed parsed = parse_checked("fn a() { let = 1 } fn b() { }\nfn c() { }\n");
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 2U);
+    EXPECT_EQ(parsed.result.parse_stats.silent_regions, 1U);
+}
+
+// A method of an impl with no closing brace: the `fn` ends the method as it ends a function body
+// (the `fn pub @` enders), so the impl ends there, the two methods that follow are functions of the
+// module, and the `}` that was the impl's is a stray token of its own: two diagnostics for the one
+// missing `}`. Recovery of a member is out of scope (a broken member is the whole declaration).
+TEST(RecoveryLimits, AMethodWithNoClosingBraceEndsTheImplAndLeavesAStrayBrace) {
+    expect_case(
+        {.name = "c",
+         .source = "impl X for Y {\n    fn a() {\n        let x = 1\n\n    fn b() { }\n"
+                   "    fn c() { }\n}\nfn d() { }\n",
+         .nodes = {"ErrorDecl 0..45", "FnDecl 51..61", "BlockStmt 58..61", "FnDecl 66..76",
+                   "BlockStmt 73..76", "ErrorDecl 77..78", "FnDecl 79..89", "BlockStmt 86..89"},
+         .diagnostics = {"NX0102 5:5 expected `}`, found `fn`",
+                         "NX0102 7:1 expected a line break or the end of the file, found `}`"}});
+}
+
+// There is no ErrorArm node: an arm that cannot be read makes the constant one error declaration,
+// up to the end of the line of the failure (here the arm after the `+` at the line break), and the
+// item after it parses.
+TEST(RecoveryLimits, ABrokenMatchArmMakesTheWholeConstantOneErrorDeclaration) {
+    expect_case({.name = "r",
+                 .source = "const c = match x {\n  .a => 1 +\n  .b => 2\n}\nfn ok() { }\n",
+                 .nodes = {"ErrorDecl 0..43", "FnDecl 44..55", "BlockStmt 52..55"},
+                 .diagnostics = {"NX0102 3:6 expected `,`, a line break or `}`, found `=>`"}});
 }
 
 // ----- What recovery leaves alone -----

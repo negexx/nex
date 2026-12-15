@@ -2241,15 +2241,130 @@ void check_syntax_diagnostic(const nex::Span& span, std::span<const nex::Span> r
     }
 }
 
+// Whether a malformed token of the lexer lies in the span: its NX0101 is the diagnostic of the
+// node.
+[[nodiscard]] bool holds_malformed_token(const nex::Span& region,
+                                         std::span<const nex::Token> tokens) {
+    auto token =
+        std::ranges::upper_bound(tokens, region.begin, std::ranges::less{}, &nex::Token::begin);
+    if (token != tokens.begin() && std::prev(token)->end > region.begin) {
+        --token;
+    }
+    for (; token != tokens.end() && token->begin < region.end; ++token) {
+        if (token->kind == nex::TokenKind::error) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The inverse of the rule that a diagnostic lies in an error node: every error node (ErrorDecl,
+// ErrorStmt) has a reason to be there. It holds a syntax diagnostic (its own, in it or at the token
+// after it), or a malformed token, or it is one of the silent regions that the parser counts: the
+// rest of a mistake that a region before it has reported. A silent region follows a region that
+// has a diagnostic or a malformed token, so there are no more of them than of those.
+void check_silent_regions(std::span<const nex::Span> regions, std::span<const nex::Token> tokens,
+                          std::span<const nex::Diagnostic> diagnostics,
+                          const nex::ParseStats& stats, std::vector<std::string>& problems) {
+    std::vector<bool> has_diagnostic(regions.size(), false);
+    for (const nex::Diagnostic& diagnostic : diagnostics) {
+        const auto* span = std::get_if<nex::Span>(&diagnostic.primary);
+        if (span == nullptr || !is_syntax_code(diagnostic.code)) {
+            continue;
+        }
+        const auto holder =
+            std::ranges::upper_bound(regions, span->begin, std::ranges::less{}, &nex::Span::begin);
+        if (holder == regions.begin()) {
+            continue;
+        }
+        // The region that holds the offset, and the one before it, at whose end the diagnostic may
+        // be (a body that is not closed is reported at the token that ends it, which is also the
+        // first token of the next region). The earlier one takes the diagnostic if it has none.
+        auto last = static_cast<std::size_t>(std::prev(holder) - regions.begin());
+        const bool inside = span->begin < regions[last].end;
+        const std::optional<std::size_t> before =
+            inside ? (last > 0 ? std::optional<std::size_t>{last - 1} : std::nullopt)
+                   : std::optional<std::size_t>{last};
+        const bool at_end_of_before =
+            before.has_value() && span->begin <= next_token_begin(tokens, regions[*before].end);
+        if (at_end_of_before && !has_diagnostic[*before]) {
+            has_diagnostic[*before] = true;
+        } else if (inside) {
+            has_diagnostic[last] = true;
+        } else if (at_end_of_before) {
+            has_diagnostic[*before] = true;
+        }
+    }
+    std::uint64_t explained = 0;
+    std::uint64_t unexplained = 0;
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        if (has_diagnostic[index] || holds_malformed_token(regions[index], tokens)) {
+            ++explained;
+        } else {
+            ++unexplained;
+        }
+    }
+    if (unexplained > stats.silent_regions) {
+        problems.push_back(std::format("{} error nodes have no diagnostic and no malformed token, "
+                                       "and the parse counts {} silent regions",
+                                       unexplained, stats.silent_regions));
+    }
+    if (stats.silent_regions > explained) {
+        problems.push_back(std::format(
+            "{} silent regions, and {} error nodes with a diagnostic or a malformed token",
+            stats.silent_regions, explained));
+    }
+}
+
+// Whether the tree holds an error node of any kind.
+[[nodiscard]] bool has_error_node(const SyntaxTree& tree) {
+    const auto any_error = [](std::uint32_t count, const auto& is_error) {
+        for (std::uint32_t index = 0; index < count; ++index) {
+            if (is_error(index)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    return any_error(tree.decl_count(),
+                     [&tree](std::uint32_t index) {
+                         return std::holds_alternative<nex::ErrorDecl>(
+                             tree.decl(DeclId{.index = index}).data);
+                     }) ||
+           any_error(tree.stmt_count(),
+                     [&tree](std::uint32_t index) {
+                         return std::holds_alternative<nex::ErrorStmt>(
+                             tree.stmt(StmtId{.index = index}).data);
+                     }) ||
+           any_error(tree.expr_count(),
+                     [&tree](std::uint32_t index) {
+                         return std::holds_alternative<nex::ErrorExpr>(
+                             tree.expr(ExprId{.index = index}).data);
+                     }) ||
+           any_error(tree.type_count(),
+                     [&tree](std::uint32_t index) {
+                         return std::holds_alternative<nex::ErrorType>(
+                             tree.type(TypeId{.index = index}).data);
+                     }) ||
+           any_error(tree.pattern_count(), [&tree](std::uint32_t index) {
+               return std::holds_alternative<nex::ErrorPattern>(
+                   tree.pattern(PatternId{.index = index}).data);
+           });
+}
+
 }  // namespace
 
-std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_view text,
+std::vector<std::string> validate_recovery(const SyntaxTree& tree,
                                            std::span<const nex::Token> tokens,
                                            std::span<const nex::Diagnostic> diagnostics,
                                            const nex::ParseStats& stats) {
     std::vector<std::string> problems;
     const std::vector<nex::Span> regions = skipped_regions(tree);
     check_regions(regions, tokens, stats, problems);
+    check_silent_regions(regions, tokens, diagnostics, stats, problems);
+    if (diagnostics.empty() && has_error_node(tree)) {
+        problems.emplace_back("the tree has an error node and the parse has no diagnostic");
+    }
     std::uint64_t syntax_diagnostics = 0;
     std::uint32_t previous = 0;
     for (const nex::Diagnostic& diagnostic : diagnostics) {
@@ -2271,7 +2386,6 @@ std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_v
         problems.push_back(std::format("{} syntax diagnostics, and the parse entered {} regions",
                                        syntax_diagnostics, stats.error_regions));
     }
-    static_cast<void>(text);
     return problems;
 }
 

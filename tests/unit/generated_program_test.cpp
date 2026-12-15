@@ -146,9 +146,10 @@ void check_ranges(const nex::ParseResult& first, const nex_test::Fixture& fixtur
     }
     // The error nodes and the diagnostics of the recovery: disjoint nodes that stand for the tokens
     // counted as skipped, and each syntax diagnostic in or at the start of one, none at a
-    // malformed token.
-    for (std::string& problem : nex_test::validate_recovery(first.tree, source, tokens,
-                                                            first.diagnostics, first.parse_stats)) {
+    // malformed token; and the inverse: each error node has a diagnostic, a malformed token, or is
+    // a counted silent region.
+    for (std::string& problem :
+         nex_test::validate_recovery(first.tree, tokens, first.diagnostics, first.parse_stats)) {
         analysis.problems.push_back("recovery: " + std::move(problem));
     }
 }

@@ -108,6 +108,10 @@ enum class RegionKind : std::uint8_t {
     // An item of the module: the region ends at the line break before an item start with no brace
     // open, or at a boundary token at any depth.
     item,
+    // An item whose expression is open at an unclosed brace (a struct literal or a match of a
+    // constant): as an item, and the region also ends at a line break before a token that ends a
+    // function body, inside any brace. No such token starts a line of a struct literal or a match.
+    braced_item,
     // A statement of a block: the region ends before the line break at the block's own depth, or
     // before the closing brace of the block, or at a token that ends a function body.
     statement,

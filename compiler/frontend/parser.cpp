@@ -58,8 +58,10 @@ constexpr std::string_view kExpectedPattern = "a pattern";
 enum class FailureKind : std::uint8_t { skip, end_of_body };
 
 // What the parser is directly inside, for the unclosed body rule: the tokens that end a body depend
-// on it (parser_recovery.hpp). A block is a function body wherever it is.
-enum class Body : std::uint8_t { none, type_body, function_body };
+// on it (parser_recovery.hpp). A block is a function body wherever it is. A module brace is the
+// `{` of a struct literal or a match that is not inside a block or a type body (that of a
+// constant): the tokens of a function body end it when it is not closed.
+enum class Body : std::uint8_t { none, type_body, function_body, module_brace };
 
 // The result of a parsing function: what it parsed, or that an error was reported.
 template <typename T> using Parsed = std::expected<T, Stop>;
@@ -445,7 +447,8 @@ public:
         const ParseStats stats{.cursor_steps = cursor_.steps(),
                                .nodes_created = nodes_created(),
                                .tokens_skipped = tokens_skipped_,
-                               .error_regions = error_regions_};
+                               .error_regions = error_regions_,
+                               .silent_regions = silent_regions_};
         return Outcome{
             .tree = std::move(tree_), .diagnostics = std::move(diagnostics_), .stats = stats};
     }
@@ -480,10 +483,11 @@ private:
     // How a token reads in a message: the spelling of a keyword or punctuation token, the kind of
     // thing for a name or a literal. A malformed token (whose bytes may not be valid UTF-8) is
     // never described: no syntax diagnostic is made at one, its NX0101 is the diagnostic.
-    [[nodiscard]] std::string describe(const Token& token) const {
+    [[nodiscard]] std::string describe(const Token& token, bool item_start = false) const {
         switch (token.kind) {
             case Kind::ident:
-                return "a name";
+                // `test` before a string starts an item, as a keyword does, where one ends a body.
+                return item_start && tokens_.starts_test(cursor_.index()) ? "`test`" : "a name";
             case Kind::int_lit:
             case Kind::float_lit:
             case Kind::string_lit:
@@ -503,6 +507,7 @@ private:
     [[nodiscard]] bool ends_body_here() const noexcept {
         switch (body_) {
             case Body::function_body:
+            case Body::module_brace:
                 return tokens_.ends_function_body(cursor_.index());
             case Body::type_body:
                 return tokens_.ends_type_body(cursor_.index());
@@ -510,6 +515,12 @@ private:
                 return false;
         }
         std::unreachable();
+    }
+
+    // What the parser is inside after the `{` of a struct literal or a match: the body that holds
+    // it, and for a constant (outside every body) a module brace.
+    [[nodiscard]] Body brace_body() const noexcept {
+        return body_ == Body::none ? Body::module_brace : body_;
     }
 
     // The word `test` and a string, in an open body, where an operand is wanted: the item that
@@ -537,6 +548,7 @@ private:
     // ruined: its NX0101 is the diagnostic.
     [[nodiscard]] std::unexpected<Stop> fail_silently() {
         failure_ = FailureKind::skip;
+        failed_body_ = body_;
         return stop();
     }
 
@@ -544,7 +556,7 @@ private:
     // start of a statement or a member, or where an expression of the body cannot go on.
     [[nodiscard]] std::unexpected<Stop> report_unclosed_body() {
         const std::unexpected<Stop> failure =
-            report(Problem::unexpected_token, cursor_.peek(), "`}`");
+            report(Problem::unexpected_token, cursor_.peek(), "`}`", true);
         failure_ = FailureKind::end_of_body;
         return failure;
     }
@@ -554,8 +566,10 @@ private:
     // up. No diagnostic is made at a malformed token (the lexer reported it), nor at the end of the
     // file when one is there already, so a region has at most one diagnostic.
     [[nodiscard]] std::unexpected<Stop> report(Problem problem, const Token& token,
-                                               std::string_view expected = {}) {
+                                               std::string_view expected = {},
+                                               bool ends_body = false) {
         failure_ = failure_of(problem, token, expected);
+        failed_body_ = body_;
         if (token.kind == Kind::error || (token.kind == Kind::eof && eof_reported_)) {
             return stop();
         }
@@ -564,7 +578,9 @@ private:
         std::string message;
         switch (problem) {
             case Problem::unexpected_token:
-                message = std::format("expected {}, found {}", expected, describe(token));
+                message =
+                    std::format("expected {}, found {}", expected,
+                                describe(token, ends_body || failure_ == FailureKind::end_of_body));
                 break;
             case Problem::not_a_place:
                 // The token is the assignment operator: the left side is the place it assigns to.
@@ -710,6 +726,7 @@ private:
     void report_separator(const Token& next, std::uint64_t regions_before,
                           std::string_view wanted) {
         if (error_regions_ != regions_before && next.kind != Kind::eof) {
+            ++silent_regions_;
             static_cast<void>(fail_silently());
             return;
         }
@@ -741,7 +758,11 @@ private:
         const std::size_t error_index = cursor_.index();
         std::size_t resume = error_index;
         if (failure_ == FailureKind::skip) {
-            const Scan scan = scanner_.scan(tokens_, kind, region.first_index, error_index);
+            const RegionKind scanned =
+                kind == RegionKind::item && failed_body_ == Body::module_brace
+                    ? RegionKind::braced_item
+                    : kind;
+            const Scan scan = scanner_.scan(tokens_, scanned, region.first_index, error_index);
             cursor_.charge(scan.looks);
             resume = scan.resume;
         }
@@ -2160,8 +2181,12 @@ private:
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_struct_literal(std::uint32_t begin, const Path& path) {
         cursor_.advance();
+        const BodyScope scope{body_, brace_body()};
         Gathered<FieldInit> fields{scratch_fields_};
         while (cursor_.peek().kind != Kind::r_brace) {
+            if (ends_body_here()) {
+                return report_unclosed_body();
+            }
             const Parsed<Token> name = expect_name();
             if (!name || !expect(Kind::colon, "`:`")) {
                 return stop();
@@ -2241,8 +2266,12 @@ private:
         if (!scrutinee || !expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, brace_body()};
         Gathered<Arm> arms{scratch_arms_};
         while (cursor_.peek().kind != Kind::r_brace) {
+            if (ends_body_here()) {
+                return report_unclosed_body();
+            }
             const Parsed<Arm> arm = parse_arm();
             if (!arm) {
                 return stop();
@@ -2786,11 +2815,14 @@ private:
     std::uint64_t tokens_skipped_ = 0;
     std::uint64_t rolled_back_ = 0;
     std::uint64_t error_regions_ = 0;
+    std::uint64_t silent_regions_ = 0;
     // Recovery: the scanner that finds where a region ends, how the last failure ends, and what the
     // parser is directly inside.
     RegionScanner scanner_;
     FailureKind failure_ = FailureKind::skip;
     Body body_ = Body::none;
+    // What the parser was inside at the last failure: the scan of the region depends on it.
+    Body failed_body_ = Body::none;
     // Set when a diagnostic was reported at the end of the file, so no second one comes there.
     bool eof_reported_ = false;
     // Set from an error region at the item level to the next line break that the item loop takes:

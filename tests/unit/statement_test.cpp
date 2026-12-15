@@ -12,8 +12,10 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace {
 
@@ -566,9 +568,6 @@ TEST(StatementExpressions, CallsAreAcceptedAndOtherExpressionsAreNx0103) {
 
 // ----- Items -----
 
-// TEMPORARY (step 10): a malformed token where a line break is expected is reported twice, by the
-// lexer (NX0101) and by the parser (NX0102), at the same offset. Recovery removes the second one.
-// Both diagnostics are pinned here, so the step that removes it has to change this test.
 // A line break may come before the result and the throws clause, and not before from: a from on
 // the next line ends the signature there, and its line is an error.
 TEST(StatementFunctions, LineBreaksAroundTheSignatureTokens) {
@@ -647,6 +646,28 @@ TEST(StatementForms, ABareReturnAndAThrowWithoutAValue) {
     for (const Rejected& row : rejected) {
         expect_rejected(row);
     }
+}
+
+// A throw with no value, and a statement after it that is no call: two statements, two regions.
+// The throw is one error statement with the NX0102 at its line break; `x` is a statement of its own
+// that is no call (NX0103), and an error statement of its own. Two mistakes, two diagnostics.
+TEST(StatementForms, AThrowWithoutAValueBeforeAStatementThatIsNoCallIsTwoRegions) {
+    const nex_test::Parsed parsed = nex_test::parse_checked(in_body("throw\n    x"));
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    EXPECT_EQ(parsed.result.diagnostics[0].code, kNx0102);
+    EXPECT_EQ(parsed.result.diagnostics[0].message, "expected an expression, found a line break");
+    EXPECT_EQ(parsed.result.diagnostics[1].code, kNx0103);
+    EXPECT_EQ(parsed.result.diagnostics[1].message, kNx0103Message);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 2U);
+    EXPECT_EQ(parsed.result.tree.items().size(), 1U);
+    std::size_t error_statements = 0;
+    for (std::uint32_t index = 0; index < parsed.result.tree.stmt_count(); ++index) {
+        error_statements += std::holds_alternative<nex::ErrorStmt>(
+                                parsed.result.tree.stmt(nex::StmtId{.index = index}).data)
+                                ? 1U
+                                : 0U;
+    }
+    EXPECT_EQ(error_statements, 2U);
 }
 
 // A line that starts with an operator does not continue the line before it: the new statement

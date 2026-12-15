@@ -3168,6 +3168,8 @@ An NX0102 diagnostic is reported at the line of the first token that cannot cont
 if p == Point { x: 1 } { }       // rejected (NX0102): reported at the :, because x: 1 is not a statement
 ```
 
+A token that the lexer rejected (a malformed token, NX0101) never gets an NX0102 of its own: its NX0101 is its diagnostic, and the parser reads it as one operand, name, type or pattern, or ends the statement or the item at it. After the first syntax error in an item or a statement, the rest of that item or statement produces no further diagnostic: a compiler reports one NX0102 for it, and goes on at the next item or statement.
+
 An NX0101 diagnostic is reported at one place, by case.
 
 | Malformed token | Reported at |
