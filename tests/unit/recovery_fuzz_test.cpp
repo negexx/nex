@@ -1,8 +1,8 @@
 // The recovery of the parser on text that is not a program (slice 3, step 10c): a seeded fuzz test.
 //
-// 20,000 inputs from one std::mt19937_64 with a fixed seed, reduced by remainder (a standard
-// distribution is not specified to the bit, so the same seed gives the same inputs on every
-// standard library). Six families, in the proportions of kPlan:
+// 20,000 inputs (four parts of 5,000) from std::mt19937_64 generators with a fixed seed, reduced by
+// remainder (a standard distribution is not specified to the bit, so the same seed gives the same
+// inputs on every standard library). Six families, in the proportions of kPlan:
 //   - random bytes: every byte value, NUL, bytes that are not UTF-8;
 //   - weird bytes: line breaks of every kind (LF, CR LF, a lone CR), a byte order mark in the
 //     middle of the text, NUL, truncated, overlong and surrogate UTF-8, mixed with words;
@@ -89,7 +89,11 @@ constexpr std::uint32_t kSeedLow = 0x46555A5A;
     return Rng{seed};
 }
 
-constexpr std::size_t kInputs = 20000;
+// 20,000 inputs, in four parts of 5,000 with a sequence of their own (the variant of make_rng), so
+// that CTest runs the four tests side by side: the run is a quarter of the time on a machine with
+// cores to spare, and the same inputs whatever the order.
+constexpr std::size_t kInputsPerPart = 5000;
+constexpr std::uint32_t kParts = 4;
 // At most this many failing inputs are listed, each with its text.
 constexpr std::size_t kMostReported = 5;
 // How many generated programs the shuffles draw from, seeds 1 to this.
@@ -101,10 +105,11 @@ constexpr std::size_t kMostWindowTokens = 100;
 constexpr std::size_t kMostLines = 30;
 constexpr std::size_t kMostBytes = 120;
 
-// The least that the run must reach, so that it is not vacuous: error nodes in at least 30% of the
-// inputs and two regions or more in at least 1,000 (the run reaches about twice as many).
-constexpr std::size_t kLeastWithErrorNodes = kInputs * 30 / 100;
-constexpr std::size_t kLeastWithTwoRegions = 1000;
+// The least that each part must reach, so that it is not vacuous: error nodes in at least 30% of
+// its inputs and two regions or more in at least 250 (1,000 in the four parts; each part reaches
+// about twice as many).
+constexpr std::size_t kLeastWithErrorNodes = kInputsPerPart * 30 / 100;
+constexpr std::size_t kLeastWithTwoRegions = 250;
 // The codes that some input must give (NX0104 needs 257 levels, which no soup has).
 constexpr std::array<std::uint16_t, 3> kCodesReached{101, 102, 103};
 
@@ -561,15 +566,17 @@ void report_failure(std::size_t index, const Input& input, const Analysis& analy
     }
 }
 
-void print_seen(const Seen& seen) {
-    std::println("recovery fuzz: {} inputs, seed NEX-FUZZ", kInputs);
+void print_seen(std::uint32_t part, const Seen& seen) {
+    std::println("recovery fuzz, part {} of {}: {} inputs, seed NEX-FUZZ", part + 1, kParts,
+                 kInputsPerPart);
     std::println("  diagnostics per input: 0: {}, 1: {}, 2: {}, 3 or more: {}",
                  seen.by_diagnostics[0], seen.by_diagnostics[1], seen.by_diagnostics[2],
                  seen.by_diagnostics[3]);
     std::println("  inputs with error nodes: {} ({:.1f}%), with 2 or more regions: {}, with "
                  "recovery breaks of the lexer: {}",
                  seen.with_error_nodes,
-                 100.0 * static_cast<double>(seen.with_error_nodes) / static_cast<double>(kInputs),
+                 100.0 * static_cast<double>(seen.with_error_nodes) /
+                     static_cast<double>(kInputsPerPart),
                  seen.with_two_regions, seen.with_recovery_breaks);
     for (const auto& [code, count] : seen.with_code) {
         std::println("  inputs with NX{:04}: {}", code, count);
@@ -590,9 +597,9 @@ void print_seen(const Seen& seen) {
 
 // ----- The fuzz -----
 
-void run_fuzz(Seen& seen) {
-    Rng rng = make_rng(0);
-    for (std::size_t index = 0; index < kInputs; ++index) {
+void run_fuzz(std::uint32_t part, Seen& seen) {
+    Rng rng = make_rng(part);
+    for (std::size_t index = 0; index < kInputsPerPart; ++index) {
         const Input input = input_at(index, rng);
         const Analysis analysis = analyse(input.text);
         note(input, analysis, seen);
@@ -602,12 +609,12 @@ void run_fuzz(Seen& seen) {
     }
 }
 
-// The run reaches the recovery: error nodes in at least 30% of the inputs, two regions or more in
-// at least 1,000, every count of diagnostics, every family, and the codes that a soup can give.
+// A part reaches the recovery: error nodes in at least 30% of the inputs, two regions or more in
+// at least 250, every count of diagnostics, every family, and the codes that a soup can give.
 void expect_the_counts_reach_the_recovery(const Seen& seen) {
     const std::size_t total =
         std::ranges::fold_left(seen.by_diagnostics, std::size_t{0}, std::plus<>{});
-    EXPECT_EQ(total, kInputs);
+    EXPECT_EQ(total, kInputsPerPart);
     EXPECT_GE(seen.with_error_nodes, kLeastWithErrorNodes);
     EXPECT_GE(seen.with_two_regions, kLeastWithTwoRegions);
     EXPECT_GT(seen.with_recovery_breaks, 0U);
@@ -629,20 +636,43 @@ void expect_the_run_is_not_vacuous(Seen& seen) {
     expect_every_family_and_code_is_reached(seen);
 }
 
-TEST(RecoveryFuzz, TwentyThousandInputsKeepEveryPropertyOfTheParser) {
-    ASSERT_FALSE(corpus_texts().empty());
-    ASSERT_EQ(program_texts().size(), kPrograms);
-    Seen seen;
-    EXPECT_NO_THROW(run_fuzz(seen));
-    print_seen(seen);
-    EXPECT_EQ(seen.failed, 0U);
-    expect_the_run_is_not_vacuous(seen);
-    // The work stays inside the bounds of the generated tests (analyse checks each input; these
-    // are the largest of the run).
+// The work stays inside the bounds of the generated tests (analyse checks each input; these are the
+// largest of the part).
+void expect_the_work_is_bounded(const Seen& seen) {
     EXPECT_LE(seen.most_steps.numerator(),
               (kStepsPerToken * seen.most_steps.denominator()) + kWorkSlack);
     EXPECT_LE(seen.most_nodes.numerator(),
               (kNodesPerToken * seen.most_nodes.denominator()) + kWorkSlack);
+}
+
+// Runs the part into what it saw. Nothing may throw.
+void run_part(std::uint32_t part, Seen& seen) { EXPECT_NO_THROW(run_fuzz(part, seen)); }
+
+void expect_part_keeps_every_property(std::uint32_t part) {
+    ASSERT_FALSE(corpus_texts().empty());
+    ASSERT_EQ(program_texts().size(), kPrograms);
+    Seen seen;
+    run_part(part, seen);
+    print_seen(part, seen);
+    EXPECT_EQ(seen.failed, 0U);
+    expect_the_run_is_not_vacuous(seen);
+    expect_the_work_is_bounded(seen);
+}
+
+TEST(RecoveryFuzz, TheFirstFiveThousandInputsKeepEveryPropertyOfTheParser) {
+    expect_part_keeps_every_property(0);
+}
+
+TEST(RecoveryFuzz, TheSecondFiveThousandInputsKeepEveryPropertyOfTheParser) {
+    expect_part_keeps_every_property(1);
+}
+
+TEST(RecoveryFuzz, TheThirdFiveThousandInputsKeepEveryPropertyOfTheParser) {
+    expect_part_keeps_every_property(2);
+}
+
+TEST(RecoveryFuzz, TheFourthFiveThousandInputsKeepEveryPropertyOfTheParser) {
+    expect_part_keeps_every_property(3);
 }
 
 // ----- The inputs themselves -----
@@ -710,17 +740,24 @@ void note_bytes(std::string_view text, BytesSeen& seen) {
 }
 
 TEST(RecoveryFuzzInputs, TheInputsHoldTheBytesTheFamiliesPromise) {
-    Rng rng = make_rng(0);
     BytesSeen seen;
-    for (std::size_t index = 0; index < kInputs; ++index) {
-        note_bytes(input_at(index, rng).text, seen);
+    for (std::uint32_t part = 0; part < kParts; ++part) {
+        Rng rng = make_rng(part);
+        for (std::size_t index = 0; index < kInputsPerPart; ++index) {
+            note_bytes(input_at(index, rng).text, seen);
+        }
     }
-    EXPECT_TRUE(seen.not_utf8);
-    EXPECT_TRUE(seen.nul);
-    EXPECT_TRUE(seen.bom_inside);
-    EXPECT_TRUE(seen.crlf);
-    EXPECT_TRUE(seen.lone_cr);
-    EXPECT_TRUE(seen.lf);
+    const std::array<std::pair<std::string_view, bool>, 6> promised{{
+        {"bytes that are not UTF-8", seen.not_utf8},
+        {"a NUL", seen.nul},
+        {"a byte order mark in the middle", seen.bom_inside},
+        {"a CR LF", seen.crlf},
+        {"a lone CR", seen.lone_cr},
+        {"an LF", seen.lf},
+    }};
+    for (const auto& [what, found] : promised) {
+        EXPECT_TRUE(found) << "no input has " << what;
+    }
 }
 
 // ----- The fuzz can fail -----
