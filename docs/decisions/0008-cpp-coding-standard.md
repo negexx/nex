@@ -38,3 +38,7 @@ Follow-up:
 ## Verification
 
 `corpus_lint_test` builds with no warning and passes under MSVC `cl` 19.51, `clang-cl` 23.1.7, `g++` 15.2 and `clang++` 23.1.7 with the sets in the contract. `corpus_lint.cpp` and `corpus_lint_test.cpp` are clang-format and clang-tidy clean. The command line tool gave the same output and exit code as the version before the change on all 30 fixture directories with each of the three registries. These are results of the standard applied to one tool of about 640 lines and its test. They say nothing about compiler code, and no measurement was taken.
+
+## Amendment 15 December 2026
+
+The Context statement that `corpus_lint` is the one C++ the repository has now was true on 13 December 2026. It is no longer true. The repository also has the `nex_support` library under `compiler/support/`, the `nex` driver under `tools/nex/`, and unit and end-to-end tests under `tests/unit/` and `tests/e2e/`. The checker is three files: `corpus_lint.cpp`, `corpus_lint.hpp` and `corpus_lint_test.cpp`. This decision and the [contract](../contracts/cpp-style.md) apply to all of it. The text above is kept as it was written.

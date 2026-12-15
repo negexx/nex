@@ -2,6 +2,7 @@
 // json.md names, the escape table, parse-back of ill-formed text, and validation against
 // docs/contracts/diagnostics.schema.json with negative controls that prove the check can fail.
 // Each golden string is the whole document, character for character.
+#include "parse_document.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"
@@ -49,10 +50,7 @@ namespace fs = std::filesystem;
     return nex::render_json(nex::SourceMap{}, diagnostics);
 }
 
-// Parses a document without exceptions. The caller checks is_discarded before it reads the result.
-[[nodiscard]] nlohmann::json parse_document(std::string_view text) {
-    return nlohmann::json::parse(text, nullptr, false);
-}
+using nex_test::parse_document;
 
 // The message of the first diagnostic of a document.
 [[nodiscard]] std::string first_message(const nlohmann::json& document) {
