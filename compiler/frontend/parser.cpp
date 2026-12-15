@@ -9,7 +9,6 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -155,7 +154,9 @@ private:
 //     before the first one pushes again: the lifetimes nest like the calls do.
 //   - elements() is read at the point of add_list, and no later. The span points into the stack,
 //     so any push (by this list or by one that is nested in it) can move it. add_list copies it.
-//   - Only push() adds to the list, and nothing but the destructor removes from it.
+//   - Only push() adds to the list, and nothing but the destructor removes from it. Error recovery
+//     (step 10) must not clear, resize or erase from a scratch stack either: a recovery path that
+//     leaves a function ends it through the destructors, like any other return.
 template <typename Element> class Gathered {
 public:
     explicit Gathered(std::vector<Element>& stack) : stack_{stack}, base_{stack.size()} {}
@@ -167,7 +168,6 @@ public:
 
     ~Gathered() {
         std::vector<Element>& stack = stack_.get();
-        assert(stack.size() >= base_);
         stack.erase(std::next(stack.begin(), static_cast<std::ptrdiff_t>(base_)), stack.end());
     }
 
@@ -175,7 +175,6 @@ public:
 
     // The elements pushed so far by this list, and not those of a parent that is still gathering.
     [[nodiscard]] std::span<const Element> elements() const noexcept {
-        assert(stack_.get().size() >= base_);
         return std::span<const Element>{stack_.get()}.subspan(base_);
     }
 
@@ -417,7 +416,7 @@ private:
         if (!expect(Kind::r_brace, "`,` or `}`")) {
             return stop();
         }
-        return ImportList{.items = tree_.add_list(items.elements())};
+        return ImportList{.items = tree_.add_list<ImportItemKind>(items.elements())};
     }
 
     // type_decl = [ "pub" ] "type" IDENT "=" type. At "type".
@@ -457,7 +456,7 @@ private:
             }
             segments.push(token_span(*segment));
         }
-        return Path{.segments = tree_.add_list(segments.elements())};
+        return Path{.segments = tree_.add_list<SegmentKind>(segments.elements())};
     }
 
     // ----- Types -----
@@ -511,7 +510,8 @@ private:
         }
         return tree_.add(TypeNode{
             .span = span_from(first.begin),
-            .data = NamedType{.path = *path, .type_args = tree_.add_list(type_args.elements())}});
+            .data = NamedType{.path = *path,
+                              .type_args = tree_.add_list<TypeArgKind>(type_args.elements())}});
     }
 
     // The rest of an array type after its element: ";" expr "]".

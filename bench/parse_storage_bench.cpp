@@ -136,6 +136,20 @@ struct Spread {
     return Spread{.median = median_of(seconds) * 1e6, .min = low * 1e6, .max = high * 1e6};
 }
 
+// What one parse of a workload gives, which does not depend on how the tree is stored: the tokens
+// and the nodes of the tree. Two builds that disagree on it were not given the same input, or do
+// not parse alike, and their times are not comparable.
+struct Check {
+    std::uint64_t tokens{};
+    std::uint64_t nodes{};
+};
+
+[[nodiscard]] Check check_of(const nex_test::Fixture& fixture) {
+    const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
+    const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id).value();
+    return Check{.tokens = lexed.tokens.size(), .nodes = parsed.tree.node_count()};
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -201,6 +215,16 @@ int main(int argc, char** argv) {
         print_row(name, "destroy", spread_of(destroy[index]));
         print_row(name, "total", spread_of(total[index]));
     }
+    // One row for each workload, the same for every build and every run. The script that compares
+    // two builds refuses to compare them when these rows differ.
+    std::println("\nWhat a parse of each workload gives (the same for any layout)");
+    for (std::size_t index = 0; index < workloads.size(); ++index) {
+        const Check check = check_of(fixtures[index]);
+        std::println("check {:<22} tokens {} nodes {}", workloads[index].name, check.tokens,
+                     check.nodes);
+    }
+    // The sum depends on how many repetitions the clock chose, so it differs from run to run: it is
+    // printed only so that the work is read and cannot be dropped.
     std::println("\nchecksum {} (read so that the work is not dropped)", checksum);
     return 0;
 }

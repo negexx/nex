@@ -27,20 +27,27 @@ namespace nex {
 // sense of the std::ranges concepts but not a Cpp17 one (the reference is not an lvalue), and it
 // has no member type names: the difference type is the result of the difference of two iterators,
 // and the value type is given by the specialization of std::indirectly_readable_traits below.
+//
+// Use the std::ranges forms with it and with a view: std::ranges::next, prev, advance, distance and
+// the algorithms. The legacy std::next and std::advance read std::iterator_traits, which for this
+// iterator says "input iterator" (the reference is not an lvalue), so they step one at a time
+// where the ranges forms jump.
 template <typename Codec> class LocalListIterator {
 public:
     using Stored = std::span<const typename Codec::Local>::iterator;
+    // What operator* and operator[] give: the element, by value, rebuilt with the file.
+    using Reference = Codec::Value;
 
     constexpr LocalListIterator() noexcept = default;
 
     constexpr LocalListIterator(Stored position, FileId file) noexcept
         : position_{position}, file_{file} {}
 
-    [[nodiscard]] constexpr auto operator*() const noexcept {
+    [[nodiscard]] constexpr Reference operator*() const noexcept {
         return Codec::decode(*position_, file_);
     }
 
-    [[nodiscard]] constexpr auto operator[](std::ptrdiff_t offset) const noexcept {
+    [[nodiscard]] constexpr Reference operator[](std::ptrdiff_t offset) const noexcept {
         return Codec::decode(position_[offset], file_);
     }
 
@@ -141,6 +148,10 @@ template <typename Codec>
 
 // The value type of an iterator of a list view is the value of its codec. The standard lets a
 // program specialize this trait for its own iterator, which names no member type in the iterator.
+namespace std {
+
 template <typename Codec>
-struct std::indirectly_readable_traits<nex::LocalListIterator<Codec>>
-    : std::indirectly_readable_traits<const typename Codec::Value*> {};
+struct indirectly_readable_traits<nex::LocalListIterator<Codec>>
+    : indirectly_readable_traits<const typename Codec::Value*> {};
+
+}  // namespace std

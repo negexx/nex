@@ -8,9 +8,15 @@
 // default handle. A pool only grows at its end and is cut back at its end, which is what makes a
 // rollback of the tree cheap.
 //
-// The kind of a list is its codec: the type that says how an element is stored (Local) and read
-// (Value). ListId<Codec> is a type of its own for each codec, so a handle of one kind cannot be
-// used for another, and each codec names one pool of the tree. A codec has
+// A kind of list is a ListKind<Tag, Codec>: a tag type that only names the kind (declare it with
+// `struct Tag;`) and the codec of its elements. ListId<Kind> is a type of its own for each kind,
+// and the tree has one pool for each kind, so
+//   - two kinds never share a handle type or a pool, even when they hold the same element type or
+//     use the same codec: the tags differ, and a handle of one kind does not convert to the handle
+//     of another;
+//   - a kind that has no pool in the tree's tuple does not compile.
+// What a handle does not tell is which tree it came from, or whether the tree has been rolled back
+// past it: that is the tree's contains(), for the tree at hand. A codec has
 //   Local  the stored type,
 //   Value  the type that an element is read as,
 //   static constexpr Local encode(const Value&) noexcept,
@@ -21,12 +27,16 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <array>
 #include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <ranges>
 #include <span>
+#include <tuple>
+#include <type_traits>
 #include <vector>
 
 namespace nex {
@@ -56,11 +66,27 @@ template <typename Element> void make_room(std::vector<Element>& elements, std::
     }
 }
 
+// The position of a type in a std::tuple of types. It is the size of the tuple when the type is not
+// there, which the caller rejects.
+template <typename T, typename Tuple> struct IndexIn;
+
+template <typename T, typename... Ts> struct IndexIn<T, std::tuple<Ts...>> {
+    [[nodiscard]] static consteval std::size_t find() noexcept {
+        const std::array<bool, sizeof...(Ts)> same{std::is_same_v<T, Ts>...};
+        return static_cast<std::size_t>(std::ranges::find(same, true) - same.begin());
+    }
+};
+
 }  // namespace tree_storage
+
+// A kind of list: the tag that names it and the codec of its elements.
+template <typename Tag, typename ElementCodec> struct ListKind {
+    using Codec = ElementCodec;
+};
 
 // A handle to a list of one tree, read with SyntaxTree::list. Like an ID, a handle means something
 // only with its tree.
-template <typename Codec> struct ListId {
+template <typename Kind> struct ListId {
     std::uint32_t first{};
     std::uint32_t count{};
 
@@ -77,9 +103,10 @@ template <typename Id> struct IdCodec {
 };
 
 // The pool of the lists of one kind.
-template <typename Codec> class ListPool {
+template <typename Kind> class ListPool {
 public:
-    using Handle = ListId<Codec>;
+    using Handle = ListId<Kind>;
+    using Codec = Kind::Codec;
     using Local = Codec::Local;
     using Value = Codec::Value;
 

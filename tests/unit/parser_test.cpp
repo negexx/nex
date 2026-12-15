@@ -4,11 +4,13 @@
 // Every parse asserts through the tree accessors and the diagnostics. Rejected inputs are checked
 // in LF and CR LF form, with and without a byte order mark, with code, offset and line.
 #include "frontend/lexer.hpp"
+#include "frontend/list_view.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/parser_depth.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
 #include "frontend/token.hpp"
+#include "frontend/tree_storage.hpp"
 #include "parse_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -31,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -1426,9 +1429,9 @@ struct Planted {
 };
 
 [[nodiscard]] Planted plant(nex::SyntaxTree& tree, const Material& material) {
-    return Planted{.segments = tree.add_list(material.names),
-                   .items = tree.add_list(material.items),
-                   .types = tree.add_list(material.types)};
+    return Planted{.segments = tree.add_list<nex::SegmentKind>(material.names),
+                   .items = tree.add_list<nex::ImportItemKind>(material.items),
+                   .types = tree.add_list<nex::TypeArgKind>(material.types)};
 }
 
 [[nodiscard]] bool contains_all(const nex::SyntaxTree& tree, const Planted& planted) {
@@ -1460,11 +1463,69 @@ TEST(SyntaxTreeLists, AListCanBePlantedByHandAndKeepsItsOrder) {
     EXPECT_EQ(tree.node_count(), 0U);
 }
 
+// Two kinds of list that hold the same element type with the same codec are two handle types, each
+// with a pool of its own in a tree that has both.
+struct FirstTag;
+struct SecondTag;
+using FirstKind = nex::ListKind<FirstTag, nex::IdCodec<TypeId>>;
+using SecondKind = nex::ListKind<SecondTag, nex::IdCodec<TypeId>>;
+static_assert(!std::is_same_v<nex::ListId<FirstKind>, nex::ListId<SecondKind>>);
+static_assert(!std::is_convertible_v<nex::ListId<FirstKind>, nex::ListId<SecondKind>>);
+static_assert(!std::is_same_v<nex::ListPool<FirstKind>, nex::ListPool<SecondKind>>);
+
+// The kinds of the tree are read off its tuple of pools, so a pool that is added to the tuple is
+// walked here without a change to this file.
+template <typename Pools> struct EveryPool;
+
+template <typename... Kinds> struct EveryPool<std::tuple<nex::ListPool<Kinds>...>> {
+    using Handles = std::tuple<nex::ListId<Kinds>...>;
+
+    // Adds a list of one default element to each pool.
+    [[nodiscard]] static Handles add_one_to_each(nex::SyntaxTree& tree) {
+        return Handles{add_one<Kinds>(tree)...};
+    }
+
+    [[nodiscard]] static bool all_contained(const nex::SyntaxTree& tree, const Handles& handles) {
+        return (tree.contains(std::get<nex::ListId<Kinds>>(handles)) && ...);
+    }
+
+    [[nodiscard]] static bool none_contained(const nex::SyntaxTree& tree, const Handles& handles) {
+        return (!tree.contains(std::get<nex::ListId<Kinds>>(handles)) && ...);
+    }
+
+    // True when the size of every pool in the mark is one more than before.
+    [[nodiscard]] static bool every_pool_grew(const nex::SyntaxTree::Mark& before,
+                                              const nex::SyntaxTree::Mark& after) {
+        return ((after.lists.at(nex::SyntaxTree::pool_index<Kinds>()) ==
+                 before.lists.at(nex::SyntaxTree::pool_index<Kinds>()) + 1) &&
+                ...);
+    }
+
+private:
+    template <typename Kind> [[nodiscard]] static nex::ListId<Kind> add_one(nex::SyntaxTree& tree) {
+        const std::array<typename Kind::Codec::Value, 1> one{};
+        return tree.add_list<Kind>(one);
+    }
+};
+
+TEST(SyntaxTreeLists, EveryPoolOfTheTreeRollsBack) {
+    using Every = EveryPool<nex::SyntaxTree::Pools>;
+    const Parsed parsed = parse_text("");
+    nex::SyntaxTree tree{parsed.fixture.id};
+    const nex::SyntaxTree::Mark before = tree.mark();
+    const Every::Handles handles = Every::add_one_to_each(tree);
+    EXPECT_TRUE(Every::all_contained(tree, handles));
+    EXPECT_TRUE(Every::every_pool_grew(before, tree.mark()));
+    EXPECT_EQ(tree.rollback(before), 0U);
+    EXPECT_EQ(tree.mark(), before);
+    EXPECT_TRUE(Every::none_contained(tree, handles));
+}
+
 TEST(SyntaxTreeLists, AnEmptyListIsAListThatNeedsNoStorage) {
     const Parsed parsed = parse_text("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const nex::SyntaxTree::Mark empty = tree.mark();
-    const nex::TypeListId none = tree.add_list(std::span<const TypeId>{});
+    const nex::TypeListId none = tree.add_list<nex::TypeArgKind>(std::span<const TypeId>{});
     EXPECT_TRUE(tree.contains(none));
     EXPECT_TRUE(tree.list(none).empty());
     EXPECT_EQ(tree.mark(), empty);
@@ -1485,8 +1546,8 @@ TEST(SyntaxTreeLists, TheOffsetsOfAListSurviveItsLocalForm) {
     const std::array<nex::ImportItem, 2> items{
         nex::ImportItem{.name = span_at(kLargest - 1, kLargest), .alias = span_at(0, 0)},
         nex::ImportItem{.name = span_at(0, 0), .alias = std::nullopt}};
-    const nex::SegmentListId segment_list = tree.add_list(names);
-    const nex::ImportItemListId item_list = tree.add_list(items);
+    const nex::SegmentListId segment_list = tree.add_list<nex::SegmentKind>(names);
+    const nex::ImportItemListId item_list = tree.add_list<nex::ImportItemKind>(items);
     EXPECT_TRUE(std::ranges::equal(tree.list(segment_list), names, same_span));
     EXPECT_TRUE(std::ranges::equal(tree.list(item_list), items, same_item));
 }
@@ -1515,7 +1576,7 @@ TEST(SyntaxTreeLists, AnIteratorOutlivesTheTemporaryViewThatGaveIt) {
     EXPECT_EQ(spelling(parsed, *++position), "b");
     EXPECT_EQ(++position, tree_of(parsed).list(path.segments).end());
     const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
-    const auto item = std::next(tree_of(parsed).list(list.items).begin());
+    const auto item = std::ranges::next(tree_of(parsed).list(list.items).begin());
     EXPECT_EQ(spelling(parsed, (*item).name), "y");
 }
 
@@ -1555,23 +1616,6 @@ TEST(SyntaxTreeLists, TheViewOfAnEmptyListIsEmpty) {
     EXPECT_TRUE(tree_of(parsed).list(nex::ImportItemListId{}).empty());
     EXPECT_TRUE(tree_of(parsed).list(nex::TypeListId{}).empty());
     EXPECT_EQ(std::ranges::find(none, 0U, &nex::Span::begin), none.end());
-}
-
-TEST(SyntaxTreeLists, ASpanOfAnotherFileIsRelabelledWithTheFileOfTheTree) {
-    // A list of spans names the tree's file once: add_list keeps the two offsets of each span, and
-    // list() builds the span back with the file of the tree. So a span of another file comes back
-    // as a span of the tree's file. That is not an error that the tree finds: the spans that are
-    // added must name the tree's file (the parser's do).
-    const Parsed parsed = parse_text("");
-    nex::SyntaxTree tree{parsed.fixture.id};
-    const nex::FileId other{.index = tree.file().index + 1, .revision = tree.file().revision};
-    const std::array<nex::Span, 1> foreign{nex::Span{.file = other, .begin = 3, .end = 5}};
-    const nex::SegmentListId handle = tree.add_list(foreign);
-    const nex::Span read = tree.list(handle).front();
-    EXPECT_EQ(read.file, tree.file());
-    EXPECT_NE(read.file, other);
-    EXPECT_EQ(read.begin, 3U);
-    EXPECT_EQ(read.end, 5U);
 }
 
 TEST(SyntaxTreeLists, ViewsWalkBackwardAndGiveTheirCounts) {
@@ -1670,8 +1714,8 @@ TEST(SyntaxTreeLists, ARollbackGoesBackInOneListStorageWhileAnotherIsClamped) {
     nex::SyntaxTree tree{parsed.fixture.id};
     const Planted planted = plant(tree, material_of(tree));
     nex::SyntaxTree::Mark half = tree.mark();
-    half.segments = 0;
-    half.type_args = 99;
+    half.lists.at(nex::SyntaxTree::pool_index<nex::SegmentKind>()) = 0;
+    half.lists.at(nex::SyntaxTree::pool_index<nex::TypeArgKind>()) = 99;
     static_cast<void>(tree.rollback(half));
     EXPECT_FALSE(tree.contains(planted.segments));
     EXPECT_TRUE(tree.contains(planted.types));

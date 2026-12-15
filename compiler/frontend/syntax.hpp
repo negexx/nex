@@ -43,6 +43,7 @@
 #include "frontend/tree_storage.hpp"
 #include "support/source_map.hpp"
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -112,14 +113,20 @@ struct SpanCodec {
     }
 };
 
-// The list of path segments, as list() gives it, and its handle: a list of path segments is a
-// list of spans of identifier tokens.
+// The kinds of list. Each is a tag that only names it and the codec of its elements, and each has
+// a handle type and a pool of its own, whatever codec it shares.
+//
+// The segments of a path: spans of identifier tokens.
+struct SegmentTag;
+using SegmentKind = ListKind<SegmentTag, SpanCodec>;
+using SegmentListId = ListId<SegmentKind>;
 using SegmentList = LocalList<SpanCodec>;
-using SegmentListId = ListId<SpanCodec>;
 
-// The list of the arguments of a named type: the types, which are IDs.
+// The arguments of a named type: types, which are IDs.
+struct TypeArgTag;
 using TypeIdCodec = IdCodec<TypeId>;
-using TypeListId = ListId<TypeIdCodec>;
+using TypeArgKind = ListKind<TypeArgTag, TypeIdCodec>;
+using TypeListId = ListId<TypeArgKind>;
 
 // IDENT { "." IDENT }: at least one segment, each the span of an identifier token.
 struct Path {
@@ -242,9 +249,11 @@ struct ImportItemCodec {
     }
 };
 
-// The list of import items, as list() gives it, and its handle.
+// The items of an import list.
+struct ImportItemTag;
+using ImportItemKind = ListKind<ImportItemTag, ImportItemCodec>;
+using ImportItemListId = ListId<ImportItemKind>;
 using ImportItemList = LocalList<ImportItemCodec>;
-using ImportItemListId = ListId<ImportItemCodec>;
 
 // "." "{" import_item { "," import_item } [ "," ] "}": at least one item, a trailing comma not
 // kept.
@@ -280,6 +289,22 @@ struct DeclNode {
 // One owning tree of one file revision.
 class SyntaxTree {
 public:
+    // The pool of each kind of list, in the order of the sizes that a Mark holds. A new kind of
+    // list is covered by mark(), rollback() and add_list() by being in this tuple, and by nothing
+    // else: declare its tag, its kind and its handle alias, and add ListPool<TheKind> here (the
+    // codec too when no existing one fits). The test SyntaxTreeLists.EveryPoolOfTheTreeRollsBack
+    // walks this tuple and fails if a pool is not rolled back.
+    using Pools =
+        std::tuple<ListPool<SegmentKind>, ListPool<TypeArgKind>, ListPool<ImportItemKind>>;
+
+    // Where the size of the pool of a kind is in Mark::lists.
+    template <typename Kind> [[nodiscard]] static consteval std::size_t pool_index() noexcept {
+        constexpr std::size_t kAt = tree_storage::IndexIn<ListPool<Kind>, Pools>::find();
+        static_assert(kAt < std::tuple_size_v<Pools>,
+                      "a kind of list that the tree has no pool for");
+        return kAt;
+    }
+
     explicit SyntaxTree(FileId file) noexcept : file_{file} {}
 
     // The revision of the file that this tree was parsed from.
@@ -302,8 +327,8 @@ public:
     [[nodiscard]] bool contains(PatternId id) const noexcept { return id.index < patterns_.size(); }
 
     // True when the list lies inside the storage of this tree.
-    template <typename Codec> [[nodiscard]] bool contains(ListId<Codec> id) const noexcept {
-        return pool<Codec>().contains(id);
+    template <typename Kind> [[nodiscard]] bool contains(ListId<Kind> id) const noexcept {
+        return pool<Kind>().contains(id);
     }
 
     [[nodiscard]] const DeclNode& decl(DeclId id) const { return decls_[id.index]; }
@@ -320,8 +345,8 @@ public:
     // The view is valid until the tree is changed: an add or a rollback may move or remove the
     // storage that it looks at. Segments and import items are rebuilt, with this tree's file, as
     // they are read.
-    template <typename Codec> [[nodiscard]] auto list(ListId<Codec> id) const {
-        return pool<Codec>().view(id, file_);
+    template <typename Kind> [[nodiscard]] auto list(ListId<Kind> id) const {
+        return pool<Kind>().view(id, file_);
     }
 
     // The number of nodes of each category: the IDs of a category are 0 up to its count.
@@ -351,31 +376,33 @@ public:
                pattern_count();
     }
 
-    // The size of each arena and of the pool of each kind of list element at one moment. The pool
-    // fields count elements of lists, and not nodes: node_count and rollback's result count nodes
-    // only.
+    // The size of each arena and of the pool of each kind of list element at one moment. lists
+    // holds one size for each pool of Pools, at pool_index<Kind>(). These count elements of lists,
+    // and not nodes: node_count and rollback's result count nodes only.
     struct Mark {
         std::uint32_t decls{};
         std::uint32_t stmts{};
         std::uint32_t exprs{};
         std::uint32_t types{};
         std::uint32_t patterns{};
-        std::uint32_t segments{};
-        std::uint32_t type_args{};
-        std::uint32_t import_items{};
+        std::array<std::uint32_t, std::tuple_size_v<Pools>> lists{};
 
         friend bool operator==(const Mark&, const Mark&) = default;
     };
 
     [[nodiscard]] Mark mark() const noexcept {
-        return Mark{.decls = decl_count(),
-                    .stmts = stmt_count(),
-                    .exprs = expr_count(),
-                    .types = type_count(),
-                    .patterns = pattern_count(),
-                    .segments = pool<SpanCodec>().size(),
-                    .type_args = pool<TypeIdCodec>().size(),
-                    .import_items = pool<ImportItemCodec>().size()};
+        Mark now{.decls = decl_count(),
+                 .stmts = stmt_count(),
+                 .exprs = expr_count(),
+                 .types = type_count(),
+                 .patterns = pattern_count()};
+        std::apply(
+            [&now](const auto&... pools) noexcept {
+                std::size_t at = 0;
+                ((now.lists.at(at++) = pools.size()), ...);
+            },
+            pools_);
+        return now;
     }
 
     // Removes every node and every list element added after the mark, which should come from this
@@ -392,9 +419,12 @@ public:
         tree_storage::truncate(exprs_, to.exprs);
         tree_storage::truncate(types_, to.types);
         tree_storage::truncate(patterns_, to.patterns);
-        pool<SpanCodec>().truncate(to.segments);
-        pool<TypeIdCodec>().truncate(to.type_args);
-        pool<ImportItemCodec>().truncate(to.import_items);
+        std::apply(
+            [&to](auto&... pools) {
+                std::size_t at = 0;
+                (pools.truncate(to.lists.at(at++)), ...);
+            },
+            pools_);
         return before - node_count();
     }
 
@@ -416,16 +446,9 @@ public:
     // handle. Create the elements' own nodes first, as for any node: a list is added after
     // everything that it names. Every span must name this tree's file. The empty list takes no
     // storage and is the default handle. The parser's functions.
-    [[nodiscard]] SegmentListId add_list(std::span<const Span> elements) {
-        return pool<SpanCodec>().append(elements);
-    }
-
-    [[nodiscard]] TypeListId add_list(std::span<const TypeId> elements) {
-        return pool<TypeIdCodec>().append(elements);
-    }
-
-    [[nodiscard]] ImportItemListId add_list(std::span<const ImportItem> elements) {
-        return pool<ImportItemCodec>().append(elements);
+    template <typename Kind>
+    [[nodiscard]] ListId<Kind> add_list(std::span<const typename Kind::Codec::Value> elements) {
+        return pool<Kind>().append(elements);
     }
 
     // Adds id to the top-level declarations, after the ones before it.
@@ -443,13 +466,13 @@ private:
         return id;
     }
 
-    // The pool of the lists of one kind, found by its codec.
-    template <typename Codec> [[nodiscard]] ListPool<Codec>& pool() noexcept {
-        return std::get<ListPool<Codec>>(pools_);
+    // The pool of the lists of one kind.
+    template <typename Kind> [[nodiscard]] ListPool<Kind>& pool() noexcept {
+        return std::get<ListPool<Kind>>(pools_);
     }
 
-    template <typename Codec> [[nodiscard]] const ListPool<Codec>& pool() const noexcept {
-        return std::get<ListPool<Codec>>(pools_);
+    template <typename Kind> [[nodiscard]] const ListPool<Kind>& pool() const noexcept {
+        return std::get<ListPool<Kind>>(pools_);
     }
 
     FileId file_;
@@ -459,10 +482,7 @@ private:
     std::vector<ExprNode> exprs_;
     std::vector<TypeNode> types_;
     std::vector<PatternNode> patterns_;
-    // One pool for each kind of list, each with its own codec. A new kind of list is a codec, an
-    // alias of ListId<Codec>, an entry here, a field of Mark with its two lines in mark() and
-    // rollback(), and an add_list overload for its element type.
-    std::tuple<ListPool<SpanCodec>, ListPool<TypeIdCodec>, ListPool<ImportItemCodec>> pools_;
+    Pools pools_;
 };
 
 static_assert(std::ranges::random_access_range<SegmentList>);

@@ -48,6 +48,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -287,6 +288,9 @@ struct Measurement {
     std::uint64_t tokens{};
     std::uint64_t nodes_created{};
     std::uint64_t nodes_in_tree{};
+    // The most elements that any container of the tree holds when the parse ends: an arena, the
+    // items, or a pool.
+    std::uint64_t most_elements{};
     std::uint64_t parse_allocations{};
     std::uint64_t lex_allocations{};
     std::int64_t live_bytes{};
@@ -299,6 +303,16 @@ struct Measurement {
 // The allocations that the parser, the tree and the diagnostics add to the lexer's own.
 [[nodiscard]] std::uint64_t tree_allocations(const Measurement& measured) noexcept {
     return measured.parse_allocations - measured.lex_allocations;
+}
+
+[[nodiscard]] std::uint64_t most_elements_of(const nex::SyntaxTree& tree) {
+    const nex::SyntaxTree::Mark mark = tree.mark();
+    std::uint64_t most = std::max<std::uint64_t>(tree.items().size(), std::ranges::max(mark.lists));
+    for (const std::uint32_t arena : {tree.decl_count(), tree.stmt_count(), tree.expr_count(),
+                                      tree.type_count(), tree.pattern_count()}) {
+        most = std::max<std::uint64_t>(most, arena);
+    }
+    return most;
 }
 
 [[nodiscard]] Measurement measure(const nex_test::Workload& workload) {
@@ -321,6 +335,7 @@ struct Measurement {
     const nex::ParseResult& result = parsed.value();
     measured.nodes_created = result.parse_stats.nodes_created;
     measured.nodes_in_tree = result.tree.node_count();
+    measured.most_elements = most_elements_of(result.tree);
     measured.tree_digest = tree_digest(result.tree);
     measured.diagnostics_digest = diagnostics_digest(result.diagnostics);
     measured.diagnostics = result.diagnostics.size();
@@ -341,7 +356,9 @@ struct Measurement {
 }
 
 // The structure of what each workload parses to, recorded from the layout of commit 1 of step 4a'
-// (a vector for every list). A change of storage must keep every one of these.
+// (a vector for every list). A change of storage must keep every one of these. The digest of
+// nested-255-repeated was checked on that layout too: commit 63474f3 gives 0xdc07d4b16c77bb9d on
+// clang-cl Debug and Release and on GCC, as the current layout does.
 struct Expected {
     std::string_view name;
     std::uint64_t tree_digest;
@@ -481,20 +498,25 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
 //   fixed     the tree allocations of a parse of an empty file in this build. In the MSVC library
 //             with iterator checks every vector gets a proxy block each time the tree is moved,
 //             so the fixed overhead is about 42 there and 0 with the other builds. It is not an
-//             allocation of the storage layout;
+//             allocation of the storage layout. raw is never below it (asserted);
 //   adjusted  raw minus fixed: what the workload itself costs;
 //   budget    what adjusted may be at most (below).
 //
 // The budget of a workload of at least kLargeTree nodes is the literal rule: one allocation for
-// each 100 nodes, 0.01 a node. A smaller tree has too few nodes for any layout to meet it: its
-// vectors alone (the arenas that it fills, the items, the pools) allocate at least once each, so a
-// tree of 256 nodes could make 2 allocations at most, and has 9 vectors that grow. The budget of a
-// small tree is the growth bound: the tree doubles its vectors when they are full (make_room), so a
-// vector of n elements has made at most 1 + log2(n) allocations, and kGrowingVectors is an upper
-// bound for the number of vectors a parse grows, not an exact count: the five arenas, the items and
-// the three pools of the tree, and also the parser's scratch stacks and the diagnostics, which grow
-// too but hold few elements in these workloads. The bound is for a tree that grows each of its
-// vectors to the size that the workload needs, which no workload does for all of them.
+// each 100 nodes, 0.01 a node. A smaller tree has too few nodes for any layout to meet it, so its
+// budget is the growth bound, which counts every container that a parse grows:
+//   - the tree's: the five arenas, the items, and one pool for each kind of list (the size of
+//     SyntaxTree::Pools, so a new kind of list raises the bound by its own term). The tree
+//     doubles each when it is full (make_room), so a container that ends with n elements has made
+//     at most 1 + ceil(log2(n + 1)) allocations;
+//   - the parser's, which grow by the library's factor (1.5 in the MSVC library and 2 in
+//     libstdc++, so the bound uses 1.5): the three scratch stacks, the parser's diagnostics and the
+//     merged diagnostics, that is at most 1 + ceil(log1.5(n + 1)) each;
+//   - the buffer that the merge's stable_sort may take: one allocation.
+// n is the larger of the nodes that the parser created and the most elements that a container
+// holds at the end (the workloads that are small have no list longer than their node count). The
+// bound counts each container at its full growth, which a workload seldom needs for all of them,
+// so it is an upper bound and not a prediction.
 //
 // The growth bound also holds for the large workloads, where it is looser than the literal rule. An
 // adjusted count above it is an increase that no growing container explains, and the report says
@@ -502,7 +524,16 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
 constexpr std::uint64_t kLargeTree = 10000;
 // At most one allocation for each 100 nodes: 0.01 a node, without a floating-point product.
 constexpr std::uint64_t kNodesPerAllocation = 100;
-constexpr std::uint64_t kGrowingVectors = 9;
+constexpr std::uint64_t kArenas = 5;
+constexpr std::uint64_t kItemVectors = 1;
+constexpr std::uint64_t kTreeVectors =
+    kArenas + kItemVectors + std::tuple_size_v<nex::SyntaxTree::Pools>;
+constexpr std::uint64_t kScratchStacks = 3;
+constexpr std::uint64_t kDiagnosticVectors = 2;
+constexpr std::uint64_t kLibraryVectors = kScratchStacks + kDiagnosticVectors;
+constexpr std::uint64_t kSortBuffers = 1;
+constexpr double kDoubling = 2.0;
+constexpr double kLibraryGrowth = 1.5;
 
 // The allocations of a parse that makes no node, a parse of an empty file.
 [[nodiscard]] std::uint64_t fixed_allocations() {
@@ -510,14 +541,16 @@ constexpr std::uint64_t kGrowingVectors = 9;
     return fixed;
 }
 
-[[nodiscard]] std::uint64_t growth_steps(std::uint64_t elements) {
-    return 1 +
-           static_cast<std::uint64_t>(std::ceil(std::log2(static_cast<double>(elements) + 1.0)));
+// The allocations of one container that grows by `factor` to hold `elements`.
+[[nodiscard]] std::uint64_t growth_steps(std::uint64_t elements, double factor) {
+    const double steps = std::log(static_cast<double>(elements) + 1.0) / std::log(factor);
+    return 1 + static_cast<std::uint64_t>(std::ceil(steps));
 }
 
 // The figures of one workload in the accounting above.
 struct Account {
     std::uint64_t nodes{};
+    std::uint64_t elements{};
     std::uint64_t raw{};
     std::uint64_t fixed{};
     std::uint64_t adjusted{};
@@ -528,10 +561,15 @@ struct Account {
 
 [[nodiscard]] Account account_of(const Measurement& measured) {
     Account account{.nodes = measured.nodes_created,
+                    .elements = std::max(measured.nodes_created, measured.most_elements),
                     .raw = tree_allocations(measured),
                     .fixed = fixed_allocations()};
+    // A raw count below the fixed one is a fault of the measurement, which the test says; here the
+    // difference is not allowed to wrap around.
     account.adjusted = account.raw > account.fixed ? account.raw - account.fixed : 0;
-    account.growth_bound = kGrowingVectors * growth_steps(account.nodes);
+    account.growth_bound = (kTreeVectors * growth_steps(account.elements, kDoubling)) +
+                           (kLibraryVectors * growth_steps(account.elements, kLibraryGrowth)) +
+                           kSortBuffers;
     account.literal = account.nodes >= kLargeTree;
     account.budget = account.literal ? account.nodes / kNodesPerAllocation : account.growth_bound;
     return account;
@@ -547,8 +585,10 @@ struct Account {
         return std::format("{} nodes / {} = {}", account.nodes, kNodesPerAllocation,
                            account.budget);
     }
-    return std::format("{} vectors x (1 + ceil(log2({} + 1))) = {}", kGrowingVectors, account.nodes,
-                       account.budget);
+    return std::format("{} x {} + {} x {} + {} = {} (n = {})", kTreeVectors,
+                       growth_steps(account.elements, kDoubling), kLibraryVectors,
+                       growth_steps(account.elements, kLibraryGrowth), kSortBuffers,
+                       account.growth_bound, account.elements);
 }
 
 [[nodiscard]] bool unexplained_increase(const Account& account) noexcept {
@@ -558,6 +598,8 @@ struct Account {
 void expect_within_budget(const Measurement& measured) {
     SCOPED_TRACE(measured.name);
     const Account account = account_of(measured);
+    EXPECT_GE(account.raw, account.fixed)
+        << std::format("raw {} is below the fixed overhead {}", account.raw, account.fixed);
     EXPECT_LE(account.adjusted, account.budget)
         << std::format("raw {} - fixed {} = adjusted {} for {} nodes ({:.5f} a node); budget {}",
                        account.raw, account.fixed, account.adjusted, account.nodes,
@@ -612,10 +654,14 @@ TEST(StorageWorkloads, ReportTheAllocationsAndTheLiveBytes) {
         print_account(measured);
     }
     for (const Measurement& measured : all) {
-        if (unexplained_increase(account_of(measured))) {
+        const Account account = account_of(measured);
+        if (account.raw < account.fixed) {
+            std::println("RAW BELOW FIXED: {}: raw {} fixed {}", measured.name, account.raw,
+                         account.fixed);
+        }
+        if (unexplained_increase(account)) {
             std::println("UNEXPLAINED INCREASE: {}: adjusted {} above the growth bound {}",
-                         measured.name, account_of(measured).adjusted,
-                         account_of(measured).growth_bound);
+                         measured.name, account.adjusted, account.growth_bound);
         }
     }
     std::println("{:<22} {:>9} {:>9} {:>9} {:>12} {:>12} {:>10}", "workload", "tokens", "lex all",
