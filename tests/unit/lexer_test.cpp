@@ -595,8 +595,8 @@ invalid_utf8_ranges(const nex::LexResult& result) {
     std::string out;
     for (const char byte : bytes) {
         const auto value = static_cast<std::uint8_t>(byte);
-        out += kDigits[value >> 4U];
-        out += kDigits[value & 0xFU];
+        out += kDigits[static_cast<std::size_t>(value >> 4U)];
+        out += kDigits[static_cast<std::size_t>(value & 0xFU)];
         out += ' ';
     }
     return out;
