@@ -11,10 +11,13 @@
 // list starts in the pool and how many elements it has. A node stays a small value that is copied
 // and destroyed flat, and no input makes either recurse.
 //
-// The tree knows its file, so a list of spans does not store it. Its pool holds the offsets of each
-// span (8 bytes for a segment, where a Span has 16), and list() gives a read-only view that builds
-// the Span, with the tree's file, when an element is read. Every span that is added to such a list
-// must name the tree's file. A list of IDs is stored as it is, and list() returns a std::span.
+// The tree knows its file, so nothing in it stores one. A node holds the span of its tokens, and a
+// payload holds the span of a name, as a LocalSpan: the two offsets, 8 bytes where a Span has 16.
+// SyntaxTree::span(local) builds the Span, with the tree's own FileId (index and revision), when a
+// reader needs one. A list of spans does the same: its pool holds the offsets of each span, and
+// list() gives a read-only view that builds the Span, with the tree's file, when an element is
+// read. Every span that is added to such a list must name the tree's file. A list of IDs is stored
+// as it is, and list() returns a std::span.
 //
 // IDs are local to their tree, list handles included. An ID is a plain index and means something
 // only with the tree that made it: it is never shared between two trees, and an in-range ID used
@@ -26,8 +29,8 @@
 // makes a child's ID lower than its parent's. Across arenas there is no such order, because each
 // category numbers its own nodes (a declaration's type has an index in the type arena). items()
 // lists the top-level declarations in source order. Children are listed in source order inside a
-// node. Names are the Span of the identifier token. Only the parser adds nodes to a tree in the
-// product; the add functions are public so that a test can build a tree with a planted fault.
+// node. Names are the LocalSpan of the identifier token. Only the parser adds nodes to a tree in
+// the product; the add functions are public so that a test can build a tree with a planted fault.
 //
 // Post-order also makes a failed region easy to undo: every node that a failed item made comes
 // after every node that an earlier item made, so mark() before the item and rollback() after it
@@ -149,7 +152,8 @@ struct PatternId {
     friend std::strong_ordering operator<=>(const PatternId&, const PatternId&) = default;
 };
 
-// A span without its file, which is the tree's: the two offsets.
+// A span without its file, which is the tree's: the two offsets. It is what a node or a payload
+// stores, and what a list of spans stores. Read it as a Span with SyntaxTree::span.
 struct LocalSpan {
     std::uint32_t begin{};
     std::uint32_t end{};
@@ -210,7 +214,7 @@ struct SelfExpr {};
 
 // "." IDENT: a case whose enum the context names. A payload case is a Call of it.
 struct ContextCase {
-    Span name;
+    LocalSpan name;
 };
 
 // "(" expr ")". The node stays in the tree: the span of a parenthesised expression includes its
@@ -283,7 +287,7 @@ struct Index {
 // parenthesised expression, self, and so on.
 struct Member {
     ExprId base;
-    Span name;
+    LocalSpan name;
 };
 
 // operand "?"
@@ -353,7 +357,7 @@ struct StructLiteral {
 // would make every expression node 4 bytes larger).
 struct CatchExpr {
     ExprId lhs;
-    std::optional<Span> capture;
+    std::optional<LocalSpan> capture;
     ExprId handler;
 };
 
@@ -388,7 +392,7 @@ using ExprData = std::variant<Literal, PathExpr, ErrorExpr, SelfExpr, ContextCas
                               CatchExpr, Match, BlockExpr>;
 
 struct ExprNode {
-    Span span;
+    LocalSpan span;
     ExprData data;
 };
 
@@ -412,7 +416,7 @@ struct ErrorType {};
 using TypeData = std::variant<NamedType, ArrayType, ErrorType>;
 
 struct TypeNode {
-    Span span;
+    LocalSpan span;
     TypeData data;
 };
 
@@ -432,7 +436,7 @@ enum class BindingKind : std::uint8_t { let, var };
 // ( "let" | "var" ) IDENT [ ":" type ] "=" expr
 struct Binding {
     BindingKind kind{BindingKind::let};
-    Span name;
+    LocalSpan name;
     std::optional<TypeId> type;
     ExprId init;
 };
@@ -440,7 +444,7 @@ struct Binding {
 // The const of a block: "const" IDENT [ ":" type ] "=" expr. The same parts as a ConstDecl, with
 // no pub, since a statement is never public.
 struct ConstStmt {
-    Span name;
+    LocalSpan name;
     std::optional<TypeId> type;
     ExprId init;
 };
@@ -497,7 +501,7 @@ struct If {
 // "for" ( IDENT | "_" ) "in" expr ".." expr block. The binding is the span of its token, and
 // wildcard says that the token is "_" and no name.
 struct For {
-    Span binding;
+    LocalSpan binding;
     bool wildcard{};
     ExprId from;
     ExprId to;
@@ -508,7 +512,7 @@ using StmtData = std::variant<ErrorStmt, Binding, ConstStmt, Discard, Assignment
                               ExprStmt, BlockStmt, ComptimeAssert, If, For>;
 
 struct StmtNode {
-    Span span;
+    LocalSpan span;
     StmtData data;
 };
 
@@ -521,7 +525,7 @@ struct WildcardPattern {};
 // IDENT: a bare name binds. The name is the span of the node, and is kept as a field so that a
 // reader of the tree finds names in the same place everywhere.
 struct BindingPattern {
-    Span name;
+    LocalSpan name;
 };
 
 // The payload patterns of a case pattern. A kind of list of its own, whose elements are IDs.
@@ -545,7 +549,7 @@ struct CasePattern {
 using PatternData = std::variant<ErrorPattern, WildcardPattern, BindingPattern, CasePattern>;
 
 struct PatternNode {
-    Span span;
+    LocalSpan span;
     PatternData data;
 };
 
@@ -556,7 +560,7 @@ struct ImportPlain {};
 
 // "as" IDENT
 struct ImportAlias {
-    Span name;
+    LocalSpan name;
 };
 
 // IDENT [ "as" IDENT ]
@@ -621,7 +625,7 @@ struct ImportDecl {
 // [ "pub" ] "type" IDENT "=" type
 struct TypeAlias {
     bool pub{};
-    Span name;
+    LocalSpan name;
     TypeId type;
 };
 
@@ -631,7 +635,7 @@ struct ErrorDecl {};
 // [ "pub" ] "const" IDENT [ ":" type ] "=" expr. The span starts at pub when there is one.
 struct ConstDecl {
     bool pub{};
-    Span name;
+    LocalSpan name;
     std::optional<TypeId> type;
     ExprId init;
 };
@@ -724,7 +728,7 @@ using GenericParamList = LocalList<GenericParamCodec>;
 // "from" ( IDENT | "self" ) (Prototype). The name is the identifier, or the self token when self is
 // set. A from clause names one parameter (ADR 0006), so it is not a list.
 struct FromClause {
-    Span name;
+    LocalSpan name;
     bool self{};
 };
 
@@ -736,7 +740,7 @@ using FnBody = std::variant<StmtId, ExprId>;
 // and a method signature of an interface (MethodSig) have in common. The result is the type after
 // "->", and the throws clause is the type inside throws(...).
 struct FnSignature {
-    Span name;
+    LocalSpan name;
     GenericListId generics;
     ParamListId params;
     std::optional<TypeId> result;
@@ -755,7 +759,7 @@ struct FnDecl {
 
 // "test" STRING_LIT block. The name is the string token, quotes included.
 struct TestDecl {
-    Span name;
+    LocalSpan name;
     StmtId body;
 };
 
@@ -860,7 +864,7 @@ using AttributeList = LocalList<AttributeCodec>;
 // [ "pub" ] IDENT ":" type [ "=" expr ]. The default is the expression after "=".
 struct Field {
     bool pub{};
-    Span name;
+    LocalSpan name;
     TypeId type;
     std::optional<ExprId> default_value;
 };
@@ -877,7 +881,7 @@ using MemberData = std::variant<Field, MethodDecl>;
 // A member of a struct (a field or a method) or a method of an impl, with its attributes. The span
 // begins at the first attribute when there is one, as the span of an item does.
 struct MemberNode {
-    Span span;
+    LocalSpan span;
     AttributeListId attributes;
     MemberData data;
 };
@@ -898,7 +902,7 @@ using ImplMethodListId = ListId<ImplMethodKind>;
 // is the declaration node's.
 struct StructDecl {
     bool pub{};
-    Span name;
+    LocalSpan name;
     GenericListId generics;
     std::optional<Path> conformance;
     StructMemberListId members;
@@ -948,7 +952,7 @@ using EnumCaseList = LocalList<EnumCaseCodec>;
 // [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] "{" ... "}"
 struct EnumDecl {
     bool pub{};
-    Span name;
+    LocalSpan name;
     GenericListId generics;
     std::optional<Path> conformance;
     EnumCaseListId cases;
@@ -964,7 +968,7 @@ struct MethodSig {
 // The node of a method signature, with its span: from the receiver word, or "fn", to the last token
 // of the signature.
 struct SigNode {
-    Span span;
+    LocalSpan span;
     MethodSig data;
 };
 
@@ -977,7 +981,7 @@ using SigListId = ListId<SigListKind>;
 // [ "pub" ] "interface" IDENT "{" [ method_sig { list_sep method_sig } [ list_sep ] ] "}"
 struct InterfaceDecl {
     bool pub{};
-    Span name;
+    LocalSpan name;
     SigListId sigs;
 };
 
@@ -1008,7 +1012,7 @@ using DeclData =
                  StructId, EnumId, InterfaceId, ImplId, AttributedDecl>;
 
 struct DeclNode {
-    Span span;
+    LocalSpan span;
     DeclData data;
 };
 
@@ -1041,6 +1045,13 @@ public:
 
     // The revision of the file that this tree was parsed from.
     [[nodiscard]] FileId file() const noexcept { return file_; }
+
+    // The span of a node, or of a name in a payload, as a Span of this tree's file: the stored
+    // offsets with the FileId (index and revision) that the tree was made for. The local span must
+    // be one that this tree stores, as for an ID.
+    [[nodiscard]] constexpr Span span(LocalSpan local) const noexcept {
+        return SpanCodec::decode(local, file_);
+    }
 
     // The top-level declarations, in source order. After the first syntax error the last one is an
     // error declaration.

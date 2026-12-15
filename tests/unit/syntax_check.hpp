@@ -7,7 +7,9 @@
 // of the problem, so a test can tell the faults apart. The token list is checked first: when it is
 // not in order, is empty, has an empty token, or does not end with an eof at the end of the text,
 // its messages are the only ones returned. The rules are:
-//   - every span names the tree's file and lies inside the text, and begins no later than it ends;
+//   - the tree's file is the source's (a node holds no file of its own: every span is built with
+//   the
+//     tree's), every span lies inside the text, and begins no later than it ends;
 //   - a node begins at the begin of a token that is not a line break or the end of the file, and
 //     ends at the end of such a token: never inside a token, never on a line break, and never after
 //     the spaces or the comment before one. Two split offsets are also allowed, one byte into a >=
@@ -51,10 +53,12 @@
 namespace nex_test {
 
 // The problems of a tree, as messages. Empty means the tree is valid. text is the source it was
-// parsed from and tokens are the tokens of that source (the lexer's, in order, ending with eof).
+// parsed from, tokens are the tokens of that source (the lexer's, in order, ending with eof), and
+// source_file is the file of that source: the tree must have been made for it.
 [[nodiscard]] std::vector<std::string> validate_syntax(const nex::SyntaxTree& tree,
                                                        std::string_view text,
-                                                       std::span<const nex::Token> tokens);
+                                                       std::span<const nex::Token> tokens,
+                                                       nex::FileId source_file);
 
 // The problems of the spans of diagnostics, as messages. Empty means every span is valid.
 [[nodiscard]] std::vector<std::string>

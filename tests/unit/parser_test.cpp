@@ -68,6 +68,10 @@ using nex_test::Parsed;
     return std::string{text.substr(span.begin, span.end - span.begin)};
 }
 
+[[nodiscard]] std::string spelling(const Parsed& parsed, nex::LocalSpan span) {
+    return spelling(parsed, tree_of(parsed).span(span));
+}
+
 [[nodiscard]] std::string path_text(const Parsed& parsed, const nex::Path& path) {
     std::string joined;
     for (const nex::Span segment : tree_of(parsed).list(path.segments)) {
@@ -272,7 +276,7 @@ TEST(Parser, ImportOfAPath) {
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const nex::DeclNode& node = item_at(parsed, 0);
-    EXPECT_EQ(node.span.file, parsed.fixture.id);
+    EXPECT_EQ(tree_of(parsed).span(node.span).file, parsed.fixture.id);
     EXPECT_EQ(node.span.begin, 0U);
     EXPECT_EQ(node.span.end, 10U);
     const auto& import = std::get<nex::ImportDecl>(node.data);
@@ -870,7 +874,7 @@ TEST(Parser, TheFirstErrorMakesTheRestOfTheFileOneErrorDeclaration) {
     const nex::DeclNode& error = item_at(parsed, 0);
     EXPECT_TRUE(is_error_decl(error));
     // From the first token of the failed item to the end of the last token before eof.
-    EXPECT_EQ(error.span.file, parsed.fixture.id);
+    EXPECT_EQ(tree_of(parsed).span(error.span).file, parsed.fixture.id);
     EXPECT_EQ(error.span.begin, 0U);
     EXPECT_EQ(error.span.end, source.size() - 1);
     // import a . * type T = u8: the * ends no item, so it continues the line and there is no nl.
@@ -1189,7 +1193,7 @@ TEST(SyntaxTree, EachCategoryHasItsOwnIndexSpace) {
 TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
     const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
-    const nex::Span span{.file = parsed.fixture.id, .begin = 0, .end = 0};
+    const nex::LocalSpan span{.begin = 0, .end = 0};
     const ExprId literal = tree.add(
         nex::ExprNode{.span = span, .data = nex::Literal{.kind = nex::LiteralKind::integer}});
     EXPECT_EQ(literal.index, 0U);
@@ -1216,7 +1220,7 @@ struct Counts {
 };
 
 void add_nodes(nex::SyntaxTree& tree, const Counts& counts) {
-    const nex::Span span{.file = tree.file(), .begin = 0, .end = 0};
+    const nex::LocalSpan span{.begin = 0, .end = 0};
     for (std::uint32_t i = 0; i < counts.decls; ++i) {
         [[maybe_unused]] const DeclId id =
             tree.add(nex::DeclNode{.span = span, .data = nex::ErrorDecl{}});
@@ -1278,7 +1282,7 @@ TEST(SyntaxTree, RollbackTruncatesEveryArenaToItsMark) {
     EXPECT_FALSE(tree.contains(nex::FnId{.index = 2}));
     EXPECT_TRUE(tree.contains(nex::FnId{.index = 1}));
     // IDs above the mark are made again.
-    const nex::Span span{.file = tree.file(), .begin = 0, .end = 0};
+    const nex::LocalSpan span{.begin = 0, .end = 0};
     EXPECT_EQ(tree.add(nex::StmtNode{.span = span, .data = nex::ErrorStmt{}}), StmtId{.index = 3});
     EXPECT_EQ(tree.add(nex::PatternNode{.span = span, .data = nex::ErrorPattern{}}),
               PatternId{.index = 6});
@@ -1327,10 +1331,60 @@ TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItSt
     ASSERT_FALSE(stale.has_value());
     EXPECT_EQ(stale.error(), nex::SourceError::stale_id);
     // Every span of the tree names that revision too.
-    EXPECT_EQ(result.tree.decl(result.tree.items()[0]).span.file, first);
+    EXPECT_EQ(result.tree.span(result.tree.decl(result.tree.items()[0]).span).file, first);
     // The new revision parses on its own.
     const nex::ParseResult again = nex::parse(map, second).value();
     EXPECT_EQ(again.tree.file(), second);
+}
+
+// A node, a name in a payload and a segment of a path read back as Spans that carry the FileId of
+// the tree: its index and its revision, which is not 1 here.
+TEST(SyntaxTree, TheSpansOfATreeOfALaterRevisionCarryItsFileIdAndItsRevision) {
+    nex::SourceMap map;
+    const nex::FileId first = map.add("a.nex", "import a\n").value();
+    const nex::FileId second = map.replace(first, "import b.c as d\n").value();
+    ASSERT_NE(second.revision, 1U);
+    const nex::ParseResult result = nex::parse(map, second).value();
+    const nex::SyntaxTree& tree = result.tree;
+    ASSERT_EQ(tree.file(), second);
+    const nex::DeclNode& node = tree.decl(tree.items()[0]);
+    const nex::Span whole = tree.span(node.span);
+    EXPECT_EQ(whole.file, second);
+    EXPECT_EQ(whole.begin, 0U);
+    EXPECT_EQ(whole.end, 15U);
+    const auto& import = std::get<nex::ImportDecl>(node.data);
+    const auto& alias = std::get<nex::ImportAlias>(import.tail);
+    const nex::Span name = tree.span(alias.name);
+    EXPECT_EQ(name.file, second);
+    EXPECT_EQ(name.begin, 14U);
+    EXPECT_EQ(name.end, 15U);
+    for (const nex::Span segment : tree.list(import.path.segments)) {
+        EXPECT_EQ(segment.file, second);
+    }
+}
+
+// A tree built by hand holds the offsets of a node and of a name, and gives back the Span with the
+// begin, the end and the FileId (index and revision) that it was made for.
+TEST(SyntaxTree, AHandBuiltTreeReadsBackTheSpansItStoresWithItsOwnFileId) {
+    const nex::FileId file{.index = 3, .revision = 5};
+    nex::SyntaxTree tree{file};
+    const ExprId base = tree.add(
+        nex::ExprNode{.span = nex::LocalSpan{.begin = 4, .end = 5}, .data = nex::SelfExpr{}});
+    const ExprId member = tree.add(nex::ExprNode{
+        .span = nex::LocalSpan{.begin = 4, .end = 9},
+        .data = nex::Member{.base = base, .name = nex::LocalSpan{.begin = 6, .end = 9}}});
+    const nex::ExprNode& node = tree.expr(member);
+    const nex::Span whole = tree.span(node.span);
+    EXPECT_EQ(whole.file, file);
+    EXPECT_EQ(whole.begin, 4U);
+    EXPECT_EQ(whole.end, 9U);
+    const nex::Span name = tree.span(std::get<nex::Member>(node.data).name);
+    EXPECT_EQ(name.file, file);
+    EXPECT_EQ(name.begin, 6U);
+    EXPECT_EQ(name.end, 9U);
+    // The file is the tree's, so a copy of the tree reads the same spans.
+    const nex::SyntaxTree copy = tree;
+    EXPECT_EQ(copy.span(copy.expr(member).span).file, file);
 }
 
 TEST(SyntaxTree, ParseOfAStaleOrUnknownIdIsTheSourceError) {
@@ -1650,7 +1704,7 @@ TEST(SyntaxTreeLists, ANodePlantedWithHandlesReadsThemBackThroughTheTree) {
     const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Planted planted = plant(tree, material_of(tree));
-    const nex::Span span{.file = tree.file(), .begin = 0, .end = 12};
+    const nex::LocalSpan span{.begin = 0, .end = 12};
     const TypeId node = tree.add(
         nex::TypeNode{.span = span,
                       .data = nex::NamedType{.path = nex::Path{.segments = planted.segments},
@@ -1992,13 +2046,13 @@ void expect_span_inside(const Parsed& parsed, nex::Span span, std::size_t size) 
 void expect_node_spans(const Parsed& parsed, std::size_t size) {
     const nex::SyntaxTree& tree = tree_of(parsed);
     for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
-        expect_span_inside(parsed, tree.decl(DeclId{.index = index}).span, size);
+        expect_span_inside(parsed, tree.span(tree.decl(DeclId{.index = index}).span), size);
     }
     for (std::uint32_t index = 0; index < tree.type_count(); ++index) {
-        expect_span_inside(parsed, tree.type(TypeId{.index = index}).span, size);
+        expect_span_inside(parsed, tree.span(tree.type(TypeId{.index = index}).span), size);
     }
     for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
-        expect_span_inside(parsed, tree.expr(ExprId{.index = index}).span, size);
+        expect_span_inside(parsed, tree.span(tree.expr(ExprId{.index = index}).span), size);
     }
 }
 
@@ -2044,7 +2098,8 @@ void expect_skipped_accounting(const Parsed& parsed) {
         nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens;
     ASSERT_GE(tokens.size(), 2U);
     ASSERT_FALSE(tree_of(parsed).items().empty());
-    const nex::Span region = tree_of(parsed).decl(tree_of(parsed).items().back()).span;
+    const nex::Span region =
+        tree_of(parsed).span(tree_of(parsed).decl(tree_of(parsed).items().back()).span);
     const auto consumed = static_cast<std::size_t>(std::ranges::count_if(
         tokens, [&](const nex::Token& token) { return token.end <= region.begin; }));
     EXPECT_EQ(consumed + parsed.result.parse_stats.tokens_skipped + 1, tokens.size());

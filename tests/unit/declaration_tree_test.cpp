@@ -70,19 +70,19 @@ public:
 
     // The span of a needle, from its occurrence to the end of the first end needle after it (or of
     // the needle itself).
-    [[nodiscard]] nex::Span at(std::string_view begin, std::size_t occurrence = 0,
-                               std::string_view end = {}) const {
+    [[nodiscard]] nex::LocalSpan at(std::string_view begin, std::size_t occurrence = 0,
+                                    std::string_view end = {}) const {
         const std::uint32_t first = offset_of_needle(begin, occurrence);
         const std::string_view last = end.empty() ? begin : end;
         const std::size_t stop = kText.find(last, first) + last.size();
-        return nex::Span{.file = file_, .begin = first, .end = static_cast<std::uint32_t>(stop)};
+        return nex::LocalSpan{.begin = first, .end = static_cast<std::uint32_t>(stop)};
     }
 
     // The span of `length` bytes that start `shift` bytes into an occurrence of a needle.
-    [[nodiscard]] nex::Span part(std::string_view needle, std::uint32_t shift, std::uint32_t length,
-                                 std::size_t occurrence = 0) const {
+    [[nodiscard]] nex::LocalSpan part(std::string_view needle, std::uint32_t shift,
+                                      std::uint32_t length, std::size_t occurrence = 0) const {
         const std::uint32_t first = offset_of_needle(needle, occurrence) + shift;
-        return nex::Span{.file = file_, .begin = first, .end = first + length};
+        return nex::LocalSpan{.begin = first, .end = first + length};
     }
 
     [[nodiscard]] nex::SyntaxTree build() && {
@@ -100,11 +100,15 @@ public:
     }
 
 private:
-    [[nodiscard]] nex::Path path_of(const std::vector<nex::Span>& segments) {
-        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(segments)};
+    [[nodiscard]] nex::Path path_of(const std::vector<nex::LocalSpan>& segments) {
+        std::vector<nex::Span> spans;
+        for (const nex::LocalSpan segment : segments) {
+            spans.emplace_back(tree_.span(segment));
+        }
+        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(spans)};
     }
 
-    [[nodiscard]] nex::TypeId named_type(const nex::Span& span) {
+    [[nodiscard]] nex::TypeId named_type(nex::LocalSpan span) {
         return tree_.add(nex::TypeNode{
             .span = span, .data = nex::NamedType{.path = path_of({span}), .type_args = {}}});
     }
@@ -116,7 +120,7 @@ private:
                                                      std::span<const nex::StmtId>{})}});
     }
 
-    [[nodiscard]] nex::FnId function(const nex::Span& name, bool pub, std::size_t body_at) {
+    [[nodiscard]] nex::FnId function(nex::LocalSpan name, bool pub, std::size_t body_at) {
         return tree_.add(nex::FnDecl{.pub = pub,
                                      .signature = nex::FnSignature{.name = name,
                                                                    .generics = {},
@@ -129,20 +133,21 @@ private:
 
     // `@a(b.c, 1, "s")`, the attribute with a path, an integer and a string argument.
     [[nodiscard]] nex::AttributeListId first_attributes() {
-        const nex::Span path_span = at("b.c");
+        const nex::Span path_span = tree_.span(at("b.c"));
         const std::array<nex::AttrArg, 3> args{
             nex::AttrArg{.form = nex::AttrArgForm::path,
                          .span = path_span,
                          .path = path_of({part("b.c", 0, 1), part("b.c", 2, 1)})},
             nex::AttrArg{.form = nex::AttrArgForm::integer,
-                         .span = part("1,", 0, 1),
+                         .span = tree_.span(part("1,", 0, 1)),
                          .path = fault_ == Fault::integer_with_path ? path_of({part("b.c", 0, 1)})
                                                                     : nex::Path{}},
-            nex::AttrArg{
-                .form = nex::AttrArgForm::string, .span = at("\"s\""), .path = nex::Path{}}};
+            nex::AttrArg{.form = nex::AttrArgForm::string,
+                         .span = tree_.span(at("\"s\"")),
+                         .path = nex::Path{}}};
         const std::array<nex::Attribute, 1> attributes{
-            nex::Attribute{.span = at("@a", 0, ")"),
-                           .name = part("@a", 1, 1),
+            nex::Attribute{.span = tree_.span(at("@a", 0, ")")),
+                           .name = tree_.span(part("@a", 1, 1)),
                            .args = tree_.add_list<nex::AttrArgKind>(args),
                            .has_parens = true}};
         return tree_.add_list<nex::AttributeKind>(attributes);
@@ -152,12 +157,13 @@ private:
     [[nodiscard]] nex::AttributeListId method_attributes() {
         std::vector<nex::AttrArg> args;
         if (fault_ == Fault::arguments_without_parentheses) {
-            args.push_back(nex::AttrArg{
-                .form = nex::AttrArgForm::integer, .span = part("1,", 0, 1), .path = nex::Path{}});
+            args.push_back(nex::AttrArg{.form = nex::AttrArgForm::integer,
+                                        .span = tree_.span(part("1,", 0, 1)),
+                                        .path = nex::Path{}});
         }
         const std::array<nex::Attribute, 1> attributes{
-            nex::Attribute{.span = at("@m"),
-                           .name = part("@m", 1, 1),
+            nex::Attribute{.span = tree_.span(at("@m")),
+                           .name = tree_.span(part("@m", 1, 1)),
                            .args = tree_.add_list<nex::AttrArgKind>(args),
                            .has_parens = false}};
         return tree_.add_list<nex::AttributeKind>(attributes);
@@ -207,7 +213,7 @@ private:
     }
 
     [[nodiscard]] nex::DeclId wrap(nex::AttributeListId attributes, nex::DeclId inner) {
-        nex::Span span = tree_.decl(inner).span;
+        nex::LocalSpan span = tree_.decl(inner).span;
         if (fault_ != Fault::wrapper_begins_late) {
             span.begin = offset_of_needle("@a", 0);
         }
@@ -223,9 +229,9 @@ private:
         const std::array<nex::TypeId, 1> types{
             fault_ == Fault::missing_payload_type ? nex::TypeId{.index = 99} : payload};
         const std::array<nex::EnumCase, 2> cases{
-            nex::EnumCase{.name = part("c(u8)", 0, 1),
+            nex::EnumCase{.name = tree_.span(part("c(u8)", 0, 1)),
                           .payload = tree_.add_list<nex::PayloadTypeKind>(types)},
-            nex::EnumCase{.name = part("d }", 0, 1), .payload = {}}};
+            nex::EnumCase{.name = tree_.span(part("d }", 0, 1)), .payload = {}}};
         const nex::EnumId id =
             tree_.add(nex::EnumDecl{.pub = false,
                                     .name = part("enum E", 5, 1),
@@ -296,7 +302,7 @@ struct Planted {
     nex::SyntaxTree tree = DeclarationTree{fixture.id, fault}.build();
     const std::string_view text = fixture.map.text(fixture.id).value();
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
-    std::vector<std::string> messages = nex_test::validate_syntax(tree, text, tokens);
+    std::vector<std::string> messages = nex_test::validate_syntax(tree, text, tokens, fixture.id);
     return Planted{
         .fixture = std::move(fixture), .tree = std::move(tree), .messages = std::move(messages)};
 }
@@ -370,7 +376,7 @@ TEST(DeclarationTree, TheDumpIsDeterministicAndNamesEveryNode) {
 // no larger than before; the items of the hand-built tree are the four kinds, the first under its
 // attributes.
 TEST(DeclarationTree, ADeclarationHoldsItsPayloadOutOfLine) {
-    static_assert(sizeof(nex::DeclNode) == 52);
+    static_assert(sizeof(nex::DeclNode) == 36);
     const Planted planted = plant(Fault::none);
     const nex::SyntaxTree& tree = planted.tree;
     ASSERT_EQ(tree.items().size(), 4U);

@@ -273,9 +273,9 @@ private:
             return;
         }
         const nex::SigNode& node = tree().sig(id);
-        Entry entry{.line = head_of("sig", id.index, node.span, "MethodSig"),
-                    .span = node.span,
-                    .children = {}};
+        const Span span = tree().span(node.span);
+        Entry entry{
+            .line = head_of("sig", id.index, span, "MethodSig"), .span = span, .children = {}};
         field(entry, "receiver", receiver_text(node.data.receiver));
         describe_signature(node.data.signature, entry);
         emit(depth, entry);
@@ -294,10 +294,11 @@ private:
     template <typename Node>
     [[nodiscard]] Entry entry_of(std::string_view category, std::uint32_t index,
                                  const Node& node) const {
-        Entry entry{.line = {}, .span = node.span, .children = {}};
+        const Span span = tree().span(node.span);
+        Entry entry{.line = {}, .span = span, .children = {}};
         std::visit(
-            [this, &entry, &node, category, index](const auto& data) {
-                entry.line = head_of(category, index, node.span, kind_of(data));
+            [this, &entry, span, category, index](const auto& data) {
+                entry.line = head_of(category, index, span, kind_of(data));
                 this->describe(data, entry);
             },
             node.data);
@@ -819,6 +820,11 @@ private:
     }
 
     // ----- Names and lists, as text, with their offsets when they are printed -----
+
+    // The name that a node holds, which the tree gives its file.
+    [[nodiscard]] std::string name_at(nex::LocalSpan span) const {
+        return name_at(tree().span(span));
+    }
 
     // A name as its text, with its offsets when they are printed: T@5..6.
     [[nodiscard]] std::string name_at(Span span) const {

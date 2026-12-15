@@ -317,32 +317,32 @@ constexpr std::array<Baseline, 3> kBaselines{{
 // table of the allocations of the eight workloads on the layout of step 8 (kRecordedAdjusted), and
 // left every row of commit 1 as it was. A change to a size below changes the figures of the rows
 // that depend on it, and the sizes and the rows are changed together.
-// DeclNode is 52 bytes, as on commit 1: FnDecl is 84 bytes and lives in the function arena, so the
-// declaration holds only an FnId. Binding is 32 bytes, so StmtNode is 52 (the statements are in no
-// baseline workload). ExprNode and TypeNode are unchanged: the match and the block handler of step
-// 7 fit in the 48 bytes (a catch handler that is a block is a BlockExpr, not a variant of an
-// expression and a statement, which would make every expression 52 bytes). PatternNode is 40 bytes
-// since step 7 gave it the case pattern (its path and payload list, 20 bytes): it was 20 while its
-// one alternative was empty. No baseline workload has a pattern, so no figure above moves.
-static_assert(sizeof(nex::DeclNode) == 52);
-static_assert(sizeof(nex::StmtNode) == 52);
-static_assert(sizeof(nex::ExprNode) == 48);
-static_assert(sizeof(nex::TypeNode) == 36);
-static_assert(sizeof(nex::PatternNode) == 40);
-// The nodes that live out of line, in arenas of their own, so that DeclNode stays at 52 bytes (step
-// 6 for the function, step 8 for the others). The rows of the declaration workloads below depend on
+// Step 8b-span (before step 9) gave every node and every payload the 8-byte LocalSpan, the two
+// offsets, where a Span has 16 bytes: the tree holds the file once and SyntaxTree::span builds the
+// Span. The sizes were DeclNode 52, StmtNode 52, ExprNode 48, TypeNode 36 and PatternNode 40, and
+// are now the ones below. FnDecl is out of line, so that a declaration holds only an FnId, and a
+// catch handler that is a block is a BlockExpr, not a variant of an expression and a statement. No
+// baseline workload of commit 1 has a statement or a pattern, so only the nodes of types and
+// declarations move its live bytes, and they only go down (the net check is a no-more-than).
+static_assert(sizeof(nex::DeclNode) == 36);
+static_assert(sizeof(nex::StmtNode) == 36);
+static_assert(sizeof(nex::ExprNode) == 36);
+static_assert(sizeof(nex::TypeNode) == 28);
+static_assert(sizeof(nex::PatternNode) == 32);
+// The nodes that live out of line, in arenas of their own, so that DeclNode stays small (step 6 for
+// the function, step 8 for the others). The rows of the declaration workloads below depend on
 // them: change them with the recorded rows.
-static_assert(sizeof(nex::FnDecl) == 84);
-static_assert(sizeof(nex::FnSignature) == 72);
-static_assert(sizeof(nex::StructDecl) == 48);
-static_assert(sizeof(nex::EnumDecl) == 48);
-static_assert(sizeof(nex::InterfaceDecl) == 28);
+static_assert(sizeof(nex::FnDecl) == 68);
+static_assert(sizeof(nex::FnSignature) == 56);
+static_assert(sizeof(nex::StructDecl) == 40);
+static_assert(sizeof(nex::EnumDecl) == 40);
+static_assert(sizeof(nex::InterfaceDecl) == 20);
 static_assert(sizeof(nex::ImplDecl) == 20);
-static_assert(sizeof(nex::MemberNode) == 60);
-static_assert(sizeof(nex::SigNode) == 92);
-static_assert(sizeof(nex::Field) == 32);
+static_assert(sizeof(nex::MemberNode) == 44);
+static_assert(sizeof(nex::SigNode) == 68);
+static_assert(sizeof(nex::Field) == 24);
 static_assert(sizeof(nex::MethodDecl) == 8);
-static_assert(sizeof(nex::MethodSig) == 76);
+static_assert(sizeof(nex::MethodSig) == 60);
 
 // A debug build of the MSVC library gives every container a pointer to its iterator checks.
 constexpr bool kContainersCheckIterators = sizeof(std::vector<int>) > 3 * sizeof(void*);
@@ -694,18 +694,22 @@ struct DeclarationBaseline {
     std::int64_t empty_live_bytes;
 };
 
+// The live bytes were re-recorded in step 8b-span (before step 9), in the same commit as the sizes
+// above: the nodes and the payloads hold an 8-byte LocalSpan where they held a 16-byte Span, which
+// takes 16% to 25% off every workload in each of the three builds. The allocation counts were not
+// touched: they are the ones of step 8, and the digests above are unchanged.
 constexpr std::array<DeclarationBaseline, 3> kDeclarationBaselines{{
     {.build = "msvc-stl, iterator debugging on",
      .tree_allocations = {249, 311, 278, 295, 263, 305, 432},
-     .live_bytes = {2678774, 10552294, 6816648, 7668663, 4129625, 8586214, 4171243},
+     .live_bytes = {2006998, 8192998, 5571464, 6030263, 3474265, 6685670, 3237355},
      .empty_live_bytes = 528},
     {.build = "msvc-stl, iterator debugging off",
      .tree_allocations = {100, 162, 129, 146, 114, 156, 283},
-     .live_bytes = {2678198, 10551686, 6816056, 7668063, 4129041, 8585606, 4170547},
+     .live_bytes = {2006422, 8192390, 5570872, 6029663, 3473681, 6685062, 3236659},
      .empty_live_bytes = 0},
     {.build = "libstdc++",
      .tree_allocations = {91, 162, 129, 146, 114, 156, 283},
-     .live_bytes = {2677964, 10551296, 6815744, 7667712, 4128768, 8585216, 4169728},
+     .live_bytes = {2006188, 8192000, 5570560, 6029312, 3473408, 6684672, 3235840},
      .empty_live_bytes = 0},
 }};
 

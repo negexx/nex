@@ -180,7 +180,7 @@ struct Infix {
 struct Pending {
     ExprId lhs;
     Infix infix;
-    std::optional<Span> capture;
+    std::optional<LocalSpan> capture;
 };
 
 // The waiting operators of one binary expression, loosest first. Binary operators are parsed with
@@ -317,14 +317,14 @@ private:
 // The parts of a constant after its keyword: the name, the optional type and the initializer. A
 // constant declaration and a constant statement each keep them in their own node.
 struct ConstParts {
-    Span name;
+    LocalSpan name;
     std::optional<TypeId> type;
     ExprId init;
 };
 
 // What a struct or an enum declares before its body: IDENT [ generics ] [ ":" path ].
 struct TypeHead {
-    Span name;
+    LocalSpan name;
     GenericListId generics;
     std::optional<Path> conformance;
 };
@@ -427,6 +427,16 @@ private:
     // From begin to the end of the last token consumed.
     [[nodiscard]] constexpr Span span_from(std::uint32_t begin) const noexcept {
         return Span{.file = file_, .begin = begin, .end = cursor_.last_end()};
+    }
+
+    // The span of a token, and the span from begin to the last token consumed, as a node or a
+    // payload of the tree holds them: the offsets, whose file is the tree's.
+    [[nodiscard]] static constexpr LocalSpan token_range(const Token& token) noexcept {
+        return LocalSpan{.begin = token.begin, .end = token.end};
+    }
+
+    [[nodiscard]] constexpr LocalSpan range_from(std::uint32_t begin) const noexcept {
+        return LocalSpan{.begin = begin, .end = cursor_.last_end()};
     }
 
     // The nodes in the tree and those that a rollback removed.
@@ -544,7 +554,7 @@ private:
         tokens_skipped_ = cursor_.eof_index() - first_index;
         while (cursor_.advance().kind != Kind::eof) {
         }
-        const Span span{.file = file_, .begin = begin_offset, .end = last.end};
+        const LocalSpan span{.begin = begin_offset, .end = last.end};
         tree_.add_item(tree_.add(DeclNode{.span = span, .data = ErrorDecl{}}));
     }
 
@@ -568,7 +578,7 @@ private:
             return stop();
         }
         const AttributedDecl wrapper{.attributes = *attributes, .inner = *inner};
-        return tree_.add(DeclNode{.span = span_from(first.begin), .data = wrapper});
+        return tree_.add(DeclNode{.span = range_from(first.begin), .data = wrapper});
     }
 
     // An item without attributes: [ "pub" ] ( import_decl | type_decl | const_decl | struct_decl |
@@ -634,7 +644,7 @@ private:
             if (!name) {
                 return stop();
             }
-            tail = ImportAlias{.name = token_span(*name)};
+            tail = ImportAlias{.name = token_range(*name)};
         } else if (next.kind == Kind::dot) {
             // The path stopped before this dot only because a { follows it.
             cursor_.advance();
@@ -644,7 +654,7 @@ private:
             }
             tail = *list;
         }
-        return tree_.add(DeclNode{.span = span_from(begin),
+        return tree_.add(DeclNode{.span = range_from(begin),
                                   .data = ImportDecl{.pub = pub, .path = *path, .tail = tail}});
     }
 
@@ -695,8 +705,8 @@ private:
             return stop();
         }
         return tree_.add(
-            DeclNode{.span = span_from(begin),
-                     .data = TypeAlias{.pub = pub, .name = token_span(*name), .type = *type}});
+            DeclNode{.span = range_from(begin),
+                     .data = TypeAlias{.pub = pub, .name = token_range(*name), .type = *type}});
     }
 
     // [ ":" type ]: the optional type of a constant or a binding.
@@ -730,7 +740,7 @@ private:
         if (!init) {
             return stop();
         }
-        return ConstParts{.name = token_span(*name), .type = *type, .init = *init};
+        return ConstParts{.name = token_range(*name), .type = *type, .init = *init};
     }
 
     // const_decl = [ "pub" ] const_binding. At the token after pub, which is "const".
@@ -740,7 +750,7 @@ private:
             return stop();
         }
         return tree_.add(DeclNode{
-            .span = span_from(begin),
+            .span = range_from(begin),
             .data = ConstDecl{
                 .pub = pub, .name = parts->name, .type = parts->type, .init = parts->init}});
     }
@@ -754,7 +764,7 @@ private:
         if (!fn) {
             return stop();
         }
-        return tree_.add(DeclNode{.span = span_from(begin), .data = *fn});
+        return tree_.add(DeclNode{.span = range_from(begin), .data = *fn});
     }
 
     // "fn" fn_sig fn_body. At "fn". The item and the method of a struct or an impl share it.
@@ -817,7 +827,7 @@ private:
             }
             throws = *type;
         }
-        return FnSignature{.name = token_span(*name),
+        return FnSignature{.name = token_range(*name),
                            .generics = *generics,
                            .params = *params,
                            .result = result,
@@ -845,13 +855,13 @@ private:
         const Token name = cursor_.peek();
         if (name.kind == Kind::kw_self) {
             cursor_.advance();
-            return FromClause{.name = token_span(name), .self = true};
+            return FromClause{.name = token_range(name), .self = true};
         }
         if (name.kind != Kind::ident) {
             return report(Problem::unexpected_token, name, "a name or `self`");
         }
         cursor_.advance();
-        return FromClause{.name = token_span(name), .self = false};
+        return FromClause{.name = token_range(name), .self = false};
     }
 
     // fn_body = block | "=>" expr. The expected text names what could have come, for a body that
@@ -981,8 +991,8 @@ private:
         if (!body) {
             return stop();
         }
-        return tree_.add(DeclNode{.span = span_from(begin),
-                                  .data = TestDecl{.name = token_span(name), .body = *body}});
+        return tree_.add(DeclNode{.span = range_from(begin),
+                                  .data = TestDecl{.name = token_range(name), .body = *body}});
     }
 
     // comptime_assert = "comptime" "assert" "(" expr ")". At "comptime". Returns the condition. The
@@ -1012,7 +1022,7 @@ private:
             return stop();
         }
         return tree_.add(
-            DeclNode{.span = span_from(begin), .data = ComptimeAssert{.condition = *condition}});
+            DeclNode{.span = range_from(begin), .data = ComptimeAssert{.condition = *condition}});
     }
 
     // ----- Attributes -----
@@ -1133,7 +1143,7 @@ private:
             conformance = *path;
         }
         return TypeHead{
-            .name = token_span(*name), .generics = *generics, .conformance = conformance};
+            .name = token_range(*name), .generics = *generics, .conformance = conformance};
     }
 
     // Consumes the separator of a list that is written as list_sep, a comma or a line break, and
@@ -1217,7 +1227,7 @@ private:
                                  .generics = head->generics,
                                  .conformance = head->conformance,
                                  .members = tree_.add_list<StructMemberKind>(members.elements())});
-        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+        return tree_.add(DeclNode{.span = range_from(begin), .data = id});
     }
 
     // struct_member = { attribute [ NL ] } ( field | method_decl ), with the attributes kept in the
@@ -1256,10 +1266,10 @@ private:
             }
             default_value = *value;
         }
-        return tree_.add(MemberNode{.span = span_from(begin),
+        return tree_.add(MemberNode{.span = range_from(begin),
                                     .attributes = *attributes,
                                     .data = Field{.pub = pub,
-                                                  .name = token_span(name),
+                                                  .name = token_range(name),
                                                   .type = *type,
                                                   .default_value = default_value}});
     }
@@ -1272,7 +1282,7 @@ private:
         if (!fn) {
             return stop();
         }
-        return tree_.add(MemberNode{.span = span_from(begin),
+        return tree_.add(MemberNode{.span = range_from(begin),
                                     .attributes = attributes,
                                     .data = MethodDecl{.receiver = receiver, .fn = *fn}});
     }
@@ -1303,7 +1313,7 @@ private:
                                .generics = head->generics,
                                .conformance = head->conformance,
                                .cases = tree_.add_list<EnumCaseKind>(cases.elements())});
-        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+        return tree_.add(DeclNode{.span = range_from(begin), .data = id});
     }
 
     // enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
@@ -1362,9 +1372,9 @@ private:
         }
         const InterfaceId id =
             tree_.add(InterfaceDecl{.pub = pub,
-                                    .name = token_span(*name),
+                                    .name = token_range(*name),
                                     .sigs = tree_.add_list<SigListKind>(sigs.elements())});
-        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+        return tree_.add(DeclNode{.span = range_from(begin), .data = id});
     }
 
     // method_sig = [ receiver_mode ] "fn" fn_sig. There is no body: a "{" after it is not a
@@ -1381,7 +1391,7 @@ private:
             return stop();
         }
         return tree_.add(
-            SigNode{.span = span_from(first.begin),
+            SigNode{.span = range_from(first.begin),
                     .data = MethodSig{.receiver = *receiver, .signature = *signature}});
     }
 
@@ -1415,7 +1425,7 @@ private:
             tree_.add(ImplDecl{.path = *path,
                                .type = *type,
                                .methods = tree_.add_list<ImplMethodKind>(methods.elements())});
-        return tree_.add(DeclNode{.span = span_from(begin), .data = id});
+        return tree_.add(DeclNode{.span = range_from(begin), .data = id});
     }
 
     // method_decl = [ "pub" ] [ receiver_mode ] "fn" fn_sig fn_body, with no attribute: the
@@ -1507,7 +1517,7 @@ private:
             }
         }
         return tree_.add(TypeNode{
-            .span = span_from(first.begin),
+            .span = range_from(first.begin),
             .data = NamedType{.path = *path,
                               .type_args = tree_.add_list<TypeArgKind>(type_args.elements())}});
     }
@@ -1525,7 +1535,7 @@ private:
         if (!expect(Kind::r_bracket, "`]`")) {
             return stop();
         }
-        return tree_.add(TypeNode{.span = span_from(begin),
+        return tree_.add(TypeNode{.span = range_from(begin),
                                   .data = ArrayType{.element = element, .length = *length}});
     }
 
@@ -1611,9 +1621,8 @@ private:
     // The node of an operator and its two operands. The span runs from the first token of the left
     // operand to the last of the right one.
     [[nodiscard]] ExprId combine(const Pending& waiting, ExprId rhs) {
-        const Span span{.file = file_,
-                        .begin = tree_.expr(waiting.lhs).span.begin,
-                        .end = tree_.expr(rhs).span.end};
+        const LocalSpan span{.begin = tree_.expr(waiting.lhs).span.begin,
+                             .end = tree_.expr(rhs).span.end};
         if (waiting.infix.op) {
             return tree_.add(
                 ExprNode{.span = span,
@@ -1651,16 +1660,16 @@ private:
     }
 
     // catch_capture = "|" IDENT "|", after the catch, or nothing.
-    [[nodiscard]] Parsed<std::optional<Span>> parse_catch_capture() {
+    [[nodiscard]] Parsed<std::optional<LocalSpan>> parse_catch_capture() {
         if (cursor_.peek().kind != Kind::pipe) {
-            return std::optional<Span>{};
+            return std::optional<LocalSpan>{};
         }
         cursor_.advance();
         const Parsed<Token> name = expect(Kind::ident, "a name");
         if (!name || !expect(Kind::pipe, "`|`")) {
             return stop();
         }
-        return std::optional<Span>{token_span(*name)};
+        return std::optional<LocalSpan>{token_range(*name)};
     }
 
     // What follows the "catch" keyword up to its handler: the capture, and a block handler. The
@@ -1670,7 +1679,7 @@ private:
     // is returned, and the caller reads the operand.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<std::optional<ExprId>> parse_catch_head(Pending& waiting) {
-        const Parsed<std::optional<Span>> capture = parse_catch_capture();
+        const Parsed<std::optional<LocalSpan>> capture = parse_catch_capture();
         if (!capture) {
             return stop();
         }
@@ -1715,7 +1724,7 @@ private:
         if (!operand) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = span_from(first.begin),
+        return tree_.add(ExprNode{.span = range_from(first.begin),
                                   .data = Unary{.op = *op, .operand = *operand}});
     }
 
@@ -1753,7 +1762,7 @@ private:
                 // "?", the one suffix left.
                 cursor_.advance();
                 return tree_.add(
-                    ExprNode{.span = span_from(begin), .data = Propagate{.operand = base}});
+                    ExprNode{.span = range_from(begin), .data = Propagate{.operand = base}});
         }
     }
 
@@ -1777,7 +1786,7 @@ private:
             return stop();
         }
         return tree_.add(
-            ExprNode{.span = span_from(begin),
+            ExprNode{.span = range_from(begin),
                      .data = Call{.callee = callee,
                                   .args = tree_.add_list<CallArgKind>(arguments.elements())}});
     }
@@ -1790,7 +1799,7 @@ private:
         if (!subscript || !expect(Kind::r_bracket, "`]`")) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = span_from(begin),
+        return tree_.add(ExprNode{.span = range_from(begin),
                                   .data = Index{.base = base, .subscript = *subscript}});
     }
 
@@ -1843,8 +1852,8 @@ private:
         if (!name) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = span_from(begin),
-                                  .data = Member{.base = base, .name = token_span(*name)}});
+        return tree_.add(ExprNode{.span = range_from(begin),
+                                  .data = Member{.base = base, .name = token_range(*name)}});
     }
 
     // primary = literal | "self" | "." IDENT | struct_literal | path | "(" expr ")" | array_literal
@@ -1854,12 +1863,12 @@ private:
         const Token first = cursor_.peek();
         if (const std::optional<LiteralKind> kind = literal_kind(first.kind)) {
             cursor_.advance();
-            return tree_.add(ExprNode{.span = token_span(first), .data = Literal{.kind = *kind}});
+            return tree_.add(ExprNode{.span = token_range(first), .data = Literal{.kind = *kind}});
         }
         switch (first.kind) {
             case Kind::kw_self:
                 cursor_.advance();
-                return tree_.add(ExprNode{.span = token_span(first), .data = SelfExpr{}});
+                return tree_.add(ExprNode{.span = token_range(first), .data = SelfExpr{}});
             case Kind::dot:
                 return parse_context_case();
             case Kind::ident:
@@ -1885,8 +1894,8 @@ private:
         if (!name) {
             return stop();
         }
-        return tree_.add(
-            ExprNode{.span = span_from(dot.begin), .data = ContextCase{.name = token_span(*name)}});
+        return tree_.add(ExprNode{.span = range_from(dot.begin),
+                                  .data = ContextCase{.name = token_range(*name)}});
     }
 
     // A path, which is a struct literal when "{" follows it where a struct literal may be. At the
@@ -1901,7 +1910,8 @@ private:
         if (literals == StructLiterals::allowed && cursor_.peek().kind == Kind::l_brace) {
             return parse_struct_literal(first.begin, *path);
         }
-        return tree_.add(ExprNode{.span = span_from(first.begin), .data = PathExpr{.path = *path}});
+        return tree_.add(
+            ExprNode{.span = range_from(first.begin), .data = PathExpr{.path = *path}});
     }
 
     // struct_literal = path "{" [ field_init { list_sep field_init } [ list_sep ] ] "}", after the
@@ -1930,7 +1940,7 @@ private:
             return stop();
         }
         return tree_.add(ExprNode{
-            .span = span_from(begin),
+            .span = range_from(begin),
             .data = StructLiteral{.path = path,
                                   .fields = tree_.add_list<FieldInitKind>(fields.elements())}});
     }
@@ -1944,7 +1954,7 @@ private:
         if (!inner || !expect(Kind::r_paren, "`)`")) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = span_from(open.begin), .data = Paren{.inner = *inner}});
+        return tree_.add(ExprNode{.span = range_from(open.begin), .data = Paren{.inner = *inner}});
     }
 
     // array_literal = "[" [ element { "," element } [ "," ] ] "]", element = expr | ".." expr. At
@@ -1971,7 +1981,7 @@ private:
         if (!expect(Kind::r_bracket, "`,` or `]`")) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = span_from(open.begin),
+        return tree_.add(ExprNode{.span = range_from(open.begin),
                                   .data = ArrayLiteral{.elements = tree_.add_list<ArrayElementKind>(
                                                            elements.elements())}});
     }
@@ -2010,7 +2020,7 @@ private:
             }
         }
         cursor_.advance();
-        return tree_.add(ExprNode{.span = span_from(keyword.begin),
+        return tree_.add(ExprNode{.span = range_from(keyword.begin),
                                   .data = Match{.scrutinee = *scrutinee,
                                                 .arms = tree_.add_list<ArmKind>(arms.elements())}});
     }
@@ -2047,7 +2057,8 @@ private:
         switch (first.kind) {
             case Kind::underscore:
                 cursor_.advance();
-                return tree_.add(PatternNode{.span = token_span(first), .data = WildcardPattern{}});
+                return tree_.add(
+                    PatternNode{.span = token_range(first), .data = WildcardPattern{}});
             case Kind::dot:
                 return parse_case_pattern(first.begin);
             case Kind::ident:
@@ -2055,8 +2066,8 @@ private:
                     return parse_case_pattern(first.begin);
                 }
                 cursor_.advance();
-                return tree_.add(PatternNode{.span = token_span(first),
-                                             .data = BindingPattern{.name = token_span(first)}});
+                return tree_.add(PatternNode{.span = token_range(first),
+                                             .data = BindingPattern{.name = token_range(first)}});
             default:
                 // TEMPORARY (step 10): for a malformed token (Kind::error) where a pattern is
                 // wanted, as in `match x { $ => 1 }`, the lexer has already reported NX0101 and
@@ -2084,7 +2095,7 @@ private:
             }
             payload = *list;
         }
-        return tree_.add(PatternNode{.span = span_from(begin),
+        return tree_.add(PatternNode{.span = range_from(begin),
                                      .data = CasePattern{.path = *path,
                                                          .payload = payload,
                                                          .leading_dot = leading_dot,
@@ -2163,7 +2174,7 @@ private:
         }
         cursor_.advance();
         return tree_.add(StmtNode{
-            .span = span_from(open.begin),
+            .span = range_from(open.begin),
             .data = BlockStmt{.statements = tree_.add_list<StmtListKind>(statements.elements())}});
     }
 
@@ -2191,7 +2202,7 @@ private:
                 if (!condition) {
                     return stop();
                 }
-                return tree_.add(StmtNode{.span = span_from(first.begin),
+                return tree_.add(StmtNode{.span = range_from(first.begin),
                                           .data = ComptimeAssert{.condition = *condition}});
             }
             case Kind::l_brace:
@@ -2225,10 +2236,10 @@ private:
             return stop();
         }
         return tree_.add(StmtNode{
-            .span = span_from(first.begin),
+            .span = range_from(first.begin),
             .data =
                 Binding{.kind = first.kind == Kind::kw_let ? BindingKind::let : BindingKind::var,
-                        .name = token_span(*name),
+                        .name = token_range(*name),
                         .type = *type,
                         .init = *init}});
     }
@@ -2241,7 +2252,7 @@ private:
             return stop();
         }
         return tree_.add(StmtNode{
-            .span = span_from(begin),
+            .span = range_from(begin),
             .data = ConstStmt{.name = parts->name, .type = parts->type, .init = parts->init}});
     }
 
@@ -2256,7 +2267,8 @@ private:
         if (!value) {
             return stop();
         }
-        return tree_.add(StmtNode{.span = span_from(first.begin), .data = Discard{.expr = *value}});
+        return tree_.add(
+            StmtNode{.span = range_from(first.begin), .data = Discard{.expr = *value}});
     }
 
     // return_stmt = "return" [ expr ]. A bare return is followed by a line break or "}". At
@@ -2273,7 +2285,7 @@ private:
             }
             value = *expression;
         }
-        return tree_.add(StmtNode{.span = span_from(first.begin), .data = Return{.value = value}});
+        return tree_.add(StmtNode{.span = range_from(first.begin), .data = Return{.value = value}});
     }
 
     // throw_stmt = "throw" expr. At "throw".
@@ -2284,7 +2296,7 @@ private:
         if (!value) {
             return stop();
         }
-        return tree_.add(StmtNode{.span = span_from(first.begin), .data = Throw{.value = *value}});
+        return tree_.add(StmtNode{.span = range_from(first.begin), .data = Throw{.value = *value}});
     }
 
     // if_stmt = "if" expr block [ "else" ( if_stmt | block ) ]. At "if". The head is an expression
@@ -2323,7 +2335,7 @@ private:
         std::optional<StmtId> link = last_else;
         StmtId outer;
         for (const IfPart& part : std::views::reverse(chain.elements())) {
-            outer = tree_.add(StmtNode{.span = span_from(part.begin),
+            outer = tree_.add(StmtNode{.span = range_from(part.begin),
                                        .data = If{.condition = part.condition,
                                                   .then_block = part.then_block,
                                                   .else_branch = link}});
@@ -2390,8 +2402,8 @@ private:
         if (!body) {
             return stop();
         }
-        return tree_.add(StmtNode{.span = span_from(keyword.begin),
-                                  .data = For{.binding = token_span(binding),
+        return tree_.add(StmtNode{.span = range_from(keyword.begin),
+                                  .data = For{.binding = token_range(binding),
                                               .wildcard = binding.kind == Kind::underscore,
                                               .from = *from,
                                               .to = *to,
@@ -2421,7 +2433,7 @@ private:
                 return stop();
             }
             return tree_.add(
-                StmtNode{.span = span_from(first.begin),
+                StmtNode{.span = range_from(first.begin),
                          .data = Assignment{.place = *expression, .op = *op, .value = *value}});
         }
         const Token next = cursor_.peek();
@@ -2434,7 +2446,7 @@ private:
             return report(Problem::expression_statement, first);
         }
         return tree_.add(
-            StmtNode{.span = span_from(first.begin), .data = ExprStmt{.expr = *expression}});
+            StmtNode{.span = range_from(first.begin), .data = ExprStmt{.expr = *expression}});
     }
 
     // A place is a name (a path), a member or an index.

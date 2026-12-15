@@ -33,6 +33,11 @@ constexpr nex_test::DumpOptions kShape{
     return nex::Span{.file = file, .begin = begin, .end = end};
 }
 
+// The span of a node or of a name that a tree holds: the two offsets, whose file is the tree's.
+[[nodiscard]] nex::LocalSpan range_in(std::uint32_t begin, std::uint32_t end) noexcept {
+    return nex::LocalSpan{.begin = begin, .end = end};
+}
+
 // The dump of a program that parses without a diagnostic: a row is about the tree, not an error.
 [[nodiscard]] std::string dump_of(std::string_view program, nex_test::DumpOptions options = {}) {
     const nex_test::Parsed parsed = nex_test::parse_checked(std::string{program});
@@ -1072,9 +1077,9 @@ struct ArrayParts {
 // The tree of "type T = [u8; 4]" with the given spans and literal kind, dumped with the options.
 [[nodiscard]] std::string dump_array(const ArrayParts& parts, nex_test::DumpOptions options) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = [u8; 4]");
-    const auto at = [&fixture](Range range) { return span_in(fixture.id, range.begin, range.end); };
+    const auto at = [](Range range) { return range_in(range.begin, range.end); };
     nex::SyntaxTree tree{fixture.id};
-    const std::vector<nex::Span> segments{at(Range{.begin = 10, .end = 12})};
+    const std::vector<nex::Span> segments{span_in(fixture.id, 10, 12)};
     const nex::TypeId element = tree.add(nex::TypeNode{
         .span = at(parts.element),
         .data =
@@ -1144,7 +1149,7 @@ TEST(FieldSensitivity, TheLiteralKindIsShownAndNothingElseIsChanged) {
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, segment_begin, 8)};
     tree.add_item(tree.add(
-        nex::DeclNode{.span = span_in(fixture.id, 0, decl_end),
+        nex::DeclNode{.span = range_in(0, decl_end),
                       .data = nex::ImportDecl{
                           .pub = false,
                           .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
@@ -1166,10 +1171,10 @@ TEST(FieldSensitivity, TheSpanOfAnImportChangesOnlyItsOffsets) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
     const nex::TypeId type =
-        tree.add(nex::TypeNode{.span = span_in(fixture.id, begin, end), .data = nex::ErrorType{}});
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = type}}));
+        tree.add(nex::TypeNode{.span = range_in(begin, end), .data = nex::ErrorType{}});
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 11),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     return nex_test::dump(tree, fixture.map.text(fixture.id).value());
 }
 
@@ -1179,18 +1184,17 @@ TEST(FieldSensitivity, TheSpanOfAnImportChangesOnlyItsOffsets) {
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, 10, 12)};
     const nex::TypeId element = tree.add(nex::TypeNode{
-        .span = span_in(fixture.id, 10, 12),
+        .span = range_in(10, 12),
         .data =
             nex::NamedType{.path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
                            .type_args = {}}});
     const nex::ExprId length =
-        tree.add(nex::ExprNode{.span = span_in(fixture.id, begin, end), .data = nex::ErrorExpr{}});
-    const nex::TypeId array =
-        tree.add(nex::TypeNode{.span = span_in(fixture.id, 9, 16),
-                               .data = nex::ArrayType{.element = element, .length = length}});
+        tree.add(nex::ExprNode{.span = range_in(begin, end), .data = nex::ErrorExpr{}});
+    const nex::TypeId array = tree.add(nex::TypeNode{
+        .span = range_in(9, 16), .data = nex::ArrayType{.element = element, .length = length}});
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 16),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = array}}));
+        .span = range_in(0, 16),
+        .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = array}}));
     return nex_test::dump(tree, fixture.map.text(fixture.id).value());
 }
 

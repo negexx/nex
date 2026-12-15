@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -41,24 +42,29 @@ namespace {
     return nex::Span{.file = file, .begin = begin, .end = end};
 }
 
+// The span of a node or of a name that a tree holds: the two offsets, whose file is the tree's.
+[[nodiscard]] nex::LocalSpan range_in(std::uint32_t begin, std::uint32_t end) noexcept {
+    return nex::LocalSpan{.begin = begin, .end = end};
+}
+
 // The spans of one alias of the form `type T = u8`, which add_alias builds.
 struct AliasSpans {
-    nex::Span alias;
-    nex::Span name;
-    nex::Span type;
+    nex::LocalSpan alias;
+    nex::LocalSpan name;
+    nex::LocalSpan type;
     nex::Span segment;
 };
 
 // The alias of "type T = u8": offsets 0 to 11, with T at 5 and u8 at 9.
 [[nodiscard]] AliasSpans standard_alias(nex::FileId file) noexcept {
-    return AliasSpans{.alias = span_in(file, 0, 11),
-                      .name = span_in(file, 5, 6),
-                      .type = span_in(file, 9, 11),
+    return AliasSpans{.alias = range_in(0, 11),
+                      .name = range_in(5, 6),
+                      .type = range_in(9, 11),
                       .segment = span_in(file, 9, 11)};
 }
 
 // Adds the NamedType u8 with the span, its path being one segment of the same span.
-[[nodiscard]] nex::TypeId add_u8(nex::SyntaxTree& tree, nex::Span span, nex::Span segment) {
+[[nodiscard]] nex::TypeId add_u8(nex::SyntaxTree& tree, nex::LocalSpan span, nex::Span segment) {
     const std::vector<nex::Span> segments{segment};
     return tree.add(nex::TypeNode{
         .span = span,
@@ -80,7 +86,7 @@ struct AliasSpans {
                                                    const nex::SyntaxTree& tree) {
     const std::string_view text = fixture.map.text(fixture.id).value();
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
-    return nex_test::validate_syntax(tree, text, tokens);
+    return nex_test::validate_syntax(tree, text, tokens, fixture.id);
 }
 
 // The messages of validate_diagnostics for a list of diagnostics of a fixture.
@@ -229,7 +235,7 @@ TEST(SyntaxSupport, AHandBuiltTreeOfAValidAliasIsValid) {
 TEST(SyntaxSupport, PlantedBadSpanPastTheEndOfTheFileIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 0, 20);
+    spans.alias = range_in(0, 20);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(
         reported(messages, "TypeAlias #0 at offset 20: its end is past the end of the file"))
@@ -240,9 +246,9 @@ TEST(SyntaxSupport, PlantedOverlapBetweenSiblingsIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
     tree.add_item(add_alias(tree, standard_alias(fixture.id)));
-    tree.add_item(add_alias(tree, AliasSpans{.alias = span_in(fixture.id, 5, 11),
-                                             .name = span_in(fixture.id, 5, 6),
-                                             .type = span_in(fixture.id, 9, 11),
+    tree.add_item(add_alias(tree, AliasSpans{.alias = range_in(5, 11),
+                                             .name = range_in(5, 6),
+                                             .type = range_in(9, 11),
                                              .segment = span_in(fixture.id, 9, 11)}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages,
@@ -253,7 +259,7 @@ TEST(SyntaxSupport, PlantedOverlapBetweenSiblingsIsReported) {
 TEST(SyntaxSupport, PlantedChildOutsideItsParentIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 0, 8);
+    spans.alias = range_in(0, 8);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(
         reported(messages, "NamedType #0 at offset 9: lies outside its parent TypeAlias #0"))
@@ -263,7 +269,7 @@ TEST(SyntaxSupport, PlantedChildOutsideItsParentIsReported) {
 TEST(SyntaxSupport, PlantedNonBoundarySpanIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 0, 10);
+    spans.alias = range_in(0, 10);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(reported(messages, "TypeAlias #0 at offset 10: its end is inside a token"))
         << listing(messages);
@@ -272,7 +278,7 @@ TEST(SyntaxSupport, PlantedNonBoundarySpanIsReported) {
 TEST(SyntaxSupport, PlantedUnreachableNodeIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree = alias_tree(fixture, standard_alias(fixture.id));
-    static_cast<void>(add_u8(tree, span_in(fixture.id, 9, 11), span_in(fixture.id, 9, 11)));
+    static_cast<void>(add_u8(tree, range_in(9, 11), span_in(fixture.id, 9, 11)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "NamedType #1 at offset 9: is not reachable from items()"))
         << listing(messages);
@@ -283,13 +289,13 @@ TEST(SyntaxSupport, PlantedUnreachableNodeIsReported) {
 TEST(SyntaxSupport, PlantedNodeReachableTwiceIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
-    const nex::TypeId shared = add_u8(tree, span_in(fixture.id, 9, 11), span_in(fixture.id, 9, 11));
+    const nex::TypeId shared = add_u8(tree, range_in(9, 11), span_in(fixture.id, 9, 11));
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = shared}}));
+        .span = range_in(0, 11),
+        .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = shared}}));
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 5, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = shared}}));
+        .span = range_in(5, 11),
+        .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = shared}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "NamedType #0 at offset 9: is reachable twice"))
         << listing(messages);
@@ -308,8 +314,7 @@ TEST(SyntaxSupport, PlantedOrphanListIsReported) {
 TEST(SyntaxSupport, PlantedDeclarationCountMismatchIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree = alias_tree(fixture, standard_alias(fixture.id));
-    static_cast<void>(
-        tree.add(nex::DeclNode{.span = span_in(fixture.id, 0, 11), .data = nex::ErrorDecl{}}));
+    static_cast<void>(tree.add(nex::DeclNode{.span = range_in(0, 11), .data = nex::ErrorDecl{}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(
         reported(messages, "declaration count mismatch: 2 in the tree, 1 reached from items()"))
@@ -325,7 +330,7 @@ TEST(SyntaxSupport, AnEndInsideAnEqualEqualOrLessEqualOrFatArrowIsReported) {
          {"type T = u8 == 1", "type T = u8 <= 1", "type T = u8 => 1"}) {
         const nex_test::Fixture fixture = nex_test::make_fixture(std::string{text});
         AliasSpans spans = standard_alias(fixture.id);
-        spans.alias = span_in(fixture.id, 0, 13);
+        spans.alias = range_in(0, 13);
         const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
         EXPECT_TRUE(reported(messages, "TypeAlias #0 at offset 13: its end is inside a token"))
             << "for " << text << "\n"
@@ -336,7 +341,7 @@ TEST(SyntaxSupport, AnEndInsideAnEqualEqualOrLessEqualOrFatArrowIsReported) {
 TEST(SyntaxSupport, AnEndOneByteIntoAGreaterEqualThatNoTypeArgumentListClosesIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8 >= 1");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 0, 13);
+    spans.alias = range_in(0, 13);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(
         reported(messages, "TypeAlias #0 at offset 13: its end is one byte into a >=, and no type"))
@@ -346,8 +351,8 @@ TEST(SyntaxSupport, AnEndOneByteIntoAGreaterEqualThatNoTypeArgumentListClosesIsR
 TEST(SyntaxSupport, ABeginOneByteIntoAGreaterEqualIsReportedForANodeThatIsNotAnError) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8 >= 1");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 0, 14);
-    spans.type = span_in(fixture.id, 13, 14);
+    spans.alias = range_in(0, 14);
+    spans.type = range_in(13, 14);
     spans.segment = span_in(fixture.id, 13, 14);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(reported(
@@ -361,8 +366,7 @@ TEST(SyntaxSupport, ABeginOneByteIntoAGreaterEqualIsReportedForANodeThatIsNotAnE
 TEST(SyntaxSupport, AnErrorNodeBeginningOneByteIntoAGreaterEqualIsReportedWithoutATypeEndingThere) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8 >= 1");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(
-        tree.add(nex::DeclNode{.span = span_in(fixture.id, 13, 16), .data = nex::ErrorDecl{}}));
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(13, 16), .data = nex::ErrorDecl{}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages,
                          "ErrorDecl #0 at offset 13: its begin is one byte into a >=, and no type "
@@ -373,8 +377,7 @@ TEST(SyntaxSupport, AnErrorNodeBeginningOneByteIntoAGreaterEqualIsReportedWithou
 TEST(SyntaxSupport, AnErrorNodeBeginningInsideAnEqualEqualIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8 == 1");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(
-        tree.add(nex::DeclNode{.span = span_in(fixture.id, 13, 16), .data = nex::ErrorDecl{}}));
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(13, 16), .data = nex::ErrorDecl{}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ErrorDecl #0 at offset 13: its begin is inside a token"))
         << listing(messages);
@@ -383,8 +386,7 @@ TEST(SyntaxSupport, AnErrorNodeBeginningInsideAnEqualEqualIsReported) {
 TEST(SyntaxSupport, AnErrorNodeCoveringNoBytesIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(
-        tree.add(nex::DeclNode{.span = span_in(fixture.id, 11, 11), .data = nex::ErrorDecl{}}));
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(11, 11), .data = nex::ErrorDecl{}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ErrorDecl #0 at offset 11: covers no bytes"))
         << listing(messages);
@@ -406,13 +408,13 @@ TEST(SyntaxSupport, AListBeyondItsPoolIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
     const nex::TypeId type = tree.add(
-        nex::TypeNode{.span = span_in(fixture.id, 9, 11),
+        nex::TypeNode{.span = range_in(9, 11),
                       .data = nex::NamedType{
                           .path = nex::Path{.segments = nex::SegmentListId{.first = 0, .count = 5}},
                           .type_args = {}}});
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = type}}));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 11),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "NamedType #0 at offset 9: names a list beyond the storage"))
         << listing(messages);
@@ -421,9 +423,9 @@ TEST(SyntaxSupport, AListBeyondItsPoolIsReported) {
 TEST(SyntaxSupport, AChildIdNamingNoNodeIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(tree.add(nex::DeclNode{.span = span_in(fixture.id, 0, 11),
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 11),
                                          .data = nex::TypeAlias{.pub = false,
-                                                                .name = span_in(fixture.id, 5, 6),
+                                                                .name = range_in(5, 6),
                                                                 .type = nex::TypeId{.index = 7}}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "TypeAlias #0 at offset 0: names no type node #7"))
@@ -438,13 +440,21 @@ TEST(SyntaxSupport, AnItemNamingNoDeclarationIsReported) {
     EXPECT_TRUE(reported(messages, "item 0 names no declaration node")) << listing(messages);
 }
 
-TEST(SyntaxSupport, AFileOfAnotherRevisionIsReportedForASpan) {
+// A node holds no file: its spans are built with the tree's. The one way a span can name another
+// file is a tree made for another file than the source it is checked against, in the index or in
+// the revision.
+TEST(SyntaxSupport, ATreeMadeForAnotherFileThanTheSourceIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
-    AliasSpans spans = standard_alias(fixture.id);
-    spans.alias.file = nex::FileId{.index = 9, .revision = 1};
-    const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
-    EXPECT_TRUE(reported(messages, "TypeAlias #0 at offset 0: its file is another file"))
-        << listing(messages);
+    const std::array<nex::FileId, 2> others{
+        nex::FileId{.index = 9, .revision = fixture.id.revision},
+        nex::FileId{.index = fixture.id.index, .revision = fixture.id.revision + 1}};
+    for (const nex::FileId other : others) {
+        nex::SyntaxTree tree{other};
+        tree.add_item(add_alias(tree, standard_alias(other)));
+        const std::vector<std::string> messages = messages_of(fixture, tree);
+        EXPECT_TRUE(reported(messages, "is another file than the source's")) << listing(messages);
+    }
+    EXPECT_TRUE(messages_of(fixture, alias_tree(fixture, standard_alias(fixture.id))).empty());
 }
 
 // ----- The validator: diagnostics -----
@@ -619,7 +629,7 @@ TEST(SyntaxSupport, DumpFileReturnsOneAndNamesAMissingFile) {
 // ----- Review: the edges of node spans (M1) -----
 
 // An import of one segment: `import <name>`, the item at span and its name at name.
-[[nodiscard]] nex::DeclId add_import(nex::SyntaxTree& tree, nex::Span span, nex::Span name) {
+[[nodiscard]] nex::DeclId add_import(nex::SyntaxTree& tree, nex::LocalSpan span, nex::Span name) {
     const std::vector<nex::Span> segments{name};
     return tree.add(
         nex::DeclNode{.span = span,
@@ -635,8 +645,8 @@ TEST(SyntaxSupport, AnItemEndingAtALineBreakIsReported) {
     // "import a  \nimport b": the first item takes its trailing spaces and ends at the break.
     const nex_test::Fixture fixture = nex_test::make_fixture("import a  \nimport b");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 0, 10), span_in(fixture.id, 7, 8)));
-    tree.add_item(add_import(tree, span_in(fixture.id, 11, 19), span_in(fixture.id, 18, 19)));
+    tree.add_item(add_import(tree, range_in(0, 10), span_in(fixture.id, 7, 8)));
+    tree.add_item(add_import(tree, range_in(11, 19), span_in(fixture.id, 18, 19)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ImportDecl #0 at offset 10: its end is not the end of a token"))
         << listing(messages);
@@ -645,8 +655,8 @@ TEST(SyntaxSupport, AnItemEndingAtALineBreakIsReported) {
 TEST(SyntaxSupport, AnItemEndingWithTheLineBreakIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("import a\nimport b");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 0, 9), span_in(fixture.id, 7, 8)));
-    tree.add_item(add_import(tree, span_in(fixture.id, 9, 17), span_in(fixture.id, 16, 17)));
+    tree.add_item(add_import(tree, range_in(0, 9), span_in(fixture.id, 7, 8)));
+    tree.add_item(add_import(tree, range_in(9, 17), span_in(fixture.id, 16, 17)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ImportDecl #0 at offset 9: its end is not the end of a token"))
         << listing(messages);
@@ -656,8 +666,8 @@ TEST(SyntaxSupport, AnItemEndingAtACommentsStartIsReported) {
     // The comment is inside the span: the item runs up to the line break after it.
     const nex_test::Fixture fixture = nex_test::make_fixture("import a // c\nimport b");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 0, 13), span_in(fixture.id, 7, 8)));
-    tree.add_item(add_import(tree, span_in(fixture.id, 14, 22), span_in(fixture.id, 21, 22)));
+    tree.add_item(add_import(tree, range_in(0, 13), span_in(fixture.id, 7, 8)));
+    tree.add_item(add_import(tree, range_in(14, 22), span_in(fixture.id, 21, 22)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ImportDecl #0 at offset 13: its end is not the end of a token"))
         << listing(messages);
@@ -666,8 +676,8 @@ TEST(SyntaxSupport, AnItemEndingAtACommentsStartIsReported) {
 TEST(SyntaxSupport, AnItemBeginningAtACommentsEndIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("import a // c\nimport b");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 0, 8), span_in(fixture.id, 7, 8)));
-    tree.add_item(add_import(tree, span_in(fixture.id, 13, 22), span_in(fixture.id, 21, 22)));
+    tree.add_item(add_import(tree, range_in(0, 8), span_in(fixture.id, 7, 8)));
+    tree.add_item(add_import(tree, range_in(13, 22), span_in(fixture.id, 21, 22)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(
         reported(messages, "ImportDecl #1 at offset 13: its begin is not the begin of a token"))
@@ -677,8 +687,8 @@ TEST(SyntaxSupport, AnItemBeginningAtACommentsEndIsReported) {
 TEST(SyntaxSupport, AnItemEndingAtTheNextTokensBeginIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("import a import b");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 0, 9), span_in(fixture.id, 7, 8)));
-    tree.add_item(add_import(tree, span_in(fixture.id, 9, 17), span_in(fixture.id, 16, 17)));
+    tree.add_item(add_import(tree, range_in(0, 9), span_in(fixture.id, 7, 8)));
+    tree.add_item(add_import(tree, range_in(9, 17), span_in(fixture.id, 16, 17)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ImportDecl #0 at offset 9: its end is not the end of a token"))
         << listing(messages);
@@ -687,7 +697,7 @@ TEST(SyntaxSupport, AnItemEndingAtTheNextTokensBeginIsReported) {
 TEST(SyntaxSupport, AnItemBeginningInsideACommentIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("/* c */import a");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 3, 15), span_in(fixture.id, 14, 15)));
+    tree.add_item(add_import(tree, range_in(3, 15), span_in(fixture.id, 14, 15)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(
         reported(messages, "ImportDecl #0 at offset 3: its begin is not the begin of a token"))
@@ -697,7 +707,7 @@ TEST(SyntaxSupport, AnItemBeginningInsideACommentIsReported) {
 TEST(SyntaxSupport, AnAliasNameSpanningMoreThanOneTokenIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.name = span_in(fixture.id, 5, 11);
+    spans.name = range_in(5, 11);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(reported(messages, "name at offset 5: is not exactly one identifier token"))
         << listing(messages);
@@ -708,7 +718,7 @@ TEST(SyntaxSupport, AnAliasNameSpanningMoreThanOneTokenIsReported) {
 TEST(SyntaxSupport, ABeginAfterItsEndIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 9, 5);
+    spans.alias = range_in(9, 5);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(reported(messages, "TypeAlias #0 at offset 9: its begin is after its end"))
         << listing(messages);
@@ -717,7 +727,7 @@ TEST(SyntaxSupport, ABeginAfterItsEndIsReported) {
 TEST(SyntaxSupport, ABeginPastTheEndOfTheTextIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 20, 25);
+    spans.alias = range_in(20, 25);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(
         reported(messages, "TypeAlias #0 at offset 20: its begin is past the end of the file"))
@@ -727,7 +737,7 @@ TEST(SyntaxSupport, ABeginPastTheEndOfTheTextIsReported) {
 TEST(SyntaxSupport, ANodeBeginningInsideATokenIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     AliasSpans spans = standard_alias(fixture.id);
-    spans.alias = span_in(fixture.id, 2, 11);
+    spans.alias = range_in(2, 11);
     const std::vector<std::string> messages = messages_of(fixture, alias_tree(fixture, spans));
     EXPECT_TRUE(reported(messages, "TypeAlias #0 at offset 2: its begin is inside a token"))
         << listing(messages);
@@ -739,21 +749,21 @@ TEST(SyntaxSupport, AListElementNamedByTwoNodesIsReported) {
     const std::vector<nex::Span> shared{span_in(fixture.id, 16, 18)};
     const nex::SegmentListId shared_list = tree.add_list<nex::SegmentKind>(shared);
     const nex::TypeId first = tree.add(nex::TypeNode{
-        .span = span_in(fixture.id, 16, 18),
+        .span = range_in(16, 18),
         .data = nex::NamedType{.path = nex::Path{.segments = shared_list}, .type_args = {}}});
     const nex::TypeId second = tree.add(nex::TypeNode{
-        .span = span_in(fixture.id, 20, 22),
+        .span = range_in(20, 22),
         .data = nex::NamedType{.path = nex::Path{.segments = shared_list}, .type_args = {}}});
     const std::vector<nex::TypeId> args{first, second};
     const std::vector<nex::Span> option_segment{span_in(fixture.id, 9, 15)};
     const nex::TypeId option = tree.add(nex::TypeNode{
-        .span = span_in(fixture.id, 9, 23),
+        .span = range_in(9, 23),
         .data = nex::NamedType{
             .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(option_segment)},
             .type_args = tree.add_list<nex::TypeArgKind>(args)}});
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 23),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = option}}));
+        .span = range_in(0, 23),
+        .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = option}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "shares a list element with another node")) << listing(messages);
 }
@@ -762,14 +772,14 @@ TEST(SyntaxSupport, AListBeyondItsStorageForTypeArgumentsIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
     const nex::TypeId type = tree.add(nex::TypeNode{
-        .span = span_in(fixture.id, 9, 11),
+        .span = range_in(9, 11),
         .data = nex::NamedType{
             .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(
                                   std::vector<nex::Span>{span_in(fixture.id, 9, 11)})},
             .type_args = nex::TypeListId{.first = 5, .count = 1}}});
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = type}}));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 11),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "NamedType #0 at offset 9: names a list beyond the storage"))
         << listing(messages);
@@ -780,7 +790,7 @@ TEST(SyntaxSupport, AListBeyondItsStorageForImportItemsIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, 7, 8)};
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 12),
+        .span = range_in(0, 12),
         .data = nex::ImportDecl{
             .pub = false,
             .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
@@ -793,10 +803,10 @@ TEST(SyntaxSupport, AListBeyondItsStorageForImportItemsIsReported) {
 TEST(SyntaxSupport, AnOrphanTypeArgumentIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
-    const nex::TypeId type = add_u8(tree, span_in(fixture.id, 9, 11), span_in(fixture.id, 9, 11));
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = type}}));
+    const nex::TypeId type = add_u8(tree, range_in(9, 11), span_in(fixture.id, 9, 11));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 11),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     const std::vector<nex::TypeId> orphan{type};
     static_cast<void>(tree.add_list<nex::TypeArgKind>(orphan));
     const std::vector<std::string> messages = messages_of(fixture, tree);
@@ -807,7 +817,7 @@ TEST(SyntaxSupport, AnOrphanTypeArgumentIsReported) {
 TEST(SyntaxSupport, AnOrphanImportItemIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("import m.{x}");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(add_import(tree, span_in(fixture.id, 0, 12), span_in(fixture.id, 7, 8)));
+    tree.add_item(add_import(tree, range_in(0, 12), span_in(fixture.id, 7, 8)));
     const std::vector<nex::ImportItem> orphan{
         nex::ImportItem{.name = span_in(fixture.id, 10, 11), .alias = std::nullopt}};
     static_cast<void>(tree.add_list<nex::ImportItemKind>(orphan));
@@ -819,10 +829,10 @@ TEST(SyntaxSupport, AnOrphanImportItemIsReported) {
 TEST(SyntaxSupport, AChildBeginningBeforeItsParentIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
-    const nex::TypeId type = add_u8(tree, span_in(fixture.id, 0, 11), span_in(fixture.id, 9, 11));
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 5, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = type}}));
+    const nex::TypeId type = add_u8(tree, range_in(0, 11), span_in(fixture.id, 9, 11));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(5, 11),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages,
                          "NamedType #0 at offset 0: lies outside its parent TypeAlias #0, "
@@ -834,19 +844,18 @@ TEST(SyntaxSupport, ASiblingOutOfOrderInsideANodeIsReported) {
     // Option<u8, u8> with the second argument's span before the first's.
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = Option<u8, u8>");
     nex::SyntaxTree tree{fixture.id};
-    const nex::TypeId late = add_u8(tree, span_in(fixture.id, 20, 22), span_in(fixture.id, 20, 22));
-    const nex::TypeId early =
-        add_u8(tree, span_in(fixture.id, 16, 18), span_in(fixture.id, 16, 18));
+    const nex::TypeId late = add_u8(tree, range_in(20, 22), span_in(fixture.id, 20, 22));
+    const nex::TypeId early = add_u8(tree, range_in(16, 18), span_in(fixture.id, 16, 18));
     const std::vector<nex::TypeId> args{late, early};
     const std::vector<nex::Span> option_segment{span_in(fixture.id, 9, 15)};
     const nex::TypeId option = tree.add(nex::TypeNode{
-        .span = span_in(fixture.id, 9, 23),
+        .span = range_in(9, 23),
         .data = nex::NamedType{
             .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(option_segment)},
             .type_args = tree.add_list<nex::TypeArgKind>(args)}});
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 23),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = option}}));
+        .span = range_in(0, 23),
+        .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = option}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "NamedType #1 at offset 16: starts before the previous sibling "
                                    "ends at 22"))
@@ -857,12 +866,12 @@ TEST(SyntaxSupport, APathWithNoSegmentIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
     const nex::TypeId type = tree.add(
-        nex::TypeNode{.span = span_in(fixture.id, 9, 11),
+        nex::TypeNode{.span = range_in(9, 11),
                       .data = nex::NamedType{.path = nex::Path{.segments = nex::SegmentListId{}},
                                              .type_args = {}}});
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(fixture.id, 0, 11),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(fixture.id, 5, 6), .type = type}}));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 11),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "NamedType #0 at offset 9: has no path segment"))
         << listing(messages);
@@ -873,7 +882,7 @@ TEST(SyntaxSupport, AnImportListWithNoItemIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, 7, 8)};
     tree.add_item(tree.add(
-        nex::DeclNode{.span = span_in(fixture.id, 0, 11),
+        nex::DeclNode{.span = range_in(0, 11),
                       .data = nex::ImportDecl{
                           .pub = false,
                           .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
@@ -887,9 +896,8 @@ TEST(SyntaxSupport, AnErrorDeclThatIsNotTheLastItemIsReported) {
     // The parser stops at the first error, so the error declaration is the last item.
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
     nex::SyntaxTree tree{fixture.id};
-    tree.add_item(
-        tree.add(nex::DeclNode{.span = span_in(fixture.id, 0, 11), .data = nex::ErrorDecl{}}));
-    tree.add_item(add_import(tree, span_in(fixture.id, 12, 20), span_in(fixture.id, 19, 20)));
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 11), .data = nex::ErrorDecl{}}));
+    tree.add_item(add_import(tree, range_in(12, 20), span_in(fixture.id, 19, 20)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "ErrorDecl #0 at offset 0: is not the last item"))
         << listing(messages);
@@ -930,23 +938,28 @@ TEST(SyntaxSupport, ATokenListThatIsNotInOrderOrLacksEofIsReported) {
     EXPECT_TRUE(reported(nex_test::validate_syntax(tree, text,
                                                    std::vector{token(nex::TokenKind::kw_type, 0, 4),
                                                                token(nex::TokenKind::ident, 3, 6),
-                                                               token(nex::TokenKind::eof, 11, 11)}),
+                                                               token(nex::TokenKind::eof, 11, 11)},
+                                                   fixture.id),
                          "token #1 starts before the previous token ends at 4"));
     EXPECT_TRUE(reported(nex_test::validate_syntax(tree, text,
                                                    std::vector{token(nex::TokenKind::kw_type, 0, 4),
                                                                token(nex::TokenKind::ident, 5, 5),
-                                                               token(nex::TokenKind::eof, 11, 11)}),
+                                                               token(nex::TokenKind::eof, 11, 11)},
+                                                   fixture.id),
                          "token #1 is empty"));
     EXPECT_TRUE(reported(nex_test::validate_syntax(tree, text,
                                                    std::vector{token(nex::TokenKind::kw_type, 0, 4),
-                                                               token(nex::TokenKind::ident, 5, 6)}),
+                                                               token(nex::TokenKind::ident, 5, 6)},
+                                                   fixture.id),
                          "the last token is not eof"));
     EXPECT_TRUE(reported(nex_test::validate_syntax(tree, text,
                                                    std::vector{token(nex::TokenKind::kw_type, 0, 4),
-                                                               token(nex::TokenKind::eof, 5, 5)}),
+                                                               token(nex::TokenKind::eof, 5, 5)},
+                                                   fixture.id),
                          "the eof token is not at the end of the text (11 bytes)"));
-    EXPECT_TRUE(reported(nex_test::validate_syntax(tree, text, std::span<const nex::Token>{}),
-                         "the token list is empty"));
+    EXPECT_TRUE(
+        reported(nex_test::validate_syntax(tree, text, std::span<const nex::Token>{}, fixture.id),
+                 "the token list is empty"));
 }
 
 // ----- Review: check_parse, its comparisons and its size limit (M3, M5) -----
@@ -963,10 +976,10 @@ TEST(SyntaxSupport, ATokenListThatIsNotInOrderOrLacksEofIsReported) {
 [[nodiscard]] nex::ParseResult alias_result(nex::FileId file, bool pub,
                                             std::vector<nex::Diagnostic> diagnostics) {
     nex::SyntaxTree tree{file};
-    const nex::TypeId type = add_u8(tree, span_in(file, 9, 11), span_in(file, 9, 11));
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(file, 0, 11),
-        .data = nex::TypeAlias{.pub = pub, .name = span_in(file, 5, 6), .type = type}}));
+    const nex::TypeId type = add_u8(tree, range_in(9, 11), span_in(file, 9, 11));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 11),
+                      .data = nex::TypeAlias{.pub = pub, .name = range_in(5, 6), .type = type}}));
     return nex::ParseResult{.tree = std::move(tree),
                             .diagnostics = std::move(diagnostics),
                             .lex_stats = {},
@@ -976,10 +989,10 @@ TEST(SyntaxSupport, ATokenListThatIsNotInOrderOrLacksEofIsReported) {
 // The result of a parse whose alias ends at offset 20, past the end of "type T = u8".
 [[nodiscard]] nex::ParseResult planted_result(nex::FileId file) {
     nex::SyntaxTree tree{file};
-    const nex::TypeId type = add_u8(tree, span_in(file, 9, 11), span_in(file, 9, 11));
-    tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(file, 0, 20),
-        .data = nex::TypeAlias{.pub = false, .name = span_in(file, 5, 6), .type = type}}));
+    const nex::TypeId type = add_u8(tree, range_in(9, 11), span_in(file, 9, 11));
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = range_in(0, 20),
+                      .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
     return nex::ParseResult{
         .tree = std::move(tree), .diagnostics = {}, .lex_stats = {}, .parse_stats = {}};
 }
@@ -1065,9 +1078,9 @@ TEST(CheckParse, AWideTreeThatDiffersIsCaughtByItsDigest) {
 // ----- Expressions (step 5): hand-built trees of every node -----
 
 // One expression node of a hand-built tree, with its offsets.
-[[nodiscard]] nex::ExprId add_expr(nex::SyntaxTree& tree, nex::FileId file, std::uint32_t begin,
+[[nodiscard]] nex::ExprId add_expr(nex::SyntaxTree& tree, nex::FileId /*file*/, std::uint32_t begin,
                                    std::uint32_t end, const nex::ExprData& data) {
-    return tree.add(nex::ExprNode{.span = span_in(file, begin, end), .data = data});
+    return tree.add(nex::ExprNode{.span = range_in(begin, end), .data = data});
 }
 
 // A name expression, a path of one segment that spans the identifier.
@@ -1080,11 +1093,11 @@ TEST(CheckParse, AWideTreeThatDiffersIsCaughtByItsDigest) {
 }
 
 // A constant `const c = <init>` over the whole text, as the only item.
-void add_const(nex::SyntaxTree& tree, nex::FileId file, std::uint32_t end, nex::ExprId init) {
+void add_const(nex::SyntaxTree& tree, nex::FileId /*file*/, std::uint32_t end, nex::ExprId init) {
     tree.add_item(tree.add(nex::DeclNode{
-        .span = span_in(file, 0, end),
+        .span = range_in(0, end),
         .data = nex::ConstDecl{
-            .pub = false, .name = span_in(file, 6, 7), .type = std::nullopt, .init = init}}));
+            .pub = false, .name = range_in(6, 7), .type = std::nullopt, .init = init}}));
 }
 
 // Every kind of expression in one text. The offsets of the builder below are its offsets.
@@ -1098,8 +1111,7 @@ constexpr std::string_view kEverything =
     nex::SyntaxTree tree{file};
     const nex::ExprId a = add_name(tree, file, 13, 14);
     const nex::ExprId self_expr = add_expr(tree, file, 25, 29, nex::SelfExpr{});
-    const nex::ExprId k =
-        add_expr(tree, file, 32, 34, nex::ContextCase{.name = span_in(file, 33, 34)});
+    const nex::ExprId k = add_expr(tree, file, 32, 34, nex::ContextCase{.name = range_in(33, 34)});
     const nex::ExprId sum = add_expr(
         tree, file, 25, 34, nex::Binary{.op = nex::BinaryOp::add, .lhs = self_expr, .rhs = k});
     const nex::ExprId group = add_expr(tree, file, 24, 35, nex::Paren{.inner = sum});
@@ -1135,11 +1147,11 @@ constexpr std::string_view kEverything =
                                                         .upper_from_end = false,
                                                         .is_range = true}});
     const nex::ExprId member =
-        add_expr(tree, file, 49, 61, nex::Member{.base = index, .name = span_in(file, 60, 61)});
+        add_expr(tree, file, 49, 61, nex::Member{.base = index, .name = range_in(60, 61)});
     const nex::ExprId propagated = add_expr(tree, file, 49, 62, nex::Propagate{.operand = member});
-    const nex::ExprId caught = add_expr(
-        tree, file, 10, 62,
-        nex::CatchExpr{.lhs = array, .capture = span_in(file, 46, 47), .handler = propagated});
+    const nex::ExprId caught =
+        add_expr(tree, file, 10, 62,
+                 nex::CatchExpr{.lhs = array, .capture = range_in(46, 47), .handler = propagated});
     add_const(tree, file, 62, caught);
     return tree;
 }
@@ -1245,8 +1257,8 @@ TEST(SyntaxSupportExpressions, ANameThatIsNotOneIdentifierIsReportedForEveryKind
         add_expr(tree, fixture.id, 10, 14,
                  nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
     // The member's name covers "(a)": three tokens.
-    const nex::ExprId member = add_expr(
-        tree, fixture.id, 10, 16, nex::Member{.base = call, .name = span_in(fixture.id, 11, 14)});
+    const nex::ExprId member =
+        add_expr(tree, fixture.id, 10, 16, nex::Member{.base = call, .name = range_in(11, 14)});
     add_const(tree, fixture.id, 16, member);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "member name at offset 11: is not exactly one identifier token"))
@@ -1385,27 +1397,27 @@ public:
     explicit ControlTree(nex::FileId file) : file_{file}, tree_{file} {}
 
     // The span of the occurrence of begin, up to the end of the first end after it (or of begin).
-    [[nodiscard]] nex::Span at(std::string_view begin, std::size_t occurrence = 0,
-                               std::string_view end = {}) const {
+    [[nodiscard]] nex::LocalSpan at(std::string_view begin, std::size_t occurrence = 0,
+                                    std::string_view end = {}) const {
         const std::uint32_t first = offset_of_needle(kControl, begin, occurrence);
         const std::string_view last = end.empty() ? begin : end;
         const std::size_t stop = kControl.find(last, first) + last.size();
-        return span_in(file_, first, static_cast<std::uint32_t>(stop));
+        return range_in(first, static_cast<std::uint32_t>(stop));
     }
 
     // The span of `length` bytes that start `shift` bytes into the occurrence of a needle.
-    [[nodiscard]] nex::Span part(std::string_view needle, std::uint32_t shift, std::uint32_t length,
-                                 std::size_t occurrence = 0) const {
+    [[nodiscard]] nex::LocalSpan part(std::string_view needle, std::uint32_t shift,
+                                      std::uint32_t length, std::size_t occurrence = 0) const {
         const std::uint32_t first = offset_of_needle(kControl, needle, occurrence) + shift;
-        return span_in(file_, first, first + length);
+        return range_in(first, first + length);
     }
 
     [[nodiscard]] nex::ExprId name(std::string_view needle) {
-        const nex::Span span = at(needle);
+        const nex::LocalSpan span = at(needle);
         return add_name(tree_, file_, span.begin, span.end);
     }
 
-    [[nodiscard]] nex::StmtId block(const nex::Span& span, const std::vector<nex::StmtId>& inner) {
+    [[nodiscard]] nex::StmtId block(nex::LocalSpan span, const std::vector<nex::StmtId>& inner) {
         return tree_.add(nex::StmtNode{
             .span = span,
             .data = nex::BlockStmt{.statements = tree_.add_list<nex::StmtListKind>(inner)}});
@@ -1436,7 +1448,7 @@ public:
     // `for _ in 0..n1 { }` or `for i in 0..n2 { }`.
     [[nodiscard]] nex::StmtId for_loop(bool wildcard) {
         const std::string_view head = wildcard ? "for _ in" : "for i in";
-        const nex::Span binding = part(head, 4, 1);
+        const nex::LocalSpan binding = part(head, 4, 1);
         const nex::ExprId from = tree_.add(
             nex::ExprNode{.span = part("0", 0, 1, wildcard ? 0U : 1U), .data = nex::Literal{}});
         const nex::ExprId to = name(wildcard ? "n1" : "n2");
@@ -1481,16 +1493,20 @@ public:
     [[nodiscard]] nex::SyntaxTree take() && { return std::move(tree_); }
 
 private:
-    [[nodiscard]] nex::PatternId pattern(const nex::Span& span, const nex::PatternData& data) {
+    [[nodiscard]] nex::PatternId pattern(nex::LocalSpan span, const nex::PatternData& data) {
         return tree_.add(nex::PatternNode{.span = span, .data = data});
     }
 
-    [[nodiscard]] nex::Path path_of(const std::vector<nex::Span>& segments) {
-        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(segments)};
+    [[nodiscard]] nex::Path path_of(const std::vector<nex::LocalSpan>& segments) {
+        std::vector<nex::Span> spans;
+        for (const nex::LocalSpan segment : segments) {
+            spans.emplace_back(tree_.span(segment));
+        }
+        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(spans)};
     }
 
     [[nodiscard]] nex::Arm first_arm() {
-        const nex::Span q = part(".p(q)", 3, 1);
+        const nex::LocalSpan q = part(".p(q)", 3, 1);
         const nex::PatternId binding = pattern(q, nex::BindingPattern{.name = q});
         const std::vector<nex::PatternId> payload{binding};
         const nex::PatternId case_pattern = pattern(
@@ -1607,11 +1623,10 @@ struct PlantedBody {
                                         const std::vector<nex::StmtId>& statements) {
     const auto end = static_cast<std::uint32_t>(fixture.map.text(fixture.id).value().size());
     const nex::StmtId body = tree.add(nex::StmtNode{
-        .span = span_in(fixture.id, 9, end),
+        .span = range_in(9, end),
         .data = nex::BlockStmt{.statements = tree.add_list<nex::StmtListKind>(statements)}});
-    tree.add_item(tree.add(
-        nex::DeclNode{.span = span_in(fixture.id, 0, end),
-                      .data = nex::TestDecl{.name = span_in(fixture.id, 5, 8), .body = body}}));
+    tree.add_item(tree.add(nex::DeclNode{
+        .span = range_in(0, end), .data = nex::TestDecl{.name = range_in(5, 8), .body = body}}));
     std::vector<std::string> messages = messages_of(fixture, tree);
     return PlantedBody{.tree = std::move(tree), .messages = std::move(messages)};
 }
@@ -1622,10 +1637,10 @@ TEST(SyntaxSupportControlFlow, AnIfWhoseThenIsNoBlockIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId condition = add_name(tree, fixture.id, 14, 15);
     const nex::ExprId value = add_name(tree, fixture.id, 16, 17);
-    const nex::StmtId then_part = tree.add(
-        nex::StmtNode{.span = span_in(fixture.id, 16, 17), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId then_part =
+        tree.add(nex::StmtNode{.span = range_in(16, 17), .data = nex::ExprStmt{.expr = value}});
     const nex::StmtId if_stmt = tree.add(nex::StmtNode{
-        .span = span_in(fixture.id, 11, 17),
+        .span = range_in(11, 17),
         .data =
             nex::If{.condition = condition, .then_block = then_part, .else_branch = std::nullopt}});
     const PlantedBody planted = plant_in_test(fixture, std::move(tree), {if_stmt});
@@ -1640,13 +1655,13 @@ TEST(SyntaxSupportControlFlow, AnIfWhoseElseIsNeitherABlockNorAnIfIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("test \"t\" { if c { } d }");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId condition = add_name(tree, fixture.id, 14, 15);
-    const nex::StmtId then_block = tree.add(nex::StmtNode{
-        .span = span_in(fixture.id, 16, 19), .data = nex::BlockStmt{.statements = {}}});
+    const nex::StmtId then_block =
+        tree.add(nex::StmtNode{.span = range_in(16, 19), .data = nex::BlockStmt{.statements = {}}});
     const nex::ExprId value = add_name(tree, fixture.id, 20, 21);
-    const nex::StmtId else_part = tree.add(
-        nex::StmtNode{.span = span_in(fixture.id, 20, 21), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId else_part =
+        tree.add(nex::StmtNode{.span = range_in(20, 21), .data = nex::ExprStmt{.expr = value}});
     const nex::StmtId if_stmt = tree.add(nex::StmtNode{
-        .span = span_in(fixture.id, 11, 21),
+        .span = range_in(11, 21),
         .data =
             nex::If{.condition = condition, .then_block = then_block, .else_branch = else_part}});
     const PlantedBody planted = plant_in_test(fixture, std::move(tree), {if_stmt});
@@ -1661,15 +1676,12 @@ TEST(SyntaxSupportControlFlow, AForWhoseBodyIsNoBlockIsReported) {
     const nex::ExprId from = add_name(tree, fixture.id, 20, 21);
     const nex::ExprId to = add_name(tree, fixture.id, 23, 24);
     const nex::ExprId value = add_name(tree, fixture.id, 25, 26);
-    const nex::StmtId body = tree.add(
-        nex::StmtNode{.span = span_in(fixture.id, 25, 26), .data = nex::ExprStmt{.expr = value}});
-    const nex::StmtId for_stmt =
-        tree.add(nex::StmtNode{.span = span_in(fixture.id, 11, 26),
-                               .data = nex::For{.binding = span_in(fixture.id, 15, 16),
-                                                .wildcard = false,
-                                                .from = from,
-                                                .to = to,
-                                                .body = body}});
+    const nex::StmtId body =
+        tree.add(nex::StmtNode{.span = range_in(25, 26), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId for_stmt = tree.add(nex::StmtNode{
+        .span = range_in(11, 26),
+        .data = nex::For{
+            .binding = range_in(15, 16), .wildcard = false, .from = from, .to = to, .body = body}});
     const PlantedBody planted = plant_in_test(fixture, std::move(tree), {for_stmt});
     EXPECT_TRUE(
         reported(planted.messages, "For #1 at offset 11: names a statement that is not a block"))
@@ -1684,11 +1696,11 @@ TEST(SyntaxSupportControlFlow, ABindingThatIsNotAnIdentifierIsReportedUnlessItIs
         nex::SyntaxTree tree{fixture.id};
         const nex::ExprId from = add_name(tree, fixture.id, 20, 21);
         const nex::ExprId to = add_name(tree, fixture.id, 23, 24);
-        const nex::StmtId body = tree.add(nex::StmtNode{.span = span_in(fixture.id, 25, 28),
-                                                        .data = nex::BlockStmt{.statements = {}}});
+        const nex::StmtId body = tree.add(
+            nex::StmtNode{.span = range_in(25, 28), .data = nex::BlockStmt{.statements = {}}});
         const nex::StmtId for_stmt =
-            tree.add(nex::StmtNode{.span = span_in(fixture.id, 11, 28),
-                                   .data = nex::For{.binding = span_in(fixture.id, 15, 16),
+            tree.add(nex::StmtNode{.span = range_in(11, 28),
+                                   .data = nex::For{.binding = range_in(15, 16),
                                                     .wildcard = wildcard,
                                                     .from = from,
                                                     .to = to,
@@ -1707,8 +1719,8 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionThatNamesNoBlockIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = a");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId value = add_name(tree, fixture.id, 10, 11);
-    const nex::StmtId statement = tree.add(
-        nex::StmtNode{.span = span_in(fixture.id, 10, 11), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId statement =
+        tree.add(nex::StmtNode{.span = range_in(10, 11), .data = nex::ExprStmt{.expr = value}});
     const nex::ExprId block_expr =
         add_expr(tree, fixture.id, 10, 11, nex::BlockExpr{.block = statement});
     add_const(tree, fixture.id, 11, block_expr);
@@ -1725,7 +1737,7 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionOutsideACatchHandlerAndAnArmBodyI
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::StmtId> none;
     const nex::StmtId block = tree.add(nex::StmtNode{
-        .span = span_in(fixture.id, 10, 13),
+        .span = range_in(10, 13),
         .data = nex::BlockStmt{.statements = tree.add_list<nex::StmtListKind>(none)}});
     const nex::ExprId block_expr =
         add_expr(tree, fixture.id, 10, 13, nex::BlockExpr{.block = block});
@@ -1764,7 +1776,7 @@ TEST(SyntaxSupportControlFlow, ALeadingDotWithTwoSegmentsIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { .a.b => 1 }");
     nex::SyntaxTree tree{fixture.id};
     const nex::PatternId pattern = tree.add(nex::PatternNode{
-        .span = span_in(fixture.id, 20, 24),
+        .span = range_in(20, 24),
         .data = nex::CasePattern{
             .path = path_in(tree, {span_in(fixture.id, 21, 22), span_in(fixture.id, 23, 24)}),
             .payload = {},
@@ -1780,11 +1792,11 @@ TEST(SyntaxSupportControlFlow, ALeadingDotWithTwoSegmentsIsReported) {
 TEST(SyntaxSupportControlFlow, APayloadWithNoParenthesesIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { .a(_) => 1 }");
     nex::SyntaxTree tree{fixture.id};
-    const nex::PatternId wildcard = tree.add(
-        nex::PatternNode{.span = span_in(fixture.id, 23, 24), .data = nex::WildcardPattern{}});
+    const nex::PatternId wildcard =
+        tree.add(nex::PatternNode{.span = range_in(23, 24), .data = nex::WildcardPattern{}});
     const std::vector<nex::PatternId> payload{wildcard};
     const nex::PatternId pattern = tree.add(nex::PatternNode{
-        .span = span_in(fixture.id, 20, 25),
+        .span = range_in(20, 25),
         .data = nex::CasePattern{.path = path_in(tree, {span_in(fixture.id, 21, 22)}),
                                  .payload = tree.add_list<nex::PatternListKind>(payload),
                                  .leading_dot = true,
@@ -1797,12 +1809,11 @@ TEST(SyntaxSupportControlFlow, APayloadWithNoParenthesesIsReported) {
 TEST(SyntaxSupportControlFlow, ABindingPatternThatIsNotOneIdentifierIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { .a(x y) => 1 }");
     nex::SyntaxTree tree{fixture.id};
-    const nex::PatternId binding = tree.add(
-        nex::PatternNode{.span = span_in(fixture.id, 23, 26),
-                         .data = nex::BindingPattern{.name = span_in(fixture.id, 23, 26)}});
+    const nex::PatternId binding = tree.add(nex::PatternNode{
+        .span = range_in(23, 26), .data = nex::BindingPattern{.name = range_in(23, 26)}});
     const std::vector<nex::PatternId> payload{binding};
     const nex::PatternId pattern = tree.add(nex::PatternNode{
-        .span = span_in(fixture.id, 20, 27),
+        .span = range_in(20, 27),
         .data = nex::CasePattern{.path = path_in(tree, {span_in(fixture.id, 21, 22)}),
                                  .payload = tree.add_list<nex::PatternListKind>(payload),
                                  .leading_dot = true,
@@ -1819,8 +1830,8 @@ TEST(SyntaxSupportControlFlow, AListOfEachNewKindThatNoNodeNamesIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId value = add_name(tree, fixture.id, 10, 11);
     add_const(tree, fixture.id, 11, value);
-    const nex::PatternId wildcard = tree.add(
-        nex::PatternNode{.span = span_in(fixture.id, 10, 11), .data = nex::WildcardPattern{}});
+    const nex::PatternId wildcard =
+        tree.add(nex::PatternNode{.span = range_in(10, 11), .data = nex::WildcardPattern{}});
     const std::vector<nex::Arm> orphan_arms{nex::Arm{.pattern = wildcard, .body = value}};
     static_cast<void>(tree.add_list<nex::ArmKind>(orphan_arms));
     const std::vector<nex::PatternId> orphan_payload{wildcard};

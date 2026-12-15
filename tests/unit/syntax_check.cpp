@@ -273,8 +273,9 @@ template <typename Kind> [[nodiscard]] std::vector<bool> unclaimed(const SyntaxT
 class SyntaxChecker {
 public:
     SyntaxChecker(const SyntaxTree& syntax, std::string_view text,
-                  std::span<const nex::Token> tokens)
-        : tree_{syntax}, text_size_{text.size()}, tokens_{tokens}, offsets_{offsets_of(tokens)},
+                  std::span<const nex::Token> tokens, nex::FileId source_file)
+        : tree_{syntax}, source_file_{source_file}, text_size_{text.size()}, tokens_{tokens},
+          offsets_{offsets_of(tokens)},
           decls_{.seen = std::vector<bool>(syntax.decl_count(), false)},
           fns_{.seen = std::vector<bool>(syntax.fn_count(), false)},
           structs_{.seen = std::vector<bool>(syntax.struct_count(), false)},
@@ -308,6 +309,7 @@ public:
           sig_lists_used_{unclaimed<nex::SigListKind>(syntax)} {}
 
     [[nodiscard]] std::vector<std::string> run() {
+        check_file();
         check_items();
         walk();
         check_deferred();
@@ -320,6 +322,17 @@ private:
     [[nodiscard]] const SyntaxTree& tree() const noexcept { return tree_.get(); }
 
     // ----- The walk over the reached nodes -----
+
+    // The tree holds no file but its own: every span of a node is built with it, so the one way a
+    // span can name another file is a tree made for another file than the source's.
+    void check_file() {
+        if (tree().file() != source_file_) {
+            messages_.push_back(
+                std::format("the tree's file {}:{} is another file than the source's {}:{}",
+                            tree().file().index, tree().file().revision, source_file_.index,
+                            source_file_.revision));
+        }
+    }
 
     void check_items() {
         Group items{.owner = Subject{.kind = "file", .index = std::nullopt},
@@ -972,10 +985,19 @@ private:
         place(group, subject, span);
     }
 
+    // The same for a name that a node holds, which the tree gives its file.
+    void span_child(Group& group, const Subject& subject, nex::LocalSpan span) {
+        span_child(group, subject, tree().span(span));
+    }
+
     // A child that is a span of one or more whole tokens (a string, or the keyword self), placed.
     void token_child(Group& group, const Subject& subject, nex::Span span) {
         check_span(subject, span, false);
         place(group, subject, span);
+    }
+
+    void token_child(Group& group, const Subject& subject, nex::LocalSpan span) {
+        token_child(group, subject, tree().span(span));
     }
 
     // A block that a statement or an expression names must be a BlockStmt. A block that names no
@@ -1046,12 +1068,9 @@ private:
 
     // ----- Spans -----
 
-    // The checks of one span: its file, its order, and its ends on the token edges of the text. An
-    // error node covers at least one byte, its skipped range.
+    // The checks of one span: its order, and its ends on the token edges of the text. An error node
+    // covers at least one byte, its skipped range. Its file is the tree's (check_file).
     void check_span(const Subject& subject, nex::Span span, bool error_node) {
-        if (span.file != tree().file()) {
-            report(subject, span.begin, "its file is another file");
-        }
         if (span.begin > span.end) {
             report(subject, span.begin, "its begin is after its end");
         }
@@ -1315,13 +1334,13 @@ private:
 
     [[nodiscard]] NodeInfo info(SigId id) const {
         return NodeInfo{.subject = Subject{.kind = "MethodSig", .index = id.index},
-                        .span = tree().sig(id).span};
+                        .span = tree().span(tree().sig(id).span)};
     }
 
     template <typename Node>
-    [[nodiscard]] static NodeInfo info_of(const Node& node, std::uint32_t index) {
+    [[nodiscard]] NodeInfo info_of(const Node& node, std::uint32_t index) const {
         return NodeInfo{.subject = Subject{.kind = kind_of_node(node), .index = index},
-                        .span = node.span};
+                        .span = tree().span(node.span)};
     }
 
     [[nodiscard]] Reach& reach(DeclId /*decl_id*/) noexcept { return decls_; }
@@ -1343,6 +1362,7 @@ private:
     }
 
     std::reference_wrapper<const SyntaxTree> tree_;
+    nex::FileId source_file_;
     std::size_t text_size_;
     std::span<const nex::Token> tokens_;
     Offsets offsets_;
@@ -1483,6 +1503,11 @@ public:
         number(value.end);
     }
 
+    void span(nex::LocalSpan value) noexcept {
+        number(value.begin);
+        number(value.end);
+    }
+
     [[nodiscard]] std::uint64_t value() const noexcept { return state_; }
 
 private:
@@ -1498,7 +1523,7 @@ private:
 
 // The first fields of every node: its category, its index in its arena, its alternative and span.
 void digest_header(Digest& hash, std::string_view category, std::uint32_t index,
-                   std::size_t alternative, nex::Span span) {
+                   std::size_t alternative, nex::LocalSpan span) {
     hash.text(category);
     hash.number(index);
     hash.number(alternative);
@@ -2064,12 +2089,13 @@ void digest_node(Digest& hash, const SyntaxTree& tree, PatternId id, std::vector
 }  // namespace
 
 std::vector<std::string> validate_syntax(const SyntaxTree& tree, std::string_view text,
-                                         std::span<const nex::Token> tokens) {
+                                         std::span<const nex::Token> tokens,
+                                         nex::FileId source_file) {
     std::vector<std::string> problems = token_problems(tokens, text.size());
     if (!problems.empty()) {
         return problems;
     }
-    SyntaxChecker checker{tree, text, tokens};
+    SyntaxChecker checker{tree, text, tokens, source_file};
     return checker.run();
 }
 
