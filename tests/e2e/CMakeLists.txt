@@ -83,3 +83,23 @@ add_test(NAME nex_json_validate_rejects_wrong_schema_version COMMAND
 add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
     $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"
     "${nex_e2e_fixtures}/missing_diagnostics.json")
+
+# A null path with a range breaks the location rule, so the schema must reject it.
+add_test(NAME nex_json_validate_rejects_null_path_with_range COMMAND
+    $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"
+    "${nex_e2e_fixtures}/null_path_with_range.json")
+
+# Controls on the validator's exit status. expect_status.cmake checks the exact status, because a
+# WILL_FAIL test would pass for any failure: a usage error is 2, and a valid document or a missing
+# file under --expect-invalid is 1.
+set(nex_status_script "${CMAKE_CURRENT_SOURCE_DIR}/expect_status.cmake")
+set(nex_validate_expect_invalid
+    "$<TARGET_FILE:nex_json_validate>|--expect-invalid|${nex_e2e_schema}")
+add_test(NAME nex_json_validate_expect_invalid_needs_two_files COMMAND ${CMAKE_COMMAND}
+    "-DCMD=${nex_validate_expect_invalid}" -DEXPECT_STATUS=2 -P "${nex_status_script}")
+add_test(NAME nex_json_validate_expect_invalid_rejects_valid_document COMMAND ${CMAKE_COMMAND}
+    "-DCMD=${nex_validate_expect_invalid}|${nex_e2e_fixtures}/valid_document.json"
+    -DEXPECT_STATUS=1 -P "${nex_status_script}")
+add_test(NAME nex_json_validate_expect_invalid_rejects_missing_file COMMAND ${CMAKE_COMMAND}
+    "-DCMD=${nex_validate_expect_invalid}|${nex_e2e_fixtures}/does_not_exist.json"
+    -DEXPECT_STATUS=1 -P "${nex_status_script}")

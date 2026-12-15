@@ -55,7 +55,7 @@ A file is at most 4294967295 bytes, so `offset` is at most 4294967295. `line` an
 
 - `schema_version` is the integer 1. Any change to the shape of the document, including an added field, makes it 2. A client compares it for equality and refuses a version it does not know.
 - Every object has exactly the members the schema lists. `related` is always an array and `help` is always present, as a string or `null`.
-- `location.path` is the path as the user gave it, or `null` when the span could not be resolved. `location.range` is `null` when the diagnostic is about a file as a whole (an unreadable file) or when the span could not be resolved.
+- `location.path` is the path as the user gave it, or `null` when the span could not be resolved. `location.range` is `null` when the diagnostic is about a file as a whole (an unreadable file) or when the span could not be resolved. The schema requires `range` to be `null` whenever `path` is `null`.
 - Strings are valid UTF-8. A byte in a message or path that is not valid UTF-8 is written as U+FFFD, and the characters below U+0020 and DEL are escaped, so the document is always valid JSON. Other characters, C1 controls and bidirectional controls included, are written as they are: JSON is data, and a tool that shows a string from it on a terminal must sanitise it as the text form does.
 - Diagnostics are listed in the order the checker reports them. A check with no problems gives `"diagnostics": []`.
 

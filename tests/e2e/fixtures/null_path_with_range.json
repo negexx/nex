@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "diagnostics": [
+    {
+      "code": "NX0101",
+      "severity": "error",
+      "message": "invalid UTF-8 byte sequence",
+      "location": {
+        "path": null,
+        "range": {
+          "start": { "offset": 14, "line": 2, "column": 5 },
+          "end": { "offset": 15, "line": 2, "column": 6 }
+        }
+      },
+      "related": [],
+      "help": null
+    }
+  ]
+}
