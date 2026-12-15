@@ -324,6 +324,7 @@ constexpr std::array<Baseline, 3> kBaselines{{
 // catch handler that is a block is a BlockExpr, not a variant of an expression and a statement. No
 // baseline workload of commit 1 has a statement or a pattern, so only the nodes of types and
 // declarations move its live bytes, and they only go down (the net check is a no-more-than).
+static_assert(sizeof(nex::LocalSpan) == 8);
 static_assert(sizeof(nex::DeclNode) == 36);
 static_assert(sizeof(nex::StmtNode) == 36);
 static_assert(sizeof(nex::ExprNode) == 36);
@@ -580,6 +581,42 @@ TEST(StorageWorkloads, TheNetLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
         SCOPED_TRACE(all.at(index).name);
         EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(),
                   baseline->live_bytes - baseline->empty_live_bytes);
+    }
+}
+
+// The net live bytes of the eight workloads of commit 1 on the layout of step 8b-span, per build.
+// TheNetLiveBytesAreNoMoreThanTheBaselineOfCommit1 above is the lasting guarantee, but the layout
+// of commit 1 is 12% to 25% above what the tree keeps now, so a regression that stayed under it (a
+// list that stores a full 16-byte Span again, say) would pass it. These rows are what this layout
+// keeps, net of the fixed cost of a parse in the same build (empty_live_bytes), measured on the
+// commit that recorded them. A row may be lowered when the layout keeps less, and never raised: a
+// row that has to go up means that the layout keeps more than it did, which is a decision to take
+// and to record, and the commit-1 guarantee above is the limit of it.
+struct RecordedNetLiveBytes {
+    std::string_view build;
+    std::array<std::int64_t, 8> net_live_bytes;
+};
+
+constexpr std::array<RecordedNetLiveBytes, 3> kRecordedNetLiveBytes{{
+    {.build = "msvc-stl, iterator debugging on",
+     .net_live_bytes = {1245372, 1376444, 2015514, 1245372, 1900732, 10327, 658061, 332}},
+    {.build = "msvc-stl, iterator debugging off",
+     .net_live_bytes = {1245340, 1376412, 2015466, 1245340, 1900700, 10319, 658037, 268}},
+    {.build = "libstdc++",
+     .net_live_bytes = {1245184, 1376256, 2015232, 1245184, 1900544, 10280, 657920, 254}},
+}};
+
+TEST(StorageWorkloads, TheNetLiveBytesAreNoMoreThanTheRecordedOnes) {
+    const auto row =
+        std::ranges::find(kRecordedNetLiveBytes, kThisBuild, &RecordedNetLiveBytes::build);
+    if (row == kRecordedNetLiveBytes.end()) {
+        GTEST_SKIP() << "no row for the build " << kThisBuild;
+    }
+    const std::vector<Measurement>& all = measurements();
+    ASSERT_EQ(all.size(), row->net_live_bytes.size());
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(), row->net_live_bytes.at(index));
     }
 }
 

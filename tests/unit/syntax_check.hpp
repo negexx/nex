@@ -2,14 +2,14 @@
 // step 4b). They are test support and have no contract.
 //
 // validate_syntax reads the tree through the public accessors only (items(), the per-category
-// accessors, list(), contains(), file(), the node counts and mark()) and returns one message per
-// problem, empty when the tree is valid. A message names the node kind, its index and the offset
-// of the problem, so a test can tell the faults apart. The token list is checked first: when it is
-// not in order, is empty, has an empty token, or does not end with an eof at the end of the text,
-// its messages are the only ones returned. The rules are:
-//   - the tree's file is the source's (a node holds no file of its own: every span is built with
-//   the
-//     tree's), every span lies inside the text, and begins no later than it ends;
+// accessors, list(), span(), contains(), file(), the node counts and mark()) and returns one
+// message per problem, empty when the tree is valid. A message names the node kind, its index and
+// the offset of the problem, so a test can tell the faults apart. The token list is checked first:
+// when it is not in order, is empty, has an empty token, or does not end with an eof at the end of
+// the text, its messages are the only ones returned. The rules are:
+//   - the tree's file is the source's (a node holds no file of its own: SyntaxTree::span builds
+//   each
+//     span with the tree's), every span lies inside the text, and begins no later than it ends;
 //   - a node begins at the begin of a token that is not a line break or the end of the file, and
 //     ends at the end of such a token: never inside a token, never on a line break, and never after
 //     the spaces or the comment before one. Two split offsets are also allowed, one byte into a >=
@@ -72,5 +72,25 @@ validate_diagnostics(std::string_view text, std::span<const nex::Token> tokens,
 // A digest of diagnostics: code, severity, message, primary span and the counts of the related
 // locations and of help.
 [[nodiscard]] std::uint64_t diagnostics_digest(std::span<const nex::Diagnostic> diagnostics);
+
+// ----- Helpers for a tree that a test builds by hand -----
+
+// The span of a node, or of a name that a node holds, as the tree stores it: the two offsets. Its
+// file is the tree's, which SyntaxTree::span adds.
+[[nodiscard]] constexpr nex::LocalSpan range_in(std::uint32_t begin, std::uint32_t end) noexcept {
+    return nex::LocalSpan{.begin = begin, .end = end};
+}
+
+// A path of the segments, each the LocalSpan of an identifier token. They are added to the tree's
+// segment pool as Spans of the tree's own file.
+[[nodiscard]] inline nex::Path path_of(nex::SyntaxTree& tree,
+                                       const std::vector<nex::LocalSpan>& segments) {
+    std::vector<nex::Span> spans;
+    spans.reserve(segments.size());
+    for (const nex::LocalSpan segment : segments) {
+        spans.emplace_back(tree.span(segment));
+    }
+    return nex::Path{.segments = tree.add_list<nex::SegmentKind>(spans)};
+}
 
 }  // namespace nex_test

@@ -71,7 +71,8 @@ struct DeclId {
 };
 
 // The index of a function declaration in the function arena (FnDecl). A declaration of a function
-// holds one, so that DeclNode stays 52 bytes.
+// holds one, so that DeclNode stays at 36 bytes: its span (8) and the largest alternative of its
+// variant, with the tag. An alternative larger than that goes out of line.
 struct FnId {
     std::uint32_t index{};
 
@@ -80,8 +81,10 @@ struct FnId {
 };
 
 // The indexes of the declaration payloads that live out of line, as FnId does, so that DeclNode
-// stays 52 bytes: a struct, an enum, an interface and an impl each have an arena of their own. The
-// members of a struct or an impl and the method signatures of an interface are nodes of two more.
+// stays at 36 bytes (the rule: no alternative of DeclData is larger than an ImportDecl or a
+// ConstDecl, 24 bytes each): a struct, an enum, an interface and an impl each have an arena of
+// their own. The members of a struct or an impl and the method signatures of an interface are nodes
+// of two more.
 struct StructId {
     std::uint32_t index{};
 
@@ -1296,8 +1299,10 @@ public:
 
     // Adds a list, a copy of the elements, to the end of the pool of its kind and returns its
     // handle. Create the elements' own nodes first, as for any node: a list is added after
-    // everything that it names. Every span must name this tree's file. The empty list takes no
-    // storage and is the default handle. The parser's functions.
+    // everything that it names. A Span element is stored without its file, which the codec drops,
+    // so the file of a Span that is added is NOT checked: it is taken to be this tree's, and a
+    // Span of another file reads back as this tree's. The empty list takes no storage and is the
+    // default handle. The parser's functions.
     template <typename Kind>
     [[nodiscard]] ListId<Kind> add_list(std::span<const typename Kind::Codec::Value> elements) {
         return pool<Kind>().append(elements);

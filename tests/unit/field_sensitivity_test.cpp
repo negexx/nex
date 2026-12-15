@@ -24,6 +24,8 @@
 
 namespace {
 
+using nex_test::range_in;
+
 // The dump with no offsets and no header: only the shape and the fields are compared.
 constexpr nex_test::DumpOptions kShape{
     .offsets = false, .header = false, .omit = std::string_view{}};
@@ -31,11 +33,6 @@ constexpr nex_test::DumpOptions kShape{
 // A span of the fixture's file.
 [[nodiscard]] nex::Span span_in(nex::FileId file, std::uint32_t begin, std::uint32_t end) noexcept {
     return nex::Span{.file = file, .begin = begin, .end = end};
-}
-
-// The span of a node or of a name that a tree holds: the two offsets, whose file is the tree's.
-[[nodiscard]] nex::LocalSpan range_in(std::uint32_t begin, std::uint32_t end) noexcept {
-    return nex::LocalSpan{.begin = begin, .end = end};
 }
 
 // The dump of a program that parses without a diagnostic: a row is about the tree, not an error.

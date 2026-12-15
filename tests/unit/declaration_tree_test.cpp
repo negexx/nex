@@ -27,6 +27,8 @@
 
 namespace {
 
+using nex_test::range_in;
+
 // One text with every declaration node: an attributed struct (a conformance, a field with a
 // default, an attributed method), an enum, an interface and an impl.
 constexpr std::string_view kText = "@a(b.c, 1, \"s\")\n"
@@ -66,7 +68,7 @@ enum class Fault : std::uint8_t {
 // The tree of kText, built by hand in the order that the parser would build it.
 class DeclarationTree {
 public:
-    DeclarationTree(nex::FileId file, Fault fault) : file_{file}, fault_{fault}, tree_{file} {}
+    DeclarationTree(nex::FileId file, Fault fault) : fault_{fault}, tree_{file} {}
 
     // The span of a needle, from its occurrence to the end of the first end needle after it (or of
     // the needle itself).
@@ -100,17 +102,10 @@ public:
     }
 
 private:
-    [[nodiscard]] nex::Path path_of(const std::vector<nex::LocalSpan>& segments) {
-        std::vector<nex::Span> spans;
-        for (const nex::LocalSpan segment : segments) {
-            spans.emplace_back(tree_.span(segment));
-        }
-        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(spans)};
-    }
-
     [[nodiscard]] nex::TypeId named_type(nex::LocalSpan span) {
         return tree_.add(nex::TypeNode{
-            .span = span, .data = nex::NamedType{.path = path_of({span}), .type_args = {}}});
+            .span = span,
+            .data = nex::NamedType{.path = nex_test::path_of(tree_, {span}), .type_args = {}}});
     }
 
     [[nodiscard]] nex::StmtId empty_block(std::size_t occurrence) {
@@ -137,11 +132,12 @@ private:
         const std::array<nex::AttrArg, 3> args{
             nex::AttrArg{.form = nex::AttrArgForm::path,
                          .span = path_span,
-                         .path = path_of({part("b.c", 0, 1), part("b.c", 2, 1)})},
+                         .path = nex_test::path_of(tree_, {part("b.c", 0, 1), part("b.c", 2, 1)})},
             nex::AttrArg{.form = nex::AttrArgForm::integer,
                          .span = tree_.span(part("1,", 0, 1)),
-                         .path = fault_ == Fault::integer_with_path ? path_of({part("b.c", 0, 1)})
-                                                                    : nex::Path{}},
+                         .path = fault_ == Fault::integer_with_path
+                                     ? nex_test::path_of(tree_, {part("b.c", 0, 1)})
+                                     : nex::Path{}},
             nex::AttrArg{.form = nex::AttrArgForm::string,
                          .span = tree_.span(at("\"s\"")),
                          .path = nex::Path{}}};
@@ -199,7 +195,7 @@ private:
             tree_.add(nex::StructDecl{.pub = false,
                                       .name = part("struct S", 7, 1),
                                       .generics = {},
-                                      .conformance = path_of({part(": I", 2, 1)}),
+                                      .conformance = nex_test::path_of(tree_, {part(": I", 2, 1)}),
                                       .members = tree_.add_list<nex::StructMemberKind>(members)});
         const nex::DeclId inner =
             tree_.add(nex::DeclNode{.span = at("struct S", 0, "\n}"), .data = id});
@@ -279,13 +275,12 @@ private:
                 .data = nex::MethodDecl{.receiver = nex::Receiver::none, .fn = fn}}));
         }
         const nex::ImplId id =
-            tree_.add(nex::ImplDecl{.path = path_of({part("impl J", 5, 1)}),
+            tree_.add(nex::ImplDecl{.path = nex_test::path_of(tree_, {part("impl J", 5, 1)}),
                                     .type = type,
                                     .methods = tree_.add_list<nex::ImplMethodKind>(methods)});
         return tree_.add(nex::DeclNode{.span = at("impl J", 0, "{ } }"), .data = id});
     }
 
-    nex::FileId file_;
     Fault fault_;
     nex::SyntaxTree tree_;
 };

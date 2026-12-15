@@ -36,15 +36,12 @@
 
 namespace {
 
+using nex_test::range_in;
+
 // ----- Helpers -----
 
 [[nodiscard]] nex::Span span_in(nex::FileId file, std::uint32_t begin, std::uint32_t end) noexcept {
     return nex::Span{.file = file, .begin = begin, .end = end};
-}
-
-// The span of a node or of a name that a tree holds: the two offsets, whose file is the tree's.
-[[nodiscard]] nex::LocalSpan range_in(std::uint32_t begin, std::uint32_t end) noexcept {
-    return nex::LocalSpan{.begin = begin, .end = end};
 }
 
 // The spans of one alias of the form `type T = u8`, which add_alias builds.
@@ -1078,8 +1075,8 @@ TEST(CheckParse, AWideTreeThatDiffersIsCaughtByItsDigest) {
 // ----- Expressions (step 5): hand-built trees of every node -----
 
 // One expression node of a hand-built tree, with its offsets.
-[[nodiscard]] nex::ExprId add_expr(nex::SyntaxTree& tree, nex::FileId /*file*/, std::uint32_t begin,
-                                   std::uint32_t end, const nex::ExprData& data) {
+[[nodiscard]] nex::ExprId add_expr(nex::SyntaxTree& tree, std::uint32_t begin, std::uint32_t end,
+                                   const nex::ExprData& data) {
     return tree.add(nex::ExprNode{.span = range_in(begin, end), .data = data});
 }
 
@@ -1088,12 +1085,12 @@ TEST(CheckParse, AWideTreeThatDiffersIsCaughtByItsDigest) {
                                    std::uint32_t end) {
     const std::vector<nex::Span> segments{span_in(file, begin, end)};
     return add_expr(
-        tree, file, begin, end,
+        tree, begin, end,
         nex::PathExpr{.path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)}});
 }
 
 // A constant `const c = <init>` over the whole text, as the only item.
-void add_const(nex::SyntaxTree& tree, nex::FileId /*file*/, std::uint32_t end, nex::ExprId init) {
+void add_const(nex::SyntaxTree& tree, std::uint32_t end, nex::ExprId init) {
     tree.add_item(tree.add(nex::DeclNode{
         .span = range_in(0, end),
         .data = nex::ConstDecl{
@@ -1110,18 +1107,18 @@ constexpr std::string_view kEverything =
 [[nodiscard]] nex::SyntaxTree everything_tree(nex::FileId file) {
     nex::SyntaxTree tree{file};
     const nex::ExprId a = add_name(tree, file, 13, 14);
-    const nex::ExprId self_expr = add_expr(tree, file, 25, 29, nex::SelfExpr{});
-    const nex::ExprId k = add_expr(tree, file, 32, 34, nex::ContextCase{.name = range_in(33, 34)});
-    const nex::ExprId sum = add_expr(
-        tree, file, 25, 34, nex::Binary{.op = nex::BinaryOp::add, .lhs = self_expr, .rhs = k});
-    const nex::ExprId group = add_expr(tree, file, 24, 35, nex::Paren{.inner = sum});
+    const nex::ExprId self_expr = add_expr(tree, 25, 29, nex::SelfExpr{});
+    const nex::ExprId k = add_expr(tree, 32, 34, nex::ContextCase{.name = range_in(33, 34)});
+    const nex::ExprId sum =
+        add_expr(tree, 25, 34, nex::Binary{.op = nex::BinaryOp::add, .lhs = self_expr, .rhs = k});
+    const nex::ExprId group = add_expr(tree, 24, 35, nex::Paren{.inner = sum});
     const nex::ExprId negated =
-        add_expr(tree, file, 23, 35, nex::Unary{.op = nex::UnaryOp::logical_not, .operand = group});
+        add_expr(tree, 23, 35, nex::Unary{.op = nex::UnaryOp::logical_not, .operand = group});
     const std::vector<nex::Span> s_segments{span_in(file, 16, 17)};
     const std::vector<nex::FieldInit> fields{
         nex::FieldInit{.name = span_in(file, 20, 21), .value = negated}};
     const nex::ExprId literal =
-        add_expr(tree, file, 16, 37,
+        add_expr(tree, 16, 37,
                  nex::StructLiteral{
                      .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(s_segments)},
                      .fields = tree.add_list<nex::FieldInitKind>(fields)});
@@ -1129,17 +1126,16 @@ constexpr std::string_view kEverything =
         nex::ArrayElement{.value = a, .spread = true},
         nex::ArrayElement{.value = literal, .spread = false}};
     const nex::ExprId array =
-        add_expr(tree, file, 10, 38,
+        add_expr(tree, 10, 38,
                  nex::ArrayLiteral{.elements = tree.add_list<nex::ArrayElementKind>(elements)});
     const nex::ExprId g = add_name(tree, file, 49, 50);
-    const nex::ExprId one = add_expr(tree, file, 51, 52, nex::Literal{});
+    const nex::ExprId one = add_expr(tree, 51, 52, nex::Literal{});
     const std::vector<nex::ExprId> arguments{one};
-    const nex::ExprId call =
-        add_expr(tree, file, 49, 53,
-                 nex::Call{.callee = g, .args = tree.add_list<nex::CallArgKind>(arguments)});
-    const nex::ExprId two = add_expr(tree, file, 55, 56, nex::Literal{});
+    const nex::ExprId call = add_expr(
+        tree, 49, 53, nex::Call{.callee = g, .args = tree.add_list<nex::CallArgKind>(arguments)});
+    const nex::ExprId two = add_expr(tree, 55, 56, nex::Literal{});
     const nex::ExprId index =
-        add_expr(tree, file, 49, 59,
+        add_expr(tree, 49, 59,
                  nex::Index{.base = call,
                             .subscript = nex::Subscript{.lower = two,
                                                         .upper = std::nullopt,
@@ -1147,12 +1143,12 @@ constexpr std::string_view kEverything =
                                                         .upper_from_end = false,
                                                         .is_range = true}});
     const nex::ExprId member =
-        add_expr(tree, file, 49, 61, nex::Member{.base = index, .name = range_in(60, 61)});
-    const nex::ExprId propagated = add_expr(tree, file, 49, 62, nex::Propagate{.operand = member});
+        add_expr(tree, 49, 61, nex::Member{.base = index, .name = range_in(60, 61)});
+    const nex::ExprId propagated = add_expr(tree, 49, 62, nex::Propagate{.operand = member});
     const nex::ExprId caught =
-        add_expr(tree, file, 10, 62,
+        add_expr(tree, 10, 62,
                  nex::CatchExpr{.lhs = array, .capture = range_in(46, 47), .handler = propagated});
-    add_const(tree, file, 62, caught);
+    add_const(tree, 62, caught);
     return tree;
 }
 
@@ -1216,9 +1212,9 @@ TEST(SyntaxSupportExpressions, ABinaryWhoseOperandLiesOutsideItIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId a = add_name(tree, fixture.id, 10, 11);
     const nex::ExprId b = add_name(tree, fixture.id, 14, 15);
-    const nex::ExprId sum = add_expr(tree, fixture.id, 10, 13,
-                                     nex::Binary{.op = nex::BinaryOp::add, .lhs = a, .rhs = b});
-    add_const(tree, fixture.id, 15, sum);
+    const nex::ExprId sum =
+        add_expr(tree, 10, 13, nex::Binary{.op = nex::BinaryOp::add, .lhs = a, .rhs = b});
+    add_const(tree, 15, sum);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "PathExpr #1 at offset 14: lies outside its parent Binary #2"))
         << listing(messages);
@@ -1229,9 +1225,9 @@ TEST(SyntaxSupportExpressions, ABinaryWhoseOperandsAreOutOfOrderIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId a = add_name(tree, fixture.id, 10, 11);
     const nex::ExprId b = add_name(tree, fixture.id, 14, 15);
-    const nex::ExprId sum = add_expr(tree, fixture.id, 10, 15,
-                                     nex::Binary{.op = nex::BinaryOp::add, .lhs = b, .rhs = a});
-    add_const(tree, fixture.id, 15, sum);
+    const nex::ExprId sum =
+        add_expr(tree, 10, 15, nex::Binary{.op = nex::BinaryOp::add, .lhs = b, .rhs = a});
+    add_const(tree, 15, sum);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "starts before the previous sibling ends at 15"))
         << listing(messages);
@@ -1241,8 +1237,8 @@ TEST(SyntaxSupportExpressions, AParenWhoseInnerExpressionLiesOutsideItIsReported
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = (a) b");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId b = add_name(tree, fixture.id, 14, 15);
-    const nex::ExprId group = add_expr(tree, fixture.id, 10, 13, nex::Paren{.inner = b});
-    add_const(tree, fixture.id, 13, group);
+    const nex::ExprId group = add_expr(tree, 10, 13, nex::Paren{.inner = b});
+    add_const(tree, 13, group);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "PathExpr #0 at offset 14: lies outside its parent Paren #1"))
         << listing(messages);
@@ -1253,13 +1249,12 @@ TEST(SyntaxSupportExpressions, ANameThatIsNotOneIdentifierIsReportedForEveryKind
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
     const std::vector<nex::ExprId> arguments{add_name(tree, fixture.id, 12, 13)};
-    const nex::ExprId call =
-        add_expr(tree, fixture.id, 10, 14,
-                 nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
+    const nex::ExprId call = add_expr(
+        tree, 10, 14, nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
     // The member's name covers "(a)": three tokens.
     const nex::ExprId member =
-        add_expr(tree, fixture.id, 10, 16, nex::Member{.base = call, .name = range_in(11, 14)});
-    add_const(tree, fixture.id, 16, member);
+        add_expr(tree, 10, 16, nex::Member{.base = call, .name = range_in(11, 14)});
+    add_const(tree, 16, member);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "member name at offset 11: is not exactly one identifier token"))
         << listing(messages);
@@ -1269,10 +1264,9 @@ TEST(SyntaxSupportExpressions, ACallListBeyondItsPoolIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = f()");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
-    const nex::ExprId call =
-        add_expr(tree, fixture.id, 10, 13,
-                 nex::Call{.callee = f, .args = nex::CallArgListId{.first = 3, .count = 1}});
-    add_const(tree, fixture.id, 13, call);
+    const nex::ExprId call = add_expr(
+        tree, 10, 13, nex::Call{.callee = f, .args = nex::CallArgListId{.first = 3, .count = 1}});
+    add_const(tree, 13, call);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(
         reported(messages, "Call #1 at offset 10: names a list beyond the storage of its kind"))
@@ -1285,10 +1279,9 @@ TEST(SyntaxSupportExpressions, AListOfEachNewKindThatNoNodeNamesIsReported) {
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
     const nex::ExprId a = add_name(tree, fixture.id, 12, 13);
     const std::vector<nex::ExprId> arguments{a};
-    const nex::ExprId call =
-        add_expr(tree, fixture.id, 10, 14,
-                 nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
-    add_const(tree, fixture.id, 14, call);
+    const nex::ExprId call = add_expr(
+        tree, 10, 14, nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
+    add_const(tree, 14, call);
     const std::vector<nex::ExprId> orphan_arguments{a};
     static_cast<void>(tree.add_list<nex::CallArgKind>(orphan_arguments));
     const std::vector<nex::ArrayElement> orphan_elements{
@@ -1312,15 +1305,13 @@ TEST(SyntaxSupportExpressions, AListThatTwoNodesShareIsReported) {
     const nex::ExprId a = add_name(tree, fixture.id, 11, 12);
     const std::vector<nex::ArrayElement> elements{nex::ArrayElement{.value = a, .spread = false}};
     const nex::ArrayElementListId shared = tree.add_list<nex::ArrayElementKind>(elements);
-    const nex::ExprId first =
-        add_expr(tree, fixture.id, 10, 13, nex::ArrayLiteral{.elements = shared});
-    const nex::ExprId second =
-        add_expr(tree, fixture.id, 14, 17, nex::ArrayLiteral{.elements = shared});
+    const nex::ExprId first = add_expr(tree, 10, 13, nex::ArrayLiteral{.elements = shared});
+    const nex::ExprId second = add_expr(tree, 14, 17, nex::ArrayLiteral{.elements = shared});
     const nex::ExprId call = add_expr(
-        tree, fixture.id, 10, 17,
+        tree, 10, 17,
         nex::Call{.callee = first,
                   .args = tree.add_list<nex::CallArgKind>(std::vector<nex::ExprId>{second})});
-    add_const(tree, fixture.id, 17, call);
+    add_const(tree, 17, call);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "shares a list element with another node")) << listing(messages);
 }
@@ -1357,8 +1348,8 @@ TEST(SyntaxSupportExpressions, ASubscriptThatTheParserDoesNotMakeIsReported) {
         nex::SyntaxTree tree{fixture.id};
         const nex::ExprId a = add_name(tree, fixture.id, 10, 11);
         const nex::ExprId index =
-            add_expr(tree, fixture.id, 10, 14, nex::Index{.base = a, .subscript = fault.subscript});
-        add_const(tree, fixture.id, 14, index);
+            add_expr(tree, 10, 14, nex::Index{.base = a, .subscript = fault.subscript});
+        add_const(tree, 14, index);
         const std::vector<std::string> messages = messages_of(fixture, tree);
         EXPECT_TRUE(reported(messages, fault.message)) << listing(messages);
     }
@@ -1497,20 +1488,12 @@ private:
         return tree_.add(nex::PatternNode{.span = span, .data = data});
     }
 
-    [[nodiscard]] nex::Path path_of(const std::vector<nex::LocalSpan>& segments) {
-        std::vector<nex::Span> spans;
-        for (const nex::LocalSpan segment : segments) {
-            spans.emplace_back(tree_.span(segment));
-        }
-        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(spans)};
-    }
-
     [[nodiscard]] nex::Arm first_arm() {
         const nex::LocalSpan q = part(".p(q)", 3, 1);
         const nex::PatternId binding = pattern(q, nex::BindingPattern{.name = q});
         const std::vector<nex::PatternId> payload{binding};
         const nex::PatternId case_pattern = pattern(
-            at(".p(q)"), nex::CasePattern{.path = path_of({part(".p(q)", 1, 1)}),
+            at(".p(q)"), nex::CasePattern{.path = nex_test::path_of(tree_, {part(".p(q)", 1, 1)}),
                                           .payload = tree_.add_list<nex::PatternListKind>(payload),
                                           .leading_dot = true,
                                           .has_payload = true});
@@ -1519,12 +1502,12 @@ private:
     }
 
     [[nodiscard]] nex::Arm second_arm() {
-        const nex::PatternId case_pattern =
-            pattern(at("L.r()"),
-                    nex::CasePattern{.path = path_of({part("L.r()", 0, 1), part("L.r()", 2, 1)}),
-                                     .payload = {},
-                                     .leading_dot = false,
-                                     .has_payload = true});
+        const nex::PatternId case_pattern = pattern(
+            at("L.r()"), nex::CasePattern{.path = nex_test::path_of(
+                                              tree_, {part("L.r()", 0, 1), part("L.r()", 2, 1)}),
+                                          .payload = {},
+                                          .leading_dot = false,
+                                          .has_payload = true});
         const nex::StmtId inner = empty_block(5);
         const nex::ExprId body = tree_.add(
             nex::ExprNode{.span = tree_.stmt(inner).span, .data = nex::BlockExpr{.block = inner}});
@@ -1721,9 +1704,8 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionThatNamesNoBlockIsReported) {
     const nex::ExprId value = add_name(tree, fixture.id, 10, 11);
     const nex::StmtId statement =
         tree.add(nex::StmtNode{.span = range_in(10, 11), .data = nex::ExprStmt{.expr = value}});
-    const nex::ExprId block_expr =
-        add_expr(tree, fixture.id, 10, 11, nex::BlockExpr{.block = statement});
-    add_const(tree, fixture.id, 11, block_expr);
+    const nex::ExprId block_expr = add_expr(tree, 10, 11, nex::BlockExpr{.block = statement});
+    add_const(tree, 11, block_expr);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(
         reported(messages, "BlockExpr #1 at offset 10: names a statement that is not a block"))
@@ -1739,9 +1721,8 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionOutsideACatchHandlerAndAnArmBodyI
     const nex::StmtId block = tree.add(nex::StmtNode{
         .span = range_in(10, 13),
         .data = nex::BlockStmt{.statements = tree.add_list<nex::StmtListKind>(none)}});
-    const nex::ExprId block_expr =
-        add_expr(tree, fixture.id, 10, 13, nex::BlockExpr{.block = block});
-    add_const(tree, fixture.id, 13, block_expr);
+    const nex::ExprId block_expr = add_expr(tree, 10, 13, nex::BlockExpr{.block = block});
+    add_const(tree, 13, block_expr);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(
         messages,
@@ -1757,12 +1738,12 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionOutsideACatchHandlerAndAnArmBodyI
                                                        nex::PatternId pattern, std::uint32_t body,
                                                        std::uint32_t end) {
     const nex::ExprId scrutinee = add_name(tree, fixture.id, 16, 17);
-    const nex::ExprId one = add_expr(tree, fixture.id, body, body + 1, nex::Literal{});
+    const nex::ExprId one = add_expr(tree, body, body + 1, nex::Literal{});
     const std::vector<nex::Arm> arms{nex::Arm{.pattern = pattern, .body = one}};
     const nex::ExprId match =
-        add_expr(tree, fixture.id, 10, end,
+        add_expr(tree, 10, end,
                  nex::Match{.scrutinee = scrutinee, .arms = tree.add_list<nex::ArmKind>(arms)});
-    add_const(tree, fixture.id, end, match);
+    add_const(tree, end, match);
     return messages_of(fixture, tree);
 }
 
@@ -1829,7 +1810,7 @@ TEST(SyntaxSupportControlFlow, AListOfEachNewKindThatNoNodeNamesIsReported) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = a");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId value = add_name(tree, fixture.id, 10, 11);
-    add_const(tree, fixture.id, 11, value);
+    add_const(tree, 11, value);
     const nex::PatternId wildcard =
         tree.add(nex::PatternNode{.span = range_in(10, 11), .data = nex::WildcardPattern{}});
     const std::vector<nex::Arm> orphan_arms{nex::Arm{.pattern = wildcard, .body = value}};
@@ -1849,9 +1830,9 @@ TEST(SyntaxSupportControlFlow, AnArmListBeyondItsPoolIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId scrutinee = add_name(tree, fixture.id, 16, 17);
     const nex::ExprId match = add_expr(
-        tree, fixture.id, 10, 21,
+        tree, 10, 21,
         nex::Match{.scrutinee = scrutinee, .arms = nex::ArmListId{.first = 3, .count = 1}});
-    add_const(tree, fixture.id, 21, match);
+    add_const(tree, 21, match);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(
         reported(messages, "Match #1 at offset 10: names a list beyond the storage of its kind"))
