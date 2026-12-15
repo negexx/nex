@@ -113,3 +113,9 @@ set(nex_frontend_test_labels slow)
 nex_add_frontend_test(declaration_depth_test declaration_depth_test.cpp)
 target_link_libraries(declaration_depth_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
+
+# The grammar and the conformance corpus, in process (slice 3, step 9). grammar_examples_test reads
+# docs/language/reference.md and holds an accepting example for each of its productions;
+# corpus_parse_test parses every program of tests/conformance.
+nex_add_frontend_test(grammar_examples_test grammar_examples_test.cpp)
+target_link_libraries(grammar_examples_test PRIVATE nex_syntax_test_support)
