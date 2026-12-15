@@ -17,6 +17,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -321,6 +322,15 @@ struct ConstParts {
     ExprId init;
 };
 
+// One "if" of a chain of "else if": where it begins, its condition and its block. The chain is
+// gathered on a stack while it is read, and its If nodes are built from the last one back (the
+// nested If of an else must exist before the If that holds it).
+struct IfPart {
+    std::uint32_t begin{};
+    ExprId condition;
+    StmtId then_block;
+};
+
 // What a function body may begin with, given the parts of its signature that came before it: the
 // message of a missing body lists the parts that could still come.
 [[nodiscard]] constexpr std::string_view body_expected(bool result, bool from,
@@ -344,9 +354,9 @@ struct Outcome {
     ParseStats stats;
 };
 
-// A recursive descent parser for the grammar of the reference, as far as this step has it: the
-// source file, imports, type aliases, constants, functions, tests, compile-time asserts, types,
-// expressions, and blocks with their simple statements.
+// A recursive descent parser for the grammar of the reference: the source file, imports, type
+// aliases, constants, functions, tests, compile-time asserts, types, expressions (match and the
+// block of a catch included), patterns, and blocks with their statements (if and for included).
 //
 // A function takes a DepthGuard where a level of nesting opens, and each recursive function
 // carries the misc-no-recursion suppression line that cpp-style.md lists. The convention is in
@@ -650,6 +660,7 @@ private:
     }
 
     // [ ":" type ]: the optional type of a constant or a binding.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<std::optional<TypeId>> parse_annotation() {
         if (cursor_.peek().kind != Kind::colon) {
             return std::optional<TypeId>{};
@@ -664,6 +675,7 @@ private:
 
     // const_binding = "const" IDENT [ ":" type ] "=" expr, without a pub. At "const". The item and
     // the statement share it.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ConstParts> parse_const_binding() {
         cursor_.advance();
         const Parsed<Token> name = expect(Kind::ident, "a name");
@@ -917,6 +929,7 @@ private:
 
     // comptime_assert = "comptime" "assert" "(" expr ")". At "comptime". Returns the condition. The
     // item and the statement share it.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_comptime_condition() {
         cursor_.advance();
         const Token word = cursor_.peek();
@@ -1024,6 +1037,7 @@ private:
     }
 
     // The rest of an array type after its element: ";" expr "]".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<TypeId> finish_array_type(std::uint32_t begin, TypeId element) {
         if (!expect(Kind::semicolon, "`;`")) {
             return stop();
@@ -1066,6 +1080,12 @@ private:
     // so a level is left associative, and a comparison that meets a comparison is the syntax error
     // of the reference ("a < b < c"). The right operand of catch is a sum, as a catch binds looser
     // than "+".
+    //
+    // A catch whose handler is a block is complete when the block ends, and the loop closes it at
+    // once: what may follow is another catch, a comparison, "&&", "||" or the end, and a "+", "-",
+    // "*", "/" or "%" is a syntax error, as the reference says (`x catch { f() } + 1` is written
+    // `(x catch { f() }) + 1`). A "." or "(" after the block is not taken here: nothing continues
+    // the expression, and the construct that holds it rejects the token.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_binary(StructLiterals literals) {
         PendingOperators pending;
@@ -1074,11 +1094,16 @@ private:
             return stop();
         }
         ExprId operand = *first;
+        bool closed_by_block = false;
         while (true) {
             const Token token = cursor_.peek();
             const std::optional<Infix> infix = infix_of(token.kind);
             if (!infix) {
                 return reduce_all(pending, operand);
+            }
+            if (closed_by_block && infix->level > Precedence::fallback) {
+                return report(Problem::unexpected_token, token,
+                              "`catch`, a comparison, `&&`, `||` or the end of the expression");
             }
             const Parsed<ExprId> reduced = reduce_for(pending, operand, *infix, token);
             if (!reduced) {
@@ -1087,11 +1112,15 @@ private:
             cursor_.advance();
             Pending waiting{.lhs = *reduced, .infix = *infix, .capture = std::nullopt};
             if (!infix->op) {
-                const Parsed<std::optional<Span>> capture = parse_catch_capture();
-                if (!capture) {
+                const Parsed<std::optional<ExprId>> closed = parse_catch_head(waiting);
+                if (!closed) {
                     return stop();
                 }
-                waiting.capture = *capture;
+                if (closed->has_value()) {
+                    operand = **closed;
+                    closed_by_block = true;
+                    continue;
+                }
             }
             pending.entries.at(pending.size++) = waiting;
             const Parsed<ExprId> next = parse_unary(literals);
@@ -1099,6 +1128,7 @@ private:
                 return stop();
             }
             operand = *next;
+            closed_by_block = false;
         }
     }
 
@@ -1155,6 +1185,40 @@ private:
             return stop();
         }
         return std::optional<Span>{token_span(*name)};
+    }
+
+    // What follows the "catch" keyword up to its handler: the capture, and a block handler. The
+    // waiting catch gets its capture. A "{" after the catch, or after the "|" that closes the
+    // capture, is the fallback block and never a struct literal, so the block is parsed here and
+    // the finished catch is returned. Another token is the start of an expression handler: nothing
+    // is returned, and the caller reads the operand.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<std::optional<ExprId>> parse_catch_head(Pending& waiting) {
+        const Parsed<std::optional<Span>> capture = parse_catch_capture();
+        if (!capture) {
+            return stop();
+        }
+        waiting.capture = *capture;
+        if (cursor_.peek().kind != Kind::l_brace) {
+            return std::optional<ExprId>{};
+        }
+        const Parsed<ExprId> handler = parse_block_expression();
+        if (!handler) {
+            return stop();
+        }
+        return std::optional<ExprId>{combine(waiting, *handler)};
+    }
+
+    // A block where an expression is expected, as the handler of a catch and the body of a match
+    // arm are: the BlockExpr holds the block and has its span. At "{".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<ExprId> parse_block_expression() {
+        const Parsed<StmtId> block = parse_block();
+        if (!block) {
+            return stop();
+        }
+        return tree_.add(
+            ExprNode{.span = tree_.stmt(*block).span, .data = BlockExpr{.block = *block}});
     }
 
     // unary_expr = ( "-" | "!" ) unary_expr | postfix_expr. The operand of a prefix operator is a
@@ -1308,7 +1372,7 @@ private:
     }
 
     // primary = literal | "self" | "." IDENT | struct_literal | path | "(" expr ")" | array_literal
-    // (match_expr is step 7 of the plan).
+    //         | match_expr
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_primary(StructLiterals literals) {
         const Token first = cursor_.peek();
@@ -1328,6 +1392,8 @@ private:
                 return parse_paren();
             case Kind::l_bracket:
                 return parse_array_literal();
+            case Kind::kw_match:
+                return parse_match();
             default:
                 // TEMPORARY (step 10): for a malformed token (Kind::error) in an operand position,
                 // as in `a + $`, the lexer has already reported NX0101 and this is a second
@@ -1434,6 +1500,159 @@ private:
                                                            elements.elements())}});
     }
 
+    // ----- Match and patterns -----
+
+    // match_expr = "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}", list_sep being a
+    // comma or a line break. At "match". The head is an expression in which a struct literal is
+    // forbidden (the head restriction), so the "{" after it opens the body. The arms are read in a
+    // loop, so a match of any number of arms opens no level of its own: the expressions and blocks
+    // of the arms are the levels, and each takes its guard.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<ExprId> parse_match() {
+        const Token keyword = cursor_.advance();
+        const Parsed<ExprId> scrutinee = parse_expression(StructLiterals::forbidden);
+        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
+        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
+        if (!scrutinee || !expect(Kind::l_brace, "`{`")) {
+            return stop();
+        }
+        Gathered<Arm> arms{scratch_arms_};
+        while (cursor_.peek().kind != Kind::r_brace) {
+            const Parsed<Arm> arm = parse_arm();
+            if (!arm) {
+                return stop();
+            }
+            arms.push(*arm);
+            const Token separator = cursor_.peek();
+            if (separator.kind == Kind::comma || separator.kind == Kind::nl) {
+                cursor_.advance();
+            } else if (separator.kind != Kind::r_brace) {
+                // TEMPORARY (step 10): a malformed token (Kind::error) here, as in
+                // `.a => 1 $`, is also reported by the lexer (NX0101), so this is a second
+                // diagnostic at the same offset. Step 10 removes it.
+                return report(Problem::unexpected_token, separator, "`,`, a line break or `}`");
+            }
+        }
+        cursor_.advance();
+        return tree_.add(ExprNode{.span = span_from(keyword.begin),
+                                  .data = Match{.scrutinee = *scrutinee,
+                                                .arms = tree_.add_list<ArmKind>(arms.elements())}});
+    }
+
+    // arm = pattern "=>" ( expr | block ). A block body is a BlockExpr. A struct literal is allowed
+    // in the body: the body is not part of a head.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<Arm> parse_arm() {
+        const Parsed<PatternId> pattern = parse_pattern();
+        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
+        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
+        if (!pattern || !expect(Kind::fat_arrow, "`=>`")) {
+            return stop();
+        }
+        const Parsed<ExprId> body = cursor_.peek().kind == Kind::l_brace
+                                        ? parse_block_expression()
+                                        : parse_expression(StructLiterals::allowed);
+        if (!body) {
+            return stop();
+        }
+        return Arm{.pattern = *pattern, .body = *body};
+    }
+
+    // pattern = "_" | IDENT | case_pattern. A bare name is a binding, unless a "." follows it: that
+    // is the type or the module of a case. A pattern nested in the payload of a case is a level of
+    // nesting, so the guard of DepthSite::pattern is here, the leaf of a nest included.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<PatternId> parse_pattern() {
+        const DepthGuard guard{depth_, DepthSite::pattern};
+        const Token first = cursor_.peek();
+        if (guard.too_deep()) {
+            return report(Problem::nesting_too_deep, first);
+        }
+        switch (first.kind) {
+            case Kind::underscore:
+                cursor_.advance();
+                return tree_.add(PatternNode{.span = token_span(first), .data = WildcardPattern{}});
+            case Kind::dot:
+                return parse_case_pattern(first.begin);
+            case Kind::ident:
+                if (cursor_.peek(1).kind == Kind::dot) {
+                    return parse_case_pattern(first.begin);
+                }
+                cursor_.advance();
+                return tree_.add(PatternNode{.span = token_span(first),
+                                             .data = BindingPattern{.name = token_span(first)}});
+            default:
+                // TEMPORARY (step 10): for a malformed token (Kind::error) where a pattern is
+                // wanted, as in `match x { $ => 1 }`, the lexer has already reported NX0101 and
+                // this is a second diagnostic at the same offset. Step 10 removes it.
+                return report(Problem::unexpected_token, first, "a pattern");
+        }
+    }
+
+    // case_pattern = ( "." IDENT | IDENT "." path ) [ payload ], the payload being "(" [ pattern
+    // { "," pattern } [ "," ] ] ")". At the "." or at the first name of the path.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<PatternId> parse_case_pattern(std::uint32_t begin) {
+        const bool leading_dot = cursor_.peek().kind == Kind::dot;
+        const Parsed<Path> path =
+            leading_dot ? parse_context_case_path() : parse_path(PathEnd::whole);
+        if (!path) {
+            return stop();
+        }
+        const bool has_payload = cursor_.peek().kind == Kind::l_paren;
+        PatternListId payload;
+        if (has_payload) {
+            const Parsed<PatternListId> list = parse_pattern_payload();
+            if (!list) {
+                return stop();
+            }
+            payload = *list;
+        }
+        return tree_.add(PatternNode{.span = span_from(begin),
+                                     .data = CasePattern{.path = *path,
+                                                         .payload = payload,
+                                                         .leading_dot = leading_dot,
+                                                         .has_payload = has_payload}});
+    }
+
+    // The name after the dot of a contextual case, as a path of one segment. At ".".
+    [[nodiscard]] Parsed<Path> parse_context_case_path() {
+        cursor_.advance();
+        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
+        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        Gathered<Span> segments{scratch_segments_};
+        segments.push(token_span(*name));
+        return Path{.segments = tree_.add_list<SegmentKind>(segments.elements())};
+    }
+
+    // "(" [ pattern { "," pattern } [ "," ] ] ")". At "(". No patterns is an empty list.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<PatternListId> parse_pattern_payload() {
+        cursor_.advance();
+        Gathered<PatternId> payload{scratch_patterns_};
+        while (cursor_.peek().kind != Kind::r_paren) {
+            const Parsed<PatternId> pattern = parse_pattern();
+            if (!pattern) {
+                return stop();
+            }
+            payload.push(*pattern);
+            if (cursor_.peek().kind != Kind::comma) {
+                break;
+            }
+            cursor_.advance();
+        }
+        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
+        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
+        if (!expect(Kind::r_paren, "`,` or `)`")) {
+            return stop();
+        }
+        return tree_.add_list<PatternListKind>(payload.elements());
+    }
+
     // ----- Statements -----
 
     // block = "{" [ statement { NL statement } ] "}". At "{". A block is a level of nesting, so the
@@ -1500,6 +1719,10 @@ private:
             }
             case Kind::l_brace:
                 return parse_block();
+            case Kind::kw_if:
+                return parse_if();
+            case Kind::kw_for:
+                return parse_for();
             case Kind::minus:
             case Kind::bang:
                 return report(Problem::unexpected_token, first, "a statement");
@@ -1509,6 +1732,7 @@ private:
     }
 
     // binding_stmt = ( "let" | "var" ) IDENT [ ":" type ] "=" expr. At "let" or "var".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_binding(const Token& first) {
         cursor_.advance();
         const Parsed<Token> name = expect(Kind::ident, "a name");
@@ -1533,6 +1757,7 @@ private:
     }
 
     // The constant of a block: const_binding, as a statement. At "const".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_const_statement(std::uint32_t begin) {
         const Parsed<ConstParts> parts = parse_const_binding();
         if (!parts) {
@@ -1544,6 +1769,7 @@ private:
     }
 
     // discard_stmt = "_" "=" expr. At "_".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_discard(const Token& first) {
         cursor_.advance();
         if (!expect(Kind::equal, "`=`")) {
@@ -1558,6 +1784,7 @@ private:
 
     // return_stmt = "return" [ expr ]. A bare return is followed by a line break or "}". At
     // "return".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_return(const Token& first) {
         cursor_.advance();
         const Kind next = cursor_.peek().kind;
@@ -1573,6 +1800,7 @@ private:
     }
 
     // throw_stmt = "throw" expr. At "throw".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_throw(const Token& first) {
         cursor_.advance();
         const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
@@ -1582,6 +1810,117 @@ private:
         return tree_.add(StmtNode{.span = span_from(first.begin), .data = Throw{.value = *value}});
     }
 
+    // if_stmt = "if" expr block [ "else" ( if_stmt | block ) ]. At "if". The head is an expression
+    // in which a struct literal is forbidden. The "else" is on the line of the "}" before it: a
+    // line break after the block ends the statement, and the line of an "else" alone is rejected as
+    // a statement.
+    //
+    // A chain of "else if" is a loop, as a chain of operators is: the parts are gathered, and the
+    // If nodes are made from the last back, each holding the next as its else. The chain opens no
+    // level of nesting: the blocks do (a block in a block of the chain is nested, the next if of
+    // the chain is not).
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<StmtId> parse_if() {
+        Gathered<IfPart> chain{scratch_ifs_};
+        std::optional<StmtId> last_else;
+        while (true) {
+            const Parsed<IfPart> part = parse_if_part();
+            if (!part) {
+                return stop();
+            }
+            chain.push(*part);
+            if (cursor_.peek().kind != Kind::kw_else) {
+                break;
+            }
+            cursor_.advance();
+            if (cursor_.peek().kind == Kind::kw_if) {
+                continue;
+            }
+            const Parsed<StmtId> block = parse_else_block();
+            if (!block) {
+                return stop();
+            }
+            last_else = *block;
+            break;
+        }
+        std::optional<StmtId> link = last_else;
+        StmtId outer;
+        for (const IfPart& part : std::views::reverse(chain.elements())) {
+            outer = tree_.add(StmtNode{.span = span_from(part.begin),
+                                       .data = If{.condition = part.condition,
+                                                  .then_block = part.then_block,
+                                                  .else_branch = link}});
+            link = outer;
+        }
+        return outer;
+    }
+
+    // "if" expr block. At "if".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<IfPart> parse_if_part() {
+        const Token keyword = cursor_.advance();
+        const Parsed<ExprId> condition = parse_expression(StructLiterals::forbidden);
+        if (!condition) {
+            return stop();
+        }
+        const Parsed<StmtId> block = parse_block();
+        if (!block) {
+            return stop();
+        }
+        return IfPart{.begin = keyword.begin, .condition = *condition, .then_block = *block};
+    }
+
+    // The block after "else" (an "else if" is read by the chain). At the token after "else".
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<StmtId> parse_else_block() {
+        const Token next = cursor_.peek();
+        if (next.kind != Kind::l_brace) {
+            // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the
+            // lexer (NX0101), as in parse_pattern. Step 10 removes the second diagnostic.
+            return report(Problem::unexpected_token, next, "`if` or `{`");
+        }
+        return parse_block();
+    }
+
+    // for_stmt = "for" ( IDENT | "_" ) "in" expr ".." expr block. At "for". The two expressions are
+    // the head: a struct literal is forbidden in both.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<StmtId> parse_for() {
+        const Token keyword = cursor_.advance();
+        const Token binding = cursor_.peek();
+        if (binding.kind != Kind::ident && binding.kind != Kind::underscore) {
+            // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the
+            // lexer (NX0101), as in parse_pattern. Step 10 removes the second diagnostic.
+            return report(Problem::unexpected_token, binding, "a name or `_`");
+        }
+        cursor_.advance();
+        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
+        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
+        if (!expect(Kind::kw_in, "`in`")) {
+            return stop();
+        }
+        const Parsed<ExprId> from = parse_expression(StructLiterals::forbidden);
+        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
+        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
+        if (!from || !expect(Kind::dot_dot, "`..`")) {
+            return stop();
+        }
+        const Parsed<ExprId> to = parse_expression(StructLiterals::forbidden);
+        if (!to) {
+            return stop();
+        }
+        const Parsed<StmtId> body = parse_block();
+        if (!body) {
+            return stop();
+        }
+        return tree_.add(StmtNode{.span = span_from(keyword.begin),
+                                  .data = For{.binding = token_span(binding),
+                                              .wildcard = binding.kind == Kind::underscore,
+                                              .from = *from,
+                                              .to = *to,
+                                              .body = *body}});
+    }
+
     // A statement that starts with an expression: an assignment, or an expression statement.
     //
     // The place of an assignment is a name, a member or an index. The operator is reported when
@@ -1589,6 +1928,7 @@ private:
     // or a match). The line break or "}" that ends the statement is checked first, so a statement
     // that goes on past its expression (as "x := 1" or "a = b = c" does) is reported as the
     // syntax error it is, and only a complete expression is classified as a call or not.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_expression_statement(const Token& first) {
         const Parsed<ExprId> expression = parse_expression(StructLiterals::allowed);
         if (!expression) {
@@ -1627,10 +1967,14 @@ private:
                std::holds_alternative<Index>(data);
     }
 
-    // Whether an expression is a call, a call followed by "?" or "catch", or a match (step 7). The
-    // "?" and the "catch" are peeled one at a time down to the call, in a loop, so a long chain
-    // takes no more stack than one link.
+    // Whether an expression is a call, a call followed by "?" or "catch", or a match. The "?" and
+    // the "catch" are peeled one at a time down to the call, in a loop, so a long chain takes no
+    // more stack than one link. A match stands alone only: the reference lists the forms of an
+    // expression statement, and a match followed by "?" or "catch" is not one.
     [[nodiscard]] bool is_call_statement(ExprId expression) const {
+        if (std::holds_alternative<Match>(tree_.expr(expression).data)) {
+            return true;
+        }
         ExprId current = expression;
         while (true) {
             const ExprData& data = tree_.expr(current).data;
@@ -1664,6 +2008,9 @@ private:
     std::vector<GenericParam> scratch_generics_;
     std::vector<Path> scratch_constraints_;
     std::vector<StmtId> scratch_stmts_;
+    std::vector<Arm> scratch_arms_;
+    std::vector<PatternId> scratch_patterns_;
+    std::vector<IfPart> scratch_ifs_;
     std::uint64_t tokens_skipped_ = 0;
     std::uint64_t rolled_back_ = 0;
 };

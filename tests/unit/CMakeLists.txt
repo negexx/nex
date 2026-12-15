@@ -67,6 +67,10 @@ target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
 # depth tests build 100,000-level inputs, so they are slow, as the expression depth tests are.
 nex_add_frontend_test(statement_test statement_test.cpp)
 target_link_libraries(statement_test PRIVATE nex_syntax_test_support)
+
+# If, for, match, patterns, the block of a catch and the head restriction (slice 3, step 7).
+nex_add_frontend_test(control_flow_test control_flow_test.cpp)
+target_link_libraries(control_flow_test PRIVATE nex_syntax_test_support)
 set(nex_frontend_test_labels slow)
 nex_add_frontend_test(statement_depth_test statement_depth_test.cpp)
 target_link_libraries(statement_depth_test PRIVATE nex_syntax_test_support)

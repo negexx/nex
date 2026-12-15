@@ -43,11 +43,39 @@ enum class DepthSite : std::ptrdiff_t {
     // parse_block: a block opens a level, and so does a block in a block (a statement that is a
     // block). The body of a function and of a test are blocks, so they are levels too.
     block,
+    // parse_pattern: a pattern nested in the payload of a case pattern is one level deeper, and the
+    // leaf of the nest is a level too.
+    pattern,
 };
 
 // Every DepthSite, in declaration order.
 inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, DepthSite::prefix,
-                                        DepthSite::block};
+                                        DepthSite::block, DepthSite::pattern};
+
+// The functions of parser.cpp that carry the misc-no-recursion suppression, and the guard that
+// bounds each cycle (the inventory test of step 11 reads this list against the source). The cycles
+// close at blocks: an expression can hold a block (a catch handler, a match arm), a block holds
+// statements, and a statement holds expressions, types and blocks.
+//   type site      parse_type, finish_array_type, parse_annotation. A type in an annotation of a
+//                  statement is in the cycle through the block of the statement.
+//   expression     parse_expression, parse_binary, parse_unary, parse_postfix, parse_suffix,
+//                  parse_call, parse_index, parse_subscript, parse_bound, parse_primary,
+//                  parse_path_or_struct_literal, parse_struct_literal, parse_paren,
+//                  parse_array_literal, parse_catch_head, parse_block_expression, parse_match,
+//                  parse_arm. Every cycle that runs through an expression passes parse_expression
+//                  (the one guarded function of the expression levels), or parse_unary after a
+//                  prefix operator.
+//   prefix site    parse_unary after a prefix operator.
+//   block site     parse_block, parse_statement, parse_binding, parse_const_statement,
+//                  parse_const_binding, parse_discard, parse_return, parse_throw,
+//                  parse_comptime_condition, parse_expression_statement, parse_if, parse_if_part,
+//                  parse_else_block, parse_for. Every cycle of statements passes parse_block.
+//   pattern site   parse_pattern, parse_case_pattern, parse_pattern_payload. A pattern is a cycle
+//                  of its own, bounded by its guard; a pattern is also in the expression cycle
+//                  through parse_arm, which the expression guard bounds.
+// A chain of "else if", the arms of a match, the operators of a chain and the suffixes of a
+// postfix expression are loops and open no level. The blocks, expressions and patterns that they
+// hold do.
 
 // The live guards. The parser holds one.
 class DepthState {
