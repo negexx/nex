@@ -1250,7 +1250,7 @@ fn split(take pair: Pair) -> Buffer<u8> {
 | `owner[a..b]`, `owner[a..]`, `owner[..b]`, `owner[..]` on an array or a `Buffer<T>` (Prototype) | A subview | The owner |
 | `view[a..b]` and the other range forms on a view (Prototype) | A subview | The origin of `view` |
 | `let w = view`, or passing a view along | Another view | The origin of `view` |
-| An owning mutable place passed for an `edit` parameter of type `ViewMut<T>`, returned where the result type is `ViewMut<T>`, or bound with `let w: ViewMut<T> = owner`. An owning mutable place is an owner such as a `var` binding, an `edit` or `take` parameter that is not itself a `ViewMut<T>`, or a field or element of one | An exclusive `ViewMut<T>` | The owner, exclusively. See [forming a ViewMut](#forming-a-viewmut) |
+| An owning mutable place passed for an `edit` parameter of type `ViewMut<T>`, returned where the result type is `ViewMut<T>`, or bound with `let w: ViewMut<T> = owner`. An owning mutable place is an owner such as a `var` binding, an `edit` or `take` parameter that is not itself of a view type (`ViewMut<T>`, `View<T>` or `str`), or a field or element of one | An exclusive `ViewMut<T>` | The owner, exclusively. See [forming a ViewMut](#forming-a-viewmut) |
 | A call whose result is view-bearing | The view the callee returns | See [origin of a returned view](#origin-of-a-returned-view) |
 | A string literal, or an array literal whose elements are all literals | A view of [static data](#static-data) | None |
 
