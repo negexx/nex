@@ -63,11 +63,16 @@ constexpr std::uint64_t kNodesPerToken = 1;
 constexpr std::uint64_t kWorkSlack = 64;
 // The lexer's counts: scan steps at most this many times the bytes, and bracket operations at most
 // the tokens, each plus the slack. A valid program or a mutant of one costs at most 2 for a byte (a
-// non-ASCII byte is read twice); bytes that are not UTF-8 cost up to 3.7 (a malformed byte is read,
-// then read by the UTF-8 adapter, then given an error token: the fuzz of step 10c measured 3.71 on
-// texts of 100 bytes or more of mixed bytes), so the bound is 5: still linear, and a quadratic
-// lexer is far above it.
-constexpr std::uint64_t kScanStepsPerByte = 5;
+// non-ASCII byte is read twice). Bytes that are not UTF-8 cost more: a malformed byte is read, then
+// read by the UTF-8 adapter, then given an error token, up to 3.7 a byte in the fuzz of step 10c.
+// So the fuzz, which feeds any bytes, may spend up to 4 for each byte inside a malformed (`error`)
+// token and 2 for every other byte: still linear, and a quadratic lexer is far above it.
+constexpr std::uint64_t kScanStepsPerByte = 2;
+constexpr std::uint64_t kScanStepsPerMalformedByte = 4;
+
+// Which bytes a text may have: the generated programs and their mutants (valid_text: the strict
+// bound for every byte), or any bytes (malformed tokens get the higher bound).
+enum class ScanBound { valid_text, any_bytes };
 
 // ----- The properties -----
 
@@ -208,11 +213,26 @@ inline void check_work(const nex::ParseResult& first, Analysis& analysis) {
     analysis.items = first.tree.items().size();
 }
 
-// The lexer's own work: scan steps linear in the bytes, bracket operations in the tokens.
-inline void check_lex_work(const nex::LexStats& stats, std::uint64_t bytes, Analysis& analysis) {
+// The bytes inside the malformed (`error`) tokens of a token list.
+[[nodiscard]] inline std::uint64_t malformed_bytes_of(std::span<const nex::Token> tokens) noexcept {
+    std::uint64_t bytes = 0;
+    for (const nex::Token& token : tokens) {
+        bytes += token.kind == nex::TokenKind::error ? token.end - token.begin : 0U;
+    }
+    return bytes;
+}
+
+// The lexer's own work: scan steps linear in the bytes (the bound per byte class: the strict one
+// for the bytes that are not malformed), bracket operations in the tokens. malformed_bytes is 0 for
+// a text that must have no malformed byte.
+inline void check_lex_work(const nex::LexStats& stats, std::uint64_t bytes,
+                           std::uint64_t malformed_bytes, Analysis& analysis) {
     analysis.bytes = bytes;
     analysis.scan_steps = stats.bytes_examined;
-    if (stats.bytes_examined > (kScanStepsPerByte * bytes) + kWorkSlack) {
+    const std::uint64_t bound = (kScanStepsPerByte * (bytes - std::min(bytes, malformed_bytes))) +
+                                (kScanStepsPerMalformedByte * std::min(bytes, malformed_bytes)) +
+                                kWorkSlack;
+    if (stats.bytes_examined > bound) {
         analysis.problems.push_back(
             std::format("{} scan steps for {} bytes", stats.bytes_examined, bytes));
     }
@@ -385,7 +405,8 @@ inline void check_renders(const Fixture& fixture, const nex::ParseResult& first,
 // codes of the diagnostics of the first parse are returned too.
 template <typename ParseOnce>
 [[nodiscard]] Analysis analyse(std::string text, ParseOnce parse_once,
-                               const Renderers& renderers = Renderers{}) {
+                               const Renderers& renderers = Renderers{},
+                               ScanBound scan_bound = ScanBound::valid_text) {
     Analysis analysis;
     const Fixture fixture = make_fixture(std::move(text));
     const nex::ParseResult first = parse_once(fixture.map, fixture.id).value();
@@ -398,15 +419,19 @@ template <typename ParseOnce>
     check_error_nodes(first, tokens, analysis);
     check_recovery_breaks(fixture.map.text(fixture.id).value(), lexed.stats, analysis);
     check_work(first, analysis);
-    check_lex_work(lexed.stats, fixture.map.text(fixture.id).value().size(), analysis);
+    check_lex_work(lexed.stats, fixture.map.text(fixture.id).value().size(),
+                   scan_bound == ScanBound::any_bytes ? malformed_bytes_of(tokens) : 0U, analysis);
     check_diagnostics(first, analysis);
     check_renders(fixture, first, renderers, analysis);
     return analysis;
 }
 
-[[nodiscard]] inline Analysis analyse(std::string text) {
-    return analyse(std::move(text),
-                   [](const nex::SourceMap& map, nex::FileId id) { return nex::parse(map, id); });
+[[nodiscard]] inline Analysis analyse(std::string text,
+                                      ScanBound scan_bound = ScanBound::valid_text) {
+    return analyse(
+        std::move(text),
+        [](const nex::SourceMap& map, nex::FileId id) { return nex::parse(map, id); }, Renderers{},
+        scan_bound);
 }
 
 [[nodiscard]] inline std::string joined(const std::vector<std::string>& problems) {

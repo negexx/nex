@@ -725,14 +725,39 @@ TEST(GrammarHarness, ALexerThatDoesMoreWorkThanTheBoundIsReported) {
     analysis.tokens = 10;
     check_lex_work({.bytes_examined = (kScanStepsPerByte * 100) + kWorkSlack,
                     .bracket_operations = 10 + kWorkSlack},
-                   100, analysis);
+                   100, 0, analysis);
     EXPECT_TRUE(analysis.problems.empty());
     check_lex_work(
         {.bytes_examined = (kScanStepsPerByte * 100) + kWorkSlack + 1, .bracket_operations = 0},
-        100, analysis);
+        100, 0, analysis);
     EXPECT_TRUE(reports(analysis, "scan steps"));
-    check_lex_work({.bytes_examined = 0, .bracket_operations = 10 + kWorkSlack + 1}, 100, analysis);
+    check_lex_work({.bytes_examined = 0, .bracket_operations = 10 + kWorkSlack + 1}, 100, 0,
+                   analysis);
     EXPECT_TRUE(reports(analysis, "bracket operations"));
+}
+
+// A lexer that reads every valid byte three times breaks the strict bound of the programs and their
+// mutants, and the bound for any bytes too; only the bytes inside malformed tokens may cost that
+// much.
+TEST(GrammarHarness, ALexerThatReadsEveryValidByteThreeTimesFailsTheStrictBound) {
+    constexpr std::uint64_t kBytes = 1000;
+    const nex::LexStats three_reads{.bytes_examined = 3 * kBytes, .bracket_operations = 0};
+    Analysis valid;
+    check_lex_work(three_reads, kBytes, 0, valid);
+    EXPECT_TRUE(reports(valid, "scan steps"));
+    Analysis some_malformed;
+    check_lex_work(three_reads, kBytes, kBytes / 10, some_malformed);
+    EXPECT_TRUE(reports(some_malformed, "scan steps"));
+    Analysis all_malformed;
+    check_lex_work(three_reads, kBytes, kBytes, all_malformed);
+    EXPECT_TRUE(all_malformed.problems.empty());
+}
+
+TEST(GrammarHarness, TheMalformedBytesAreTheBytesOfTheErrorTokens) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("fn \x80\x81 f() {}\n");
+    const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
+    EXPECT_EQ(nex_test::malformed_bytes_of(lexed.tokens), 2U);
+    EXPECT_EQ(nex_test::malformed_bytes_of({}), 0U);
 }
 
 TEST(GrammarHarness, AProductionUsedTooLittleOrAReservedWordIsReported) {

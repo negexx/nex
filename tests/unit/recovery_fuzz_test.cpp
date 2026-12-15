@@ -590,9 +590,10 @@ void print_seen(std::uint32_t part, const Seen& seen) {
     std::println("  most cursor steps for a token: {:.2f} (bound {}), most nodes created for a "
                  "token: {:.2f} (bound {})",
                  seen.most_steps.value(), kStepsPerToken, seen.most_nodes.value(), kNodesPerToken);
-    std::println(
-        "  most lexer scan steps for a byte (texts of {} bytes or more): {:.2f} (bound {})",
-        kLeastBytesForScanRatio, seen.most_scan.value(), nex_test::kScanStepsPerByte);
+    std::println("  most lexer scan steps for a byte (texts of {} bytes or more): {:.2f} (bound {} "
+                 "a byte, {} inside malformed tokens)",
+                 kLeastBytesForScanRatio, seen.most_scan.value(), nex_test::kScanStepsPerByte,
+                 nex_test::kScanStepsPerMalformedByte);
 }
 
 // ----- The fuzz -----
@@ -601,7 +602,7 @@ void run_fuzz(std::uint32_t part, Seen& seen) {
     Rng rng = make_rng(part);
     for (std::size_t index = 0; index < kInputsPerPart; ++index) {
         const Input input = input_at(index, rng);
-        const Analysis analysis = analyse(input.text);
+        const Analysis analysis = analyse(input.text, nex_test::ScanBound::any_bytes);
         note(input, analysis, seen);
         if (!analysis.problems.empty()) {
             report_failure(index, input, analysis, seen);
