@@ -15,8 +15,8 @@
 # gives exactly one diagnostic, with that code on line N, and the other files are clean. Any
 # other code is semantic: nex check has no semantic checker yet, so every file of the case is
 # clean. For every file, nex check --json and nex_syntax_dump each run twice, and each pair must
-# give the same exit status and byte-identical standard output and standard error. Then nex check exits 1 or 0 as its file must, and the JSON
-# document validates.
+# give the same exit status and byte-identical standard output and standard error. Then nex
+# check exits 1 or 0 as its file must, and the JSON document validates.
 #
 # Count mode. CORPUS is tests/conformance, EXPECT_CASES and EXPECT_FILES are the counts. A case is
 # an entry of pass/ or fail/ that holds a .nex file, so the counts are the number of such entries
