@@ -7,6 +7,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "support/diagnostic.hpp"
+#include "syntax_dump.hpp"
 
 #include <gtest/gtest.h>
 
@@ -204,6 +205,68 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
     for (const Accepted& row : rows) {
         expect_accepted(row);
     }
+}
+
+// One program with every part of a signature and of a body: each access mode, let and var, each
+// assignment operator, from with a name and with self, a result, a throws type, an => body and a
+// block body. The golden dump pins what each field holds and in which order.
+TEST(StatementFunctions, TheTreeOfEveryPartIsItsGoldenDump) {
+    const nex_test::Parsed parsed = nex_test::parse_checked(
+        "fn a(read x: u8, edit y: u16, take z: u32, w: u64) -> u8 from x throws(E) => x\n"
+        "fn b(v: u8) -> u8 from self throws(E) {\n"
+        "    let p = v\n"
+        "    var q: u8 = 2\n"
+        "    q = 3\n"
+        "    q += 4\n"
+        "    q -= 5\n"
+        "    q *= 6\n"
+        "    q /= 7\n"
+        "    q %= 8\n"
+        "    return q\n"
+        "}\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(
+        nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value()),
+        R"golden(tree file=0:1 items=2 decls=2 stmts=10 exprs=16 types=10 patterns=0
+decl #0 FnDecl 0..78 pub=false name=a@3..4 generics=[] params=[read x@10..11,edit y@22..23,take z@35..36,implicit w@43..44] from=x@62..63 body=expression
+  type #0 NamedType 13..15 path=[u8@13..15] args=0
+  type #1 NamedType 25..28 path=[u16@25..28] args=0
+  type #2 NamedType 38..41 path=[u32@38..41] args=0
+  type #3 NamedType 46..49 path=[u64@46..49] args=0
+  type #4 NamedType 54..56 path=[u8@54..56] args=0
+  type #5 NamedType 71..72 path=[E@71..72] args=0
+  expr #0 PathExpr 77..78 path=[x@77..78]
+decl #1 FnDecl 79..230 pub=false name=b@82..83 generics=[] params=[implicit v@84..85] from=self body=block
+  type #6 NamedType 87..89 path=[u8@87..89] args=0
+  type #7 NamedType 94..96 path=[u8@94..96] args=0
+  type #8 NamedType 114..115 path=[E@114..115] args=0
+  stmt #9 BlockStmt 117..230 statements=9
+    stmt #0 Binding 123..132 kind=let name=p@127..128
+      expr #1 PathExpr 131..132 path=[v@131..132]
+    stmt #1 Binding 137..150 kind=var name=q@141..142
+      type #9 NamedType 144..146 path=[u8@144..146] args=0
+      expr #2 Literal 149..150 kind=integer spelling="2"
+    stmt #2 Assignment 155..160 op==
+      expr #3 PathExpr 155..156 path=[q@155..156]
+      expr #4 Literal 159..160 kind=integer spelling="3"
+    stmt #3 Assignment 165..171 op=+=
+      expr #5 PathExpr 165..166 path=[q@165..166]
+      expr #6 Literal 170..171 kind=integer spelling="4"
+    stmt #4 Assignment 176..182 op=-=
+      expr #7 PathExpr 176..177 path=[q@176..177]
+      expr #8 Literal 181..182 kind=integer spelling="5"
+    stmt #5 Assignment 187..193 op=*=
+      expr #9 PathExpr 187..188 path=[q@187..188]
+      expr #10 Literal 192..193 kind=integer spelling="6"
+    stmt #6 Assignment 198..204 op=/=
+      expr #11 PathExpr 198..199 path=[q@198..199]
+      expr #12 Literal 203..204 kind=integer spelling="7"
+    stmt #7 Assignment 209..215 op=%=
+      expr #13 PathExpr 209..210 path=[q@209..210]
+      expr #14 Literal 214..215 kind=integer spelling="8"
+    stmt #8 Return 220..228
+      expr #15 PathExpr 227..228 path=[q@227..228]
+)golden");
 }
 
 TEST(StatementFunctions, RejectedSignatures) {
@@ -594,8 +657,133 @@ TEST(StatementExpressions, CallsAreAcceptedAndOtherExpressionsAreNx0103) {
 // TEMPORARY (step 10): a malformed token where a line break is expected is reported twice, by the
 // lexer (NX0101) and by the parser (NX0102), at the same offset. Recovery removes the second one.
 // Both diagnostics are pinned here, so the step that removes it has to change this test.
+// A line break may come before the result and the throws clause, and not before from: a from on
+// the next line ends the signature there, and its line is an error.
+TEST(StatementFunctions, LineBreaksAroundTheSignatureTokens) {
+    const std::array accepted{
+        Accepted{.program = "fn f(a: u8)\n-> u8\nthrows(E) {}\n", .items = 1},
+        Accepted{.program = "fn f(a: u8) -> u8\nthrows(E) {}\n", .items = 1},
+        Accepted{.program = "fn f(a: u8) -> u8 from a\nthrows(E) {}\n", .items = 1},
+    };
+    for (const Accepted& row : accepted) {
+        expect_accepted(row);
+    }
+    const std::array rejected{
+        Rejected{.program = "fn f(a: u8) -> u8\nfrom a {}\n",
+                 .needle = "\n",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `from`, `throws`, `{` or `=>`, found a line break"},
+        Rejected{.program = "pub test \"a\" {}\n",
+                 .needle = "test",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found a name"},
+        Rejected{.program = "pub comptime assert(x)\n",
+                 .needle = "comptime",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found `comptime`"},
+    };
+    for (const Rejected& row : rejected) {
+        expect_rejected(row);
+    }
+}
+
+// Names that the contextual words of a signature are: read, edit and take are names, not keywords.
+// The statement read = 1 is an assignment to the name read.
+TEST(StatementFunctions, ReadEditAndTakeAreNamesAndAnAssignmentToReadIsAStatement) {
+    const std::array accepted{
+        Accepted{.program = "fn read() {}\nfn edit() {}\nfn take() {}\n", .items = 3},
+        Accepted{.program = in_body("read = 1"), .items = 1},
+    };
+    for (const Accepted& row : accepted) {
+        expect_accepted(row);
+    }
+}
+
+// A return with no value is followed by a line break, so the statement after it is its own. A throw
+// needs its value, which may not be a line break or a closing brace.
+TEST(StatementForms, ABareReturnAndAThrowWithoutAValue) {
+    const std::array accepted{
+        Accepted{.program = in_body("return\n    save()"), .items = 1},
+    };
+    for (const Accepted& row : accepted) {
+        expect_accepted(row);
+    }
+    const std::array rejected{
+        Rejected{.program = in_body("throw }"),
+                 .needle = "}",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an expression, found `}`"},
+        Rejected{.program = in_body("throw\n    x"),
+                 .needle = "\n",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an expression, found a line break"},
+    };
+    for (const Rejected& row : rejected) {
+        expect_rejected(row);
+    }
+}
+
+// A line that starts with an operator does not continue the line before it: the new statement
+// starts at the operator, which cannot begin an expression.
+TEST(StatementForms, ALineThatStartsWithAnOperatorIsNotAContinuation) {
+    const std::array rejected{
+        Rejected{.program = in_body("let total = a\n    + b"),
+                 .needle = "+",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an expression, found `+`"},
+    };
+    for (const Rejected& row : rejected) {
+        expect_rejected(row);
+    }
+}
+
+// A line that starts with a dot continues the line before it: count and .len are one expression,
+// which is not a call, so the statement is NX0103 at its first line.
+TEST(StatementExpressions, AMemberOnTheNextLineIsOneExpressionStatement) {
+    const std::array rejected{
+        Rejected{.program = in_body("count\n    .len"),
+                 .needle = "count",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+    };
+    for (const Rejected& row : rejected) {
+        expect_rejected(row);
+    }
+}
+
 TEST(TemporaryStatementRecovery, ErrorTokenAtAStatementEndGivesTwoDiagnostics) {
     const std::string text = in_body("let a = 1 $");
+    const nex_test::Parsed parsed = nex_test::parse_checked(text);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
+    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
+    EXPECT_EQ(lexical.code, nex::codes::kMalformedToken);
+    EXPECT_EQ(syntax.code, nex::kUnexpectedToken);
+    EXPECT_EQ(syntax.message, "expected a line break or `}`, found a malformed token");
+    const std::size_t at = text.find('$');
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_EQ(std::get<nex::Span>(lexical.primary).begin, at);
+    EXPECT_EQ(std::get<nex::Span>(syntax.primary).begin, at);
+}
+
+// The same at the end of an expression statement: the call is complete, and the malformed token is
+// what follows it on the line.
+TEST(TemporaryStatementRecovery, AnExpressionStatementEndGivesTwoDiagnostics) {
+    const std::string text = in_body("save() $");
     const nex_test::Parsed parsed = nex_test::parse_checked(text);
     ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
     const nex::Diagnostic& lexical = parsed.result.diagnostics[0];

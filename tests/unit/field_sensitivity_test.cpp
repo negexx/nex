@@ -382,6 +382,10 @@ constexpr std::array kRows{
         .before = "fn f(a: u8) {}",
         .after = "fn f(edit a: u8) {}",
         .label = "params"},
+    Row{.field = "Param.mode (implicit read to read)",
+        .before = "fn f(a: u8) {}",
+        .after = "fn f(read a: u8) {}",
+        .label = "params"},
     Row{.field = "Param.mode (read to take)",
         .before = "fn f(read a: u8) {}",
         .after = "fn f(take a: u8) {}",
@@ -554,6 +558,22 @@ TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
     for (const Row& row : kRows) {
         EXPECT_EQ(dump_of(row.after), dump_of(row.after)) << "field " << row.field;
     }
+}
+
+// A comptime assert is one node kind in two places: an item at module level (a decl) and a
+// statement in a block (a stmt). Its fields are the same in both, so the two dumps differ in the
+// category word only: the line of the statement is the line of the item, from the kind on.
+TEST(FieldSensitivity, AComptimeAssertItemAndStatementDifferOnlyInTheirCategory) {
+    const std::string item = dump_of("comptime assert(a)", kShape);
+    const std::string statement = dump_of("fn f() {\n    comptime assert(a)\n}", kShape);
+    ASSERT_TRUE(item.starts_with("decl ComptimeAssert")) << item;
+    const std::size_t at = statement.find("stmt ComptimeAssert");
+    ASSERT_NE(at, std::string::npos) << statement;
+    const std::string_view item_line = std::string_view{item}.substr(0, item.find('\n'));
+    const std::string_view statement_line =
+        std::string_view{statement}.substr(at, statement.find('\n', at) - at);
+    EXPECT_EQ(item_line.substr(std::string_view{"decl "}.size()),
+              statement_line.substr(std::string_view{"stmt "}.size()));
 }
 
 // ----- Hand-built trees: one span or one kind changes, nothing else does -----

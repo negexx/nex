@@ -47,9 +47,10 @@ struct Program {
 };
 
 // A function whose body is a block, and that has the given number of blocks in all, the body
-// first. Each block opens one level, and the innermost is empty.
-[[nodiscard]] Program nested_blocks(std::size_t blocks) {
-    Program program{.source = "fn f() ", .levels = 0, .level_257 = std::string::npos};
+// first. Each block opens one level, and the innermost is empty. The head is what comes before the
+// first block: a test's head is its name.
+[[nodiscard]] Program nested_blocks(std::size_t blocks, std::string_view head = "fn f() ") {
+    Program program{.source = std::string{head}, .levels = 0, .level_257 = std::string::npos};
     for (std::size_t index = 0; index < blocks; ++index) {
         program.level();
         program.source += "{ ";
@@ -87,14 +88,58 @@ struct Program {
     return program;
 }
 
-// The one function of a program that parses with no diagnostic.
+// A function whose body is an expression after "=>": the body is one level, and each parenthesis
+// around the name a is one more. The levels open where the body starts and after each parenthesis.
+[[nodiscard]] Program arrow_body(std::size_t wrappers) {
+    Program program{.source = "fn f() => ", .levels = 0, .level_257 = std::string::npos};
+    program.level();
+    for (std::size_t index = 0; index < wrappers; ++index) {
+        program.source += '(';
+        program.level();
+    }
+    program.source += 'a';
+    program.source.append(wrappers, ')');
+    return program;
+}
+
+// A function with the given number of blocks, whose innermost block holds `let a: T` where T is an
+// array type of the given depth, the leaf u8 included. Each block is a level, and each type is one:
+// a level opens where its "[" is written, and the leaf's where u8 is.
+[[nodiscard]] Program annotated(std::size_t blocks, std::size_t depth) {
+    Program program{.source = "fn f() ", .levels = 0, .level_257 = std::string::npos};
+    for (std::size_t index = 0; index < blocks; ++index) {
+        program.level();
+        program.source += "{ ";
+    }
+    program.source += "let a: ";
+    for (std::size_t index = 1; index < depth; ++index) {
+        program.level();
+        program.source += '[';
+    }
+    program.level();
+    program.source += "u8";
+    for (std::size_t index = 1; index < depth; ++index) {
+        program.source += "; 1]";
+    }
+    // A binding needs its initializer. The type's levels are closed before it, so the literal is
+    // one level under the blocks and does not reach the limit.
+    program.source += " = 1";
+    for (std::size_t index = 0; index < blocks; ++index) {
+        program.source += " }";
+    }
+    return program;
+}
+
+// The one item of a program that parses with no diagnostic: a function, unless the test names the
+// kind of its item.
+template <typename Item = nex::FnId>
 void expect_fits(const Program& program, std::string_view label) {
     SCOPED_TRACE(std::string{label});
     const Parsed parsed = parse_checked(program.source);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_TRUE(std::holds_alternative<nex::FnId>(
-        parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
+    EXPECT_TRUE(
+        std::holds_alternative<Item>(parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
 }
 
 // The one diagnostic of a program that is too deep: NX0104 at the offset of its 257th level, on
@@ -158,6 +203,29 @@ TEST(StatementDepth, TheInitializerIsTheLevelAfterTheBlocks) {
     // and the error is at its first token, the a.
     expect_fits(mixed(kLimit - 1, 0), "255 blocks and an initializer");
     expect_stops_at_level_257(mixed(kLimit, 0), "256 blocks and an initializer");
+}
+
+TEST(StatementDepth, TheTestBodyAcceptsTheLimitAndRejectsOneMore) {
+    // The body of a test is a block, so its blocks are levels like those of a function.
+    expect_fits<nex::TestDecl>(nested_blocks(kLimit - 1, "test \"a\" "), "255 blocks in a test");
+    expect_fits<nex::TestDecl>(nested_blocks(kLimit, "test \"a\" "), "256 blocks in a test");
+    expect_stops_at_level_257(nested_blocks(kLimit + 1, "test \"a\" "), "257 blocks in a test");
+}
+
+TEST(StatementDepth, TheArrowBodyAcceptsTheLimitAndRejectsOneMore) {
+    // The body is the first level: 255 levels are 254 parentheses after the body.
+    expect_fits(arrow_body(kLimit - 2), "255 levels: a body and 254 parentheses");
+    expect_fits(arrow_body(kLimit - 1), "256 levels: a body and 255 parentheses");
+    expect_stops_at_level_257(arrow_body(kLimit), "257 levels: a body and 256 parentheses");
+}
+
+TEST(StatementDepth, BlocksAndAnArrayAnnotationShareTheLimit) {
+    // 100 blocks and a type of depth 156 make 256 levels: it fits. Its next level is the 257th.
+    expect_fits(annotated(100, 156), "100 blocks and a type of depth 156");
+    expect_stops_at_level_257(annotated(100, 157), "100 blocks and a type of depth 157");
+    // 255 blocks and the type u8 make 256 levels, and a type of depth 2 makes 257.
+    expect_fits(annotated(kLimit - 1, 1), "255 blocks and u8");
+    expect_stops_at_level_257(annotated(kLimit - 1, 2), "255 blocks and a type of depth 2");
 }
 
 TEST(StatementDepth, MixedNestingAt100000LevelsIsOneNestingErrorAndNoCrash) {
