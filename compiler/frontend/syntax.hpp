@@ -431,7 +431,9 @@ using StmtIdCodec = IdCodec<StmtId>;
 using StmtListKind = ListKind<StmtListTag, StmtIdCodec>;
 using StmtListId = ListId<StmtListKind>;
 
-// A skipped region of source. No parse makes one until recovery exists (slice 3, step 10).
+// A skipped region of source: the tokens of a statement that failed, from its first token to the
+// last one that is not a line break. The parser makes one for each statement that holds an error
+// (slice 3, step 10b).
 struct ErrorStmt {};
 
 enum class BindingKind : std::uint8_t { let, var };
@@ -519,7 +521,8 @@ struct StmtNode {
     StmtData data;
 };
 
-// A skipped region of source. No parse makes one until recovery exists (slice 3, step 10).
+// A malformed token of the lexer that stands for a pattern: one node of exactly that token. It has
+// no diagnostic of its own, the NX0101 of the token is its diagnostic.
 struct ErrorPattern {};
 
 // "_"
@@ -1056,8 +1059,8 @@ public:
         return SpanCodec::decode(local, file_);
     }
 
-    // The top-level declarations, in source order. After the first syntax error the last one is an
-    // error declaration.
+    // The top-level declarations, in source order. A declaration that holds a syntax error is an
+    // error declaration at its place, and the parse goes on with the items after it.
     [[nodiscard]] std::span<const DeclId> items() const noexcept { return items_; }
 
     // True when id names a node of this tree. The accessors below require it: a hardened build

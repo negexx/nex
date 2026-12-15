@@ -5,8 +5,8 @@
 // or CR LF, with or without a byte order mark. Two golden dumps pin what each field holds: one
 // program with every construct, and one with the contextual words as names.
 //
-// A program with a syntax error has one item, an error declaration that covers the rest of the
-// file: the recovery of step 10 is not there yet, so a second item never follows an error.
+// A program with a syntax error has an error declaration for the item that holds the error, and the
+// items after it parse (the recovery of step 10b).
 #include "frontend/syntax.hpp"
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
