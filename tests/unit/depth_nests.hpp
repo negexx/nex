@@ -37,7 +37,9 @@
 
 namespace nex_test {
 
-constexpr std::size_t kNestLimit = nex::kMaxDepth;
+// The limit, written out: the tests pin the number, so a change of kMaxDepth fails them (one test
+// states that the two are the same).
+constexpr std::size_t kNestLimit = 256;
 
 constexpr std::size_t kSiteCount = nex::kDepthSites.size();
 

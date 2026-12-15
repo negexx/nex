@@ -105,7 +105,7 @@ struct Parts {
     const char quote = line[index];
     std::size_t cursor = index + 1;
     while (cursor < line.size() && line[cursor] != quote) {
-        cursor += line[cursor] == '\\' ? 2 : 1;
+        cursor += line[cursor] == '\\' ? 2U : 1U;
     }
     return std::min(cursor + 1, line.size());
 }
