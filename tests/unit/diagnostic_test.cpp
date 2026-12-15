@@ -60,6 +60,30 @@ TEST(DiagnosticCode, ParseRejectsEveryOtherSpelling) {
     }
 }
 
+TEST(DiagnosticCode, ParseReadsEveryDigitIncludingNine) {
+    struct Case {
+        std::string_view text;
+        std::uint16_t number;
+    };
+
+    // NX0409 and NX9999 hold a 9, so a digit test that stops at 8 rejects them.
+    constexpr auto kCases = std::to_array<Case>({
+        {.text = "NX0301", .number = 301},
+        {.text = "NX0409", .number = 409},
+        {.text = "NX0507", .number = 507},
+        {.text = "NX0608", .number = 608},
+        {.text = "NX9999", .number = 9999},
+    });
+
+    for (const Case& test_case : kCases) {
+        const auto parsed = nex::DiagnosticCode::parse(test_case.text);
+
+        ASSERT_TRUE(parsed.has_value()) << test_case.text;
+        EXPECT_EQ(parsed->number(), test_case.number) << test_case.text;
+        EXPECT_EQ(parsed->text(), test_case.text);
+    }
+}
+
 TEST(DiagnosticCode, TextIsZeroPaddedAndParsesBack) {
     EXPECT_EQ(nex::codes::kMalformedToken.text(), "NX0101");
     EXPECT_EQ(nex::DiagnosticCode::code<0>().text(), "NX0000");

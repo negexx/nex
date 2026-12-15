@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -24,14 +25,17 @@
 #include <initializer_list>
 #include <ios>
 #include <istream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -202,6 +206,41 @@ private:
     std::uintmax_t remaining_;
     std::uintmax_t served_ = 0;
 };
+
+// A stream buffer whose read fails with an I/O error. underflow sets errno to EIO and throws, so
+// the stream catches the exception and sets badbit, as it does when a buffer throws during a read.
+class FailingText final : public std::streambuf {
+protected:
+    int_type underflow() override {
+        errno = EIO;
+        throw std::runtime_error{"simulated I/O failure"};
+    }
+};
+
+// A stream buffer that holds its text and then ends. At the end, underflow sets errno to EIO and
+// reports the end of the file, so the stream sets eofbit and failbit and not badbit. This is a read
+// that stopped early on an I/O error, which only errno tells from the end of a shorter file.
+class ShortErrnoText final : public std::streambuf {
+public:
+    explicit ShortErrnoText(std::string text) : text_{std::move(text)} {
+        char* const first = text_.data();
+        setg(first, first, std::ranges::next(first, std::ssize(text_)));
+    }
+
+protected:
+    int_type underflow() override {
+        errno = EIO;
+        return traits_type::eof();
+    }
+
+private:
+    std::string text_;
+};
+
+// The system's message for EIO. The tests compute it, so no test pins its text.
+[[nodiscard]] std::string io_error_reason() {
+    return std::error_code{EIO, std::generic_category()}.message();
+}
 
 TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
     const TempDirectory dir;
@@ -731,6 +770,86 @@ TEST(CheckCommand, FileThatGrewAfterItsSizeWasMeasuredIsReadUpToTheLimit) {
     EXPECT_EQ(kept->size(), 20U);
     ASSERT_FALSE(cut.has_value());
     EXPECT_TRUE(std::holds_alternative<nex::TextTooLarge>(cut.error()));
+}
+
+TEST(CheckCommand, StreamThatGrewPastTheLimitIsNx0002InBothForms) {
+    constexpr std::uintmax_t kLimit = 10;
+    // The stream holds kOverLimitSize bytes but was measured as 10, so the file grew after it was
+    // measured. The first chunk is already past the limit, so the read stops there.
+    VirtualText text_buffer{kOverLimitSize};
+    std::istream text_input{&text_buffer};
+    VirtualText json_buffer{kOverLimitSize};
+    std::istream json_input{&json_buffer};
+
+    const nex::CheckRun text = nex::check_stream("grew.nex", text_input, kLimit, kLimit, false);
+    const nex::CheckRun json = nex::check_stream("grew.nex", json_input, kLimit, kLimit, true);
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with(std::format(
+        "error[NX0002]: grew.nex is too large: {} bytes, the limit is 10\n", kReadChunk)))
+        << text.err;
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(json.out, too_large_document("grew.nex", kReadChunk, kLimit));
+}
+
+TEST(CheckCommand, ReadThatFailsWithAnIoErrorIsNx0001WithItsReasonInBothForms) {
+    FailingText text_buffer;
+    std::istream text_input{&text_buffer};
+    FailingText json_buffer;
+    std::istream json_input{&json_buffer};
+    const std::string reason = io_error_reason();
+
+    const nex::CheckRun text = nex::check_stream("io.nex", text_input, 10, 100, false);
+    const nex::CheckRun json = nex::check_stream("io.nex", json_input, 10, 100, true);
+
+    // The exception ended each read with badbit, which is the path that reports errno.
+    EXPECT_TRUE(text_input.bad());
+    EXPECT_TRUE(json_input.bad());
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(
+        text.err.starts_with(std::format("error[NX0001]: cannot read io.nex: {}\n", reason)))
+        << text.err;
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document.at("diagnostics").size(), 1U);
+    EXPECT_EQ(document.at("diagnostics").at(0).at("code").get<std::string>(), "NX0001");
+    EXPECT_EQ(document.at("diagnostics").at(0).at("message").get<std::string>(),
+              std::format("cannot read io.nex: {}", reason));
+}
+
+TEST(CheckCommand, ShortReadThatEndsWithAnIoErrorIsNx0001WithItsReasonInBothForms) {
+    ShortErrnoText text_buffer{"aaaaa"};
+    std::istream text_input{&text_buffer};
+    ShortErrnoText json_buffer{"aaaaa"};
+    std::istream json_input{&json_buffer};
+    const std::string reason = io_error_reason();
+
+    const nex::CheckRun text = nex::check_stream("short.nex", text_input, 10, 100, false);
+    const nex::CheckRun json = nex::check_stream("short.nex", json_input, 10, 100, true);
+
+    // The stream ended with eofbit and failbit and no badbit, so only errno gives the reason.
+    EXPECT_FALSE(text_input.bad());
+    EXPECT_TRUE(text_input.eof());
+    EXPECT_FALSE(json_input.bad());
+    EXPECT_TRUE(json_input.eof());
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(
+        text.err.starts_with(std::format("error[NX0001]: cannot read short.nex: {}\n", reason)))
+        << text.err;
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document.at("diagnostics").size(), 1U);
+    EXPECT_EQ(document.at("diagnostics").at(0).at("code").get<std::string>(), "NX0001");
+    EXPECT_EQ(document.at("diagnostics").at(0).at("message").get<std::string>(),
+              std::format("cannot read short.nex: {}", reason));
 }
 
 TEST(CheckCommand, NonRegularFileIsNx0001) {

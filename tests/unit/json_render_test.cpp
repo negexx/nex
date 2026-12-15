@@ -472,6 +472,32 @@ TEST(JsonRender, EscapeTableIsGolden) {
     EXPECT_EQ(render_message(message), expected);
 }
 
+TEST(JsonRender, C1ControlIsWrittenRawInAString) {
+    // U+0085 is a valid C1 control. The contract writes it as it is, because JSON is data.
+    constexpr std::string_view kPrefix = R"json({
+  "schema_version": 1,
+  "diagnostics": [
+    {
+      "code": "NX0101",
+      "severity": "error",
+      "message": "a)json";
+    constexpr std::string_view kSuffix = R"json(b",
+      "location": {
+        "path": "src/m.nex",
+        "range": null
+      },
+      "related": [],
+      "help": null
+    }
+  ]
+}
+)json";
+
+    const std::string message = std::string{"a"} + "\xC2\x85" + "b";
+    const std::string expected = std::string{kPrefix} + "\xC2\x85" + std::string{kSuffix};
+    EXPECT_EQ(render_message(message), expected);
+}
+
 TEST(JsonRender, AllAsciiBytesParseBackToTheSameMessage) {
     std::string message;
     for (std::size_t byte = 0; byte < 128U; ++byte) {
@@ -604,6 +630,20 @@ TEST(JsonSchema, NullPathAndNullRangeAreAccepted) {
     EXPECT_EQ(schema_errors(validator, document), 0U);
 }
 
+TEST(JsonSchema, NullPathWithARangeIsRejected) {
+    nlohmann::json_schema::json_validator validator;
+    ASSERT_TRUE(use_checked_in_schema(validator));
+    nlohmann::json document = parse_document(rich_document());
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(schema_errors(validator, document), 0U);
+
+    // The first diagnostic's primary has a resolved range. A null path with that range breaks the
+    // rule that a null path has a null range.
+    document["diagnostics"][0]["location"]["path"] = nullptr;
+
+    EXPECT_GT(schema_errors(validator, document), 0U);
+}
+
 TEST(JsonSchema, LineAndColumnUpToTheFileSizePlusOneAreAccepted) {
     nlohmann::json_schema::json_validator validator;
     ASSERT_TRUE(use_checked_in_schema(validator));
@@ -714,6 +754,53 @@ TEST(JsonSchema, NegativeControlsAreRejected) {
          .apply =
              [](nlohmann::json& document) {
                  document["diagnostics"][0]["location"]["range"]["start"]["offset"] = 4294967296;
+             }},
+        {.name = "diagnostics missing",
+         .apply = [](nlohmann::json& document) { document.erase("diagnostics"); }},
+        {.name = "code missing",
+         .apply = [](nlohmann::json& document) { document["diagnostics"][0].erase("code"); }},
+        {.name = "severity missing",
+         .apply = [](nlohmann::json& document) { document["diagnostics"][0].erase("severity"); }},
+        {.name = "message missing",
+         .apply = [](nlohmann::json& document) { document["diagnostics"][0].erase("message"); }},
+        {.name = "location missing",
+         .apply = [](nlohmann::json& document) { document["diagnostics"][0].erase("location"); }},
+        {.name = "related missing",
+         .apply = [](nlohmann::json& document) { document["diagnostics"][0].erase("related"); }},
+        {.name = "path missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"].erase("path");
+             }},
+        {.name = "start missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"].erase("start");
+             }},
+        {.name = "end missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"].erase("end");
+             }},
+        {.name = "offset missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"].erase("offset");
+             }},
+        {.name = "line missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"].erase("line");
+             }},
+        {.name = "column missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["location"]["range"]["start"].erase("column");
+             }},
+        {.name = "related location missing",
+         .apply =
+             [](nlohmann::json& document) {
+                 document["diagnostics"][0]["related"][0].erase("location");
              }},
     });
 
