@@ -2281,7 +2281,9 @@ void check_syntax_diagnostic(const nex::Span& span, std::span<const nex::Span> r
     }
     const bool at_end_of_before =
         before.has_value() && offset <= next_token_begin(tokens, regions[*before].end);
-    if (at_end_of_before && !has_diagnostic[*before]) {
+    const bool before_is_open = at_end_of_before && !has_diagnostic[*before] &&
+                                !(inside && holds_malformed_token(regions[*before], tokens));
+    if (before_is_open) {
         return before;
     }
     if (inside) {

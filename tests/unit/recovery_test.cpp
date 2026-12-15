@@ -833,4 +833,22 @@ TEST(RecoveryRegressions, ACompleteStatementWithARegionInsideItAndTheEndOfTheFil
     }
 }
 
+// A statement whose malformed token explains its region, and a second statement on the next line
+// that has an NX0103 of its own at its first token. The NX0103 is at the first token after the
+// first region and at the begin of the second: it is the second statement's, and the validator once
+// gave it to the first, which the malformed token already explained, and then reported the second
+// as an error node with no diagnostic (found by the fuzz of step 10c, input 17,533).
+TEST(RecoveryRegressions, ADiagnosticAtTheStartOfARegionThatFollowsARegionOfAMalformedToken) {
+    for (const std::string_view source :
+         {"fn w(){\n$ = 2\nt}\n", "fn w(){\n$ + 2\nt\n}\n", "fn w(){\r=2\nt}"}) {
+        SCOPED_TRACE(std::string{source});
+        const Parsed parsed = parse_checked(std::string{source});
+        EXPECT_EQ(count_nodes_of(parsed, "ErrorStmt"), 2U);
+        ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+        EXPECT_EQ(parsed.result.diagnostics.at(0).code, nex::codes::kMalformedToken);
+        EXPECT_EQ(parsed.result.diagnostics.at(1).code, nex::kExpressionStatement);
+        EXPECT_EQ(parsed.result.parse_stats.silent_regions, 0U);
+    }
+}
+
 }  // namespace

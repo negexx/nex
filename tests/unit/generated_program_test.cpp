@@ -29,6 +29,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "frontend/token.hpp"
 #include "grammar_productions.hpp"
+#include "parse_properties.hpp"
 #include "program_generator.hpp"
 #include "program_mutator.hpp"
 #include "source_fixture.hpp"
@@ -61,6 +62,19 @@
 
 namespace {
 
+// The properties, the bounds and the renderers are shared with the fuzz test: parse_properties.hpp.
+using nex_test::analyse;
+using nex_test::Analysis;
+using nex_test::check_lex_work;
+using nex_test::joined;
+using nex_test::kNodesPerToken;
+using nex_test::kScanStepsPerByte;
+using nex_test::kStepsPerToken;
+using nex_test::kWorkSlack;
+using nex_test::Render;
+using nex_test::Renderers;
+using nex_test::reports;
+
 // How many programs and mutants a run uses. The seeds are fixed, so a failure names the seed and
 // the program or the mutant can be made again.
 constexpr std::size_t kPrograms = 2000;
@@ -72,19 +86,6 @@ constexpr std::uint64_t kMutationSeedBase = 1'000'003;
 // each kind of token and each kind of tree node that a valid program can hold.
 constexpr std::uint64_t kMinUses = 20;
 
-// The bounds of the parser's own work, in units of tokens (the tokens of the lexer, the eof
-// included). The step counter is linear in the tokens, each token being looked at a small fixed
-// number of times; the bounds are a little above the largest ratio measured on these programs and
-// their mutants (printed by the tests), plus a constant for tiny inputs. Step 10b re-measured them
-// with recovery: the programs gave 4.00 steps and 0.71 nodes for a token at most, and the 10,000
-// mutants 4.81 steps and 0.71 nodes at most (an error region scans its tokens once more, and a
-// node of a rolled-back item is counted again).
-constexpr std::uint64_t kStepsPerToken = 6;
-constexpr std::uint64_t kNodesPerToken = 1;
-constexpr std::uint64_t kWorkSlack = 64;
-// The lexer's counts: scan steps at most this many times the bytes (a non-ASCII byte is read
-// twice), and bracket operations at most the tokens, each plus the slack.
-constexpr std::uint64_t kScanStepsPerByte = 2;
 // A text of several parts costs at most this multiple of the sum of its parts, plus the slack.
 constexpr std::uint64_t kScalingFactor = 3;
 constexpr std::uint64_t kScalingSlack = 1024;
@@ -92,207 +93,6 @@ constexpr std::size_t kScalingGroups = 40;
 constexpr std::array<std::size_t, 3> kScalingSizes{1, 4, 16};
 // A count that no parse of a small text can reach.
 constexpr std::uint64_t kRunaway = 1'000'000'000'000;
-
-// ----- The properties -----
-
-struct Analysis {
-    std::vector<std::string> problems;
-    std::vector<std::uint16_t> codes;
-    std::string first_diagnostic;
-    std::uint64_t tokens = 0;
-    std::uint64_t steps = 0;
-    std::uint64_t nodes = 0;
-    std::uint64_t skipped = 0;
-    std::uint64_t regions = 0;
-    std::uint64_t recovery_breaks = 0;
-    std::size_t items = 0;
-};
-
-// The error declarations and error statements of the tree: the nodes that recovery makes.
-[[nodiscard]] std::uint64_t error_nodes_of(const nex::SyntaxTree& tree) {
-    std::uint64_t found = 0;
-    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
-        found += std::holds_alternative<nex::ErrorDecl>(tree.decl(nex::DeclId{.index = index}).data)
-                     ? 1U
-                     : 0U;
-    }
-    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
-        found += std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)
-                     ? 1U
-                     : 0U;
-    }
-    return found;
-}
-
-void check_agreement(const nex::ParseResult& first, const nex::ParseResult& second,
-                     Analysis& analysis) {
-    if (nex_test::digest(first.tree) != nex_test::digest(second.tree)) {
-        analysis.problems.emplace_back("two parses of the same text give different trees");
-    }
-    if (nex_test::diagnostics_digest(first.diagnostics) !=
-        nex_test::diagnostics_digest(second.diagnostics)) {
-        analysis.problems.emplace_back("two parses of the same text give different diagnostics");
-    }
-}
-
-void check_ranges(const nex::ParseResult& first, const nex_test::Fixture& fixture,
-                  std::span<const nex::Token> tokens, Analysis& analysis) {
-    const std::string_view source = fixture.map.text(fixture.id).value();
-    for (std::string& problem : nex_test::validate_syntax(first.tree, source, tokens, fixture.id)) {
-        analysis.problems.push_back("tree: " + std::move(problem));
-    }
-    for (std::string& problem : nex_test::validate_diagnostics(source, tokens, first.diagnostics)) {
-        analysis.problems.push_back("diagnostic: " + std::move(problem));
-    }
-    // The error nodes and the diagnostics of the recovery: disjoint nodes that stand for the tokens
-    // counted as skipped, and each syntax diagnostic in or at the start of one, none at a
-    // malformed token; and the inverse: each error node has a diagnostic, a malformed token, or is
-    // a counted silent region.
-    for (std::string& problem :
-         nex_test::validate_recovery(first.tree, tokens, first.diagnostics, first.parse_stats)) {
-        analysis.problems.push_back("recovery: " + std::move(problem));
-    }
-}
-
-void check_work(const nex::ParseResult& first, Analysis& analysis) {
-    const nex::ParseStats& stats = first.parse_stats;
-    if (stats.cursor_steps > (kStepsPerToken * analysis.tokens) + kWorkSlack) {
-        analysis.problems.push_back(
-            std::format("{} cursor steps for {} tokens", stats.cursor_steps, analysis.tokens));
-    }
-    if (stats.nodes_created > (kNodesPerToken * analysis.tokens) + kWorkSlack) {
-        analysis.problems.push_back(
-            std::format("{} nodes created for {} tokens", stats.nodes_created, analysis.tokens));
-    }
-    if (stats.tokens_skipped > analysis.tokens) {
-        analysis.problems.emplace_back("more tokens skipped than there are");
-    }
-    // Progress: every error node stands for one token or more, so there are no more of them than
-    // skipped tokens, and a region that was entered ended with a token past its first.
-    const std::uint64_t error_nodes = error_nodes_of(first.tree);
-    if (error_nodes > stats.tokens_skipped) {
-        analysis.problems.push_back(std::format("{} error nodes stand for {} skipped tokens",
-                                                error_nodes, stats.tokens_skipped));
-    }
-    if (first.tree.node_count() > stats.nodes_created) {
-        analysis.problems.emplace_back("the tree holds more nodes than were created");
-    }
-    analysis.steps = stats.cursor_steps;
-    analysis.nodes = stats.nodes_created;
-    analysis.skipped = stats.tokens_skipped;
-    analysis.regions = stats.error_regions;
-    analysis.recovery_breaks = first.lex_stats.recovery_breaks;
-    analysis.items = first.tree.items().size();
-}
-
-// The lexer's own work: scan steps linear in the bytes, bracket operations in the tokens.
-void check_lex_work(const nex::LexStats& stats, std::uint64_t bytes, Analysis& analysis) {
-    if (stats.bytes_examined > (kScanStepsPerByte * bytes) + kWorkSlack) {
-        analysis.problems.push_back(
-            std::format("{} scan steps for {} bytes", stats.bytes_examined, bytes));
-    }
-    if (stats.bracket_operations > analysis.tokens + kWorkSlack) {
-        analysis.problems.push_back(std::format("{} bracket operations for {} tokens",
-                                                stats.bracket_operations, analysis.tokens));
-    }
-}
-
-[[nodiscard]] std::uint32_t begin_of(const nex::Diagnostic& diagnostic) {
-    const auto* span = std::get_if<nex::Span>(&diagnostic.primary);
-    return span == nullptr ? 0U : span->begin;
-}
-
-// The diagnostics of the parser: codes NX0101 to NX0104, in ascending order of offset, and no more
-// syntax diagnostics (the codes after NX0101) than error regions: a region has at most one, and
-// none when a malformed token or the end of the file that already has one ended it. Where the
-// diagnostics lie is checked by validate_recovery.
-void check_diagnostics(const nex::ParseResult& first, Analysis& analysis) {
-    std::uint64_t syntax = 0;
-    std::uint32_t previous = 0;
-    for (const nex::Diagnostic& diagnostic : first.diagnostics) {
-        const std::uint16_t number = diagnostic.code.number();
-        analysis.codes.push_back(number);
-        if (number < 101 || number > 104) {
-            analysis.problems.push_back("a diagnostic with the code " +
-                                        std::string{diagnostic.code.text()});
-        }
-        syntax += number == 101 ? 0U : 1U;
-        if (begin_of(diagnostic) < previous) {
-            analysis.problems.emplace_back("the diagnostics are not in ascending order");
-        }
-        previous = begin_of(diagnostic);
-    }
-    if (syntax > first.parse_stats.error_regions) {
-        analysis.problems.push_back(std::format("{} syntax diagnostics for {} error regions",
-                                                syntax, first.parse_stats.error_regions));
-    }
-    if (!first.diagnostics.empty()) {
-        const nex::Diagnostic& head = first.diagnostics.front();
-        analysis.first_diagnostic =
-            std::format("{} at {}: {}", head.code.text(), begin_of(head), head.message);
-    }
-}
-
-// The two renderers of the diagnostics. A test may give others, to show that a renderer that leaves
-// something out is reported.
-using Render = std::string (*)(const nex::SourceMap&, std::span<const nex::Diagnostic>);
-
-struct Renderers {
-    Render text = &nex::render_text;
-    Render json = &nex::render_json;
-};
-
-void check_renders(const nex_test::Fixture& fixture, const nex::ParseResult& first,
-                   const Renderers& renderers, Analysis& analysis) {
-    const std::string text = renderers.text(fixture.map, first.diagnostics);
-    const std::string json = renderers.json(fixture.map, first.diagnostics);
-    if (first.diagnostics.empty()) {
-        return;
-    }
-    const std::string code{first.diagnostics.front().code.text()};
-    if (!text.contains(code) || !json.contains(code)) {
-        analysis.problems.emplace_back("a renderer left out the code of the first diagnostic");
-    }
-}
-
-// Parses the text twice with parse_once and reports every property that fails, as problems. The
-// codes of the diagnostics of the first parse are returned too.
-template <typename ParseOnce>
-[[nodiscard]] Analysis analyse(std::string text, ParseOnce parse_once,
-                               const Renderers& renderers = Renderers{}) {
-    Analysis analysis;
-    const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
-    const nex::ParseResult first = parse_once(fixture.map, fixture.id).value();
-    const nex::ParseResult second = parse_once(fixture.map, fixture.id).value();
-    const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
-    const std::vector<nex::Token>& tokens = lexed.tokens;
-    analysis.tokens = tokens.size();
-    check_agreement(first, second, analysis);
-    check_ranges(first, fixture, tokens, analysis);
-    check_work(first, analysis);
-    check_lex_work(lexed.stats, fixture.map.text(fixture.id).value().size(), analysis);
-    check_diagnostics(first, analysis);
-    check_renders(fixture, first, renderers, analysis);
-    return analysis;
-}
-
-[[nodiscard]] Analysis analyse(std::string text) {
-    return analyse(std::move(text),
-                   [](const nex::SourceMap& map, nex::FileId id) { return nex::parse(map, id); });
-}
-
-[[nodiscard]] std::string joined(const std::vector<std::string>& problems) {
-    std::string text;
-    for (const std::string& problem : problems) {
-        text += problem + "\n";
-    }
-    return text;
-}
-
-[[nodiscard]] bool reports(const Analysis& analysis, std::string_view part) {
-    return std::ranges::any_of(
-        analysis.problems, [part](const std::string& problem) { return problem.contains(part); });
-}
 
 // ----- The programs -----
 

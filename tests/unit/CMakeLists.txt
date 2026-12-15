@@ -127,7 +127,8 @@ target_link_libraries(corpus_parse_test PRIVATE nex_syntax_test_support)
 set(nex_frontend_test_labels slow)
 nex_add_frontend_test(generated_program_test generated_program_test.cpp program_generator.cpp
     program_mutator.cpp)
-target_link_libraries(generated_program_test PRIVATE nex_syntax_test_support)
+target_link_libraries(generated_program_test PRIVATE nex_syntax_test_support
+    nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
 unset(nex_frontend_test_labels)
 
 # Recovery rule R of the lexer (slice 3, step 10a): the token streams of every valid input with and
@@ -139,3 +140,11 @@ target_link_libraries(lexer_recovery_test PRIVATE nex_syntax_test_support)
 # unclosed body rule, the malformed token of the lexer, linear work and the depth counter.
 nex_add_frontend_test(recovery_test recovery_test.cpp)
 target_link_libraries(recovery_test PRIVATE nex_syntax_test_support)
+
+# A seeded fuzz of the recovery (slice 3, step 10c): 20,000 random and shuffled inputs. It makes
+# tens of thousands of parses, so it is slow in a Debug build.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(recovery_fuzz_test recovery_fuzz_test.cpp program_generator.cpp)
+target_link_libraries(recovery_fuzz_test PRIVATE nex_syntax_test_support
+    nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+unset(nex_frontend_test_labels)
