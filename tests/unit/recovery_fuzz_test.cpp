@@ -41,6 +41,7 @@
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"
 #include "support/text_render.hpp"
+#include "support/utf8.hpp"
 #include "syntax_check.hpp"
 
 #include <gtest/gtest.h>
@@ -52,6 +53,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <print>
@@ -75,8 +77,18 @@ using nex_test::reports;
 
 using Rng = std::mt19937_64;
 
-// "NEX-FUZZ": the seed of every run.
-constexpr std::uint64_t kSeed = 0x4E45582D46555A5AULL;
+// "NEX-" and "FUZZ": the seed of every run, as the two words that a seed_seq is made of. A seed_seq
+// is specified to the bit, as mt19937_64 is, so the same words give the same inputs everywhere.
+constexpr std::uint32_t kSeedHigh = 0x4E45582D;
+constexpr std::uint32_t kSeedLow = 0x46555A5A;
+
+// The generator of a run. A variant other than 0 is another sequence, for the test that a seed
+// matters.
+[[nodiscard]] Rng make_rng(std::uint32_t variant) {
+    std::seed_seq seed{kSeedHigh, kSeedLow, variant};
+    return Rng{seed};
+}
+
 constexpr std::size_t kInputs = 20000;
 // At most this many failing inputs are listed, each with its text.
 constexpr std::size_t kMostReported = 5;
@@ -112,15 +124,15 @@ constexpr std::array kPieces{
     "b",       "x",      "T",         "main",     "read",     "edit",
     "take",    "test",   "assert",    "u8",       "Option",   "0",
     "1",       "42",     "1_000",     "0xFF",     "0b101",    "2.5",
-    "1e9",     "\"s\"",  "\"a\\n\"",  "(",        ")",        "[",
+    "1e9",     R"("s")", R"("a\n")",  "(",        ")",        "[",
     "]",       "{",      "}",         ",",        ":",        ";",
     ".",       "..",     "->",        "=>",       "=",        "+=",
     "-=",      "*=",     "/=",        "%=",       "+",        "-",
     "*",       "/",      "%",         "==",       "!=",       "<",
     "<=",      ">",      ">=",        "!",        "&&",       "||",
     "?",       "@",      "|",         "^",        "$",        "#",
-    "&",       "~",      "`",         "'a'",      "'",        "\"open",
-    "\"\\q\"", "1_",     "0x",        "0b102",    "10u8",     "1e",
+    "&",       "~",      "`",         "'a'",      "'",        R"("open)",
+    R"("\q")", "1_",     "0x",        "0b102",    "10u8",     "1e",
     "/* open", "\xC3",   "\xFF",      "\xE2\x82", "\xC3\xA9", "\xF0\x9F\x98\x80",
     "\x01",    "fn",     "pub",       "struct",   "impl",     "import",
     "const",   "type",   "@",         "comptime", "enum",     "interface",
@@ -445,18 +457,29 @@ constexpr std::size_t kDiagnosticBuckets = 4;
 // would make a tiny text look expensive.
 constexpr std::uint64_t kLeastBytesForScanRatio = 100;
 
-struct Ratio {
-    std::uint64_t numerator = 0;
-    std::uint64_t denominator = 1;
+class Ratio {
+public:
+    constexpr Ratio() = default;
 
-    // True when numerator / denominator is below other's.
-    [[nodiscard]] bool is_less_than(const Ratio& other) const noexcept {
-        return numerator * other.denominator < other.numerator * denominator;
+    constexpr Ratio(std::uint64_t numerator, std::uint64_t denominator) noexcept
+        : numerator_{numerator}, denominator_{denominator} {}
+
+    // True when this ratio is below other's.
+    [[nodiscard]] constexpr bool is_less_than(const Ratio& other) const noexcept {
+        return numerator_ * other.denominator_ < other.numerator_ * denominator_;
     }
+
+    [[nodiscard]] constexpr std::uint64_t numerator() const noexcept { return numerator_; }
+
+    [[nodiscard]] constexpr std::uint64_t denominator() const noexcept { return denominator_; }
 
     [[nodiscard]] double value() const noexcept {
-        return static_cast<double>(numerator) / static_cast<double>(denominator);
+        return static_cast<double>(numerator_) / static_cast<double>(denominator_);
     }
+
+private:
+    std::uint64_t numerator_ = 0;
+    std::uint64_t denominator_ = 1;
 };
 
 struct FamilySeen {
@@ -500,15 +523,15 @@ void note(const Input& input, const Analysis& analysis, Seen& seen) {
     seen.with_two_regions += analysis.regions >= 2 ? 1U : 0U;
     seen.with_recovery_breaks += analysis.recovery_breaks > 0 ? 1U : 0U;
     note_codes(analysis, seen);
-    const Ratio steps{.numerator = analysis.steps, .denominator = analysis.tokens};
-    const Ratio nodes{.numerator = analysis.nodes, .denominator = analysis.tokens};
+    const Ratio steps{analysis.steps, analysis.tokens};
+    const Ratio nodes{analysis.nodes, analysis.tokens};
     if (seen.most_steps.is_less_than(steps)) {
         seen.most_steps = steps;
     }
     if (seen.most_nodes.is_less_than(nodes)) {
         seen.most_nodes = nodes;
     }
-    const Ratio scan{.numerator = analysis.scan_steps, .denominator = analysis.bytes};
+    const Ratio scan{analysis.scan_steps, analysis.bytes};
     if (analysis.bytes >= kLeastBytesForScanRatio && seen.most_scan.is_less_than(scan)) {
         seen.most_scan = scan;
     }
@@ -532,14 +555,14 @@ void note(const Input& input, const Analysis& analysis, Seen& seen) {
 
 void report_failure(std::size_t index, const Input& input, const Analysis& analysis, Seen& seen) {
     if (++seen.failed <= kMostReported) {
-        ADD_FAILURE() << std::format("input {} ({}, seed {:#x}): {}\ntext: {}", index,
-                                     kFamilyNames.at(std::to_underlying(input.family)), kSeed,
+        ADD_FAILURE() << std::format("input {} ({}, seed NEX-FUZZ): {}\ntext: {}", index,
+                                     kFamilyNames.at(std::to_underlying(input.family)),
                                      joined(analysis.problems), escaped(input.text));
     }
 }
 
 void print_seen(const Seen& seen) {
-    std::println("recovery fuzz: {} inputs, seed {:#x}", kInputs, kSeed);
+    std::println("recovery fuzz: {} inputs, seed NEX-FUZZ", kInputs);
     std::println("  diagnostics per input: 0: {}, 1: {}, 2: {}, 3 or more: {}",
                  seen.by_diagnostics[0], seen.by_diagnostics[1], seen.by_diagnostics[2],
                  seen.by_diagnostics[3]);
@@ -568,7 +591,7 @@ void print_seen(const Seen& seen) {
 // ----- The fuzz -----
 
 void run_fuzz(Seen& seen) {
-    Rng rng{kSeed};
+    Rng rng = make_rng(0);
     for (std::size_t index = 0; index < kInputs; ++index) {
         const Input input = input_at(index, rng);
         const Analysis analysis = analyse(input.text);
@@ -579,6 +602,33 @@ void run_fuzz(Seen& seen) {
     }
 }
 
+// The run reaches the recovery: error nodes in at least 30% of the inputs, two regions or more in
+// at least 1,000, every count of diagnostics, every family, and the codes that a soup can give.
+void expect_the_counts_reach_the_recovery(const Seen& seen) {
+    const std::size_t total =
+        std::ranges::fold_left(seen.by_diagnostics, std::size_t{0}, std::plus<>{});
+    EXPECT_EQ(total, kInputs);
+    EXPECT_GE(seen.with_error_nodes, kLeastWithErrorNodes);
+    EXPECT_GE(seen.with_two_regions, kLeastWithTwoRegions);
+    EXPECT_GT(seen.with_recovery_breaks, 0U);
+    EXPECT_TRUE(
+        std::ranges::all_of(seen.by_diagnostics, [](std::size_t bucket) { return bucket > 0; }));
+}
+
+void expect_every_family_and_code_is_reached(Seen& seen) {
+    for (const std::uint16_t code : kCodesReached) {
+        EXPECT_GT(seen.with_code[code], 0U) << code;
+    }
+    for (std::size_t family = 0; family < kFamilyCount; ++family) {
+        EXPECT_GT(seen.by_family.at(family).with_diagnostics, 0U) << kFamilyNames.at(family);
+    }
+}
+
+void expect_the_run_is_not_vacuous(Seen& seen) {
+    expect_the_counts_reach_the_recovery(seen);
+    expect_every_family_and_code_is_reached(seen);
+}
+
 TEST(RecoveryFuzz, TwentyThousandInputsKeepEveryPropertyOfTheParser) {
     ASSERT_FALSE(corpus_texts().empty());
     ASSERT_EQ(program_texts().size(), kPrograms);
@@ -586,44 +636,27 @@ TEST(RecoveryFuzz, TwentyThousandInputsKeepEveryPropertyOfTheParser) {
     EXPECT_NO_THROW(run_fuzz(seen));
     print_seen(seen);
     EXPECT_EQ(seen.failed, 0U);
-    std::size_t total = 0;
-    for (const std::size_t bucket : seen.by_diagnostics) {
-        total += bucket;
-    }
-    EXPECT_EQ(total, kInputs);
-    // The run reaches the recovery: not an input in a hundred is a vacuous one.
-    EXPECT_GE(seen.with_error_nodes, kLeastWithErrorNodes);
-    EXPECT_GE(seen.with_two_regions, kLeastWithTwoRegions);
-    EXPECT_GT(seen.by_diagnostics[0], 0U);
-    EXPECT_GT(seen.by_diagnostics[1], 0U);
-    EXPECT_GT(seen.by_diagnostics[2], 0U);
-    EXPECT_GT(seen.by_diagnostics[3], 0U);
-    EXPECT_GT(seen.with_recovery_breaks, 0U);
-    for (const std::uint16_t code : kCodesReached) {
-        EXPECT_GT(seen.with_code[code], 0U) << code;
-    }
-    for (std::size_t family = 0; family < kFamilyCount; ++family) {
-        EXPECT_GT(seen.by_family.at(family).with_diagnostics, 0U) << kFamilyNames.at(family);
-    }
-    // The work stays inside the bounds of the generated tests.
-    EXPECT_LE(seen.most_steps.numerator,
-              (kStepsPerToken * seen.most_steps.denominator) + kWorkSlack);
-    EXPECT_LE(seen.most_nodes.numerator,
-              (kNodesPerToken * seen.most_nodes.denominator) + kWorkSlack);
+    expect_the_run_is_not_vacuous(seen);
+    // The work stays inside the bounds of the generated tests (analyse checks each input; these
+    // are the largest of the run).
+    EXPECT_LE(seen.most_steps.numerator(),
+              (kStepsPerToken * seen.most_steps.denominator()) + kWorkSlack);
+    EXPECT_LE(seen.most_nodes.numerator(),
+              (kNodesPerToken * seen.most_nodes.denominator()) + kWorkSlack);
 }
 
 // ----- The inputs themselves -----
 
 TEST(RecoveryFuzzInputs, TheSameSeedGivesTheSameInputs) {
-    Rng first{kSeed};
-    Rng second{kSeed};
+    Rng first = make_rng(0);
+    Rng second = make_rng(0);
     for (std::size_t index = 0; index < 500; ++index) {
         const Input one = input_at(index, first);
         const Input other = input_at(index, second);
         EXPECT_EQ(one.text, other.text);
     }
-    Rng elsewhere{kSeed + 1};
-    Rng again{kSeed};
+    Rng elsewhere = make_rng(1);
+    Rng again = make_rng(0);
     std::size_t different = 0;
     for (std::size_t index = 0; index < 200; ++index) {
         different += input_at(index, elsewhere).text == input_at(index, again).text ? 0U : 1U;
@@ -657,30 +690,37 @@ TEST(RecoveryFuzzInputs, ThePiecesHoldEveryKindOfTokenAndThePlanEveryFamily) {
 
 // The inputs hold what the family says: bytes that are not UTF-8, NUL, a byte order mark in the
 // middle, all three kinds of line break.
-TEST(RecoveryFuzzInputs, TheInputsHoldTheBytesTheFamiliesPromise) {
-    Rng rng{kSeed};
+struct BytesSeen {
     bool not_utf8 = false;
     bool nul = false;
     bool bom_inside = false;
     bool crlf = false;
     bool lone_cr = false;
     bool lf = false;
+};
+
+void note_bytes(std::string_view text, BytesSeen& seen) {
+    seen.not_utf8 = seen.not_utf8 || nex::first_invalid_utf8(text).has_value();
+    seen.nul = seen.nul || text.contains(kNul);
+    seen.bom_inside = seen.bom_inside || text.find(kByteOrderMark, 1) != std::string::npos;
+    seen.crlf = seen.crlf || text.contains("\r\n");
+    const auto lfs = static_cast<std::uint64_t>(std::ranges::count(text, '\n'));
+    seen.lone_cr = seen.lone_cr || nex_test::line_breaks_of(text) > lfs;
+    seen.lf = seen.lf || lfs > 0;
+}
+
+TEST(RecoveryFuzzInputs, TheInputsHoldTheBytesTheFamiliesPromise) {
+    Rng rng = make_rng(0);
+    BytesSeen seen;
     for (std::size_t index = 0; index < kInputs; ++index) {
-        const std::string text = input_at(index, rng).text;
-        not_utf8 = not_utf8 || nex::first_invalid_utf8(text).has_value();
-        nul = nul || text.contains(kNul);
-        bom_inside = bom_inside || text.find(kByteOrderMark, 1) != std::string::npos;
-        crlf = crlf || text.contains("\r\n");
-        lone_cr = lone_cr || nex_test::line_breaks_of(text) >
-                                 static_cast<std::uint64_t>(std::ranges::count(text, '\n'));
-        lf = lf || text.contains('\n');
+        note_bytes(input_at(index, rng).text, seen);
     }
-    EXPECT_TRUE(not_utf8);
-    EXPECT_TRUE(nul);
-    EXPECT_TRUE(bom_inside);
-    EXPECT_TRUE(crlf);
-    EXPECT_TRUE(lone_cr);
-    EXPECT_TRUE(lf);
+    EXPECT_TRUE(seen.not_utf8);
+    EXPECT_TRUE(seen.nul);
+    EXPECT_TRUE(seen.bom_inside);
+    EXPECT_TRUE(seen.crlf);
+    EXPECT_TRUE(seen.lone_cr);
+    EXPECT_TRUE(seen.lf);
 }
 
 // ----- The fuzz can fail -----

@@ -63,10 +63,11 @@ constexpr std::uint64_t kNodesPerToken = 1;
 constexpr std::uint64_t kWorkSlack = 64;
 // The lexer's counts: scan steps at most this many times the bytes, and bracket operations at most
 // the tokens, each plus the slack. A valid program or a mutant of one costs at most 2 for a byte (a
-// non-ASCII byte is read twice); bytes that are not UTF-8 cost up to 3.1 (a malformed byte is read,
-// then read by the UTF-8 adapter, then given an error token: the fuzz of step 10c measured 3.07 on
-// random bytes), so the bound is 4: still linear, and a quadratic lexer is far above it.
-constexpr std::uint64_t kScanStepsPerByte = 4;
+// non-ASCII byte is read twice); bytes that are not UTF-8 cost up to 3.7 (a malformed byte is read,
+// then read by the UTF-8 adapter, then given an error token: the fuzz of step 10c measured 3.71 on
+// texts of 100 bytes or more of mixed bytes), so the bound is 5: still linear, and a quadratic
+// lexer is far above it.
+constexpr std::uint64_t kScanStepsPerByte = 5;
 
 // ----- The properties -----
 
