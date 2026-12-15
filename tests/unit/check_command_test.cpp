@@ -207,25 +207,34 @@ private:
     std::uintmax_t served_ = 0;
 };
 
-// A stream buffer whose read fails with an I/O error. underflow sets errno to EIO and throws, so
-// the stream catches the exception and sets badbit, as it does when a buffer throws during a read.
+// A stream buffer whose read fails. underflow sets errno to ENOSPC and throws, so the stream
+// catches the exception and sets badbit, as it does when a buffer throws during a read. ENOSPC is
+// not the fallback that read_bounded uses when errno is zero, so the reason shows that errno was
+// read.
 class FailingText final : public std::streambuf {
 protected:
     int_type underflow() override {
-        errno = EIO;
-        throw std::runtime_error{"simulated I/O failure"};
+        errno = ENOSPC;
+        throw std::runtime_error{"simulated write failure"};
     }
 };
 
 // A stream buffer that holds its text and then ends. At the end, underflow sets errno to EIO and
 // reports the end of the file, so the stream sets eofbit and failbit and not badbit. This is a read
 // that stopped early on an I/O error, which only errno tells from the end of a shorter file.
+// The pointers of the get area point into text_, so the buffer is neither copied nor moved.
 class ShortErrnoText final : public std::streambuf {
 public:
     explicit ShortErrnoText(std::string text) : text_{std::move(text)} {
         char* const first = text_.data();
         setg(first, first, std::ranges::next(first, std::ssize(text_)));
     }
+
+    ~ShortErrnoText() override = default;
+    ShortErrnoText(const ShortErrnoText&) = delete;
+    ShortErrnoText& operator=(const ShortErrnoText&) = delete;
+    ShortErrnoText(ShortErrnoText&&) = delete;
+    ShortErrnoText& operator=(ShortErrnoText&&) = delete;
 
 protected:
     int_type underflow() override {
@@ -237,9 +246,9 @@ private:
     std::string text_;
 };
 
-// The system's message for EIO. The tests compute it, so no test pins its text.
-[[nodiscard]] std::string io_error_reason() {
-    return std::error_code{EIO, std::generic_category()}.message();
+// The system's message for an errno value. The tests compute it, so no test pins its text.
+[[nodiscard]] std::string errno_reason(int code) {
+    return std::error_code{code, std::generic_category()}.message();
 }
 
 TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
@@ -794,17 +803,18 @@ TEST(CheckCommand, StreamThatGrewPastTheLimitIsNx0002InBothForms) {
     EXPECT_EQ(json.out, too_large_document("grew.nex", kReadChunk, kLimit));
 }
 
-TEST(CheckCommand, ReadThatFailsWithAnIoErrorIsNx0001WithItsReasonInBothForms) {
+TEST(CheckCommand, ReadThatFailsWithAnErrnoIsNx0001WithItsReasonInBothForms) {
     FailingText text_buffer;
     std::istream text_input{&text_buffer};
     FailingText json_buffer;
     std::istream json_input{&json_buffer};
-    const std::string reason = io_error_reason();
+    const std::string reason = errno_reason(ENOSPC);
 
     const nex::CheckRun text = nex::check_stream("io.nex", text_input, 10, 100, false);
     const nex::CheckRun json = nex::check_stream("io.nex", json_input, 10, 100, true);
 
-    // The exception ended each read with badbit, which is the path that reports errno.
+    // The exception ended each read with badbit, which is the path that reports errno. The reason
+    // is the one for ENOSPC, not the fallback for a zero errno, so a read that ignores errno fails.
     EXPECT_TRUE(text_input.bad());
     EXPECT_TRUE(json_input.bad());
     EXPECT_EQ(text.status, 1);
@@ -827,7 +837,7 @@ TEST(CheckCommand, ShortReadThatEndsWithAnIoErrorIsNx0001WithItsReasonInBothForm
     std::istream text_input{&text_buffer};
     ShortErrnoText json_buffer{"aaaaa"};
     std::istream json_input{&json_buffer};
-    const std::string reason = io_error_reason();
+    const std::string reason = errno_reason(EIO);
 
     const nex::CheckRun text = nex::check_stream("short.nex", text_input, 10, 100, false);
     const nex::CheckRun json = nex::check_stream("short.nex", json_input, 10, 100, true);

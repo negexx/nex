@@ -1215,9 +1215,12 @@ TEST(RenderText, WindowThroughFourByteCharactersKeepsEveryCellWhole) {
     const auto file =
         map.add("w.nex", repeated(emoji, 100) + "x" + repeated(emoji, 200) + "\n").value();
 
-    // The span is the first emoji after the x, at byte 401 and column 102. The cut is 328 bytes
-    // before it, one byte into an emoji, so the search must skip the three bytes that finish that
-    // emoji. The window then starts 80 cells before the span, at the emoji at byte 84.
+    // The span is the first emoji after the x, at byte 401 and column 102. The window starts 80
+    // cells before the span, at the emoji at byte 84. The search starts at byte 73, one byte into
+    // an emoji, and skips the bytes that finish it. The output is the same either way, so this test
+    // pins the four-byte cell budget (kBytesBefore and kBytesAfter with kMaxCellBytes = 4), which
+    // kMaxCellBytes = 3 changes. The skip loop's lower bound has no observable effect and is not
+    // tested.
     EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 401, .end = 402})),
               "error[NX0101]: malformed token\n"
               " --> w.nex:1:102\n"
