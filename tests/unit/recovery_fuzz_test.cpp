@@ -45,6 +45,7 @@
 #include "syntax_check.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -799,21 +800,34 @@ TEST(RecoveryFuzzHarness, ARunawayParseOfASoupIsReported) {
 }
 
 // A tree with an error node that covers a line break only, and nothing else: the node of a region
-// that took no token. It is placed over the first line break of the soup.
+// that took no token. The text has two functions on two lines, so the first line break is a real
+// `nl` token (a line break inside brackets makes none); the node is placed exactly over it.
+constexpr std::string_view kTwoFunctions = "fn f() { }\nfn g() { }\n";
+constexpr std::uint32_t kFirstLineBreak = 10;
+
 TEST(RecoveryFuzzHarness, AnErrorNodeThatCoversOnlyALineBreakIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kTwoFunctions});
+    const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
+    const auto line_break = std::ranges::find_if(lexed.tokens, [](const nex::Token& token) {
+        return token.kind == nex::TokenKind::nl && token.begin == kFirstLineBreak;
+    });
+    ASSERT_NE(line_break, lexed.tokens.end());
+    EXPECT_EQ(line_break->end, kFirstLineBreak + 1);
+
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
         nex::ParseResult result = nex::parse(map, id).value();
-        const std::string_view text = map.text(id).value();
-        const auto newline = static_cast<std::uint32_t>(text.find('\n'));
         nex::SyntaxTree tree{id};
-        tree.add_item(tree.add(nex::DeclNode{.span = nex_test::range_in(newline, newline + 1),
-                                             .data = nex::ErrorDecl{}}));
+        tree.add_item(
+            tree.add(nex::DeclNode{.span = nex_test::range_in(kFirstLineBreak, kFirstLineBreak + 1),
+                                   .data = nex::ErrorDecl{}}));
         result.tree = std::move(tree);
         result.parse_stats.error_regions = 1;
         result.parse_stats.tokens_skipped = 1;
         return result;
     };
-    EXPECT_TRUE(reports(analyse(std::string{kSoup}, stub), "covers no token but line breaks"));
+    EXPECT_FALSE(reports(analyse(std::string{kTwoFunctions}), "covers no token but line breaks"));
+    EXPECT_TRUE(
+        reports(analyse(std::string{kTwoFunctions}, stub), "covers no token but line breaks"));
 }
 
 TEST(RecoveryFuzzHarness, ErrorNodesThatTheCountersDoNotKnowAreReported) {
@@ -887,6 +901,52 @@ TEST(RecoveryFuzzHarness, ARenderingThatIsNotWellFormedIsReported) {
     EXPECT_TRUE(broken(Renderers{.text = &nex::render_text, .json = kJsonWithoutDiagnostics}));
     EXPECT_TRUE(broken(Renderers{.text = kUnterminatedText, .json = &nex::render_json}));
     EXPECT_TRUE(broken(Renderers{.text = kTextWithAControl, .json = &nex::render_json}));
+}
+
+// The diagnostics of the soup, and the document that the renderer writes for them.
+struct SoupDocument {
+    std::vector<nex::Diagnostic> diagnostics;
+    std::string json;
+};
+
+[[nodiscard]] SoupDocument soup_document() {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kSoup});
+    SoupDocument made;
+    made.diagnostics = nex::parse(fixture.map, fixture.id).value().diagnostics;
+    made.json = nex::render_json(fixture.map, made.diagnostics);
+    return made;
+}
+
+// A malformed entry of the JSON document is a problem that is reported, not an exception that
+// loses the input.
+TEST(RecoveryFuzzHarness, AMalformedEntryOfTheJsonDocumentIsReportedAndNothingThrows) {
+    const SoupDocument made = soup_document();
+    ASSERT_GE(made.diagnostics.size(), 2U);
+    EXPECT_TRUE(nex_test::json_is_well_formed(made.json, made.diagnostics, UINT64_MAX));
+    const auto well_formed_with_entries = [&made](const nlohmann::json& entry) {
+        nlohmann::json document = nlohmann::json::parse(made.json);
+        for (nlohmann::json& one : document["diagnostics"]) {
+            one = entry;
+        }
+        return nex_test::json_is_well_formed(document.dump() + "\n", made.diagnostics, UINT64_MAX);
+    };
+    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(7)));
+    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(nlohmann::json::object())));
+    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(nlohmann::json{{"code", 101}})));
+    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(nlohmann::json{{"code", "NX9999"}})));
+}
+
+// A document of the right structure that breaks the schema (the version is 2): the schema check is
+// the one that reports it, when the sample selects the document. Sample 1 selects every document;
+// a sample as large as can be selects none.
+TEST(RecoveryFuzzHarness, ADocumentThatBreaksTheSchemaIsReportedWhenTheSampleSelectsIt) {
+    constexpr std::string_view kWrongVersion = "{\"schema_version\": 2, \"diagnostics\": []}\n";
+    constexpr std::string_view kRightVersion = "{\"schema_version\": 1, \"diagnostics\": []}\n";
+    EXPECT_TRUE(nex_test::json_is_well_formed(kRightVersion, {}, 1));
+    EXPECT_FALSE(nex_test::json_is_well_formed(kWrongVersion, {}, 1));
+    EXPECT_TRUE(nex_test::json_is_well_formed(kWrongVersion, {}, UINT64_MAX));
+    const SoupDocument made = soup_document();
+    EXPECT_TRUE(nex_test::json_is_well_formed(made.json, made.diagnostics, 1));
 }
 
 }  // namespace

@@ -338,17 +338,29 @@ constexpr std::uint64_t kSchemaSample = 8;
     return hash;
 }
 
-// Whether the JSON document is well formed: JSON, valid against the schema, with one entry for each
-// diagnostic, each with the code of its diagnostic, and ending with one LF.
-[[nodiscard]] inline bool json_is_well_formed(const std::string& json,
-                                              std::span<const nex::Diagnostic> diagnostics) {
+// Whether a JSON entry of the document holds the code, as a string; an entry that is no object or
+// has no code is a problem to report, not an exception.
+[[nodiscard]] inline bool entry_has_code(const nlohmann::json& entry, std::string_view code) {
+    if (!entry.is_object()) {
+        return false;
+    }
+    const auto found = entry.find("code");
+    return found != entry.end() && found->is_string() && found->get<std::string>() == code;
+}
+
+// Whether the JSON document is well formed: JSON, valid against the schema (checked for one
+// document in schema_sample, by a hash of the text; 1 checks every document), with one entry for
+// each diagnostic, each with the code of its diagnostic, and ending with one LF.
+[[nodiscard]] inline bool json_is_well_formed(std::string_view json,
+                                              std::span<const nex::Diagnostic> diagnostics,
+                                              std::uint64_t schema_sample = kSchemaSample) {
     const nlohmann::json document = nlohmann::json::parse(json, nullptr, false);
     const nlohmann::json_schema::json_validator* const validator = schema_validator();
     if (document.is_discarded() || validator == nullptr || !json.ends_with('\n')) {
         return false;
     }
     CountingErrors errors;
-    if (fnv1a_of(json) % kSchemaSample == 0) {
+    if (fnv1a_of(json) % schema_sample == 0) {
         static_cast<void>(validator->validate(document, errors));
     }
     const auto entries = document.find("diagnostics");
@@ -357,8 +369,7 @@ constexpr std::uint64_t kSchemaSample = 8;
         return false;
     }
     for (std::size_t index = 0; index < diagnostics.size(); ++index) {
-        const nlohmann::json& code = entries->at(index).at("code");
-        if (!code.is_string() || code.get<std::string>() != diagnostics[index].code.text()) {
+        if (!entry_has_code(entries->at(index), diagnostics[index].code.text())) {
             return false;
         }
     }
@@ -367,7 +378,7 @@ constexpr std::uint64_t kSchemaSample = 8;
 
 // Whether the text rendering is well formed: nothing for no diagnostic, else valid UTF-8 with no
 // control character but LF and tab, ending with one LF, and holding the code of each diagnostic.
-[[nodiscard]] inline bool text_is_well_formed(const std::string& text,
+[[nodiscard]] inline bool text_is_well_formed(std::string_view text,
                                               std::span<const nex::Diagnostic> diagnostics) {
     if (diagnostics.empty()) {
         return text.empty();
