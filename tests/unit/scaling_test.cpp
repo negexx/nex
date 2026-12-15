@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <print>
 #include <string>
 #include <string_view>
@@ -303,6 +304,48 @@ TEST(ScalingCheck, TheSlopeReportsAQuadraticShareThatTheRatioAllows) {
     EXPECT_FALSE(growth_problems("quadratic share", counts).empty());
 }
 
+// The slope allows a second marginal cost 5% above the first, and no more. The first is 1.0 a unit
+// (1,800 more over 1,800 units); the second is 1.049 (18,882 more over 18,000 units) or 1.051.
+TEST(ScalingCheck, TheSlopeAllowsFivePercentAndRefusesMore) {
+    EXPECT_TRUE(slope_problems("within", Counts{0, 1800, 20682}, gate_sizes()).empty());
+    EXPECT_FALSE(slope_problems("outside", Counts{0, 1800, 20718}, gate_sizes()).empty());
+}
+
+// The check is two-sided: a marginal cost that falls by more than 5% is a problem, as one that
+// rises is.
+TEST(ScalingCheck, ASlopeThatFallsIsReportedAsWellAsOneThatRises) {
+    // 2.0 a unit, then 1.0 a unit: the first is more than 5% above the second.
+    EXPECT_FALSE(slope_problems("falling", Counts{0, 3600, 21600}, gate_sizes()).empty());
+    // 1.0 a unit, then 2.0 a unit.
+    EXPECT_FALSE(slope_problems("rising", Counts{0, 1800, 37800}, gate_sizes()).empty());
+}
+
+TEST(ScalingCheck, TheCountOfEachSizeIsTheCountOfThatMeasure) {
+    std::array<Measure, 3> measures{};
+    for (std::size_t index = 0; index < measures.size(); ++index) {
+        measures.at(index).cursor_steps = 100 + index;
+    }
+    EXPECT_EQ(counts_of(measures, &Measure::cursor_steps), (Counts{100, 101, 102}));
+}
+
+// The parser's constants are bounds that the bound itself passes: kStepsPerToken cursor steps and
+// kNodesPerToken nodes a token, each plus kWorkSlack, and one more is a problem.
+TEST(ScalingCheck, TheConstantsOfTheParserAreBoundsOfEachToken) {
+    constexpr std::uint64_t kTokens = 1000;
+    const Measure at_bound{
+        .tokens = kTokens,
+        .cursor_steps = (nex_test::kStepsPerToken * kTokens) + nex_test::kWorkSlack,
+        .nodes = (nex_test::kNodesPerToken * kTokens) + nex_test::kWorkSlack,
+    };
+    expect_no_problems(constant_problems(at_bound));
+    Measure steps_over = at_bound;
+    steps_over.cursor_steps += 1;
+    EXPECT_FALSE(constant_problems(steps_over).empty());
+    Measure nodes_over = at_bound;
+    nodes_over.nodes += 1;
+    EXPECT_FALSE(constant_problems(nodes_over).empty());
+}
+
 // ----- The families -----
 
 // Each family at the three sizes of kUnitCounts.
@@ -336,6 +379,45 @@ void print_family(nex_test::Family family, const std::array<Measure, 3>& measure
                      static_cast<double>(one.cursor_steps) / static_cast<double>(one.tokens),
                      static_cast<double>(one.nodes) / static_cast<double>(one.tokens), one.regions,
                      one.diagnostics);
+    }
+}
+
+// Measures at the three sizes in which every counter is linear in the units (ten a unit), except
+// the one given: that one is the square of the units. Without a counter, every counter is linear.
+[[nodiscard]] std::array<Measure, 3> measures_by_units(std::optional<Counter> quadratic) {
+    std::array<Measure, 3> measures{};
+    for (std::size_t index = 0; index < measures.size(); ++index) {
+        const std::uint64_t units = nex_test::kUnitCounts.at(index);
+        Measure& one = measures.at(index);
+        one.tokens = units;
+        one.scan_steps = 10 * units;
+        one.brackets = 10 * units;
+        one.cursor_steps = 10 * units;
+        one.nodes = 10 * units;
+        if (quadratic.has_value()) {
+            one.*quadratic.value() = units * units;
+        }
+    }
+    return measures;
+}
+
+// The gate reports each of its four counters under the counter's own name, and only that one when
+// that one is quadratic. The linear measures pass.
+TEST(ScalingGate, EachCounterOfTheGateIsReportedUnderItsOwnName) {
+    constexpr std::array<std::pair<std::string_view, Counter>, 4> kGated{{
+        {"lexer scan steps", &Measure::scan_steps},
+        {"lexer bracket operations", &Measure::brackets},
+        {"parser cursor steps", &Measure::cursor_steps},
+        {"nodes created", &Measure::nodes},
+    }};
+    expect_no_problems(growth_problems_of(measures_by_units(std::nullopt)));
+    for (const auto& [name, counter] : kGated) {
+        SCOPED_TRACE(std::string{name});
+        const std::vector<std::string> problems = growth_problems_of(measures_by_units(counter));
+        EXPECT_FALSE(problems.empty());
+        for (const std::string& problem : problems) {
+            EXPECT_TRUE(problem.starts_with(name)) << problem;
+        }
     }
 }
 
@@ -373,6 +455,88 @@ TEST(ScalingFamilies, ErrorFamiliesHaveOneRegionAndOneDiagnosticPerUnit) {
             expect_no_problems(constant_problems(one));
         }
         expect_no_problems(growth_problems_of(measures));
+    }
+}
+
+// ----- The facts of the generated texts -----
+
+// How many times `part` occurs in `text`, without overlaps.
+[[nodiscard]] std::size_t occurrences(std::string_view text, std::string_view part) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(part); at != std::string_view::npos;
+         at = text.find(part, at + part.size())) {
+        ++count;
+    }
+    return count;
+}
+
+// The depth of each line of a text of nested aliases: its `Option<` levels, and the leaf `u8` as
+// one more level.
+[[nodiscard]] std::vector<std::size_t> alias_depths(std::string_view text) {
+    std::vector<std::size_t> depths;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const std::size_t end = std::min(text.find('\n', start), text.size());
+        depths.push_back(occurrences(text.substr(start, end - start), "Option<") + 1);
+        start = end + 1;
+    }
+    return depths;
+}
+
+// The nesting family has aliases of at most kNestingLevels (255) levels, one under the depth
+// guard's limit of 256, and never 257. Its 200-unit size is one alias of 200 levels, a different
+// structure from the 2,000 and 20,000 sizes, which are repeated aliases of 255 levels and a last
+// one of the remainder. The baseline of the ratio is that one alias.
+TEST(ScalingGenerators, NestingAliasesHoldAtMostTheLevelsUnderTheLimit) {
+    static_assert(nex_test::kNestingLevels < nex::kMaxDepth);
+    for (const std::size_t units : nex_test::kUnitCounts) {
+        SCOPED_TRACE(units);
+        const std::vector<std::size_t> depths =
+            alias_depths(nex_test::generate(nex_test::Family::nesting_under_limit, units));
+        std::size_t levels = 0;
+        for (const std::size_t depth : depths) {
+            levels += depth;
+            EXPECT_LE(depth, nex_test::kNestingLevels);
+        }
+        EXPECT_EQ(levels, units);
+        EXPECT_EQ(depths.size(), (units + nex_test::kNestingLevels - 1) / nex_test::kNestingLevels);
+        for (std::size_t index = 0; index + 1 < depths.size(); ++index) {
+            EXPECT_EQ(depths.at(index), nex_test::kNestingLevels);
+        }
+    }
+}
+
+// The repeated aliases at the two larger sizes: 2,000 units are 7 aliases of 255 and one of 215,
+// and 20,000 units are 78 aliases of 255 and one of 110.
+TEST(ScalingGenerators, TheLargerNestingSizesAreRepeatedAliasesOfTheLimit) {
+    EXPECT_EQ(alias_depths(nex_test::generate(nex_test::Family::nesting_under_limit, 2000)).size(),
+              8U);
+    EXPECT_EQ(alias_depths(nex_test::generate(nex_test::Family::nesting_under_limit, 20000)).size(),
+              79U);
+}
+
+// The one-line family is one line: its only line break is the last byte.
+TEST(ScalingGenerators, OneVeryLongLineHasOneLineBreakAtTheEnd) {
+    for (const std::size_t units : nex_test::kUnitCounts) {
+        SCOPED_TRACE(units);
+        const std::string text = nex_test::generate(nex_test::Family::one_very_long_line, units);
+        EXPECT_EQ(occurrences(text, "\n"), 1U);
+        EXPECT_EQ(text.find('\n'), text.size() - 1);
+    }
+}
+
+// The binary chain is one expression of units + 1 operands: one `const` item whose operators are
+// the units, and no diagnostic.
+TEST(ScalingGenerators, TheBinaryChainIsOneExpressionOfTheUnitsOperators) {
+    for (const std::size_t units : nex_test::kUnitCounts) {
+        SCOPED_TRACE(units);
+        const std::string text = nex_test::generate(nex_test::Family::long_binary_chain, units);
+        EXPECT_EQ(occurrences(text, " + "), units);
+        EXPECT_EQ(occurrences(text, "\n"), 1U);
+        const nex_test::Fixture fixture = nex_test::make_fixture(text);
+        const nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
+        EXPECT_EQ(result.tree.items().size(), 1U);
+        EXPECT_EQ(result.diagnostics.size(), 0U);
     }
 }
 
@@ -561,6 +725,31 @@ void print_shape_row(Shape shape, std::size_t depth, const Measure& one, double 
         }
     }
     return problems;
+}
+
+// The same-rate check allows 4% between the steps a token of two sizes, and refuses 6%.
+TEST(ScalingNested, SameRateAllowsFourPercentAndRefusesSixPercent) {
+    const auto rate = [](std::uint64_t tokens, std::uint64_t steps) {
+        return Measure{.tokens = tokens, .cursor_steps = steps};
+    };
+    // 4.00 and 4.16 steps a token.
+    expect_no_problems(same_rate_problems({rate(1000, 4000), rate(4000, 16640)}));
+    // 4.00 and 4.24 steps a token.
+    EXPECT_FALSE(same_rate_problems({rate(1000, 4000), rate(4000, 16960)}).empty());
+}
+
+// The bound of a model that does not rescan is 1.15 times its base at every depth, and a bound that
+// rises with the depth is capped at 256 steps a token.
+TEST(ScalingNested, TheBoundOfTheModelIsItsSlackOverTheBaseAndCappedAt256) {
+    const NestModel flat{.shape = Shape::for_then_junk, .base = 5, .per_level = 0};
+    EXPECT_NEAR(allowed_steps_per_token(flat, 1), 5.75, 1e-9);
+    EXPECT_NEAR(allowed_steps_per_token(flat, 64), 5.75, 1e-9);
+    EXPECT_NEAR(allowed_steps_per_token(flat, 256), 5.75, 1e-9);
+    const NestModel malformed{.shape = Shape::malformed_else, .base = 5, .per_level = 0.99};
+    EXPECT_NEAR(allowed_steps_per_token(malformed, 64), 1.15 * (5 + (0.99 * 64)), 1e-9);
+    // 1.15 x (5 + 0.99 x 256) is 297.1, above the cap, and so is every deeper bound.
+    EXPECT_NEAR(allowed_steps_per_token(malformed, 256), 256.0, 1e-9);
+    EXPECT_NEAR(allowed_steps_per_token(malformed, 1000), 256.0, 1e-9);
 }
 
 TEST(ScalingNested, StepsPerTokenStayWithinTheModelOfEachShape) {
