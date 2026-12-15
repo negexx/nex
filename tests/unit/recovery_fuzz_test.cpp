@@ -46,11 +46,13 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -979,23 +981,44 @@ struct SoupDocument {
     return made;
 }
 
+// Whether the soup's JSON document, with every entry of its diagnostics replaced by `entry`, is
+// well formed (the schema is not sampled: only the structure is looked at).
+[[nodiscard]] bool is_well_formed_with_every_entry(const SoupDocument& made,
+                                                   const nlohmann::json& entry) {
+    nlohmann::json document = nlohmann::json::parse(made.json);
+    for (nlohmann::json& one : document["diagnostics"]) {
+        one = entry;
+    }
+    return nex_test::json_is_well_formed(document.dump() + "\n", made.diagnostics, UINT64_MAX);
+}
+
+// The entries of a document that are not what the renderer writes: each must be reported, and none
+// may throw. The entries that this returns are the ones that were not (as text, for the message).
+[[nodiscard]] std::vector<std::string> malformed_entries_not_reported(const SoupDocument& made) {
+    const std::array<nlohmann::json, 4> entries{nlohmann::json(7), nlohmann::json::object(),
+                                                nlohmann::json{{"code", 101}},
+                                                nlohmann::json{{"code", "NX9999"}}};
+    std::vector<std::string> failures;
+    for (const nlohmann::json& entry : entries) {
+        try {
+            if (is_well_formed_with_every_entry(made, entry)) {
+                failures.push_back("accepted: " + entry.dump());
+            }
+        } catch (const std::exception& thrown) {
+            failures.push_back("threw " + std::string{thrown.what()} + ": " + entry.dump());
+        }
+    }
+    return failures;
+}
+
 // A malformed entry of the JSON document is a problem that is reported, not an exception that
 // loses the input.
 TEST(RecoveryFuzzHarness, AMalformedEntryOfTheJsonDocumentIsReportedAndNothingThrows) {
     const SoupDocument made = soup_document();
     ASSERT_GE(made.diagnostics.size(), 2U);
     EXPECT_TRUE(nex_test::json_is_well_formed(made.json, made.diagnostics, UINT64_MAX));
-    const auto well_formed_with_entries = [&made](const nlohmann::json& entry) {
-        nlohmann::json document = nlohmann::json::parse(made.json);
-        for (nlohmann::json& one : document["diagnostics"]) {
-            one = entry;
-        }
-        return nex_test::json_is_well_formed(document.dump() + "\n", made.diagnostics, UINT64_MAX);
-    };
-    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(7)));
-    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(nlohmann::json::object())));
-    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(nlohmann::json{{"code", 101}})));
-    EXPECT_NO_THROW(EXPECT_FALSE(well_formed_with_entries(nlohmann::json{{"code", "NX9999"}})));
+    EXPECT_TRUE(malformed_entries_not_reported(made).empty())
+        << joined(malformed_entries_not_reported(made));
 }
 
 // A document of the right structure that breaks the schema (the version is 2): the schema check is
