@@ -92,7 +92,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 
 ## Punctuation
 
-**Draft.** Prefer the longest valid token. Treat the closing angle brackets of nested generic types contextually. A newline ends a complete statement outside continuation contexts. Continue inside call arguments and array literals, after an unfinished operator other than `>`, before a chained dot and before `->` or `throws` in a declaration header. A closing brace or end of file may finish a statement. Use one statement per line. The exact rules are in [newlines and statement continuation](#newlines-and-statement-continuation) and [ADR 0005](../decisions/0005-statement-continuation.md).
+**Draft.** Prefer the longest valid token. Treat the closing angle brackets of nested generic types contextually. A newline ends a complete statement outside continuation contexts. Continue inside call arguments and array literals, after an unfinished operator other than `>` or `!`, and before a chained dot. A function header may also break before `->` or `throws`. A closing brace or end of file may finish a statement. Use one statement per line. The exact rules are in [newlines and statement continuation](#newlines-and-statement-continuation) and [ADR 0005](../decisions/0005-statement-continuation.md).
 
 | Form | Meaning |
 |---|---|
@@ -2540,7 +2540,7 @@ fn at_fixed() -> u8 {
 
 ## Grammar
 
-**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need, except raw multiline strings, which the feature catalogue labels Core and which this grammar leaves out (ADR 0007). **Later** forms keep a reserved word and have no production.
+**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need, except raw multiline strings, which the feature catalogue labels Core and which this grammar leaves out (ADR 0007). **Later** forms have no production. Some keep a reserved word, and the rest need no new word.
 
 The grammar is hand-written and not machine-checked in slice 1. No parser, grammar tool or compiler has run it on a program, and nothing has tested it for ambiguity, so it can contain mistakes. The slice 3 parser and the conformance corpus are the executable check. The accept and reject lines below are predictions made from the productions by hand, not tool output. A `nex` block in this part shows syntax, so it need not satisfy the semantic rules of the earlier sections.
 
@@ -2709,17 +2709,23 @@ break_item        = line_break | multiline_comment
 multiline_comment = ? a block_comment that contains a line_break ?
 ```
 
-`NL` is a token only where none of the rules below suppresses it. Where a rule suppresses it, the same text is whitespace. A block comment that contains a line break counts as a line break at its position, and blank lines and comment-only lines collapse into the one `NL`.
+`NL` is a token only where no rule below suppresses it. A suppressed break is whitespace. A block comment that contains a line break counts as a line break at its position, and blank lines and comment-only lines collapse into one `NL`.
 
-The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. A `{` pushes a *match body* when a `match` keyword has claimed it, and a plain brace otherwise. Each `match` keyword claims the first later `{` at its own bracket depth that no earlier `match` has claimed and that does not open a `catch` block. A `{` opens a catch block when the token before it is `catch` or the `|` that closes `catch |name|`. So in `match x catch { fallback() } {` the first `{` is the catch block and the second is the match body. The head restriction in the statements section guarantees that no struct literal can sit between a `match` and its body brace at the same depth. A closing bracket pops. A line break between two tokens yields one `NL` unless one of these rules applies. Rule 4 is checked before rule 5.
+A line break between two tokens yields one `NL` unless a rule below suppresses it, and rule 4 is checked before rule 5. The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. A `{` pushes a *match body* when a `match` keyword has claimed it, and a plain brace otherwise. Each `match` keyword claims the first later `{` at its own bracket depth that no earlier `match` has claimed and that does not open a `catch` block. A `{` opens a catch block when the token before it is `catch` or the `|` that closes `catch |name|`. So in `match x catch { fallback() } {` the first `{` is the catch block and the second is the match body. The head restriction in the statements section guarantees that no struct literal can sit between a `match` and its body brace at the same depth. A closing bracket pops.
 
 1. There is no `NL` before the first token or after the last token of a file.
 2. There is no `NL` while the innermost open bracket is `(` or `[`.
 3. There is no `NL` directly after `{` or directly before `}`.
-4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list, because it also closes type argument lists. See [ADR 0005](../decisions/0005-statement-continuation.md).
+4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list, because it also closes type argument lists. `!` is not on it either, because it is only a prefix operator, so a line that ends in `!` ends with an `NL`. See [ADR 0005](../decisions/0005-statement-continuation.md).
 5. There is no `NL` before a line whose first token is `.` (not `..`), unless the innermost open bracket is a match body. A line that starts with `.` inside a match body begins an arm, unless rule 4 already joined it to the line before.
 
-Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and before `->` or `throws` in a function header. A line break anywhere else is a syntax error. The continuation list is closed. In particular `else`, `catch`, `from` and `{` cannot start a continuation line. `>` is not a continuation token, so rule 4 never joins a line to the line before it when that line starts with `>`. Where the innermost open bracket is `(` or `[`, rule 2 suppresses every break, so a type argument list inside a parameter list, a call or an array type may put its closing `>` at the start of a line. Everywhere else, including the top level of a module and inside a `{` block, a break before `>` yields an `NL`, and no production accepts an `NL` there. That is a syntax error (NX0102), reported at the line that the `NL` ends, which is the line of the last argument. A type argument list can always break after `<` or after a comma, because both are continuation tokens.
+Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and in a function header before `->` or `throws`. Anywhere else an `NL` is a syntax error. `else`, `catch` and `from` cannot start a continuation line. After `=>` in a match arm, or after `catch`, the next line may start with `{`, because an arm body and a `catch` fallback can be blocks. Elsewhere a `{` that starts a line begins a block statement, where a statement may start, and is otherwise a syntax error, as in `fn f()` followed by `{`.
+
+A line that starts with `>` joins the line before only inside `(` or `[`, where rule 2 suppresses every break, or after a `,` (rule 4). Only the trailing comma of a `generics` list makes the join parse, since `type_args` has no trailing comma (see [type syntax](#type-syntax)). Everywhere else, including the top level of a module and inside a `{` block, the break before `>` yields an `NL`, which no production accepts. That is a syntax error (NX0102), reported at the line that the `NL` ends. A type argument list can always break after `<` or after a comma, because both are continuation tokens.
+
+A line that ends in `>` ends the statement, unless the next line starts with `.` outside a match body. Rule 5 then joins the lines, so a leading `.` suppresses the break after `>`.
+
+In a function header an `NL` is accepted only before `->` and before `throws`, and only when the lexer emitted it. Rules 2 and 4 suppress the breaks inside the parentheses and after `,`, `->` and `from`. A break before `from` or before `{` is a syntax error.
 
 ```nex
 fn f(x: View<u8
@@ -2760,6 +2766,32 @@ match x {
     .a => foo
         .bar()                 // error: in a match body this line begins an arm, and it has no =>
 }
+```
+
+The boundary cases of the rules above are these.
+
+```nex
+let ok = a >
+    .b                         // accepted: rule 5 joins the line, so this is a > .b
+load() catch
+{
+    return
+}
+match x {
+    .a =>
+    {
+        foo()
+    }
+}
+```
+
+```text
+let ok = a >
+b                              // error: the break after > yields an NL
+let x = !
+    y                          // error: ! is not a continuation token, so the break after it yields an NL
+load() catch |err|
+{ return }                     // error: | is not a continuation token, so the break before { yields an NL
 ```
 
 Two accepted cases surprise. A `return` or `throw` followed by a line that starts with `.` takes that line as its operand, because rule 5 joins the lines. A bare `return` followed by such a line is therefore not a bare return.
@@ -2852,7 +2884,7 @@ impl_decl      = "impl" path "for" type
 list_sep       = "," | NL
 ```
 
-A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax and no methods. A payload case lists the payload types in parentheses. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype.
+A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax and no methods. A payload case lists the payload types in parentheses. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype, and their `generics` list takes the trailing comma that `type_args` lacks (see [type syntax](#type-syntax)).
 
 The `nex` block below shows syntax only. Its examples need not satisfy the semantic rules of the earlier sections. Here `File` is not the library `File`, `Handle` and `max_retries` are not declared, and `struct File: Closable` together with `impl Closable for File { }` shows two ways to state conformance that one program would not combine.
 
@@ -2922,8 +2954,8 @@ result        = "->" type [ from_clause ]
 from_clause   = "from" ( IDENT | "self" )                      (* Prototype *)
 throws_clause = "throws" "(" type ")"
 generics      = "<" generic_param { "," generic_param } [ "," ] ">"     (* Prototype *)
-generic_param = IDENT [ ":" constraint { "+" constraint } ]
-constraint    = path
+generic_param = IDENT [ ":" constraint { "+" constraint } ]     (* Prototype *)
+constraint    = path                                             (* Prototype *)
 ```
 
 A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule, decided in [ADR 0005](../decisions/0005-statement-continuation.md#resolved-cases). A line cannot start with `from` or `{`. The `from` clause names one parameter or `self`. Its semantic rules are in [ADR 0006](../decisions/0006-origin-clause.md).
@@ -2997,11 +3029,11 @@ static fn t() -> View<u8> from self { }                        // origin error i
 ```ebnf
 type       = named_type | array_type
 named_type = path [ type_args ]
-type_args  = "<" type { "," type } ">"
+type_args  = "<" type { "," type } ">"                          (* no trailing comma, unlike generics *)
 array_type = "[" type ";" expr "]"
 ```
 
-`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar. A type argument list may put its closing `>` at the start of a line only where newline rule 2 suppresses the break, which is inside `(` or `[` (see [newlines and statement continuation](#newlines-and-statement-continuation)).
+`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar. A type argument list may put its closing `>` at the start of a line only inside `(` or `[`, where newline rule 2 suppresses the break (see [newlines and statement continuation](#newlines-and-statement-continuation)). `type_args` has no trailing comma, unlike `generics`. So `fn f<T,` followed by a line `>() { }` parses, and `Option<View<u8>,` followed by a line `>` is a syntax error, reported at that `>`.
 
 ```nex
 View<u8>
@@ -3018,6 +3050,8 @@ View<>                           // error: empty argument list
 [u8]                             // error: a fixed array needs a length. A slice is a View
 [u8; ]                           // error: missing length
 View<u8                          // error: unclosed
+Option<View<u8>,
+>                                // error: type_args has no trailing comma
 (u8, u8)                         // error: tuples are not in the first grammar
 ```
 
@@ -3208,7 +3242,7 @@ _
 
 ```ebnf
 attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]     (* Prototype *)
-attr_arg  = path | INT_LIT | STRING_LIT
+attr_arg  = path | INT_LIT | STRING_LIT                       (* Prototype *)
 ```
 
 An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first version knows two attributes: `@repr(C)` on a struct or an enum, and `@export(C)` on a function. An attribute with any other name is rejected (NX0301), reported at the attribute. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later. The first version does not know them either, so each is NX0301 there, and the `@derive(Copy)` row of [copy types](#copy-types) describes a planned spelling. **Prototype.** Checking where a known attribute may appear, and what its argument may be, is not specified here. The corpus has one attribute program, an unknown attribute name (NX0301), and none for where a known attribute may appear.
@@ -3245,14 +3279,14 @@ struct Header { length: u8 }
 
 - Tuples and destructuring, `if let`, list patterns, literal, or and guard patterns. The catalogue lists destructuring, `if let` and list patterns as Prototype and spells only the list pattern `[first, ..rest]`. The first grammar leaves all of them out because the first slices need only enum case patterns, which is a Draft cut.
 - Explicit generic arguments in calls, value parameters in generic declarations such as `FixedBuffer<T, n>`, and `where` clauses.
-- Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe`, `comptime for` and `comptime fn`. These are Later and appear only in the reserved-word list. `comptime if` is Prototype in the catalogue, and the first grammar leaves it out because the first slices need only `comptime assert`.
+- Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe`, `comptime for` and `comptime fn`. These are Later and have no production. `async`, `dyn`, reflection (`meta`) and `unsafe` have reserved words. Closures and lazy iterators need no new word, and `comptime for` and `comptime fn` use the keyword `comptime`. `comptime if` is Prototype in the catalogue, and the first grammar leaves it out because the first slices need only `comptime assert`.
 - Named call arguments, declared `init`, default parameters and the `struct Point(x: f32, y: f32)` shorthand.
 - Loops other than `for` over a range, and bitwise or shift operators.
 - String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
 
 ### Lexical and syntax errors
 
-**Draft.** A malformed token is rejected (NX0101). Any other violation of the productions, such as a line break the grammar does not allow, a keyword or reserved word used as a name, or `from` with more than one name, is a syntax error (NX0102). An expression statement that is not a call is NX0103 (see [statements](#statements)). In the text blocks of this Grammar part, a line marked `// error` with no code is NX0102.
+**Draft.** A malformed token is rejected (NX0101). Any other violation of the productions, such as a line break the grammar does not allow, a keyword or reserved word used as a name, or `from` with more than one name, is a syntax error (NX0102). An expression statement must be a call, a call followed by `?` or `catch`, or a `match`, and any other one is NX0103 (see [statements](#statements)). In the text blocks of this Grammar part, a line marked `// error` with no code is NX0102.
 
 An NX0102 diagnostic is reported at the line of the first token that cannot continue the parse. A line break counts as a token on the line it ends, and the end of the file counts as a token on the last line. A multi-line construct reports the line of that token, not the line where the construct starts. For the head restriction (see [statements](#statements)), the first such token is the first one that makes the head ill-formed. In `if p == Point { x: 1 } {` the head is `p == Point`, the first `{` opens the body, `x` starts a statement, and the `:` after it cannot continue that statement, so the diagnostic is reported at the `:`.
 
@@ -3312,14 +3346,14 @@ Rules that exist because an example needed them. Each was found while deriving t
 
 ### Left recursion and precedence
 
-No production is left-recursive. Each binary level is written as a loop, `lower { op lower }`, and `postfix_expr` is `primary { suffix }`, so no production begins with itself. The only cycles run from `expr` down to `primary` and back through `"(" expr ")"`, `array_literal` or `match_expr`, and each of those starts with a terminal before it re-enters `expr`. `block`, `type`, `pattern` and `statement` recurse the same way, through `{`, `[`, `<` or `(`. Prefix `unary_expr` and `if_stmt` recurse after a terminal, so they are right recursion. Precedence comes from the nesting of the levels. A Pratt parser in slice 3 can implement the same levels with the binding powers in the table. The loops become left-associative infix operators. `cmp_expr` takes one optional operator, so a second comparison is a syntax error.
+No production is left-recursive. The binary levels are loops, `lower { op lower }`, and `postfix_expr` is `primary { suffix }`, so no production reaches itself without consuming a token. Precedence comes from the nesting of the levels. A Pratt parser in slice 3 can implement the same levels with the binding powers in the table, with the loops as left-associative infix operators. `cmp_expr` takes one optional operator, so a second comparison is a syntax error.
 
 ### Labels at a glance
 
 | Label | Productions |
 |---|---|
 | Core | Everything not listed below, including bindings, functions, structs, enums, `type`, `match`, `?`, `throws`, `_ =`, tests, interfaces with declared conformance, array types and literals |
-| Prototype | `from_clause`, `generics` and `constraint`, the `subscript` range form, `bound` with `^`, the spread `element`, `fn_body` with `=>`, `impl_decl`, `attribute` |
+| Prototype | `from_clause`, `generics`, `generic_param` and `constraint`, the `subscript` range form, `bound` with `^`, the spread `element`, `fn_body` with `=>`, `impl_decl`, `attribute` and `attr_arg` |
 | Draft | Choices this grammar makes where no document fixes the spelling. They include digit-separator placement, the whitespace and escape sets, comparison non-associativity, `catch` and its capture, imports, the head restriction, the `for _` binding and the restriction of expression statements |
 
 ## Appendix: Stub declarations the corpus assumes
