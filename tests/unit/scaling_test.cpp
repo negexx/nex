@@ -587,14 +587,6 @@ constexpr std::array<Shape, 9> kShapes{
     std::unreachable();
 }
 
-[[nodiscard]] std::string repeated_text(std::size_t count, std::string_view piece) {
-    std::string text;
-    for (std::size_t index = 0; index < count; ++index) {
-        text += piece;
-    }
-    return text;
-}
-
 // The opener and the closer of the level `level` of the mixed shape: an if (closed by an else with
 // a value), a for, or a bare block (closed by a junk token that fails the statement after it).
 [[nodiscard]] constexpr std::string_view mixed_opener(std::size_t level) noexcept {
@@ -612,26 +604,33 @@ constexpr std::array<Shape, 9> kShapes{
     return level % 3 == 0 ? "} else 1\n" : "} junk\n";
 }
 
-[[nodiscard]] std::string shape_text(Shape shape, std::size_t depth, std::size_t inner_lines) {
-    const std::string inner = repeated_text(inner_lines, "g(1, 2, 3)\n");
+// The text of a shape at `depth` levels, around `inner_lines` lines of calls. `for_opener` is the
+// header of each level of the for shape: the valid one is a range (the default), and the negative
+// test gives one that fails at its first level.
+[[nodiscard]] std::string shape_text(Shape shape, std::size_t depth, std::size_t inner_lines,
+                                     std::string_view for_opener = "for x in 0..n {\n") {
+    // `piece` repeated `count` times, through repeat_each of storage_workloads.hpp.
+    const auto times = [](std::size_t count, std::string_view piece) {
+        return nex_test::repeat_each(count, [piece](std::size_t) { return std::string{piece}; });
+    };
+    const std::string inner = times(inner_lines, "g(1, 2, 3)\n");
     switch (shape) {
         case Shape::for_then_junk:
-            return "fn f() {\n" + repeated_text(depth, "for x in 0..n {\n") + inner +
-                   repeated_text(depth, "} junk\n") + "}\n";
+            return "fn f() {\n" + times(depth, for_opener) + inner + times(depth, "} junk\n") +
+                   "}\n";
         case Shape::block_then_junk:
-            return "fn f() {\n" + repeated_text(depth, "{\n") + inner +
-                   repeated_text(depth, "} junk\n") + "}\n";
+            return "fn f() {\n" + times(depth, "{\n") + inner + times(depth, "} junk\n") + "}\n";
         case Shape::catch_then_junk:
-            return "fn f() {\n" + repeated_text(depth, "let a = g() catch {\n") + inner +
-                   repeated_text(depth, "} junk\n") + "}\n";
+            return "fn f() {\n" + times(depth, "let a = g() catch {\n") + inner +
+                   times(depth, "} junk\n") + "}\n";
         case Shape::match_arm_then_junk:
-            return "fn f() {\n" + repeated_text(depth, "match z {\n.a => {\n") + inner +
-                   repeated_text(depth, "} } junk\n") + "}\n";
+            return "fn f() {\n" + times(depth, "match z {\n.a => {\n") + inner +
+                   times(depth, "} } junk\n") + "}\n";
         case Shape::unclosed_if:
-            return "fn f() {\n" + repeated_text(depth, "if a {\n") + inner + "fn ok() { }\n";
+            return "fn f() {\n" + times(depth, "if a {\n") + inner + "fn ok() { }\n";
         case Shape::malformed_else:
-            return "fn f() {\n" + repeated_text(depth, "if a {\n") + inner +
-                   repeated_text(depth, "} else $\n") + "}\n";
+            return "fn f() {\n" + times(depth, "if a {\n") + inner + times(depth, "} else $\n") +
+                   "}\n";
         case Shape::mixed_levels: {
             std::string text = "fn f() {\n";
             for (std::size_t level = 0; level < depth; ++level) {
@@ -644,15 +643,72 @@ constexpr std::array<Shape, 9> kShapes{
             return text + "}\n";
         }
         case Shape::call_arguments:
-            return "fn f() {\n    x = " + repeated_text(depth, "g(") + "\n" +
-                   repeated_text(inner_lines, "        1,\n") + "        2" +
-                   repeated_text(depth, ")") + " junk\n}\n";
+            return "fn f() {\n    x = " + times(depth, "g(") + "\n" +
+                   times(inner_lines, "        1,\n") + "        2" + times(depth, ")") +
+                   " junk\n}\n";
         case Shape::struct_literal:
-            return "fn f() {\n    x = " + repeated_text(depth, "S { a: ") + "\n" +
-                   repeated_text(inner_lines, "        b: 1,\n") + "        c: 2" +
-                   repeated_text(depth, " }") + " junk\n}\n";
+            return "fn f() {\n    x = " + times(depth, "S { a: ") + "\n" +
+                   times(inner_lines, "        b: 1,\n") + "        c: 2" + times(depth, " }") +
+                   " junk\n}\n";
     }
     std::unreachable();
+}
+
+// The regions and the diagnostics a shape shows at a depth, as measured with 2,000 inner lines. The
+// depth guard stops every nest at nex::kMaxDepth levels, and a shape that takes two levels a nest
+// stops at half of them (the match arm and the catch, as measured). The facts are exact: a shape
+// that rescanned, or that failed at a level it should not, would show other regions or diagnostics.
+struct ShapeFacts {
+    std::size_t regions;
+    std::size_t diagnostics;
+};
+
+[[nodiscard]] ShapeFacts expected_facts(Shape shape, std::size_t depth) noexcept {
+    const std::size_t levels = std::min<std::size_t>(depth, nex::kMaxDepth);
+    const std::size_t nests = std::min<std::size_t>(depth, nex::kMaxDepth / 2);
+    switch (shape) {
+        case Shape::for_then_junk:
+        case Shape::block_then_junk:
+            // Every level is a region, and only the innermost failure is a diagnostic.
+            return {.regions = levels, .diagnostics = 1};
+        case Shape::catch_then_junk:
+            return {.regions = nests, .diagnostics = 1};
+        case Shape::match_arm_then_junk:
+            return {.regions = nests, .diagnostics = nests};
+        case Shape::unclosed_if: {
+            // The next item closes the nest, so one region, and two once the guard is reached.
+            const std::size_t regions = depth < nex::kMaxDepth ? 1 : 2;
+            return {.regions = regions, .diagnostics = regions};
+        }
+        case Shape::malformed_else:
+            // One diagnostic per `$`, and one more where the guard is reached.
+            return {.regions = levels, .diagnostics = depth < nex::kMaxDepth ? depth : depth + 1};
+        case Shape::mixed_levels:
+            // The if levels (one in three) each give a diagnostic at their else.
+            return {.regions = levels, .diagnostics = (levels + 2) / 3};
+        case Shape::call_arguments:
+        case Shape::struct_literal:
+            // One failing statement holds the whole nest: one region, one diagnostic.
+            return {.regions = 1, .diagnostics = 1};
+    }
+    std::unreachable();
+}
+
+// The regions and the diagnostics of one parse, against the facts of its shape at the depth.
+[[nodiscard]] std::vector<std::string> facts_problems(Shape shape, std::size_t depth,
+                                                      const Measure& one) {
+    const ShapeFacts expected = expected_facts(shape, depth);
+    std::vector<std::string> problems;
+    if (one.regions != expected.regions) {
+        problems.push_back(std::format("{} at depth {}: {} regions, expected {}", shape_name(shape),
+                                       depth, one.regions, expected.regions));
+    }
+    if (one.diagnostics != expected.diagnostics) {
+        problems.push_back(std::format("{} at depth {}: {} diagnostics, expected {}",
+                                       shape_name(shape), depth, one.diagnostics,
+                                       expected.diagnostics));
+    }
+    return problems;
 }
 
 // The depths of the table, and the lines of the body (about 2,000, as in recovery_scaling_test).
@@ -765,8 +821,23 @@ TEST(ScalingNested, StepsPerTokenStayWithinTheModelOfEachShape) {
             print_shape_row(model.shape, depth, one, allowed);
             EXPECT_LE(steps_per_token(one), allowed);
             EXPECT_GE(one.diagnostics, 1U);
+            expect_no_problems(facts_problems(model.shape, depth, one));
         }
     }
+}
+
+// A `for` whose header is `for x in y {` fails at its first level (NX0102 at the brace: the header
+// needs a range). Its regions and diagnostics are not the facts of the valid shape, so the facts
+// report it: a shape that is rejected at its first level is not the shape that the gate measures.
+TEST(ScalingNested, TheFactsReportAShapeThatFailsAtItsFirstLevel) {
+    constexpr std::size_t kDepth = 16;
+    const Measure valid = measure(shape_text(Shape::for_then_junk, kDepth, kNestInnerLines));
+    expect_no_problems(facts_problems(Shape::for_then_junk, kDepth, valid));
+    const Measure broken =
+        measure(shape_text(Shape::for_then_junk, kDepth, kNestInnerLines, "for x in y {\n"));
+    std::println("for-then-junk with `for x in y {{` at D = {}: {} regions, {} diagnostics", kDepth,
+                 broken.regions, broken.diagnostics);
+    EXPECT_FALSE(facts_problems(Shape::for_then_junk, kDepth, broken).empty());
 }
 
 TEST(ScalingNested, EachShapeIsLinearInTheFileAtDepth64) {
