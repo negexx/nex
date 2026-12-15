@@ -70,6 +70,48 @@ struct Entry {
     std::unreachable();
 }
 
+[[nodiscard]] constexpr std::string_view unary_text(nex::UnaryOp op) noexcept {
+    switch (op) {
+        case nex::UnaryOp::negate:
+            return "-";
+        case nex::UnaryOp::logical_not:
+            return "!";
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] constexpr std::string_view binary_text(nex::BinaryOp op) noexcept {
+    switch (op) {
+        case nex::BinaryOp::multiply:
+            return "*";
+        case nex::BinaryOp::divide:
+            return "/";
+        case nex::BinaryOp::remainder:
+            return "%";
+        case nex::BinaryOp::add:
+            return "+";
+        case nex::BinaryOp::subtract:
+            return "-";
+        case nex::BinaryOp::equal:
+            return "==";
+        case nex::BinaryOp::not_equal:
+            return "!=";
+        case nex::BinaryOp::less:
+            return "<";
+        case nex::BinaryOp::less_equal:
+            return "<=";
+        case nex::BinaryOp::greater:
+            return ">";
+        case nex::BinaryOp::greater_equal:
+            return ">=";
+        case nex::BinaryOp::logical_and:
+            return "&&";
+        case nex::BinaryOp::logical_or:
+            return "||";
+    }
+    std::unreachable();
+}
+
 // The text of a span, or nothing when the span does not lie in the text (a planted tree).
 [[nodiscard]] std::string_view spelling(std::string_view text, Span span) noexcept {
     if (span.begin > span.end || span.end > text.size()) {
@@ -192,6 +234,28 @@ private:
         out_ += '\n';
     }
 
+    // Queues an expression as a child of an entry, unless its label is left out.
+    void child(Entry& entry, std::string_view label, ExprId id) const {
+        if (shown(label)) {
+            entry.children.emplace_back(id);
+        }
+    }
+
+    // The shape of a subscript: L and U stand for the bounds, ^ for from-end, .. for a range.
+    [[nodiscard]] static std::string subscript_text(const nex::Subscript& subscript) {
+        std::string text;
+        if (subscript.lower.has_value()) {
+            text += subscript.lower_from_end ? "^L" : "L";
+        }
+        if (subscript.is_range) {
+            text += "..";
+        }
+        if (subscript.upper.has_value()) {
+            text += subscript.upper_from_end ? "^U" : "U";
+        }
+        return text;
+    }
+
     // Adds " label=value" to the line of an entry, unless the label is left out.
     void field(Entry& entry, std::string_view label, std::string_view value) const {
         if (shown(label)) {
@@ -228,6 +292,15 @@ private:
     }
 
     static void describe(const nex::ErrorDecl&, Entry&) {}
+
+    void describe(const nex::ConstDecl& constant, Entry& entry) const {
+        field(entry, "pub", constant.pub ? "true" : "false");
+        field(entry, "name", name_at(constant.name));
+        if (constant.type.has_value() && shown("type")) {
+            entry.children.emplace_back(*constant.type);
+        }
+        child(entry, "init", constant.init);
+    }
 
     void describe(const nex::NamedType& named, Entry& entry) const {
         field(entry, "path", names_of(named.path));
@@ -266,6 +339,106 @@ private:
     }
 
     static void describe(const nex::ErrorExpr&, Entry&) {}
+
+    static void describe(const nex::SelfExpr&, Entry&) {}
+
+    void describe(const nex::ContextCase& context_case, Entry& entry) const {
+        field(entry, "name", name_at(context_case.name));
+    }
+
+    void describe(const nex::Paren& paren, Entry& entry) const {
+        child(entry, "inner", paren.inner);
+    }
+
+    void describe(const nex::Unary& unary, Entry& entry) const {
+        field(entry, "op", unary_text(unary.op));
+        child(entry, "operand", unary.operand);
+    }
+
+    void describe(const nex::Binary& binary, Entry& entry) const {
+        field(entry, "op", binary_text(binary.op));
+        child(entry, "lhs", binary.lhs);
+        child(entry, "rhs", binary.rhs);
+    }
+
+    void describe(const nex::Call& call, Entry& entry) const {
+        child(entry, "callee", call.callee);
+        if (!shown("args")) {
+            return;
+        }
+        if (!tree().contains(call.args)) {
+            entry.line += " args=<bad list>";
+            return;
+        }
+        const std::span<const ExprId> arguments = tree().list(call.args);
+        entry.line += std::format(" args={}", arguments.size());
+        for (const ExprId argument : arguments) {
+            entry.children.emplace_back(argument);
+        }
+    }
+
+    void describe(const nex::Index& index, Entry& entry) const {
+        child(entry, "base", index.base);
+        const nex::Subscript& subscript = index.subscript;
+        field(entry, "subscript", subscript_text(subscript));
+        if (subscript.lower.has_value()) {
+            child(entry, "lower", *subscript.lower);
+        }
+        if (subscript.upper.has_value()) {
+            child(entry, "upper", *subscript.upper);
+        }
+    }
+
+    void describe(const nex::Member& member, Entry& entry) const {
+        child(entry, "base", member.base);
+        field(entry, "name", name_at(member.name));
+    }
+
+    void describe(const nex::Propagate& propagate, Entry& entry) const {
+        child(entry, "operand", propagate.operand);
+    }
+
+    void describe(const nex::ArrayLiteral& array, Entry& entry) const {
+        if (!shown("elements")) {
+            return;
+        }
+        if (!tree().contains(array.elements)) {
+            entry.line += " elements=<bad list>";
+            return;
+        }
+        std::string kinds{"["};
+        for (const nex::ArrayElement element : tree().list(array.elements)) {
+            kinds += kinds.size() > 1U ? "," : "";
+            kinds += element.spread ? "spread" : "value";
+            entry.children.emplace_back(element.value);
+        }
+        entry.line += std::format(" elements={}]", kinds);
+    }
+
+    void describe(const nex::StructLiteral& literal, Entry& entry) const {
+        field(entry, "path", names_of(literal.path));
+        if (!shown("fields")) {
+            return;
+        }
+        if (!tree().contains(literal.fields)) {
+            entry.line += " fields=<bad list>";
+            return;
+        }
+        std::string names{"["};
+        for (const nex::FieldInit field_init : tree().list(literal.fields)) {
+            names += names.size() > 1U ? "," : "";
+            names += name_at(field_init.name);
+            entry.children.emplace_back(field_init.value);
+        }
+        entry.line += std::format(" fields={}]", names);
+    }
+
+    void describe(const nex::CatchExpr& catch_expr, Entry& entry) const {
+        child(entry, "lhs", catch_expr.lhs);
+        field(entry, "capture",
+              catch_expr.capture.has_value() ? name_at(*catch_expr.capture) : "none");
+        child(entry, "handler", catch_expr.handler);
+    }
 
     static void describe(const nex::ErrorStmt&, Entry&) {}
 

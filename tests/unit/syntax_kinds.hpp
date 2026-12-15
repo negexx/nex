@@ -20,12 +20,12 @@
 namespace nex_test {
 
 static_assert(
-    std::variant_size_v<nex::DeclData> == 3,
+    std::variant_size_v<nex::DeclData> == 4,
     "DeclData changed: add kind_of, children, digest_data and describe for it (syntax_kinds.hpp)");
 static_assert(
     std::variant_size_v<nex::TypeData> == 3,
     "TypeData changed: add kind_of, children, digest_data and describe for it (syntax_kinds.hpp)");
-static_assert(std::variant_size_v<nex::ExprData> == 3,
+static_assert(std::variant_size_v<nex::ExprData> == 15,
               "ExprData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
 static_assert(std::variant_size_v<nex::StmtData> == 1,
               "StmtData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
@@ -45,6 +45,10 @@ static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorDecl&) noexcept {
     return "ErrorDecl";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ConstDecl&) noexcept {
+    return "ConstDecl";
 }
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::NamedType&) noexcept {
@@ -67,6 +71,42 @@ static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorExpr&) noexcept {
     return "ErrorExpr";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::SelfExpr&) noexcept {
+    return "SelfExpr";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ContextCase&) noexcept {
+    return "ContextCase";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Paren&) noexcept { return "Paren"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Unary&) noexcept { return "Unary"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Binary&) noexcept { return "Binary"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Call&) noexcept { return "Call"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Index&) noexcept { return "Index"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Member&) noexcept { return "Member"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Propagate&) noexcept {
+    return "Propagate";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ArrayLiteral&) noexcept {
+    return "ArrayLiteral";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::StructLiteral&) noexcept {
+    return "StructLiteral";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::CatchExpr&) noexcept {
+    return "CatchExpr";
 }
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorStmt&) noexcept {

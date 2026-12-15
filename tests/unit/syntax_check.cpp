@@ -242,7 +242,10 @@ public:
           patterns_{.seen = std::vector<bool>(syntax.pattern_count(), false)},
           segments_used_{unclaimed<nex::SegmentKind>(syntax)},
           type_args_used_{unclaimed<nex::TypeArgKind>(syntax)},
-          import_items_used_{unclaimed<nex::ImportItemKind>(syntax)} {}
+          import_items_used_{unclaimed<nex::ImportItemKind>(syntax)},
+          call_args_used_{unclaimed<nex::CallArgKind>(syntax)},
+          array_elements_used_{unclaimed<nex::ArrayElementKind>(syntax)},
+          field_inits_used_{unclaimed<nex::FieldInitKind>(syntax)} {}
 
     [[nodiscard]] std::vector<std::string> run() {
         check_items();
@@ -347,6 +350,14 @@ private:
 
     static void children(const nex::ErrorDecl&, Group&) {}
 
+    void children(const nex::ConstDecl& constant, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, constant.name);
+        if (constant.type.has_value()) {
+            node_child(group, *constant.type);
+        }
+        node_child(group, constant.init);
+    }
+
     void children(const nex::NamedType& named, Group& group) {
         segments(named.path, group);
         if (!claim(type_args_used_, named.type_args, group.owner, group.span.begin)) {
@@ -372,6 +383,94 @@ private:
     void children(const nex::PathExpr& path, Group& group) { segments(path.path, group); }
 
     static void children(const nex::ErrorExpr&, Group&) {}
+
+    static void children(const nex::SelfExpr&, Group&) {}
+
+    void children(const nex::ContextCase& context_case, Group& group) {
+        span_child(group, Subject{.kind = "case name", .index = std::nullopt}, context_case.name);
+    }
+
+    void children(const nex::Paren& paren, Group& group) { node_child(group, paren.inner); }
+
+    void children(const nex::Unary& unary, Group& group) { node_child(group, unary.operand); }
+
+    void children(const nex::Binary& binary, Group& group) {
+        node_child(group, binary.lhs);
+        node_child(group, binary.rhs);
+    }
+
+    void children(const nex::Call& call, Group& group) {
+        node_child(group, call.callee);
+        if (!claim(call_args_used_, call.args, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::ExprId argument : tree().list(call.args)) {
+            node_child(group, argument);
+        }
+    }
+
+    // The bounds come in source order, the lower one first. A from-end flag with no bound, and a
+    // subscript with no bound and no range, are not what the parser makes.
+    void children(const nex::Index& index, Group& group) {
+        node_child(group, index.base);
+        const nex::Subscript& subscript = index.subscript;
+        if ((subscript.lower_from_end && !subscript.lower.has_value()) ||
+            (subscript.upper_from_end && !subscript.upper.has_value())) {
+            report(group.owner, group.span.begin,
+                   "has a from-end flag for a bound that is not there");
+        }
+        if (!subscript.is_range && !subscript.lower.has_value()) {
+            report(group.owner, group.span.begin, "is neither a range nor a bound");
+        }
+        if (!subscript.is_range && subscript.upper.has_value()) {
+            report(group.owner, group.span.begin, "has an upper bound and is no range");
+        }
+        if (subscript.lower.has_value()) {
+            node_child(group, *subscript.lower);
+        }
+        if (subscript.upper.has_value()) {
+            node_child(group, *subscript.upper);
+        }
+    }
+
+    void children(const nex::Member& member, Group& group) {
+        node_child(group, member.base);
+        span_child(group, Subject{.kind = "member name", .index = std::nullopt}, member.name);
+    }
+
+    void children(const nex::Propagate& propagate, Group& group) {
+        node_child(group, propagate.operand);
+    }
+
+    void children(const nex::ArrayLiteral& array, Group& group) {
+        if (!claim(array_elements_used_, array.elements, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::ArrayElement element : tree().list(array.elements)) {
+            node_child(group, element.value);
+        }
+    }
+
+    void children(const nex::StructLiteral& literal, Group& group) {
+        segments(literal.path, group);
+        if (!claim(field_inits_used_, literal.fields, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::FieldInit field_init : tree().list(literal.fields)) {
+            span_child(group, Subject{.kind = "field name", .index = std::nullopt},
+                       field_init.name);
+            node_child(group, field_init.value);
+        }
+    }
+
+    void children(const nex::CatchExpr& catch_expr, Group& group) {
+        node_child(group, catch_expr.lhs);
+        if (catch_expr.capture.has_value()) {
+            span_child(group, Subject{.kind = "catch capture", .index = std::nullopt},
+                       *catch_expr.capture);
+        }
+        node_child(group, catch_expr.handler);
+    }
 
     static void children(const nex::ErrorStmt&, Group&) {}
 
@@ -566,13 +665,16 @@ private:
     }
 
     // Every element of a pool is named by a node: the coverage of the reached handles is total.
-    // The three pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
+    // The six pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
     void check_pools() {
-        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 3,
+        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 6,
                       "a pool of the tree has no coverage check in syntax_check.cpp");
         report_orphans<nex::SegmentKind>(segments_used_, "path segment");
         report_orphans<nex::TypeArgKind>(type_args_used_, "type argument");
         report_orphans<nex::ImportItemKind>(import_items_used_, "import item");
+        report_orphans<nex::CallArgKind>(call_args_used_, "call argument");
+        report_orphans<nex::ArrayElementKind>(array_elements_used_, "array element");
+        report_orphans<nex::FieldInitKind>(field_inits_used_, "field initializer");
     }
 
     template <typename Kind>
@@ -599,6 +701,18 @@ private:
 
     [[nodiscard]] std::uint32_t offset_of(TypeId id) const {
         return tree().contains(id) ? tree().type(id).span.begin : 0U;
+    }
+
+    [[nodiscard]] std::uint32_t offset_of(nex::ExprId id) const {
+        return tree().contains(id) ? tree().expr(id).span.begin : 0U;
+    }
+
+    [[nodiscard]] std::uint32_t offset_of(const nex::ArrayElement& element) const {
+        return offset_of(element.value);
+    }
+
+    [[nodiscard]] static std::uint32_t offset_of(const nex::FieldInit& field_init) noexcept {
+        return field_init.name.begin;
     }
 
     [[nodiscard]] NodeInfo info(DeclId id) const { return info_of(tree().decl(id), id.index); }
@@ -645,6 +759,9 @@ private:
     std::vector<bool> segments_used_;
     std::vector<bool> type_args_used_;
     std::vector<bool> import_items_used_;
+    std::vector<bool> call_args_used_;
+    std::vector<bool> array_elements_used_;
+    std::vector<bool> field_inits_used_;
     std::vector<Deferred> deferred_;
     std::vector<std::uint32_t> typed_ends_;
     std::vector<Work> stack_;
@@ -816,6 +933,18 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::TypeAlias& alias,
 
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorDecl&, std::vector<Work>&) {}
 
+void digest_data(Digest& hash, const SyntaxTree&, const nex::ConstDecl& constant,
+                 std::vector<Work>& stack) {
+    hash.number(constant.pub ? 1U : 0U);
+    hash.span(constant.name);
+    hash.number(constant.type.has_value() ? 1U : 0U);
+    // The type comes off the stack first, then the initializer.
+    stack.emplace_back(constant.init);
+    if (constant.type.has_value()) {
+        stack.emplace_back(*constant.type);
+    }
+}
+
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::NamedType& named,
                  std::vector<Work>& stack) {
     digest_path(hash, tree, named.path);
@@ -845,6 +974,104 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::PathExpr& path
 }
 
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorExpr&, std::vector<Work>&) {}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::SelfExpr&, std::vector<Work>&) {}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::ContextCase& context_case,
+                 std::vector<Work>&) {
+    hash.span(context_case.name);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::Paren& paren, std::vector<Work>& stack) {
+    stack.emplace_back(paren.inner);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Unary& unary,
+                 std::vector<Work>& stack) {
+    hash.number(static_cast<std::uint64_t>(unary.op));
+    stack.emplace_back(unary.operand);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Binary& binary,
+                 std::vector<Work>& stack) {
+    hash.number(static_cast<std::uint64_t>(binary.op));
+    // The left operand comes off the stack first.
+    stack.emplace_back(binary.rhs);
+    stack.emplace_back(binary.lhs);
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Call& call,
+                 std::vector<Work>& stack) {
+    const std::span<const nex::ExprId> arguments = tree.list(call.args);
+    hash.number(arguments.size());
+    for (const nex::ExprId argument : std::views::reverse(arguments)) {
+        stack.emplace_back(argument);
+    }
+    stack.emplace_back(call.callee);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Index& index,
+                 std::vector<Work>& stack) {
+    const nex::Subscript& subscript = index.subscript;
+    hash.number(subscript.lower.has_value() ? 1U : 0U);
+    hash.number(subscript.upper.has_value() ? 1U : 0U);
+    hash.number(subscript.lower_from_end ? 1U : 0U);
+    hash.number(subscript.upper_from_end ? 1U : 0U);
+    hash.number(subscript.is_range ? 1U : 0U);
+    // The base comes off the stack first, then the lower bound, then the upper one.
+    if (subscript.upper.has_value()) {
+        stack.emplace_back(*subscript.upper);
+    }
+    if (subscript.lower.has_value()) {
+        stack.emplace_back(*subscript.lower);
+    }
+    stack.emplace_back(index.base);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Member& member,
+                 std::vector<Work>& stack) {
+    hash.span(member.name);
+    stack.emplace_back(member.base);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::Propagate& propagate,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(propagate.operand);
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::ArrayLiteral& array,
+                 std::vector<Work>& stack) {
+    const std::span<const nex::ArrayElement> elements = tree.list(array.elements);
+    hash.number(elements.size());
+    for (const nex::ArrayElement element : std::views::reverse(elements)) {
+        hash.number(element.spread ? 1U : 0U);
+        stack.emplace_back(element.value);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::StructLiteral& literal,
+                 std::vector<Work>& stack) {
+    digest_path(hash, tree, literal.path);
+    const auto fields = tree.list(literal.fields);
+    hash.number(fields.size());
+    for (const nex::FieldInit field_init : fields) {
+        hash.span(field_init.name);
+    }
+    for (const nex::FieldInit field_init : std::views::reverse(fields)) {
+        stack.emplace_back(field_init.value);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::CatchExpr& catch_expr,
+                 std::vector<Work>& stack) {
+    hash.number(catch_expr.capture.has_value() ? 1U : 0U);
+    if (catch_expr.capture.has_value()) {
+        hash.span(*catch_expr.capture);
+    }
+    // The left operand comes off the stack first.
+    stack.emplace_back(catch_expr.handler);
+    stack.emplace_back(catch_expr.lhs);
+}
 
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorStmt&, std::vector<Work>&) {}
 

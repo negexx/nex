@@ -275,10 +275,17 @@ struct Baseline {
     std::array<std::int64_t, 8> live_bytes;
 };
 
+// One figure was re-recorded in step 5, when the tree gained three kinds of list (call arguments,
+// array elements, field initializers) and so three more pools: the last live-bytes figure of the
+// first row, 560 to 564, measured on clang-cl Debug. With iterator checks every container holds a
+// block for its checks, an empty one included, so the three new pools add to the bytes that a
+// parse keeps even when it makes almost no node, which is the one workload this affects. The
+// other builds hold no block for an empty vector, and every other workload is far below its
+// figure.
 constexpr std::array<Baseline, 3> kBaselines{{
     {.build = "msvc-stl, iterator debugging on",
      .tree_allocations = {78731, 78732, 133034, 78731, 88711, 2382, 123935, 62},
-     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 560}},
+     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 564}},
     {.build = "msvc-stl, iterator debugging off",
      .tree_allocations = {10121, 10122, 25148, 10121, 20101, 558, 25549, 10},
      .live_bytes = {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 1641925, 320}},

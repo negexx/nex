@@ -133,7 +133,7 @@ struct Path {
     SegmentListId segments;
 };
 
-// ----- Expressions. This step has only what an array length needs. -----
+// ----- Expressions -----
 
 enum class LiteralKind { integer, floating, string, boolean_true, boolean_false };
 
@@ -142,6 +142,7 @@ struct Literal {
     LiteralKind kind{LiteralKind::integer};
 };
 
+// A name or a dotted path read as far as it goes: a.b.c is one path, not a member of a member.
 struct PathExpr {
     Path path;
 };
@@ -149,7 +150,161 @@ struct PathExpr {
 // A skipped region of source.
 struct ErrorExpr {};
 
-using ExprData = std::variant<Literal, PathExpr, ErrorExpr>;
+// "self"
+struct SelfExpr {};
+
+// "." IDENT: a case whose enum the context names. A payload case is a Call of it.
+struct ContextCase {
+    Span name;
+};
+
+// "(" expr ")". The node stays in the tree: the span of a parenthesised expression includes its
+// parentheses, and a formatter needs to know that they were written.
+struct Paren {
+    ExprId inner;
+};
+
+enum class UnaryOp { negate, logical_not };
+
+// ( "-" | "!" ) expr
+struct Unary {
+    UnaryOp op{UnaryOp::negate};
+    ExprId operand;
+};
+
+// The binary operators, tightest first. catch is a CatchExpr, not one of these.
+enum class BinaryOp {
+    multiply,
+    divide,
+    remainder,
+    add,
+    subtract,
+    equal,
+    not_equal,
+    less,
+    less_equal,
+    greater,
+    greater_equal,
+    logical_and,
+    logical_or,
+};
+
+struct Binary {
+    BinaryOp op{BinaryOp::add};
+    ExprId lhs;
+    ExprId rhs;
+};
+
+// The arguments of a call: expressions, which are IDs. A kind of its own although another kind of
+// list also holds ExprId: the tags differ, so the handles do (see tree_storage.hpp).
+struct CallArgTag;
+using ExprIdCodec = IdCodec<ExprId>;
+using CallArgKind = ListKind<CallArgTag, ExprIdCodec>;
+using CallArgListId = ListId<CallArgKind>;
+
+// callee "(" [ expr { "," expr } [ "," ] ] ")". No arguments is an empty list.
+struct Call {
+    ExprId callee;
+    CallArgListId args;
+};
+
+// The inside of "[" ... "]" after an expression: [ bound ] ".." [ bound ] | bound, where a bound is
+// [ "^" ] expr. A subscript that is no range has its one bound as lower. A from-end flag is set
+// only for a bound that is there.
+struct Subscript {
+    std::optional<ExprId> lower;
+    std::optional<ExprId> upper;
+    bool lower_from_end{};
+    bool upper_from_end{};
+    bool is_range{};
+};
+
+struct Index {
+    ExprId base;
+    Subscript subscript;
+};
+
+// base "." IDENT. A bare path is a PathExpr, so the base is something else: a call, a
+// parenthesised expression, self, and so on.
+struct Member {
+    ExprId base;
+    Span name;
+};
+
+// operand "?"
+struct Propagate {
+    ExprId operand;
+};
+
+// An element of an array literal: an expression, or a spread of one (".." expr).
+struct ArrayElement {
+    ExprId value;
+    bool spread{};
+};
+
+// An element is stored as it is, which is what IdCodec does for any value that is its own stored
+// form.
+struct ArrayElementTag;
+using ArrayElementCodec = IdCodec<ArrayElement>;
+using ArrayElementKind = ListKind<ArrayElementTag, ArrayElementCodec>;
+using ArrayElementListId = ListId<ArrayElementKind>;
+
+// "[" [ element { "," element } [ "," ] ] "]". No elements is an empty list.
+struct ArrayLiteral {
+    ArrayElementListId elements;
+};
+
+// IDENT ":" expr
+struct FieldInit {
+    Span name;
+    ExprId value;
+};
+
+// A field initializer without its file, which is the tree's.
+struct LocalFieldInit {
+    std::uint32_t name_begin{};
+    std::uint32_t name_end{};
+    ExprId value;
+};
+
+struct FieldInitCodec {
+    using Local = LocalFieldInit;
+    using Value = FieldInit;
+
+    [[nodiscard]] static constexpr Local encode(const FieldInit& field) noexcept {
+        return Local{
+            .name_begin = field.name.begin, .name_end = field.name.end, .value = field.value};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+                     .value = local.value};
+    }
+};
+
+struct FieldInitTag;
+using FieldInitKind = ListKind<FieldInitTag, FieldInitCodec>;
+using FieldInitListId = ListId<FieldInitKind>;
+using FieldInitList = LocalList<FieldInitCodec>;
+
+// path "{" [ field_init { list_sep field_init } [ list_sep ] ] "}". No fields is an empty list.
+struct StructLiteral {
+    Path path;
+    FieldInitListId fields;
+};
+
+// lhs "catch" [ "|" IDENT "|" ] handler. The handler is an expression in this step.
+struct CatchExpr {
+    ExprId lhs;
+    std::optional<Span> capture;
+    ExprId handler;
+};
+
+// The error alternative keeps its place, and the alternatives that came after the first ones are
+// appended: the recorded digests of the storage test include the index of an alternative.
+using ExprData =
+    std::variant<Literal, PathExpr, ErrorExpr, SelfExpr, ContextCase, Paren, Unary, Binary, Call,
+                 Index, Member, Propagate, ArrayLiteral, StructLiteral, CatchExpr>;
 
 struct ExprNode {
     Span span;
@@ -279,7 +434,15 @@ struct TypeAlias {
 // A skipped region of source: its span is the region, from its first token to the end of its last.
 struct ErrorDecl {};
 
-using DeclData = std::variant<ImportDecl, TypeAlias, ErrorDecl>;
+// [ "pub" ] "const" IDENT [ ":" type ] "=" expr. The span starts at pub when there is one.
+struct ConstDecl {
+    bool pub{};
+    Span name;
+    std::optional<TypeId> type;
+    ExprId init;
+};
+
+using DeclData = std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl>;
 
 struct DeclNode {
     Span span;
@@ -295,7 +458,8 @@ public:
     // codec too when no existing one fits). The test SyntaxTreeLists.EveryPoolOfTheTreeRollsBack
     // walks this tuple and fails if a pool is not rolled back.
     using Pools =
-        std::tuple<ListPool<SegmentKind>, ListPool<TypeArgKind>, ListPool<ImportItemKind>>;
+        std::tuple<ListPool<SegmentKind>, ListPool<TypeArgKind>, ListPool<ImportItemKind>,
+                   ListPool<CallArgKind>, ListPool<ArrayElementKind>, ListPool<FieldInitKind>>;
 
     // Where the size of the pool of a kind is in Mark::lists.
     template <typename Kind> [[nodiscard]] static consteval std::size_t pool_index() noexcept {
@@ -501,11 +665,20 @@ static_assert(!std::is_same_v<TypeListId, ImportItemListId>);
 static_assert(!std::is_convertible_v<SegmentListId, TypeListId>);
 static_assert(!std::is_convertible_v<TypeListId, ImportItemListId>);
 static_assert(!std::is_convertible_v<ImportItemListId, SegmentListId>);
+// Two kinds of list that hold one element type (ExprId) still have handles of their own.
+static_assert(!std::is_same_v<CallArgListId, TypeListId>);
+static_assert(!std::is_convertible_v<CallArgListId, ArrayElementListId>);
+static_assert(!std::is_convertible_v<ArrayElementListId, FieldInitListId>);
 static_assert(!std::is_constructible_v<TypeListId, SegmentListId>);
 static_assert(std::is_trivially_copyable_v<SegmentListId> && sizeof(SegmentListId) == 8);
 static_assert(SegmentListId{} == SegmentListId{.first = 0, .count = 0});
 static_assert(std::is_trivially_copyable_v<LocalSpan>);
 static_assert(std::is_trivially_copyable_v<LocalImportItem>);
+static_assert(std::is_trivially_copyable_v<LocalFieldInit>);
+static_assert(std::ranges::random_access_range<FieldInitList>);
+static_assert(std::ranges::sized_range<FieldInitList>);
+static_assert(std::ranges::view<FieldInitList>);
+static_assert(std::ranges::borrowed_range<FieldInitList>);
 
 // The nodes stay flat: copying or destroying an arena runs no code per node.
 static_assert(std::is_trivially_copyable_v<DeclNode>);

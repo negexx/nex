@@ -26,8 +26,9 @@ namespace nex_test {
 // What the dump prints. The defaults give the full dump. The field-sensitivity test turns the
 // offsets off (no #index, no begin..end, no offsets on names) and the header off, and it can leave
 // out one field, named by its label as the dump writes it: pub, name, path, tail, alias (the alias
-// of an import item), type, args, element, length, kind or spelling. A child is a field: leaving
-// out its label leaves out the child.
+// of an import item), type, args, element, length, kind, spelling, init, inner, op, operand, lhs,
+// rhs, callee, base, subscript, lower, upper, elements, fields, capture or handler. A child is a
+// field: leaving out its label leaves out the child.
 struct DumpOptions {
     bool offsets = true;
     bool header = true;
