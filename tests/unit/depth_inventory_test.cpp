@@ -3,7 +3,7 @@
 // THIS IS A SOURCE SCAN. It reads compiler/frontend/parser.cpp as text and compares what it finds
 // with the two machine-readable tables of compiler/frontend/parser_depth.hpp:
 //   kSuppressedFunctions  each function that carries the misc-no-recursion suppression, with the
-//                         DepthSite whose guard bounds its cycle;
+//                         DepthSite whose guard bounds its cycle (bounded_by);
 //   kDepthSites           each DepthSite value.
 // What the scan counts, by line and never by substring:
 //   - a suppression is a line whose `//` comment is a clang-tidy suppression (the NEXTLINE form, or
@@ -19,12 +19,32 @@
 // is inside a suppressed function (a recursive one: only those take a guard); and, by the calls
 // between the suppressed functions that the scan sees, no cycle of them is without a function that
 // holds a guard. A recursive function that is added with a suppression and no row, or a row and no
-// guard, fails here.
+// guard, fails here. The number of guards is not compared with the number of sites: the rule is
+// the set equality above (each site has a guard, each guard names a listed site).
+//
+// What bounded_by means and what is checked of it. It is the site of the guard that bounds the
+// cycle that the function is in. For a function that holds a guard, the site of that guard must be
+// its bounded_by (parse_unary is the one exception, listed in kSecondGuards: its guard is the
+// prefix one, taken after an operator, on top of the expression guard of its callers that bounds
+// the cycle). For a function that holds no guard, which a guard held by a caller bounds,
+// bounded_by is checked only to be the site of some guard held in its cycle: when the cycle holds
+// guards and none is of that site, the row is reported. A cycle with no guard at all is reported
+// by the cycle check, not twice. Which of several guards of a cycle really bounds a given path is
+// information for the reader, not something the scan decides.
 //
 // What it cannot see: a recursive function with NO suppression. misc-no-recursion reports it, and
 // the gate for that case is clang-tidy (`tidy`), which this test does not replace. The scan also
 // cannot tell that a guard sits on the path that recurses, so the call check is only as good as the
-// rule that a function that holds a guard is bounded by it.
+// rule that a function that holds a guard is bounded by it. Its other blind spots, none of which
+// parser.cpp has today (checked with grep, and one test pins the calls and lines below):
+//   - a bare NOLINTNEXTLINE with no check list is read as no suppression;
+//   - a suppression in a block comment is ignored, and block comments are removed from the code;
+//   - preprocessor lines are read as code, so a macro that expands to a guard or a call is not seen
+//     as one, and a #define body is scanned like a function body;
+//   - a digit separator in a character literal is read as a quote (a quote after a digit is taken
+//     as a separator, never as a character literal);
+//   - a call through a pointer, a std::function or a lambda is invisible to the call check, and
+//     the body of a lambda is read as part of the function around it.
 //
 // The scanner takes text, not a path, so the tests of the scanner itself feed it synthetic source.
 #include "file_text.hpp"
@@ -276,6 +296,7 @@ struct Function {
     std::size_t last_line = 0;
     // The guard constructions inside it, and the suppressed functions it calls.
     std::size_t guards = 0;
+    std::vector<std::string> guard_sites;
     std::vector<std::string> callees;
 };
 
@@ -319,6 +340,7 @@ void find_suppressed_functions(const std::vector<Parts>& lines, Scan& scan) {
                                           .line = target + 1,
                                           .last_line = 0,
                                           .guards = 0,
+                                          .guard_sites = {},
                                           .callees = {}});
     }
 }
@@ -365,12 +387,13 @@ void find_guards(const std::vector<Parts>& lines, Scan& scan) {
                 continue;
             }
             Function* holder = enclosing_function(scan, index + 1);
-            if (holder != nullptr) {
-                ++holder->guards;
-            }
             Guard guard{.site = site_after(code, after),
                         .line = index + 1,
                         .function = holder != nullptr ? holder->name : std::string{}};
+            if (holder != nullptr) {
+                ++holder->guards;
+                holder->guard_sites.push_back(guard.site);
+            }
             if (guard.site.empty()) {
                 scan.problems.push_back(std::format(
                     "line {}: a DepthGuard construction that names no DepthSite on its line",
@@ -478,6 +501,104 @@ void compare_functions(const Scan& scan, std::span<const SuppressedFunction> row
     }
 }
 
+// The functions that hold a guard of a site other than the one in their row, with that site. The
+// guard of parse_unary is the prefix one: it is taken after a prefix operator, and the expression
+// guard of the callers is the one that bounds the cycle.
+constexpr std::array kSecondGuards{
+    SuppressedFunction{.name = "parse_unary", .bounded_by = DepthSite::prefix},
+};
+
+[[nodiscard]] std::string_view guard_site_expected_of(const SuppressedFunction& row) {
+    const auto exception = std::ranges::find(kSecondGuards, row.name, &SuppressedFunction::name);
+    return site_name(exception != kSecondGuards.end() ? exception->bounded_by : row.bounded_by);
+}
+
+// A function that holds a guard holds one of the site of its row.
+void compare_own_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
+                        std::vector<std::string>& problems) {
+    for (const Function& function : scan.functions) {
+        const auto row = std::ranges::find(rows, function.name, &SuppressedFunction::name);
+        if (row == rows.end()) {
+            continue;
+        }
+        for (const std::string& site : function.guard_sites) {
+            if (!site.empty() && site != guard_site_expected_of(*row)) {
+                problems.push_back(
+                    std::format("{} holds a DepthGuard of DepthSite::{}, and its row in "
+                                "kSuppressedFunctions says {}",
+                                function.name, site, guard_site_expected_of(*row)));
+            }
+        }
+    }
+}
+
+// reaches[a][b]: the function b is called by a, directly or through other suppressed functions.
+using Reach = std::vector<std::vector<bool>>;
+
+[[nodiscard]] Reach direct_calls(const Scan& scan) {
+    Reach reaches(scan.functions.size(), std::vector<bool>(scan.functions.size()));
+    for (std::size_t caller = 0; caller < scan.functions.size(); ++caller) {
+        for (const std::string& name : scan.functions.at(caller).callees) {
+            const auto callee = std::ranges::find(scan.functions, name, &Function::name);
+            reaches.at(caller).at(static_cast<std::size_t>(callee - scan.functions.begin())) = true;
+        }
+    }
+    return reaches;
+}
+
+[[nodiscard]] Reach reachability(const Scan& scan) {
+    Reach reaches = direct_calls(scan);
+    const std::size_t count = scan.functions.size();
+    for (std::size_t through = 0; through < count; ++through) {
+        for (std::size_t from = 0; from < count; ++from) {
+            if (!reaches.at(from).at(through)) {
+                continue;
+            }
+            for (std::size_t to = 0; to < count; ++to) {
+                reaches.at(from).at(to) = reaches.at(from).at(to) || reaches.at(through).at(to);
+            }
+        }
+    }
+    return reaches;
+}
+
+// The guard sites held in the cycle that a function is in: the functions that call it and that it
+// calls, through the others, and itself.
+[[nodiscard]] std::vector<std::string> guard_sites_of_cycle(const Scan& scan, const Reach& reaches,
+                                                            std::size_t member) {
+    std::vector<std::string> sites;
+    for (std::size_t other = 0; other < scan.functions.size(); ++other) {
+        const bool in_cycle =
+            other == member || (reaches.at(member).at(other) && reaches.at(other).at(member));
+        if (in_cycle) {
+            const std::vector<std::string>& held = scan.functions.at(other).guard_sites;
+            sites.insert(sites.end(), held.begin(), held.end());
+        }
+    }
+    return sites;
+}
+
+// bounded_by is the site of some guard held in the cycle of the function. A cycle with no guard at
+// all is the business of the cycle check.
+void compare_cycle_sites(const Scan& scan, std::span<const SuppressedFunction> rows,
+                         std::vector<std::string>& problems) {
+    const Reach reaches = reachability(scan);
+    for (const SuppressedFunction& row : rows) {
+        const auto found = std::ranges::find(scan.functions, row.name, &Function::name);
+        if (found == scan.functions.end()) {
+            continue;
+        }
+        const std::vector<std::string> sites = guard_sites_of_cycle(
+            scan, reaches, static_cast<std::size_t>(found - scan.functions.begin()));
+        if (!sites.empty() && !std::ranges::contains(sites, site_name(row.bounded_by))) {
+            problems.push_back(
+                std::format("{} is bounded by DepthSite::{} in its row, and no function of its "
+                            "cycle holds a guard of that site",
+                            row.name, site_name(row.bounded_by)));
+        }
+    }
+}
+
 void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
                     std::span<const DepthSite> sites, std::vector<std::string>& problems) {
     const auto listed = [&](std::string_view name) {
@@ -525,6 +646,8 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
     std::vector<std::string> problems = scan.problems;
     compare_functions(scan, rows, problems);
     compare_guards(scan, rows, sites, problems);
+    compare_own_guards(scan, rows, problems);
+    compare_cycle_sites(scan, rows, problems);
     const std::vector<std::string> cycle = unguarded_cycle(scan);
     if (!cycle.empty()) {
         std::string names;
@@ -630,6 +753,64 @@ TEST(DepthInventory, TheScanSeesTheSuppressionsAndTheGuardsThatAreThere) {
     for (const Function& function : scan.functions) {
         EXPECT_GT(function.last_line, function.line) << function.name;
     }
+}
+
+// The constructs of one line that the scan cannot see (see the header), by name.
+[[nodiscard]] std::vector<std::string> blind_constructs_in(std::string_view line) {
+    std::vector<std::string> found;
+    const std::size_t first = line.find_first_not_of(" \t");
+    const std::string_view text =
+        first == std::string_view::npos ? std::string_view{} : line.substr(first);
+    if (text.starts_with("//")) {
+        return found;
+    }
+    for (const std::string_view blind : {"[&]", "[=]", "[this", "#define", "/*", "std::function"}) {
+        if (text.contains(blind)) {
+            found.emplace_back(blind);
+        }
+    }
+    return found;
+}
+
+// A suppression of the next line with no check list: the marker and NEXTLINE, no parenthesis.
+[[nodiscard]] bool has_bare_suppression(std::string_view line) {
+    const std::string next{std::string{kMarker} + "NEXTLINE"};
+    const std::size_t at = line.find(next);
+    return at != std::string_view::npos && !line.substr(at + next.size()).starts_with('(');
+}
+
+// Every line of the text with a construct that the scan cannot see, one message each.
+[[nodiscard]] std::vector<std::string> blind_lines_of(std::string_view text) {
+    std::vector<std::string> found;
+    std::size_t number = 0;
+    for (std::size_t begin = 0; begin < text.size();) {
+        const std::size_t end = std::min(text.find('\n', begin), text.size());
+        const std::string_view line = text.substr(begin, end - begin);
+        ++number;
+        for (const std::string& blind : blind_constructs_in(line)) {
+            found.push_back(std::format("line {}: {}", number, blind));
+        }
+        if (has_bare_suppression(line)) {
+            found.push_back(std::format("line {}: a suppression with no check list", number));
+        }
+        begin = end + 1;
+    }
+    return found;
+}
+
+TEST(DepthInventory, TheParserHasNoneOfTheConstructsTheScanCannotSee) {
+    // The calls and the lines that the scan is blind to: no lambda, no macro, no std::function, no
+    // block comment, no suppression with no check list. (A function pointer is not looked for: the
+    // call check would read the call through it as a call to nothing.)
+    const std::optional<std::string> source = read_repo_file("compiler/frontend/parser.cpp");
+    ASSERT_TRUE(source.has_value());
+    const std::vector<std::string> found = blind_lines_of(*source);
+    EXPECT_TRUE(found.empty()) << listing(found);
+    // The helpers see what they are for.
+    EXPECT_EQ(blind_constructs_in("    auto f = [&] { return 1; };").size(), 1U);
+    EXPECT_TRUE(blind_constructs_in("    // a [&] in a comment").empty());
+    EXPECT_TRUE(has_bare_suppression(realize("// SUPPRESS_NEXT")));
+    EXPECT_FALSE(has_bare_suppression(realize("// SUPPRESS_NEXT(misc-no-recursion)")));
 }
 
 TEST(DepthInventory, EveryDepthSiteIsAnEnumeratorAndEveryEnumeratorIsInTheList) {
@@ -758,6 +939,53 @@ TEST(DepthInventoryScanner, ASourceThatAgreesWithItsTablesHasNoProblem) {
     ASSERT_EQ(scan.guards.size(), 2U);
     EXPECT_EQ(scan.guards.at(1).site, "block");
     EXPECT_EQ(scan.guards.at(1).function, "parse_block");
+}
+
+TEST(DepthInventoryScanner, AGuardOfAnotherSiteThanItsRowIsReported) {
+    // parse_block's row says block, and its guard names type: the guard is on the wrong site.
+    const std::string source = replaced(kGoodSource, "DepthSite::block};", "DepthSite::type};");
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "parse_block holds a DepthGuard of DepthSite::type, and its row "
+                                   "in kSuppressedFunctions says block"))
+        << listing(problems);
+    // A guard on the right site, in a function whose row is the second guard of the list, is fine.
+    const std::string unary = R"(class P {
+    // SUPPRESS_NEXT(misc-no-recursion): x
+    int parse_unary() {
+        const DepthGuard guard{depth_, DepthSite::prefix};
+        return parse_unary();
+    }
+};
+)";
+    const std::array rows{SuppressedFunction{.name = "parse_unary", .bounded_by = DepthSite::type}};
+    const std::array sites{DepthSite::prefix, DepthSite::type};
+    const std::vector<std::string> unary_problems = check_two(unary, rows, sites);
+    EXPECT_FALSE(mentions(unary_problems, "holds a DepthGuard of")) << listing(unary_problems);
+}
+
+TEST(DepthInventoryScanner, ARowWhoseSiteHasNoGuardInItsCycleIsReported) {
+    // parse_c and parse_d call each other, in a cycle of their own: parse_c holds a type guard and
+    // parse_d's row says block, a site that nothing in that cycle holds (parse_block is in the
+    // other one).
+    const std::string source = with_functions(R"(    // SUPPRESS_NEXT(misc-no-recursion): x
+    [[nodiscard]] int parse_c() {
+        const DepthGuard guard{depth_, DepthSite::type};
+        return parse_d();
+    }
+    // SUPPRESS_NEXT(misc-no-recursion): x
+    [[nodiscard]] int parse_d() {
+        return parse_c();
+    }
+)");
+    std::array rows{kTwoRows[0], kTwoRows[1],
+                    SuppressedFunction{.name = "parse_c", .bounded_by = DepthSite::type},
+                    SuppressedFunction{.name = "parse_d", .bounded_by = DepthSite::block}};
+    const std::vector<std::string> problems = check_two(source, rows);
+    ASSERT_EQ(problems.size(), 1U) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "parse_d is bounded by DepthSite::block in its row, and no "
+                                   "function of its cycle holds a guard of that site"));
+    rows.at(3).bounded_by = DepthSite::type;
+    EXPECT_TRUE(check_two(source, rows).empty());
 }
 
 TEST(DepthInventoryScanner, ASuppressionWithNoRowIsReported) {

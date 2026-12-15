@@ -1,6 +1,6 @@
 // The nests of the depth tests (slice 3, step 11): programs that hold a given number of live depth
 // guards at their deepest point, written by iterative generators, with the offset of the token
-// whose guard is the 257th. Shared by depth_test.cpp and by the stack probe of the ledger.
+// whose guard is the 257th. Used by depth_test.cpp.
 //
 // How a nest counts. The parser takes one guard where a level opens (parser_depth.hpp), and the
 // generator mirrors it: open_guard is called at the token where the parser takes the guard, and
@@ -472,8 +472,12 @@ constexpr std::array kRoots{Root::constant, Root::function, Root::type_alias};
 // Writes the frames of `writes` in turn, each inside the one before, until the nest has the levels
 // less the leaf that the context ends with.
 inline void fill(Nest& nest, Context context, std::span<const Write> writes, std::size_t levels) {
+    if (writes.empty()) {
+        return;
+    }
     std::size_t turn = 0;
     while (nest.live + terminal_cost(context) < levels) {
+        // std::span has no at() in C++23: the size guard above is the cpp-style one.
         std::invoke(writes[turn % writes.size()], nest);
         ++turn;
     }

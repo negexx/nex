@@ -10,9 +10,11 @@
 //   - The limit is kMaxDepth: 256 live guards are fine, and the 257th is too deep. It reports
 //     NX0104 once, at its first token, and the parse stops there, so there is no cascade.
 //   - The counter does not tell sites apart. A DepthSite only names the guard of a function, for
-//     the tests and the inventory: depth_inventory_test (slice 3, step 11) checks that the
-//     DepthGuard constructions of parser.cpp use the DepthSite values, and lists each suppressed
-//     function with the guard that bounds its cycle.
+//     the tests and the inventory: depth_inventory_test checks that every suppression of
+//     parser.cpp has a row of kSuppressedFunctions and the other way round, that every DepthSite
+//     has a guard and every guard names one, that a function that holds a guard holds one of the
+//     site of its row (parse_unary, with its prefix guard, is the one exception), that the site of
+//     every row is the site of a guard held in its cycle, and that no cycle is without a guard.
 //
 // This bounds the number of guarded frames on the stack at once, whichever functions they are in,
 // not the tree's own height and not the stack use of one frame, which differs between functions.
@@ -53,6 +55,14 @@ enum class DepthSite : std::ptrdiff_t {
 inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, DepthSite::prefix,
                                         DepthSite::block, DepthSite::pattern};
 
+// The enumerators count from zero with no gaps, so the last one plus one is their number. An
+// enumerator inserted before `pattern` with no row in kDepthSites does not compile. One added
+// after `pattern` is not caught here (`pattern` is then not the last): this line is then edited
+// with it, and depth_inventory_test compares the enumerators of this file, read as text, with
+// kDepthSites.
+static_assert(kDepthSites.size() == static_cast<std::size_t>(DepthSite::pattern) + 1U,
+              "every DepthSite is listed in kDepthSites, and `pattern` is the last one");
+
 // The functions of parser.cpp that carry the misc-no-recursion suppression, and the guard that
 // bounds the cycle each is in. The cycles close at blocks: an expression can hold a block (a catch
 // handler, a match arm), a block holds statements, and a statement holds expressions, types and
@@ -78,8 +88,10 @@ inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, 
 // postfix expression are loops and open no level. The blocks, expressions and patterns that they
 // hold do.
 //
-// The same list as data, so that a test can compare it with the suppression lines of parser.cpp:
-// the inventory test of slice 3, step 11, reads it, and nothing reads it before.
+// The same list as data, so that a test can compare it with the suppression lines of parser.cpp.
+// bounded_by is the site of the guard that bounds the cycle of the function. It is verified for a
+// function that holds a guard, and for the others it is verified only to be the site of some guard
+// held in their cycle: which guard bounds a given path is for the reader.
 struct SuppressedFunction {
     std::string_view name;
     DepthSite bounded_by;
