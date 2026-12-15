@@ -150,8 +150,10 @@ struct Measurement {
 [[nodiscard]] std::uint64_t most_elements_of(const nex::SyntaxTree& tree) {
     const nex::SyntaxTree::Mark mark = tree.mark();
     std::uint64_t most = std::max<std::uint64_t>(tree.items().size(), std::ranges::max(mark.lists));
-    for (const std::uint32_t arena : {tree.decl_count(), tree.stmt_count(), tree.expr_count(),
-                                      tree.type_count(), tree.pattern_count()}) {
+    for (const std::uint32_t arena :
+         {tree.decl_count(), tree.fn_count(), tree.struct_count(), tree.enum_count(),
+          tree.interface_count(), tree.impl_count(), tree.member_count(), tree.sig_count(),
+          tree.stmt_count(), tree.expr_count(), tree.type_count(), tree.pattern_count()}) {
         most = std::max<std::uint64_t>(most, arena);
     }
     return most;
@@ -185,15 +187,24 @@ struct Measurement {
     return measured;
 }
 
+[[nodiscard]] std::vector<Measurement> measure_all(const std::vector<nex_test::Workload>& all) {
+    std::vector<Measurement> measured;
+    for (const nex_test::Workload& workload : all) {
+        measured.push_back(measure(workload));
+    }
+    return measured;
+}
+
 // Measured once, in the order of storage_workloads().
 [[nodiscard]] const std::vector<Measurement>& measurements() {
-    static const std::vector<Measurement> all = [] {
-        std::vector<Measurement> measured;
-        for (const nex_test::Workload& workload : nex_test::storage_workloads()) {
-            measured.push_back(measure(workload));
-        }
-        return measured;
-    }();
+    static const std::vector<Measurement> all = measure_all(nex_test::storage_workloads());
+    return all;
+}
+
+// Measured once, in the order of declaration_workloads() (step 8): the statements, the patterns,
+// the functions and the declarations, which the eight workloads of commit 1 do not have.
+[[nodiscard]] const std::vector<Measurement>& declaration_measurements() {
+    static const std::vector<Measurement> all = measure_all(nex_test::declaration_workloads());
     return all;
 }
 
@@ -399,7 +410,11 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
 constexpr std::uint64_t kLargeTree = 10000;
 // At most one allocation for each 100 nodes: 0.01 a node, without a floating-point product.
 constexpr std::uint64_t kNodesPerAllocation = 100;
-constexpr std::uint64_t kArenas = 5;
+// The arenas of nodes: declarations, functions, structs, enums, interfaces, impls, members,
+// signatures, statements, expressions, types and patterns. It was 5 until step 8; the workloads of
+// commit 1 use none of the others, and a larger count only loosens the growth bound of a small
+// tree.
+constexpr std::uint64_t kArenas = 12;
 constexpr std::uint64_t kItemVectors = 1;
 constexpr std::uint64_t kTreeVectors =
     kArenas + kItemVectors + std::tuple_size_v<nex::SyntaxTree::Pools>;
@@ -565,6 +580,178 @@ TEST(StorageWorkloads, ReportTheAllocationsAndTheLiveBytes) {
         std::println("{:<22} items {:>6} diagnostics {} tree {:#018x} diagnostics {:#018x}",
                      measured.name, measured.items, measured.diagnostics, measured.tree_digest,
                      measured.diagnostics_digest);
+    }
+    SUCCEED();
+}
+
+// ----- The workloads of step 8: statements, patterns, functions and declarations -----
+//
+// The seven workloads of declaration_workloads() have rows of their own, recorded at step 8 on the
+// layout of that step. They are no baseline of commit 1 (the eight above are, and are untouched):
+// they pin what this layout costs, so that a later change of storage is compared against them. The
+// structure (the digests and the node counts) is pinned in the same way as the first eight.
+constexpr std::size_t kDeclarationWorkloads = 7;
+
+constexpr std::array<Expected, kDeclarationWorkloads> kDeclarationExpected{{
+    {.name = "statements",
+     .tree_digest = 0xb6a8644c65e72e12ULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 1,
+     .diagnostics = 0,
+     .nodes_created = 30003},
+    {.name = "patterns",
+     .tree_digest = 0x77f14e9bd26c0d58ULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 10000,
+     .diagnostics = 0,
+     .nodes_created = 130000},
+    {.name = "functions",
+     .tree_digest = 0xefd0d9e509303f8bULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 10000,
+     .diagnostics = 0,
+     .nodes_created = 80000},
+    {.name = "structs",
+     .tree_digest = 0xb5a6e376c288cfe1ULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 10000,
+     .diagnostics = 0,
+     .nodes_created = 110000},
+    {.name = "enums",
+     .tree_digest = 0xf122e840cd44bed3ULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 10000,
+     .diagnostics = 0,
+     .nodes_created = 50000},
+    {.name = "impls",
+     .tree_digest = 0x84a0394c8a649ea0ULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 10000,
+     .diagnostics = 0,
+     .nodes_created = 90000},
+    {.name = "mixed",
+     .tree_digest = 0xc41c2023330c6efdULL,
+     .diagnostics_digest = 0xa8c7f832281a39c5ULL,
+     .items = 10000,
+     .diagnostics = 0,
+     .nodes_created = 54000},
+}};
+
+struct DeclarationBaseline {
+    std::string_view build;
+    std::array<std::uint64_t, kDeclarationWorkloads> tree_allocations;
+    std::array<std::int64_t, kDeclarationWorkloads> live_bytes;
+    std::int64_t empty_live_bytes;
+};
+
+constexpr std::array<DeclarationBaseline, 3> kDeclarationBaselines{{
+    {.build = "msvc-stl, iterator debugging on",
+     .tree_allocations = {249, 311, 278, 295, 263, 305, 432},
+     .live_bytes = {2678774, 10552294, 6816648, 7668663, 4129625, 8586214, 4171243},
+     .empty_live_bytes = 528},
+    {.build = "msvc-stl, iterator debugging off",
+     .tree_allocations = {100, 162, 129, 146, 114, 156, 283},
+     .live_bytes = {2678198, 10551686, 6816056, 7668063, 4129041, 8585606, 4170547},
+     .empty_live_bytes = 0},
+    {.build = "libstdc++",
+     .tree_allocations = {91, 162, 129, 146, 114, 156, 283},
+     .live_bytes = {2677964, 10551296, 6815744, 7667712, 4128768, 8585216, 4169728},
+     .empty_live_bytes = 0},
+}};
+
+[[nodiscard]] std::optional<BaselineFigures> declaration_baseline_of(std::size_t workload) {
+    const auto row =
+        std::ranges::find(kDeclarationBaselines, kThisBuild, &DeclarationBaseline::build);
+    if (row == kDeclarationBaselines.end()) {
+        return std::nullopt;
+    }
+    return BaselineFigures{.tree_allocations = row->tree_allocations.at(workload),
+                           .live_bytes = row->live_bytes.at(workload),
+                           .empty_live_bytes = row->empty_live_bytes};
+}
+
+TEST(DeclarationWorkloads, EveryWorkloadParsesToItsRecordedStructure) {
+    const std::vector<Measurement>& all = declaration_measurements();
+    ASSERT_EQ(all.size(), kDeclarationExpected.size());
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        expect_expected(all.at(index), kDeclarationExpected.at(index));
+    }
+}
+
+// Each workload has at least 10,000 nodes, so the literal rule applies to it: at most 0.01
+// allocation a node after the fixed overhead of a parse.
+TEST(DeclarationWorkloads, EveryWorkloadHasTheNodesOfTheLiteralRule) {
+    for (const Measurement& measured : declaration_measurements()) {
+        SCOPED_TRACE(measured.name);
+        EXPECT_GE(measured.nodes_created, kLargeTree);
+    }
+}
+
+TEST(DeclarationWorkloads, TheTreeAllocationsAreWithinTheBudgetOfTheirSize) {
+    for (const Measurement& measured : declaration_measurements()) {
+        expect_within_budget(measured);
+    }
+}
+
+// The tree allocations of a workload, raw, are no more than the ones recorded for this build; a
+// build with no row is only reported.
+TEST(DeclarationWorkloads, TheTreeAllocationsAreNoMoreThanTheRecordedOnes) {
+    const std::vector<Measurement>& all = declaration_measurements();
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        const std::optional<BaselineFigures> baseline = declaration_baseline_of(index);
+        if (!baseline.has_value()) {
+            GTEST_SKIP() << "no row for the build " << kThisBuild;
+        }
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(tree_allocations(all.at(index)), baseline->tree_allocations);
+    }
+}
+
+// The bytes that a parse keeps, net of the fixed cost of a parse, are no more than the recorded
+// ones net of theirs.
+TEST(DeclarationWorkloads, TheNetLiveBytesAreNoMoreThanTheRecordedOnes) {
+    const std::vector<Measurement>& all = declaration_measurements();
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        const std::optional<BaselineFigures> baseline = declaration_baseline_of(index);
+        if (!baseline.has_value()) {
+            GTEST_SKIP() << "no row for the build " << kThisBuild;
+        }
+        SCOPED_TRACE(all.at(index).name);
+        EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(),
+                  baseline->live_bytes - baseline->empty_live_bytes);
+    }
+}
+
+// Prints the accounting, the bytes a node and the digests, for the report of the step and for the
+// recording of the rows above.
+TEST(DeclarationWorkloads, ReportTheAllocationsAndTheLiveBytes) {
+    std::println("build: {}; fixed overhead of a parse (an empty file): {} allocations", kThisBuild,
+                 fixed_allocations());
+    std::println("{:<22} {:>8} {:>8} {:>6} {:>9} {:>9} {:>9} {:>7}  {}", "workload", "nodes", "raw",
+                 "fixed", "adjusted", "raw/node", "adj/node", "budget", "budget rule");
+    const std::vector<Measurement>& all = declaration_measurements();
+    for (const Measurement& measured : all) {
+        print_account(measured);
+    }
+    std::println("live bytes of a parse of an empty file: {}", empty_live_bytes());
+    std::println("{:<22} {:>8} {:>12} {:>12} {:>10}", "workload", "nodes", "live bytes",
+                 "net bytes", "net/node");
+    for (const Measurement& measured : all) {
+        const std::int64_t net = measured.live_bytes - empty_live_bytes();
+        std::println("{:<22} {:>8} {:>12} {:>12} {:>10.2f}", measured.name, measured.nodes_created,
+                     measured.live_bytes, net,
+                     static_cast<double>(net) / static_cast<double>(measured.nodes_created));
+    }
+    for (const Measurement& measured : all) {
+        std::println(
+            "{:<22} items {:>6} diagnostics {} nodes {} tree {:#018x} diagnostics {:#018x}",
+            measured.name, measured.items, measured.diagnostics, measured.nodes_created,
+            measured.tree_digest, measured.diagnostics_digest);
+    }
+    std::println("tree allocations (raw) and live bytes, as the rows record them:");
+    for (const Measurement& measured : all) {
+        std::println("{:<22} {} {}", measured.name, tree_allocations(measured),
+                     measured.live_bytes);
     }
     SUCCEED();
 }

@@ -108,3 +108,8 @@ nex_add_frontend_test(declaration_tree_test declaration_tree_test.cpp)
 target_link_libraries(declaration_tree_test PRIVATE nex_syntax_test_support)
 nex_add_frontend_test(declaration_test declaration_test.cpp)
 target_link_libraries(declaration_test PRIVATE nex_syntax_test_support)
+# The depth test builds 100,000-level inputs, so it is slow, as the other depth tests are.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(declaration_depth_test declaration_depth_test.cpp)
+target_link_libraries(declaration_depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)

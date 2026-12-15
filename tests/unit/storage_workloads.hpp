@@ -7,6 +7,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nex_test {
@@ -93,6 +94,86 @@ inline constexpr std::size_t kNestedRepeats = 50;
         {.name = "error-in-every-item", .text = repeat_each(kErrorItems, [](std::size_t) {
                                             return std::string{"type T = [u8; ]\n"};
                                         })});
+    return workloads;
+}
+
+// The workloads of the statements, the patterns, the functions and the declarations (slice 3,
+// step 8), in a fixed order. They are measured apart from the eight above, with rows of their own,
+// so that the rows of commit 1 stay as they are. Each has at least 10,000 nodes, except where its
+// line says otherwise.
+//  1. statements: one function of 10,000 statements: a let, a var with a type, an assignment, a
+//                 compound assignment and a call, in turn
+//  2. patterns:   10,000 functions of one match with a case pattern with a payload, a case and a
+//                 wildcard
+//  3. functions:  10,000 functions with parameters (with modes), a result and an expression body
+//  4. structs:    10,000 structs of three fields (a visibility, a default, a type with arguments)
+//  5. enums:      10,000 enums of three cases (no payload, one payload type, two payload types)
+//  6. impls:      10,000 impls of an interface with two methods (a body, an expression body)
+//  7. mixed:      an attributed struct with a method, an enum, an interface with two signatures, an
+//                 impl and a function, in turn, 10,000 items
+[[nodiscard]] inline std::vector<Workload> declaration_workloads() {
+    std::vector<Workload> workloads;
+    {
+        std::string text = "fn host() {\n";
+        text += repeat_each(kWorkloadItems, [](std::size_t i) {
+            switch (i % 5) {
+                case 0:
+                    return std::format("    let a{} = 1\n", i);
+                case 1:
+                    return std::format("    var b{}: u8 = a{}\n", i, i - 1);
+                case 2:
+                    return std::format("    b{} = a{}\n", i - 1, i - 2);
+                case 3:
+                    return std::format("    b{} += 1\n", i - 2);
+                default:
+                    return std::format("    save(a{})\n", i - 4);
+            }
+        });
+        text += "}\n";
+        workloads.push_back({.name = "statements", .text = std::move(text)});
+    }
+    workloads.push_back(
+        {.name = "patterns", .text = repeat_each(kWorkloadItems, [](std::size_t i) {
+                                 return std::format(
+                                     "fn p{}() {{\n    match x {{\n        .ok(v) => 1,\n"
+                                     "        .none => 2,\n        _ => 3\n    }}\n}}\n",
+                                     i);
+                             })});
+    workloads.push_back({.name = "functions",
+                         .text = repeat_each(kWorkloadItems, [](std::size_t i) {
+                             return std::format(
+                                 "pub fn f{}(a: u8, edit b: View<u8>, take c: T) -> u8 => a\n", i);
+                         })});
+    workloads.push_back(
+        {.name = "structs",
+         .text = repeat_each(kWorkloadItems, [](std::size_t i) {
+             return std::format("struct S{} {{ a: u8, b: u16 = 1, pub c: Option<View<u8>> }}\n", i);
+         })});
+    workloads.push_back({.name = "enums", .text = repeat_each(kWorkloadItems, [](std::size_t i) {
+                                              return std::format(
+                                                  "enum E{} {{ a, b(u8), c(u8, u16) }}\n", i);
+                                          })});
+    workloads.push_back(
+        {.name = "impls", .text = repeat_each(kWorkloadItems, [](std::size_t i) {
+                              return std::format(
+                                  "impl I for S{} {{ fn f() {{ }}, take fn g() => 1 }}\n", i);
+                          })});
+    workloads.push_back(
+        {.name = "mixed",
+         .text = repeat_each(kWorkloadItems, [](std::size_t i) {
+             switch (i % 5) {
+                 case 0:
+                     return std::format("@repr(C)\nstruct M{} {{ a: u8, edit fn f() {{ }} }}\n", i);
+                 case 1:
+                     return std::format("enum M{} {{ a, b(u8) }}\n", i);
+                 case 2:
+                     return std::format("interface M{} {{ fn f() -> u8, take fn g() }}\n", i);
+                 case 3:
+                     return std::format("impl M{} for S {{ fn f() {{ }} }}\n", i);
+                 default:
+                     return std::format("fn m{}(a: u8) {{ return }}\n", i);
+             }
+         })});
     return workloads;
 }
 
