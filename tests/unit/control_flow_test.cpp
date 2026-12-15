@@ -30,7 +30,7 @@ namespace {
 
 using nex_test::Accepted;
 using nex_test::expect_accepted;
-using nex_test::expect_malformed_token_twice;
+using nex_test::expect_malformed_token_alone;
 using nex_test::expect_rejected;
 using nex_test::in_body;
 using nex_test::kNx0102;
@@ -113,7 +113,14 @@ TEST(ControlFlowIf, RejectedForms) {
         syntax_error("if { }", "{ }", 0, "expected an expression, found `{`"),
         syntax_error("if a b { }", "b", 0, "expected `{`, found a name"),
         syntax_error("if a { } else x", "x", 0, "expected `if` or `{`, found a name"),
-        syntax_error("if a { } else\n}", "}", 1, "expected `if` or `{`, found `}`"),
+        // The `}` that is found closes the function, so the last line of the program is a stray
+        // `}`: an error declaration with no diagnostic of its own, after the function.
+        Rejected{.program = in_body("if a { } else\n}"),
+                 .needle = "}",
+                 .occurrence = 1,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected `if` or `{`, found `}`"},
         syntax_error("if a { } else if { }", "{ }", 1, "expected an expression, found `{`"),
         // A line break before else ends the statement, and an else cannot begin one.
         syntax_error("if a { }\n    else { }", "else", 0, "expected an expression, found `else`"),
@@ -689,46 +696,35 @@ TEST(ControlFlowCorpus, ExpressionStatementNotCallIsStillNx0103OnLine6) {
     EXPECT_EQ(nex_test::line_of(text, span->begin), 6U);
 }
 
-// ----- the temporary double diagnostic -----
+// ----- the malformed token gives the lexical diagnostic alone -----
 
-// TEMPORARY (step 10): a malformed token where step 7 expects a token is reported twice, by the
-// lexer (NX0101) and by the parser (NX0102), at the same offset. Recovery removes the second one.
-// Each site that can give the pair is pinned here, so the step that removes it has to change this
-// test.
-TEST(TemporaryControlFlowRecovery, AMalformedTokenWhereAPatternIsExpectedGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("match x { $ => 1 }"),
-                                 "expected a pattern, found a malformed token");
-    expect_malformed_token_twice(in_body("match x { .a($) => 1 }"),
-                                 "expected a pattern, found a malformed token");
+// A malformed token where step 7 expects something is the lexer's NX0101, and the parser makes no
+// diagnostic of its own. It stands for a pattern where a pattern is wanted, and elsewhere it ends
+// the statement that holds it. The trees are pinned in recovery_test.cpp.
+TEST(ControlFlowMalformedToken, WhereAPatternIsExpectedIsAPatternAndTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("match x { $ => 1 }"));
+    expect_malformed_token_alone(in_body("match x { .a($) => 1 }"));
 }
 
-TEST(TemporaryControlFlowRecovery, AMalformedTokenAfterAnArmGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("match x { .a => 1 $ }"),
-                                 "expected `,`, a line break or `}`, found a malformed token");
+TEST(ControlFlowMalformedToken, AfterAnArmGivesTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("match x { .a => 1 $ }"));
 }
 
-TEST(TemporaryControlFlowRecovery, AMalformedTokenAfterAnElseGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("if a { } else $"),
-                                 "expected `if` or `{`, found a malformed token");
+TEST(ControlFlowMalformedToken, AfterAnElseGivesTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("if a { } else $"));
 }
 
-TEST(TemporaryControlFlowRecovery, AMalformedTokenAsTheBindingOfAForGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("for $ in 0..n { }"),
-                                 "expected a name or `_`, found a malformed token");
+TEST(ControlFlowMalformedToken, AsTheBindingOfAForGivesTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("for $ in 0..n { }"));
 }
 
-TEST(TemporaryControlFlowRecovery, AMalformedTokenWhereATokenIsExpectedGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("match x $"), "expected `{`, found a malformed token");
-    expect_malformed_token_twice(in_body("match x { .a $ 1 }"),
-                                 "expected `=>`, found a malformed token");
-    expect_malformed_token_twice(in_body("for i $ 0..n { }"),
-                                 "expected `in`, found a malformed token");
-    expect_malformed_token_twice(in_body("for i in 0 $ n { }"),
-                                 "expected `..`, found a malformed token");
-    expect_malformed_token_twice(in_body("match x { .a(b $) => 1 }"),
-                                 "expected `,` or `)`, found a malformed token");
-    expect_malformed_token_twice(in_body("match x { .$ => 1 }"),
-                                 "expected a name, found a malformed token");
+TEST(ControlFlowMalformedToken, WhereATokenIsExpectedGivesTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("match x $"));
+    expect_malformed_token_alone(in_body("match x { .a $ 1 }"));
+    expect_malformed_token_alone(in_body("for i $ 0..n { }"));
+    expect_malformed_token_alone(in_body("for i in 0 $ n { }"));
+    expect_malformed_token_alone(in_body("match x { .a(b $) => 1 }"));
+    expect_malformed_token_alone(in_body("match x { .$ => 1 }"));
 }
 
 }  // namespace

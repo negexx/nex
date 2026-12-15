@@ -1,7 +1,8 @@
 // The depth limit of if, for, match, patterns and the block of a catch (slice 3, step 7), and the
 // long chains that are not nesting. The counter is the one of the expressions, the types and the
-// blocks (parser_depth.hpp): the 257th live guard reports one NX0104 at its first token and stops
-// the parse, with no cascade, and the item is one error declaration.
+// blocks (parser_depth.hpp): the 257th live guard reports one NX0104 at its first token, with no
+// cascade, and the parse recovers (step 10b): in a function the statement that holds the level is
+// one error statement and the function stays, in a constant the item is one error declaration.
 //
 // A nest is written by units. Each unit writes the tokens of one construct and opens the guards of
 // those tokens in the order that the parser reaches them, so that the generator knows, as the
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -257,18 +259,33 @@ constexpr std::array kShapes{
     Shape{.name = "patterns", .build = pattern_nest, .constant = true},
 };
 
+// The error nodes of the tree: error declarations and error statements.
+[[nodiscard]] std::size_t count_error_nodes(const nex::SyntaxTree& tree, bool statements) {
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < (statements ? tree.stmt_count() : tree.decl_count());
+         ++index) {
+        found += statements ? std::holds_alternative<nex::ErrorStmt>(
+                                  tree.stmt(nex::StmtId{.index = index}).data)
+                            : std::holds_alternative<nex::ErrorDecl>(
+                                  tree.decl(nex::DeclId{.index = index}).data);
+    }
+    return found;
+}
+
 // The one diagnostic of a nest that is too deep: NX0104 at the offset of its 257th guard, on line
-// 1, and the item is an error declaration.
-void expect_too_deep(const Parsed& parsed, const Nest& nest) {
+// 1. One error region holds it: an error statement in the function that holds the nest, or the
+// error declaration of the constant.
+void expect_too_deep(const Parsed& parsed, const Nest& nest, bool constant) {
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
     EXPECT_EQ(diagnostic.code, nex::kNestingTooDeep);
     const nex::Span span = std::get<nex::Span>(diagnostic.primary);
     EXPECT_EQ(span.begin, nest.over_at);
     EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(
-        parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
+    EXPECT_EQ(count_error_nodes(parsed.result.tree, false), constant ? 1U : 0U);
+    EXPECT_EQ(count_error_nodes(parsed.result.tree, true), constant ? 0U : 1U);
 }
 
 // The nest parses with no diagnostic, and its one item is a function or a constant.
@@ -291,7 +308,7 @@ void expect_shape_at(const Shape& shape, std::size_t levels) {
         expect_fits(parsed, shape.constant);
     } else {
         ASSERT_NE(nest.over_at, std::string::npos);
-        expect_too_deep(parsed, nest);
+        expect_too_deep(parsed, nest, shape.constant);
     }
 }
 

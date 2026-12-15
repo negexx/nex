@@ -10,8 +10,10 @@
 //   - P3: mutations of the programs (program_mutator.hpp) never break the properties of the parser
 //     on bad input: it terminates within a step bound that is linear in the tokens (a); two parses
 //     agree (b); the tree validates and every diagnostic lies in the text on a boundary even when
-//     there are diagnostics (c); there is no cascade of errors (d); both renderers accept the
-//     diagnostics (e).
+//     there are diagnostics (c); there is no cascade of errors: at most one syntax diagnostic for
+//     each error region, each in or at the start of an error node and none at a malformed token,
+//     which is the recovery of step 10b (d); both renderers accept the diagnostics (e); and the
+//     recovery makes progress: every error node stands for a token or more (f).
 //
 // P4 is the scaling of the work: a text of k programs (4 and 16, valid, or mutants) costs, in
 // cursor steps and in nodes created, at most three times what its k parts cost one by one, plus a
@@ -45,6 +47,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
@@ -72,10 +75,12 @@ constexpr std::uint64_t kMinUses = 20;
 // The bounds of the parser's own work, in units of tokens (the tokens of the lexer, the eof
 // included). The step counter is linear in the tokens, each token being looked at a small fixed
 // number of times; the bounds are a little above the largest ratio measured on these programs and
-// their mutants (printed by the tests: 4.41 steps and 1.0 nodes per token at most), plus a
-// constant for tiny inputs.
+// their mutants (printed by the tests), plus a constant for tiny inputs. Step 10b re-measured them
+// with recovery: the programs gave 4.00 steps and 0.71 nodes for a token at most, and the 10,000
+// mutants 4.81 steps and 0.71 nodes at most (an error region scans its tokens once more, and a
+// node of a rolled-back item is counted again).
 constexpr std::uint64_t kStepsPerToken = 6;
-constexpr std::uint64_t kNodesPerToken = 2;
+constexpr std::uint64_t kNodesPerToken = 1;
 constexpr std::uint64_t kWorkSlack = 64;
 // The lexer's counts: scan steps at most this many times the bytes (a non-ASCII byte is read
 // twice), and bracket operations at most the tokens, each plus the slack.
@@ -98,8 +103,26 @@ struct Analysis {
     std::uint64_t steps = 0;
     std::uint64_t nodes = 0;
     std::uint64_t skipped = 0;
+    std::uint64_t regions = 0;
+    std::uint64_t recovery_breaks = 0;
     std::size_t items = 0;
 };
+
+// The error declarations and error statements of the tree: the nodes that recovery makes.
+[[nodiscard]] std::uint64_t error_nodes_of(const nex::SyntaxTree& tree) {
+    std::uint64_t found = 0;
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        found += std::holds_alternative<nex::ErrorDecl>(tree.decl(nex::DeclId{.index = index}).data)
+                     ? 1U
+                     : 0U;
+    }
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        found += std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)
+                     ? 1U
+                     : 0U;
+    }
+    return found;
+}
 
 void check_agreement(const nex::ParseResult& first, const nex::ParseResult& second,
                      Analysis& analysis) {
@@ -121,6 +144,13 @@ void check_ranges(const nex::ParseResult& first, const nex_test::Fixture& fixtur
     for (std::string& problem : nex_test::validate_diagnostics(source, tokens, first.diagnostics)) {
         analysis.problems.push_back("diagnostic: " + std::move(problem));
     }
+    // The error nodes and the diagnostics of the recovery: disjoint nodes that stand for the tokens
+    // counted as skipped, and each syntax diagnostic in or at the start of one, none at a
+    // malformed token.
+    for (std::string& problem : nex_test::validate_recovery(first.tree, source, tokens,
+                                                            first.diagnostics, first.parse_stats)) {
+        analysis.problems.push_back("recovery: " + std::move(problem));
+    }
 }
 
 void check_work(const nex::ParseResult& first, Analysis& analysis) {
@@ -136,12 +166,21 @@ void check_work(const nex::ParseResult& first, Analysis& analysis) {
     if (stats.tokens_skipped > analysis.tokens) {
         analysis.problems.emplace_back("more tokens skipped than there are");
     }
+    // Progress: every error node stands for one token or more, so there are no more of them than
+    // skipped tokens, and a region that was entered ended with a token past its first.
+    const std::uint64_t error_nodes = error_nodes_of(first.tree);
+    if (error_nodes > stats.tokens_skipped) {
+        analysis.problems.push_back(std::format("{} error nodes stand for {} skipped tokens",
+                                                error_nodes, stats.tokens_skipped));
+    }
     if (first.tree.node_count() > stats.nodes_created) {
         analysis.problems.emplace_back("the tree holds more nodes than were created");
     }
     analysis.steps = stats.cursor_steps;
     analysis.nodes = stats.nodes_created;
     analysis.skipped = stats.tokens_skipped;
+    analysis.regions = stats.error_regions;
+    analysis.recovery_breaks = first.lex_stats.recovery_breaks;
     analysis.items = first.tree.items().size();
 }
 
@@ -162,11 +201,12 @@ void check_lex_work(const nex::LexStats& stats, std::uint64_t bytes, Analysis& a
     return span == nullptr ? 0U : span->begin;
 }
 
-// The diagnostics of today's parser: codes NX0101 to NX0104, in ascending order of offset, and at
-// most one that is not a lexical error, because the first syntax error ends the parse. TEMPORARY
-// (step 10): recovery replaces the last rule with a bound that depends on the number of regions.
+// The diagnostics of the parser: codes NX0101 to NX0104, in ascending order of offset, and no more
+// syntax diagnostics (the codes after NX0101) than error regions: a region has at most one, and
+// none when a malformed token or the end of the file that already has one ended it. Where the
+// diagnostics lie is checked by validate_recovery.
 void check_diagnostics(const nex::ParseResult& first, Analysis& analysis) {
-    std::size_t syntax = 0;
+    std::uint64_t syntax = 0;
     std::uint32_t previous = 0;
     for (const nex::Diagnostic& diagnostic : first.diagnostics) {
         const std::uint16_t number = diagnostic.code.number();
@@ -181,8 +221,9 @@ void check_diagnostics(const nex::ParseResult& first, Analysis& analysis) {
         }
         previous = begin_of(diagnostic);
     }
-    if (syntax > 1) {
-        analysis.problems.push_back(std::format("{} syntax diagnostics", syntax));
+    if (syntax > first.parse_stats.error_regions) {
+        analysis.problems.push_back(std::format("{} syntax diagnostics for {} error regions",
+                                                syntax, first.parse_stats.error_regions));
     }
     if (!first.diagnostics.empty()) {
         const nex::Diagnostic& head = first.diagnostics.front();
@@ -503,6 +544,8 @@ TEST(GrammarGenerated, EveryGeneratedProgramParsesWithNoDiagnosticAndAValidTree)
         most_nodes = std::max(most_nodes, analysis.nodes * 100 / analysis.tokens);
         most_tokens = std::max(most_tokens, analysis.tokens);
         EXPECT_EQ(analysis.items, program.items) << "seed " << program.seed;
+        // A valid program never meets the lexer's recovery rule R (ADR 0005).
+        EXPECT_EQ(analysis.recovery_breaks, 0U) << "seed " << program.seed;
         if (!analysis.problems.empty() || !analysis.codes.empty()) {
             ++failures;
             ADD_FAILURE() << "seed " << program.seed << ": " << analysis.first_diagnostic << "\n"
@@ -723,10 +766,14 @@ TEST(GrammarHarness, ADifferentSecondParseIsReported) {
     EXPECT_TRUE(reports(analysis, "different diagnostics"));
 }
 
-TEST(GrammarHarness, ACascadeOfSyntaxErrorsIsReported) {
-    const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
+// A syntax diagnostic is planted at each of the offsets in a valid program: it has no error node
+// and no error region.
+[[nodiscard]] Analysis
+analysis_with_syntax_diagnostics_at(std::initializer_list<std::uint32_t> at) {
+    const std::vector<std::uint32_t> offsets{at};
+    const auto stub = [&offsets](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
         nex::ParseResult result = nex::parse(map, id).value();
-        for (const std::uint32_t begin : {0U, 6U}) {
+        for (const std::uint32_t begin : offsets) {
             result.diagnostics.push_back(
                 nex::Diagnostic{.code = nex::kUnexpectedToken,
                                 .severity = nex::Severity::error,
@@ -737,8 +784,32 @@ TEST(GrammarHarness, ACascadeOfSyntaxErrorsIsReported) {
         }
         return result;
     };
+    return analyse(std::string{kSmallProgram}, stub);
+}
+
+TEST(GrammarHarness, MoreSyntaxDiagnosticsThanErrorRegionsAreReported) {
+    const Analysis analysis = analysis_with_syntax_diagnostics_at({0U, 6U});
+    EXPECT_TRUE(reports(analysis, "2 syntax diagnostics for 0 error regions"));
+}
+
+TEST(GrammarHarness, ASyntaxDiagnosticOutsideEveryErrorNodeIsReported) {
+    const Analysis analysis = analysis_with_syntax_diagnostics_at({6U});
+    EXPECT_TRUE(reports(analysis, "is in no error node"));
+}
+
+TEST(GrammarHarness, AnErrorNodeThatStandsForNoTokenIsReported) {
+    const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
+        nex::ParseResult result = nex::parse(map, id).value();
+        nex::SyntaxTree tree{id};
+        tree.add_item(
+            tree.add(nex::DeclNode{.span = nex_test::range_in(0, 5), .data = nex::ErrorDecl{}}));
+        result.tree = std::move(tree);
+        result.parse_stats.error_regions = 1;
+        result.parse_stats.tokens_skipped = 0;
+        return result;
+    };
     const Analysis analysis = analyse(std::string{kSmallProgram}, stub);
-    EXPECT_TRUE(reports(analysis, "2 syntax diagnostics"));
+    EXPECT_TRUE(reports(analysis, "1 error nodes stand for 0 skipped tokens"));
 }
 
 TEST(GrammarHarness, ADiagnosticOutOfOrderOrOutsideTheTextIsReported) {

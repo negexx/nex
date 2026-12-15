@@ -1,7 +1,9 @@
 // The depth limit of blocks and of the statements in them (slice 3, step 6). A block is a level, as
 // an expression is (parser_depth.hpp), and the levels share one counter. The body of a function is
 // a block, so the first block is the first level. The 257th level reports one NX0104 at the first
-// token that opens it and stops the parse, with no cascade: the item is one error declaration.
+// token that opens it, with no cascade, and the parse recovers (step 10b): the statement that holds
+// the level is one error statement (an error declaration when the level is in the head of the
+// function), and the rest of the file is parsed.
 //
 // The tests build the text iteratively, record the offset of the token that opens each level, and
 // check the diagnostic against the recorded offset. Blocks alone, blocks with the expression
@@ -19,6 +21,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -155,19 +158,46 @@ void expect_nesting_error_at(const Parsed& parsed, std::size_t offset) {
     EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
 }
 
-// The tree has one item, and it is an error declaration.
-void expect_one_error_item(const Parsed& parsed) {
-    ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(
-        parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
+// What the recovery from the 257th level leaves: the statement that holds the level, or the item.
+enum class Recovered { statement, item };
+
+// The error nodes of the tree: error declarations and error statements.
+struct ErrorNodes {
+    std::size_t declarations = 0;
+    std::size_t statements = 0;
+};
+
+[[nodiscard]] ErrorNodes error_nodes_of(const nex::SyntaxTree& tree) {
+    ErrorNodes found;
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        found.declarations +=
+            std::holds_alternative<nex::ErrorDecl>(tree.decl(nex::DeclId{.index = index}).data)
+                ? 1U
+                : 0U;
+    }
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        found.statements +=
+            std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)
+                ? 1U
+                : 0U;
+    }
+    return found;
 }
 
-void expect_stops_at_level_257(const Program& program, std::string_view label) {
+// The one diagnostic is NX0104 at the offset of the 257th level, and one error region holds it: an
+// error statement of the block that is open there, or the error declaration of the item. The depth
+// counter is back in balance, so the items that follow parse as they would alone.
+void expect_stops_at_level_257(const Program& program, std::string_view label,
+                               Recovered recovered = Recovered::statement, std::size_t items = 1) {
     SCOPED_TRACE(std::string{label});
     const Parsed parsed = parse_checked(program.source);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     expect_nesting_error_at(parsed, program.level_257);
-    expect_one_error_item(parsed);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+    EXPECT_EQ(parsed.result.tree.items().size(), items);
+    const ErrorNodes nodes = error_nodes_of(parsed.result.tree);
+    EXPECT_EQ(nodes.declarations, recovered == Recovered::item ? 1U : 0U);
+    EXPECT_EQ(nodes.statements, recovered == Recovered::statement ? 1U : 0U);
 }
 
 // ----- Blocks alone -----
@@ -185,11 +215,12 @@ TEST(StatementDepth, BlocksAt100000LevelsAreOneNestingErrorAndNoCrash) {
 }
 
 TEST(StatementDepth, ALevelIsCountedOnceWhateverFollowsIt) {
-    // The 257th block is the last thing read: the closing braces and a second item after it are
-    // skipped, and the one diagnostic is the only one.
+    // The 257th block is skipped with the closing braces that match it, and the constant after the
+    // function is an item of its own: the one diagnostic is the only one.
     Program program = nested_blocks(kLimit + 1);
     program.source += "\nconst d = 1";
-    expect_stops_at_level_257(program, "257 blocks and a constant after them");
+    expect_stops_at_level_257(program, "257 blocks and a constant after them", Recovered::statement,
+                              2);
 }
 
 TEST(StatementDepth, SiblingBlocksAndLaterItemsMayBeAsDeep) {
@@ -228,7 +259,10 @@ TEST(StatementDepth, TheArrowBodyAcceptsTheLimitAndRejectsOneMore) {
     // The body is the first level: 255 levels are 254 parentheses after the body.
     expect_fits(arrow_body(kLimit - 2), "255 levels: a body and 254 parentheses");
     expect_fits(arrow_body(kLimit - 1), "256 levels: a body and 255 parentheses");
-    expect_stops_at_level_257(arrow_body(kLimit), "257 levels: a body and 256 parentheses");
+    // The body is no block, so the error is at the item: the whole function is one error
+    // declaration.
+    expect_stops_at_level_257(arrow_body(kLimit), "257 levels: a body and 256 parentheses",
+                              Recovered::item);
 }
 
 TEST(StatementDepth, BlocksAndAnArrayAnnotationShareTheLimit) {

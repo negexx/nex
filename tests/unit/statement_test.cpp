@@ -19,7 +19,7 @@ namespace {
 
 using nex_test::Accepted;
 using nex_test::expect_accepted;
-using nex_test::expect_malformed_token_twice;
+using nex_test::expect_malformed_token_alone;
 using nex_test::expect_rejected;
 using nex_test::in_body;
 using nex_test::kNx0102;
@@ -292,7 +292,7 @@ TEST(StatementFunctions, RejectedSignatures) {
         Rejected{.program = "const n\nconst m = 1\n",
                  .needle = "\n",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected `=`, found a line break"},
     };
@@ -627,13 +627,17 @@ TEST(StatementForms, ABareReturnAndAThrowWithoutAValue) {
         expect_accepted(row);
     }
     const std::array rejected{
+        // The `}` ends the body, so the one that the program has after it is a stray token: an
+        // error declaration of its own, with no second diagnostic for the same mistake.
         Rejected{.program = in_body("throw }"),
                  .needle = "}",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected an expression, found `}`"},
-        Rejected{.program = in_body("throw\n    x"),
+        // The next statement is a call: it is valid, and the error statement of the throw is the
+        // only region. (With `x` it would be a statement of its own that is no call, and NX0103.)
+        Rejected{.program = in_body("throw\n    save()"),
                  .needle = "\n",
                  .occurrence = 1,
                  .items = 1,
@@ -677,16 +681,16 @@ TEST(StatementExpressions, AMemberOnTheNextLineIsOneExpressionStatement) {
     }
 }
 
-TEST(TemporaryStatementRecovery, ErrorTokenAtAStatementEndGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("let a = 1 $"),
-                                 "expected a line break or `}`, found a malformed token");
+// A malformed token after a complete statement is the end of the statement, with no syntax
+// diagnostic: the lexer's NX0101 is the only one.
+TEST(StatementMalformedToken, AtAStatementEndGivesTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("let a = 1 $"));
 }
 
 // The same at the end of an expression statement: the call is complete, and the malformed token is
 // what follows it on the line.
-TEST(TemporaryStatementRecovery, AnExpressionStatementEndGivesTwoDiagnostics) {
-    expect_malformed_token_twice(in_body("save() $"),
-                                 "expected a line break or `}`, found a malformed token");
+TEST(StatementMalformedToken, AtTheEndOfAnExpressionStatementGivesTheLexicalDiagnosticAlone) {
+    expect_malformed_token_alone(in_body("save() $"));
 }
 
 // ----- Long inputs -----

@@ -241,21 +241,6 @@ struct EntryFiles {
                                              : program.expectation.path == file.path);
 }
 
-// TEMPORARY (step 10): the three NX0101 programs whose lexical error the parser also reports as a
-// syntax error at the same offset, NX0101 then NX0102. Recovery of step 10 gives an `error` token
-// no syntax diagnostic of its own, and then each of these gives the one NX0101. A program of this
-// list that gives one diagnostic fails the test, so that step 10 deletes the list and this
-// exception, and every syntax program is exact.
-constexpr std::array<std::string_view, 3> kTemporaryDoubles{
-    "fail/bad_digit_separator.nex",
-    "fail/number_runs_into_letter.nex",
-    "fail/unterminated_block_comment.nex",
-};
-
-[[nodiscard]] bool is_temporary_double(const CorpusCase& program) {
-    return std::ranges::contains(kTemporaryDoubles, program.id);
-}
-
 [[nodiscard]] std::uint32_t begin_of(const nex::Diagnostic& diagnostic) {
     const auto* span = std::get_if<nex::Span>(&diagnostic.primary);
     return span == nullptr ? 0U : span->begin;
@@ -269,21 +254,17 @@ constexpr std::array<std::string_view, 3> kTemporaryDoubles{
     return text;
 }
 
-// The problems of the diagnostics of the named file of a syntax program. A listed temporary double
-// must give the NX0101 on the line and then NX0102 at the same offset; any other program gives
-// exactly one diagnostic, with the code, on the line.
+// The problems of the diagnostics of the named file of a syntax program: exactly one diagnostic,
+// with the code, on the line. The three NX0101 programs give their lexical diagnostic alone: a
+// malformed token makes no syntax diagnostic of its own.
 [[nodiscard]] std::vector<std::string>
 named_file_problems(const CorpusCase& program, std::string_view text,
                     const std::vector<nex::Diagnostic>& diagnostics) {
     const std::uint16_t code = program.expectation.code;
     const std::string shown = show(diagnostics);
-    const std::size_t wanted = is_temporary_double(program) ? 2U : 1U;
-    if (diagnostics.size() != wanted) {
-        const std::string temporary =
-            wanted == 2U ? " (TEMPORARY list: step 10 fixes the parser and must delete the list)"
-                         : "";
-        return {std::format("{}: {} diagnostics, expected {}{}:{}", program.id, diagnostics.size(),
-                            wanted, temporary, shown)};
+    if (diagnostics.size() != 1U) {
+        return {std::format("{}: {} diagnostics, expected 1:{}", program.id, diagnostics.size(),
+                            shown)};
     }
     std::vector<std::string> problems;
     if (diagnostics.front().code.number() != code) {
@@ -294,11 +275,6 @@ named_file_problems(const CorpusCase& program, std::string_view text,
     if (line != program.expectation.line) {
         problems.push_back(
             std::format("{}: line {}, expected {}", program.id, line, program.expectation.line));
-    }
-    if (wanted == 2U && (diagnostics[1].code != nex::kUnexpectedToken ||
-                         begin_of(diagnostics[1]) != begin_of(diagnostics[0]))) {
-        problems.push_back(std::format(
-            "{}: the second diagnostic is not NX0102 at the same offset:{}", program.id, shown));
     }
     return problems;
 }
@@ -338,6 +314,12 @@ file_problems(const CorpusCase& program, const CorpusFile& file,
         const nex_test::Parsed parsed = nex_test::parse_checked(file.text);
         for (std::string& problem : file_problems(program, file, parsed.result.diagnostics)) {
             problems.push_back(std::move(problem));
+        }
+        // No program of the corpus needs the lexer's recovery rule R (ADR 0005): every line break
+        // that it would add, the program already has.
+        if (parsed.result.lex_stats.recovery_breaks != 0U) {
+            problems.push_back(std::format("{}/{}: the lexer recovered {} times", program.id,
+                                           file.path, parsed.result.lex_stats.recovery_breaks));
         }
     }
     return problems;
@@ -398,7 +380,7 @@ TEST(Corpus, SevenProgramsAreSyntaxProgramsAndEveryOtherOneIsSemantic) {
     EXPECT_EQ(semantic, 62);
 }
 
-TEST(Corpus, TheTemporaryListIsExactlyTheNx0101Programs) {
+TEST(Corpus, TheNx0101ProgramsAreTheThreeThatGiveTheLexicalDiagnosticAlone) {
     std::vector<std::string> found;
     for (const CorpusCase& program : load_corpus()) {
         if (is_syntax_program(program) && program.expectation.code == 101) {
@@ -406,9 +388,9 @@ TEST(Corpus, TheTemporaryListIsExactlyTheNx0101Programs) {
         }
     }
     std::ranges::sort(found);
-    std::vector<std::string> listed{kTemporaryDoubles.begin(), kTemporaryDoubles.end()};
-    std::ranges::sort(listed);
-    EXPECT_EQ(found, listed);
+    EXPECT_EQ(found, (std::vector<std::string>{"fail/bad_digit_separator.nex",
+                                               "fail/number_runs_into_letter.nex",
+                                               "fail/unterminated_block_comment.nex"}));
 }
 
 TEST(Corpus, EveryProgramGivesWhatItsHeaderExpects) {
@@ -461,30 +443,18 @@ TEST(CorpusChecker, ASecondDiagnosticOfAnOrdinarySyntaxProgramIsReported) {
     EXPECT_TRUE(problems.front().contains("2 diagnostics, expected 1"));
 }
 
-TEST(CorpusChecker, AListedProgramThatGivesOneDiagnosticFailsLoudly) {
+TEST(CorpusChecker, AnNx0101ProgramMustGiveItsLexicalDiagnosticAlone) {
     const CorpusCase program =
         syntax_case("fail/bad_digit_separator.nex", nex::codes::kMalformedToken, 2);
-    const std::vector<std::string> problems =
-        named_file_problems(program, kThreeLines, {diagnostic_at(nex::codes::kMalformedToken, 2)});
+    EXPECT_TRUE(
+        named_file_problems(program, kThreeLines, {diagnostic_at(nex::codes::kMalformedToken, 2)})
+            .empty());
+    // A second diagnostic at the same offset, as before step 10b, is a problem.
+    const std::vector<std::string> problems = named_file_problems(
+        program, kThreeLines,
+        {diagnostic_at(nex::codes::kMalformedToken, 2), diagnostic_at(nex::kUnexpectedToken, 2)});
     ASSERT_EQ(problems.size(), 1U);
-    EXPECT_TRUE(problems.front().contains("TEMPORARY list: step 10"));
-}
-
-TEST(CorpusChecker, AListedProgramGivesTheDoubleAtOneOffset) {
-    const CorpusCase program =
-        syntax_case("fail/bad_digit_separator.nex", nex::codes::kMalformedToken, 2);
-    EXPECT_TRUE(named_file_problems(program, kThreeLines,
-                                    {diagnostic_at(nex::codes::kMalformedToken, 2),
-                                     diagnostic_at(nex::kUnexpectedToken, 2)})
-                    .empty());
-    EXPECT_FALSE(named_file_problems(program, kThreeLines,
-                                     {diagnostic_at(nex::codes::kMalformedToken, 2),
-                                      diagnostic_at(nex::kUnexpectedToken, 4)})
-                     .empty());
-    EXPECT_FALSE(named_file_problems(program, kThreeLines,
-                                     {diagnostic_at(nex::codes::kMalformedToken, 2),
-                                      diagnostic_at(nex::kExpressionStatement, 2)})
-                     .empty());
+    EXPECT_TRUE(problems.front().contains("2 diagnostics, expected 1"));
 }
 
 TEST(CorpusChecker, ADiagnosticOnAFileThatIsNotNamedIsReported) {

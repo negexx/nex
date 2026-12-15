@@ -5,12 +5,17 @@
 // one at the same offset). The parse is a pure function of the text: no global state, so two
 // calls give equal results.
 //
-// Until recovery exists (slice 3, step 10), the first syntax error ends the parse: it gets one
-// diagnostic, and the rest of the file, from the first token that no completed item holds, up to
-// the last token before the end of the file, becomes one error declaration, the last item of the
-// tree. The nodes that the failed item made are removed from the tree first, so the tree holds
-// only nodes that items() reaches. The skipped tokens are all counted in
-// ParseStats::tokens_skipped, the ones that the failed item had already read included.
+// A syntax error is recovered from (slice 3, step 10b). The item or the statement that holds it is
+// rolled back, one syntax diagnostic is reported for the region, and an error node stands for the
+// skipped tokens: an ErrorDecl among the items, an ErrorStmt in a block. Parsing goes on at the
+// next item start (a token that starts an item, at depth 0 counted from the first token of the item
+// that failed) or at the next statement boundary (a line break at the block's own depth, or the
+// closing brace of the block, which stays). A body that is not closed ends at a token that cannot
+// belong to it and unambiguously starts an item, with one diagnostic and no inserted token; the
+// declaration that holds it is then an ErrorDecl up to that token. A malformed token of the lexer
+// stands for one operand, name, type or pattern and causes no syntax diagnostic of its own: its
+// NX0101 is the one diagnostic of the lexical error. The recovery is described in
+// docs/architecture.md and parser_recovery.hpp.
 #pragma once
 
 #include "frontend/lexer.hpp"
@@ -33,9 +38,15 @@ struct ParseStats {
     // nodes are rolled back out of the tree and stay counted. Equal to the number of nodes in the
     // tree when no item failed, and at least that many when one did.
     std::uint64_t nodes_created{};
-    // The tokens of the error declaration, not counting the end of the file. Zero when the parse
-    // found no syntax error.
+    // The tokens that error nodes stand for, counted once: every token inside the span of an
+    // ErrorDecl or an ErrorStmt of the tree, line breaks inside the span included, and none that a
+    // rolled-back region held. Zero when the parse found no syntax error.
     std::uint64_t tokens_skipped{};
+    // The recovery regions entered, the ones that an enclosing region later swallowed included.
+    // Each has at most one syntax diagnostic, and none when its failure was at a malformed token or
+    // at an end of file that already had one, so the syntax diagnostics are at most this many, and
+    // the error nodes of the tree at most this many.
+    std::uint64_t error_regions{};
 };
 
 struct ParseResult {

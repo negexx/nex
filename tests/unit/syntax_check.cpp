@@ -230,12 +230,20 @@ void sort_unique(std::vector<std::uint32_t>& values) {
     return std::nullopt;
 }
 
-// True when the span is exactly one identifier token.
-[[nodiscard]] bool is_one_identifier(std::span<const nex::Token> tokens, nex::Span span) {
+// True when the span is exactly one token of the kind.
+[[nodiscard]] bool is_one_token(std::span<const nex::Token> tokens, nex::Span span,
+                                nex::TokenKind kind) {
     const auto found =
         std::ranges::lower_bound(tokens, span.begin, std::ranges::less{}, &nex::Token::begin);
     return found != tokens.end() && found->begin == span.begin && found->end == span.end &&
-           found->kind == nex::TokenKind::ident;
+           found->kind == kind;
+}
+
+// True when the span is exactly one identifier token, or one malformed token, which stands for a
+// name (the lexer reported it, and the parser made no diagnostic of its own).
+[[nodiscard]] bool is_one_identifier(std::span<const nex::Token> tokens, nex::Span span) {
+    return is_one_token(tokens, span, nex::TokenKind::ident) ||
+           is_one_token(tokens, span, nex::TokenKind::error);
 }
 
 // ----- The validator -----
@@ -312,6 +320,7 @@ public:
         check_file();
         check_items();
         walk();
+        check_error_nodes();
         check_deferred();
         check_arenas();
         check_pools();
@@ -345,11 +354,6 @@ private:
             if (!tree().contains(item)) {
                 messages_.push_back(std::format("item {} names no declaration node", position));
                 continue;
-            }
-            if (std::holds_alternative<nex::ErrorDecl>(tree().decl(item).data) &&
-                position + 1 < list.size()) {
-                const NodeInfo node = info(item);
-                report(node.subject, node.span.begin, "is not the last item");
             }
             node_child(items, item);
         }
@@ -1140,6 +1144,39 @@ private:
                          "there"
                        : "its end is one byte into a >=, and no type with type arguments ends "
                          "there");
+        }
+    }
+
+    // ----- The error nodes -----
+
+    // An ErrorExpr, an ErrorType and an ErrorPattern stand for one malformed token of the lexer:
+    // the span is exactly that token. An ErrorDecl and an ErrorStmt stand for a region of skipped
+    // tokens and hold no child; their span is checked with every span (it covers at least one byte,
+    // and it begins and ends at the edges of tokens that are no line break).
+    void check_error_nodes() {
+        for (std::uint32_t index = 0; index < tree().expr_count(); ++index) {
+            const ExprId id{.index = index};
+            if (std::holds_alternative<nex::ErrorExpr>(tree().expr(id).data)) {
+                check_malformed_token(info(id));
+            }
+        }
+        for (std::uint32_t index = 0; index < tree().type_count(); ++index) {
+            const TypeId id{.index = index};
+            if (std::holds_alternative<nex::ErrorType>(tree().type(id).data)) {
+                check_malformed_token(info(id));
+            }
+        }
+        for (std::uint32_t index = 0; index < tree().pattern_count(); ++index) {
+            const PatternId id{.index = index};
+            if (std::holds_alternative<nex::ErrorPattern>(tree().pattern(id).data)) {
+                check_malformed_token(info(id));
+            }
+        }
+    }
+
+    void check_malformed_token(const NodeInfo& node) {
+        if (!is_one_token(tokens_, node.span, nex::TokenKind::error)) {
+            report(node.subject, node.span.begin, "is not exactly one malformed token");
         }
     }
 
@@ -2105,6 +2142,122 @@ std::vector<std::string> validate_diagnostics(std::string_view text,
     DiagnosticChecker checker{text, tokens};
     checker.check_all(diagnostics);
     return checker.take();
+}
+
+namespace {
+
+// The error nodes of a tree that stand for skipped tokens (ErrorDecl and ErrorStmt), as spans, in
+// source order. The arenas hold exactly the nodes that items() reaches.
+[[nodiscard]] std::vector<nex::Span> skipped_regions(const SyntaxTree& tree) {
+    std::vector<nex::Span> regions;
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        const nex::DeclNode& node = tree.decl(DeclId{.index = index});
+        if (std::holds_alternative<nex::ErrorDecl>(node.data)) {
+            regions.push_back(tree.span(node.span));
+        }
+    }
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        const nex::StmtNode& node = tree.stmt(StmtId{.index = index});
+        if (std::holds_alternative<nex::ErrorStmt>(node.data)) {
+            regions.push_back(tree.span(node.span));
+        }
+    }
+    std::ranges::sort(regions, {}, &nex::Span::begin);
+    return regions;
+}
+
+[[nodiscard]] bool is_syntax_code(nex::DiagnosticCode code) noexcept {
+    return code.number() >= 102U && code.number() <= 104U;
+}
+
+// The begin of the first token at or after offset that is not a line break: how far past the end of
+// an error node a diagnostic of its region may lie (the line break that ended the statement, or the
+// token that ended the body).
+[[nodiscard]] std::uint32_t next_token_begin(std::span<const nex::Token> tokens,
+                                             std::uint32_t offset) {
+    auto found = std::ranges::lower_bound(tokens, offset, std::ranges::less{}, &nex::Token::begin);
+    while (found != tokens.end() && found->kind == nex::TokenKind::nl) {
+        ++found;
+    }
+    return found == tokens.end() ? offset : found->begin;
+}
+
+}  // namespace
+
+std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_view text,
+                                           std::span<const nex::Token> tokens,
+                                           std::span<const nex::Diagnostic> diagnostics,
+                                           const nex::ParseStats& stats) {
+    std::vector<std::string> problems;
+    const std::vector<nex::Span> regions = skipped_regions(tree);
+    std::uint64_t covered = 0;
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        const nex::Span region = regions[index];
+        if (index > 0 && regions[index - 1].end > region.begin) {
+            problems.push_back(
+                std::format("error node at offset {} overlaps the one before it", region.begin));
+        }
+        // The tokens that overlap the region: the one that holds its begin (a split >= begins
+        // before it), then every token that begins before its end. The eof is no token of a region.
+        auto token =
+            std::ranges::upper_bound(tokens, region.begin, std::ranges::less{}, &nex::Token::begin);
+        if (token != tokens.begin() && std::prev(token)->end > region.begin) {
+            --token;
+        }
+        for (; token != tokens.end() && token->begin < region.end; ++token) {
+            covered += token->kind == nex::TokenKind::eof ? 0U : 1U;
+        }
+    }
+    if (covered != stats.tokens_skipped) {
+        problems.push_back(
+            std::format("the error nodes cover {} tokens, and the parse says it skipped {}",
+                        covered, stats.tokens_skipped));
+    }
+    if (regions.size() > stats.error_regions) {
+        problems.push_back(std::format("{} error nodes, and the parse entered {} regions",
+                                       regions.size(), stats.error_regions));
+    }
+    std::uint64_t syntax_diagnostics = 0;
+    std::uint32_t previous = 0;
+    for (const nex::Diagnostic& diagnostic : diagnostics) {
+        const auto* span = std::get_if<nex::Span>(&diagnostic.primary);
+        if (span == nullptr) {
+            continue;
+        }
+        if (span->begin < previous) {
+            problems.push_back(
+                std::format("the diagnostic at offset {} is not in ascending order", span->begin));
+        }
+        previous = span->begin;
+        if (!is_syntax_code(diagnostic.code)) {
+            continue;
+        }
+        ++syntax_diagnostics;
+        const std::optional<nex::Token> at = token_containing(tokens, span->begin);
+        const auto exact =
+            std::ranges::lower_bound(tokens, span->begin, std::ranges::less{}, &nex::Token::begin);
+        if (!at && exact != tokens.end() && exact->begin == span->begin &&
+            exact->kind == nex::TokenKind::error) {
+            problems.push_back(std::format(
+                "the syntax diagnostic at offset {} is at a malformed token", span->begin));
+        }
+        // The error node that begins last at or before the offset: the regions are disjoint, so no
+        // other can hold it.
+        const auto holder =
+            std::ranges::upper_bound(regions, span->begin, std::ranges::less{}, &nex::Span::begin);
+        const bool inside = holder != regions.begin() &&
+                            span->begin <= next_token_begin(tokens, std::prev(holder)->end);
+        if (!inside) {
+            problems.push_back(
+                std::format("the syntax diagnostic at offset {} is in no error node", span->begin));
+        }
+    }
+    if (syntax_diagnostics > stats.error_regions) {
+        problems.push_back(std::format("{} syntax diagnostics, and the parse entered {} regions",
+                                       syntax_diagnostics, stats.error_regions));
+    }
+    static_cast<void>(text);
+    return problems;
 }
 
 std::uint64_t digest(const SyntaxTree& tree) {

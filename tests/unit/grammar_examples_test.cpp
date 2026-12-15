@@ -195,6 +195,10 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
     for (const nex::Diagnostic& diagnostic : parsed.diagnostics) {
         problems.push_back(std::string{diagnostic.code.text()} + ": " + diagnostic.message);
     }
+    // An accepted example never meets the lexer's recovery rule R (ADR 0005).
+    if (parsed.lex_stats.recovery_breaks != 0) {
+        problems.emplace_back("the lexer made a recovery break");
+    }
     const std::string_view source = fixture.map.text(fixture.id).value();
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
     std::ranges::move(nex_test::validate_syntax(parsed.tree, source, tokens, fixture.id),

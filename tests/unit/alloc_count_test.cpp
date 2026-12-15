@@ -208,6 +208,17 @@ struct Measurement {
     return all;
 }
 
+// The workload that recovery changes (slice 3 step 10b). Until step 10 the parser stopped at the
+// first error, so the file of 5,000 errors was one error declaration and two nodes, and its rows in
+// kExpected, kBaselines and the two recorded tables are those of that parse. With recovery it is
+// 5,000 items, 5,000 diagnostics and 10,000 nodes created, which no row of commit 1 describes: the
+// plan (amendment (f)) revisits the workload after step 10, and step 10c re-measures it. Until
+// then the rows of this index are neither compared nor re-recorded, and a test below pins what the
+// workload parses to now.
+constexpr std::size_t kRevisitedWorkload = 7;
+
+[[nodiscard]] bool is_revisited(std::size_t index) noexcept { return index == kRevisitedWorkload; }
+
 // The structure of what each workload parses to, recorded from the layout of commit 1 of step 4a'
 // (a vector for every list). A change of storage must keep every one of these. The digest of
 // nested-255-repeated was checked on that layout too: commit 63474f3 gives 0xdc07d4b16c77bb9d on
@@ -391,8 +402,20 @@ TEST(StorageWorkloads, EveryWorkloadParsesToTheStructureOfTheBaseline) {
     const std::vector<Measurement>& all = measurements();
     ASSERT_EQ(all.size(), kExpected.size());
     for (std::size_t index = 0; index < all.size(); ++index) {
-        expect_expected(all.at(index), kExpected.at(index));
+        if (!is_revisited(index)) {
+            expect_expected(all.at(index), kExpected.at(index));
+        }
     }
+}
+
+TEST(StorageWorkloads, TheErrorInEveryItemWorkloadParsesWithRecoveryToAnErrorForEveryItem) {
+    const Measurement& measured = measurements().at(kRevisitedWorkload);
+    EXPECT_EQ(measured.name, kExpected.at(kRevisitedWorkload).name);
+    // `type T = [u8; ]` five thousand times: each is an error declaration with one diagnostic, and
+    // the type u8 and the error declaration are the two nodes that each one created.
+    EXPECT_EQ(measured.items, 5000U);
+    EXPECT_EQ(measured.diagnostics, 5000U);
+    EXPECT_EQ(measured.nodes_created, 10000U);
 }
 
 // ----- The pass rule of the storage checkpoint (as amended after step 4a') -----
@@ -524,8 +547,11 @@ void expect_within_budget(const Measurement& measured) {
 }
 
 TEST(StorageWorkloads, TheTreeAllocationsAreWithinTheBudgetOfTheirSize) {
-    for (const Measurement& measured : measurements()) {
-        expect_within_budget(measured);
+    const std::vector<Measurement>& all = measurements();
+    for (std::size_t index = 0; index < all.size(); ++index) {
+        if (!is_revisited(index)) {
+            expect_within_budget(all.at(index));
+        }
     }
 }
 
@@ -558,7 +584,9 @@ TEST(StorageWorkloads, TheAdjustedAllocationsAreNoMoreThanTheRecordedOnes) {
     ASSERT_EQ(all.size(), row->adjusted.size());
     for (std::size_t index = 0; index < all.size(); ++index) {
         SCOPED_TRACE(all.at(index).name);
-        EXPECT_LE(account_of(all.at(index)).adjusted, row->adjusted.at(index));
+        if (!is_revisited(index)) {
+            EXPECT_LE(account_of(all.at(index)).adjusted, row->adjusted.at(index));
+        }
     }
 }
 
@@ -579,8 +607,10 @@ TEST(StorageWorkloads, TheNetLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
             GTEST_SKIP() << "no baseline row for the build " << kThisBuild;
         }
         SCOPED_TRACE(all.at(index).name);
-        EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(),
-                  baseline->live_bytes - baseline->empty_live_bytes);
+        if (!is_revisited(index)) {
+            EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(),
+                      baseline->live_bytes - baseline->empty_live_bytes);
+        }
     }
 }
 
@@ -616,7 +646,9 @@ TEST(StorageWorkloads, TheNetLiveBytesAreNoMoreThanTheRecordedOnes) {
     ASSERT_EQ(all.size(), row->net_live_bytes.size());
     for (std::size_t index = 0; index < all.size(); ++index) {
         SCOPED_TRACE(all.at(index).name);
-        EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(), row->net_live_bytes.at(index));
+        if (!is_revisited(index)) {
+            EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(), row->net_live_bytes.at(index));
+        }
     }
 }
 

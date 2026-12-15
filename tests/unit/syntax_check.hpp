@@ -19,8 +19,9 @@
 //     identifier token;
 //   - children lie inside their parent, siblings are in source order and disjoint, and a path has
 //     at least one segment and an import list at least one item;
-//   - an error node covers at least one byte, its skipped range, and an error declaration is the
-//     last item of the file (the parser stops at the first error);
+//   - an error node covers at least one byte, its skipped range, and holds no child; a malformed
+//     token that stands for an operand, a type or a pattern is a node of exactly that token, and a
+//     name may be a malformed token;
 //   - every node reachable from items() is reached exactly once, and the arenas hold no other node;
 //   - every list lies inside its pool, no two nodes share an element, and every element of every
 //     pool is named by a node.
@@ -29,6 +30,13 @@
 // the text on a token boundary, one byte into a split >=, or inside a malformed token (the lexer
 // points at a backslash or at a lead byte inside one). The ill-formed UTF-8 diagnostic is the one
 // exception: it is one non-ASCII byte, wherever the lexer found it, comments included.
+//
+// validate_recovery checks what step 10b adds to a parse: the error nodes (ErrorDecl and ErrorStmt)
+// are in ascending order and disjoint; the tokens they span, line breaks inside them included, are
+// exactly ParseStats::tokens_skipped; there are no more error nodes and no more syntax diagnostics
+// (NX0102, NX0103, NX0104) than ParseStats::error_regions; every syntax diagnostic lies inside an
+// error node, or at the first token after one (the line break or the token that ended its region),
+// and none is at the begin of a malformed token; and the diagnostics are in ascending order.
 //
 // digest and diagnostics_digest are a 64-bit rolling hash (FNV-1a) of the tree and of the
 // diagnostics. The digest of a tree is the counts, then each node reached from items() in
@@ -40,6 +48,7 @@
 // 10,000-item file are the same work as a flat file.
 #pragma once
 
+#include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "support/diagnostic.hpp"
@@ -64,6 +73,12 @@ namespace nex_test {
 [[nodiscard]] std::vector<std::string>
 validate_diagnostics(std::string_view text, std::span<const nex::Token> tokens,
                      std::span<const nex::Diagnostic> diagnostics);
+
+// The problems of the error nodes and of the diagnostics of a parse together, as messages.
+[[nodiscard]] std::vector<std::string>
+validate_recovery(const nex::SyntaxTree& tree, std::string_view text,
+                  std::span<const nex::Token> tokens, std::span<const nex::Diagnostic> diagnostics,
+                  const nex::ParseStats& stats);
 
 // A structural digest of a tree: its counts, then every node reached from items() in pre-order,
 // with the kind, span, ID and children (and the list elements) of each.

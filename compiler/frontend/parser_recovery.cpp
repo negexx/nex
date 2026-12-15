@@ -1,0 +1,136 @@
+#include "frontend/parser_recovery.hpp"
+
+#include "frontend/token.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+namespace nex {
+
+TokenKind RecoveryTokens::kind_at(std::size_t index) const noexcept {
+    return index < tokens_.size() ? tokens_[index].kind : TokenKind::eof;
+}
+
+bool RecoveryTokens::starts_test(std::size_t index) const noexcept {
+    if (kind_at(index) != TokenKind::ident || kind_at(index + 1) != TokenKind::string_lit) {
+        return false;
+    }
+    const Token token = tokens_[index];
+    return text_.substr(token.begin, token.end - token.begin) == "test";
+}
+
+bool RecoveryTokens::starts_item(std::size_t index) const noexcept {
+    return std::ranges::contains(kItemStartKinds, kind_at(index)) || starts_test(index);
+}
+
+bool RecoveryTokens::is_boundary(std::size_t index) const noexcept {
+    return std::ranges::contains(kBoundaryKinds, kind_at(index)) || starts_test(index);
+}
+
+bool RecoveryTokens::ends_function_body(std::size_t index) const noexcept {
+    return std::ranges::contains(kFunctionBodyEnderKinds, kind_at(index)) || starts_test(index);
+}
+
+bool RecoveryTokens::ends_type_body(std::size_t index) const noexcept {
+    return std::ranges::contains(kTypeBodyEnderKinds, kind_at(index)) || starts_test(index);
+}
+
+Scan RegionScanner::scan(const RecoveryTokens& source, RegionKind kind, std::size_t first,
+                         std::size_t error) {
+    if (frames_.has_value()) {
+        frames_->clear();
+    } else {
+        frames_.emplace();
+    }
+    braces_ = 0;
+    std::uint64_t looks = 0;
+    const std::size_t eof = source.eof_index();
+    std::size_t index = first;
+    while (index < eof) {
+        ++looks;
+        if (index > first && index >= error && stops_at(source, kind, index, index > error)) {
+            break;
+        }
+        track(source.kind_at(index));
+        ++index;
+    }
+    return Scan{.resume = index, .looks = looks};
+}
+
+// The brackets as the lexer's stack has them: a closer pops only the opener it matches, except that
+// a } pops the ( and [ above the brace it closes, and a line break with no brace open means that
+// the lexer dropped the ( and [ that were left open (recovery rule R, which only acts then).
+void RegionScanner::track(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::l_paren:
+            frames_->push_back(Frame::paren);
+            break;
+        case TokenKind::l_bracket:
+            frames_->push_back(Frame::bracket);
+            break;
+        case TokenKind::l_brace:
+            frames_->push_back(Frame::brace);
+            ++braces_;
+            break;
+        case TokenKind::r_paren:
+            pop_if(Frame::paren);
+            break;
+        case TokenKind::r_bracket:
+            pop_if(Frame::bracket);
+            break;
+        case TokenKind::r_brace:
+            close_brace();
+            break;
+        case TokenKind::nl:
+            if (braces_ == 0) {
+                frames_->clear();
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+void RegionScanner::pop_if(Frame frame) {
+    if (!frames_->empty() && frames_->back() == frame) {
+        frames_->pop_back();
+    }
+}
+
+void RegionScanner::close_brace() {
+    if (braces_ == 0) {
+        return;
+    }
+    while (frames_->back() != Frame::brace) {
+        frames_->pop_back();
+    }
+    frames_->pop_back();
+    --braces_;
+}
+
+// Whether the token at index ends the region. The statement level ends before a line break or the
+// closing brace of the block when no brace of the region is open, and at a token that ends a
+// function body whatever is open. The item level ends at a boundary token whatever is open, and
+// otherwise at the line break that comes before an item start when no brace is open (the lexer
+// emits that break even when a ( or [ was left open, recovery rule R). An item start in the middle
+// of a line, other than a boundary token, does not end a region: it is more likely a keyword used
+// where a name or an expression was wanted than the start of the next item. The token that the
+// parser failed at (past_error is false) ends a region only as a line break or a closing brace: a
+// keyword used as a name, as in `let type = 1`, does not cut the statement or the item in two.
+bool RegionScanner::stops_at(const RecoveryTokens& source, RegionKind kind, std::size_t index,
+                             bool past_error) const noexcept {
+    const TokenKind token = source.kind_at(index);
+    if (kind == RegionKind::statement) {
+        const bool block_level =
+            braces_ == 0 && (token == TokenKind::nl || token == TokenKind::r_brace);
+        return block_level || (past_error && source.ends_function_body(index));
+    }
+    if (past_error && source.is_boundary(index)) {
+        return true;
+    }
+    return token == TokenKind::nl && braces_ == 0 && source.starts_item(index + 1);
+}
+
+}  // namespace nex

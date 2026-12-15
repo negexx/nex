@@ -27,7 +27,7 @@ namespace {
 
 using nex_test::Accepted;
 using nex_test::expect_accepted;
-using nex_test::expect_malformed_token_twice;
+using nex_test::expect_malformed_token_alone;
 using nex_test::expect_rejected;
 using nex_test::kForms;
 using nex_test::kNx0102;
@@ -678,23 +678,24 @@ TEST(DeclarationRejected, AGoodItemBeforeTheFailingDeclarationSurvives) {
 TEST(DeclarationRejected, Attributes) {
     const std::array rows{
         // The lexer's recovery rule R (ADR 0005, step 10a) pops the unclosed ( and keeps the line
-        // break before `struct`, so the error is at the end of line 1, not at `struct`.
+        // break before `struct`, so the error is at the end of line 1, not at `struct`. The
+        // struct after it is an item of its own (step 10b): two items, the error declaration first.
         Rejected{.program = "@repr(C\nstruct S { a: u8 }\n",
                  .needle = "\n",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected `,` or `)`, found a line break"},
         Rejected{.program = "repr(C)\nstruct S { a: u8 }\n",
                  .needle = "repr",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected an item, found a name"},
         Rejected{.program = "@[repr(C)]\nstruct S { a: u8 }\n",
                  .needle = "[",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected a name, found `[`"},
         Rejected{.program = "@repr(C) let x = 1\n",
@@ -706,31 +707,31 @@ TEST(DeclarationRejected, Attributes) {
         Rejected{.program = "@a(1 2)\nstruct S { }\n",
                  .needle = "2",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected `,` or `)`, found a literal"},
         Rejected{.program = "@a(,)\nstruct S { }\n",
                  .needle = ",",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected a name, an integer or a string, found `,`"},
         Rejected{.program = "@a(1+2)\nstruct S { }\n",
                  .needle = "+",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected `,` or `)`, found `+`"},
         Rejected{.program = "@\nstruct S { }\n",
                  .needle = "\n",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected a name, found a line break"},
         Rejected{.program = "@1\nstruct S { }\n",
                  .needle = "1",
                  .occurrence = 0,
-                 .items = 1,
+                 .items = 2,
                  .code = kNx0102,
                  .message = "expected a name, found a literal"},
     };
@@ -1040,78 +1041,54 @@ TEST(DeclarationTree, DeclarationOfAndAttributesOfHideTheWrapper) {
     EXPECT_TRUE(tree.attributes_of(plain).empty());
 }
 
-// ----- Temporary: the malformed token gives two diagnostics -----
+// ----- The malformed token gives the lexical diagnostic alone -----
 
-// TEMPORARY (step 10): a malformed token where the parser expects something is the lexer's NX0101
-// and the parser's NX0102 at the same token. Step 10 drops the second, and these rows then change.
-struct TwiceRow {
-    std::string_view program;
-    std::string_view message;
-};
-
-void expect_twice(const std::array<TwiceRow, 4>& rows) {
-    for (const TwiceRow& row : rows) {
-        SCOPED_TRACE(std::string{row.program});
-        expect_malformed_token_twice(std::string{row.program}, row.message);
+// A malformed token where the parser expects something is the lexer's NX0101, and the parser makes
+// no diagnostic of its own: it stands for a name or a type, or it ends the item silently. The trees
+// are pinned in recovery_test.cpp.
+void expect_alone(const std::array<std::string_view, 4>& programs) {
+    for (const std::string_view program : programs) {
+        SCOPED_TRACE(std::string{program});
+        expect_malformed_token_alone(std::string{program});
     }
 }
 
-TEST(TemporaryDeclarationRecovery, AMalformedTokenInAnAttributeGivesTwoDiagnostics) {
-    expect_twice({
-        TwiceRow{.program = "@$\nstruct S { }\n",
-                 .message = "expected a name, found a malformed token"},
-        TwiceRow{.program = "@a($)\nstruct S { }\n",
-                 .message = "expected a name, an integer or a string, found a malformed token"},
-        TwiceRow{.program = "@a(1 $)\nstruct S { }\n",
-                 .message = "expected `,` or `)`, found a malformed token"},
-        TwiceRow{.program = "@a $\nstruct S { }\n",
-                 .message = "expected an item, found a malformed token"},
+TEST(DeclarationMalformedToken, InAnAttributeGivesTheLexicalDiagnosticAlone) {
+    expect_alone({
+        "@$\nstruct S { }\n",
+        "@a($)\nstruct S { }\n",
+        "@a(1 $)\nstruct S { }\n",
+        "@a $\nstruct S { }\n",
     });
 }
 
-TEST(TemporaryDeclarationRecovery, AMalformedTokenInAStructGivesTwoDiagnostics) {
-    expect_twice({
-        TwiceRow{.program = "struct S { $ }\n",
-                 .message = "expected a field or a method, found a malformed token"},
-        TwiceRow{.program = "struct S { a: u8 $ }\n",
-                 .message = "expected `,`, a line break or `}`, found a malformed token"},
-        TwiceRow{.program = "struct $ { }\n",
-                 .message = "expected a name, found a malformed token"},
-        TwiceRow{.program = "struct S { a: $ }\n",
-                 .message = "expected a type, found a malformed token"},
+TEST(DeclarationMalformedToken, InAStructGivesTheLexicalDiagnosticAlone) {
+    expect_alone({
+        "struct S { $ }\n",
+        "struct S { a: u8 $ }\n",
+        "struct $ { }\n",
+        "struct S { a: $ }\n",
     });
-    expect_twice({
-        TwiceRow{.program = "struct S: $ { }\n",
-                 .message = "expected a name, found a malformed token"},
-        TwiceRow{.program = "struct S { a: u8 = $ }\n",
-                 .message = "expected an expression, found a malformed token"},
-        TwiceRow{.program = "enum E { $ }\n",
-                 .message = "expected a name, found a malformed token"},
-        TwiceRow{.program = "enum E { a $ }\n",
-                 .message = "expected `,`, a line break or `}`, found a malformed token"},
+    expect_alone({
+        "struct S: $ { }\n",
+        "struct S { a: u8 = $ }\n",
+        "enum E { $ }\n",
+        "enum E { a $ }\n",
     });
 }
 
-TEST(TemporaryDeclarationRecovery, AMalformedTokenInAnEnumInterfaceOrImplGivesTwoDiagnostics) {
-    expect_twice({
-        TwiceRow{.program = "enum E { a($) }\n",
-                 .message = "expected a type, found a malformed token"},
-        TwiceRow{.program = "interface I { $ }\n",
-                 .message = "expected a method signature, found a malformed token"},
-        TwiceRow{.program = "interface I { fn f() $ }\n",
-                 .message = "expected `,`, a line break or `}`, found a malformed token"},
-        TwiceRow{.program = "impl I for S { $ }\n",
-                 .message = "expected a method, found a malformed token"},
+TEST(DeclarationMalformedToken, InAnEnumInterfaceOrImplGivesTheLexicalDiagnosticAlone) {
+    expect_alone({
+        "enum E { a($) }\n",
+        "interface I { $ }\n",
+        "interface I { fn f() $ }\n",
+        "impl I for S { $ }\n",
     });
-    expect_twice({
-        TwiceRow{.program = "impl $ for S { }\n",
-                 .message = "expected a name, found a malformed token"},
-        TwiceRow{.program = "impl I for S { fn f() { } $ }\n",
-                 .message = "expected `,`, a line break or `}`, found a malformed token"},
-        TwiceRow{.program = "impl I for $ { }\n",
-                 .message = "expected a type, found a malformed token"},
-        TwiceRow{.program = "interface $ { }\n",
-                 .message = "expected a name, found a malformed token"},
+    expect_alone({
+        "impl $ for S { }\n",
+        "impl I for S { fn f() { } $ }\n",
+        "impl I for $ { }\n",
+        "interface $ { }\n",
     });
 }
 

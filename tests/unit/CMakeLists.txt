@@ -134,3 +134,8 @@ unset(nex_frontend_test_labels)
 # without the rule, the pinned cases and the seeded soups. It uses the program generator.
 nex_add_frontend_test(lexer_recovery_test lexer_recovery_test.cpp program_generator.cpp)
 target_link_libraries(lexer_recovery_test PRIVATE nex_syntax_test_support)
+
+# Recovery of the parser from syntax errors (slice 3, step 10b): item and statement recovery, the
+# unclosed body rule, the malformed token of the lexer, linear work and the depth counter.
+nex_add_frontend_test(recovery_test recovery_test.cpp)
+target_link_libraries(recovery_test PRIVATE nex_syntax_test_support)

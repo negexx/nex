@@ -160,31 +160,21 @@ inline void expect_lexical_malformed_token(const nex::Diagnostic& diagnostic) {
     EXPECT_EQ(diagnostic.code, nex::codes::kMalformedToken);
 }
 
-// The parser's diagnostic at the same token: NX0102 with the message.
-inline void expect_syntax_error_at_token(const nex::Diagnostic& diagnostic,
-                                         std::string_view message) {
-    EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
-    EXPECT_EQ(diagnostic.message, message);
-}
-
 // The diagnostic begins at the offset.
 inline void expect_begins_at(const nex::Diagnostic& diagnostic, std::size_t offset) {
     EXPECT_EQ(std::get<nex::Span>(diagnostic.primary).begin, offset);
 }
 
-// A malformed token at the end of a statement: the lexer's diagnostic, then the parser's, both at
-// the token (the "$" of the text), with the message of the parser's.
-inline void expect_malformed_token_twice(const std::string& text, std::string_view message) {
+// A malformed token (the "$" of the text) gives the lexer's diagnostic, NX0101, and nothing else:
+// the syntax makes no diagnostic at a malformed token, whether it stands for an operand, a name, a
+// type or a pattern, or stops the item or the statement that holds it.
+inline void expect_malformed_token_alone(const std::string& text) {
     const Parsed parsed = parse_checked(text);
-    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
-    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
-    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
-    expect_lexical_malformed_token(lexical);
-    expect_syntax_error_at_token(syntax, message);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U) << text;
+    expect_lexical_malformed_token(parsed.result.diagnostics.front());
     const std::size_t at = text.find('$');
     ASSERT_NE(at, std::string::npos);
-    expect_begins_at(lexical, at);
-    expect_begins_at(syntax, at);
+    expect_begins_at(parsed.result.diagnostics.front(), at);
 }
 
 }  // namespace nex_test

@@ -2,6 +2,7 @@
 
 #include "frontend/lexer.hpp"
 #include "frontend/parser_depth.hpp"
+#include "frontend/parser_recovery.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
 #include "frontend/token.hpp"
@@ -31,10 +32,34 @@ namespace {
 
 using Kind = TokenKind;
 
-// A syntax error has been reported, and the parse unwinds to the item loop, which skips the rest of
-// the file (until recovery exists, step 10 of the slice 3 plan). It holds nothing: the diagnostic
-// is already in the list.
+// A syntax error has been found (and reported, unless it is at a malformed token), and the parse
+// unwinds to the item loop or to the statement loop of a block, which recovers. It holds nothing:
+// the diagnostic is already in the list, and Parser::failure_ says how the failure ends.
 struct Stop {};
+
+// What the grammar wants where an operand starts: an expression, a type or a pattern. These are the
+// places where a token that ends the open body (parser_recovery.hpp) ends it, as it does at the
+// start of a statement or a member: no operand starts with a keyword of an item. Where a name or
+// another token is wanted (`let fn = 3`), such a keyword is a mistake in its statement instead.
+constexpr std::string_view kExpectedExpression = "an expression";
+constexpr std::string_view kExpectedType = "a type";
+constexpr std::string_view kExpectedPattern = "a pattern";
+
+[[nodiscard]] constexpr bool is_operand_text(std::string_view expected) noexcept {
+    return expected == kExpectedExpression || expected == kExpectedType ||
+           expected == kExpectedPattern;
+}
+
+// How a failure ends. A skip failure is recovered by skipping tokens to the next item or statement
+// boundary (parser_recovery.hpp). A failure at the end of the file, or at a token that cannot
+// belong to the body that is open and starts an item, ends the body where it is: nothing is
+// skipped. It passes every statement loop and ends the item that holds the body (the unclosed body
+// rule).
+enum class FailureKind : std::uint8_t { skip, end_of_body };
+
+// What the parser is directly inside, for the unclosed body rule: the tokens that end a body depend
+// on it (parser_recovery.hpp). A block is a function body wherever it is.
+enum class Body : std::uint8_t { none, type_body, function_body };
 
 // The result of a parsing function: what it parsed, or that an error was reported.
 template <typename T> using Parsed = std::expected<T, Stop>;
@@ -252,6 +277,26 @@ public:
     // A token by index, whole: it does not look at a split. Not a step: it is not a parse decision.
     [[nodiscard]] Token token_at(std::size_t index) const noexcept { return tokens_[index]; }
 
+    // Every token, for the scan of a recovery region.
+    [[nodiscard]] std::span<const Token> tokens() const noexcept { return tokens_; }
+
+    // Skips to the token at index, which is not before the current one (a recovery region): every
+    // token passed counts one step, as an advance does. Where the cursor is already, nothing moves
+    // and a split stays. Otherwise the end of the last token consumed is that of the token before
+    // index, and the cursor is not split.
+    void skip_to(std::size_t index) noexcept {
+        if (index <= index_) {
+            return;
+        }
+        steps_ += index - index_;
+        last_end_ = tokens_[index - 1].end;
+        index_ = index;
+        split_ = false;
+    }
+
+    // Adds steps that were taken outside the cursor: the looks of a recovery scan.
+    void charge(std::uint64_t steps) noexcept { steps_ += steps; }
+
     [[nodiscard]] std::uint64_t steps() const noexcept { return steps_; }
 
 private:
@@ -314,6 +359,24 @@ private:
     std::size_t base_;
 };
 
+// Sets what the parser is directly inside while it exists, and puts back what it was: a block
+// inside a type body is a function body, and the type body is back after it.
+class BodyScope {
+public:
+    BodyScope(Body& slot, Body now) noexcept : slot_{slot}, before_{slot} { slot = now; }
+
+    BodyScope(const BodyScope&) = delete;
+    BodyScope& operator=(const BodyScope&) = delete;
+    BodyScope(BodyScope&&) = delete;
+    BodyScope& operator=(BodyScope&&) = delete;
+
+    ~BodyScope() { slot_.get() = before_; }
+
+private:
+    std::reference_wrapper<Body> slot_;
+    Body before_;
+};
+
 // The parts of a constant after its keyword: the name, the optional type and the initializer. A
 // constant declaration and a constant statement each keep them in their own node.
 struct ConstParts {
@@ -372,47 +435,17 @@ struct Outcome {
 class Parser {
 public:
     Parser(std::string_view text, std::span<const Token> tokens, FileId file)
-        : text_{text}, file_{file}, cursor_{tokens}, tree_{file} {}
+        : text_{text}, file_{file}, cursor_{tokens}, tokens_{text, tokens}, tree_{file} {}
 
-    // Parses the whole file. The first syntax error is reported, and the rest of the file, from the
-    // first token that no completed item holds, becomes one error declaration.
+    // Parses the whole file: the items one after the other, each with the recovery of a syntax
+    // error in it (recover_region), until the end of the file.
     [[nodiscard]] Outcome run() {
-        while (true) {
-            const Token first = cursor_.peek();
-            if (first.kind == Kind::eof) {
-                break;
-            }
-            const std::size_t first_index = cursor_.index();
-            const SyntaxTree::Mark mark = tree_.mark();
-            const Parsed<DeclId> item = parse_item();
-            if (!item) {
-                // The failed item's nodes are removed: the error declaration stands for them.
-                rolled_back_ += tree_.rollback(mark);
-                skip_rest_of_file(first_index, first.begin);
-                break;
-            }
-            tree_.add_item(*item);
-            // Items are separated by one line break, which the lexer emits only where a line ends
-            // an item. A break is never last in the file, so the end of the file needs none.
-            const Token next = cursor_.peek();
-            if (next.kind == Kind::eof) {
-                break;
-            }
-            if (next.kind != Kind::nl) {
-                // TEMPORARY (step 10): a malformed token (Kind::error) here, as in `a & b`, is
-                // also reported by the lexer (NX0101), so this is a second diagnostic at the same
-                // offset. Step 10 makes the parser recover from the lexer's error tokens and
-                // removes the second diagnostic.
-                static_cast<void>(
-                    report(Problem::unexpected_token, next, "a line break or the end of the file"));
-                skip_rest_of_file(cursor_.index(), next.begin);
-                break;
-            }
-            cursor_.advance();
+        while (parse_next_item()) {
         }
         const ParseStats stats{.cursor_steps = cursor_.steps(),
                                .nodes_created = nodes_created(),
-                               .tokens_skipped = tokens_skipped_};
+                               .tokens_skipped = tokens_skipped_,
+                               .error_regions = error_regions_};
         return Outcome{
             .tree = std::move(tree_), .diagnostics = std::move(diagnostics_), .stats = stats};
     }
@@ -445,7 +478,8 @@ private:
     }
 
     // How a token reads in a message: the spelling of a keyword or punctuation token, the kind of
-    // thing for a name, a literal or a malformed run (whose bytes may not be valid UTF-8).
+    // thing for a name or a literal. A malformed token (whose bytes may not be valid UTF-8) is
+    // never described: no syntax diagnostic is made at one, its NX0101 is the diagnostic.
     [[nodiscard]] std::string describe(const Token& token) const {
         switch (token.kind) {
             case Kind::ident:
@@ -458,18 +492,74 @@ private:
                 return "a line break";
             case Kind::eof:
                 return "the end of the file";
-            case Kind::error:
-                return "a malformed token";
             default:
                 return std::format("`{}`", text_.substr(token.begin, token.end - token.begin));
         }
     }
 
+    // Whether the token at the cursor cannot belong to the body that is open, and starts an item or
+    // a member that the body cannot hold (parser_recovery.hpp): it ends the body. A split token is
+    // not one, and nothing ends a body outside a body.
+    [[nodiscard]] bool ends_body_here() const noexcept {
+        switch (body_) {
+            case Body::function_body:
+                return tokens_.ends_function_body(cursor_.index());
+            case Body::type_body:
+                return tokens_.ends_type_body(cursor_.index());
+            case Body::none:
+                return false;
+        }
+        std::unreachable();
+    }
+
+    // The word `test` and a string, in an open body, where an operand is wanted: the item that
+    // starts there ends the body. `test` alone is a name, and `f(\n test)` is a call.
+    [[nodiscard]] bool test_item_here() const noexcept {
+        return body_ != Body::none && tokens_.starts_test(cursor_.index());
+    }
+
+    // The failure that a problem at the token at the cursor is: the end of the file, and a token
+    // that ends the open body where an operand is wanted (inside an open ( or [, the lexer emitted
+    // no line break before it), end the body. Everything else is recovered by skipping, so a
+    // keyword used as a name (`let fn = 3`) is a statement that is wrong, not a body that is not
+    // closed.
+    [[nodiscard]] FailureKind failure_of(Problem problem, const Token& token,
+                                         std::string_view expected) const noexcept {
+        if (token.kind == Kind::eof) {
+            return FailureKind::end_of_body;
+        }
+        const bool wanted_operand =
+            problem == Problem::unexpected_token && is_operand_text(expected);
+        return wanted_operand && ends_body_here() ? FailureKind::end_of_body : FailureKind::skip;
+    }
+
+    // A failure with no diagnostic, for a region that a malformed token of the lexer started or
+    // ruined: its NX0101 is the diagnostic.
+    [[nodiscard]] std::unexpected<Stop> fail_silently() {
+        failure_ = FailureKind::skip;
+        return stop();
+    }
+
+    // The failure of a body that is not closed where an item or the end of the file comes: at the
+    // start of a statement or a member, or where an expression of the body cannot go on.
+    [[nodiscard]] std::unexpected<Stop> report_unclosed_body() {
+        const std::unexpected<Stop> failure =
+            report(Problem::unexpected_token, cursor_.peek(), "`}`");
+        failure_ = FailureKind::end_of_body;
+        return failure;
+    }
+
     // The one place that makes a syntax diagnostic: its code from the problem, at the token. For
     // unexpected_token, expected says what the grammar wanted there. Returns the failure to hand
-    // up.
+    // up. No diagnostic is made at a malformed token (the lexer reported it), nor at the end of the
+    // file when one is there already, so a region has at most one diagnostic.
     [[nodiscard]] std::unexpected<Stop> report(Problem problem, const Token& token,
                                                std::string_view expected = {}) {
+        failure_ = failure_of(problem, token, expected);
+        if (token.kind == Kind::error || (token.kind == Kind::eof && eof_reported_)) {
+            return stop();
+        }
+        eof_reported_ = eof_reported_ || token.kind == Kind::eof;
         DiagnosticCode code = kUnexpectedToken;
         std::string message;
         switch (problem) {
@@ -543,19 +633,145 @@ private:
         return report(Problem::unexpected_token, token, "`,` or `>`");
     }
 
-    // Until recovery exists: the failed item, or the token that no item could follow, and
-    // everything after it, is one error declaration up to the last token before the eof. The
-    // tokens from first_index on are skipped, those that the failed item had read included. The
-    // span begins at begin_offset, which is that token's own begin, or the begin of the = that a
-    // split left. first_index is before the eof: an item starts at a token, and a separator error
-    // is at a token that is not the eof.
-    void skip_rest_of_file(std::size_t first_index, std::uint32_t begin_offset) {
-        const Token last = cursor_.token_at(cursor_.eof_index() - 1);
-        tokens_skipped_ = cursor_.eof_index() - first_index;
-        while (cursor_.advance().kind != Kind::eof) {
+    // Consumes a name: an identifier, or a malformed token, which stands for one name.
+    [[nodiscard]] Parsed<Token> expect_name() {
+        const Token token = cursor_.peek();
+        if (token.kind != Kind::ident && token.kind != Kind::error) {
+            return report(Problem::unexpected_token, token, "a name");
         }
-        const LocalSpan span{.begin = begin_offset, .end = last.end};
+        return cursor_.advance();
+    }
+
+    // ----- Recovery -----
+    //
+    // A syntax error unwinds to the item loop (parse_next_item) or to the statement loop of the
+    // nearest block (parse_block_step). That loop rolls the failed item or statement back out of
+    // the tree (every arena and every pool), skips the tokens of the region, and puts one error
+    // node in its place: an ErrorDecl or an ErrorStmt over the skipped tokens. The scratch stacks
+    // are not touched: the Gathered of every function that the failure left ends with its function,
+    // as for any return. How the region ends is in parser_recovery.hpp, and whether it ends where
+    // it is or is skipped is the failure_ that report set.
+
+    // Parses the item at the cursor with its separator, or recovers from the error in it. False at
+    // the end of the file. An error region needs no line break before the item that follows it
+    // (lenient_items_): the lexer's line breaks may be missing after a bracket that was left open
+    // inside a brace, and an item start after a region is an item start.
+    [[nodiscard]] bool parse_next_item() {
+        const Token first = cursor_.peek();
+        if (first.kind == Kind::eof) {
+            return false;
+        }
+        if (first.kind == Kind::nl) {
+            cursor_.advance();
+            return true;
+        }
+        const std::size_t first_index = cursor_.index();
+        const SyntaxTree::Mark mark = tree_.mark();
+        const std::uint64_t skipped = tokens_skipped_;
+        const std::uint64_t regions_before = error_regions_;
+        const Parsed<DeclId> item = parse_item();
+        if (!item) {
+            add_error_item(
+                recover_region(RegionKind::item, Region{first_index, first.begin, mark, skipped}));
+            return true;
+        }
+        tree_.add_item(*item);
+        const Token next = cursor_.peek();
+        if (next.kind == Kind::eof) {
+            return false;
+        }
+        if (next.kind == Kind::nl) {
+            cursor_.advance();
+            lenient_items_ = false;
+            return true;
+        }
+        if (lenient_items_ && tokens_.starts_item(cursor_.index())) {
+            return true;
+        }
+        // Items are separated by one line break, which the lexer emits only where a line ends an
+        // item. The item is complete, so it stays: the region starts at the token that follows it.
+        // An item that held an error region of its own already has its diagnostic, and what follows
+        // it is the same mess: the region is silent.
+        report_separator(next, regions_before, "a line break or the end of the file");
+        add_error_item(recover_region(
+            RegionKind::item, Region{cursor_.index(), next.begin, tree_.mark(), tokens_skipped_}));
+        return true;
+    }
+
+    // The failure of a token that cannot follow a complete item or statement. It has no diagnostic
+    // when what it follows held an error region of its own (error_regions_ moved since it started):
+    // that region has the diagnostic, and the token is the rest of the same mistake, as the `{`
+    // after `if a == B { x: 1 }`, whose body the first error ended early. The end of the file is no
+    // such token: it ends the body, and the body that it leaves open is reported.
+    void report_separator(const Token& next, std::uint64_t regions_before,
+                          std::string_view wanted) {
+        if (error_regions_ != regions_before && next.kind != Kind::eof) {
+            static_cast<void>(fail_silently());
+            return;
+        }
+        static_cast<void>(report(Problem::unexpected_token, next, wanted));
+    }
+
+    void add_error_item(const LocalSpan& span) {
         tree_.add_item(tree_.add(DeclNode{.span = span, .data = ErrorDecl{}}));
+    }
+
+    // Where a region starts: its first token, the offset that its span begins at (the begin of the
+    // token, or of the = that a split >= left), what to roll the tree back to, and the tokens
+    // skipped before it, which the rollback takes back.
+    struct Region {
+        std::size_t first_index;
+        std::uint32_t begin;
+        SyntaxTree::Mark mark;
+        std::uint64_t skipped_before;
+    };
+
+    // Recovers from the failure that was just reported: rolls the tree back to the region's mark,
+    // skips the tokens, and returns the span of the error node. The cursor ends at the first token
+    // that is not in the region. A failure that ends the body skips nothing: the region is what was
+    // consumed. The region has its first token, which is not a line break, and the span ends at the
+    // last of its tokens that is not a line break. After a region at the item level, the next item
+    // needs no line break before it, and a line break that ends the region is taken here.
+    [[nodiscard]] LocalSpan recover_region(RegionKind kind, const Region& region) {
+        rolled_back_ += tree_.rollback(region.mark);
+        const std::size_t error_index = cursor_.index();
+        std::size_t resume = error_index;
+        if (failure_ == FailureKind::skip) {
+            const Scan scan = scanner_.scan(tokens_, kind, region.first_index, error_index);
+            cursor_.charge(scan.looks);
+            resume = scan.resume;
+        }
+        // The first token is in the region, so the cursor always moves (the first token is not the
+        // eof).
+        resume = std::max(resume, region.first_index + 1);
+        cursor_.skip_to(resume);
+        std::size_t end_index = resume;
+        while (end_index > region.first_index + 1 &&
+               cursor_.token_at(end_index - 1).kind == Kind::nl) {
+            --end_index;
+        }
+        tokens_skipped_ = region.skipped_before + (end_index - region.first_index);
+        ++error_regions_;
+        const bool took_break = take_line_break();
+        if (kind == RegionKind::item) {
+            lenient_items_ = !took_break;
+        }
+        return LocalSpan{.begin = region.begin, .end = cursor_.token_at(end_index - 1).end};
+    }
+
+    // Consumes the line break that ends a region, if the cursor is at one, and says whether it was.
+    bool take_line_break() {
+        if (cursor_.peek().kind != Kind::nl) {
+            return false;
+        }
+        cursor_.advance();
+        return true;
+    }
+
+    // Whether a body that is being read cannot go on at the token at the cursor: the end of the
+    // file, or a token that ends the body (a function body or a type body, whichever is open).
+    [[nodiscard]] bool at_body_end() const noexcept {
+        return cursor_.eof_index() == cursor_.index() || ends_body_here();
     }
 
     // ----- Items -----
@@ -640,7 +856,7 @@ private:
         const Token next = cursor_.peek();
         if (next.kind == Kind::kw_as) {
             cursor_.advance();
-            const Parsed<Token> name = expect(Kind::ident, "a name");
+            const Parsed<Token> name = expect_name();
             if (!name) {
                 return stop();
             }
@@ -665,14 +881,14 @@ private:
         }
         Gathered<ImportItem> items{scratch_items_};
         while (true) {
-            const Parsed<Token> name = expect(Kind::ident, "a name");
+            const Parsed<Token> name = expect_name();
             if (!name) {
                 return stop();
             }
             ImportItem item{.name = token_span(*name), .alias = std::nullopt};
             if (cursor_.peek().kind == Kind::kw_as) {
                 cursor_.advance();
-                const Parsed<Token> alias = expect(Kind::ident, "a name");
+                const Parsed<Token> alias = expect_name();
                 if (!alias) {
                     return stop();
                 }
@@ -696,7 +912,7 @@ private:
     // type_decl = [ "pub" ] "type" IDENT "=" type. At "type".
     [[nodiscard]] Parsed<DeclId> parse_type_alias(std::uint32_t begin, bool pub) {
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name || !expect(Kind::equal, "`=`")) {
             return stop();
         }
@@ -728,7 +944,7 @@ private:
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ConstParts> parse_const_binding() {
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -788,7 +1004,7 @@ private:
     // the body. A function, a method and the method signature of an interface share it: the
     // signature ends where the body or the separator of a signature list would begin.
     [[nodiscard]] Parsed<FnSignature> parse_fn_signature() {
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -857,7 +1073,7 @@ private:
             cursor_.advance();
             return FromClause{.name = token_range(name), .self = true};
         }
-        if (name.kind != Kind::ident) {
+        if (name.kind != Kind::ident && name.kind != Kind::error) {
             return report(Problem::unexpected_token, name, "a name or `self`");
         }
         cursor_.advance();
@@ -916,7 +1132,7 @@ private:
 
     // generic_param = IDENT [ ":" constraint { "+" constraint } ], constraint = path.
     [[nodiscard]] Parsed<GenericParam> parse_generic_param() {
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -972,7 +1188,7 @@ private:
             cursor_.advance();
             mode = *written;
         }
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name || !expect(Kind::colon, "`:`")) {
             return stop();
         }
@@ -1049,9 +1265,7 @@ private:
     // parses: resolution decides whether the attribute exists.
     [[nodiscard]] Parsed<Attribute> parse_attribute() {
         const Token at = cursor_.advance();
-        // TEMPORARY (step 10): a malformed token (Kind::error) where a name is wanted, as in
-        // `@$`, is also reported by the lexer (NX0101), so there are two diagnostics at one offset.
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -1085,8 +1299,6 @@ private:
             }
             cursor_.advance();
         }
-        // TEMPORARY (step 10): a malformed token (Kind::error) here, as in `@a(b $)`, is also
-        // reported by the lexer (NX0101), so there are two diagnostics at one offset.
         if (!expect(Kind::r_paren, "`,` or `)`")) {
             return stop();
         }
@@ -1104,7 +1316,8 @@ private:
                                                                    : AttrArgForm::string,
                                .span = token_span(first),
                                .path = Path{}};
-            case Kind::ident: {
+            case Kind::ident:
+            case Kind::error: {
                 const Parsed<Path> path = parse_path(PathEnd::whole);
                 if (!path) {
                     return stop();
@@ -1113,8 +1326,6 @@ private:
                     .form = AttrArgForm::path, .span = span_from(first.begin), .path = *path};
             }
             default:
-                // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by
-                // the lexer (NX0101), so there are two diagnostics at one offset.
                 return report(Problem::unexpected_token, first, "a name, an integer or a string");
         }
     }
@@ -1125,7 +1336,7 @@ private:
     // syntax error that the reference lists, found by the caller's expect.
     [[nodiscard]] Parsed<TypeHead> parse_type_head() {
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -1201,14 +1412,15 @@ private:
         if (!head) {
             return stop();
         }
-        // TEMPORARY (step 10): a malformed token (Kind::error) at any "expected" of a declaration,
-        // as in `struct S $`, is also reported by the lexer (NX0101), so there are two diagnostics
-        // at one offset. The same holds for every report below.
         if (!expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, Body::type_body};
         Gathered<MemberId> members{scratch_members_};
         while (cursor_.peek().kind != Kind::r_brace) {
+            if (at_body_end()) {
+                return report_unclosed_body();
+            }
             const Parsed<MemberId> member = parse_struct_member();
             if (!member) {
                 return stop();
@@ -1293,8 +1505,12 @@ private:
         if (!head || !expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, Body::type_body};
         Gathered<EnumCase> cases{scratch_cases_};
         while (cursor_.peek().kind != Kind::r_brace) {
+            if (at_body_end()) {
+                return report_unclosed_body();
+            }
             const Parsed<EnumCase> enum_case = parse_enum_case();
             if (!enum_case) {
                 return stop();
@@ -1318,7 +1534,7 @@ private:
 
     // enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
     [[nodiscard]] Parsed<EnumCase> parse_enum_case() {
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -1352,12 +1568,16 @@ private:
     // [ list_sep ] ] "}". At "interface".
     [[nodiscard]] Parsed<DeclId> parse_interface(std::uint32_t begin, bool pub) {
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name || !expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, Body::type_body};
         Gathered<SigId> sigs{scratch_sigs_};
         while (cursor_.peek().kind != Kind::r_brace) {
+            if (at_body_end()) {
+                return report_unclosed_body();
+            }
             const Parsed<SigId> sig = parse_method_sig();
             if (!sig) {
                 return stop();
@@ -1407,8 +1627,12 @@ private:
         if (!type || !expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, Body::type_body};
         Gathered<MemberId> methods{scratch_members_};
         while (cursor_.peek().kind != Kind::r_brace) {
+            if (at_body_end()) {
+                return report_unclosed_body();
+            }
             const Parsed<MemberId> method = parse_impl_method();
             if (!method) {
                 return stop();
@@ -1447,7 +1671,7 @@ private:
 
     // path = IDENT { "." IDENT }
     [[nodiscard]] Parsed<Path> parse_path(PathEnd end) {
-        const Parsed<Token> first = expect(Kind::ident, "a name");
+        const Parsed<Token> first = expect_name();
         if (!first) {
             return stop();
         }
@@ -1458,7 +1682,7 @@ private:
                 break;
             }
             cursor_.advance();
-            const Parsed<Token> segment = expect(Kind::ident, "a name");
+            const Parsed<Token> segment = expect_name();
             if (!segment) {
                 return stop();
             }
@@ -1483,6 +1707,9 @@ private:
         if (guard.too_deep()) {
             return report(Problem::nesting_too_deep, first);
         }
+        if (test_item_here()) {
+            return report(Problem::unexpected_token, first, kExpectedType);
+        }
         if (first.kind == Kind::l_bracket) {
             cursor_.advance();
             const Parsed<TypeId> element = parse_type();
@@ -1491,8 +1718,13 @@ private:
             }
             return finish_array_type(first.begin, *element);
         }
+        if (first.kind == Kind::error) {
+            // A malformed token stands for one type.
+            cursor_.advance();
+            return tree_.add(TypeNode{.span = token_range(first), .data = ErrorType{}});
+        }
         if (first.kind != Kind::ident) {
-            return report(Problem::unexpected_token, first, "a type");
+            return report(Problem::unexpected_token, first, kExpectedType);
         }
         const Parsed<Path> path = parse_path(PathEnd::whole);
         if (!path) {
@@ -1665,7 +1897,7 @@ private:
             return std::optional<LocalSpan>{};
         }
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name || !expect(Kind::pipe, "`|`")) {
             return stop();
         }
@@ -1848,7 +2080,7 @@ private:
     // "." IDENT after an expression. At ".".
     [[nodiscard]] Parsed<ExprId> parse_member(std::uint32_t begin, ExprId base) {
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -1861,6 +2093,9 @@ private:
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_primary(StructLiterals literals) {
         const Token first = cursor_.peek();
+        if (test_item_here()) {
+            return report(Problem::unexpected_token, first, kExpectedExpression);
+        }
         if (const std::optional<LiteralKind> kind = literal_kind(first.kind)) {
             cursor_.advance();
             return tree_.add(ExprNode{.span = token_range(first), .data = Literal{.kind = *kind}});
@@ -1879,18 +2114,20 @@ private:
                 return parse_array_literal();
             case Kind::kw_match:
                 return parse_match();
+            case Kind::error:
+                // A malformed token stands for one operand, and the lexer reported it.
+                cursor_.advance();
+                ++error_operands_;
+                return tree_.add(ExprNode{.span = token_range(first), .data = ErrorExpr{}});
             default:
-                // TEMPORARY (step 10): for a malformed token (Kind::error) in an operand position,
-                // as in `a + $`, the lexer has already reported NX0101 and this is a second
-                // diagnostic at the same offset. Step 10 removes it.
-                return report(Problem::unexpected_token, first, "an expression");
+                return report(Problem::unexpected_token, first, kExpectedExpression);
         }
     }
 
     // "." IDENT as a primary. At ".".
     [[nodiscard]] Parsed<ExprId> parse_context_case() {
         const Token dot = cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -1921,7 +2158,7 @@ private:
         cursor_.advance();
         Gathered<FieldInit> fields{scratch_fields_};
         while (cursor_.peek().kind != Kind::r_brace) {
-            const Parsed<Token> name = expect(Kind::ident, "a name");
+            const Parsed<Token> name = expect_name();
             if (!name || !expect(Kind::colon, "`:`")) {
                 return stop();
             }
@@ -1997,8 +2234,6 @@ private:
     [[nodiscard]] Parsed<ExprId> parse_match() {
         const Token keyword = cursor_.advance();
         const Parsed<ExprId> scrutinee = parse_expression(StructLiterals::forbidden);
-        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
-        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
         if (!scrutinee || !expect(Kind::l_brace, "`{`")) {
             return stop();
         }
@@ -2013,9 +2248,6 @@ private:
             if (separator.kind == Kind::comma || separator.kind == Kind::nl) {
                 cursor_.advance();
             } else if (separator.kind != Kind::r_brace) {
-                // TEMPORARY (step 10): a malformed token (Kind::error) here, as in
-                // `.a => 1 $`, is also reported by the lexer (NX0101), so this is a second
-                // diagnostic at the same offset. Step 10 removes it.
                 return report(Problem::unexpected_token, separator, "`,`, a line break or `}`");
             }
         }
@@ -2030,8 +2262,6 @@ private:
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<Arm> parse_arm() {
         const Parsed<PatternId> pattern = parse_pattern();
-        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
-        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
         if (!pattern || !expect(Kind::fat_arrow, "`=>`")) {
             return stop();
         }
@@ -2054,6 +2284,9 @@ private:
         if (guard.too_deep()) {
             return report(Problem::nesting_too_deep, first);
         }
+        if (test_item_here()) {
+            return report(Problem::unexpected_token, first, kExpectedPattern);
+        }
         switch (first.kind) {
             case Kind::underscore:
                 cursor_.advance();
@@ -2068,11 +2301,12 @@ private:
                 cursor_.advance();
                 return tree_.add(PatternNode{.span = token_range(first),
                                              .data = BindingPattern{.name = token_range(first)}});
+            case Kind::error:
+                // A malformed token stands for one pattern.
+                cursor_.advance();
+                return tree_.add(PatternNode{.span = token_range(first), .data = ErrorPattern{}});
             default:
-                // TEMPORARY (step 10): for a malformed token (Kind::error) where a pattern is
-                // wanted, as in `match x { $ => 1 }`, the lexer has already reported NX0101 and
-                // this is a second diagnostic at the same offset. Step 10 removes it.
-                return report(Problem::unexpected_token, first, "a pattern");
+                return report(Problem::unexpected_token, first, kExpectedPattern);
         }
     }
 
@@ -2105,9 +2339,7 @@ private:
     // The name after the dot of a contextual case, as a path of one segment. At ".".
     [[nodiscard]] Parsed<Path> parse_context_case_path() {
         cursor_.advance();
-        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
-        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -2132,8 +2364,6 @@ private:
             }
             cursor_.advance();
         }
-        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
-        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
         if (!expect(Kind::r_paren, "`,` or `)`")) {
             return stop();
         }
@@ -2154,28 +2384,65 @@ private:
         if (!expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, Body::function_body};
         Gathered<StmtId> statements{scratch_stmts_};
         while (cursor_.peek().kind != Kind::r_brace) {
-            const Parsed<StmtId> statement = parse_statement();
-            if (!statement) {
+            if (!parse_block_step(statements)) {
                 return stop();
-            }
-            statements.push(*statement);
-            const Token next = cursor_.peek();
-            if (next.kind == Kind::nl) {
-                cursor_.advance();
-            } else if (next.kind != Kind::r_brace) {
-                // TEMPORARY (step 10): a malformed token (Kind::error) here, as in `let a = 1 $`,
-                // is also reported by the lexer (NX0101), so this is a second diagnostic at the
-                // same offset. Step 10 makes the parser recover from the lexer's error tokens and
-                // removes the second diagnostic.
-                return report(Problem::unexpected_token, next, "a line break or `}`");
             }
         }
         cursor_.advance();
         return tree_.add(StmtNode{
             .span = range_from(open.begin),
             .data = BlockStmt{.statements = tree_.add_list<StmtListKind>(statements.elements())}});
+    }
+
+    // One step of the loop of a block, which is at a token that is not the closing brace: a line
+    // break that no statement ends with (taken), or a statement with the line break that follows
+    // it, or the recovery from a statement that is wrong. False when the body ends here and the
+    // failure goes on up (failure_ says how): the end of the file, or a token that starts an item.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] bool parse_block_step(Gathered<StmtId>& statements) {
+        const Token first = cursor_.peek();
+        if (first.kind == Kind::nl) {
+            cursor_.advance();
+            return true;
+        }
+        if (at_body_end()) {
+            static_cast<void>(report_unclosed_body());
+            return false;
+        }
+        const Region region{cursor_.index(), first.begin, tree_.mark(), tokens_skipped_};
+        const std::uint64_t regions_before = error_regions_;
+        const Parsed<StmtId> statement = parse_statement();
+        if (!statement) {
+            return recover_statement(statements, region);
+        }
+        statements.push(*statement);
+        // A statement ends at a line break or at the closing brace of the block. The statement is
+        // complete, so it stays: the region starts at the token that follows it.
+        const Token next = cursor_.peek();
+        if (next.kind == Kind::nl) {
+            cursor_.advance();
+            return true;
+        }
+        if (next.kind == Kind::r_brace) {
+            return true;
+        }
+        report_separator(next, regions_before, "a line break or `}`");
+        return recover_statement(
+            statements, Region{cursor_.index(), next.begin, tree_.mark(), tokens_skipped_});
+    }
+
+    // Recovers from a statement that failed: its region becomes an ErrorStmt in the block. False
+    // when the failure ends the body instead, which no statement loop recovers from.
+    [[nodiscard]] bool recover_statement(Gathered<StmtId>& statements, const Region& region) {
+        if (failure_ == FailureKind::end_of_body) {
+            return false;
+        }
+        const LocalSpan span = recover_region(RegionKind::statement, region);
+        statements.push(tree_.add(StmtNode{.span = span, .data = ErrorStmt{}}));
+        return true;
     }
 
     // statement = binding_stmt | const_binding | discard_stmt | return_stmt | throw_stmt
@@ -2223,7 +2490,7 @@ private:
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_binding(const Token& first) {
         cursor_.advance();
-        const Parsed<Token> name = expect(Kind::ident, "a name");
+        const Parsed<Token> name = expect_name();
         if (!name) {
             return stop();
         }
@@ -2364,8 +2631,6 @@ private:
     [[nodiscard]] Parsed<StmtId> parse_else_block() {
         const Token next = cursor_.peek();
         if (next.kind != Kind::l_brace) {
-            // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the
-            // lexer (NX0101), as in parse_pattern. Step 10 removes the second diagnostic.
             return report(Problem::unexpected_token, next, "`if` or `{`");
         }
         return parse_block();
@@ -2377,20 +2642,15 @@ private:
     [[nodiscard]] Parsed<StmtId> parse_for() {
         const Token keyword = cursor_.advance();
         const Token binding = cursor_.peek();
-        if (binding.kind != Kind::ident && binding.kind != Kind::underscore) {
-            // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the
-            // lexer (NX0101), as in parse_pattern. Step 10 removes the second diagnostic.
+        if (binding.kind != Kind::ident && binding.kind != Kind::underscore &&
+            binding.kind != Kind::error) {
             return report(Problem::unexpected_token, binding, "a name or `_`");
         }
         cursor_.advance();
-        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
-        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
         if (!expect(Kind::kw_in, "`in`")) {
             return stop();
         }
         const Parsed<ExprId> from = parse_expression(StructLiterals::forbidden);
-        // TEMPORARY (step 10): a malformed token (Kind::error) here is also reported by the lexer
-        // (NX0101), so there are two diagnostics at one offset. Step 10 removes the second.
         if (!from || !expect(Kind::dot_dot, "`..`")) {
             return stop();
         }
@@ -2417,8 +2677,13 @@ private:
     // or a match). The line break or "}" that ends the statement is checked first, so a statement
     // that goes on past its expression (as "x := 1" or "a = b = c" does) is reported as the
     // syntax error it is, and only a complete expression is classified as a call or not.
+    //
+    // A statement that holds a malformed token as an operand is not reported as a non-call or as an
+    // assignment to a non-place: the operand is unknown, and the lexer reported it. Its region is
+    // skipped with no diagnostic.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_expression_statement(const Token& first) {
+        const std::uint64_t error_operands_before = error_operands_;
         const Parsed<ExprId> expression = parse_expression(StructLiterals::allowed);
         if (!expression) {
             return stop();
@@ -2426,7 +2691,9 @@ private:
         if (const std::optional<AssignOp> op = assign_op_of(cursor_.peek().kind)) {
             const Token op_token = cursor_.advance();
             if (!is_place(*expression)) {
-                return report(Problem::not_a_place, op_token);
+                return error_operands_ != error_operands_before
+                           ? fail_silently()
+                           : report(Problem::not_a_place, op_token);
             }
             const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
             if (!value) {
@@ -2438,12 +2705,12 @@ private:
         }
         const Token next = cursor_.peek();
         if (next.kind != Kind::nl && next.kind != Kind::r_brace) {
-            // TEMPORARY (step 10): a malformed token here is also reported by the lexer (NX0101),
-            // as in parse_block. Step 10 removes the second diagnostic.
             return report(Problem::unexpected_token, next, "a line break or `}`");
         }
         if (!is_call_statement(*expression)) {
-            return report(Problem::expression_statement, first);
+            return error_operands_ != error_operands_before
+                       ? fail_silently()
+                       : report(Problem::expression_statement, first);
         }
         return tree_.add(
             StmtNode{.span = range_from(first.begin), .data = ExprStmt{.expr = *expression}});
@@ -2483,6 +2750,8 @@ private:
     std::string_view text_;
     FileId file_;
     Cursor cursor_;
+    // The tokens with the questions of parser_recovery.hpp.
+    RecoveryTokens tokens_;
     SyntaxTree tree_;
     std::vector<Diagnostic> diagnostics_;
     DepthState depth_;
@@ -2507,6 +2776,20 @@ private:
     std::vector<SigId> scratch_sigs_;
     std::uint64_t tokens_skipped_ = 0;
     std::uint64_t rolled_back_ = 0;
+    std::uint64_t error_regions_ = 0;
+    // Recovery: the scanner that finds where a region ends, how the last failure ends, and what the
+    // parser is directly inside.
+    RegionScanner scanner_;
+    FailureKind failure_ = FailureKind::skip;
+    Body body_ = Body::none;
+    // Set when a diagnostic was reported at the end of the file, so no second one comes there.
+    bool eof_reported_ = false;
+    // Set from an error region at the item level to the next line break that the item loop takes:
+    // an item that starts where a token starts one needs no line break before it.
+    bool lenient_items_ = false;
+    // The malformed tokens that stood for an operand so far: a statement that held one is not
+    // reported as an expression statement that is no call, or as an assignment to a non-place.
+    std::uint64_t error_operands_ = 0;
 };
 
 // The begin offset of a diagnostic, for the merge: every diagnostic of this slice has a span.

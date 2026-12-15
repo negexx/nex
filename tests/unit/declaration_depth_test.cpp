@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <string>
@@ -92,6 +93,9 @@ struct Shape {
     std::string_view head;
     std::string_view tail;
     void (*add)(Program&, std::size_t);
+    // True when the level that is too deep is in the body of a method: the statement that holds it
+    // is the error node, and the declaration stays. Otherwise the declaration is one error node.
+    bool in_body = false;
 };
 
 [[nodiscard]] Program build(const Shape& shape, std::size_t depth) {
@@ -110,7 +114,8 @@ constexpr std::array kShapes{
     Shape{.name = "the body of a method of a struct",
           .head = "struct S { fn f() ",
           .tail = "}\n",
-          .add = add_blocks},
+          .add = add_blocks,
+          .in_body = true},
     Shape{.name = "the payload of an enum case",
           .head = "enum E { a(",
           .tail = ") }\n",
@@ -123,7 +128,8 @@ constexpr std::array kShapes{
     Shape{.name = "the body of a method of an impl",
           .head = "impl I for S { fn f() ",
           .tail = "}\n",
-          .add = add_blocks},
+          .add = add_blocks,
+          .in_body = true},
 };
 
 // The one item of a program that parses with no diagnostic is the declaration of a kind.
@@ -133,7 +139,7 @@ void expect_fits(const Parsed& parsed) {
 }
 
 // The one diagnostic of a program that is too deep: NX0104 at the offset of its 257th level, on
-// line 1, and the item is an error declaration.
+// line 1.
 void expect_nesting_diagnostic(const Parsed& parsed, const nex::Diagnostic& diagnostic,
                                std::size_t offset) {
     EXPECT_EQ(diagnostic.code, nex::kNestingTooDeep);
@@ -142,16 +148,32 @@ void expect_nesting_diagnostic(const Parsed& parsed, const nex::Diagnostic& diag
     EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
 }
 
-void expect_one_error_item(const Parsed& parsed) {
-    ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(
-        parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
+// The error nodes of the tree: error declarations and error statements.
+[[nodiscard]] std::size_t count_error_nodes(const nex::SyntaxTree& tree, bool statements) {
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < (statements ? tree.stmt_count() : tree.decl_count());
+         ++index) {
+        found += statements ? std::holds_alternative<nex::ErrorStmt>(
+                                  tree.stmt(nex::StmtId{.index = index}).data)
+                            : std::holds_alternative<nex::ErrorDecl>(
+                                  tree.decl(nex::DeclId{.index = index}).data);
+    }
+    return found;
 }
 
-void expect_stops_at(const Parsed& parsed, std::size_t offset) {
+// One item, with one error region: an error statement in the body of a method that the declaration
+// keeps, or the declaration itself as an error declaration.
+void expect_one_error_region(const Parsed& parsed, bool in_body) {
+    ASSERT_EQ(parsed.result.tree.items().size(), 1U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+    EXPECT_EQ(count_error_nodes(parsed.result.tree, false), in_body ? 0U : 1U);
+    EXPECT_EQ(count_error_nodes(parsed.result.tree, true), in_body ? 1U : 0U);
+}
+
+void expect_stops_at(const Parsed& parsed, std::size_t offset, bool in_body) {
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     expect_nesting_diagnostic(parsed, parsed.result.diagnostics.front(), offset);
-    expect_one_error_item(parsed);
+    expect_one_error_region(parsed, in_body);
 }
 
 // A declaration is no level: the first level inside it is the first of the limit, so 255 and 256
@@ -164,7 +186,7 @@ TEST(DeclarationDepth, EveryPlaceAcceptsTheLimitAndRejectsOneMore) {
         expect_fits(parse_checked(build(shape, kLimit).source));
         const Program deep = build(shape, kLimit + 1);
         ASSERT_NE(deep.level_257, std::string::npos);
-        expect_stops_at(parse_checked(deep.source), deep.level_257);
+        expect_stops_at(parse_checked(deep.source), deep.level_257, shape.in_body);
     }
 }
 
@@ -174,7 +196,7 @@ TEST(DeclarationDepth, AChainOf100000LevelsIsOneNestingErrorAndNoCrash) {
     for (const Shape& shape : kShapes) {
         SCOPED_TRACE(std::string{shape.name});
         const Program deep = build(shape, 100000);
-        expect_stops_at(parse_checked(deep.source), deep.level_257);
+        expect_stops_at(parse_checked(deep.source), deep.level_257, shape.in_body);
     }
 }
 

@@ -6,6 +6,7 @@
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
+#include "frontend/syntax_codes.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
 #include "source_fixture.hpp"
@@ -191,11 +192,11 @@ TEST(SyntaxSupport, DumpOfOrdinaryShapesHasOneLinePerNode) {
 }
 
 TEST(SyntaxSupport, DumpOfDiagnosticsShowsCodeSeverityAndSpan) {
-    const nex_test::Parsed parsed = nex_test::parse_checked("type T = $");
+    const nex_test::Parsed parsed = nex_test::parse_checked("let $");
     const std::string text = nex_test::dump_diagnostics(
         parsed.result.diagnostics, parsed.fixture.map.text(parsed.fixture.id).value());
-    EXPECT_TRUE(text.starts_with("NX0101 error 9..10")) << text;
-    EXPECT_TRUE(text.contains("NX0102 error 9..10")) << text;
+    EXPECT_TRUE(text.starts_with("NX0102 error 0..3")) << text;
+    EXPECT_TRUE(text.contains("NX0101 error 4..5")) << text;
 }
 
 // ----- The validator: every parse is valid -----
@@ -889,14 +890,142 @@ TEST(SyntaxSupport, AnImportListWithNoItemIsReported) {
         << listing(messages);
 }
 
-TEST(SyntaxSupport, AnErrorDeclThatIsNotTheLastItemIsReported) {
-    // The parser stops at the first error, so the error declaration is the last item.
+TEST(SyntaxSupport, AnErrorDeclThatIsNotTheLastItemIsValid) {
+    // The parser goes on after an error, so an error declaration may be anywhere among the items.
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
     nex::SyntaxTree tree{fixture.id};
     tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 11), .data = nex::ErrorDecl{}}));
     tree.add_item(add_import(tree, range_in(12, 20), span_in(fixture.id, 19, 20)));
     const std::vector<std::string> messages = messages_of(fixture, tree);
-    EXPECT_TRUE(reported(messages, "ErrorDecl #0 at offset 0: is not the last item"))
+    EXPECT_FALSE(reported(messages, "is not the last item")) << listing(messages);
+    EXPECT_TRUE(messages.empty()) << listing(messages);
+}
+
+// ----- The validator: error nodes and recovery -----
+
+// The messages of validate_recovery for a tree, diagnostics and stats of a fixture.
+[[nodiscard]] std::vector<std::string>
+recovery_messages_of(const nex_test::Fixture& fixture, const nex::SyntaxTree& tree,
+                     std::span<const nex::Diagnostic> diagnostics, const nex::ParseStats& stats) {
+    const std::string_view text = fixture.map.text(fixture.id).value();
+    const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
+    return nex_test::validate_recovery(tree, text, tokens, diagnostics, stats);
+}
+
+[[nodiscard]] nex::Diagnostic syntax_diagnostic_at(nex::Span span) {
+    return nex::Diagnostic{.code = nex::kUnexpectedToken,
+                           .severity = nex::Severity::error,
+                           .message = "planted",
+                           .primary = span,
+                           .related = {},
+                           .help = std::nullopt};
+}
+
+// A tree of `type T = u8\nimport a` whose first item is an error declaration over the alias.
+[[nodiscard]] nex::SyntaxTree error_then_import(const nex_test::Fixture& fixture) {
+    nex::SyntaxTree tree{fixture.id};
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 11), .data = nex::ErrorDecl{}}));
+    tree.add_item(add_import(tree, range_in(12, 20), span_in(fixture.id, 19, 20)));
+    return tree;
+}
+
+TEST(SyntaxSupport, ARecoveryThatAddsUpIsValid) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    // The diagnostic is at the line break that ended the region, or inside the node.
+    for (const std::uint32_t offset : {0U, 5U, 11U, 12U}) {
+        const std::vector<nex::Diagnostic> planted{
+            syntax_diagnostic_at(span_in(fixture.id, offset, offset + 1))};
+        const std::vector<std::string> messages = recovery_messages_of(
+            fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
+        EXPECT_TRUE(messages.empty()) << offset << listing(messages);
+    }
+}
+
+TEST(SyntaxSupport, ASkippedCountThatIsNotTheTokensOfTheErrorNodesIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, {}, nex::ParseStats{.tokens_skipped = 3, .error_regions = 1});
+    EXPECT_TRUE(
+        reported(messages, "the error nodes cover 4 tokens, and the parse says it skipped 3"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, ASyntaxDiagnosticOutsideEveryErrorNodeIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<nex::Diagnostic> planted{syntax_diagnostic_at(span_in(fixture.id, 19, 20))};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
+    EXPECT_TRUE(reported(messages, "the syntax diagnostic at offset 19 is in no error node"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, MoreSyntaxDiagnosticsThanRegionsAreReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<nex::Diagnostic> planted{syntax_diagnostic_at(span_in(fixture.id, 0, 4)),
+                                               syntax_diagnostic_at(span_in(fixture.id, 5, 6))};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
+    EXPECT_TRUE(reported(messages, "2 syntax diagnostics, and the parse entered 1 regions"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, MoreErrorNodesThanRegionsAreReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, {}, nex::ParseStats{.tokens_skipped = 4, .error_regions = 0});
+    EXPECT_TRUE(reported(messages, "1 error nodes, and the parse entered 0 regions"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, OverlappingErrorNodesAreReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    nex::SyntaxTree tree{fixture.id};
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 11), .data = nex::ErrorDecl{}}));
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(5, 11), .data = nex::ErrorDecl{}}));
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, {}, nex::ParseStats{.tokens_skipped = 7, .error_regions = 2});
+    EXPECT_TRUE(reported(messages, "error node at offset 5 overlaps the one before it"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, ASyntaxDiagnosticAtAMalformedTokenIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = $");
+    nex::SyntaxTree tree{fixture.id};
+    tree.add_item(tree.add(nex::DeclNode{.span = range_in(0, 10), .data = nex::ErrorDecl{}}));
+    const std::vector<nex::Diagnostic> planted{syntax_diagnostic_at(span_in(fixture.id, 9, 10))};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 1});
+    EXPECT_TRUE(reported(messages, "the syntax diagnostic at offset 9 is at a malformed token"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, DiagnosticsOutOfOrderAreReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\nimport a");
+    const nex::SyntaxTree tree = error_then_import(fixture);
+    const std::vector<nex::Diagnostic> planted{syntax_diagnostic_at(span_in(fixture.id, 5, 6)),
+                                               syntax_diagnostic_at(span_in(fixture.id, 0, 4))};
+    const std::vector<std::string> messages = recovery_messages_of(
+        fixture, tree, planted, nex::ParseStats{.tokens_skipped = 4, .error_regions = 2});
+    EXPECT_TRUE(reported(messages, "the diagnostic at offset 0 is not in ascending order"))
+        << listing(messages);
+}
+
+TEST(SyntaxSupport, AnErrorExprThatIsNotOneMalformedTokenIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const a = b");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId expression =
+        tree.add(nex::ExprNode{.span = range_in(10, 11), .data = nex::ErrorExpr{}});
+    tree.add_item(tree.add(nex::DeclNode{
+        .span = range_in(0, 11),
+        .data = nex::ConstDecl{
+            .pub = false, .name = range_in(6, 7), .type = std::nullopt, .init = expression}}));
+    const std::vector<std::string> messages = messages_of(fixture, tree);
+    EXPECT_TRUE(reported(messages, "ErrorExpr #0 at offset 10: is not exactly one malformed token"))
         << listing(messages);
 }
 

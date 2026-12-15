@@ -922,61 +922,70 @@ TEST(ExpressionRejected, ALineBreakWhereTheGrammarWantsNone) {
     EXPECT_EQ(line_at(trailing, span_of(trailing.result.diagnostics.front()).begin), 1U);
 }
 
-// TEMPORARY (step 10): a malformed token is reported by the lexer (NX0101), and until the parser
-// recovers from it (step 10) the parser reports the same token again as one that cannot continue
-// (NX0102). A malformed token in an operand position is checked here in exactly that form: the
-// pair, in that order, at the same offset. Step 10 removes the second diagnostic and this test
-// changes with it.
+// A malformed token (the lexer reported it as NX0101) is one operand where an operand is wanted,
+// and the parser makes no diagnostic of its own: the expression has an ErrorExpr of that token.
+// Where the grammar wants a line break or the end of the file, the malformed token ends the item
+// silently, and the rest of its line is an error declaration with no syntax diagnostic.
 struct Malformed {
     std::string_view expression;
     std::string_view needle;
-    std::string_view expected;
 };
 
-// The codes and the message of the pair: the lexer's NX0101, then the parser's NX0102.
-void expect_malformed_pair_text(const nex::Diagnostic& lexical, const nex::Diagnostic& syntax,
-                                const Malformed& row) {
+void expect_malformed_alone(const Parsed& parsed, std::uint32_t offset) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& lexical = parsed.result.diagnostics.front();
     EXPECT_EQ(lexical.code, nex::codes::kMalformedToken);
-    EXPECT_EQ(syntax.code, nex::kUnexpectedToken);
-    EXPECT_EQ(syntax.message,
-              "expected " + std::string{row.expected} + ", found a malformed token");
-}
-
-void expect_malformed_pair_in(const Parsed& parsed, const Malformed& row, std::uint32_t offset) {
-    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
-    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
-    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
-    expect_malformed_pair_text(lexical, syntax, row);
     EXPECT_EQ(span_of(lexical).begin, offset);
-    EXPECT_EQ(span_of(syntax).begin, offset);
     EXPECT_EQ(line_at(parsed, offset), 2U);
 }
 
-void expect_malformed_pair(const Malformed& row) {
-    const std::string source = "import a\nconst c = " + std::string{row.expression};
-    const std::size_t at = source.find(row.needle);
+TEST(ExpressionRejected, AMalformedTokenAfterAnOperandIsNx0101AloneAndEndsTheItemSilently) {
+    const std::string source = "import a\nconst c = a & b";
+    const std::size_t at = source.find('&');
     for (const Variant variant : kVariants) {
-        SCOPED_TRACE(std::string{row.expression});
-        expect_malformed_pair_in(parse_checked(in_variant(source, variant)), row,
-                                 offset_in(source, at, variant));
+        const Parsed parsed = parse_checked(in_variant(source, variant));
+        expect_malformed_alone(parsed, offset_in(source, at, variant));
+        // The constant is complete (`a`); the `&` and the `b` after it are the error declaration.
+        const std::span<const nex::DeclId> items = tree_of(parsed).items();
+        ASSERT_EQ(items.size(), 3U);
+        EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(tree_of(parsed).decl(items[1]).data));
+        EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(tree_of(parsed).decl(items[2]).data));
+        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 2U);
+        EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
     }
 }
 
-TEST(ExpressionRejected, TemporaryAMalformedTokenAfterAnOperandIsNx0101ThenNx0102) {
-    const Malformed row{
-        .expression = "a & b", .needle = "&", .expected = "a line break or the end of the file"};
-    expect_malformed_pair(row);
-}
-
-TEST(ExpressionRejected, TemporaryAMalformedTokenWhereAnOperandIsWantedIsNx0101ThenNx0102) {
+TEST(ExpressionRejected, AMalformedTokenWhereAnOperandIsWantedIsOneOperandAndNx0101Alone) {
     const std::array rows{
-        Malformed{.expression = "a + $", .needle = "$", .expected = "an expression"},
-        Malformed{.expression = "f($)", .needle = "$", .expected = "an expression"},
-        Malformed{.expression = "[$]", .needle = "$", .expected = "an expression"},
-        Malformed{.expression = "x[$]", .needle = "$", .expected = "an expression"},
+        Malformed{.expression = "a + $", .needle = "$"},
+        Malformed{.expression = "f($)", .needle = "$"},
+        Malformed{.expression = "[$]", .needle = "$"},
+        Malformed{.expression = "x[$]", .needle = "$"},
     };
     for (const Malformed& row : rows) {
-        expect_malformed_pair(row);
+        const std::string source = "import a\nconst c = " + std::string{row.expression};
+        const std::size_t at = source.find(row.needle);
+        for (const Variant variant : kVariants) {
+            SCOPED_TRACE(std::string{row.expression});
+            const Parsed parsed = parse_checked(in_variant(source, variant));
+            expect_malformed_alone(parsed, offset_in(source, at, variant));
+            // No error region: the constant is complete, with an ErrorExpr for the token.
+            ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+            EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(
+                tree_of(parsed).decl(tree_of(parsed).items()[1]).data));
+            EXPECT_EQ(parsed.result.parse_stats.error_regions, 0U);
+            EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+            bool found = false;
+            for (std::uint32_t index = 0; index < tree_of(parsed).expr_count(); ++index) {
+                const nex::ExprNode& node = tree_of(parsed).expr(nex::ExprId{.index = index});
+                if (std::holds_alternative<nex::ErrorExpr>(node.data)) {
+                    found = true;
+                    EXPECT_EQ(node.span.begin, offset_in(source, at, variant));
+                    EXPECT_EQ(node.span.end, node.span.begin + 1U);
+                }
+            }
+            EXPECT_TRUE(found);
+        }
     }
 }
 

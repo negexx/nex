@@ -218,11 +218,17 @@ struct Rejected {
     std::uint64_t line;
     // Items that are fine before the error declaration.
     std::size_t good_items;
+    // The items after the first error declaration: the parse goes on after it (step 10b). They are
+    // fine, or error declarations of their own that the diagnostics below count.
+    std::size_t trailing_items = 0;
+    // The syntax diagnostics, the first of which is at the offset of the row.
+    std::size_t diagnostics = 1;
 };
 
-// The one diagnostic of a rejected source: NX0102 at the offset of the row, on the line of the row.
+// The diagnostics of a rejected source: the first is NX0102 at the offset of the row, on the line
+// of the row.
 void expect_rejection_diagnostic(const Parsed& parsed, const Rejected& row, Variant variant) {
-    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    ASSERT_EQ(parsed.result.diagnostics.size(), row.diagnostics);
     const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
     EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
     EXPECT_EQ(diagnostic.severity, nex::Severity::error);
@@ -230,9 +236,9 @@ void expect_rejection_diagnostic(const Parsed& parsed, const Rejected& row, Vari
     EXPECT_EQ(span_of(diagnostic).begin, offset_in(row.source, row.offset, variant));
 }
 
-// The tree of a rejected source: the good items, then one error declaration.
+// The tree of a rejected source: the good items, one error declaration, and the items after it.
 void expect_rejection_tree(const Parsed& parsed, const Rejected& row) {
-    ASSERT_EQ(tree_of(parsed).items().size(), row.good_items + 1);
+    ASSERT_EQ(tree_of(parsed).items().size(), row.good_items + 1 + row.trailing_items);
     EXPECT_TRUE(is_error_decl(item_at(parsed, row.good_items)));
     EXPECT_GT(parsed.result.parse_stats.tokens_skipped, 0U);
 }
@@ -242,7 +248,6 @@ void expect_rejected(const Rejected& row) {
         SCOPED_TRACE(std::format("{} crlf={} bom={}", row.name, variant.crlf, variant.bom));
         const Parsed parsed = parse_checked(with_variant(row.source, variant));
         expect_rejection_diagnostic(parsed, row, variant);
-        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
         EXPECT_EQ(line_of(parsed, span_of(parsed.result.diagnostics.front()).begin), row.line);
         expect_rejection_tree(parsed, row);
     }
@@ -443,7 +448,8 @@ TEST(Parser, EveryRejectedImportFormHasItsCodeOffsetAndLine) {
          .source = "import a as\nimport b\n",
          .offset = where("import a as\nimport b\n", "as\n", 2),
          .line = 1,
-         .good_items = 0},
+         .good_items = 0,
+         .trailing_items = 1},
         {.name = "keyword as a name",
          .source = "import type\n",
          .offset = where("import type\n", "type"),
@@ -553,9 +559,6 @@ TEST(Parser, TheMessageSaysWhatWasWantedAndWhatWasFound) {
         Row{.source = "let x", .message = "expected an item, found `let`"},
         Row{.source = "import", .message = "expected a name, found the end of the file"},
         Row{.source = "import a as\nimport b", .message = "expected a name, found a line break"},
-        // TEMPORARY: this row depends on the double diagnostic for an error token that step 10
-        // removes (see ALexicalErrorTokenWhereATypeIsWanted...). Delete it with that test's update.
-        Row{.source = "type T = $", .message = "expected a type, found a malformed token"},
         Row{.source = "type T = 5", .message = "expected a type, found a literal"},
         Row{.source = "type T = \"s\"", .message = "expected a type, found a literal"},
         Row{.source = "import a b",
@@ -572,19 +575,19 @@ TEST(Parser, TheMessageSaysWhatWasWantedAndWhatWasFound) {
     }
 }
 
-TEST(Parser, ALexicalErrorTokenWhereATypeIsWantedGivesTheLexicalDiagnosticFirstAndTheSyntaxOne) {
-    // Both are at offset 9, the $. The order is the lexer's first (a stable sort keeps the
-    // lexical diagnostic before the syntax one at an equal offset).
-    //
-    // The second diagnostic is TEMPORARY: until recovery exists (step 10 of the slice 3 plan), an
-    // error token is an unexpected token like any other. Step 10 makes an error token stand for
-    // an operand or a name, and then this input has the NX0101 alone. Update this test then.
+TEST(Parser, ALexicalErrorTokenWhereATypeIsWantedIsOneTypeAndTheLexicalDiagnosticAlone) {
+    // The $ is a malformed token, which stands for one type: the alias is complete, with an
+    // ErrorType, and the syntax makes no diagnostic of its own.
     const Parsed parsed = parse_checked("type T = $");
-    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     EXPECT_EQ(parsed.result.diagnostics[0].code, nex::codes::kMalformedToken);
-    EXPECT_EQ(parsed.result.diagnostics[1].code, nex::kUnexpectedToken);
     EXPECT_EQ(span_of(parsed.result.diagnostics[0]).begin, 9U);
-    EXPECT_EQ(span_of(parsed.result.diagnostics[1]).begin, 9U);
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
+    EXPECT_TRUE(std::holds_alternative<nex::ErrorType>(tree_of(parsed).type(alias.type).data));
+    EXPECT_EQ(spelling(parsed, tree_of(parsed).type(alias.type).span), "$");
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 0U);
 }
 
 // ----- Type aliases and types -----
@@ -864,34 +867,37 @@ TEST(Parser, AGreaterEqualAfterAnArrayIsNotSplit) {
     EXPECT_EQ(spelling(parsed, span_of(parsed.result.diagnostics.front())), ">=");
 }
 
-// ----- The first error ends the parse -----
+// ----- An error is recovered from at the next item -----
 
-TEST(Parser, TheFirstErrorMakesTheRestOfTheFileOneErrorDeclaration) {
+TEST(Parser, AnErrorMakesTheItemOneErrorDeclarationAndTheNextItemIsParsed) {
     const std::string source = "import a.*\ntype T = u8\n";
     const Parsed parsed = parse_checked(source);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     const nex::DeclNode& error = item_at(parsed, 0);
     EXPECT_TRUE(is_error_decl(error));
-    // From the first token of the failed item to the end of the last token before eof.
+    // From the first token of the failed item to the end of its last token.
     EXPECT_EQ(tree_of(parsed).span(error.span).file, parsed.fixture.id);
     EXPECT_EQ(error.span.begin, 0U);
-    EXPECT_EQ(error.span.end, source.size() - 1);
-    // import a . * nl type T = u8: the * is a continuation token, but the lexer's recovery rule R
-    // (ADR 0005, step 10a) keeps the line break before the item keyword `type`.
-    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 9U);
+    EXPECT_EQ(error.span.end, source.find('\n'));
+    EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 1).data));
+    // import a . *: the line break before the item keyword `type` is the lexer's (ADR 0005, rule R)
+    // and ends the region; it is not in the span and not counted.
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 4U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
 }
 
 TEST(Parser, AnErrorAfterGoodItemsKeepsThemAndStartsTheErrorAtTheBadItem) {
     const std::string source = "import a\ntype T = u8\nimport b.*\nimport c\n";
     const Parsed parsed = parse_checked(source);
-    ASSERT_EQ(tree_of(parsed).items().size(), 3U);
+    ASSERT_EQ(tree_of(parsed).items().size(), 4U);
     EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(item_at(parsed, 0).data));
     EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 1).data));
     const nex::DeclNode& error = item_at(parsed, 2);
     EXPECT_TRUE(is_error_decl(error));
     EXPECT_EQ(error.span.begin, source.find("import b"));
-    EXPECT_EQ(error.span.end, source.size() - 1);
+    EXPECT_EQ(error.span.end, source.find("\nimport c"));
+    EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(item_at(parsed, 3).data));
 }
 
 TEST(Parser, ABadSeparatorStartsTheErrorDeclarationAtTheOffendingToken) {
@@ -900,8 +906,11 @@ TEST(Parser, ABadSeparatorStartsTheErrorDeclarationAtTheOffendingToken) {
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 0).data));
     EXPECT_EQ(item_at(parsed, 0).span.end, source.find(" type B"));
+    EXPECT_TRUE(is_error_decl(item_at(parsed, 1)));
     EXPECT_EQ(item_at(parsed, 1).span.begin, source.find("type B"));
     EXPECT_EQ(item_at(parsed, 1).span.end, source.size() - 1);
+    // The error region is `type B = u8`: it starts at the offending token and ends at the line
+    // break.
     EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 4U);
 }
 
@@ -948,7 +957,9 @@ TEST(Parser, AnItemThatEndsBeforeAFailedSeparatorIsNotRolledBack) {
 }
 
 TEST(Parser, ALexicalErrorInsideTheSkippedRegionIsStillReported) {
-    const Parsed parsed = parse_checked("import a.*\nimport $b\n");
+    // The $ is in the region of the item that starts it: its NX0101 is reported, and the syntax
+    // makes no diagnostic at it.
+    const Parsed parsed = parse_checked("import a.*\n$b\n");
     ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
     EXPECT_EQ(parsed.result.diagnostics[0].code, nex::kUnexpectedToken);
     EXPECT_EQ(parsed.result.diagnostics[1].code, nex::codes::kMalformedToken);
@@ -1865,22 +1876,47 @@ TEST(ParseStats, CursorStepsAreAtLeastTheNumberOfTokens) {
     }
 }
 
-TEST(ParseStats, TokensSkippedPlusConsumedTokensAreAllTheTokens) {
-    for (const std::string_view text :
-         {"import a.*\ntype T = u8\n", "import a\nimport b.*", "type T = Option<u8>= 1\n",
-          "type A = u8 type B = u8", "import", "let x\n", "type T = [u8;\n"}) {
-        SCOPED_TRACE(std::string{text});
-        const Parsed parsed = parse_checked(std::string{text});
+TEST(ParseStats, TokensSkippedAreTheTokensOfTheErrorNodes) {
+    struct Row {
+        std::string_view text;
+        std::uint64_t skipped;
+        std::uint64_t regions;
+    };
+
+    // The tokens of each error node, line breaks inside it included and the one that ends it not:
+    // `import a . *`; `import b . *`; the `>=` that the split alias left, and the 1 after it; `type
+    // B = u8`; `import`; `let x`; the whole `type T = [ u8 ;`.
+    constexpr std::array kRows{
+        Row{.text = "import a.*\ntype T = u8\n", .skipped = 4, .regions = 1},
+        Row{.text = "import a\nimport b.*", .skipped = 4, .regions = 1},
+        Row{.text = "type T = Option<u8>= 1\n", .skipped = 2, .regions = 1},
+        Row{.text = "type A = u8 type B = u8", .skipped = 4, .regions = 1},
+        Row{.text = "import", .skipped = 1, .regions = 1},
+        Row{.text = "let x\n", .skipped = 2, .regions = 1},
+        Row{.text = "type T = [u8;\n", .skipped = 6, .regions = 1},
+        Row{.text = "type T = u8\n", .skipped = 0, .regions = 0},
+    };
+    for (const Row& row : kRows) {
+        SCOPED_TRACE(std::string{row.text});
+        const Parsed parsed = parse_checked(std::string{row.text});
         const std::vector<nex::Token> tokens =
             nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens;
-        ASSERT_FALSE(tree_of(parsed).items().empty());
-        const nex::DeclNode& last = item_at(parsed, tree_of(parsed).items().size() - 1);
-        ASSERT_TRUE(is_error_decl(last));
-        // Consumed: the tokens that end at or before the error declaration, and the eof token.
-        // Skipped: every other token.
-        const auto before = static_cast<std::size_t>(std::ranges::count_if(
-            tokens, [&](const nex::Token& token) { return token.end <= last.span.begin; }));
-        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped + before + 1, tokens.size());
+        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, row.skipped);
+        EXPECT_EQ(parsed.result.parse_stats.error_regions, row.regions);
+        // The tokens that no error node covers, the eof and the skipped ones are all the tokens
+        // (the line breaks that end a region are covered by no node and are not skipped).
+        std::uint64_t covered = 0;
+        for (const DeclId item : tree_of(parsed).items()) {
+            const nex::DeclNode& node = tree_of(parsed).decl(item);
+            if (is_error_decl(node)) {
+                covered += static_cast<std::uint64_t>(
+                    std::ranges::count_if(tokens, [&](const nex::Token& token) {
+                        return token.kind != nex::TokenKind::eof && token.end > node.span.begin &&
+                               token.begin < node.span.end;
+                    }));
+            }
+        }
+        EXPECT_EQ(covered, row.skipped);
         EXPECT_EQ(tokens.back().kind, nex::TokenKind::eof);
     }
 }
@@ -2041,6 +2077,7 @@ void expect_span_inside(const Parsed& parsed, nex::Span span, std::size_t size) 
                     diagnostic.code == nex::kNestingTooDeep);
         syntax_diagnostics += lexical ? 0U : 1U;
     }
+    EXPECT_LE(syntax_diagnostics, parsed.result.parse_stats.error_regions);
     return syntax_diagnostics;
 }
 
@@ -2057,29 +2094,42 @@ void expect_node_spans(const Parsed& parsed, std::size_t size) {
     }
 }
 
-// The items are in the tree, ordered and disjoint, and only the last may be an error declaration,
-// which it is exactly when there is a syntax diagnostic.
+// The items are in the tree, ordered and disjoint. An error declaration may be anywhere among them
+// (the parse goes on after an error), and there are no more error nodes than regions. A syntax
+// diagnostic is in an error node, so there is one when there is a diagnostic.
 void expect_items(const Parsed& parsed, std::size_t syntax_diagnostics) {
     const nex::SyntaxTree& tree = tree_of(parsed);
     const std::span<const DeclId> items = tree.items();
+    std::size_t error_nodes = 0;
     for (std::size_t index = 0; index < items.size(); ++index) {
         ASSERT_TRUE(tree.contains(items[index]));
-        const bool is_last = index + 1 == items.size();
-        EXPECT_EQ(is_error_decl(tree.decl(items[index])), is_last && syntax_diagnostics == 1);
-        if (!is_last) {
+        error_nodes += is_error_decl(tree.decl(items[index])) ? 1U : 0U;
+        if (index + 1 < items.size()) {
             EXPECT_LE(tree.decl(items[index]).span.end, tree.decl(items[index + 1]).span.begin);
         }
     }
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        error_nodes +=
+            std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)
+                ? 1U
+                : 0U;
+    }
+    EXPECT_LE(error_nodes, parsed.result.parse_stats.error_regions);
+    EXPECT_EQ(error_nodes == 0, parsed.result.parse_stats.error_regions == 0 ||
+                                    parsed.result.parse_stats.tokens_skipped == 0);
+    if (syntax_diagnostics > 0) {
+        EXPECT_GT(error_nodes, 0U);
+    }
 }
 
-// The work counter is the number of nodes in the tree when no item failed, and at least that many
-// when one did: the nodes of a failed item are created and then rolled back out of the tree.
-void expect_node_count(const Parsed& parsed, std::size_t syntax_diagnostics) {
+// The work counter is the number of nodes in the tree when no region was entered, and at least that
+// many when one was: the nodes of a failed item are created and then rolled back out of the tree.
+void expect_node_count(const Parsed& parsed) {
     const nex::SyntaxTree& tree = tree_of(parsed);
     const std::uint64_t in_tree = std::uint64_t{tree.decl_count()} + tree.stmt_count() +
                                   tree.expr_count() + tree.type_count() + tree.pattern_count();
     EXPECT_EQ(tree.node_count(), in_tree);
-    if (syntax_diagnostics == 0) {
+    if (parsed.result.parse_stats.error_regions == 0) {
         EXPECT_EQ(parsed.result.parse_stats.nodes_created, in_tree);
     } else {
         EXPECT_GE(parsed.result.parse_stats.nodes_created, in_tree);
@@ -2092,32 +2142,18 @@ void expect_cursor_steps(const Parsed& parsed) {
     EXPECT_GE(parsed.result.parse_stats.cursor_steps, tokens);
 }
 
-// Consumed tokens, the skipped ones and the eof token are all the tokens, and the error
-// declaration ends where the last token before the eof ends.
+// The tokens that error nodes stand for are counted, and none when the tree has no error node.
 void expect_skipped_accounting(const Parsed& parsed) {
     const std::vector<nex::Token> tokens =
         nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens;
-    ASSERT_GE(tokens.size(), 2U);
-    ASSERT_FALSE(tree_of(parsed).items().empty());
-    const nex::Span region =
-        tree_of(parsed).span(tree_of(parsed).decl(tree_of(parsed).items().back()).span);
-    const auto consumed = static_cast<std::size_t>(std::ranges::count_if(
-        tokens, [&](const nex::Token& token) { return token.end <= region.begin; }));
-    EXPECT_EQ(consumed + parsed.result.parse_stats.tokens_skipped + 1, tokens.size());
-    EXPECT_EQ(region.end, tokens[tokens.size() - 2].end);
-}
-
-// The parser makes no statement and no pattern yet, so those arenas must be empty: each category
-// is reachable or zero.
-void expect_no_statements_or_patterns(const nex::SyntaxTree& tree) {
-    EXPECT_EQ(tree.stmt_count(), 0U);
-    EXPECT_EQ(tree.pattern_count(), 0U);
+    ASSERT_GE(tokens.size(), 1U);
+    EXPECT_LT(parsed.result.parse_stats.tokens_skipped, tokens.size());
 }
 
 // What holds for every source: parse returns, a second parse gives the same result, the
-// diagnostics ascend by offset and name this file, at most one of them is a syntax diagnostic (the
-// first error ends the parse), every span of the tree is inside the file, the items are ordered
-// and disjoint, the error declaration is last and the counts add up.
+// diagnostics ascend by offset and name this file, there are no more syntax diagnostics than error
+// regions, every span of the tree is inside the file, the items are ordered and disjoint, and the
+// counts add up.
 void expect_parse_invariants(const std::string& text) {
     SCOPED_TRACE(text);
     const Parsed parsed = parse_checked(text);
@@ -2127,18 +2163,12 @@ void expect_parse_invariants(const std::string& text) {
     EXPECT_EQ(fingerprint(tree_of(parsed)), fingerprint(tree_of(again)));
 
     const std::size_t syntax_diagnostics = check_diagnostics(parsed, text.size());
-    EXPECT_LE(syntax_diagnostics, 1U);
     expect_node_spans(parsed, text.size());
     expect_items(parsed, syntax_diagnostics);
-    expect_node_count(parsed, syntax_diagnostics);
+    expect_node_count(parsed);
     // Every node is reachable from items() exactly once: validate_syntax, in parse_checked.
-    expect_no_statements_or_patterns(tree_of(parsed));
     expect_cursor_steps(parsed);
-    if (syntax_diagnostics == 0) {
-        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
-    } else {
-        expect_skipped_accounting(parsed);
-    }
+    expect_skipped_accounting(parsed);
 }
 
 TEST(ParserProperties, RandomLexicalSourcesAlwaysParseAndAreDeterministic) {
@@ -2200,14 +2230,27 @@ TEST(ParserScaling, CursorStepsStayLinearOnAHundredThousandItems) {
 }
 
 TEST(ParserScaling, CursorStepsStayLinearWhenTheFirstItemFailsOnALongFile) {
-    // The failed item and the skip to the end of the file together are linear too.
+    // The failed item and the recovery are linear too, and the items after it are all parsed.
     const std::string text = "import a.*\n" + repeated_items("type T = u8\n", 100000);
     const Parsed parsed = parse_checked(text);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    EXPECT_EQ(tree_of(parsed).items().size(), 100001U);
     const std::size_t tokens =
         nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens.size();
     EXPECT_LE(parsed.result.parse_stats.cursor_steps, (4 * tokens) + 1024);
-    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, tokens - 1);
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 4U);
+}
+
+TEST(ParserScaling, CursorStepsStayLinearWhenEveryItemFails) {
+    // One region and one diagnostic for each of 100,000 items, and the work stays linear.
+    const Parsed parsed = parse_checked(repeated_items("import a.*\n", 100000));
+    EXPECT_EQ(parsed.result.diagnostics.size(), 100000U);
+    EXPECT_EQ(tree_of(parsed).items().size(), 100000U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 100000U);
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 400000U);
+    const std::size_t tokens =
+        nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens.size();
+    EXPECT_LE(parsed.result.parse_stats.cursor_steps, (4 * tokens) + 1024);
 }
 
 }  // namespace

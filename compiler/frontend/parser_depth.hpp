@@ -66,7 +66,8 @@ inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, 
 //                  Every cycle that runs through an expression passes parse_expression, the one
 //                  guarded function of the expression levels, or parse_unary, which takes the
 //                  prefix guard after a prefix operator.
-//   block site     parse_block, parse_statement, parse_binding, parse_const_statement,
+//   block site     parse_block, parse_block_step, parse_statement, parse_binding,
+//                  parse_const_statement,
 //                  parse_const_binding, parse_discard, parse_return, parse_throw,
 //                  parse_comptime_condition, parse_expression_statement, parse_if, parse_if_part,
 //                  parse_else_block, parse_for. Every cycle of statements passes parse_block.
@@ -107,6 +108,7 @@ inline constexpr std::array kSuppressedFunctions{
     SuppressedFunction{.name = "parse_match", .bounded_by = DepthSite::expression},
     SuppressedFunction{.name = "parse_arm", .bounded_by = DepthSite::expression},
     SuppressedFunction{.name = "parse_block", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_block_step", .bounded_by = DepthSite::block},
     SuppressedFunction{.name = "parse_statement", .bounded_by = DepthSite::block},
     SuppressedFunction{.name = "parse_binding", .bounded_by = DepthSite::block},
     SuppressedFunction{.name = "parse_const_statement", .bounded_by = DepthSite::block},
