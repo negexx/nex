@@ -677,12 +677,14 @@ TEST(DeclarationRejected, AGoodItemBeforeTheFailingDeclarationSurvives) {
 // The four wrong attribute lines of the reference, and the other ways to break an attribute.
 TEST(DeclarationRejected, Attributes) {
     const std::array rows{
+        // The lexer's recovery rule R (ADR 0005, step 10a) pops the unclosed ( and keeps the line
+        // break before `struct`, so the error is at the end of line 1, not at `struct`.
         Rejected{.program = "@repr(C\nstruct S { a: u8 }\n",
-                 .needle = "struct",
+                 .needle = "\n",
                  .occurrence = 0,
                  .items = 1,
                  .code = kNx0102,
-                 .message = "expected `,` or `)`, found `struct`"},
+                 .message = "expected `,` or `)`, found a line break"},
         Rejected{.program = "repr(C)\nstruct S { a: u8 }\n",
                  .needle = "repr",
                  .occurrence = 0,

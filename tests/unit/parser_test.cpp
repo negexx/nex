@@ -877,8 +877,9 @@ TEST(Parser, TheFirstErrorMakesTheRestOfTheFileOneErrorDeclaration) {
     EXPECT_EQ(tree_of(parsed).span(error.span).file, parsed.fixture.id);
     EXPECT_EQ(error.span.begin, 0U);
     EXPECT_EQ(error.span.end, source.size() - 1);
-    // import a . * type T = u8: the * ends no item, so it continues the line and there is no nl.
-    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 8U);
+    // import a . * nl type T = u8: the * is a continuation token, but the lexer's recovery rule R
+    // (ADR 0005, step 10a) keeps the line break before the item keyword `type`.
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 9U);
 }
 
 TEST(Parser, AnErrorAfterGoodItemsKeepsThemAndStartsTheErrorAtTheBadItem) {

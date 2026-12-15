@@ -108,6 +108,28 @@ constexpr std::array kContinuations{
     TokenKind::slash_equal,   TokenKind::percent_equal,
 };
 
+// The tokens that start an item and are never anything else: the next-token set of recovery rule R.
+// "test" is left out because it is contextual, an ident to the lexer, and "static", "let", "var"
+// and the others start no item. A switch, not a table to search: the test runs at every line break.
+[[nodiscard]] constexpr bool starts_item(TokenKind kind) noexcept {
+    switch (kind) {
+        case TokenKind::kw_pub:
+        case TokenKind::kw_fn:
+        case TokenKind::kw_struct:
+        case TokenKind::kw_enum:
+        case TokenKind::kw_interface:
+        case TokenKind::kw_impl:
+        case TokenKind::kw_import:
+        case TokenKind::kw_type:
+        case TokenKind::kw_const:
+        case TokenKind::kw_comptime:
+        case TokenKind::at:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // The four tokens before the "{" of a catch block that has a capture: catch |name|.
 constexpr std::array kCatchCapture{TokenKind::kw_catch, TokenKind::pipe, TokenKind::ident,
                                    TokenKind::pipe};
@@ -189,7 +211,8 @@ struct Body {
 
 class Lexer {
 public:
-    Lexer(std::string_view text, FileId file) : text_{text}, file_{file} {}
+    Lexer(std::string_view text, FileId file, LexOptions options)
+        : text_{text}, file_{file}, recovery_{options.recovery} {}
 
     [[nodiscard]] LexResult run() {
         skip_byte_order_mark();
@@ -263,12 +286,41 @@ private:
     // those of the reference, "Newlines and statement continuation", in its order. An error token
     // is a token like any other here: an nl follows it, and it is neither a continuation token nor
     // a dot. The nl before a ) or ] is kept unless rule 2 drops it: only } is exempt by rule 3.
+    // Recovery rule R, when it applies, keeps the break whatever the rules say.
     void settle_line_break(TokenKind next) {
         const std::optional<LineBreak> line_break = std::exchange(pending_break_, std::nullopt);
-        if (!line_break || !seen_token_ || breaks_are_suppressed(next)) {
+        if (!line_break || !seen_token_) {
+            return;
+        }
+        const bool suppressed = breaks_are_suppressed(next);
+        if (recovery_applies(next)) {
+            recover(suppressed);
+        } else if (suppressed) {
             return;
         }
         push_token(TokenKind::nl, line_break->begin, line_break->end);
+    }
+
+    // Recovery rule R, for invalid input only: a line break before an item keyword, with no brace
+    // or match body open. No valid program has an open ( or [ there, or a match keyword that waits
+    // for its brace, or a continuation token before an item. Tokens are never added, only the nl
+    // of a real line break, so the spans stay real source ranges.
+    [[nodiscard]] bool recovery_applies(TokenKind next) const {
+        return recovery_ && braces_open_ == 0 && starts_item(next);
+    }
+
+    // Pops every open ( and [, which are all of the stack when no brace is open, and forgets the
+    // match keywords of the module level, so a match head that lost its brace cannot claim the
+    // brace of the next item. Each pop is a counted bracket operation, as for any pop. The break
+    // counts when the rules would have dropped it, or when a match keyword was forgotten.
+    void recover(bool suppressed) {
+        if (suppressed || base_unclaimed_matches_ != 0) {
+            ++stats_.recovery_breaks;
+        }
+        while (!stack_.empty()) {
+            pop();
+        }
+        base_unclaimed_matches_ = 0;
     }
 
     // Rule 1, no nl before the first token, is the seen_token_ test of the caller.
@@ -866,6 +918,7 @@ private:
 
     std::string_view text_;
     FileId file_;
+    bool recovery_;
     std::size_t position_ = 0;
     bool invalid_utf8_seen_ = false;
     // The line break that has been seen since the last token, which the next token turns into an nl
@@ -891,12 +944,12 @@ private:
 
 }  // namespace
 
-std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file) {
+std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file, LexOptions options) {
     const std::expected<std::string_view, SourceError> text = map.text(file);
     if (!text) {
         return std::unexpected(text.error());
     }
-    return Lexer{*text, file}.run();
+    return Lexer{*text, file, options}.run();
 }
 
 }  // namespace nex

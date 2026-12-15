@@ -80,7 +80,8 @@ struct Accepted {
     std::size_t items;
 };
 
-// Every form of the program parses with no diagnostic and the given number of items.
+// Every form of the program parses with no diagnostic and the given number of items, and the
+// lexer's recovery rule never acts.
 inline void expect_accepted(const Accepted& row) {
     for (const Form form : kForms) {
         SCOPED_TRACE(std::string{row.program});
@@ -89,6 +90,8 @@ inline void expect_accepted(const Accepted& row) {
             ADD_FAILURE() << "unexpected diagnostic: " << diagnostic.message;
         }
         EXPECT_EQ(parsed.result.tree.items().size(), row.items);
+        // A valid program never meets the lexer's recovery rule R (ADR 0005, step 10a).
+        EXPECT_EQ(parsed.result.lex_stats.recovery_breaks, 0U);
     }
 }
 

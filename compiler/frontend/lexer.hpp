@@ -8,6 +8,12 @@
 // continuation" suppresses it (ADR 0005). The lexer applies them with a stack of the open brackets,
 // the token before the break and the token after it. An nl spans the first line break of its run of
 // breaks, blanks and comments: an LF, or a CR LF. A CR with no LF is not a line break.
+//
+// Recovery rule R (ADR 0005, the amendment of 14 December 2026) applies to invalid input only.
+// With a line break pending, no brace or match body open and an item keyword next, the lexer pops
+// every open ( and [, forgets the match keywords that wait for a brace, and emits the nl that rule
+// 2 or rule 4 would have suppressed. It adds no token but that nl, which stands for a real line
+// break. On a valid program it never acts, so the tokens are the same with and without it.
 #pragma once
 
 #include "frontend/token.hpp"
@@ -31,6 +37,16 @@ struct LexStats {
     // Pushes and pops of the bracket stack that happened: one for each ( [ or { and one for each
     // bracket that a closer popped. A closer that pops nothing counts none.
     std::uint64_t bracket_operations{};
+    // How often recovery rule R acted: at a line break before an item keyword with no brace open,
+    // it emitted an nl that rule 2 or rule 4 would have suppressed, or forgot a match keyword that
+    // was still waiting for its brace. Each line break counts once. Always 0 for a valid program.
+    std::uint64_t recovery_breaks{};
+};
+
+// What the lexer may do. The default is what every caller wants.
+struct LexOptions {
+    // Recovery rule R. Off only for tests that compare the tokens with and without the rule.
+    bool recovery = true;
 };
 
 struct LexResult {
@@ -44,6 +60,7 @@ struct LexResult {
 // linear in the size of the text. The diagnostics of the result come in the order the lexer found
 // them, which is not promised to ascend by offset (an unterminated block comment is reported after
 // what it holds); parse sorts them.
-[[nodiscard]] std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file);
+[[nodiscard]] std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file,
+                                                        LexOptions options = {});
 
 }  // namespace nex

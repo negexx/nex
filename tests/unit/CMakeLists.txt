@@ -129,3 +129,8 @@ nex_add_frontend_test(generated_program_test generated_program_test.cpp program_
     program_mutator.cpp)
 target_link_libraries(generated_program_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
+
+# Recovery rule R of the lexer (slice 3, step 10a): the token streams of every valid input with and
+# without the rule, the pinned cases and the seeded soups. It uses the program generator.
+nex_add_frontend_test(lexer_recovery_test lexer_recovery_test.cpp program_generator.cpp)
+target_link_libraries(lexer_recovery_test PRIVATE nex_syntax_test_support)
