@@ -144,18 +144,28 @@ void expect_fits(const Program& program, std::string_view label) {
 
 // The one diagnostic of a program that is too deep: NX0104 at the offset of its 257th level, on
 // line 1, and the item is an error declaration.
+// The diagnostic is NX0104 at the offset, on line 1 of the text.
+void expect_nesting_error_at(const Parsed& parsed, std::size_t offset) {
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, nex::kNestingTooDeep);
+    const nex::Span span = std::get<nex::Span>(diagnostic.primary);
+    EXPECT_EQ(span.begin, offset);
+    EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
+}
+
+// The tree has one item, and it is an error declaration.
+void expect_one_error_item(const Parsed& parsed) {
+    ASSERT_EQ(parsed.result.tree.items().size(), 1U);
+    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(
+        parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
+}
+
 void expect_stops_at_level_257(const Program& program, std::string_view label) {
     SCOPED_TRACE(std::string{label});
     const Parsed parsed = parse_checked(program.source);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
-    EXPECT_EQ(diagnostic.code, nex::kNestingTooDeep);
-    const nex::Span span = std::get<nex::Span>(diagnostic.primary);
-    EXPECT_EQ(span.begin, program.level_257);
-    EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
-    ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(
-        parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
+    expect_nesting_error_at(parsed, program.level_257);
+    expect_one_error_item(parsed);
 }
 
 // ----- Blocks alone -----

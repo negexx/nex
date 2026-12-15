@@ -610,7 +610,6 @@ private:
         return out;
     }
 
-    // The items of an import list in brackets; an alias follows its name.
     // The generic parameters of a list: each name, then its constraint paths after a colon.
     [[nodiscard]] std::string generics_of(nex::GenericListId handle) const {
         if (!tree().contains(handle)) {
@@ -653,6 +652,7 @@ private:
         return out;
     }
 
+    // The items of an import list in brackets; an alias follows its name.
     [[nodiscard]] std::string items_of(nex::ImportItemListId handle) const {
         if (!tree().contains(handle)) {
             return "<bad list>";

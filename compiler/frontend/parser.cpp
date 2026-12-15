@@ -43,7 +43,7 @@ template <typename T> using Parsed = std::expected<T, Stop>;
 }
 
 // What kind of problem report describes. Each has one code.
-enum class Problem { unexpected_token, nesting_too_deep, expression_statement };
+enum class Problem { unexpected_token, not_a_place, nesting_too_deep, expression_statement };
 
 // The message of an expression statement that is not a call (NX0103): the forms the reference
 // allows for one.
@@ -447,6 +447,10 @@ private:
         switch (problem) {
             case Problem::unexpected_token:
                 message = std::format("expected {}, found {}", expected, describe(token));
+                break;
+            case Problem::not_a_place:
+                // The token is the assignment operator: the left side is the place it assigns to.
+                message = std::format("the left side of {} is not a place", describe(token));
                 break;
             case Problem::nesting_too_deep:
                 code = kNestingTooDeep;
@@ -1593,7 +1597,7 @@ private:
         if (const std::optional<AssignOp> op = assign_op_of(cursor_.peek().kind)) {
             const Token op_token = cursor_.advance();
             if (!is_place(*expression)) {
-                return report(Problem::unexpected_token, op_token, "a place");
+                return report(Problem::not_a_place, op_token);
             }
             const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
             if (!value) {
@@ -1618,7 +1622,7 @@ private:
 
     // A place is a name (a path), a member or an index.
     [[nodiscard]] bool is_place(ExprId expression) const {
-        const auto& data = tree_.expr(expression).data;
+        const ExprData& data = tree_.expr(expression).data;
         return std::holds_alternative<PathExpr>(data) || std::holds_alternative<Member>(data) ||
                std::holds_alternative<Index>(data);
     }
@@ -1629,7 +1633,7 @@ private:
     [[nodiscard]] bool is_call_statement(ExprId expression) const {
         ExprId current = expression;
         while (true) {
-            const auto& data = tree_.expr(current).data;
+            const ExprData& data = tree_.expr(current).data;
             if (std::holds_alternative<Call>(data)) {
                 return true;
             }
