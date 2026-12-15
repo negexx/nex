@@ -25,13 +25,13 @@ static_assert(
 static_assert(
     std::variant_size_v<nex::TypeData> == 3,
     "TypeData changed: add kind_of, children, digest_data and describe for it (syntax_kinds.hpp)");
-static_assert(std::variant_size_v<nex::ExprData> == 15,
+static_assert(std::variant_size_v<nex::ExprData> == 17,
               "ExprData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
-static_assert(std::variant_size_v<nex::StmtData> == 10,
+static_assert(std::variant_size_v<nex::StmtData> == 12,
               "StmtData changed: add kind_of, children, digest_data and describe for it "
               "(syntax_kinds.hpp)");
 static_assert(
-    std::variant_size_v<nex::PatternData> == 1,
+    std::variant_size_v<nex::PatternData> == 4,
     "PatternData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
 static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
               "the import tail changed: add digest_tail, tail_children and describe_tail for it");
@@ -110,6 +110,12 @@ static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
     return "CatchExpr";
 }
 
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Match&) noexcept { return "Match"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::BlockExpr&) noexcept {
+    return "BlockExpr";
+}
+
 // The function declaration: its FnId is the alternative of DeclData, and its FnDecl is the node.
 [[nodiscard]] constexpr std::string_view kind_of(const nex::FnId&) noexcept { return "FnDecl"; }
 
@@ -150,8 +156,24 @@ static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
     return "BlockStmt";
 }
 
+[[nodiscard]] constexpr std::string_view kind_of(const nex::If&) noexcept { return "If"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::For&) noexcept { return "For"; }
+
 [[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorPattern&) noexcept {
     return "ErrorPattern";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::WildcardPattern&) noexcept {
+    return "WildcardPattern";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::BindingPattern&) noexcept {
+    return "BindingPattern";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::CasePattern&) noexcept {
+    return "CasePattern";
 }
 
 // The kind of a node, from the alternative its data holds.

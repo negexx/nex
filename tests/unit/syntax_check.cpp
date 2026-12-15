@@ -252,7 +252,9 @@ public:
           params_used_{unclaimed<nex::ParamKind>(syntax)},
           generic_params_used_{unclaimed<nex::GenericParamKind>(syntax)},
           constraints_used_{unclaimed<nex::ConstraintKind>(syntax)},
-          stmt_lists_used_{unclaimed<nex::StmtListKind>(syntax)} {}
+          stmt_lists_used_{unclaimed<nex::StmtListKind>(syntax)},
+          arms_used_{unclaimed<nex::ArmKind>(syntax)},
+          pattern_lists_used_{unclaimed<nex::PatternListKind>(syntax)} {}
 
     [[nodiscard]] std::vector<std::string> run() {
         check_items();
@@ -557,6 +559,24 @@ private:
         node_child(group, catch_expr.handler);
     }
 
+    // The arms in order, each its pattern and then its body.
+    void children(const nex::Match& match, Group& group) {
+        node_child(group, match.scrutinee);
+        if (!claim(arms_used_, match.arms, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::Arm arm : tree().list(match.arms)) {
+            node_child(group, arm.pattern);
+            node_child(group, arm.body);
+        }
+    }
+
+    // The block of a BlockExpr is a BlockStmt, as is every block of a statement.
+    void children(const nex::BlockExpr& block_expr, Group& group) {
+        expect_block(group, block_expr.block);
+        node_child(group, block_expr.block);
+    }
+
     static void children(const nex::ErrorStmt&, Group&) {}
 
     void children(const nex::Binding& binding, Group& group) {
@@ -603,7 +623,61 @@ private:
         }
     }
 
+    // The condition, the then block and the else: a block, or a nested if.
+    void children(const nex::If& if_stmt, Group& group) {
+        node_child(group, if_stmt.condition);
+        expect_block(group, if_stmt.then_block);
+        node_child(group, if_stmt.then_block);
+        if (!if_stmt.else_branch.has_value()) {
+            return;
+        }
+        if (tree().contains(*if_stmt.else_branch) &&
+            !std::holds_alternative<nex::BlockStmt>(tree().stmt(*if_stmt.else_branch).data) &&
+            !std::holds_alternative<nex::If>(tree().stmt(*if_stmt.else_branch).data)) {
+            report(group.owner, group.span.begin, "its else is neither a block nor an if");
+        }
+        node_child(group, *if_stmt.else_branch);
+    }
+
+    // The binding is one identifier, or the one token "_"; then the two bounds and the block body.
+    void children(const nex::For& for_stmt, Group& group) {
+        const Subject binding{.kind = "for binding", .index = std::nullopt};
+        if (for_stmt.wildcard) {
+            token_child(group, binding, for_stmt.binding);
+        } else {
+            span_child(group, binding, for_stmt.binding);
+        }
+        node_child(group, for_stmt.from);
+        node_child(group, for_stmt.to);
+        expect_block(group, for_stmt.body);
+        node_child(group, for_stmt.body);
+    }
+
     static void children(const nex::ErrorPattern&, Group&) {}
+
+    static void children(const nex::WildcardPattern&, Group&) {}
+
+    void children(const nex::BindingPattern& binding, Group& group) {
+        span_child(group, Subject{.kind = "pattern name", .index = std::nullopt}, binding.name);
+    }
+
+    // The segments of the path (a leading dot has exactly one), then the payload patterns. A list
+    // with no parentheses is empty.
+    void children(const nex::CasePattern& pattern, Group& group) {
+        segments(pattern.path, group);
+        if (pattern.leading_dot && pattern.path.segments.count != 1) {
+            report(group.owner, group.span.begin, "has a leading dot and not exactly one segment");
+        }
+        if (!pattern.has_payload && pattern.payload.count != 0) {
+            report(group.owner, group.span.begin, "has payload patterns and no parentheses");
+        }
+        if (!claim(pattern_lists_used_, pattern.payload, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::PatternId payload : tree().list(pattern.payload)) {
+            node_child(group, payload);
+        }
+    }
 
     // The segments of a path: each the span of one identifier, in order. A path has at least one.
     void segments(const nex::Path& path, Group& group) {
@@ -634,6 +708,14 @@ private:
     void token_child(Group& group, const Subject& subject, nex::Span span) {
         check_span(subject, span, false);
         place(group, subject, span);
+    }
+
+    // A block that a statement or an expression names must be a BlockStmt. A block that names no
+    // node is reported by node_child.
+    void expect_block(const Group& group, nex::StmtId id) {
+        if (tree().contains(id) && !std::holds_alternative<nex::BlockStmt>(tree().stmt(id).data)) {
+            report(group.owner, group.span.begin, "names a statement that is not a block");
+        }
     }
 
     // A child that is a node: it must exist, it is placed, and then it is reached once.
@@ -818,7 +900,7 @@ private:
     // Every element of a pool is named by a node: the coverage of the reached handles is total.
     // The six pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
     void check_pools() {
-        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 10,
+        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 12,
                       "a pool of the tree has no coverage check in syntax_check.cpp");
         report_orphans<nex::SegmentKind>(segments_used_, "path segment");
         report_orphans<nex::TypeArgKind>(type_args_used_, "type argument");
@@ -830,6 +912,8 @@ private:
         report_orphans<nex::GenericParamKind>(generic_params_used_, "generic parameter");
         report_orphans<nex::ConstraintKind>(constraints_used_, "constraint");
         report_orphans<nex::StmtListKind>(stmt_lists_used_, "statement");
+        report_orphans<nex::ArmKind>(arms_used_, "match arm");
+        report_orphans<nex::PatternListKind>(pattern_lists_used_, "payload pattern");
     }
 
     template <typename Kind>
@@ -891,6 +975,14 @@ private:
         return tree().contains(id) ? tree().stmt(id).span.begin : 0U;
     }
 
+    [[nodiscard]] std::uint32_t offset_of(PatternId id) const {
+        return tree().contains(id) ? tree().pattern(id).span.begin : 0U;
+    }
+
+    [[nodiscard]] std::uint32_t offset_of(const nex::Arm& arm) const {
+        return offset_of(arm.pattern);
+    }
+
     [[nodiscard]] NodeInfo info(DeclId id) const { return info_of(tree().decl(id), id.index); }
 
     [[nodiscard]] NodeInfo info(TypeId id) const { return info_of(tree().type(id), id.index); }
@@ -943,6 +1035,8 @@ private:
     std::vector<bool> generic_params_used_;
     std::vector<bool> constraints_used_;
     std::vector<bool> stmt_lists_used_;
+    std::vector<bool> arms_used_;
+    std::vector<bool> pattern_lists_used_;
     std::vector<Deferred> deferred_;
     std::vector<std::uint32_t> typed_ends_;
     std::vector<Work> stack_;
@@ -1371,7 +1465,63 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::BlockStmt& blo
 
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorStmt&, std::vector<Work>&) {}
 
+// The scrutinee, then each arm's pattern and body, in source order: the stack takes them reversed.
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Match& match,
+                 std::vector<Work>& stack) {
+    const std::span<const nex::Arm> arms = tree.list(match.arms);
+    hash.number(arms.size());
+    for (const nex::Arm arm : std::views::reverse(arms)) {
+        stack.emplace_back(arm.body);
+        stack.emplace_back(arm.pattern);
+    }
+    stack.emplace_back(match.scrutinee);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::BlockExpr& block_expr,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(block_expr.block);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::If& if_stmt,
+                 std::vector<Work>& stack) {
+    hash.number(if_stmt.else_branch.has_value() ? 1U : 0U);
+    // The condition comes off the stack first, then the block, then the else.
+    if (if_stmt.else_branch.has_value()) {
+        stack.emplace_back(*if_stmt.else_branch);
+    }
+    stack.emplace_back(if_stmt.then_block);
+    stack.emplace_back(if_stmt.condition);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::For& for_stmt,
+                 std::vector<Work>& stack) {
+    hash.number(for_stmt.wildcard ? 1U : 0U);
+    hash.span(for_stmt.binding);
+    stack.emplace_back(for_stmt.body);
+    stack.emplace_back(for_stmt.to);
+    stack.emplace_back(for_stmt.from);
+}
+
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorPattern&, std::vector<Work>&) {}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::WildcardPattern&, std::vector<Work>&) {}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::BindingPattern& binding,
+                 std::vector<Work>&) {
+    hash.span(binding.name);
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::CasePattern& pattern,
+                 std::vector<Work>& stack) {
+    hash.number(pattern.leading_dot ? 1U : 0U);
+    digest_path(hash, tree, pattern.path);
+    hash.number(pattern.has_payload ? 1U : 0U);
+    const std::span<const PatternId> payload = tree.list(pattern.payload);
+    hash.number(payload.size());
+    for (const PatternId element : std::views::reverse(payload)) {
+        stack.emplace_back(element);
+    }
+}
 
 // A function declaration is digested by the fields of its FnDecl, as before it had its own arena:
 // the FnId is not hashed, so the digest depends on the content and not on where the node sits.

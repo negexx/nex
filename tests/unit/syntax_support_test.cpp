@@ -1349,4 +1349,478 @@ TEST(SyntaxSupportExpressions, ASubscriptThatTheParserDoesNotMakeIsReported) {
     }
 }
 
+// ----- Control flow (step 7): hand-built trees of every new node -----
+
+// Every new construct in one text: an if with an else if and an else, a for with a name and a for
+// with a wildcard, and a match whose arms are a contextual case with a payload, a path case with
+// empty parentheses and a block body, and a wildcard with a catch that has a block handler.
+constexpr std::string_view kControl = "fn f() {\n"
+                                      "    if ca { } else if cb { } else { }\n"
+                                      "    for _ in 0..n1 { }\n"
+                                      "    for i in 0..n2 { }\n"
+                                      "    match scr {\n"
+                                      "        .p(q) => 7,\n"
+                                      "        L.r() => { }\n"
+                                      "        _ => cc catch |e| { }\n"
+                                      "    }\n"
+                                      "}\n";
+
+// The offset of the occurrence (from 0) of a needle in a text.
+[[nodiscard]] std::uint32_t offset_of_needle(std::string_view text, std::string_view needle,
+                                             std::size_t occurrence) {
+    std::size_t at = text.find(needle);
+    for (std::size_t seen = 0; seen < occurrence; ++seen) {
+        at = text.find(needle, at + 1);
+    }
+    return static_cast<std::uint32_t>(at);
+}
+
+// The nodes of kControl, built by hand in the order that the parser reads them, with every span
+// found in the text. A span runs from a needle to the end of another needle, or the first alone.
+class ControlTree {
+public:
+    explicit ControlTree(nex::FileId file) : file_{file}, tree_{file} {}
+
+    // The span of the occurrence of begin, up to the end of the first end after it (or of begin).
+    [[nodiscard]] nex::Span at(std::string_view begin, std::size_t occurrence = 0,
+                               std::string_view end = {}) const {
+        const std::uint32_t first = offset_of_needle(kControl, begin, occurrence);
+        const std::string_view last = end.empty() ? begin : end;
+        const std::size_t stop = kControl.find(last, first) + last.size();
+        return span_in(file_, first, static_cast<std::uint32_t>(stop));
+    }
+
+    // The span of `length` bytes that start `shift` bytes into the occurrence of a needle.
+    [[nodiscard]] nex::Span part(std::string_view needle, std::uint32_t shift, std::uint32_t length,
+                                 std::size_t occurrence = 0) const {
+        const std::uint32_t first = offset_of_needle(kControl, needle, occurrence) + shift;
+        return span_in(file_, first, first + length);
+    }
+
+    [[nodiscard]] nex::ExprId name(std::string_view needle) {
+        const nex::Span span = at(needle);
+        return add_name(tree_, file_, span.begin, span.end);
+    }
+
+    [[nodiscard]] nex::StmtId block(const nex::Span& span, const std::vector<nex::StmtId>& inner) {
+        return tree_.add(nex::StmtNode{
+            .span = span,
+            .data = nex::BlockStmt{.statements = tree_.add_list<nex::StmtListKind>(inner)}});
+    }
+
+    [[nodiscard]] nex::StmtId empty_block(std::size_t occurrence) {
+        return block(at("{ }", occurrence), {});
+    }
+
+    // The if with an else if and an else: `if ca { } else if cb { } else { }`.
+    [[nodiscard]] nex::StmtId if_chain() {
+        const nex::ExprId first_condition = name("ca");
+        const nex::StmtId first_block = empty_block(0);
+        const nex::ExprId second_condition = name("cb");
+        const nex::StmtId second_block = empty_block(1);
+        const nex::StmtId last_block = empty_block(2);
+        const nex::StmtId inner =
+            tree_.add(nex::StmtNode{.span = at("if cb", 0, "else { }"),
+                                    .data = nex::If{.condition = second_condition,
+                                                    .then_block = second_block,
+                                                    .else_branch = last_block}});
+        return tree_.add(nex::StmtNode{.span = at("if ca", 0, "else { }"),
+                                       .data = nex::If{.condition = first_condition,
+                                                       .then_block = first_block,
+                                                       .else_branch = inner}});
+    }
+
+    // `for _ in 0..n1 { }` or `for i in 0..n2 { }`.
+    [[nodiscard]] nex::StmtId for_loop(bool wildcard) {
+        const std::string_view head = wildcard ? "for _ in" : "for i in";
+        const nex::Span binding = part(head, 4, 1);
+        const nex::ExprId from = tree_.add(
+            nex::ExprNode{.span = part("0", 0, 1, wildcard ? 0U : 1U), .data = nex::Literal{}});
+        const nex::ExprId to = name(wildcard ? "n1" : "n2");
+        const nex::StmtId body = empty_block(wildcard ? 3U : 4U);
+        return tree_.add(nex::StmtNode{
+            .span = at(head, 0, "{ }"),
+            .data = nex::For{
+                .binding = binding, .wildcard = wildcard, .from = from, .to = to, .body = body}});
+    }
+
+    // `.p(q) => 7`, `L.r() => { }`, `_ => cc catch |e| { }`: the match, as an expression.
+    [[nodiscard]] nex::ExprId the_match() {
+        const nex::ExprId scrutinee = name("scr");
+        std::vector<nex::Arm> arms;
+        arms.push_back(first_arm());
+        arms.push_back(second_arm());
+        arms.push_back(third_arm());
+        return tree_.add(
+            nex::ExprNode{.span = at("match scr", 0, "{ }\n    }"),
+                          .data = nex::Match{.scrutinee = scrutinee,
+                                             .arms = tree_.add_list<nex::ArmKind>(arms)}});
+    }
+
+    // The function with the four statements, as the only item.
+    void add_function(nex::StmtId first, nex::StmtId second, nex::StmtId third,
+                      nex::ExprId matched) {
+        const nex::StmtId statement = tree_.add(nex::StmtNode{
+            .span = at("match scr", 0, "{ }\n    }"), .data = nex::ExprStmt{.expr = matched}});
+        const nex::StmtId body = block(at("{\n", 0, "    }\n}"), {first, second, third, statement});
+        const nex::FnId fn = tree_.add(nex::FnDecl{.pub = false,
+                                                   .name = part("f()", 0, 1),
+                                                   .generics = {},
+                                                   .params = {},
+                                                   .result = std::nullopt,
+                                                   .from = std::nullopt,
+                                                   .throws = std::nullopt,
+                                                   .body = body});
+        tree_.add_item(tree_.add(nex::DeclNode{.span = at("fn f()", 0, "    }\n}"), .data = fn}));
+    }
+
+    [[nodiscard]] nex::SyntaxTree take() && { return std::move(tree_); }
+
+private:
+    [[nodiscard]] nex::PatternId pattern(const nex::Span& span, const nex::PatternData& data) {
+        return tree_.add(nex::PatternNode{.span = span, .data = data});
+    }
+
+    [[nodiscard]] nex::Path path_of(const std::vector<nex::Span>& segments) {
+        return nex::Path{.segments = tree_.add_list<nex::SegmentKind>(segments)};
+    }
+
+    [[nodiscard]] nex::Arm first_arm() {
+        const nex::Span q = part(".p(q)", 3, 1);
+        const nex::PatternId binding = pattern(q, nex::BindingPattern{.name = q});
+        const std::vector<nex::PatternId> payload{binding};
+        const nex::PatternId case_pattern = pattern(
+            at(".p(q)"), nex::CasePattern{.path = path_of({part(".p(q)", 1, 1)}),
+                                          .payload = tree_.add_list<nex::PatternListKind>(payload),
+                                          .leading_dot = true,
+                                          .has_payload = true});
+        const nex::ExprId seven = tree_.add(nex::ExprNode{.span = at("7"), .data = nex::Literal{}});
+        return nex::Arm{.pattern = case_pattern, .body = seven};
+    }
+
+    [[nodiscard]] nex::Arm second_arm() {
+        const nex::PatternId case_pattern =
+            pattern(at("L.r()"),
+                    nex::CasePattern{.path = path_of({part("L.r()", 0, 1), part("L.r()", 2, 1)}),
+                                     .payload = {},
+                                     .leading_dot = false,
+                                     .has_payload = true});
+        const nex::StmtId inner = empty_block(5);
+        const nex::ExprId body = tree_.add(
+            nex::ExprNode{.span = tree_.stmt(inner).span, .data = nex::BlockExpr{.block = inner}});
+        return nex::Arm{.pattern = case_pattern, .body = body};
+    }
+
+    [[nodiscard]] nex::Arm third_arm() {
+        const nex::PatternId wildcard = pattern(part("_ =>", 0, 1), nex::WildcardPattern{});
+        const nex::ExprId subject = name("cc");
+        const nex::StmtId inner = empty_block(6);
+        const nex::ExprId handler = tree_.add(
+            nex::ExprNode{.span = tree_.stmt(inner).span, .data = nex::BlockExpr{.block = inner}});
+        const nex::ExprId caught = tree_.add(nex::ExprNode{
+            .span = at("cc catch |e| { }"),
+            .data =
+                nex::CatchExpr{.lhs = subject, .capture = part("|e|", 1, 1), .handler = handler}});
+        return nex::Arm{.pattern = wildcard, .body = caught};
+    }
+
+    nex::FileId file_;
+    nex::SyntaxTree tree_;
+};
+
+// The tree of kControl, built by hand.
+[[nodiscard]] nex::SyntaxTree control_tree(nex::FileId file) {
+    ControlTree builder{file};
+    const nex::StmtId chain = builder.if_chain();
+    const nex::StmtId wildcard_for = builder.for_loop(true);
+    const nex::StmtId named_for = builder.for_loop(false);
+    const nex::ExprId matched = builder.the_match();
+    builder.add_function(chain, wildcard_for, named_for, matched);
+    return std::move(builder).take();
+}
+
+TEST(SyntaxSupportControlFlow, AHandBuiltTreeOfEveryControlFlowKindIsValid) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kControl});
+    const std::vector<std::string> messages = messages_of(fixture, control_tree(fixture.id));
+    EXPECT_TRUE(messages.empty()) << listing(messages);
+}
+
+// Every kind and every field of the nodes above is in the dump, in creation order. The offsets are
+// those of kControl, a text that the tests above and the parser tests share.
+constexpr std::string_view kControlDump =
+    R"(tree file=0:1 items=1 decls=1 stmts=13 exprs=13 types=0 patterns=4
+decl #0 FnDecl 0..187 pub=false name=f@3..4 generics=[] params=[] body=block
+  stmt #12 BlockStmt 7..187 statements=4
+    stmt #4 If 13..46
+      expr #0 PathExpr 16..18 path=[ca@16..18]
+      stmt #0 BlockStmt 19..22 statements=0
+      stmt #3 If 28..46
+        expr #1 PathExpr 31..33 path=[cb@31..33]
+        stmt #1 BlockStmt 34..37 statements=0
+        stmt #2 BlockStmt 43..46 statements=0
+    stmt #6 For 51..69 binding=_
+      expr #2 Literal 60..61 kind=integer spelling="0"
+      expr #3 PathExpr 63..65 path=[n1@63..65]
+      stmt #5 BlockStmt 66..69 statements=0
+    stmt #8 For 74..92 binding=i@78..79
+      expr #4 Literal 83..84 kind=integer spelling="0"
+      expr #5 PathExpr 86..88 path=[n2@86..88]
+      stmt #7 BlockStmt 89..92 statements=0
+    stmt #11 ExprStmt 97..185
+      expr #12 Match 97..185 arms=3
+        expr #6 PathExpr 103..106 path=[scr@103..106]
+        pattern #1 CasePattern 117..122 path=.[p@118..119] payload=1
+          pattern #0 BindingPattern 120..121 name=q@120..121
+        expr #7 Literal 126..127 kind=integer spelling="7"
+        pattern #2 CasePattern 137..142 path=[L@137..138,r@139..140] payload=0
+        expr #8 BlockExpr 146..149
+          stmt #9 BlockStmt 146..149 statements=0
+        pattern #3 WildcardPattern 158..159
+        expr #11 CatchExpr 163..179 capture=e@173..174
+          expr #9 PathExpr 163..165 path=[cc@163..165]
+          expr #10 BlockExpr 176..179
+            stmt #10 BlockStmt 176..179 statements=0
+)";
+
+TEST(SyntaxSupportControlFlow, TheDumpOfEveryControlFlowKindIsItsGoldenText) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kControl});
+    EXPECT_EQ(nex_test::dump(control_tree(fixture.id), fixture.map.text(fixture.id).value()),
+              kControlDump);
+}
+
+// ----- Control flow: the planted faults of the validator -----
+
+// A planted tree over a text: the item is a test declaration `test "t" { ... }` over the whole
+// text, and the tree has the nodes that the builder adds. The messages are the validator's.
+struct PlantedBody {
+    nex::SyntaxTree tree;
+    std::vector<std::string> messages;
+};
+
+// The test declaration of a text that begins `test "t" {` and ends `}`, whose block holds the
+// statements, validated.
+[[nodiscard]] PlantedBody plant_in_test(const nex_test::Fixture& fixture, nex::SyntaxTree tree,
+                                        const std::vector<nex::StmtId>& statements) {
+    const auto end = static_cast<std::uint32_t>(fixture.map.text(fixture.id).value().size());
+    const nex::StmtId body = tree.add(nex::StmtNode{
+        .span = span_in(fixture.id, 9, end),
+        .data = nex::BlockStmt{.statements = tree.add_list<nex::StmtListKind>(statements)}});
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = span_in(fixture.id, 0, end),
+                      .data = nex::TestDecl{.name = span_in(fixture.id, 5, 8), .body = body}}));
+    std::vector<std::string> messages = messages_of(fixture, tree);
+    return PlantedBody{.tree = std::move(tree), .messages = std::move(messages)};
+}
+
+// `test "t" { if c d }`: the then part of the if is the expression statement d.
+TEST(SyntaxSupportControlFlow, AnIfWhoseThenIsNoBlockIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("test \"t\" { if c d }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId condition = add_name(tree, fixture.id, 14, 15);
+    const nex::ExprId value = add_name(tree, fixture.id, 16, 17);
+    const nex::StmtId then_part = tree.add(
+        nex::StmtNode{.span = span_in(fixture.id, 16, 17), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId if_stmt = tree.add(nex::StmtNode{
+        .span = span_in(fixture.id, 11, 17),
+        .data =
+            nex::If{.condition = condition, .then_block = then_part, .else_branch = std::nullopt}});
+    const PlantedBody planted = plant_in_test(fixture, std::move(tree), {if_stmt});
+    EXPECT_TRUE(
+        reported(planted.messages, "If #1 at offset 11: names a statement that is not a block"))
+        << listing(planted.messages);
+}
+
+// `test "t" { if c { } d }`: the else is the expression statement d, which is neither a block nor
+// an if.
+TEST(SyntaxSupportControlFlow, AnIfWhoseElseIsNeitherABlockNorAnIfIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("test \"t\" { if c { } d }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId condition = add_name(tree, fixture.id, 14, 15);
+    const nex::StmtId then_block = tree.add(nex::StmtNode{
+        .span = span_in(fixture.id, 16, 19), .data = nex::BlockStmt{.statements = {}}});
+    const nex::ExprId value = add_name(tree, fixture.id, 20, 21);
+    const nex::StmtId else_part = tree.add(
+        nex::StmtNode{.span = span_in(fixture.id, 20, 21), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId if_stmt = tree.add(nex::StmtNode{
+        .span = span_in(fixture.id, 11, 21),
+        .data =
+            nex::If{.condition = condition, .then_block = then_block, .else_branch = else_part}});
+    const PlantedBody planted = plant_in_test(fixture, std::move(tree), {if_stmt});
+    EXPECT_TRUE(reported(planted.messages, "its else is neither a block nor an if"))
+        << listing(planted.messages);
+}
+
+// `test "t" { for i in a..b c }`: the body of the for is the expression statement c.
+TEST(SyntaxSupportControlFlow, AForWhoseBodyIsNoBlockIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("test \"t\" { for i in a..b c }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId from = add_name(tree, fixture.id, 20, 21);
+    const nex::ExprId to = add_name(tree, fixture.id, 23, 24);
+    const nex::ExprId value = add_name(tree, fixture.id, 25, 26);
+    const nex::StmtId body = tree.add(
+        nex::StmtNode{.span = span_in(fixture.id, 25, 26), .data = nex::ExprStmt{.expr = value}});
+    const nex::StmtId for_stmt =
+        tree.add(nex::StmtNode{.span = span_in(fixture.id, 11, 26),
+                               .data = nex::For{.binding = span_in(fixture.id, 15, 16),
+                                                .wildcard = false,
+                                                .from = from,
+                                                .to = to,
+                                                .body = body}});
+    const PlantedBody planted = plant_in_test(fixture, std::move(tree), {for_stmt});
+    EXPECT_TRUE(
+        reported(planted.messages, "For #1 at offset 11: names a statement that is not a block"))
+        << listing(planted.messages);
+}
+
+// `test "t" { for _ in a..b { } }`: a binding that is the token _ and is not marked as a wildcard
+// is not an identifier. Marked as a wildcard, it is valid.
+TEST(SyntaxSupportControlFlow, ABindingThatIsNotAnIdentifierIsReportedUnlessItIsAWildcard) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("test \"t\" { for _ in a..b { } }");
+    for (const bool wildcard : {false, true}) {
+        nex::SyntaxTree tree{fixture.id};
+        const nex::ExprId from = add_name(tree, fixture.id, 20, 21);
+        const nex::ExprId to = add_name(tree, fixture.id, 23, 24);
+        const nex::StmtId body = tree.add(nex::StmtNode{.span = span_in(fixture.id, 25, 28),
+                                                        .data = nex::BlockStmt{.statements = {}}});
+        const nex::StmtId for_stmt =
+            tree.add(nex::StmtNode{.span = span_in(fixture.id, 11, 28),
+                                   .data = nex::For{.binding = span_in(fixture.id, 15, 16),
+                                                    .wildcard = wildcard,
+                                                    .from = from,
+                                                    .to = to,
+                                                    .body = body}});
+        const PlantedBody planted = plant_in_test(fixture, std::move(tree), {for_stmt});
+        EXPECT_EQ(reported(planted.messages,
+                           "for binding at offset 15: is not exactly one identifier token"),
+                  !wildcard)
+            << listing(planted.messages);
+        EXPECT_EQ(planted.messages.empty(), wildcard) << listing(planted.messages);
+    }
+}
+
+// `const c = a`: a BlockExpr that names an expression statement and not a block.
+TEST(SyntaxSupportControlFlow, ABlockExpressionThatNamesNoBlockIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = a");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId value = add_name(tree, fixture.id, 10, 11);
+    const nex::StmtId statement = tree.add(
+        nex::StmtNode{.span = span_in(fixture.id, 10, 11), .data = nex::ExprStmt{.expr = value}});
+    const nex::ExprId block_expr =
+        add_expr(tree, fixture.id, 10, 11, nex::BlockExpr{.block = statement});
+    add_const(tree, fixture.id, 11, block_expr);
+    const std::vector<std::string> messages = messages_of(fixture, tree);
+    EXPECT_TRUE(
+        reported(messages, "BlockExpr #1 at offset 10: names a statement that is not a block"))
+        << listing(messages);
+}
+
+// A match over `x` with the one arm that the planted pattern is the pattern of. The text is
+// `const c = match x { <pattern> => 1 }`.
+[[nodiscard]] std::vector<std::string> messages_of_arm(const nex_test::Fixture& fixture,
+                                                       nex::SyntaxTree& tree,
+                                                       nex::PatternId pattern, std::uint32_t body,
+                                                       std::uint32_t end) {
+    const nex::ExprId scrutinee = add_name(tree, fixture.id, 16, 17);
+    const nex::ExprId one = add_expr(tree, fixture.id, body, body + 1, nex::Literal{});
+    const std::vector<nex::Arm> arms{nex::Arm{.pattern = pattern, .body = one}};
+    const nex::ExprId match =
+        add_expr(tree, fixture.id, 10, end,
+                 nex::Match{.scrutinee = scrutinee, .arms = tree.add_list<nex::ArmKind>(arms)});
+    add_const(tree, fixture.id, end, match);
+    return messages_of(fixture, tree);
+}
+
+// A path of the given spans, as the segments of a case pattern.
+[[nodiscard]] nex::Path path_in(nex::SyntaxTree& tree, const std::vector<nex::Span>& segments) {
+    return nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)};
+}
+
+// `const c = match x { .a.b => 1 }`: a leading dot has one segment.
+TEST(SyntaxSupportControlFlow, ALeadingDotWithTwoSegmentsIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { .a.b => 1 }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::PatternId pattern = tree.add(nex::PatternNode{
+        .span = span_in(fixture.id, 20, 24),
+        .data = nex::CasePattern{
+            .path = path_in(tree, {span_in(fixture.id, 21, 22), span_in(fixture.id, 23, 24)}),
+            .payload = {},
+            .leading_dot = true,
+            .has_payload = false}});
+    const std::vector<std::string> messages = messages_of_arm(fixture, tree, pattern, 28, 31);
+    EXPECT_TRUE(reported(
+        messages, "CasePattern #0 at offset 20: has a leading dot and not exactly one segment"))
+        << listing(messages);
+}
+
+// `const c = match x { .a(_) => 1 }`: payload patterns need the parentheses.
+TEST(SyntaxSupportControlFlow, APayloadWithNoParenthesesIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { .a(_) => 1 }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::PatternId wildcard = tree.add(
+        nex::PatternNode{.span = span_in(fixture.id, 23, 24), .data = nex::WildcardPattern{}});
+    const std::vector<nex::PatternId> payload{wildcard};
+    const nex::PatternId pattern = tree.add(nex::PatternNode{
+        .span = span_in(fixture.id, 20, 25),
+        .data = nex::CasePattern{.path = path_in(tree, {span_in(fixture.id, 21, 22)}),
+                                 .payload = tree.add_list<nex::PatternListKind>(payload),
+                                 .leading_dot = true,
+                                 .has_payload = false}});
+    const std::vector<std::string> messages = messages_of_arm(fixture, tree, pattern, 29, 32);
+    EXPECT_TRUE(reported(messages, "has payload patterns and no parentheses")) << listing(messages);
+}
+
+// `const c = match x { .a(x y) => 1 }`: a binding name that is not one identifier token.
+TEST(SyntaxSupportControlFlow, ABindingPatternThatIsNotOneIdentifierIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { .a(x y) => 1 }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::PatternId binding = tree.add(
+        nex::PatternNode{.span = span_in(fixture.id, 23, 26),
+                         .data = nex::BindingPattern{.name = span_in(fixture.id, 23, 26)}});
+    const std::vector<nex::PatternId> payload{binding};
+    const nex::PatternId pattern = tree.add(nex::PatternNode{
+        .span = span_in(fixture.id, 20, 27),
+        .data = nex::CasePattern{.path = path_in(tree, {span_in(fixture.id, 21, 22)}),
+                                 .payload = tree.add_list<nex::PatternListKind>(payload),
+                                 .leading_dot = true,
+                                 .has_payload = true}});
+    const std::vector<std::string> messages = messages_of_arm(fixture, tree, pattern, 31, 34);
+    EXPECT_TRUE(
+        reported(messages, "pattern name at offset 23: is not exactly one identifier token"))
+        << listing(messages);
+}
+
+// A list of arms that no match names, and a list of payload patterns that no case names.
+TEST(SyntaxSupportControlFlow, AListOfEachNewKindThatNoNodeNamesIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = a");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId value = add_name(tree, fixture.id, 10, 11);
+    add_const(tree, fixture.id, 11, value);
+    const nex::PatternId wildcard = tree.add(
+        nex::PatternNode{.span = span_in(fixture.id, 10, 11), .data = nex::WildcardPattern{}});
+    const std::vector<nex::Arm> orphan_arms{nex::Arm{.pattern = wildcard, .body = value}};
+    static_cast<void>(tree.add_list<nex::ArmKind>(orphan_arms));
+    const std::vector<nex::PatternId> orphan_payload{wildcard};
+    static_cast<void>(tree.add_list<nex::PatternListKind>(orphan_payload));
+    const std::vector<std::string> messages = messages_of(fixture, tree);
+    EXPECT_TRUE(reported(messages, "match arm at offset 10: is named by no node"))
+        << listing(messages);
+    EXPECT_TRUE(reported(messages, "payload pattern at offset 10: is named by no node"))
+        << listing(messages);
+}
+
+// `const c = match x { }`: a list of arms beyond its pool.
+TEST(SyntaxSupportControlFlow, AnArmListBeyondItsPoolIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = match x { }");
+    nex::SyntaxTree tree{fixture.id};
+    const nex::ExprId scrutinee = add_name(tree, fixture.id, 16, 17);
+    const nex::ExprId match = add_expr(
+        tree, fixture.id, 10, 21,
+        nex::Match{.scrutinee = scrutinee, .arms = nex::ArmListId{.first = 3, .count = 1}});
+    add_const(tree, fixture.id, 21, match);
+    const std::vector<std::string> messages = messages_of(fixture, tree);
+    EXPECT_TRUE(
+        reported(messages, "Match #1 at offset 10: names a list beyond the storage of its kind"))
+        << listing(messages);
+}
+
 }  // namespace

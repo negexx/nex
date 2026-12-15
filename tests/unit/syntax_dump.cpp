@@ -519,6 +519,30 @@ private:
         child(entry, "handler", catch_expr.handler);
     }
 
+    // The scrutinee, then the arms: each arm's pattern and body are children under the label arms.
+    void describe(const nex::Match& match, Entry& entry) const {
+        child(entry, "scrutinee", match.scrutinee);
+        if (!shown("arms")) {
+            return;
+        }
+        if (!tree().contains(match.arms)) {
+            entry.line += " arms=<bad list>";
+            return;
+        }
+        const std::span<const nex::Arm> arms = tree().list(match.arms);
+        entry.line += std::format(" arms={}", arms.size());
+        for (const nex::Arm arm : arms) {
+            entry.children.emplace_back(arm.pattern);
+            entry.children.emplace_back(arm.body);
+        }
+    }
+
+    void describe(const nex::BlockExpr& block_expr, Entry& entry) const {
+        if (shown("block")) {
+            entry.children.emplace_back(block_expr.block);
+        }
+    }
+
     static void describe(const nex::ErrorStmt&, Entry&) {}
 
     void describe(const nex::Binding& binding, Entry& entry) const {
@@ -582,7 +606,55 @@ private:
         child(entry, "condition", assert_node.condition);
     }
 
+    // The condition, the then block, and the else (a block or a nested if) when there is one.
+    void describe(const nex::If& if_stmt, Entry& entry) const {
+        child(entry, "condition", if_stmt.condition);
+        if (shown("then")) {
+            entry.children.emplace_back(if_stmt.then_block);
+        }
+        if (if_stmt.else_branch.has_value() && shown("else")) {
+            entry.children.emplace_back(*if_stmt.else_branch);
+        }
+    }
+
+    void describe(const nex::For& for_stmt, Entry& entry) const {
+        field(entry, "binding", for_stmt.wildcard ? std::string{"_"} : name_at(for_stmt.binding));
+        child(entry, "from", for_stmt.from);
+        child(entry, "to", for_stmt.to);
+        if (shown("body")) {
+            entry.children.emplace_back(for_stmt.body);
+        }
+    }
+
     static void describe(const nex::ErrorPattern&, Entry&) {}
+
+    static void describe(const nex::WildcardPattern&, Entry&) {}
+
+    void describe(const nex::BindingPattern& binding, Entry& entry) const {
+        field(entry, "name", name_at(binding.name));
+    }
+
+    // The path (written with a leading dot when the pattern has one), and the payload: none with
+    // no parentheses, and the number of patterns inside them, which are children.
+    void describe(const nex::CasePattern& pattern, Entry& entry) const {
+        field(entry, "path", (pattern.leading_dot ? "." : "") + names_of(pattern.path));
+        if (!shown("payload")) {
+            return;
+        }
+        if (!tree().contains(pattern.payload)) {
+            entry.line += " payload=<bad list>";
+            return;
+        }
+        if (!pattern.has_payload) {
+            entry.line += " payload=none";
+            return;
+        }
+        const std::span<const nex::PatternId> payload = tree().list(pattern.payload);
+        entry.line += std::format(" payload={}", payload.size());
+        for (const nex::PatternId element : payload) {
+            entry.children.emplace_back(element);
+        }
+    }
 
     // ----- Names and lists, as text, with their offsets when they are printed -----
 

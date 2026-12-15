@@ -13,6 +13,11 @@
 //                       the end, and ".." is there for a range only
 //   ArrayLiteral        (array E ...), a spread element is written ..E
 //   StructLiteral       (struct path (name V) ...)
+//   Match               (match S (arm P B) ...), a block body is written (block N) for its N
+//                       statements
+//   patterns            _ for a wildcard, the name for a binding, (case .a P ...) or (case a.b P
+//   ...)
+//                       for a case, with () for empty parentheses
 // The walk keeps an explicit stack, so a deep tree is no deeper for it.
 #pragma once
 
@@ -52,8 +57,8 @@ inline constexpr std::string_view kConstPrefix = "const c = ";
     return ParsedExpression{.parsed = std::move(parsed), .root = root};
 }
 
-// One piece of the text that is still to be written: an expression, or text.
-using Piece = std::variant<nex::ExprId, std::string>;
+// One piece of the text that is still to be written: an expression, a pattern, or text.
+using Piece = std::variant<nex::ExprId, nex::PatternId, std::string>;
 
 [[nodiscard]] constexpr std::string_view binary_symbol(nex::BinaryOp op) noexcept {
     switch (op) {
@@ -105,10 +110,17 @@ public:
                 continue;
             }
             std::vector<Piece> pieces;
-            const nex::ExprNode& node = tree_.get().expr(std::get<nex::ExprId>(piece));
-            std::visit([this, &pieces,
-                        &node](const auto& data) { this->pieces_of(data, node.span, pieces); },
-                       node.data);
+            if (const auto* pattern = std::get_if<nex::PatternId>(&piece)) {
+                const nex::PatternNode& node = tree_.get().pattern(*pattern);
+                std::visit([this, &pieces,
+                            &node](const auto& data) { this->pieces_of(data, node.span, pieces); },
+                           node.data);
+            } else {
+                const nex::ExprNode& node = tree_.get().expr(std::get<nex::ExprId>(piece));
+                std::visit([this, &pieces,
+                            &node](const auto& data) { this->pieces_of(data, node.span, pieces); },
+                           node.data);
+            }
             // The first piece is written first, so it goes on the stack last.
             for (std::size_t index = pieces.size(); index > 0; --index) {
                 stack.push_back(std::move(pieces[index - 1]));
@@ -244,6 +256,49 @@ private:
         out.emplace_back(" ");
         out.emplace_back(catch_expr.handler);
         out.emplace_back(")");
+    }
+
+    void pieces_of(const nex::Match& match, nex::Span, std::vector<Piece>& out) const {
+        out.emplace_back("(match ");
+        out.emplace_back(match.scrutinee);
+        for (const nex::Arm arm : tree_.get().list(match.arms)) {
+            out.emplace_back(" (arm ");
+            out.emplace_back(arm.pattern);
+            out.emplace_back(" ");
+            out.emplace_back(arm.body);
+            out.emplace_back(")");
+        }
+        out.emplace_back(")");
+    }
+
+    // A block as an expression: the number of its statements.
+    void pieces_of(const nex::BlockExpr& block_expr, nex::Span, std::vector<Piece>& out) const {
+        const auto* block = std::get_if<nex::BlockStmt>(&tree_.get().stmt(block_expr.block).data);
+        const std::size_t count =
+            block != nullptr ? tree_.get().list(block->statements).size() : 0U;
+        out.emplace_back("(block " + std::to_string(count) + ")");
+    }
+
+    static void pieces_of(const nex::ErrorPattern&, nex::Span, std::vector<Piece>& out) {
+        out.emplace_back("(error)");
+    }
+
+    static void pieces_of(const nex::WildcardPattern&, nex::Span, std::vector<Piece>& out) {
+        out.emplace_back("_");
+    }
+
+    void pieces_of(const nex::BindingPattern& binding, nex::Span, std::vector<Piece>& out) const {
+        out.emplace_back(spelled(binding.name));
+    }
+
+    void pieces_of(const nex::CasePattern& pattern, nex::Span, std::vector<Piece>& out) const {
+        out.emplace_back("(case " + std::string{pattern.leading_dot ? "." : ""} +
+                         path_text(pattern.path));
+        for (const nex::PatternId payload : tree_.get().list(pattern.payload)) {
+            out.emplace_back(" ");
+            out.emplace_back(payload);
+        }
+        out.emplace_back(pattern.has_payload && pattern.payload.count == 0 ? " ())" : ")");
     }
 
     std::reference_wrapper<const nex::SyntaxTree> tree_;

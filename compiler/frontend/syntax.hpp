@@ -302,18 +302,44 @@ struct StructLiteral {
     FieldInitListId fields;
 };
 
-// lhs "catch" [ "|" IDENT "|" ] handler. The handler is an expression in this step.
+// lhs "catch" [ "|" IDENT "|" ] handler. The handler is an expression, or a block: the block is a
+// BlockExpr, so that the node stays as small as it was (a variant of an expression and a statement
+// would make every expression node 4 bytes larger).
 struct CatchExpr {
     ExprId lhs;
     std::optional<Span> capture;
     ExprId handler;
 };
 
+// A block where an expression is expected: the handler of a catch and the body of a match arm.
+// Its span is the span of its block, which is a BlockStmt. Nothing else makes one.
+struct BlockExpr {
+    StmtId block;
+};
+
+// pattern "=>" ( expr | block ). The body of an arm that is a block is a BlockExpr.
+struct Arm {
+    PatternId pattern;
+    ExprId body;
+};
+
+// The arms of a match, in order. A kind of list of its own, whose elements are stored as they are.
+struct ArmTag;
+using ArmCodec = IdCodec<Arm>;
+using ArmKind = ListKind<ArmTag, ArmCodec>;
+using ArmListId = ListId<ArmKind>;
+
+// "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an empty list.
+struct Match {
+    ExprId scrutinee;
+    ArmListId arms;
+};
+
 // The error alternative keeps its place, and the alternatives that came after the first ones are
 // appended: the recorded digests of the storage test include the index of an alternative.
-using ExprData =
-    std::variant<Literal, PathExpr, ErrorExpr, SelfExpr, ContextCase, Paren, Unary, Binary, Call,
-                 Index, Member, Propagate, ArrayLiteral, StructLiteral, CatchExpr>;
+using ExprData = std::variant<Literal, PathExpr, ErrorExpr, SelfExpr, ContextCase, Paren, Unary,
+                              Binary, Call, Index, Member, Propagate, ArrayLiteral, StructLiteral,
+                              CatchExpr, Match, BlockExpr>;
 
 struct ExprNode {
     Span span;
@@ -413,17 +439,64 @@ struct ComptimeAssert {
     ExprId condition;
 };
 
+// "if" expr block [ "else" ( if_stmt | block ) ]. Both blocks are the IDs of BlockStmts. The else
+// is a block, or a nested If that stands for "else if": a chain of any length is a loop in the
+// parser and opens no level of nesting (parser_depth.hpp).
+struct If {
+    ExprId condition;
+    StmtId then_block;
+    std::optional<StmtId> else_branch;
+};
+
+// "for" ( IDENT | "_" ) "in" expr ".." expr block. The binding is the span of its token, and
+// wildcard says that the token is "_" and no name.
+struct For {
+    Span binding;
+    bool wildcard{};
+    ExprId from;
+    ExprId to;
+    StmtId body;
+};
+
 using StmtData = std::variant<ErrorStmt, Binding, ConstStmt, Discard, Assignment, Return, Throw,
-                              ExprStmt, BlockStmt, ComptimeAssert>;
+                              ExprStmt, BlockStmt, ComptimeAssert, If, For>;
 
 struct StmtNode {
     Span span;
     StmtData data;
 };
 
+// A skipped region of source. No parse makes one until recovery exists (slice 3, step 10).
 struct ErrorPattern {};
 
-using PatternData = std::variant<ErrorPattern>;
+// "_"
+struct WildcardPattern {};
+
+// IDENT: a bare name binds. The name is the span of the node, and is kept as a field so that a
+// reader of the tree finds names in the same place everywhere.
+struct BindingPattern {
+    Span name;
+};
+
+// The payload patterns of a case pattern. A kind of list of its own, whose elements are IDs.
+struct PatternListTag;
+using PatternIdCodec = IdCodec<PatternId>;
+using PatternListKind = ListKind<PatternListTag, PatternIdCodec>;
+using PatternListId = ListId<PatternListKind>;
+
+// ( "." IDENT | IDENT "." path ) [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]. The last segment
+// of the path is the case: a leading dot has one segment, and Lookup.found has two. The parentheses
+// are kept apart from the payload: `.ok()` has has_payload and an empty list, and `.none` has
+// neither.
+struct CasePattern {
+    Path path;
+    PatternListId payload;
+    bool leading_dot{};
+    bool has_payload{};
+};
+
+// The error alternative keeps its place, as for the expressions.
+using PatternData = std::variant<ErrorPattern, WildcardPattern, BindingPattern, CasePattern>;
 
 struct PatternNode {
     Span span;
@@ -654,7 +727,7 @@ public:
         std::tuple<ListPool<SegmentKind>, ListPool<TypeArgKind>, ListPool<ImportItemKind>,
                    ListPool<CallArgKind>, ListPool<ArrayElementKind>, ListPool<FieldInitKind>,
                    ListPool<ParamKind>, ListPool<GenericParamKind>, ListPool<ConstraintKind>,
-                   ListPool<StmtListKind>>;
+                   ListPool<StmtListKind>, ListPool<ArmKind>, ListPool<PatternListKind>>;
 
     // Where the size of the pool of a kind is in Mark::lists.
     template <typename Kind> [[nodiscard]] static consteval std::size_t pool_index() noexcept {
@@ -895,6 +968,11 @@ static_assert(!std::is_same_v<ParamListId, GenericListId>);
 static_assert(!std::is_same_v<ConstraintListId, StmtListId>);
 static_assert(!std::is_convertible_v<ParamListId, StmtListId>);
 static_assert(!std::is_convertible_v<ConstraintListId, GenericListId>);
+// The lists of arms and of payload patterns are kinds of their own, and no existing handle fits.
+static_assert(!std::is_same_v<ArmListId, StmtListId>);
+static_assert(!std::is_same_v<PatternListId, StmtListId>);
+static_assert(!std::is_convertible_v<ArmListId, PatternListId>);
+static_assert(!std::is_convertible_v<PatternListId, CallArgListId>);
 
 // The nodes stay flat: copying or destroying an arena runs no code per node.
 static_assert(std::is_trivially_copyable_v<DeclNode>);

@@ -307,12 +307,16 @@ constexpr std::array<Baseline, 3> kBaselines{{
 // re-records the baselines: change both together.
 // DeclNode is 52 bytes, as on commit 1: FnDecl is 84 bytes and lives in the function arena, so the
 // declaration holds only an FnId. Binding is 32 bytes, so StmtNode is 52 (the statements are in no
-// baseline workload). ExprNode, TypeNode and PatternNode are unchanged.
+// baseline workload). ExprNode and TypeNode are unchanged: the match and the block handler of step
+// 7 fit in the 48 bytes (a catch handler that is a block is a BlockExpr, not a variant of an
+// expression and a statement, which would make every expression 52 bytes). PatternNode is 40 bytes
+// since step 7 gave it the case pattern (its path and payload list, 20 bytes): it was 20 while its
+// one alternative was empty. No baseline workload has a pattern, so no figure above moves.
 static_assert(sizeof(nex::DeclNode) == 52);
 static_assert(sizeof(nex::StmtNode) == 52);
 static_assert(sizeof(nex::ExprNode) == 48);
 static_assert(sizeof(nex::TypeNode) == 36);
-static_assert(sizeof(nex::PatternNode) == 20);
+static_assert(sizeof(nex::PatternNode) == 40);
 
 // A debug build of the MSVC library gives every container a pointer to its iterator checks.
 constexpr bool kContainersCheckIterators = sizeof(std::vector<int>) > 3 * sizeof(void*);
