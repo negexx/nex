@@ -25,7 +25,7 @@ See the [language reference](../docs/language/reference.md), [feature status](..
 
 ## Commands
 
-The root CMake project builds `nex_support` (source map, diagnostics, text and JSON rendering) and the `nex` driver, which so far runs only `nex check [--json] <file>` (file read, UTF-8 check). There is no language checker yet. The conformance corpus is still checked only by `corpus_lint`, which CTest now builds and runs as `corpus_lint_test` and `corpus_lint_corpus`; its hand build is in [the conformance README](../tests/conformance/README.md).
+The root CMake project builds `nex_support` (source map, diagnostics, text and JSON rendering) and the `nex` driver, which so far runs only `nex check [--json] <file>` (file read, then the lexer and parser: syntax diagnostics NX0101 to NX0104). There is no semantic checker yet. The conformance corpus is still checked only by `corpus_lint`, which CTest now builds and runs as `corpus_lint_test` and `corpus_lint_corpus`; its hand build is in [the conformance README](../tests/conformance/README.md).
 
 Requirements, all on Windows x86-64 for now (the presets have a Windows condition): CMake 3.28 or newer, Ninja, a vcpkg checkout with `VCPKG_ROOT` set to it, and a shell where the MSVC environment is set up (`vcvars64.bat`) for `clang-cl-*` and `msvc-*`. Presets: `clang-cl-debug` (the default), `clang-cl-release`, `msvc-debug`, `msvc-release`, `gcc-debug`, `gcc-release` (MinGW g++). Use the pinned LLVM 23.1.7 tools first on `PATH`; `format-check` and `tidy` stop with a message on any other `clang-format` or `clang-tidy` version.
 
