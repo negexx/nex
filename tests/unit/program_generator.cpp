@@ -115,12 +115,12 @@ constexpr auto kContinuation = std::to_array<std::string_view>(
 void count_number(const Counter& counter, std::string_view text) {
     counter.use(Prod::digit, static_cast<std::uint64_t>(std::ranges::count_if(text, is_digit)));
     if (text.starts_with("0x")) {
-        const auto digits = static_cast<std::uint64_t>(text.size() - 2);
+        const std::uint64_t digits = text.size() - 2;
         counter.use(Prod::int_lit);
         counter.use(Prod::hex_int);
         counter.use(Prod::hex_digit, digits);
     } else if (text.starts_with("0b")) {
-        const auto digits = static_cast<std::uint64_t>(text.size() - 2);
+        const std::uint64_t digits = text.size() - 2;
         counter.use(Prod::int_lit);
         counter.use(Prod::bin_int);
         counter.use(Prod::bin_digit, digits);
