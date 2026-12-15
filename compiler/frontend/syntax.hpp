@@ -335,11 +335,77 @@ struct TypeNode {
     TypeData data;
 };
 
-// ----- Statements and patterns: none yet -----
+// ----- Statements -----
 
+// The statements of a block. A kind of list of its own, whose elements are IDs.
+struct StmtListTag;
+using StmtIdCodec = IdCodec<StmtId>;
+using StmtListKind = ListKind<StmtListTag, StmtIdCodec>;
+using StmtListId = ListId<StmtListKind>;
+
+// A skipped region of source. No parse makes one until recovery exists (slice 3, step 10).
 struct ErrorStmt {};
 
-using StmtData = std::variant<ErrorStmt>;
+enum class BindingKind : std::uint8_t { let, var };
+
+// ( "let" | "var" ) IDENT [ ":" type ] "=" expr
+struct Binding {
+    BindingKind kind{BindingKind::let};
+    Span name;
+    std::optional<TypeId> type;
+    ExprId init;
+};
+
+// The const of a block: "const" IDENT [ ":" type ] "=" expr. The same parts as a ConstDecl, with
+// no pub, since a statement is never public.
+struct ConstStmt {
+    Span name;
+    std::optional<TypeId> type;
+    ExprId init;
+};
+
+// "_" "=" expr
+struct Discard {
+    ExprId expr;
+};
+
+enum class AssignOp : std::uint8_t { assign, add, subtract, multiply, divide, remainder };
+
+// place assign_op expr. The place is a name, a member or an index: the parser checks it.
+struct Assignment {
+    ExprId place;
+    AssignOp op{AssignOp::assign};
+    ExprId value;
+};
+
+// "return" [ expr ]. No value is a bare return.
+struct Return {
+    std::optional<ExprId> value;
+};
+
+// "throw" expr
+struct Throw {
+    ExprId value;
+};
+
+// An expression that stands as a statement: a call, a call followed by "?" or "catch", or a match.
+struct ExprStmt {
+    ExprId expr;
+};
+
+// "{" statement { NL statement } "}". A block is a statement, so a function body or a test body is
+// the ID of one of these.
+struct BlockStmt {
+    StmtListId statements;
+};
+
+// "comptime" "assert" "(" expr ")", as an item and as a statement. The span begins at comptime.
+struct ComptimeAssert {
+    ExprId condition;
+};
+
+using StmtData = std::variant<ErrorStmt, Binding, ConstStmt, Discard, Assignment, Return, Throw,
+                              ExprStmt, BlockStmt, ComptimeAssert>;
 
 struct StmtNode {
     Span span;
@@ -442,7 +508,123 @@ struct ConstDecl {
     ExprId init;
 };
 
-using DeclData = std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl>;
+// The access mode of a parameter. A parameter that writes none is read, and the tree keeps that
+// apart from a written read.
+enum class AccessMode : std::uint8_t { implicit_read, read, edit, take };
+
+// A parameter: [ access_mode ] IDENT ":" type.
+struct Param {
+    AccessMode mode{AccessMode::implicit_read};
+    Span name;
+    TypeId type;
+};
+
+// A parameter without its file, which is the tree's.
+struct LocalParam {
+    AccessMode mode{AccessMode::implicit_read};
+    std::uint32_t name_begin{};
+    std::uint32_t name_end{};
+    TypeId type;
+};
+
+struct ParamCodec {
+    using Local = LocalParam;
+    using Value = Param;
+
+    [[nodiscard]] static constexpr Local encode(const Param& param) noexcept {
+        return Local{.mode = param.mode,
+                     .name_begin = param.name.begin,
+                     .name_end = param.name.end,
+                     .type = param.type};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Value{.mode = local.mode,
+                     .name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+                     .type = local.type};
+    }
+};
+
+// The parameters of a function, in order. No parameters is the empty list.
+struct ParamTag;
+using ParamKind = ListKind<ParamTag, ParamCodec>;
+using ParamListId = ListId<ParamKind>;
+using ParamList = LocalList<ParamCodec>;
+
+// A constraint is a path. The constraints of one generic parameter are a list of paths, which are
+// stored as they are.
+struct ConstraintTag;
+using ConstraintKind = ListKind<ConstraintTag, IdCodec<Path>>;
+using ConstraintListId = ListId<ConstraintKind>;
+
+// generic_param = IDENT [ ":" constraint { "+" constraint } ]. The constraints are a list, and an
+// empty list is a parameter with none.
+struct GenericParam {
+    Span name;
+    ConstraintListId constraints;
+};
+
+// A generic parameter without its file, which is the tree's.
+struct LocalGenericParam {
+    std::uint32_t name_begin{};
+    std::uint32_t name_end{};
+    ConstraintListId constraints;
+};
+
+struct GenericParamCodec {
+    using Local = LocalGenericParam;
+    using Value = GenericParam;
+
+    [[nodiscard]] static constexpr Local encode(const GenericParam& param) noexcept {
+        return Local{.name_begin = param.name.begin,
+                     .name_end = param.name.end,
+                     .constraints = param.constraints};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+                     .constraints = local.constraints};
+    }
+};
+
+// The generic parameters of a function or of a type, in order. No generics is the empty list.
+struct GenericParamTag;
+using GenericParamKind = ListKind<GenericParamTag, GenericParamCodec>;
+using GenericListId = ListId<GenericParamKind>;
+using GenericParamList = LocalList<GenericParamCodec>;
+
+// "from" ( IDENT | "self" ) (Prototype). The name is the identifier, or the self token when self is
+// set. A from clause names one parameter (ADR 0006), so it is not a list.
+struct FromClause {
+    Span name;
+    bool self{};
+};
+
+// The body of a function: a block (the ID of a BlockStmt), or "=>" and an expression.
+using FnBody = std::variant<StmtId, ExprId>;
+
+// [ "pub" ] "fn" fn_sig fn_body. The span starts at pub when there is one. The result is the type
+// after "->", and the throws clause is the type inside throws(...).
+struct FnDecl {
+    bool pub{};
+    Span name;
+    GenericListId generics;
+    ParamListId params;
+    std::optional<TypeId> result;
+    std::optional<FromClause> from;
+    std::optional<TypeId> throws;
+    FnBody body;
+};
+
+// "test" STRING_LIT block. The name is the string token, quotes included.
+struct TestDecl {
+    Span name;
+    StmtId body;
+};
+
+// The order of the alternatives of DeclData matters: the digest hashes the index of each one.
+using DeclData =
+    std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl, FnDecl, TestDecl, ComptimeAssert>;
 
 struct DeclNode {
     Span span;
@@ -459,7 +641,9 @@ public:
     // walks this tuple and fails if a pool is not rolled back.
     using Pools =
         std::tuple<ListPool<SegmentKind>, ListPool<TypeArgKind>, ListPool<ImportItemKind>,
-                   ListPool<CallArgKind>, ListPool<ArrayElementKind>, ListPool<FieldInitKind>>;
+                   ListPool<CallArgKind>, ListPool<ArrayElementKind>, ListPool<FieldInitKind>,
+                   ListPool<ParamKind>, ListPool<GenericParamKind>, ListPool<ConstraintKind>,
+                   ListPool<StmtListKind>>;
 
     // Where the size of the pool of a kind is in Mark::lists.
     template <typename Kind> [[nodiscard]] static consteval std::size_t pool_index() noexcept {
@@ -679,6 +863,15 @@ static_assert(std::ranges::random_access_range<FieldInitList>);
 static_assert(std::ranges::sized_range<FieldInitList>);
 static_assert(std::ranges::view<FieldInitList>);
 static_assert(std::ranges::borrowed_range<FieldInitList>);
+static_assert(std::ranges::random_access_range<ParamList>);
+static_assert(std::ranges::sized_range<ParamList>);
+static_assert(std::ranges::view<ParamList>);
+static_assert(std::ranges::borrowed_range<ParamList>);
+// The new kinds of list hold four different element types, so their handles are four types.
+static_assert(!std::is_same_v<ParamListId, GenericListId>);
+static_assert(!std::is_same_v<ConstraintListId, StmtListId>);
+static_assert(!std::is_convertible_v<ParamListId, StmtListId>);
+static_assert(!std::is_convertible_v<ConstraintListId, GenericListId>);
 
 // The nodes stay flat: copying or destroying an arena runs no code per node.
 static_assert(std::is_trivially_copyable_v<DeclNode>);

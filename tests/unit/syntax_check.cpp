@@ -245,7 +245,11 @@ public:
           import_items_used_{unclaimed<nex::ImportItemKind>(syntax)},
           call_args_used_{unclaimed<nex::CallArgKind>(syntax)},
           array_elements_used_{unclaimed<nex::ArrayElementKind>(syntax)},
-          field_inits_used_{unclaimed<nex::FieldInitKind>(syntax)} {}
+          field_inits_used_{unclaimed<nex::FieldInitKind>(syntax)},
+          params_used_{unclaimed<nex::ParamKind>(syntax)},
+          generic_params_used_{unclaimed<nex::GenericParamKind>(syntax)},
+          constraints_used_{unclaimed<nex::ConstraintKind>(syntax)},
+          stmt_lists_used_{unclaimed<nex::StmtListKind>(syntax)} {}
 
     [[nodiscard]] std::vector<std::string> run() {
         check_items();
@@ -356,6 +360,67 @@ private:
             node_child(group, *constant.type);
         }
         node_child(group, constant.init);
+    }
+
+    // The parts of a function in source order: the name, the generics, the parameters, the result,
+    // the from name, the throws type and the body.
+    void children(const nex::FnDecl& fn, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, fn.name);
+        generic_params(fn.generics, group);
+        parameters(fn.params, group);
+        if (fn.result.has_value()) {
+            node_child(group, *fn.result);
+        }
+        if (fn.from.has_value()) {
+            const Subject from{.kind = "from name", .index = std::nullopt};
+            if (fn.from->self) {
+                token_child(group, from, fn.from->name);
+            } else {
+                span_child(group, from, fn.from->name);
+            }
+        }
+        if (fn.throws.has_value()) {
+            node_child(group, *fn.throws);
+        }
+        std::visit([this, &group](const auto id) { this->node_child(group, id); }, fn.body);
+    }
+
+    // The name of a test is its string token, which is not an identifier.
+    void children(const nex::TestDecl& test, Group& group) {
+        token_child(group, Subject{.kind = "test name", .index = std::nullopt}, test.name);
+        node_child(group, test.body);
+    }
+
+    void children(const nex::ComptimeAssert& assert_node, Group& group) {
+        node_child(group, assert_node.condition);
+    }
+
+    // The generic parameters of a list, each with its name and then its constraint paths.
+    void generic_params(nex::GenericListId handle, Group& group) {
+        if (!claim(generic_params_used_, handle, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::GenericParam param : tree().list(handle)) {
+            span_child(group, Subject{.kind = "generic parameter name", .index = std::nullopt},
+                       param.name);
+            if (!claim(constraints_used_, param.constraints, group.owner, group.span.begin)) {
+                continue;
+            }
+            for (const nex::Path& constraint : tree().list(param.constraints)) {
+                segments(constraint, group);
+            }
+        }
+    }
+
+    // The parameters of a list, each with its name and then its type.
+    void parameters(nex::ParamListId handle, Group& group) {
+        if (!claim(params_used_, handle, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::Param param : tree().list(handle)) {
+            span_child(group, Subject{.kind = "parameter name", .index = std::nullopt}, param.name);
+            node_child(group, param.type);
+        }
     }
 
     void children(const nex::NamedType& named, Group& group) {
@@ -474,6 +539,50 @@ private:
 
     static void children(const nex::ErrorStmt&, Group&) {}
 
+    void children(const nex::Binding& binding, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, binding.name);
+        if (binding.type.has_value()) {
+            node_child(group, *binding.type);
+        }
+        node_child(group, binding.init);
+    }
+
+    void children(const nex::ConstStmt& constant, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, constant.name);
+        if (constant.type.has_value()) {
+            node_child(group, *constant.type);
+        }
+        node_child(group, constant.init);
+    }
+
+    void children(const nex::Discard& discard, Group& group) { node_child(group, discard.expr); }
+
+    void children(const nex::Assignment& assignment, Group& group) {
+        node_child(group, assignment.place);
+        node_child(group, assignment.value);
+    }
+
+    void children(const nex::Return& ret, Group& group) {
+        if (ret.value.has_value()) {
+            node_child(group, *ret.value);
+        }
+    }
+
+    void children(const nex::Throw& thrown, Group& group) { node_child(group, thrown.value); }
+
+    void children(const nex::ExprStmt& statement, Group& group) {
+        node_child(group, statement.expr);
+    }
+
+    void children(const nex::BlockStmt& block, Group& group) {
+        if (!claim(stmt_lists_used_, block.statements, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::StmtId statement : tree().list(block.statements)) {
+            node_child(group, statement);
+        }
+    }
+
     static void children(const nex::ErrorPattern&, Group&) {}
 
     // The segments of a path: each the span of one identifier, in order. A path has at least one.
@@ -498,6 +607,12 @@ private:
         if (!is_one_identifier(tokens_, span)) {
             report(subject, span.begin, "is not exactly one identifier token");
         }
+        place(group, subject, span);
+    }
+
+    // A child that is a span of one or more whole tokens (a string, or the keyword self), placed.
+    void token_child(Group& group, const Subject& subject, nex::Span span) {
+        check_span(subject, span, false);
         place(group, subject, span);
     }
 
@@ -667,7 +782,7 @@ private:
     // Every element of a pool is named by a node: the coverage of the reached handles is total.
     // The six pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
     void check_pools() {
-        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 6,
+        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 10,
                       "a pool of the tree has no coverage check in syntax_check.cpp");
         report_orphans<nex::SegmentKind>(segments_used_, "path segment");
         report_orphans<nex::TypeArgKind>(type_args_used_, "type argument");
@@ -675,6 +790,10 @@ private:
         report_orphans<nex::CallArgKind>(call_args_used_, "call argument");
         report_orphans<nex::ArrayElementKind>(array_elements_used_, "array element");
         report_orphans<nex::FieldInitKind>(field_inits_used_, "field initializer");
+        report_orphans<nex::ParamKind>(params_used_, "parameter");
+        report_orphans<nex::GenericParamKind>(generic_params_used_, "generic parameter");
+        report_orphans<nex::ConstraintKind>(constraints_used_, "constraint");
+        report_orphans<nex::StmtListKind>(stmt_lists_used_, "statement");
     }
 
     template <typename Kind>
@@ -713,6 +832,27 @@ private:
 
     [[nodiscard]] static std::uint32_t offset_of(const nex::FieldInit& field_init) noexcept {
         return field_init.name.begin;
+    }
+
+    [[nodiscard]] static std::uint32_t offset_of(const nex::Param& param) noexcept {
+        return param.name.begin;
+    }
+
+    [[nodiscard]] static std::uint32_t offset_of(const nex::GenericParam& param) noexcept {
+        return param.name.begin;
+    }
+
+    // The first segment of a path, or 0 for a path that names no list of this tree.
+    [[nodiscard]] std::uint32_t offset_of(const nex::Path& path) const {
+        if (!tree().contains(path.segments)) {
+            return 0U;
+        }
+        const nex::SegmentList segments = tree().list(path.segments);
+        return segments.empty() ? 0U : segments.front().begin;
+    }
+
+    [[nodiscard]] std::uint32_t offset_of(nex::StmtId id) const {
+        return tree().contains(id) ? tree().stmt(id).span.begin : 0U;
     }
 
     [[nodiscard]] NodeInfo info(DeclId id) const { return info_of(tree().decl(id), id.index); }
@@ -762,6 +902,10 @@ private:
     std::vector<bool> call_args_used_;
     std::vector<bool> array_elements_used_;
     std::vector<bool> field_inits_used_;
+    std::vector<bool> params_used_;
+    std::vector<bool> generic_params_used_;
+    std::vector<bool> constraints_used_;
+    std::vector<bool> stmt_lists_used_;
     std::vector<Deferred> deferred_;
     std::vector<std::uint32_t> typed_ends_;
     std::vector<Work> stack_;
@@ -945,6 +1089,60 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::ConstDecl& constant
     }
 }
 
+// The fields of a function, then its children in source order: the parameter types, the result, the
+// throws type and the body. The stack takes the children in reverse.
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::FnDecl& fn,
+                 std::vector<Work>& stack) {
+    hash.number(fn.pub ? 1U : 0U);
+    hash.span(fn.name);
+    const nex::GenericParamList generics = tree.list(fn.generics);
+    hash.number(generics.size());
+    for (const nex::GenericParam param : generics) {
+        hash.span(param.name);
+        const std::span<const nex::Path> constraints = tree.list(param.constraints);
+        hash.number(constraints.size());
+        for (const nex::Path& constraint : constraints) {
+            digest_path(hash, tree, constraint);
+        }
+    }
+    const nex::ParamList params = tree.list(fn.params);
+    hash.number(params.size());
+    for (const nex::Param param : params) {
+        hash.number(static_cast<std::uint64_t>(param.mode));
+        hash.span(param.name);
+    }
+    hash.number(fn.result.has_value() ? 1U : 0U);
+    hash.number(fn.from.has_value() ? 1U : 0U);
+    if (fn.from.has_value()) {
+        hash.span(fn.from->name);
+        hash.number(fn.from->self ? 1U : 0U);
+    }
+    hash.number(fn.throws.has_value() ? 1U : 0U);
+    hash.number(fn.body.index());
+    std::visit([&stack](const auto id) { stack.emplace_back(id); }, fn.body);
+    if (fn.throws.has_value()) {
+        stack.emplace_back(*fn.throws);
+    }
+    if (fn.result.has_value()) {
+        stack.emplace_back(*fn.result);
+    }
+    for (const nex::Param param : std::views::reverse(params)) {
+        stack.emplace_back(param.type);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::TestDecl& test,
+                 std::vector<Work>& stack) {
+    hash.span(test.name);
+    stack.emplace_back(test.body);
+}
+
+// The same node as an item and as a statement.
+void digest_data(Digest&, const SyntaxTree&, const nex::ComptimeAssert& assert_node,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(assert_node.condition);
+}
+
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::NamedType& named,
                  std::vector<Work>& stack) {
     digest_path(hash, tree, named.path);
@@ -1071,6 +1269,67 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::CatchExpr& catch_ex
     // The left operand comes off the stack first.
     stack.emplace_back(catch_expr.handler);
     stack.emplace_back(catch_expr.lhs);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Binding& binding,
+                 std::vector<Work>& stack) {
+    hash.number(static_cast<std::uint64_t>(binding.kind));
+    hash.span(binding.name);
+    hash.number(binding.type.has_value() ? 1U : 0U);
+    // The type comes off the stack first, then the initializer.
+    stack.emplace_back(binding.init);
+    if (binding.type.has_value()) {
+        stack.emplace_back(*binding.type);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::ConstStmt& constant,
+                 std::vector<Work>& stack) {
+    hash.span(constant.name);
+    hash.number(constant.type.has_value() ? 1U : 0U);
+    stack.emplace_back(constant.init);
+    if (constant.type.has_value()) {
+        stack.emplace_back(*constant.type);
+    }
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::Discard& discard,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(discard.expr);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Assignment& assignment,
+                 std::vector<Work>& stack) {
+    hash.number(static_cast<std::uint64_t>(assignment.op));
+    // The place comes off the stack first, then the value.
+    stack.emplace_back(assignment.value);
+    stack.emplace_back(assignment.place);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Return& ret,
+                 std::vector<Work>& stack) {
+    hash.number(ret.value.has_value() ? 1U : 0U);
+    if (ret.value.has_value()) {
+        stack.emplace_back(*ret.value);
+    }
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::Throw& thrown, std::vector<Work>& stack) {
+    stack.emplace_back(thrown.value);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ExprStmt& statement,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(statement.expr);
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::BlockStmt& block,
+                 std::vector<Work>& stack) {
+    const std::span<const nex::StmtId> statements = tree.list(block.statements);
+    hash.number(statements.size());
+    for (const nex::StmtId statement : std::views::reverse(statements)) {
+        stack.emplace_back(statement);
+    }
 }
 
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorStmt&, std::vector<Work>&) {}

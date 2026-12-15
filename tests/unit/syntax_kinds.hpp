@@ -20,15 +20,16 @@
 namespace nex_test {
 
 static_assert(
-    std::variant_size_v<nex::DeclData> == 4,
+    std::variant_size_v<nex::DeclData> == 7,
     "DeclData changed: add kind_of, children, digest_data and describe for it (syntax_kinds.hpp)");
 static_assert(
     std::variant_size_v<nex::TypeData> == 3,
     "TypeData changed: add kind_of, children, digest_data and describe for it (syntax_kinds.hpp)");
 static_assert(std::variant_size_v<nex::ExprData> == 15,
               "ExprData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
-static_assert(std::variant_size_v<nex::StmtData> == 1,
-              "StmtData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
+static_assert(std::variant_size_v<nex::StmtData> == 10,
+              "StmtData changed: add kind_of, children, digest_data and describe for it "
+              "(syntax_kinds.hpp)");
 static_assert(
     std::variant_size_v<nex::PatternData> == 1,
     "PatternData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
@@ -109,8 +110,43 @@ static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
     return "CatchExpr";
 }
 
+[[nodiscard]] constexpr std::string_view kind_of(const nex::FnDecl&) noexcept { return "FnDecl"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::TestDecl&) noexcept {
+    return "TestDecl";
+}
+
+// One name for the item and for the statement: the two are the same node in the tree's language.
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ComptimeAssert&) noexcept {
+    return "ComptimeAssert";
+}
+
 [[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorStmt&) noexcept {
     return "ErrorStmt";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Binding&) noexcept { return "Binding"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ConstStmt&) noexcept {
+    return "ConstStmt";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Discard&) noexcept { return "Discard"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Assignment&) noexcept {
+    return "Assignment";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Return&) noexcept { return "Return"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Throw&) noexcept { return "Throw"; }
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ExprStmt&) noexcept {
+    return "ExprStmt";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::BlockStmt&) noexcept {
+    return "BlockStmt";
 }
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorPattern&) noexcept {

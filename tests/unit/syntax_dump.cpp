@@ -112,6 +112,38 @@ struct Entry {
     std::unreachable();
 }
 
+[[nodiscard]] constexpr std::string_view assign_text(nex::AssignOp op) noexcept {
+    switch (op) {
+        case nex::AssignOp::assign:
+            return "=";
+        case nex::AssignOp::add:
+            return "+=";
+        case nex::AssignOp::subtract:
+            return "-=";
+        case nex::AssignOp::multiply:
+            return "*=";
+        case nex::AssignOp::divide:
+            return "/=";
+        case nex::AssignOp::remainder:
+            return "%=";
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] constexpr std::string_view mode_text(nex::AccessMode mode) noexcept {
+    switch (mode) {
+        case nex::AccessMode::implicit_read:
+            return "implicit";
+        case nex::AccessMode::read:
+            return "read";
+        case nex::AccessMode::edit:
+            return "edit";
+        case nex::AccessMode::take:
+            return "take";
+    }
+    std::unreachable();
+}
+
 // The text of a span, or nothing when the span does not lie in the text (a planted tree).
 [[nodiscard]] std::string_view spelling(std::string_view text, Span span) noexcept {
     if (span.begin > span.end || span.end > text.size()) {
@@ -302,6 +334,41 @@ private:
         child(entry, "init", constant.init);
     }
 
+    // A function: its name, its generics and parameters as text, then its children in source order:
+    // the parameter types, the result, the throws type and the body. The text of a parameter or a
+    // generic names only what is printed, so each child has a label of its own.
+    void describe(const nex::FnDecl& fn, Entry& entry) const {
+        field(entry, "pub", fn.pub ? "true" : "false");
+        field(entry, "name", name_at(fn.name));
+        field(entry, "generics", generics_of(fn.generics));
+        field(entry, "params", params_of(fn.params));
+        if (tree().contains(fn.params) && shown("param type")) {
+            for (const nex::Param param : tree().list(fn.params)) {
+                entry.children.emplace_back(param.type);
+            }
+        }
+        if (fn.result.has_value() && shown("result")) {
+            entry.children.emplace_back(*fn.result);
+        }
+        if (fn.from.has_value()) {
+            field(entry, "from", fn.from->self ? std::string{"self"} : name_at(fn.from->name));
+        }
+        if (fn.throws.has_value() && shown("throws")) {
+            entry.children.emplace_back(*fn.throws);
+        }
+        field(entry, "body", fn.body.index() == 0 ? "block" : "expression");
+        if (shown("body")) {
+            std::visit([&entry](const auto id) { entry.children.emplace_back(id); }, fn.body);
+        }
+    }
+
+    void describe(const nex::TestDecl& test, Entry& entry) const {
+        field(entry, "name", name_at(test.name));
+        if (shown("body")) {
+            entry.children.emplace_back(test.body);
+        }
+    }
+
     void describe(const nex::NamedType& named, Entry& entry) const {
         field(entry, "path", names_of(named.path));
         if (!shown("args")) {
@@ -442,6 +509,67 @@ private:
 
     static void describe(const nex::ErrorStmt&, Entry&) {}
 
+    void describe(const nex::Binding& binding, Entry& entry) const {
+        field(entry, "kind", binding.kind == nex::BindingKind::let ? "let" : "var");
+        field(entry, "name", name_at(binding.name));
+        if (binding.type.has_value() && shown("type")) {
+            entry.children.emplace_back(*binding.type);
+        }
+        child(entry, "init", binding.init);
+    }
+
+    void describe(const nex::ConstStmt& constant, Entry& entry) const {
+        field(entry, "name", name_at(constant.name));
+        if (constant.type.has_value() && shown("type")) {
+            entry.children.emplace_back(*constant.type);
+        }
+        child(entry, "init", constant.init);
+    }
+
+    void describe(const nex::Discard& discard, Entry& entry) const {
+        child(entry, "expr", discard.expr);
+    }
+
+    void describe(const nex::Assignment& assignment, Entry& entry) const {
+        field(entry, "op", assign_text(assignment.op));
+        child(entry, "place", assignment.place);
+        child(entry, "value", assignment.value);
+    }
+
+    void describe(const nex::Return& ret, Entry& entry) const {
+        if (ret.value.has_value() && shown("value")) {
+            entry.children.emplace_back(*ret.value);
+        }
+    }
+
+    void describe(const nex::Throw& thrown, Entry& entry) const {
+        child(entry, "value", thrown.value);
+    }
+
+    void describe(const nex::ExprStmt& statement, Entry& entry) const {
+        child(entry, "expr", statement.expr);
+    }
+
+    // The statements of a block, each a child in source order.
+    void describe(const nex::BlockStmt& block, Entry& entry) const {
+        if (!tree().contains(block.statements)) {
+            entry.line += " statements=<bad list>";
+            return;
+        }
+        const std::span<const nex::StmtId> statements = tree().list(block.statements);
+        if (!shown("statements")) {
+            return;
+        }
+        entry.line += std::format(" statements={}", statements.size());
+        for (const nex::StmtId statement : statements) {
+            entry.children.emplace_back(statement);
+        }
+    }
+
+    void describe(const nex::ComptimeAssert& assert_node, Entry& entry) const {
+        child(entry, "condition", assert_node.condition);
+    }
+
     static void describe(const nex::ErrorPattern&, Entry&) {}
 
     // ----- Names and lists, as text, with their offsets when they are printed -----
@@ -471,6 +599,48 @@ private:
     }
 
     // The items of an import list in brackets; an alias follows its name.
+    // The generic parameters of a list: each name, then its constraint paths after a colon.
+    [[nodiscard]] std::string generics_of(nex::GenericListId handle) const {
+        if (!tree().contains(handle)) {
+            return "<bad list>";
+        }
+        std::string out{"["};
+        for (const nex::GenericParam param : tree().list(handle)) {
+            if (out.size() > 1U) {
+                out += ',';
+            }
+            out += name_at(param.name);
+            if (!tree().contains(param.constraints)) {
+                out += ":<bad list>";
+                continue;
+            }
+            for (const nex::Path& constraint : tree().list(param.constraints)) {
+                out += ':';
+                out += names_of(constraint);
+            }
+        }
+        out += ']';
+        return out;
+    }
+
+    // The parameters of a list: each mode, then its name.
+    [[nodiscard]] std::string params_of(nex::ParamListId handle) const {
+        if (!tree().contains(handle)) {
+            return "<bad list>";
+        }
+        std::string out{"["};
+        for (const nex::Param param : tree().list(handle)) {
+            if (out.size() > 1U) {
+                out += ',';
+            }
+            out += mode_text(param.mode);
+            out += ' ';
+            out += name_at(param.name);
+        }
+        out += ']';
+        return out;
+    }
+
     [[nodiscard]] std::string items_of(nex::ImportItemListId handle) const {
         if (!tree().contains(handle)) {
             return "<bad list>";
