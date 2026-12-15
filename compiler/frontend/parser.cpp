@@ -87,6 +87,8 @@ enum class Precedence : std::uint8_t {
 // The number of levels, which is how many operators can wait for an operand at one time: the
 // levels of the waiting ones are strictly increasing.
 inline constexpr std::size_t kPrecedenceLevels = 6;
+static_assert(kPrecedenceLevels == static_cast<std::size_t>(Precedence::multiplicative) + 1U,
+              "one pending operator for each level of Precedence, the tightest one included");
 
 // An infix token: its level, and its operator. No operator is a catch.
 struct Infix {
@@ -329,6 +331,10 @@ public:
                 break;
             }
             if (next.kind != Kind::nl) {
+                // TEMPORARY (step 10): a malformed token (Kind::error) here, as in `a & b`, is
+                // also reported by the lexer (NX0101), so this is a second diagnostic at the same
+                // offset. Step 10 makes the parser recover from the lexer's error tokens and
+                // removes the second diagnostic.
                 static_cast<void>(
                     report(Problem::unexpected_token, next, "a line break or the end of the file"));
                 skip_rest_of_file(cursor_.index(), next.begin);
@@ -953,6 +959,9 @@ private:
             case Kind::l_bracket:
                 return parse_array_literal();
             default:
+                // TEMPORARY (step 10): for a malformed token (Kind::error) in an operand position,
+                // as in `a + $`, the lexer has already reported NX0101 and this is a second
+                // diagnostic at the same offset. Step 10 removes it.
                 return report(Problem::unexpected_token, first, "an expression");
         }
     }

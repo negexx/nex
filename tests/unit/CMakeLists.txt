@@ -2,7 +2,7 @@
 function(nex_add_unit_test name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE nex_support nex_options GTest::gtest_main)
-    gtest_discover_tests(${name})
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
 
 nex_add_unit_test(std_features_test std_features_test.cpp)
@@ -20,10 +20,13 @@ target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
 # parse_fixture.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
 # makes CMake write its discovery JSON into that directory, the source tree.
+# nex_frontend_test_labels, when set around a call, labels every test of that executable. The
+# slow ones (100,000-level and 100,000-term inputs, the oracle) carry `slow`: ctest -LE slow skips
+# them, and a plain ctest runs them.
 function(nex_add_frontend_test name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE nex_frontend nex_options GTest::gtest_main)
-    gtest_discover_tests(${name})
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
@@ -52,10 +55,12 @@ target_link_libraries(parser_test PRIVATE nex_syntax_test_support)
 # Expressions and constants (slice 3, step 5). expression_tools.hpp is shared by these tests.
 nex_add_frontend_test(expression_test expression_test.cpp)
 target_link_libraries(expression_test PRIVATE nex_syntax_test_support)
+set(nex_frontend_test_labels slow)
 nex_add_frontend_test(expression_depth_test expression_depth_test.cpp)
 target_link_libraries(expression_depth_test PRIVATE nex_syntax_test_support)
 nex_add_frontend_test(expression_oracle_test expression_oracle_test.cpp)
 target_link_libraries(expression_oracle_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
 target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
 
 # nex_syntax_dump: a good file prints its tree and exits 0, a missing file exits 1, and no argument

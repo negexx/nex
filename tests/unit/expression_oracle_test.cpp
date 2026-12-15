@@ -214,21 +214,27 @@ private:
     // are what the oracle is for.
     [[nodiscard]] Form pick_inner() {
         const std::size_t roll = rng_.below(100);
-        constexpr std::array<std::pair<std::size_t, Form>, 10> table{{
-            {30, Form::binary},
-            {38, Form::unary},
-            {46, Form::catch_},
-            {54, Form::call},
-            {62, Form::index},
-            {68, Form::member},
-            {75, Form::propagate},
-            {82, Form::array},
-            {88, Form::structure},
-            {100, Form::paren},
+
+        struct Weight {
+            std::size_t limit;
+            Form form;
+        };
+
+        constexpr std::array<Weight, 10> table{{
+            {.limit = 30, .form = Form::binary},
+            {.limit = 38, .form = Form::unary},
+            {.limit = 46, .form = Form::catch_},
+            {.limit = 54, .form = Form::call},
+            {.limit = 62, .form = Form::index},
+            {.limit = 68, .form = Form::member},
+            {.limit = 75, .form = Form::propagate},
+            {.limit = 82, .form = Form::array},
+            {.limit = 88, .form = Form::structure},
+            {.limit = 100, .form = Form::paren},
         }};
-        for (const auto& [limit, form] : table) {
-            if (roll < limit) {
-                return form;
+        for (const Weight& weight : table) {
+            if (roll < weight.limit) {
+                return weight.form;
             }
         }
         return Form::literal;
@@ -557,101 +563,137 @@ private:
 
 // ----- The canonical text of a generator's tree, with the Paren nodes taken out -----
 
-// The same format as expression_tools.hpp, written again from the tree of the generator.
-[[nodiscard]] std::string canonical(const Tree& tree) {
-    std::vector<Piece> stack;
-    stack.push_back(node_piece(0, kAnything));
-    std::string out;
-    while (!stack.empty()) {
-        Piece piece = std::move(stack.back());
-        stack.pop_back();
-        if (piece.is_text) {
-            out += piece.text;
-            continue;
+// The same format as expression_tools.hpp, written again from the tree of the generator. One
+// function for each form, as the printer has: each gives the pieces of a node, in order.
+class Canonical {
+public:
+    explicit Canonical(const Tree& tree) : tree_{tree} {}
+
+    [[nodiscard]] std::string write() const {
+        std::vector<Piece> stack;
+        stack.push_back(node_piece(0, kAnything));
+        std::string out;
+        while (!stack.empty()) {
+            Piece piece = std::move(stack.back());
+            stack.pop_back();
+            if (piece.is_text) {
+                out += piece.text;
+                continue;
+            }
+            std::vector<Piece> parts = parts_of(tree_.get().at(piece.node));
+            for (std::size_t index = parts.size(); index > 0; --index) {
+                stack.push_back(std::move(parts[index - 1]));
+            }
         }
-        const Node& node = tree.at(piece.node);
-        std::vector<Piece> parts;
-        const auto kid = [&node](std::size_t index) { return node_piece(node.kids.at(index), 0); };
+        return out;
+    }
+
+private:
+    [[nodiscard]] static Piece kid(const Node& node, std::size_t index) {
+        return node_piece(node.kids.at(index), 0);
+    }
+
+    [[nodiscard]] static std::vector<Piece> call_parts(const Node& node) {
+        std::vector<Piece> parts{text_piece("(call "), kid(node, 0)};
+        for (std::size_t index = 1; index < node.kids.size(); ++index) {
+            parts.push_back(text_piece(" "));
+            parts.push_back(kid(node, index));
+        }
+        parts.push_back(text_piece(")"));
+        return parts;
+    }
+
+    [[nodiscard]] static std::vector<Piece> index_parts(const Node& node) {
+        std::vector<Piece> parts{text_piece("(index "), kid(node, 0), text_piece(" [")};
+        std::size_t next = 1;
+        if (node.has_lower) {
+            parts.push_back(text_piece(node.lower_from_end ? "^" : ""));
+            parts.push_back(kid(node, next++));
+        }
+        parts.push_back(text_piece(node.is_range ? ".." : ""));
+        if (node.has_upper) {
+            parts.push_back(text_piece(node.upper_from_end ? "^" : ""));
+            parts.push_back(kid(node, next));
+        }
+        parts.push_back(text_piece("])"));
+        return parts;
+    }
+
+    [[nodiscard]] static std::vector<Piece> array_parts(const Node& node) {
+        std::vector<Piece> parts{text_piece("(array")};
+        for (std::size_t index = 0; index < node.kids.size(); ++index) {
+            parts.push_back(text_piece(node.spreads.at(index) ? " .." : " "));
+            parts.push_back(kid(node, index));
+        }
+        parts.push_back(text_piece(")"));
+        return parts;
+    }
+
+    [[nodiscard]] static std::vector<Piece> structure_parts(const Node& node) {
+        std::vector<Piece> parts{text_piece("(struct " + node.text)};
+        for (std::size_t index = 0; index < node.kids.size(); ++index) {
+            parts.push_back(text_piece(" (" + node.names.at(index) + " "));
+            parts.push_back(kid(node, index));
+            parts.push_back(text_piece(")"));
+        }
+        parts.push_back(text_piece(")"));
+        return parts;
+    }
+
+    [[nodiscard]] static std::vector<Piece> operator_parts(const Node& node) {
+        switch (node.form) {
+            case Form::unary:
+                return {text_piece(node.op == 0 ? "(neg " : "(not "), kid(node, 0),
+                        text_piece(")")};
+            case Form::binary:
+                return {text_piece("(" + std::string{kOps.at(node.op).text} + " "), kid(node, 0),
+                        text_piece(" "), kid(node, 1), text_piece(")")};
+            case Form::catch_:
+                return {text_piece("(catch "), kid(node, 0),
+                        text_piece(node.capture.empty() ? " " : " |" + node.capture + "| "),
+                        kid(node, 1), text_piece(")")};
+            case Form::member:
+                return {text_piece("(. "), kid(node, 0), text_piece(" " + node.text + ")")};
+            case Form::propagate:
+                return {text_piece("(? "), kid(node, 0), text_piece(")")};
+            default:
+                return {};
+        }
+    }
+
+    [[nodiscard]] static std::vector<Piece> parts_of(const Node& node) {
         switch (node.form) {
             case Form::literal:
             case Form::path:
-                parts.push_back(text_piece(node.text));
-                break;
+                return {text_piece(node.text)};
             case Form::self:
-                parts.push_back(text_piece("self"));
-                break;
+                return {text_piece("self")};
             case Form::context_case:
-                parts.push_back(text_piece("." + node.text));
-                break;
+                return {text_piece("." + node.text)};
             case Form::paren:
-                parts.push_back(kid(0));
-                break;
-            case Form::unary:
-                parts = {text_piece(node.op == 0 ? "(neg " : "(not "), kid(0), text_piece(")")};
-                break;
-            case Form::binary:
-                parts = {text_piece("(" + std::string{kOps.at(node.op).text} + " "), kid(0),
-                         text_piece(" "), kid(1), text_piece(")")};
-                break;
-            case Form::catch_:
-                parts = {text_piece("(catch "), kid(0),
-                         text_piece(node.capture.empty() ? " " : " |" + node.capture + "| "),
-                         kid(1), text_piece(")")};
-                break;
+                return {kid(node, 0)};
             case Form::call:
-                parts.push_back(text_piece("(call "));
-                parts.push_back(kid(0));
-                for (std::size_t index = 1; index < node.kids.size(); ++index) {
-                    parts.push_back(text_piece(" "));
-                    parts.push_back(kid(index));
-                }
-                parts.push_back(text_piece(")"));
-                break;
-            case Form::index: {
-                parts = {text_piece("(index "), kid(0), text_piece(" [")};
-                std::size_t next = 1;
-                if (node.has_lower) {
-                    parts.push_back(text_piece(node.lower_from_end ? "^" : ""));
-                    parts.push_back(kid(next++));
-                }
-                parts.push_back(text_piece(node.is_range ? ".." : ""));
-                if (node.has_upper) {
-                    parts.push_back(text_piece(node.upper_from_end ? "^" : ""));
-                    parts.push_back(kid(next));
-                }
-                parts.push_back(text_piece("])"));
-                break;
-            }
-            case Form::member:
-                parts = {text_piece("(. "), kid(0), text_piece(" " + node.text + ")")};
-                break;
-            case Form::propagate:
-                parts = {text_piece("(? "), kid(0), text_piece(")")};
-                break;
+                return call_parts(node);
+            case Form::index:
+                return index_parts(node);
             case Form::array:
-                parts.push_back(text_piece("(array"));
-                for (std::size_t index = 0; index < node.kids.size(); ++index) {
-                    parts.push_back(text_piece(node.spreads.at(index) ? " .." : " "));
-                    parts.push_back(kid(index));
-                }
-                parts.push_back(text_piece(")"));
-                break;
+                return array_parts(node);
             case Form::structure:
-                parts.push_back(text_piece("(struct " + node.text));
-                for (std::size_t index = 0; index < node.kids.size(); ++index) {
-                    parts.push_back(text_piece(" (" + node.names.at(index) + " "));
-                    parts.push_back(kid(index));
-                    parts.push_back(text_piece(")"));
-                }
-                parts.push_back(text_piece(")"));
-                break;
+                return structure_parts(node);
+            case Form::unary:
+            case Form::binary:
+            case Form::catch_:
+            case Form::member:
+            case Form::propagate:
+                return operator_parts(node);
         }
-        for (std::size_t index = parts.size(); index > 0; --index) {
-            stack.push_back(std::move(parts[index - 1]));
-        }
+        return {};
     }
-    return out;
-}
+
+    std::reference_wrapper<const Tree> tree_;
+};
+
+[[nodiscard]] std::string canonical(const Tree& tree) { return Canonical{tree}.write(); }
 
 // ----- The check -----
 
@@ -704,49 +746,69 @@ TEST(ExpressionOracle, TheParserReadsEveryPrintedTreeAsTheTreeThatWasPrinted) {
 
 // ----- What the generator reaches -----
 
-TEST(ExpressionOracle, TheGeneratorReachesEveryFormEveryOperatorAndEveryShapeOfSubscript) {
-    Generator generator{kSeed};
+// What the trees of a run contain, counted node by node.
+struct Census {
     std::array<std::size_t, kFormCount> forms{};
     std::array<std::size_t, kOps.size()> ops{};
     std::array<std::size_t, 2> unary{};
-    std::size_t captures = 0;
-    std::size_t spreads = 0;
-    std::size_t from_end = 0;
-    std::size_t ranges = 0;
-    std::size_t open_ranges = 0;
-    std::size_t largest = 0;
-    for (std::size_t number = 0; number < kCases; ++number) {
-        const Tree tree = generator.make();
-        EXPECT_LE(tree.size(), kMaxNodes + 4 * 4);
+    std::size_t captures{0};
+    std::size_t spreads{0};
+    std::size_t from_end{0};
+    std::size_t ranges{0};
+    std::size_t open_ranges{0};
+    std::size_t largest{0};
+
+    void count_operators(const Node& node) {
+        ops.at(node.op) += node.form == Form::binary ? 1U : 0U;
+        unary.at(node.op % 2) += node.form == Form::unary ? 1U : 0U;
+        captures += node.form == Form::catch_ && !node.capture.empty() ? 1U : 0U;
+    }
+
+    void count_lists(const Node& node) {
+        spreads += static_cast<std::size_t>(std::ranges::count(node.spreads, true));
+        from_end += node.lower_from_end || node.upper_from_end ? 1U : 0U;
+        const bool range = node.form == Form::index && node.is_range;
+        ranges += range ? 1U : 0U;
+        open_ranges += range && (!node.has_lower || !node.has_upper) ? 1U : 0U;
+    }
+
+    void count(const Tree& tree) {
         largest = std::max(largest, tree.size());
         for (const Node& node : tree) {
             ++forms.at(static_cast<std::size_t>(node.form));
-            ops.at(node.op) += node.form == Form::binary ? 1U : 0U;
-            unary.at(node.op % 2) += node.form == Form::unary ? 1U : 0U;
-            captures += node.form == Form::catch_ && !node.capture.empty() ? 1U : 0U;
-            spreads += static_cast<std::size_t>(std::ranges::count(node.spreads, true));
-            from_end += node.lower_from_end || node.upper_from_end ? 1U : 0U;
-            ranges += node.form == Form::index && node.is_range ? 1U : 0U;
-            open_ranges +=
-                node.form == Form::index && node.is_range && (!node.has_lower || !node.has_upper)
-                    ? 1U
-                    : 0U;
+            count_operators(node);
+            count_lists(node);
         }
     }
+};
+
+// Every figure of a census is well above zero.
+void expect_reached(const Census& census) {
     for (std::size_t form = 0; form < kFormCount; ++form) {
-        EXPECT_GT(forms.at(form), 50U) << "form " << form;
+        EXPECT_GT(census.forms.at(form), 50U) << "form " << form;
     }
     for (std::size_t op = 0; op < kOps.size(); ++op) {
-        EXPECT_GT(ops.at(op), 50U) << "operator " << kOps.at(op).text;
+        EXPECT_GT(census.ops.at(op), 50U) << "operator " << kOps.at(op).text;
     }
-    EXPECT_GT(unary.at(0), 50U);
-    EXPECT_GT(unary.at(1), 50U);
-    EXPECT_GT(captures, 50U);
-    EXPECT_GT(spreads, 50U);
-    EXPECT_GT(from_end, 50U);
-    EXPECT_GT(ranges, 50U);
-    EXPECT_GT(open_ranges, 50U);
-    EXPECT_GT(largest, 20U);
+    EXPECT_GT(census.unary.at(0), 50U);
+    EXPECT_GT(census.unary.at(1), 50U);
+    EXPECT_GT(census.captures, 50U);
+    EXPECT_GT(census.spreads, 50U);
+    EXPECT_GT(census.from_end, 50U);
+    EXPECT_GT(census.ranges, 50U);
+    EXPECT_GT(census.open_ranges, 50U);
+    EXPECT_GT(census.largest, 20U);
+}
+
+TEST(ExpressionOracle, TheGeneratorReachesEveryFormEveryOperatorAndEveryShapeOfSubscript) {
+    Generator generator{kSeed};
+    Census census;
+    for (std::size_t number = 0; number < kCases; ++number) {
+        const Tree tree = generator.make();
+        EXPECT_LE(tree.size(), kMaxNodes + 4 * 4);
+        census.count(tree);
+    }
+    expect_reached(census);
 }
 
 TEST(ExpressionOracle, TheSameSeedMakesTheSameTreesAndTheSameText) {

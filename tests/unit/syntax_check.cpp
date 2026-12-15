@@ -1052,7 +1052,7 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::ArrayLiteral& 
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::StructLiteral& literal,
                  std::vector<Work>& stack) {
     digest_path(hash, tree, literal.path);
-    const auto fields = tree.list(literal.fields);
+    const nex::FieldInitList fields = tree.list(literal.fields);
     hash.number(fields.size());
     for (const nex::FieldInit field_init : fields) {
         hash.span(field_init.name);

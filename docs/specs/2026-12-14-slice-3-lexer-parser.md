@@ -6,7 +6,7 @@ Tags on the criteria say where each one comes from: **[plan]** the master plan, 
 
 ## Goal
 
-Turn a Nex source file into tokens and a source-ranged syntax tree with a handwritten lexer, recursive descent and Pratt parsing, report syntax errors with recovery, and expose the result through `nex check`.
+Turn a Nex source file into tokens and a source-ranged syntax tree with a handwritten lexer, recursive descent and precedence-climbing expression parsing, report syntax errors with recovery, and expose the result through `nex check`.
 
 ## Why
 
@@ -71,7 +71,7 @@ One owning `SyntaxTree` holds one vector per category and typed IDs between them
 
 ### Parser
 
-- **Recursive descent** for items, members, statements, types and patterns. **Pratt** for expressions, with the binding powers of the reference's [precedence table](../language/reference.md#expressions): call, index, `.` and `?` as postfix operators, prefix `-` and `!`, `* / %`, `+ -`, `catch` (level 5, its right operand an `add_expr` or a block, with the optional `|name|` capture), non-associative comparisons (`a < b < c` is NX0102), `&&`, `||`.
+- **Recursive descent** for items, members, statements, types and patterns. **Precedence climbing with an explicit operator stack** for expressions (at most one waiting operator for each of the six binary levels; the same tree as a classic Pratt parse, constant stack for a chain of any length, and no self-recursive cycle without a depth guard), with the binding powers of the reference's [precedence table](../language/reference.md#expressions): call, index, `.` and `?` as postfix operators, prefix `-` and `!`, `* / %`, `+ -`, `catch` (level 5, its right operand an `add_expr` or a block, with the optional `|name|` capture), non-associative comparisons (`a < b < c` is NX0102), `&&`, `||`.
 - **Head restriction**: a `no struct literal` flag set while parsing the head of `if`, `for` and `match`, cleared inside any `(`, `[` or `{` nested in the head.
 - **Statements**: binding, discard, assignment (place check), `if`, `for`, `return`, `throw`, `comptime assert`, block and expression statements. An expression statement that is not a call, a call followed by `?` or `catch`, or a `match` is NX0103 at the first line of the statement.
 - **Items**: all the productions of [Modules and imports](../language/reference.md#modules-and-imports) to [Attributes](../language/reference.md#attributes), with `NL` accepted only where the grammar lists one.

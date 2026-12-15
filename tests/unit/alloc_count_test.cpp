@@ -273,26 +273,37 @@ struct Baseline {
     std::string_view build;
     std::array<std::uint64_t, 8> tree_allocations;
     std::array<std::int64_t, 8> live_bytes;
+    std::int64_t empty_live_bytes;
 };
 
-// One figure was re-recorded in step 5, when the tree gained three kinds of list (call arguments,
-// array elements, field initializers) and so three more pools: the last live-bytes figure of the
-// first row, 560 to 564, measured on clang-cl Debug. With iterator checks every container holds a
-// block for its checks, an empty one included, so the three new pools add to the bytes that a
-// parse keeps even when it makes almost no node, which is the one workload this affects. The
-// other builds hold no block for an empty vector, and every other workload is far below its
-// figure.
+// The live bytes of a workload are compared net of a parse of an empty file, in the same build: the
+// fixed cost of a parse (the tree's containers, their iterator-check blocks in a debug build of the
+// MSVC library) is no part of what a workload keeps, and it changes with every kind of list that
+// the tree gains. empty_live_bytes is that cost on the layout of commit 1, measured on commit
+// 63474f3 in a throwaway worktree in each of the three builds. Adding a pool or a node field
+// changes the fixed cost, which the subtraction takes out, and so changes no figure here.
 constexpr std::array<Baseline, 3> kBaselines{{
     {.build = "msvc-stl, iterator debugging on",
      .tree_allocations = {78731, 78732, 133034, 78731, 88711, 2382, 123935, 62},
-     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 564}},
+     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 560},
+     .empty_live_bytes = 160},
     {.build = "msvc-stl, iterator debugging off",
      .tree_allocations = {10121, 10122, 25148, 10121, 20101, 558, 25549, 10},
-     .live_bytes = {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 1641925, 320}},
+     .live_bytes = {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 1641925, 320},
+     .empty_live_bytes = 0},
     {.build = "libstdc++",
      .tree_allocations = {10076, 10077, 25094, 10076, 20065, 540, 25511, 11},
-     .live_bytes = {2257152, 2417152, 3790640, 2257152, 3038400, 24604, 1503312, 306}},
+     .live_bytes = {2257152, 2417152, 3790640, 2257152, 3038400, 24604, 1503312, 306},
+     .empty_live_bytes = 0},
 }};
+
+// The baselines below depend on the size of the nodes: a larger node changes every figure. Step 8
+// re-records the baselines: change both together.
+static_assert(sizeof(nex::DeclNode) == 52);
+static_assert(sizeof(nex::StmtNode) == 20);
+static_assert(sizeof(nex::ExprNode) == 48);
+static_assert(sizeof(nex::TypeNode) == 36);
+static_assert(sizeof(nex::PatternNode) == 20);
 
 // A debug build of the MSVC library gives every container a pointer to its iterator checks.
 constexpr bool kContainersCheckIterators = sizeof(std::vector<int>) > 3 * sizeof(void*);
@@ -310,6 +321,7 @@ constexpr std::string_view kThisBuild = "unknown";
 struct BaselineFigures {
     std::uint64_t tree_allocations{};
     std::int64_t live_bytes{};
+    std::int64_t empty_live_bytes{};
 };
 
 // The baseline of one workload on this build, or nothing when this build has no row.
@@ -319,7 +331,8 @@ struct BaselineFigures {
         return std::nullopt;
     }
     return BaselineFigures{.tree_allocations = row->tree_allocations.at(workload),
-                           .live_bytes = row->live_bytes.at(workload)};
+                           .live_bytes = row->live_bytes.at(workload),
+                           .empty_live_bytes = row->empty_live_bytes};
 }
 
 void expect_expected(const Measurement& measured, const Expected& expected) {
@@ -379,7 +392,11 @@ constexpr std::uint64_t kArenas = 5;
 constexpr std::uint64_t kItemVectors = 1;
 constexpr std::uint64_t kTreeVectors =
     kArenas + kItemVectors + std::tuple_size_v<nex::SyntaxTree::Pools>;
-constexpr std::uint64_t kScratchStacks = 3;
+// The parser keeps one scratch stack for each element type of a list, and each kind of list has
+// one, so no more stacks than there are kinds of list in the tree's pools. Adding a kind of list
+// raises this bound by itself. (Two kinds with the same element type share a stack, and the bound
+// is then one too many, which is a valid upper bound.)
+constexpr std::uint64_t kScratchStacks = std::tuple_size_v<nex::SyntaxTree::Pools>;
 constexpr std::uint64_t kDiagnosticVectors = 2;
 constexpr std::uint64_t kLibraryVectors = kScratchStacks + kDiagnosticVectors;
 constexpr std::uint64_t kSortBuffers = 1;
@@ -464,9 +481,16 @@ TEST(StorageWorkloads, TheTreeAllocationsAreWithinTheBudgetOfTheirSize) {
     }
 }
 
-// The bytes that a parse keeps are no more than those of the layout of commit 1, which every
+// The live bytes of a parse of an empty file in this build, measured once.
+[[nodiscard]] std::int64_t empty_live_bytes() {
+    static const std::int64_t bytes = measure({.name = "empty", .text = ""}).live_bytes;
+    return bytes;
+}
+
+// The bytes that a parse keeps, net of the fixed cost of a parse (an empty file, in the same
+// build), are no more than those of the layout of commit 1 net of its own fixed cost, which every
 // build with a row in the baseline table recorded. A build without a row has nothing to compare.
-TEST(StorageWorkloads, TheLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
+TEST(StorageWorkloads, TheNetLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
     const std::vector<Measurement>& all = measurements();
     for (std::size_t index = 0; index < all.size(); ++index) {
         const std::optional<BaselineFigures> baseline = baseline_of(index);
@@ -474,7 +498,8 @@ TEST(StorageWorkloads, TheLiveBytesAreNoMoreThanTheBaselineOfCommit1) {
             GTEST_SKIP() << "no baseline row for the build " << kThisBuild;
         }
         SCOPED_TRACE(all.at(index).name);
-        EXPECT_LE(all.at(index).live_bytes, baseline->live_bytes);
+        EXPECT_LE(all.at(index).live_bytes - empty_live_bytes(),
+                  baseline->live_bytes - baseline->empty_live_bytes);
     }
 }
 
@@ -515,6 +540,7 @@ TEST(StorageWorkloads, ReportTheAllocationsAndTheLiveBytes) {
                          measured.name, account.adjusted, account.growth_bound);
         }
     }
+    std::println("live bytes of a parse of an empty file: {}", empty_live_bytes());
     std::println("{:<22} {:>9} {:>9} {:>9} {:>12} {:>12} {:>10}", "workload", "tokens", "lex all",
                  "parse all", "live bytes", "base live", "base tree");
     for (std::size_t index = 0; index < all.size(); ++index) {

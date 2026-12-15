@@ -289,68 +289,31 @@ TEST(ExpressionSubscript, ABoundOrARangeWithOptionalEndsAndFromEndBounds) {
     expect_shapes(shapes);
 }
 
-TEST(ExpressionSubscript, EachFormSetsItsFlags) {
-    struct Form {
-        std::string_view expression;
-        bool has_lower;
-        bool has_upper;
-        bool lower_from_end;
-        bool upper_from_end;
-        bool is_range;
-    };
+// The flags of a subscript as text: L and U for the bounds, ^ before a bound counted from the end,
+// and .. for a range.
+[[nodiscard]] std::string flags_of(const nex::Subscript& subscript) {
+    std::string flags;
+    flags += subscript.lower.has_value() ? (subscript.lower_from_end ? "^L" : "L") : "";
+    flags += subscript.is_range ? ".." : "";
+    flags += subscript.upper.has_value() ? (subscript.upper_from_end ? "^U" : "U") : "";
+    return flags;
+}
 
+TEST(ExpressionSubscript, EachFormSetsItsFlags) {
     const std::array forms{
-        Form{.expression = "x[a]",
-             .has_lower = true,
-             .has_upper = false,
-             .lower_from_end = false,
-             .upper_from_end = false,
-             .is_range = false},
-        Form{.expression = "x[^a]",
-             .has_lower = true,
-             .has_upper = false,
-             .lower_from_end = true,
-             .upper_from_end = false,
-             .is_range = false},
-        Form{.expression = "x[a..]",
-             .has_lower = true,
-             .has_upper = false,
-             .lower_from_end = false,
-             .upper_from_end = false,
-             .is_range = true},
-        Form{.expression = "x[..b]",
-             .has_lower = false,
-             .has_upper = true,
-             .lower_from_end = false,
-             .upper_from_end = false,
-             .is_range = true},
-        Form{.expression = "x[..^b]",
-             .has_lower = false,
-             .has_upper = true,
-             .lower_from_end = false,
-             .upper_from_end = true,
-             .is_range = true},
-        Form{.expression = "x[..]",
-             .has_lower = false,
-             .has_upper = false,
-             .lower_from_end = false,
-             .upper_from_end = false,
-             .is_range = true},
-        Form{.expression = "x[^a..^b]",
-             .has_lower = true,
-             .has_upper = true,
-             .lower_from_end = true,
-             .upper_from_end = true,
-             .is_range = true},
+        Shape{.expression = "x[a]", .text = "L"},
+        Shape{.expression = "x[^a]", .text = "^L"},
+        Shape{.expression = "x[a..]", .text = "L.."},
+        Shape{.expression = "x[..b]", .text = "..U"},
+        Shape{.expression = "x[..^b]", .text = "..^U"},
+        Shape{.expression = "x[..]", .text = ".."},
+        Shape{.expression = "x[a..b]", .text = "L..U"},
+        Shape{.expression = "x[^a..^b]", .text = "^L..^U"},
     };
-    for (const Form& form : forms) {
+    for (const Shape& form : forms) {
         const ParsedExpression parsed = nex_test::parse_expression_text(form.expression);
         const nex::Subscript& subscript = std::get<nex::Index>(root_node(parsed).data).subscript;
-        EXPECT_EQ(subscript.lower.has_value(), form.has_lower) << form.expression;
-        EXPECT_EQ(subscript.upper.has_value(), form.has_upper) << form.expression;
-        EXPECT_EQ(subscript.lower_from_end, form.lower_from_end) << form.expression;
-        EXPECT_EQ(subscript.upper_from_end, form.upper_from_end) << form.expression;
-        EXPECT_EQ(subscript.is_range, form.is_range) << form.expression;
+        EXPECT_EQ(flags_of(subscript), form.text) << form.expression;
     }
 }
 
@@ -431,7 +394,7 @@ TEST(ExpressionContextCase, TheSpanStartsAtTheDotAndTheNameIsTheIdentifier) {
     const auto& context_case = std::get<nex::ContextCase>(root_node(parsed).data);
     EXPECT_EQ(root_node(parsed).span.begin, 10U);
     EXPECT_EQ(root_node(parsed).span.end, 10U + 15U);
-    EXPECT_EQ(context_case.name.begin, 11U + 10U - 10U + 0U);
+    EXPECT_EQ(context_case.name.begin, 10U + 1U);
     EXPECT_EQ(context_case.name.end, 10U + 15U);
 }
 
@@ -487,26 +450,30 @@ TEST(ExpressionContinuation, AnOperatorAtTheEndOfALineAndALeadingDotContinue) {
 
 // ----- Constants -----
 
-TEST(ExpressionConstants, EveryFormOfAConstant) {
+TEST(ExpressionConstants, APlainConstantHasNoTypeAndItsNameIsTheIdentifier) {
     const Parsed plain = parse_checked("const block_size = 4_096");
     ASSERT_TRUE(plain.result.diagnostics.empty());
-    const auto& first =
+    const auto& constant =
         std::get<nex::ConstDecl>(tree_of(plain).decl(tree_of(plain).items()[0]).data);
-    EXPECT_FALSE(first.pub);
-    EXPECT_FALSE(first.type.has_value());
-    EXPECT_EQ(first.name.begin, 6U);
-    EXPECT_EQ(first.name.end, 16U);
+    EXPECT_FALSE(constant.pub);
+    EXPECT_FALSE(constant.type.has_value());
+    EXPECT_EQ(constant.name.begin, 6U);
+    EXPECT_EQ(constant.name.end, 16U);
+}
 
+TEST(ExpressionConstants, APublicTypedConstantSpansFromPubToTheEndOfItsInitializer) {
     const Parsed typed = parse_checked("pub const capacity: usize = 4_096");
     ASSERT_TRUE(typed.result.diagnostics.empty());
-    const nex::DeclNode& typed_node = tree_of(typed).decl(tree_of(typed).items()[0]);
-    const auto& second = std::get<nex::ConstDecl>(typed_node.data);
-    EXPECT_TRUE(second.pub);
-    ASSERT_TRUE(second.type.has_value());
-    EXPECT_EQ(typed_node.span.begin, 0U);
-    EXPECT_EQ(typed_node.span.end, 33U);
-    EXPECT_TRUE(std::holds_alternative<nex::NamedType>(tree_of(typed).type(*second.type).data));
+    const nex::DeclNode& node = tree_of(typed).decl(tree_of(typed).items()[0]);
+    const auto& constant = std::get<nex::ConstDecl>(node.data);
+    EXPECT_TRUE(constant.pub);
+    ASSERT_TRUE(constant.type.has_value());
+    EXPECT_EQ(node.span.begin, 0U);
+    EXPECT_EQ(node.span.end, 33U);
+    EXPECT_TRUE(std::holds_alternative<nex::NamedType>(tree_of(typed).type(*constant.type).data));
+}
 
+TEST(ExpressionConstants, ConstantsWithArrayTypesAndSeveralInOneFile) {
     const Parsed array = parse_checked("const a: [u8; 4] = [1, 2, 3, 4]");
     EXPECT_TRUE(array.result.diagnostics.empty());
     const Parsed several = parse_checked("const a = 1\npub const b = a + 1\nconst c = [a, b]");
@@ -597,6 +564,11 @@ struct Rejection {
     std::string_view expression;
     std::string_view needle;
     std::size_t occurrence;
+    // The items of the file: the import, the constant (complete or the error item), and, when the
+    // constant is complete and a token cannot follow it, the error item that starts at that token.
+    std::size_t items;
+    // The text of the one diagnostic.
+    std::string_view message;
 };
 
 // The offset of the nth occurrence of the needle in the text. An empty needle is the end.
@@ -614,43 +586,93 @@ struct Rejection {
     }
 }
 
-// The one diagnostic of a rejected expression: code at the offset, on the line of the offset.
+// The exact items of a rejected file: the import first and the error item last. With three, the
+// middle one is a complete constant, and the error item starts at the token that cannot follow it.
+void expect_items(const Parsed& parsed, std::size_t count) {
+    const std::span<const nex::DeclId> items = tree_of(parsed).items();
+    ASSERT_EQ(items.size(), count);
+    EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(tree_of(parsed).decl(items[0]).data));
+    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(tree_of(parsed).decl(items.back()).data));
+    if (count == 3U) {
+        EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(tree_of(parsed).decl(items[1]).data));
+    }
+}
+
+// The diagnostic of a rejected file: its code, message, offset and line.
+void expect_diagnostic(const Parsed& parsed, const Rejection& row, nex::DiagnosticCode code,
+                       std::uint32_t offset, std::uint64_t line) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, code);
+    EXPECT_EQ(diagnostic.message, row.message);
+    EXPECT_EQ(span_of(diagnostic).begin, offset);
+    EXPECT_EQ(line_at(parsed, span_of(diagnostic).begin), line);
+}
+
+// The one diagnostic of a rejected expression: code and message at the offset, on the line of the
+// offset, and the exact items. Each of the four forms of the text (LF or CR LF, with or without a
+// byte order mark) gives the same.
 void expect_rejected(const Rejection& row, nex::DiagnosticCode code) {
     const std::string source = "import a\nconst c = " + std::string{row.expression};
     const std::size_t at = offset_of_needle(source, row);
+    const auto line =
+        static_cast<std::uint64_t>(std::ranges::count(source.substr(0, at), '\n')) + 1;
     for (const Variant variant : kVariants) {
         SCOPED_TRACE(std::string{row.expression});
         const Parsed parsed = parse_checked(in_variant(source, variant));
-        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-        const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
-        EXPECT_EQ(diagnostic.code, code);
-        EXPECT_EQ(span_of(diagnostic).begin, offset_in(source, at, variant));
-        const auto line =
-            static_cast<std::uint64_t>(std::ranges::count(source.substr(0, at), '\n')) + 1;
-        EXPECT_EQ(line_at(parsed, span_of(diagnostic).begin), line);
-        // The import, then the constant, which is an error item, or a complete constant and the
-        // error item that starts at the token that cannot follow it.
-        const std::span<const nex::DeclId> items = tree_of(parsed).items();
-        ASSERT_GE(items.size(), 2U);
-        ASSERT_LE(items.size(), 3U);
-        EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(tree_of(parsed).decl(items[0]).data));
-        EXPECT_TRUE(
-            std::holds_alternative<nex::ErrorDecl>(tree_of(parsed).decl(items.back()).data));
+        expect_diagnostic(parsed, row, code, offset_in(source, at, variant), line);
+        expect_items(parsed, row.items);
     }
 }
 
 TEST(ExpressionRejected, ComparisonsDoNotChain) {
     const std::array rows{
-        Rejection{.expression = "a < b < c", .needle = "<", .occurrence = 1},
-        Rejection{.expression = "a == b != c", .needle = "!=", .occurrence = 0},
-        Rejection{.expression = "a < b == c", .needle = "==", .occurrence = 0},
-        Rejection{.expression = "a <= b > c", .needle = ">", .occurrence = 0},
-        Rejection{.expression = "a >= b >= c", .needle = ">=", .occurrence = 1},
-        Rejection{.expression = "a < b catch c < d", .needle = "<", .occurrence = 1},
-        Rejection{.expression = "a < b + 1 > c", .needle = ">", .occurrence = 0},
-        Rejection{.expression = "a == b && c == d == e", .needle = "==", .occurrence = 2},
+        Rejection{.expression = "a < b < c",
+                  .needle = "<",
+                  .occurrence = 1,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `<`"},
+        Rejection{.expression = "a == b != c",
+                  .needle = "!=",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `!=`"},
+        Rejection{.expression = "a < b == c",
+                  .needle = "==",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `==`"},
+        Rejection{.expression = "a <= b > c",
+                  .needle = ">",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `>`"},
+        Rejection{.expression = "a >= b >= c",
+                  .needle = ">=",
+                  .occurrence = 1,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `>=`"},
+        Rejection{.expression = "a < b catch c < d",
+                  .needle = "<",
+                  .occurrence = 1,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `<`"},
+        Rejection{.expression = "a < b + 1 > c",
+                  .needle = ">",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `>`"},
+        Rejection{.expression = "a == b && c == d == e",
+                  .needle = "==",
+                  .occurrence = 2,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `==`"},
         // foo<u8>(x) parses as two comparisons, which do not chain.
-        Rejection{.expression = "foo<u8>(x)", .needle = ">", .occurrence = 0},
+        Rejection{.expression = "foo<u8>(x)",
+                  .needle = ">",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `&&`, `||` or the end of the expression, found `>`"},
     };
     for (const Rejection& row : rows) {
         expect_rejected(row, nex::kUnexpectedToken);
@@ -660,48 +682,216 @@ TEST(ExpressionRejected, ComparisonsDoNotChain) {
 TEST(ExpressionRejected, TokensThatTheGrammarDoesNotHave) {
     const std::array rows{
         // a ?? b is a?? then b: the name cannot continue.
-        Rejection{.expression = "a ?? b", .needle = "b", .occurrence = 0},
-        Rejection{.expression = "a ? b : c", .needle = "b", .occurrence = 0},
-        Rejection{.expression = "x as u8", .needle = "as", .occurrence = 0},
-        Rejection{.expression = "1..5", .needle = "..", .occurrence = 0},
-        Rejection{.expression = "(a, b)", .needle = ",", .occurrence = 0},
-        Rejection{.expression = "()", .needle = ")", .occurrence = 0},
-        Rejection{.expression = "x[1..2..3]", .needle = "..", .occurrence = 1},
-        Rejection{.expression = "x[]", .needle = "]", .occurrence = 0},
-        Rejection{.expression = "x[a, b]", .needle = ",", .occurrence = 0},
-        Rejection{.expression = "x[a b]", .needle = "b", .occurrence = 0},
-        Rejection{.expression = "x[..", .needle = "", .occurrence = 0},
-        Rejection{.expression = "[a..b]", .needle = "..", .occurrence = 0},
-        Rejection{.expression = "[a b]", .needle = "b", .occurrence = 0},
-        Rejection{.expression = "[,]", .needle = ",", .occurrence = 0},
-        Rejection{.expression = "[..]", .needle = "]", .occurrence = 0},
-        Rejection{.expression = "f(,)", .needle = ",", .occurrence = 0},
-        Rejection{.expression = "f(a b)", .needle = "b", .occurrence = 0},
-        Rejection{.expression = "f(a", .needle = "", .occurrence = 0},
-        Rejection{.expression = "a.", .needle = "", .occurrence = 0},
-        Rejection{.expression = "a.1", .needle = "1", .occurrence = 0},
-        Rejection{.expression = "f().type", .needle = "type", .occurrence = 0},
-        Rejection{.expression = ".", .needle = "", .occurrence = 0},
-        Rejection{.expression = "-", .needle = "", .occurrence = 0},
-        Rejection{.expression = "!", .needle = "", .occurrence = 0},
-        Rejection{.expression = "if", .needle = "if", .occurrence = 0},
-        Rejection{.expression = "let", .needle = "let", .occurrence = 0},
-        Rejection{.expression = "a +", .needle = "", .occurrence = 0},
-        Rejection{.expression = "a || || b", .needle = "||", .occurrence = 1},
-        Rejection{.expression = "a catch", .needle = "", .occurrence = 0},
-        Rejection{.expression = "a catch |e", .needle = "", .occurrence = 0},
-        Rejection{.expression = "a catch |e 0", .needle = "0", .occurrence = 0},
-        Rejection{.expression = "a catch || 0", .needle = "||", .occurrence = 0},
-        Rejection{.expression = "a = b", .needle = "=", .occurrence = 1},
-        Rejection{.expression = "a b", .needle = "b", .occurrence = 0},
-        Rejection{.expression = "a; b", .needle = ";", .occurrence = 0},
-        Rejection{.expression = "(a", .needle = "", .occurrence = 0},
-        Rejection{.expression = "S { x }", .needle = "}", .occurrence = 0},
-        Rejection{.expression = "S { 1: 2 }", .needle = "1", .occurrence = 0},
-        Rejection{.expression = "S { x: }", .needle = "}", .occurrence = 0},
-        Rejection{.expression = "S { x: 1 y: 2 }", .needle = "y", .occurrence = 0},
-        Rejection{.expression = "S { x: 1,, }", .needle = ",", .occurrence = 1},
-        Rejection{.expression = "S { x: 1", .needle = "", .occurrence = 0},
+        Rejection{.expression = "a ?? b",
+                  .needle = "b",
+                  .occurrence = 0,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found a name"},
+        Rejection{.expression = "a ? b : c",
+                  .needle = "b",
+                  .occurrence = 0,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found a name"},
+        Rejection{.expression = "x as u8",
+                  .needle = "as",
+                  .occurrence = 0,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found `as`"},
+        Rejection{.expression = "1..5",
+                  .needle = "..",
+                  .occurrence = 0,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found `..`"},
+        Rejection{.expression = "(a, b)",
+                  .needle = ",",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `)`, found `,`"},
+        Rejection{.expression = "()",
+                  .needle = ")",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `)`"},
+        Rejection{.expression = "x[1..2..3]",
+                  .needle = "..",
+                  .occurrence = 1,
+                  .items = 2,
+                  .message = "expected `]`, found `..`"},
+        Rejection{.expression = "x[]",
+                  .needle = "]",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `]`"},
+        Rejection{.expression = "x[a, b]",
+                  .needle = ",",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `]`, found `,`"},
+        Rejection{.expression = "x[a b]",
+                  .needle = "b",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `]`, found a name"},
+        Rejection{.expression = "x[..",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found the end of the file"},
+        Rejection{.expression = "[a..b]",
+                  .needle = "..",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `,` or `]`, found `..`"},
+        Rejection{.expression = "[a b]",
+                  .needle = "b",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `,` or `]`, found a name"},
+        Rejection{.expression = "[,]",
+                  .needle = ",",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `,`"},
+        Rejection{.expression = "[..]",
+                  .needle = "]",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `]`"},
+        Rejection{.expression = "f(,)",
+                  .needle = ",",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `,`"},
+        Rejection{.expression = "f(a b)",
+                  .needle = "b",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `,` or `)`, found a name"},
+        Rejection{.expression = "f(a",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `,` or `)`, found the end of the file"},
+        Rejection{.expression = "a.",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected a name, found the end of the file"},
+        Rejection{.expression = "a.1",
+                  .needle = "1",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected a name, found a literal"},
+        Rejection{.expression = "f().type",
+                  .needle = "type",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected a name, found `type`"},
+        Rejection{.expression = ".",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected a name, found the end of the file"},
+        Rejection{.expression = "-",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found the end of the file"},
+        Rejection{.expression = "!",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found the end of the file"},
+        Rejection{.expression = "if",
+                  .needle = "if",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `if`"},
+        Rejection{.expression = "let",
+                  .needle = "let",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `let`"},
+        Rejection{.expression = "a +",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found the end of the file"},
+        Rejection{.expression = "a || || b",
+                  .needle = "||",
+                  .occurrence = 1,
+                  .items = 2,
+                  .message = "expected an expression, found `||`"},
+        Rejection{.expression = "a catch",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found the end of the file"},
+        Rejection{.expression = "a catch |e",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `|`, found the end of the file"},
+        Rejection{.expression = "a catch |e 0",
+                  .needle = "0",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `|`, found a literal"},
+        Rejection{.expression = "a catch || 0",
+                  .needle = "||",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `||`"},
+        Rejection{.expression = "a = b",
+                  .needle = "=",
+                  .occurrence = 1,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found `=`"},
+        Rejection{.expression = "a b",
+                  .needle = "b",
+                  .occurrence = 0,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found a name"},
+        Rejection{.expression = "a; b",
+                  .needle = ";",
+                  .occurrence = 0,
+                  .items = 3,
+                  .message = "expected a line break or the end of the file, found `;`"},
+        Rejection{.expression = "(a",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `)`, found the end of the file"},
+        Rejection{.expression = "S { x }",
+                  .needle = "}",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `:`, found `}`"},
+        Rejection{.expression = "S { 1: 2 }",
+                  .needle = "1",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected a name, found a literal"},
+        Rejection{.expression = "S { x: }",
+                  .needle = "}",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected an expression, found `}`"},
+        Rejection{.expression = "S { x: 1 y: 2 }",
+                  .needle = "y",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `,`, a line break or `}`, found a name"},
+        Rejection{.expression = "S { x: 1,, }",
+                  .needle = ",",
+                  .occurrence = 1,
+                  .items = 2,
+                  .message = "expected a name, found `,`"},
+        Rejection{.expression = "S { x: 1",
+                  .needle = "",
+                  .occurrence = 0,
+                  .items = 2,
+                  .message = "expected `,`, a line break or `}`, found the end of the file"},
     };
     for (const Rejection& row : rows) {
         expect_rejected(row, nex::kUnexpectedToken);
@@ -723,63 +913,105 @@ TEST(ExpressionRejected, ALineBreakWhereTheGrammarWantsNone) {
     EXPECT_EQ(line_at(trailing, span_of(trailing.result.diagnostics.front()).begin), 1U);
 }
 
-TEST(ExpressionRejected, AMalformedTokenIsOneLexicalDiagnosticAtItsLine) {
-    // `a & b`: the lexer reports NX0101 at the & (line 2 after the import). Until recovery lands
-    // (step 10) the parser also reports the error token as a token that cannot continue, at the
-    // same place: that second diagnostic is temporary, and the order is lexical first.
+// TEMPORARY (step 10): a malformed token is reported by the lexer (NX0101), and until the parser
+// recovers from it (step 10) the parser reports the same token again as one that cannot continue
+// (NX0102). A malformed token in an operand position is checked here in exactly that form: the
+// pair, in that order, at the same offset. Step 10 removes the second diagnostic and this test
+// changes with it.
+struct Malformed {
+    std::string_view expression;
+    std::string_view needle;
+    std::string_view expected;
+};
+
+void expect_malformed_pair_in(const Parsed& parsed, const Malformed& row, std::uint32_t offset) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
+    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
+    EXPECT_EQ(lexical.code, nex::codes::kMalformedToken);
+    EXPECT_EQ(syntax.code, nex::kUnexpectedToken);
+    EXPECT_EQ(syntax.message,
+              "expected " + std::string{row.expected} + ", found a malformed token");
+    EXPECT_EQ(span_of(lexical).begin, offset);
+    EXPECT_EQ(span_of(syntax).begin, offset);
+    EXPECT_EQ(line_at(parsed, offset), 2U);
+}
+
+void expect_malformed_pair(const Malformed& row) {
+    const std::string source = "import a\nconst c = " + std::string{row.expression};
+    const std::size_t at = source.find(row.needle);
     for (const Variant variant : kVariants) {
-        const std::string source = "import a\nconst c = a & b";
-        const Parsed parsed = parse_checked(in_variant(source, variant));
-        ASSERT_GE(parsed.result.diagnostics.size(), 1U);
-        const nex::Diagnostic& first = parsed.result.diagnostics.front();
-        EXPECT_EQ(first.code, nex::codes::kMalformedToken);
-        EXPECT_EQ(span_of(first).begin, offset_in(source, source.find('&'), variant));
-        EXPECT_EQ(line_at(parsed, span_of(first).begin), 2U);
-        for (const nex::Diagnostic& other : std::span{parsed.result.diagnostics}.subspan(1)) {
-            EXPECT_EQ(other.code, nex::kUnexpectedToken);
-            EXPECT_EQ(span_of(other).begin, span_of(first).begin);
-        }
+        SCOPED_TRACE(std::string{row.expression});
+        expect_malformed_pair_in(parse_checked(in_variant(source, variant)), row,
+                                 offset_in(source, at, variant));
     }
+}
+
+TEST(ExpressionRejected, TemporaryAMalformedTokenAfterAnOperandIsNx0101ThenNx0102) {
+    const Malformed row{
+        .expression = "a & b", .needle = "&", .expected = "a line break or the end of the file"};
+    expect_malformed_pair(row);
+}
+
+TEST(ExpressionRejected, TemporaryAMalformedTokenWhereAnOperandIsWantedIsNx0101ThenNx0102) {
+    const std::array rows{
+        Malformed{.expression = "a + $", .needle = "$", .expected = "an expression"},
+        Malformed{.expression = "f($)", .needle = "$", .expected = "an expression"},
+        Malformed{.expression = "[$]", .needle = "$", .expected = "an expression"},
+        Malformed{.expression = "x[$]", .needle = "$", .expected = "an expression"},
+    };
+    for (const Malformed& row : rows) {
+        expect_malformed_pair(row);
+    }
+}
+
+struct NotAConstant {
+    std::string_view source;
+    std::string_view needle;
+    std::string_view message;
+};
+
+void expect_not_a_constant(const NotAConstant& row) {
+    SCOPED_TRACE(std::string{row.source});
+    const Parsed parsed = parse_checked(std::string{row.source});
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
+    EXPECT_EQ(diagnostic.message, row.message);
+    const std::size_t at = row.needle.empty() ? row.source.size() : row.source.rfind(row.needle);
+    EXPECT_EQ(span_of(diagnostic).begin, at);
 }
 
 TEST(ExpressionRejected, ConstantsThatAreNotConstants) {
     const std::array rows{
-        // const n: a constant needs an initializer. The error is at the end of the file.
-        Rejection{.expression = "n", .needle = "", .occurrence = 0},
+        NotAConstant{.source = "const = 1", .needle = "=", .message = "expected a name, found `=`"},
+        NotAConstant{
+            .source = "const n: = 1", .needle = "=", .message = "expected a type, found `=`"},
+        NotAConstant{
+            .source = "const n 1", .needle = "1", .message = "expected `=`, found a literal"},
+        NotAConstant{.source = "const n =",
+                     .needle = "",
+                     .message = "expected an expression, found the end of the file"},
+        NotAConstant{.source = "const n = 1 2",
+                     .needle = "2",
+                     .message = "expected a line break or the end of the file, found a literal"},
+        NotAConstant{.source = "pub const",
+                     .needle = "",
+                     .message = "expected a name, found the end of the file"},
+        NotAConstant{
+            .source = "const 1 = 2", .needle = "1", .message = "expected a name, found a literal"},
+        NotAConstant{.source = "const type = 1",
+                     .needle = "type",
+                     .message = "expected a name, found `type`"},
+        NotAConstant{.source = "const n: u8 u8 = 1",
+                     .needle = "u8 =",
+                     .message = "expected `=`, found a name"},
+        NotAConstant{.source = "const n",
+                     .needle = "",
+                     .message = "expected `=`, found the end of the file"},
     };
-    for (const Rejection& row : rows) {
-        const std::string source = "import a\nconst " + std::string{row.expression};
-        const Parsed parsed = parse_checked(source);
-        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-        EXPECT_EQ(parsed.result.diagnostics.front().code, nex::kUnexpectedToken);
-        EXPECT_EQ(span_of(parsed.result.diagnostics.front()).begin, source.size());
-        EXPECT_EQ(line_at(parsed, span_of(parsed.result.diagnostics.front()).begin), 2U);
-    }
-
-    struct Bad {
-        std::string_view source;
-        std::string_view needle;
-    };
-
-    const std::array bad{
-        Bad{.source = "const = 1", .needle = "="},
-        Bad{.source = "const n: = 1", .needle = "="},
-        Bad{.source = "const n 1", .needle = "1"},
-        Bad{.source = "const n =", .needle = ""},
-        Bad{.source = "const n = 1 2", .needle = "2"},
-        Bad{.source = "pub const", .needle = ""},
-        Bad{.source = "const 1 = 2", .needle = "1"},
-        Bad{.source = "const type = 1", .needle = "type"},
-        Bad{.source = "const n: u8 u8 = 1", .needle = "u8 ="},
-    };
-    for (const Bad& row : bad) {
-        SCOPED_TRACE(std::string{row.source});
-        const Parsed parsed = parse_checked(std::string{row.source});
-        ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-        EXPECT_EQ(parsed.result.diagnostics.front().code, nex::kUnexpectedToken);
-        const std::size_t at =
-            row.needle.empty() ? row.source.size() : row.source.rfind(row.needle);
-        EXPECT_EQ(span_of(parsed.result.diagnostics.front()).begin, at);
+    for (const NotAConstant& row : rows) {
+        expect_not_a_constant(row);
     }
 }
 
