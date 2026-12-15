@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <random>
 #include <string>
@@ -467,6 +468,76 @@ constexpr std::array kSoupPieces{
     "fn",       "pub",    "struct",    "const",  "import", "type",   "@",         "impl",
     "comptime", "enum",   "interface", "(",      "(",      "[",      ",",         "+",
 };
+
+// One spelling of every kind of token that a source can spell (every kind but nl and eof): the soup
+// pieces below, and the compound assignments that they leave out. Each is lexed, and the kind that
+// the lexer gives it is the key, so the table cannot name a kind wrongly.
+[[nodiscard]] std::map<Kind, std::string> spelling_of_each_kind() {
+    std::map<Kind, std::string> spellings;
+    const auto add = [&spellings](std::string_view word) {
+        const Lexed lexed = lex_with(std::string{word}, true);
+        spellings.try_emplace(lexed.tokens.front().kind, std::string{word});
+    };
+    for (const std::string_view piece : kSoupPieces) {
+        add(piece);
+    }
+    for (const std::string_view piece : {"-=", "*=", "/=", "%="}) {
+        add(piece);
+    }
+    return spellings;
+}
+
+[[nodiscard]] constexpr bool starts_an_item(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::kw_pub:
+        case Kind::kw_fn:
+        case Kind::kw_struct:
+        case Kind::kw_enum:
+        case Kind::kw_interface:
+        case Kind::kw_impl:
+        case Kind::kw_import:
+        case Kind::kw_type:
+        case Kind::kw_const:
+        case Kind::kw_comptime:
+        case Kind::at:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The rule is keyed on the kind of the next token alone: of every kind there is, exactly the eleven
+// item starters recover. Each other kind, whatever it is (a keyword, a name, a literal, a bracket,
+// an operator, a malformed token), leaves a break inside ( and after a continuation token as the
+// five rules have it: no nl, no counted break.
+TEST(LexerRecovery, EveryKindOfTokenThatIsNotAnItemStarterLeavesTheBreakAlone) {
+    const std::map<Kind, std::string> spellings = spelling_of_each_kind();
+    std::size_t checked = 0;
+    std::size_t starters = 0;
+    for (int value = 0; value <= static_cast<int>(Kind::eof); ++value) {
+        const auto kind = static_cast<Kind>(value);
+        if (kind == Kind::nl || kind == Kind::eof) {
+            continue;
+        }
+        ASSERT_TRUE(spellings.contains(kind)) << "no spelling for token kind " << value;
+        const std::string& word = spellings.at(kind);
+        SCOPED_TRACE(word);
+        if (starts_an_item(kind)) {
+            ++starters;
+            EXPECT_EQ(lex_with("f(\n" + word + " x", true).stats.recovery_breaks, 1U);
+            EXPECT_EQ(lex_with("a +\n" + word + " x", true).stats.recovery_breaks, 1U);
+            continue;
+        }
+        ++checked;
+        for (const std::string& text : {"f(\n" + word + " x", "a +\n" + word + " x"}) {
+            const Lexed lexed = lex_with(text, true);
+            EXPECT_EQ(lexed.stats.recovery_breaks, 0U) << text;
+            EXPECT_EQ(std::ranges::count(lexed.tokens, Kind::nl, &Token::kind), 0) << text;
+        }
+    }
+    EXPECT_EQ(starters, 11U);
+    EXPECT_EQ(checked, 60U);
+}
 
 constexpr std::array kSoupSeparators{" ",  " ",    " ",       "\n",         "\n",
                                      "\n", "\n\n", " // c\n", " /* c\n*/ ", " /* c */ "};

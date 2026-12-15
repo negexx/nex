@@ -2243,13 +2243,19 @@ void add_separator(std::mt19937_64& rng, std::vector<Piece>& pieces) {
 
 // For each token of the lexer that is not an nl, whether an nl comes directly before it. The
 // oracle knows the five rules and not recovery rule R (lexer_recovery_test.cpp), whose item keyword
-// the atoms include ("@"), so the lexer runs with the rule off.
+// the atoms include ("@"), so the flags are those of the stream with the rule off. What holds for
+// every file (the file, the one eof, the token extents, the placement of the nl tokens) is checked
+// on the stream with the rule on, which lex_text lexes, and on the stream with the rule off.
 [[nodiscard]] std::vector<bool> lexed_nl_flags(const std::string& text) {
     std::vector<bool> flags;
     bool after_nl = false;
+    static_cast<void>(lex_text(text));
     const auto fixture = nex_test::make_fixture(text);
     const nex::LexResult result =
         nex::lex(fixture.map, fixture.id, nex::LexOptions{.recovery = false}).value();
+    EXPECT_EQ(std::ranges::count(result.tokens, Kind::eof, &Token::kind), 1) << hex(text);
+    expect_token_extents(result.tokens, text.size());
+    expect_nl_placement(result.tokens);
     for (const Token& token : result.tokens) {
         if (token.kind == Kind::eof) {
             continue;
