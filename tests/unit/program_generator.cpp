@@ -357,7 +357,9 @@ constexpr auto kFloats =
 constexpr auto kStrings = std::to_array<std::string_view>(
     {"\"s\"", R"("say \"hi\"")", R"("line\n\t\r\0\\")", "\"\"", "\"caf\xC3\xA9 \xE2\x82\xAC\""});
 constexpr auto kCompare = std::to_array<std::string_view>({"==", "!=", "<", "<=", ">", ">="});
-constexpr auto kAssign = std::to_array<std::string_view>({"=", "+=", "-=", "*=", "/=", "%="});
+// The five compound assignments. A plain `=` is drawn apart from them, so that each of the five is
+// used as often as the floor of the coverage test asks.
+constexpr auto kCompoundAssign = std::to_array<std::string_view>({"+=", "-=", "*=", "/=", "%="});
 constexpr auto kOrOperators = std::to_array<std::string_view>({"||"});
 constexpr auto kAndOperators = std::to_array<std::string_view>({"&&"});
 constexpr auto kAddOperators = std::to_array<std::string_view>({"+", "-"});
@@ -1252,7 +1254,7 @@ private:
             }
             return;
         }
-        switch (rng_.get().choose({20, 5, 12, 10, 8, 7, 4, 3, 4, 27})) {
+        switch (rng_.get().choose({20, 5, 18, 10, 8, 7, 4, 3, 4, 27})) {
             case 0:
                 binding(out, ctx);
                 break;
@@ -1314,7 +1316,8 @@ private:
         use(Prod::assign_op);
         out.sym(Sym::postfix_expr,
                 Ctx{.depth = deeper(ctx.depth), .head = false, .tail = Tail::place});
-        out.tok(std::string{rng_.get().pick(kAssign)});
+        out.tok(rng_.get().chance(10) ? std::string{"="}
+                                      : std::string{rng_.get().pick(kCompoundAssign)});
         out.sym(Sym::expr, nested(ctx));
     }
 

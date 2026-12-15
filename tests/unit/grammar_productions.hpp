@@ -335,7 +335,8 @@ static_assert(static_cast<std::size_t>(Production::attr_arg) + 1 == kProductionC
     return static_cast<std::size_t>(production);
 }
 
-[[nodiscard]] constexpr const ProductionInfo& info_of(Production production) noexcept {
+// Not noexcept: `at` throws on an index that no enumerator has.
+[[nodiscard]] constexpr const ProductionInfo& info_of(Production production) {
     return kProductions.at(index_of(production));
 }
 

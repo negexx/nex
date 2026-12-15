@@ -10,9 +10,11 @@
 // line breaks, within the newline rules of the reference: a line break only where the grammar
 // takes an NL, after a continuation token, or inside ( or [.
 //
-// The bounds. One item (a declaration, with everything in it) is derived from at most
-// kMaxNodesPerItem node-creating expansions: past that the derivation takes only the smallest
-// alternative of each rule, so the item ends. A recursive nonterminal (an expression, a type, a
+// The bounds. One item (a declaration, with everything in it) is derived from about
+// kMaxNodesPerItem node-creating expansions, plus the finishing expansions: past the budget the
+// derivation takes only the smallest alternative of each rule, so the item ends, and those few
+// expansions come after the 200. The test allows a quarter more (250); the largest item of its
+// 2,000 programs uses 214. A recursive nonterminal (an expression, a type, a
 // pattern, a block) opens at most kMaxDepth levels inside the item; the item itself is level 0.
 // A program has 1 to kMaxItemsPerProgram items (six weights, so the small counts are the more
 // common ones).

@@ -118,7 +118,9 @@ namespace examples {
                    r_brace}),
         lexer_row(Production::bom, mark + "let", {kw_let}),
         lexer_row(Production::whitespace, "a \t b", {ident, ident}),
-        // The two forms of the row are the two spellings of a line break: LF, and CR LF.
+        // The two forms of the row are the two spellings of a line break: LF, and CR LF. The rows
+        // of line_break, lf, cr and nl are one text, and only the form of the run (CR LF) tells
+        // them apart; that is as far as the lexer lets a test see these four productions.
         lexer_row(Production::line_break, "a\nb", {ident, nl, ident}),
         lexer_row(Production::ht, "a\tb", {ident, ident}),
         lexer_row(Production::lf, "a\nb", {ident, nl, ident}),
@@ -240,9 +242,12 @@ namespace examples {
         parser_row(Production::params, params, "a: u8, edit b: u8,"),
         parser_row(Production::param, params, "read src: View<u8>"),
         parser_row(Production::access_mode, params, "read a: u8, edit b: u8, take c: u8"),
-        parser_row(Production::receiver_mode, struct_member, "static fn make() { }"),
+        parser_row(Production::receiver_mode, struct_member,
+                   "static fn make() { }\n    read fn m() { }\n    edit fn e() { }\n"
+                   "    take fn t() { }"),
         parser_row(Production::result, signature_tail, "-> usize"),
         parser_row(Production::from_clause, signature_tail, "-> View<u8> from input"),
+        parser_row(Production::from_clause, signature_tail, "-> View<u8> from self"),
         parser_row(Production::throws_clause, signature_tail, "throws(IoError)"),
         parser_row(Production::generics, generics, "<T: Ordered + Copy, U,>"),
         parser_row(Production::generic_param, generics, "<T: Ordered>"),
@@ -259,11 +264,12 @@ namespace examples {
     using enum Context;
     return {
         parser_row(Production::block, body, "{\n    let inner = 1\n}"),
-        parser_row(Production::statement, body, "f()\nlet a = 1\n_ = g()"),
+        parser_row(Production::statement, body,
+                   "f()\nlet a = 1\n_ = g()\ncomptime assert(a > 0)\n{\n    let b = 2\n}"),
         parser_row(Production::binding_stmt, body, "let count = usize(input[0])\nvar n: u8 = 1"),
         parser_row(Production::discard_stmt, body, "_ = save()?"),
         parser_row(Production::assignment_stmt, body, "dst[i] = a[i] + b[i]"),
-        parser_row(Production::place, body, "self.count = count"),
+        parser_row(Production::place, body, "self.count = count\nname = 1\nitems[i] = 2"),
         parser_row(Production::assign_op, body, "a = 1\na += 1\na -= 1\na *= 1\na /= 1\na %= 1"),
         parser_row(Production::if_stmt, body,
                    "if count > body.len {\n    throw .truncated\n} else if count == 0 {\n"
@@ -308,8 +314,11 @@ namespace examples {
         parser_row(Production::arm, body,
                    "match r {\n    .ok(data) => print(data.len),\n"
                    "    .err(err) => print(err)\n}"),
-        parser_row(Production::pattern, pattern, "_"),
-        parser_row(Production::case_pattern, pattern, "Lookup.found(.some(x), _)"),
+        // The fragment is followed by `=> 1`, so each arm but the last gives its own.
+        parser_row(Production::pattern, pattern,
+                   "_ => 1\n        value => 2\n        .none => 3\n        .ok(data)"),
+        parser_row(Production::case_pattern, pattern,
+                   "Lookup.found(.some(x), _) => 1\n        .ok(data,) => 2\n        .missing"),
         parser_row(Production::attribute, attribute, "@repr(C)"),
         parser_row(Production::attr_arg, attribute, "@a(b.c, 1, \"s\")"),
     };

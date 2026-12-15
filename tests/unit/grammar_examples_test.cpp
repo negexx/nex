@@ -155,6 +155,17 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
 
 // ----- Checking an example -----
 
+// The kinds as a list of their numbers in the enumeration (token.hpp has no names), for a failure
+// message.
+[[nodiscard]] std::string kinds_text(const std::vector<nex::TokenKind>& kinds) {
+    std::string text = "[";
+    for (const nex::TokenKind kind : kinds) {
+        text += text.size() > 1 ? ", " : "";
+        text += std::to_string(std::to_underlying(kind));
+    }
+    return text + "]";
+}
+
 [[nodiscard]] std::vector<std::string> lexer_problems(const Example& example, std::string text) {
     std::vector<std::string> problems;
     const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
@@ -169,8 +180,9 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
         kinds.pop_back();
     }
     if (kinds != example.tokens) {
-        problems.push_back(
-            std::format("{} token kinds, expected {}", kinds.size(), example.tokens.size()));
+        problems.push_back(std::format("{} token kinds, expected {}: got {}, expected {}",
+                                       kinds.size(), example.tokens.size(), kinds_text(kinds),
+                                       kinds_text(example.tokens)));
     }
     return problems;
 }
@@ -197,6 +209,43 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
         return lexer_problems(example, nex_test::in_form(example.fragment, form));
     }
     return parser_problems(nex_test::in_form(nex_test::program_of(example), form));
+}
+
+// Whether the row's fragment is in its program, and not decoration. A lexer row is lexed as the
+// program: it must give tokens, and every token must lie in the byte range of the fragment. A
+// parser row is parsed with and without its fragment: the tree or the diagnostics must differ, so
+// the fragment is what the parser read. A fragment that changes neither is a comment, or is not
+// there.
+[[nodiscard]] std::vector<std::string> exercise_problems(const Example& example) {
+    const nex_test::Wrapper& wrapper =
+        nex_test::kWrappers.at(static_cast<std::size_t>(example.context));
+    const std::string program = nex_test::program_of(example);
+    const nex_test::Fixture fixture = nex_test::make_fixture(program);
+    if (info_of(example.production).layer == Layer::lexer) {
+        const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
+        const std::size_t first = wrapper.before.size();
+        const std::size_t last = first + example.fragment.size();
+        std::vector<std::string> problems;
+        if (tokens.size() < 2) {
+            problems.emplace_back("the program has no token");
+        }
+        for (const nex::Token& token : tokens) {
+            if (token.begin < first || token.end > last) {
+                problems.emplace_back("a token lies outside the fragment");
+            }
+        }
+        return problems;
+    }
+    const nex::ParseResult with = nex::parse(fixture.map, fixture.id).value();
+    const nex_test::Fixture bare =
+        nex_test::make_fixture(std::string{wrapper.before} + std::string{wrapper.after});
+    const nex::ParseResult without = nex::parse(bare.map, bare.id).value();
+    if (nex_test::digest(with.tree) == nex_test::digest(without.tree) &&
+        nex_test::diagnostics_digest(with.diagnostics) ==
+            nex_test::diagnostics_digest(without.diagnostics)) {
+        return {"the program parses the same without the fragment"};
+    }
+    return {};
 }
 
 [[nodiscard]] std::string joined(const std::vector<std::string>& problems) {
@@ -257,10 +306,10 @@ TEST(GrammarExamples, EveryProductionHasAnExampleOfItsOwnKind) {
     }
 }
 
-TEST(GrammarExamples, TheProgramOfARowHoldsItsFragment) {
+TEST(GrammarExamples, EveryRowExercisesItsProduction) {
     for (const Example& row : nex_test::grammar_examples()) {
-        EXPECT_TRUE(nex_test::program_of(row).contains(row.fragment))
-            << info_of(row.production).name;
+        SCOPED_TRACE(std::string{info_of(row.production).name});
+        EXPECT_EQ(joined(exercise_problems(row)), "");
     }
 }
 
@@ -316,6 +365,35 @@ TEST(GrammarHarness, ASyntaxErrorIsReported) {
     const std::vector<std::string> problems = example_problems(wrong, nex_test::kForms[0]);
     ASSERT_FALSE(problems.empty());
     EXPECT_TRUE(problems.front().starts_with("NX0102"));
+}
+
+TEST(GrammarHarness, AFragmentThatTheParserDoesNotReadIsReported) {
+    const Example comment =
+        nex_test::examples::parser_row(Production::item, Context::module, "// nothing");
+    EXPECT_FALSE(exercise_problems(comment).empty());
+    const Example item =
+        nex_test::examples::parser_row(Production::item, Context::module, "const a = 1");
+    EXPECT_TRUE(exercise_problems(item).empty());
+}
+
+TEST(GrammarHarness, ALexerFragmentWithNoTokenIsReported) {
+    const Example empty = nex_test::examples::lexer_row(Production::ident, "", {});
+    EXPECT_FALSE(exercise_problems(empty).empty());
+    const Example comment = nex_test::examples::lexer_row(Production::ident, "// a", {});
+    EXPECT_FALSE(exercise_problems(comment).empty());
+}
+
+TEST(GrammarHarness, ATokenListThatDiffersIsNamedInBothLists) {
+    const Example wrong = nex_test::examples::lexer_row(
+        Production::ident, "a b", {nex::TokenKind::ident, nex::TokenKind::int_lit});
+    const std::vector<std::string> problems = example_problems(wrong, nex_test::kForms[0]);
+    ASSERT_EQ(problems.size(), 1U);
+    const auto ident = std::to_string(std::to_underlying(nex::TokenKind::ident));
+    const auto int_lit = std::to_string(std::to_underlying(nex::TokenKind::int_lit));
+    EXPECT_NE(problems.front().find("got [" + ident + ", " + ident + "]"), std::string::npos)
+        << problems.front();
+    EXPECT_NE(problems.front().find("expected [" + ident + ", " + int_lit + "]"), std::string::npos)
+        << problems.front();
 }
 
 TEST(GrammarHarness, AGoodRowIsNotReported) {
