@@ -436,6 +436,17 @@ struct Outcome {
 // A function takes a DepthGuard where a level of nesting opens, and each recursive function
 // carries the misc-no-recursion suppression line that cpp-style.md lists. The convention is in
 // parser_depth.hpp.
+//
+// Stack frames. A nest of 256 levels keeps one frame of each function of its cycle alive for each
+// level, so the size of those frames is the stack that a deep input takes. A Debug build gives
+// every local and every temporary of a function its own slot, and a slot is there for the whole
+// call, whichever branch runs. So the recursive functions hold only what must live across the
+// recursive call (the guard, the list being gathered, the results of the calls) and the code that
+// does not recurse is in small functions that they call: the node a construct ends with, the
+// report of an error, the separator of a list. A helper that called a function of a cycle would be
+// in the cycle itself and would need the suppression and a row in kSuppressedFunctions: these call
+// none. The depth tests parse nests of the limit on the default stack, so a frame that grows too
+// much crashes them.
 class Parser {
 public:
     Parser(std::string_view text, std::span<const Token> tokens, FileId file,
@@ -637,6 +648,16 @@ private:
                           .help = std::nullopt};
     }
 
+    // The failure of a nest that has more than the limit of levels, at the token at the cursor or
+    // at a token that was read before.
+    [[nodiscard]] std::unexpected<Stop> report_too_deep() {
+        return report(Problem::nesting_too_deep, cursor_.peek());
+    }
+
+    [[nodiscard]] std::unexpected<Stop> report_too_deep(const Token& token) {
+        return report(Problem::nesting_too_deep, token);
+    }
+
     // The text of a token, from the source.
     [[nodiscard]] std::string_view spelling(const Token& token) const noexcept {
         return text_.substr(token.begin, token.end - token.begin);
@@ -667,6 +688,12 @@ private:
             return report(Problem::unexpected_token, token, what);
         }
         return cursor_.advance();
+    }
+
+    // expect() for a caller that needs nothing but whether the token was there, so that the token
+    // is not a slot of its frame.
+    [[nodiscard]] bool consume(Kind kind, std::string_view what) {
+        return expect(kind, what).has_value();
     }
 
     // Consumes the > that closes a type argument list. A >= is split: its > closes the list and
@@ -1781,13 +1808,8 @@ private:
             }
             return finish_array_type(first.begin, *element);
         }
-        if (first.kind == Kind::error) {
-            // A malformed token stands for one type.
-            cursor_.advance();
-            return tree_.add(TypeNode{.span = token_range(first), .data = ErrorType{}});
-        }
         if (first.kind != Kind::ident) {
-            return report(Problem::unexpected_token, first, kExpectedType);
+            return parse_leaf_type(first);
         }
         const Parsed<Path> path = parse_path(PathEnd::whole);
         if (!path) {
@@ -1811,10 +1833,25 @@ private:
                 return stop();
             }
         }
+        return make_named_type(first.begin, *path, type_args.elements());
+    }
+
+    // The types that no name starts: a malformed token, which stands for one type, and every other
+    // token, which is not the start of a type. Out of the recursion (see "Stack frames").
+    [[nodiscard]] Parsed<TypeId> parse_leaf_type(const Token& first) {
+        if (first.kind == Kind::error) {
+            cursor_.advance();
+            return tree_.add(TypeNode{.span = token_range(first), .data = ErrorType{}});
+        }
+        return report(Problem::unexpected_token, first, kExpectedType);
+    }
+
+    // The node of a named type with its arguments, which are the elements gathered so far.
+    [[nodiscard]] TypeId make_named_type(std::uint32_t begin, const Path& path,
+                                         std::span<const TypeId> type_args) {
         return tree_.add(TypeNode{
-            .span = range_from(first.begin),
-            .data = NamedType{.path = *path,
-                              .type_args = tree_.add_list<TypeArgKind>(type_args.elements())}});
+            .span = range_from(begin),
+            .data = NamedType{.path = path, .type_args = tree_.add_list<TypeArgKind>(type_args)}});
     }
 
     // The rest of an array type after its element: ";" expr "]".
@@ -1851,7 +1888,7 @@ private:
     [[nodiscard]] Parsed<ExprId> parse_expression(StructLiterals literals) {
         const DepthGuard guard{depth_, DepthSite::expression};
         if (guard.too_deep()) {
-            return report(Problem::nesting_too_deep, cursor_.peek());
+            return report_too_deep();
         }
         return parse_binary(literals);
     }
@@ -1877,33 +1914,28 @@ private:
         ExprId operand = *first;
         bool closed_by_block = false;
         while (true) {
-            const Token token = cursor_.peek();
-            const std::optional<Infix> infix = infix_of(token.kind);
-            if (!infix) {
-                return reduce_all(pending, operand);
-            }
-            if (closed_by_block && infix->level > Precedence::fallback) {
-                return report(Problem::unexpected_token, token,
-                              "`catch`, a comparison, `&&`, `||` or the end of the expression");
-            }
-            const Parsed<ExprId> reduced = reduce_for(pending, operand, *infix, token);
-            if (!reduced) {
-                return stop();
-            }
-            cursor_.advance();
-            Pending waiting{.lhs = *reduced, .infix = *infix, .capture = std::nullopt};
-            if (!infix->op) {
-                const Parsed<std::optional<ExprId>> closed = parse_catch_head(waiting);
-                if (!closed) {
+            switch (binary_step(pending, operand, closed_by_block)) {
+                case BinaryStep::finished:
+                    return operand;
+                case BinaryStep::failed:
                     return stop();
+                case BinaryStep::catch_waits: {
+                    const Parsed<std::optional<ExprId>> closed =
+                        parse_catch_head(pending.entries.at(pending.size));
+                    if (!closed) {
+                        return stop();
+                    }
+                    if (closed->has_value()) {
+                        operand = **closed;
+                        closed_by_block = true;
+                        continue;
+                    }
+                    break;
                 }
-                if (closed->has_value()) {
-                    operand = **closed;
-                    closed_by_block = true;
-                    continue;
-                }
+                case BinaryStep::operator_waits:
+                    break;
             }
-            pending.entries.at(pending.size++) = waiting;
+            ++pending.size;
             const Parsed<ExprId> next = parse_unary(literals);
             if (!next) {
                 return stop();
@@ -1911,6 +1943,40 @@ private:
             operand = *next;
             closed_by_block = false;
         }
+    }
+
+    // What the loop of parse_binary does next, after an operand.
+    enum class BinaryStep : std::uint8_t { finished, failed, operator_waits, catch_waits };
+
+    // The part of a turn of the loop of parse_binary that reads no operand, so that its frame is
+    // gone when the operand is parsed. At the token after an operand: the end of the expression
+    // (the waiting operators are built, the result is the operand), an error, or an infix operator.
+    // The operator has the operands that bind at least as tight built, is consumed, and waits in
+    // the first free place of the stack, which parse_binary then takes in (operator_waits) or hands
+    // to parse_catch_head first (catch_waits, a catch, whose block handler may complete it).
+    [[nodiscard]] BinaryStep binary_step(PendingOperators& pending, ExprId& operand,
+                                         bool closed_by_block) {
+        const Token token = cursor_.peek();
+        const std::optional<Infix> infix = infix_of(token.kind);
+        if (!infix) {
+            operand = reduce_all(pending, operand);
+            return BinaryStep::finished;
+        }
+        if (closed_by_block && infix->level > Precedence::fallback) {
+            static_cast<void>(
+                report(Problem::unexpected_token, token,
+                       "`catch`, a comparison, `&&`, `||` or the end of the expression"));
+            return BinaryStep::failed;
+        }
+        const Parsed<ExprId> reduced = reduce_for(pending, operand, *infix, token);
+        if (!reduced) {
+            return BinaryStep::failed;
+        }
+        operand = *reduced;
+        cursor_.advance();
+        pending.entries.at(pending.size) =
+            Pending{.lhs = operand, .infix = *infix, .capture = std::nullopt};
+        return infix->op ? BinaryStep::operator_waits : BinaryStep::catch_waits;
     }
 
     // The node of an operator and its two operands. The span runs from the first token of the left
@@ -2012,15 +2078,20 @@ private:
         }
         const DepthGuard guard{depth_, DepthSite::prefix};
         if (guard.too_deep()) {
-            return report(Problem::nesting_too_deep, first);
+            return report_too_deep(first);
         }
         cursor_.advance();
         const Parsed<ExprId> operand = parse_unary(literals);
         if (!operand) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = range_from(first.begin),
-                                  .data = Unary{.op = *op, .operand = *operand}});
+        return make_unary(first.begin, *op, *operand);
+    }
+
+    // The node of a prefix operator and its operand.
+    [[nodiscard]] ExprId make_unary(std::uint32_t begin, UnaryOp op, ExprId operand) {
+        return tree_.add(
+            ExprNode{.span = range_from(begin), .data = Unary{.op = op, .operand = operand}});
     }
 
     // postfix_expr = primary { suffix }. A loop: each suffix wraps what came before.
@@ -2072,18 +2143,22 @@ private:
                 return stop();
             }
             arguments.push(*argument);
-            if (cursor_.peek().kind != Kind::comma) {
+            if (!take_comma()) {
                 break;
             }
-            cursor_.advance();
         }
+        return finish_call(begin, callee, arguments.elements());
+    }
+
+    // The ")" of a call and its node, which holds the arguments gathered.
+    [[nodiscard]] Parsed<ExprId> finish_call(std::uint32_t begin, ExprId callee,
+                                             std::span<const ExprId> arguments) {
         if (!expect(Kind::r_paren, "`,` or `)`")) {
             return stop();
         }
-        return tree_.add(
-            ExprNode{.span = range_from(begin),
-                     .data = Call{.callee = callee,
-                                  .args = tree_.add_list<CallArgKind>(arguments.elements())}});
+        return tree_.add(ExprNode{
+            .span = range_from(begin),
+            .data = Call{.callee = callee, .args = tree_.add_list<CallArgKind>(arguments)}});
     }
 
     // "[" subscript "]". At "[".
@@ -2159,14 +2234,7 @@ private:
         if (test_item_here()) {
             return report(Problem::unexpected_token, first, kExpectedExpression);
         }
-        if (const std::optional<LiteralKind> kind = literal_kind(first.kind)) {
-            cursor_.advance();
-            return tree_.add(ExprNode{.span = token_range(first), .data = Literal{.kind = *kind}});
-        }
         switch (first.kind) {
-            case Kind::kw_self:
-                cursor_.advance();
-                return tree_.add(ExprNode{.span = token_range(first), .data = SelfExpr{}});
             case Kind::dot:
                 return parse_context_case();
             case Kind::ident:
@@ -2177,6 +2245,22 @@ private:
                 return parse_array_literal();
             case Kind::kw_match:
                 return parse_match();
+            default:
+                return parse_leaf_primary(first);
+        }
+    }
+
+    // The primary expressions that hold no other expression: a literal, "self", a malformed token
+    // (one operand, which the lexer reported) and a token that starts none.
+    [[nodiscard]] Parsed<ExprId> parse_leaf_primary(const Token& first) {
+        if (const std::optional<LiteralKind> kind = literal_kind(first.kind)) {
+            cursor_.advance();
+            return tree_.add(ExprNode{.span = token_range(first), .data = Literal{.kind = *kind}});
+        }
+        switch (first.kind) {
+            case Kind::kw_self:
+                cursor_.advance();
+                return tree_.add(ExprNode{.span = token_range(first), .data = SelfExpr{}});
             case Kind::error:
                 // A malformed token stands for one operand, and the lexer reported it.
                 cursor_.advance();
@@ -2210,8 +2294,11 @@ private:
         if (literals == StructLiterals::allowed && cursor_.peek().kind == Kind::l_brace) {
             return parse_struct_literal(first.begin, *path);
         }
-        return tree_.add(
-            ExprNode{.span = range_from(first.begin), .data = PathExpr{.path = *path}});
+        return make_path_expr(first.begin, *path);
+    }
+
+    [[nodiscard]] ExprId make_path_expr(std::uint32_t begin, const Path& path) {
+        return tree_.add(ExprNode{.span = range_from(begin), .data = PathExpr{.path = path}});
     }
 
     // struct_literal = path "{" [ field_init { list_sep field_init } [ list_sep ] ] "}", after the
@@ -2225,8 +2312,8 @@ private:
             if (ends_body_at_start()) {
                 return report_unclosed_body();
             }
-            const Parsed<Token> name = expect_name();
-            if (!name || !expect(Kind::colon, "`:`")) {
+            const Parsed<Token> name = parse_field_label();
+            if (!name) {
                 return stop();
             }
             const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
@@ -2234,60 +2321,96 @@ private:
                 return stop();
             }
             fields.push(FieldInit{.name = token_span(*name), .value = *value});
-            const Kind separator = cursor_.peek().kind;
-            if (separator != Kind::comma && separator != Kind::nl) {
+            if (!take_list_separator()) {
                 break;
             }
-            cursor_.advance();
         }
+        return finish_struct_literal(begin, path, fields.elements());
+    }
+
+    // IDENT ":", the label of a field. Out of the recursion (see "Stack frames").
+    [[nodiscard]] Parsed<Token> parse_field_label() {
+        const Parsed<Token> name = expect_name();
+        if (!name || !expect(Kind::colon, "`:`")) {
+            return stop();
+        }
+        return name;
+    }
+
+    // The "}" of a struct literal and its node, which holds the fields gathered.
+    [[nodiscard]] Parsed<ExprId> finish_struct_literal(std::uint32_t begin, const Path& path,
+                                                       std::span<const FieldInit> fields) {
         if (!expect(Kind::r_brace, "`,`, a line break or `}`")) {
             return stop();
         }
         return tree_.add(ExprNode{
             .span = range_from(begin),
-            .data = StructLiteral{.path = path,
-                                  .fields = tree_.add_list<FieldInitKind>(fields.elements())}});
+            .data = StructLiteral{.path = path, .fields = tree_.add_list<FieldInitKind>(fields)}});
     }
 
     // "(" expr ")". At "(". What is inside is an expression of its own: a struct literal is allowed
     // again there, whatever the outside was.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_paren() {
-        const Token open = cursor_.advance();
+        const std::uint32_t begin = cursor_.advance().begin;
         const Parsed<ExprId> inner = parse_expression(StructLiterals::allowed);
-        if (!inner || !expect(Kind::r_paren, "`)`")) {
+        if (!inner || !consume(Kind::r_paren, "`)`")) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = range_from(open.begin), .data = Paren{.inner = *inner}});
+        return make_paren(begin, *inner);
+    }
+
+    [[nodiscard]] ExprId make_paren(std::uint32_t begin, ExprId inner) {
+        return tree_.add(ExprNode{.span = range_from(begin), .data = Paren{.inner = inner}});
     }
 
     // array_literal = "[" [ element { "," element } [ "," ] ] "]", element = expr | ".." expr. At
     // "[".
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_array_literal() {
-        const Token open = cursor_.advance();
+        const std::uint32_t begin = cursor_.advance().begin;
         Gathered<ArrayElement> elements{scratch_elements_};
         while (cursor_.peek().kind != Kind::r_bracket) {
-            const bool spread = cursor_.peek().kind == Kind::dot_dot;
-            if (spread) {
-                cursor_.advance();
-            }
+            const bool spread = take_spread();
             const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
             if (!value) {
                 return stop();
             }
             elements.push(ArrayElement{.value = *value, .spread = spread});
-            if (cursor_.peek().kind != Kind::comma) {
+            if (!take_comma()) {
                 break;
             }
+        }
+        return finish_array_literal(begin, elements.elements());
+    }
+
+    // The ".." before an element, which spreads it: whether there was one.
+    [[nodiscard]] bool take_spread() {
+        const bool spread = cursor_.peek().kind == Kind::dot_dot;
+        if (spread) {
             cursor_.advance();
         }
+        return spread;
+    }
+
+    // A comma that separates the elements of a list: whether there was one.
+    [[nodiscard]] bool take_comma() {
+        if (cursor_.peek().kind != Kind::comma) {
+            return false;
+        }
+        cursor_.advance();
+        return true;
+    }
+
+    // The "]" of an array literal and its node, which holds the elements gathered.
+    [[nodiscard]] Parsed<ExprId> finish_array_literal(std::uint32_t begin,
+                                                      std::span<const ArrayElement> elements) {
         if (!expect(Kind::r_bracket, "`,` or `]`")) {
             return stop();
         }
-        return tree_.add(ExprNode{.span = range_from(open.begin),
-                                  .data = ArrayLiteral{.elements = tree_.add_list<ArrayElementKind>(
-                                                           elements.elements())}});
+        return tree_.add(
+            ExprNode{.span = range_from(begin),
+                     .data = ArrayLiteral{.elements = tree_.add_list<ArrayElementKind>(elements)}});
     }
 
     // ----- Match and patterns -----
@@ -2299,9 +2422,9 @@ private:
     // of the arms are the levels, and each takes its guard.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<ExprId> parse_match() {
-        const Token keyword = cursor_.advance();
+        const std::uint32_t begin = cursor_.advance().begin;
         const Parsed<ExprId> scrutinee = parse_expression(StructLiterals::forbidden);
-        if (!scrutinee || !expect(Kind::l_brace, "`{`")) {
+        if (!scrutinee || !consume(Kind::l_brace, "`{`")) {
             return stop();
         }
         const BodyScope scope{body_, brace_body()};
@@ -2315,17 +2438,36 @@ private:
                 return stop();
             }
             arms.push(*arm);
-            const Token separator = cursor_.peek();
-            if (separator.kind == Kind::comma || separator.kind == Kind::nl) {
-                cursor_.advance();
-            } else if (separator.kind != Kind::r_brace) {
-                return report(Problem::unexpected_token, separator, "`,`, a line break or `}`");
+            if (!take_arm_separator()) {
+                return stop();
             }
         }
+        return finish_match(begin, *scrutinee, arms.elements());
+    }
+
+    // What follows an arm: a comma or a line break, which is consumed, or the "}" that ends the
+    // match. False after the report of anything else.
+    [[nodiscard]] bool take_arm_separator() {
+        const Token separator = cursor_.peek();
+        if (separator.kind == Kind::comma || separator.kind == Kind::nl) {
+            cursor_.advance();
+            return true;
+        }
+        if (separator.kind != Kind::r_brace) {
+            static_cast<void>(
+                report(Problem::unexpected_token, separator, "`,`, a line break or `}`"));
+            return false;
+        }
+        return true;
+    }
+
+    // The "}" of a match and its node, which holds the arms gathered.
+    [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
+                                      std::span<const Arm> arms) {
         cursor_.advance();
-        return tree_.add(ExprNode{.span = range_from(keyword.begin),
-                                  .data = Match{.scrutinee = *scrutinee,
-                                                .arms = tree_.add_list<ArmKind>(arms.elements())}});
+        return tree_.add(
+            ExprNode{.span = range_from(begin),
+                     .data = Match{.scrutinee = scrutinee, .arms = tree_.add_list<ArmKind>(arms)}});
     }
 
     // arm = pattern "=>" ( expr | block ). A block body is a BlockExpr. A struct literal is allowed
@@ -2353,27 +2495,37 @@ private:
         const DepthGuard guard{depth_, DepthSite::pattern};
         const Token first = cursor_.peek();
         if (guard.too_deep()) {
-            return report(Problem::nesting_too_deep, first);
+            return report_too_deep(first);
         }
         if (test_item_here()) {
             return report(Problem::unexpected_token, first, kExpectedPattern);
         }
         switch (first.kind) {
-            case Kind::underscore:
-                cursor_.advance();
-                return tree_.add(
-                    PatternNode{.span = token_range(first), .data = WildcardPattern{}});
             case Kind::dot:
                 return parse_case_pattern(first.begin);
             case Kind::ident:
                 if (cursor_.peek(1).kind == Kind::dot) {
                     return parse_case_pattern(first.begin);
                 }
+                return parse_leaf_pattern(first);
+            default:
+                return parse_leaf_pattern(first);
+        }
+    }
+
+    // The patterns that hold no other pattern: a wildcard, a binding, a malformed token (one
+    // pattern, which the lexer reported) and a token that starts none. Out of the recursion.
+    [[nodiscard]] Parsed<PatternId> parse_leaf_pattern(const Token& first) {
+        switch (first.kind) {
+            case Kind::underscore:
+                cursor_.advance();
+                return tree_.add(
+                    PatternNode{.span = token_range(first), .data = WildcardPattern{}});
+            case Kind::ident:
                 cursor_.advance();
                 return tree_.add(PatternNode{.span = token_range(first),
                                              .data = BindingPattern{.name = token_range(first)}});
             case Kind::error:
-                // A malformed token stands for one pattern.
                 cursor_.advance();
                 return tree_.add(PatternNode{.span = token_range(first), .data = ErrorPattern{}});
             default:
@@ -2450,9 +2602,9 @@ private:
         const DepthGuard guard{depth_, DepthSite::block};
         const Token open = cursor_.peek();
         if (guard.too_deep()) {
-            return report(Problem::nesting_too_deep, open);
+            return report_too_deep(open);
         }
-        if (!expect(Kind::l_brace, "`{`")) {
+        if (!consume(Kind::l_brace, "`{`")) {
             return stop();
         }
         const BodyScope scope{body_, Body::function_body};
@@ -2462,10 +2614,15 @@ private:
                 return stop();
             }
         }
+        return finish_block(open.begin, statements.elements());
+    }
+
+    // The "}" of a block and its node, which holds the statements gathered.
+    [[nodiscard]] StmtId finish_block(std::uint32_t begin, std::span<const StmtId> statements) {
         cursor_.advance();
-        return tree_.add(StmtNode{
-            .span = range_from(open.begin),
-            .data = BlockStmt{.statements = tree_.add_list<StmtListKind>(statements.elements())}});
+        return tree_.add(
+            StmtNode{.span = range_from(begin),
+                     .data = BlockStmt{.statements = tree_.add_list<StmtListKind>(statements)}});
     }
 
     // One step of the loop of a block, which is at a token that is not the closing brace: a line
@@ -2475,26 +2632,44 @@ private:
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] bool parse_block_step(Gathered<StmtId>& statements) {
         const Token first = cursor_.peek();
-        if (first.kind == Kind::nl) {
-            cursor_.advance();
-            return true;
+        if (first.kind == Kind::nl || at_body_end()) {
+            return pass_block_step(first);
         }
-        if (at_body_end()) {
-            static_cast<void>(report_unclosed_body());
-            return false;
-        }
-        const Region region{.first_index = cursor_.index(),
-                            .begin = first.begin,
-                            .mark = tree_.mark(),
-                            .skipped_before = tokens_skipped_};
+        const Region region = region_at(first);
         const std::uint64_t regions_before = error_regions_;
         const Parsed<StmtId> statement = parse_statement();
         if (!statement) {
             return recover_statement(statements, region);
         }
-        statements.push(*statement);
-        // A statement ends at a line break or at the closing brace of the block. The statement is
-        // complete, so it stays: the region starts at the token that follows it.
+        return end_statement(statements, *statement, regions_before);
+    }
+
+    // A step of a block that holds no statement: a line break that no statement ends with is taken.
+    // Where the body ends instead (the end of the file, an item), the step reports it and is false.
+    [[nodiscard]] bool pass_block_step(const Token& first) {
+        if (first.kind == Kind::nl) {
+            cursor_.advance();
+            return true;
+        }
+        static_cast<void>(report_unclosed_body());
+        return false;
+    }
+
+    // The region that starts at a token, which the failed statement that starts there is rolled
+    // back to.
+    [[nodiscard]] Region region_at(const Token& first) const {
+        return Region{.first_index = cursor_.index(),
+                      .begin = first.begin,
+                      .mark = tree_.mark(),
+                      .skipped_before = tokens_skipped_};
+    }
+
+    // What follows a statement that was parsed: the statement is kept, and a line break or the
+    // closing brace of the block must follow it. Anything else is recovered from a region that
+    // starts at the token that follows the statement.
+    [[nodiscard]] bool end_statement(Gathered<StmtId>& statements, StmtId statement,
+                                     std::uint64_t regions_before) {
+        statements.push(statement);
         const Token next = cursor_.peek();
         if (next.kind == Kind::nl) {
             cursor_.advance();
@@ -2504,10 +2679,7 @@ private:
             return true;
         }
         report_separator(next, regions_before, "a line break or `}`");
-        return recover_statement(statements, Region{.first_index = cursor_.index(),
-                                                    .begin = next.begin,
-                                                    .mark = tree_.mark(),
-                                                    .skipped_before = tokens_skipped_});
+        return recover_statement(statements, region_at(next));
     }
 
     // Recovers from a statement that failed: its region becomes an ErrorStmt in the block. False
@@ -2686,9 +2858,16 @@ private:
             last_else = *block;
             break;
         }
+        return make_if_chain(chain.elements(), last_else);
+    }
+
+    // The If nodes of a chain, made from the last part back, each holding the next as its else, and
+    // the first of them. The chain has at least one part.
+    [[nodiscard]] StmtId make_if_chain(std::span<const IfPart> chain,
+                                       std::optional<StmtId> last_else) {
         std::optional<StmtId> link = last_else;
         StmtId outer;
-        for (const IfPart& part : std::views::reverse(chain.elements())) {
+        for (const IfPart& part : std::views::reverse(chain)) {
             outer = tree_.add(StmtNode{.span = range_from(part.begin),
                                        .data = If{.condition = part.condition,
                                                   .then_block = part.then_block,
@@ -2727,18 +2906,12 @@ private:
     // the head: a struct literal is forbidden in both.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_for() {
-        const Token keyword = cursor_.advance();
-        const Token binding = cursor_.peek();
-        if (binding.kind != Kind::ident && binding.kind != Kind::underscore &&
-            binding.kind != Kind::error) {
-            return report(Problem::unexpected_token, binding, "a name or `_`");
-        }
-        cursor_.advance();
-        if (!expect(Kind::kw_in, "`in`")) {
+        const Parsed<ForHead> head = parse_for_head();
+        if (!head) {
             return stop();
         }
         const Parsed<ExprId> from = parse_expression(StructLiterals::forbidden);
-        if (!from || !expect(Kind::dot_dot, "`..`")) {
+        if (!from || !consume(Kind::dot_dot, "`..`")) {
             return stop();
         }
         const Parsed<ExprId> to = parse_expression(StructLiterals::forbidden);
@@ -2749,12 +2922,36 @@ private:
         if (!body) {
             return stop();
         }
-        return tree_.add(StmtNode{.span = range_from(keyword.begin),
-                                  .data = For{.binding = token_range(binding),
-                                              .wildcard = binding.kind == Kind::underscore,
-                                              .from = *from,
-                                              .to = *to,
-                                              .body = *body}});
+        return make_for(*head, *from, *to, *body);
+    }
+
+    // The part of a for before its first expression: "for", the name or "_", and "in".
+    struct ForHead {
+        std::uint32_t begin{};
+        Token binding;
+    };
+
+    [[nodiscard]] Parsed<ForHead> parse_for_head() {
+        const Token keyword = cursor_.advance();
+        const Token binding = cursor_.peek();
+        if (binding.kind != Kind::ident && binding.kind != Kind::underscore &&
+            binding.kind != Kind::error) {
+            return report(Problem::unexpected_token, binding, "a name or `_`");
+        }
+        cursor_.advance();
+        if (!consume(Kind::kw_in, "`in`")) {
+            return stop();
+        }
+        return ForHead{.begin = keyword.begin, .binding = binding};
+    }
+
+    [[nodiscard]] StmtId make_for(const ForHead& head, ExprId from, ExprId to, StmtId body) {
+        return tree_.add(StmtNode{.span = range_from(head.begin),
+                                  .data = For{.binding = token_range(head.binding),
+                                              .wildcard = head.binding.kind == Kind::underscore,
+                                              .from = from,
+                                              .to = to,
+                                              .body = body}});
     }
 
     // A statement that starts with an expression: an assignment, or an expression statement.
@@ -2776,31 +2973,52 @@ private:
             return stop();
         }
         if (const std::optional<AssignOp> op = assign_op_of(cursor_.peek().kind)) {
-            const Token op_token = cursor_.advance();
-            if (!is_place(*expression)) {
-                return error_operands_ != error_operands_before
-                           ? fail_silently()
-                           : report(Problem::not_a_place, op_token);
+            if (!take_assignment_operator(*expression, error_operands_before)) {
+                return stop();
             }
             const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
             if (!value) {
                 return stop();
             }
-            return tree_.add(
-                StmtNode{.span = range_from(first.begin),
-                         .data = Assignment{.place = *expression, .op = *op, .value = *value}});
+            return make_assignment(first.begin, *expression, *op, *value);
         }
+        return end_expression_statement(first, *expression, error_operands_before);
+    }
+
+    // The assignment operator at the cursor, which the place before it must be a place for. False
+    // after the report (or the silent failure) of a place that is not one.
+    [[nodiscard]] bool take_assignment_operator(ExprId place, std::uint64_t error_operands_before) {
+        const Token op_token = cursor_.advance();
+        if (is_place(place)) {
+            return true;
+        }
+        static_cast<void>(error_operands_ != error_operands_before
+                              ? fail_silently()
+                              : report(Problem::not_a_place, op_token));
+        return false;
+    }
+
+    [[nodiscard]] StmtId make_assignment(std::uint32_t begin, ExprId place, AssignOp op,
+                                         ExprId value) {
+        return tree_.add(StmtNode{.span = range_from(begin),
+                                  .data = Assignment{.place = place, .op = op, .value = value}});
+    }
+
+    // The end of a statement that is an expression and no assignment: a line break or "}" must
+    // follow, and the expression must be a call.
+    [[nodiscard]] Parsed<StmtId> end_expression_statement(const Token& first, ExprId expression,
+                                                          std::uint64_t error_operands_before) {
         const Token next = cursor_.peek();
         if (next.kind != Kind::nl && next.kind != Kind::r_brace) {
             return report(Problem::unexpected_token, next, "a line break or `}`");
         }
-        if (!is_call_statement(*expression)) {
+        if (!is_call_statement(expression)) {
             return error_operands_ != error_operands_before
                        ? fail_silently()
                        : report(Problem::expression_statement, first);
         }
         return tree_.add(
-            StmtNode{.span = range_from(first.begin), .data = ExprStmt{.expr = *expression}});
+            StmtNode{.span = range_from(first.begin), .data = ExprStmt{.expr = expression}});
     }
 
     // A place is a name (a path), a member or an index. A slice (a subscript with a range) is no
