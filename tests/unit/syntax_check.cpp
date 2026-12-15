@@ -6,11 +6,13 @@
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "support/diagnostic.hpp"
+#include "syntax_kinds.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -39,54 +41,6 @@ using Work = std::variant<DeclId, TypeId, ExprId, StmtId, PatternId>;
 constexpr std::string_view kInvalidUtf8 = "invalid UTF-8 byte sequence";
 constexpr unsigned char kAsciiLimit = 0x80U;
 
-// ----- The kind of each node, for messages -----
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ImportDecl&) noexcept {
-    return "ImportDecl";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::TypeAlias&) noexcept {
-    return "TypeAlias";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorDecl&) noexcept {
-    return "ErrorDecl";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::NamedType&) noexcept {
-    return "NamedType";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ArrayType&) noexcept {
-    return "ArrayType";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorType&) noexcept {
-    return "ErrorType";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::Literal&) noexcept { return "Literal"; }
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::PathExpr&) noexcept {
-    return "PathExpr";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorExpr&) noexcept {
-    return "ErrorExpr";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorStmt&) noexcept {
-    return "ErrorStmt";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorPattern&) noexcept {
-    return "ErrorPattern";
-}
-
-template <typename Node> [[nodiscard]] std::string_view kind_of_node(const Node& node) {
-    return std::visit([](const auto& data) { return kind_of(data); }, node.data);
-}
-
 // The word for each arena in the messages about a count.
 [[nodiscard]] constexpr std::string_view noun_of(DeclId) noexcept { return "declaration"; }
 
@@ -98,14 +52,14 @@ template <typename Node> [[nodiscard]] std::string_view kind_of_node(const Node&
 
 [[nodiscard]] constexpr std::string_view noun_of(PatternId) noexcept { return "pattern"; }
 
-// What a message is about: a node (its kind and its index in its arena) or a list element (only a
-// label, since a list element is no node).
+// What a message is about: a node (its kind and its index in its arena), or a name, a segment or a
+// list element, which is no node and has only a label.
 struct Subject {
     std::string_view kind;
     std::optional<std::uint32_t> index;
 };
 
-// "Kind #index", or the kind alone for a list element.
+// "Kind #index", or the label alone for a span that is no node.
 [[nodiscard]] std::string name_of(const Subject& subject) {
     if (subject.index) {
         return std::format("{} #{}", subject.kind, *subject.index);
@@ -125,11 +79,64 @@ struct NodeInfo {
     nex::Span span;
 };
 
-// ----- Token boundaries -----
+// ----- The token list -----
 
-// The offsets that a span may use: every begin and end of a token, and the offset one byte into
-// each >= (where the parser's split leaves an =).
+// The problems of one token, given whether it is the last one and where the token before it ends.
+void check_token(std::vector<std::string>& problems, std::size_t index, const nex::Token& token,
+                 bool last, std::uint32_t previous_end, std::size_t text_size) {
+    const bool eof = token.kind == nex::TokenKind::eof;
+    if (eof && !last) {
+        problems.push_back(std::format("token #{} is eof, but not the last token", index));
+    }
+    if (last && !eof) {
+        problems.push_back("the last token is not eof");
+    }
+    if (token.begin > token.end) {
+        problems.push_back(std::format("token #{} begins after it ends", index));
+    } else if (token.begin == token.end && !eof) {
+        problems.push_back(std::format("token #{} is empty", index));
+    }
+    if (token.begin < previous_end) {
+        problems.push_back(std::format("token #{} starts before the previous token ends at {}",
+                                       index, previous_end));
+    }
+    if (token.end > text_size) {
+        problems.push_back(
+            std::format("token #{} ends past the end of the text ({} bytes)", index, text_size));
+    }
+    if (last && eof && (token.begin != text_size || token.end != text_size)) {
+        problems.push_back(
+            std::format("the eof token is not at the end of the text ({} bytes)", text_size));
+    }
+}
+
+// The problems of the token list: in order, every token non-empty but the eof, and an eof last at
+// the end of the text. Every offset check depends on it.
+[[nodiscard]] std::vector<std::string> token_problems(std::span<const nex::Token> tokens,
+                                                      std::size_t text_size) {
+    std::vector<std::string> problems;
+    if (tokens.empty()) {
+        problems.emplace_back("the token list is empty; it must end with eof");
+        return problems;
+    }
+    std::uint32_t previous_end = 0;
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        check_token(problems, index, tokens[index], index + 1 == tokens.size(), previous_end,
+                    text_size);
+        previous_end = tokens[index].end;
+    }
+    return problems;
+}
+
+// ----- Token offsets -----
+
+// The offsets that the parts of a tree may use, from the token list. A node begins at the begin of
+// a token that is not a line break or the end of the file, and ends at the end of such a token.
+// The boundaries are every begin and end of a token, line breaks included: a diagnostic may point
+// at one. The splits are one byte into each >=, where the parser's split leaves its =.
 struct Offsets {
+    std::vector<std::uint32_t> node_begins;
+    std::vector<std::uint32_t> node_ends;
     std::vector<std::uint32_t> boundaries;
     std::vector<std::uint32_t> splits;
 };
@@ -140,38 +147,55 @@ void sort_unique(std::vector<std::uint32_t>& values) {
     values.erase(duplicates.begin(), values.end());
 }
 
+[[nodiscard]] bool is_break_or_end(nex::TokenKind kind) noexcept {
+    return kind == nex::TokenKind::nl || kind == nex::TokenKind::eof;
+}
+
 [[nodiscard]] Offsets offsets_of(std::span<const nex::Token> tokens) {
     Offsets offsets;
     for (const nex::Token& token : tokens) {
         offsets.boundaries.push_back(token.begin);
         offsets.boundaries.push_back(token.end);
+        if (!is_break_or_end(token.kind)) {
+            offsets.node_begins.push_back(token.begin);
+            offsets.node_ends.push_back(token.end);
+        }
         if (token.kind == nex::TokenKind::greater_equal) {
             offsets.splits.push_back(token.begin + 1U);
         }
     }
     sort_unique(offsets.boundaries);
+    sort_unique(offsets.node_begins);
+    sort_unique(offsets.node_ends);
     sort_unique(offsets.splits);
     return offsets;
 }
 
-[[nodiscard]] bool is_boundary(const Offsets& offsets, std::uint32_t offset) {
-    return std::ranges::binary_search(offsets.boundaries, offset);
+[[nodiscard]] bool has_offset(const std::vector<std::uint32_t>& sorted, std::uint32_t offset) {
+    return std::ranges::binary_search(sorted, offset);
 }
 
-[[nodiscard]] bool is_split(const Offsets& offsets, std::uint32_t offset) {
-    return std::ranges::binary_search(offsets.splits, offset);
-}
-
-// True when an offset lies strictly inside a malformed token. The lexer points a diagnostic at a
-// backslash or a lead byte inside one.
-[[nodiscard]] bool inside_error_token(std::span<const nex::Token> tokens, std::uint32_t offset) {
+// The token that an offset lies strictly inside, if one does.
+[[nodiscard]] std::optional<nex::Token> token_containing(std::span<const nex::Token> tokens,
+                                                         std::uint32_t offset) {
     const auto after =
         std::ranges::upper_bound(tokens, offset, std::ranges::less{}, &nex::Token::begin);
     if (after == tokens.begin()) {
-        return false;
+        return std::nullopt;
     }
-    const nex::Token& token = *std::prev(after);
-    return token.kind == nex::TokenKind::error && token.begin < offset && offset < token.end;
+    const nex::Token token = *std::prev(after);
+    if (token.begin < offset && offset < token.end) {
+        return token;
+    }
+    return std::nullopt;
+}
+
+// True when the span is exactly one identifier token.
+[[nodiscard]] bool is_one_identifier(std::span<const nex::Token> tokens, nex::Span span) {
+    const auto found =
+        std::ranges::lower_bound(tokens, span.begin, std::ranges::less{}, &nex::Token::begin);
+    return found != tokens.end() && found->begin == span.begin && found->end == span.end &&
+           found->kind == nex::TokenKind::ident;
 }
 
 // ----- The validator -----
@@ -191,14 +215,16 @@ struct Group {
     std::optional<std::uint32_t> furthest_end;
 };
 
-// An end that is one byte into a >=: it is valid only where a type with type arguments ends too,
-// which is known once the walk has seen every node.
+// An offset one byte into a >=. It is valid only where a type with type arguments ends at the same
+// offset, which is known once the walk has seen every node. begin says which edge it is.
 struct Deferred {
     Subject subject;
     std::uint32_t offset = 0;
+    bool begin = false;
 };
 
-// The number of list elements of a kind in the tree: the size of its pool at the moment.
+// A coverage vector for the pool of a kind: one flag for each element, all unset. Its size is the
+// number of elements of the pool, which mark() reports.
 template <typename Kind> [[nodiscard]] std::vector<bool> unclaimed(const SyntaxTree& tree) {
     const std::size_t size = tree.mark().lists.at(SyntaxTree::pool_index<Kind>());
     return std::vector<bool>(size, false);
@@ -206,27 +232,30 @@ template <typename Kind> [[nodiscard]] std::vector<bool> unclaimed(const SyntaxT
 
 class SyntaxChecker {
 public:
-    SyntaxChecker(const SyntaxTree& tree, std::string_view text, std::span<const nex::Token> tokens)
-        : tree_{tree}, text_size_{text.size()}, offsets_{offsets_of(tokens)},
-          decls_{.seen = std::vector<bool>(tree.decl_count(), false)},
-          stmts_{.seen = std::vector<bool>(tree.stmt_count(), false)},
-          exprs_{.seen = std::vector<bool>(tree.expr_count(), false)},
-          types_{.seen = std::vector<bool>(tree.type_count(), false)},
-          patterns_{.seen = std::vector<bool>(tree.pattern_count(), false)},
-          segments_used_{unclaimed<nex::SegmentKind>(tree)},
-          type_args_used_{unclaimed<nex::TypeArgKind>(tree)},
-          import_items_used_{unclaimed<nex::ImportItemKind>(tree)} {}
+    SyntaxChecker(const SyntaxTree& syntax, std::string_view text,
+                  std::span<const nex::Token> tokens)
+        : tree_{syntax}, text_size_{text.size()}, tokens_{tokens}, offsets_{offsets_of(tokens)},
+          decls_{.seen = std::vector<bool>(syntax.decl_count(), false)},
+          stmts_{.seen = std::vector<bool>(syntax.stmt_count(), false)},
+          exprs_{.seen = std::vector<bool>(syntax.expr_count(), false)},
+          types_{.seen = std::vector<bool>(syntax.type_count(), false)},
+          patterns_{.seen = std::vector<bool>(syntax.pattern_count(), false)},
+          segments_used_{unclaimed<nex::SegmentKind>(syntax)},
+          type_args_used_{unclaimed<nex::TypeArgKind>(syntax)},
+          import_items_used_{unclaimed<nex::ImportItemKind>(syntax)} {}
 
     [[nodiscard]] std::vector<std::string> run() {
         check_items();
         walk();
-        check_deferred_ends();
+        check_deferred();
         check_arenas();
         check_pools();
         return std::move(messages_);
     }
 
 private:
+    [[nodiscard]] const SyntaxTree& tree() const noexcept { return tree_.get(); }
+
     // ----- The walk over the reached nodes -----
 
     void check_items() {
@@ -234,10 +263,17 @@ private:
                     .span = nex::Span{},
                     .bounded = false,
                     .furthest_end = std::nullopt};
-        for (const auto [position, item] : std::views::enumerate(tree_.items())) {
-            if (!tree_.contains(item)) {
+        const std::span<const DeclId> list = tree().items();
+        for (std::size_t position = 0; position < list.size(); ++position) {
+            const DeclId item = list[position];
+            if (!tree().contains(item)) {
                 messages_.push_back(std::format("item {} names no declaration node", position));
                 continue;
+            }
+            if (std::holds_alternative<nex::ErrorDecl>(tree().decl(item).data) &&
+                position + 1 < list.size()) {
+                const NodeInfo node = info(item);
+                report(node.subject, node.span.begin, "is not the last item");
             }
             node_child(items, item);
         }
@@ -251,17 +287,17 @@ private:
         }
     }
 
-    void examine(DeclId id) { examine_node(info(id), tree_.decl(id).data); }
+    void examine(DeclId id) { examine_node(info(id), tree().decl(id).data); }
 
-    void examine(TypeId id) { examine_node(info(id), tree_.type(id).data); }
+    void examine(TypeId id) { examine_node(info(id), tree().type(id).data); }
 
-    void examine(ExprId id) { examine_node(info(id), tree_.expr(id).data); }
+    void examine(ExprId id) { examine_node(info(id), tree().expr(id).data); }
 
-    void examine(StmtId id) { examine_node(info(id), tree_.stmt(id).data); }
+    void examine(StmtId id) { examine_node(info(id), tree().stmt(id).data); }
 
-    void examine(PatternId id) { examine_node(info(id), tree_.pattern(id).data); }
+    void examine(PatternId id) { examine_node(info(id), tree().pattern(id).data); }
 
-    // Checks the span of a reached node, then its children. Each child is a node (pushed to be
+    // Checks the span of a reached node, then its children. Each child is a node (queued to be
     // examined in turn) or a span (checked here).
     template <typename Data> void examine_node(const NodeInfo& node, const Data& data) {
         check_span(node.subject, node.span, node.subject.kind.starts_with("Error"));
@@ -273,24 +309,29 @@ private:
                    data);
     }
 
-    // ----- The children of each kind of node, in source order -----
+    // ----- The children of each kind of node, in source order: one overload per alternative -----
 
     void children(const nex::ImportDecl& import, Group& group) {
         segments(import.path, group);
-        std::visit([this, &group](const auto& tail) { tail_children(tail, group); }, import.tail);
+        std::visit([this, &group](const auto& tail) { this->tail_children(tail, group); },
+                   import.tail);
     }
 
-    void tail_children(const nex::ImportPlain&, Group&) {}
+    static void tail_children(const nex::ImportPlain&, Group&) {}
 
     void tail_children(const nex::ImportAlias& alias, Group& group) {
         span_child(group, Subject{.kind = "alias", .index = std::nullopt}, alias.name);
     }
 
     void tail_children(const nex::ImportList& list, Group& group) {
+        if (list.items.count == 0) {
+            report(group.owner, group.span.begin, "has no import item");
+            return;
+        }
         if (!claim(import_items_used_, list.items, group.owner, group.span.begin)) {
             return;
         }
-        for (const nex::ImportItem item : tree_.list(list.items)) {
+        for (const nex::ImportItem item : tree().list(list.items)) {
             span_child(group, Subject{.kind = "import item", .index = std::nullopt}, item.name);
             if (item.alias) {
                 span_child(group, Subject{.kind = "import item alias", .index = std::nullopt},
@@ -304,7 +345,7 @@ private:
         node_child(group, alias.type);
     }
 
-    void children([[maybe_unused]] const nex::ErrorDecl& error, [[maybe_unused]] Group& group) {}
+    static void children(const nex::ErrorDecl&, Group&) {}
 
     void children(const nex::NamedType& named, Group& group) {
         segments(named.path, group);
@@ -314,7 +355,7 @@ private:
         if (named.type_args.count > 0) {
             typed_ends_.push_back(group.span.end);
         }
-        for (const TypeId argument : tree_.list(named.type_args)) {
+        for (const TypeId argument : tree().list(named.type_args)) {
             node_child(group, argument);
         }
     }
@@ -324,39 +365,46 @@ private:
         node_child(group, array.length);
     }
 
-    void children([[maybe_unused]] const nex::ErrorType& error, [[maybe_unused]] Group& group) {}
+    static void children(const nex::ErrorType&, Group&) {}
 
-    void children([[maybe_unused]] const nex::Literal& literal, [[maybe_unused]] Group& group) {}
+    static void children(const nex::Literal&, Group&) {}
 
     void children(const nex::PathExpr& path, Group& group) { segments(path.path, group); }
 
-    void children([[maybe_unused]] const nex::ErrorExpr& error, [[maybe_unused]] Group& group) {}
+    static void children(const nex::ErrorExpr&, Group&) {}
 
-    void children([[maybe_unused]] const nex::ErrorStmt& error, [[maybe_unused]] Group& group) {}
+    static void children(const nex::ErrorStmt&, Group&) {}
 
-    void children([[maybe_unused]] const nex::ErrorPattern& error, [[maybe_unused]] Group& group) {}
+    static void children(const nex::ErrorPattern&, Group&) {}
 
-    // The segments of a path: each a span of an identifier, in order.
+    // The segments of a path: each the span of one identifier, in order. A path has at least one.
     void segments(const nex::Path& path, Group& group) {
+        if (path.segments.count == 0) {
+            report(group.owner, group.span.begin, "has no path segment");
+            return;
+        }
         if (!claim(segments_used_, path.segments, group.owner, group.span.begin)) {
             return;
         }
-        for (const nex::Span segment : tree_.list(path.segments)) {
+        for (const nex::Span segment : tree().list(path.segments)) {
             span_child(group, Subject{.kind = "path segment", .index = std::nullopt}, segment);
         }
     }
 
     // ----- Children -----
 
-    // A child that is a span (a name, a segment): its span is checked, and it is placed.
+    // A child that is a name or a segment: a span, which is one identifier token, and placed.
     void span_child(Group& group, const Subject& subject, nex::Span span) {
         check_span(subject, span, false);
+        if (!is_one_identifier(tokens_, span)) {
+            report(subject, span.begin, "is not exactly one identifier token");
+        }
         place(group, subject, span);
     }
 
-    // A child that is a node: it must exist, and it is placed, and then it is reached once.
+    // A child that is a node: it must exist, it is placed, and then it is reached once.
     template <typename Id> void node_child(Group& group, Id id) {
-        if (!tree_.contains(id)) {
+        if (!tree().contains(id)) {
             report(group.owner, group.span.begin,
                    std::format("names no {} node #{}", noun_of(id), id.index));
             return;
@@ -399,7 +447,7 @@ private:
     template <typename Kind>
     bool claim(std::vector<bool>& used, nex::ListId<Kind> handle, const Subject& owner,
                std::uint32_t offset) {
-        if (!tree_.contains(handle)) {
+        if (!tree().contains(handle)) {
             report(owner, offset, "names a list beyond the storage of its kind");
             return false;
         }
@@ -414,10 +462,10 @@ private:
 
     // ----- Spans -----
 
-    // The checks of one span: its file, its order, its ends in the text and on token boundaries.
-    // An error node covers at least one byte, its skipped range.
+    // The checks of one span: its file, its order, and its ends on the token edges of the text. An
+    // error node covers at least one byte, its skipped range.
     void check_span(const Subject& subject, nex::Span span, bool error_node) {
-        if (span.file != tree_.file()) {
+        if (span.file != tree().file()) {
             report(subject, span.begin, "its file is another file");
         }
         if (span.begin > span.end) {
@@ -436,17 +484,23 @@ private:
                    std::format("its begin is past the end of the file ({} bytes)", text_size_));
             return;
         }
-        if (is_boundary(offsets_, offset)) {
+        if (has_offset(offsets_.node_begins, offset)) {
             return;
         }
-        if (is_split(offsets_, offset)) {
-            if (!error_node) {
+        if (has_offset(offsets_.splits, offset)) {
+            if (error_node) {
+                deferred_.push_back(Deferred{.subject = subject, .offset = offset, .begin = true});
+            } else {
                 report(subject, offset,
                        "its begin is one byte into a >=, and only an error node may begin there");
             }
             return;
         }
-        report(subject, offset, "its begin is inside a token");
+        if (token_containing(tokens_, offset)) {
+            report(subject, offset, "its begin is inside a token");
+        } else {
+            report(subject, offset, "its begin is not the begin of a token");
+        }
     }
 
     void check_end(const Subject& subject, std::uint32_t offset) {
@@ -455,24 +509,34 @@ private:
                    std::format("its end is past the end of the file ({} bytes)", text_size_));
             return;
         }
-        if (is_boundary(offsets_, offset)) {
+        if (has_offset(offsets_.node_ends, offset)) {
             return;
         }
-        if (is_split(offsets_, offset)) {
-            deferred_.push_back(Deferred{.subject = subject, .offset = offset});
+        if (has_offset(offsets_.splits, offset)) {
+            deferred_.push_back(Deferred{.subject = subject, .offset = offset, .begin = false});
             return;
         }
-        report(subject, offset, "its end is inside a token");
+        if (token_containing(tokens_, offset)) {
+            report(subject, offset, "its end is inside a token");
+        } else {
+            report(subject, offset, "its end is not the end of a token");
+        }
     }
 
-    // A split end is valid where a type with type arguments ends: the closing > of its list.
-    void check_deferred_ends() {
+    // An offset one byte into a >= is valid where a type with type arguments ends at that offset:
+    // the closing > of its list.
+    void check_deferred() {
         sort_unique(typed_ends_);
         for (const Deferred& deferred : deferred_) {
-            if (!std::ranges::binary_search(typed_ends_, deferred.offset)) {
-                report(deferred.subject, deferred.offset,
-                       "its end is one byte into a >=, and no type with type arguments ends there");
+            if (std::ranges::binary_search(typed_ends_, deferred.offset)) {
+                continue;
             }
+            report(deferred.subject, deferred.offset,
+                   deferred.begin
+                       ? "its begin is one byte into a >=, and no type with type arguments ends "
+                         "there"
+                       : "its end is one byte into a >=, and no type with type arguments ends "
+                         "there");
         }
     }
 
@@ -518,9 +582,8 @@ private:
                 continue;
             }
             const nex::ListId<Kind> handle{.first = static_cast<std::uint32_t>(at), .count = 1};
-            const auto element = *tree_.list(handle).begin();
-            report(Subject{.kind = label, .index = std::nullopt}, offset_of(element),
-                   "is named by no node");
+            const std::uint32_t offset = offset_of(*tree().list(handle).begin());
+            report(Subject{.kind = label, .index = std::nullopt}, offset, "is named by no node");
         }
     }
 
@@ -535,18 +598,20 @@ private:
     }
 
     [[nodiscard]] std::uint32_t offset_of(TypeId id) const {
-        return tree_.contains(id) ? tree_.type(id).span.begin : 0U;
+        return tree().contains(id) ? tree().type(id).span.begin : 0U;
     }
 
-    [[nodiscard]] NodeInfo info(DeclId id) const { return info_of(tree_.decl(id), id.index); }
+    [[nodiscard]] NodeInfo info(DeclId id) const { return info_of(tree().decl(id), id.index); }
 
-    [[nodiscard]] NodeInfo info(TypeId id) const { return info_of(tree_.type(id), id.index); }
+    [[nodiscard]] NodeInfo info(TypeId id) const { return info_of(tree().type(id), id.index); }
 
-    [[nodiscard]] NodeInfo info(ExprId id) const { return info_of(tree_.expr(id), id.index); }
+    [[nodiscard]] NodeInfo info(ExprId id) const { return info_of(tree().expr(id), id.index); }
 
-    [[nodiscard]] NodeInfo info(StmtId id) const { return info_of(tree_.stmt(id), id.index); }
+    [[nodiscard]] NodeInfo info(StmtId id) const { return info_of(tree().stmt(id), id.index); }
 
-    [[nodiscard]] NodeInfo info(PatternId id) const { return info_of(tree_.pattern(id), id.index); }
+    [[nodiscard]] NodeInfo info(PatternId id) const {
+        return info_of(tree().pattern(id), id.index);
+    }
 
     template <typename Node>
     [[nodiscard]] static NodeInfo info_of(const Node& node, std::uint32_t index) {
@@ -568,8 +633,9 @@ private:
         messages_.push_back(describe_at(subject, offset, problem));
     }
 
-    const SyntaxTree& tree_;
+    std::reference_wrapper<const SyntaxTree> tree_;
     std::size_t text_size_;
+    std::span<const nex::Token> tokens_;
     Offsets offsets_;
     Reach decls_;
     Reach stmts_;
@@ -608,7 +674,7 @@ public:
     [[nodiscard]] std::vector<std::string> take() { return std::move(messages_); }
 
 private:
-    void check_span(const std::string& code, nex::Span span, bool utf8) {
+    void check_span(std::string_view code, nex::Span span, bool utf8) {
         if (span.begin > span.end) {
             report(code, span.begin, "begins after it ends");
         }
@@ -625,9 +691,9 @@ private:
         check_edge(code, span.end, "ends");
     }
 
-    // The lexer's ill-formed UTF-8 diagnostic: one byte, which is not ASCII, wherever it lies.
-    // The byte is read only for a span of one byte: that span lies in the text, since its end does.
-    void check_utf8(const std::string& code, nex::Span span) {
+    // The lexer's ill-formed UTF-8 diagnostic: one byte, which is not ASCII, wherever it lies. The
+    // byte is read only for a span of one byte, which lies in the text since its end does.
+    void check_utf8(std::string_view code, nex::Span span) {
         const bool one_byte = span.begin < span.end && span.end - span.begin == 1U;
         if (!one_byte || static_cast<unsigned char>(text_[span.begin]) < kAsciiLimit) {
             report(code, span.begin, "the invalid UTF-8 diagnostic must cover one non-ASCII byte");
@@ -636,15 +702,20 @@ private:
 
     // An edge of a span: on a token boundary, one byte into a split >=, or inside a malformed
     // token.
-    void check_edge(const std::string& code, std::uint32_t offset, std::string_view verb) {
-        if (is_boundary(offsets_, offset) || is_split(offsets_, offset) ||
-            inside_error_token(tokens_, offset)) {
+    void check_edge(std::string_view code, std::uint32_t offset, std::string_view verb) {
+        if (has_offset(offsets_.boundaries, offset) || has_offset(offsets_.splits, offset) ||
+            inside_error_token(offset)) {
             return;
         }
         report(code, offset, std::format("{} inside a token", verb));
     }
 
-    void report(const std::string& code, std::uint64_t offset, std::string_view problem) {
+    [[nodiscard]] bool inside_error_token(std::uint32_t offset) const {
+        const std::optional<nex::Token> token = token_containing(tokens_, offset);
+        return token && token->kind == nex::TokenKind::error;
+    }
+
+    void report(std::string_view code, std::uint64_t offset, std::string_view problem) {
         messages_.push_back(std::format("{} at offset {}: {}", code, offset, problem));
     }
 
@@ -656,8 +727,8 @@ private:
 
 // ----- The digest -----
 
-// FNV-1a over 64-bit numbers (a byte at a time) and over text. It is the digest that the storage
-// checkpoint recorded (alloc_count_test pins its values): the bytes must not change.
+// FNV-1a over 64-bit numbers (a byte at a time) and over text. The bytes are the ones that the
+// storage checkpoint recorded (alloc_count_test pins the values): they must not change.
 class Digest {
 public:
     void number(std::uint64_t value) noexcept {
@@ -691,6 +762,15 @@ private:
     std::uint64_t state_ = 14695981039346656037ULL;
 };
 
+// The first fields of every node: its category, its index in its arena, its alternative and span.
+void digest_header(Digest& hash, std::string_view category, std::uint32_t index,
+                   std::size_t alternative, nex::Span span) {
+    hash.text(category);
+    hash.number(index);
+    hash.number(alternative);
+    hash.span(span);
+}
+
 // A path: how many segments, then each.
 void digest_path(Digest& hash, const SyntaxTree& tree, const nex::Path& path) {
     const auto segments = tree.list(path.segments);
@@ -700,92 +780,120 @@ void digest_path(Digest& hash, const SyntaxTree& tree, const nex::Path& path) {
     }
 }
 
+// The fields of each alternative. A new alternative without an overload does not compile.
+void digest_tail(Digest&, const SyntaxTree&, const nex::ImportPlain&) {}
+
+void digest_tail(Digest& hash, const SyntaxTree&, const nex::ImportAlias& alias) {
+    hash.span(alias.name);
+}
+
+void digest_tail(Digest& hash, const SyntaxTree& tree, const nex::ImportList& list) {
+    const auto items = tree.list(list.items);
+    hash.number(items.size());
+    for (const nex::ImportItem item : items) {
+        hash.span(item.name);
+        hash.number(item.alias.has_value() ? 1U : 0U);
+        if (item.alias.has_value()) {
+            hash.span(*item.alias);
+        }
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::ImportDecl& import,
+                 std::vector<Work>&) {
+    hash.number(import.pub ? 1U : 0U);
+    digest_path(hash, tree, import.path);
+    hash.number(import.tail.index());
+    std::visit([&hash, &tree](const auto& tail) { digest_tail(hash, tree, tail); }, import.tail);
+}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::TypeAlias& alias,
+                 std::vector<Work>& stack) {
+    hash.number(alias.pub ? 1U : 0U);
+    hash.span(alias.name);
+    stack.emplace_back(alias.type);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ErrorDecl&, std::vector<Work>&) {}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::NamedType& named,
+                 std::vector<Work>& stack) {
+    digest_path(hash, tree, named.path);
+    const std::span<const TypeId> arguments = tree.list(named.type_args);
+    hash.number(arguments.size());
+    for (const TypeId argument : std::views::reverse(arguments)) {
+        stack.emplace_back(argument);
+    }
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ArrayType& array,
+                 std::vector<Work>& stack) {
+    // The element comes off the stack first.
+    stack.emplace_back(array.length);
+    stack.emplace_back(array.element);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ErrorType&, std::vector<Work>&) {}
+
+void digest_data(Digest& hash, const SyntaxTree&, const nex::Literal& literal, std::vector<Work>&) {
+    hash.number(static_cast<std::uint64_t>(literal.kind));
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::PathExpr& path,
+                 std::vector<Work>&) {
+    digest_path(hash, tree, path.path);
+}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ErrorExpr&, std::vector<Work>&) {}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ErrorStmt&, std::vector<Work>&) {}
+
+void digest_data(Digest&, const SyntaxTree&, const nex::ErrorPattern&, std::vector<Work>&) {}
+
+// The node of each arena: its header, then the fields of its alternative.
 void digest_node(Digest& hash, const SyntaxTree& tree, DeclId id, std::vector<Work>& stack) {
     const nex::DeclNode& node = tree.decl(id);
-    hash.text("decl");
-    hash.number(id.index);
-    hash.number(node.data.index());
-    hash.span(node.span);
-    if (const auto* import = std::get_if<nex::ImportDecl>(&node.data)) {
-        hash.number(import->pub ? 1U : 0U);
-        digest_path(hash, tree, import->path);
-        hash.number(import->tail.index());
-        if (const auto* alias = std::get_if<nex::ImportAlias>(&import->tail)) {
-            hash.span(alias->name);
-        } else if (const auto* list = std::get_if<nex::ImportList>(&import->tail)) {
-            const auto items = tree.list(list->items);
-            hash.number(items.size());
-            for (const nex::ImportItem item : items) {
-                hash.span(item.name);
-                hash.number(item.alias.has_value() ? 1U : 0U);
-                if (item.alias.has_value()) {
-                    hash.span(*item.alias);
-                }
-            }
-        }
-    } else if (const auto* alias = std::get_if<nex::TypeAlias>(&node.data)) {
-        hash.number(alias->pub ? 1U : 0U);
-        hash.span(alias->name);
-        stack.emplace_back(alias->type);
-    }
+    digest_header(hash, "decl", id.index, node.data.index(), node.span);
+    std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
+               node.data);
 }
 
 void digest_node(Digest& hash, const SyntaxTree& tree, TypeId id, std::vector<Work>& stack) {
     const nex::TypeNode& node = tree.type(id);
-    hash.text("type");
-    hash.number(id.index);
-    hash.number(node.data.index());
-    hash.span(node.span);
-    if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
-        digest_path(hash, tree, named->path);
-        const std::span<const TypeId> arguments = tree.list(named->type_args);
-        hash.number(arguments.size());
-        for (const TypeId argument : std::views::reverse(arguments)) {
-            stack.emplace_back(argument);
-        }
-    } else if (const auto* array = std::get_if<nex::ArrayType>(&node.data)) {
-        // The element comes off the stack first.
-        stack.emplace_back(array->length);
-        stack.emplace_back(array->element);
-    }
+    digest_header(hash, "type", id.index, node.data.index(), node.span);
+    std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
+               node.data);
 }
 
-void digest_node(Digest& hash, const SyntaxTree& tree, ExprId id,
-                 [[maybe_unused]] std::vector<Work>& stack) {
+void digest_node(Digest& hash, const SyntaxTree& tree, ExprId id, std::vector<Work>& stack) {
     const nex::ExprNode& node = tree.expr(id);
-    hash.text("expr");
-    hash.number(id.index);
-    hash.number(node.data.index());
-    hash.span(node.span);
-    if (const auto* literal = std::get_if<nex::Literal>(&node.data)) {
-        hash.number(static_cast<std::uint64_t>(literal->kind));
-    } else if (const auto* path = std::get_if<nex::PathExpr>(&node.data)) {
-        digest_path(hash, tree, path->path);
-    }
+    digest_header(hash, "expr", id.index, node.data.index(), node.span);
+    std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
+               node.data);
 }
 
-void digest_node(Digest& hash, const SyntaxTree& tree, StmtId id,
-                 [[maybe_unused]] std::vector<Work>& stack) {
+void digest_node(Digest& hash, const SyntaxTree& tree, StmtId id, std::vector<Work>& stack) {
     const nex::StmtNode& node = tree.stmt(id);
-    hash.text("stmt");
-    hash.number(id.index);
-    hash.number(node.data.index());
-    hash.span(node.span);
+    digest_header(hash, "stmt", id.index, node.data.index(), node.span);
+    std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
+               node.data);
 }
 
-void digest_node(Digest& hash, const SyntaxTree& tree, PatternId id,
-                 [[maybe_unused]] std::vector<Work>& stack) {
+void digest_node(Digest& hash, const SyntaxTree& tree, PatternId id, std::vector<Work>& stack) {
     const nex::PatternNode& node = tree.pattern(id);
-    hash.text("pattern");
-    hash.number(id.index);
-    hash.number(node.data.index());
-    hash.span(node.span);
+    digest_header(hash, "pattern", id.index, node.data.index(), node.span);
+    std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
+               node.data);
 }
 
 }  // namespace
 
 std::vector<std::string> validate_syntax(const SyntaxTree& tree, std::string_view text,
                                          std::span<const nex::Token> tokens) {
+    std::vector<std::string> problems = token_problems(tokens, text.size());
+    if (!problems.empty()) {
+        return problems;
+    }
     SyntaxChecker checker{tree, text, tokens};
     return checker.run();
 }
@@ -807,14 +915,14 @@ std::uint64_t digest(const SyntaxTree& tree) {
     hash.number(tree.pattern_count());
     hash.number(tree.items().size());
     std::vector<Work> stack;
-    const std::span<const DeclId> items = tree.items();
-    for (const DeclId item : std::views::reverse(items)) {
+    for (const DeclId item : std::views::reverse(tree.items())) {
         stack.emplace_back(item);
     }
     while (!stack.empty()) {
         const Work work = stack.back();
         stack.pop_back();
-        std::visit([&](const auto id) { digest_node(hash, tree, id, stack); }, work);
+        std::visit([&hash, &tree, &stack](const auto id) { digest_node(hash, tree, id, stack); },
+                   work);
     }
     return hash.value();
 }

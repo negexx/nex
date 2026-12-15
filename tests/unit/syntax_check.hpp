@@ -4,13 +4,21 @@
 // validate_syntax reads the tree through the public accessors only (items(), the per-category
 // accessors, list(), contains(), file(), the node counts and mark()) and returns one message per
 // problem, empty when the tree is valid. A message names the node kind, its index and the offset
-// of the problem, so a test can tell the faults apart. The rules are:
+// of the problem, so a test can tell the faults apart. The token list is checked first: when it is
+// not in order, is empty, has an empty token, or does not end with an eof at the end of the text,
+// its messages are the only ones returned. The rules are:
 //   - every span names the tree's file and lies inside the text, and begins no later than it ends;
-//   - every begin and end lies on a token boundary (a begin or end of a token), except one byte
-//     into a >= token that the parser split: that offset may end a node only when a type with type
-//     arguments ends there (the closing > of its list), and may begin only an error node;
-//   - children lie inside their parent, and siblings are in source order and disjoint;
-//   - an error node covers at least one byte, its skipped range;
+//   - a node begins at the begin of a token that is not a line break or the end of the file, and
+//     ends at the end of such a token: never inside a token, never on a line break, and never after
+//     the spaces or the comment before one. Two split offsets are also allowed, one byte into a >=
+//     (the parser splits it): an error node may begin there, and a type with type arguments may
+//     end there (the closing > of its list), each only when such a type ends at that offset;
+//   - a name (a name of a declaration, an alias, an import item, a path segment) is exactly one
+//     identifier token;
+//   - children lie inside their parent, siblings are in source order and disjoint, and a path has
+//     at least one segment and an import list at least one item;
+//   - an error node covers at least one byte, its skipped range, and an error declaration is the
+//     last item of the file (the parser stops at the first error);
 //   - every node reachable from items() is reached exactly once, and the arenas hold no other node;
 //   - every list lies inside its pool, no two nodes share an element, and every element of every
 //     pool is named by a node.
@@ -20,9 +28,11 @@
 // points at a backslash or at a lead byte inside one). The ill-formed UTF-8 diagnostic is the one
 // exception: it is one non-ASCII byte, wherever the lexer found it, comments included.
 //
-// digest and diagnostics_digest are a 64-bit rolling hash (FNV-1a) of the kind, span, ID and child
-// order of every node, reached in the same order as validate_syntax, and of the diagnostics. They
-// are stable for a tree that a test builds in the same way.
+// digest and diagnostics_digest are a 64-bit rolling hash (FNV-1a) of the tree and of the
+// diagnostics. The digest of a tree is the counts, then each node reached from items() in
+// pre-order and source order, with its kind (the alternative index), its span, its ID and its
+// fields, and then the list elements it names. Its byte stream is the one that alloc_count_test
+// pins. validate_syntax visits the tree in its own order and reports its messages in that order.
 //
 // Everything here walks with an explicit stack and uses no recursion, so a 255-level nesting and a
 // 10,000-item file are the same work as a flat file.

@@ -49,3 +49,24 @@ target_link_libraries(field_sensitivity_test PRIVATE nex_syntax_test_support)
 target_link_libraries(syntax_support_test PRIVATE nex_syntax_test_support)
 target_link_libraries(parser_test PRIVATE nex_syntax_test_support)
 target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
+
+# nex_syntax_dump: a good file prints its tree and exits 0, a missing file exits 1, and no argument
+# exits 2. syntax_dump_check.cmake runs the tool and checks the exit code and the text. The good file
+# is written at configure time, in the build directory.
+set(nex_dump_good "${CMAKE_CURRENT_BINARY_DIR}/nex_syntax_dump_good.nex")
+file(WRITE "${nex_dump_good}" "type T = Option<a.b, [u8; 4]>\n")
+set(nex_dump_missing "${CMAKE_CURRENT_BINARY_DIR}/nex_syntax_dump_missing.nex")
+set(nex_dump_check "${CMAKE_CURRENT_SOURCE_DIR}/syntax_dump_check.cmake")
+add_test(NAME NexSyntaxDump.GoodFileExitsZeroAndPrintsItsTree
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>" "-DINPUT=${nex_dump_good}"
+        -DEXPECT_EXIT=0
+        "-DEXPECT_START=tree file=0:1 items=1 decls=1 stmts=0 exprs=1 types=4 patterns=0"
+        -P "${nex_dump_check}")
+add_test(NAME NexSyntaxDump.MissingFileExitsOne
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>" "-DINPUT=${nex_dump_missing}"
+        -DEXPECT_EXIT=1 "-DEXPECT_ERROR=cannot read"
+        -P "${nex_dump_check}")
+add_test(NAME NexSyntaxDump.NoArgumentExitsTwo
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
+        -DEXPECT_EXIT=2 "-DEXPECT_ERROR=usage: nex_syntax_dump"
+        -P "${nex_dump_check}")

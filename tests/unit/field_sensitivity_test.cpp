@@ -1,7 +1,12 @@
-// The dump names every field of every node (slice 3, step 4b). Each row is a pair of programs that
-// differ in exactly one field, or in the position of one child, and the two dumps must differ. The
-// rows cover every field of every node that the parser makes. The error nodes, which the parser
-// stops before making in a valid position, are built by hand in the last test.
+// The dump names every field of every node (slice 3, step 4b). Three kinds of check:
+//   - Rows: a pair of parsed programs that differ in one field, and the label of that field. The
+//     full dump tells the programs apart; with the field left out (and the offsets and the header
+//     off) they are the same, so the field is the only difference.
+//   - Spans and literal kinds: hand-built trees, where one node's span or kind changes and nothing
+//     else does. A span change shows in the offsets and in nothing else.
+//   - Mutation self-check: a dump that drops a field's label cannot tell its row apart, so the row
+//     check would fail on it.
+// The error nodes are built by hand, as a valid parse does not reach them in a row's position.
 #include "frontend/syntax.hpp"
 #include "parse_fixture.hpp"
 #include "syntax_dump.hpp"
@@ -16,87 +21,295 @@
 
 namespace {
 
+// The dump with no offsets and no header: only the shape and the fields are compared.
+constexpr nex_test::DumpOptions kShape{.offsets = false, .header = false};
+
 // A span of the fixture's file.
 [[nodiscard]] nex::Span span_in(nex::FileId file, std::uint32_t begin, std::uint32_t end) noexcept {
     return nex::Span{.file = file, .begin = begin, .end = end};
 }
 
-// The dump of a program. The program must parse without a diagnostic, or the row is not about the
-// tree.
-[[nodiscard]] std::string dump_of(std::string_view program) {
+// The dump of a program that parses without a diagnostic: a row is about the tree, not an error.
+[[nodiscard]] std::string dump_of(std::string_view program, nex_test::DumpOptions options = {}) {
     const nex_test::Parsed parsed = nex_test::parse_checked(std::string{program});
     EXPECT_TRUE(parsed.result.diagnostics.empty()) << "a row program has a diagnostic: " << program;
-    return nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
+    return nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value(),
+                          options);
 }
 
-// The dump of a program that is expected to have a syntax error, such as the ErrorDecl rows.
-[[nodiscard]] std::string dump_program(std::string_view program) {
+// The dump of a program that has a syntax error, which is the point of the error-node test.
+[[nodiscard]] std::string dump_program(std::string_view program,
+                                       nex_test::DumpOptions options = {}) {
     const nex_test::Parsed parsed = nex_test::parse_checked(std::string{program});
-    return nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
+    return nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value(),
+                          options);
 }
 
+// One row: two programs that differ in one field, the field's name, and the label that the dump
+// writes for it.
 struct Row {
     std::string_view field;
     std::string_view before;
     std::string_view after;
+    std::string_view label;
 };
+
+// True when the dump, with the options, tells the two programs of a row apart.
+[[nodiscard]] bool tells_apart(const Row& row, nex_test::DumpOptions options) {
+    return dump_of(row.before, options) != dump_of(row.after, options);
+}
+
+// The dump that drops one field: the mutant of a row.
+[[nodiscard]] nex_test::DumpOptions without(std::string_view label) noexcept {
+    return nex_test::DumpOptions{.offsets = false, .header = false, .omit = label};
+}
 
 constexpr std::array kRows{
-    // ImportDecl: pub, span, path (segments), tail (plain, alias, list), alias name, list items
-    // (name, alias, order, count).
-    Row{.field = "ImportDecl.pub", .before = "import a.b", .after = "pub import a.b"},
-    Row{.field = "ImportDecl.span", .before = "import a", .after = " import a"},
-    Row{.field = "ImportDecl.path segment name", .before = "import a.b", .after = "import a.c"},
-    Row{.field = "ImportDecl.path segment count", .before = "import a", .after = "import a.a"},
-    Row{.field = "ImportDecl.tail alias", .before = "import a", .after = "import a as b"},
-    Row{.field = "ImportDecl.tail list", .before = "import m", .after = "import m.{m}"},
-    Row{.field = "ImportAlias.name", .before = "import a as b", .after = "import a as c"},
-    Row{.field = "ImportList item name", .before = "import m.{x}", .after = "import m.{y}"},
-    Row{.field = "ImportList item alias", .before = "import m.{x}", .after = "import m.{x as x}"},
+    // ImportDecl: pub, path (segments), tail (plain, alias, list), and the items of a list.
+    Row{.field = "ImportDecl.pub",
+        .before = "import a.b",
+        .after = "pub import a.b",
+        .label = "pub"},
+    Row{.field = "ImportDecl.path segment name",
+        .before = "import a.b",
+        .after = "import a.c",
+        .label = "path"},
+    Row{.field = "ImportDecl.path segment count",
+        .before = "import a",
+        .after = "import a.a",
+        .label = "path"},
+    Row{.field = "ImportDecl.tail alternative (plain to alias)",
+        .before = "import a",
+        .after = "import a as b",
+        .label = "tail"},
+    Row{.field = "ImportDecl.tail alternative (plain to list)",
+        .before = "import m",
+        .after = "import m.{m}",
+        .label = "tail"},
+    Row{.field = "ImportAlias.name",
+        .before = "import a as b",
+        .after = "import a as c",
+        .label = "tail"},
+    Row{.field = "ImportList item name",
+        .before = "import m.{x}",
+        .after = "import m.{y}",
+        .label = "tail"},
+    Row{.field = "ImportList item alias presence",
+        .before = "import m.{x}",
+        .after = "import m.{x as x}",
+        .label = "alias"},
     Row{.field = "ImportList item alias name",
         .before = "import m.{x as y}",
-        .after = "import m.{x as z}"},
-    Row{.field = "ImportList item order", .before = "import m.{x, y}", .after = "import m.{y, x}"},
-    Row{.field = "ImportList item count", .before = "import m.{x, y}", .after = "import m.{x}"},
-    // TypeAlias: pub, span, name, type.
-    Row{.field = "TypeAlias.pub", .before = "type T = u8", .after = "pub type T = u8"},
-    Row{.field = "TypeAlias.name", .before = "type T = u8", .after = "type U = u8"},
-    Row{.field = "TypeAlias.type", .before = "type T = u8", .after = "type T = u16"},
-    // NamedType: span, path, type arguments (count, order, presence).
-    Row{.field = "NamedType.path", .before = "type T = a.b", .after = "type T = a.c"},
-    Row{.field = "NamedType.path count", .before = "type T = a.b", .after = "type T = a"},
-    Row{.field = "NamedType.type arguments",
+        .after = "import m.{x as z}",
+        .label = "alias"},
+    Row{.field = "ImportList item order",
+        .before = "import m.{x, y}",
+        .after = "import m.{y, x}",
+        .label = "tail"},
+    Row{.field = "ImportList item count",
+        .before = "import m.{x, y}",
+        .after = "import m.{x}",
+        .label = "tail"},
+    // TypeAlias: pub, name, type.
+    Row{.field = "TypeAlias.pub",
+        .before = "type T = u8",
+        .after = "pub type T = u8",
+        .label = "pub"},
+    Row{.field = "TypeAlias.name",
+        .before = "type T = u8",
+        .after = "type U = u8",
+        .label = "name"},
+    Row{.field = "TypeAlias.type",
+        .before = "type T = u8",
+        .after = "type T = u16",
+        .label = "type"},
+    // NamedType: path, type arguments (presence, count, order, each argument).
+    Row{.field = "NamedType.path segment",
+        .before = "type T = a.b",
+        .after = "type T = a.c",
+        .label = "path"},
+    Row{.field = "NamedType.path count",
+        .before = "type T = a.b",
+        .after = "type T = a",
+        .label = "path"},
+    Row{.field = "NamedType.type arguments presence",
         .before = "type T = Option",
-        .after = "type T = Option<u8>"},
+        .after = "type T = Option<u8>",
+        .label = "args"},
     Row{.field = "NamedType.type argument count",
         .before = "type T = Option<u8>",
-        .after = "type T = Option<u8, u8>"},
+        .after = "type T = Option<u8, u8>",
+        .label = "args"},
     Row{.field = "NamedType.type argument order",
         .before = "type T = Option<a, b>",
-        .after = "type T = Option<b, a>"},
-    // ArrayType: span, element, length. Literal: span, kind, spelling. PathExpr: span, path.
-    Row{.field = "ArrayType.element", .before = "type T = [u8; 4]", .after = "type T = [u16; 4]"},
-    Row{.field = "ArrayType.length", .before = "type T = [u8; 4]", .after = "type T = [u8; n]"},
-    Row{.field = "Literal.spelling", .before = "type T = [u8; 4]", .after = "type T = [u8; 5]"},
-    Row{.field = "Literal.kind", .before = "type T = [u8; true]", .after = "type T = [u8; false]"},
-    Row{.field = "PathExpr.path", .before = "type T = [u8; n.m]", .after = "type T = [u8; n.k]"},
+        .after = "type T = Option<b, a>",
+        .label = "args"},
+    Row{.field = "NamedType.type argument",
+        .before = "type T = Option<u8>",
+        .after = "type T = Option<u16>",
+        .label = "args"},
+    // ArrayType: element, length. Literal: spelling. PathExpr: path.
+    Row{.field = "ArrayType.element",
+        .before = "type T = [u8; 4]",
+        .after = "type T = [u16; 4]",
+        .label = "element"},
+    Row{.field = "ArrayType.length",
+        .before = "type T = [u8; 4]",
+        .after = "type T = [u8; n]",
+        .label = "length"},
+    Row{.field = "Literal.spelling",
+        .before = "type T = [u8; 4]",
+        .after = "type T = [u8; 5]",
+        .label = "spelling"},
+    Row{.field = "PathExpr.path",
+        .before = "type T = [u8; n.m]",
+        .after = "type T = [u8; n.k]",
+        .label = "path"},
 };
 
-TEST(FieldSensitivity, EveryFieldOfAParsedNodeChangesTheDump) {
+// Every row: the full dump tells its two programs apart.
+TEST(FieldSensitivity, EveryRowIsShownByTheDump) {
     for (const Row& row : kRows) {
-        EXPECT_NE(dump_of(row.before), dump_of(row.after)) << "field " << row.field;
+        EXPECT_TRUE(tells_apart(row, kShape)) << "the dump does not show " << row.field;
     }
 }
 
+// Every row: with its field left out, the two programs are the same, so the field is the only
+// difference between them.
+TEST(FieldSensitivity, EveryRowChangesOnlyItsField) {
+    for (const Row& row : kRows) {
+        EXPECT_EQ(dump_of(row.before, without(row.label)), dump_of(row.after, without(row.label)))
+            << "more than the field " << row.field << " differs";
+    }
+}
+
+// The mutation self-check: the row check passes on the real dump and fails on the mutant that drops
+// the row's label. This covers pub, the item alias presence and the tail, among the others.
+TEST(FieldSensitivity, EveryDroppedLabelIsCaughtByItsRow) {
+    for (const Row& row : kRows) {
+        EXPECT_TRUE(tells_apart(row, kShape)) << "the dump does not show " << row.field;
+        EXPECT_FALSE(tells_apart(row, without(row.label)))
+            << "a dump without " << row.label << " still shows " << row.field;
+    }
+}
+
+// The same program gives the same dump, parse after parse.
 TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
     for (const Row& row : kRows) {
         EXPECT_EQ(dump_of(row.after), dump_of(row.after)) << "field " << row.field;
     }
 }
 
-// The error nodes, built by hand: a valid parse does not make them in a position that a row can
-// reach. An ErrorType is the type of an alias, and an ErrorExpr is the length of an array type. The
-// dump shows their kind and their span.
+// ----- Hand-built trees: one span or one kind changes, nothing else does -----
+
+// A span as begin and end offsets, before it is made into a span of the fixture's file.
+struct Range {
+    std::uint32_t begin = 0;
+    std::uint32_t end = 0;
+};
+
+// The spans of the nodes of "type T = [u8; 4]" and the literal kind: the defaults are the parse.
+struct ArrayParts {
+    Range alias{.begin = 0, .end = 16};
+    Range element{.begin = 10, .end = 12};
+    Range array{.begin = 9, .end = 16};
+    Range length{.begin = 14, .end = 15};
+    nex::LiteralKind kind{nex::LiteralKind::integer};
+};
+
+// The tree of "type T = [u8; 4]" with the given spans and literal kind, dumped with the options.
+[[nodiscard]] std::string dump_array(const ArrayParts& parts, nex_test::DumpOptions options) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = [u8; 4]");
+    const auto at = [&fixture](Range range) { return span_in(fixture.id, range.begin, range.end); };
+    nex::SyntaxTree tree{fixture.id};
+    const std::vector<nex::Span> segments{at(Range{.begin = 10, .end = 12})};
+    const nex::TypeId element = tree.add(nex::TypeNode{
+        .span = at(parts.element),
+        .data =
+            nex::NamedType{.path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
+                           .type_args = {}}});
+    const nex::ExprId length =
+        tree.add(nex::ExprNode{.span = at(parts.length), .data = nex::Literal{.kind = parts.kind}});
+    const nex::TypeId array = tree.add(nex::TypeNode{
+        .span = at(parts.array), .data = nex::ArrayType{.element = element, .length = length}});
+    tree.add_item(tree.add(nex::DeclNode{
+        .span = at(parts.alias),
+        .data =
+            nex::TypeAlias{.pub = false, .name = at(Range{.begin = 5, .end = 6}), .type = array}}));
+    return nex_test::dump(tree, fixture.map.text(fixture.id).value(), options);
+}
+
+// Each node's span, changed by one byte: the full dump changes, and without the offsets the dump is
+// the same. Only the span differs, so the span shows in the offsets and nowhere else. A literal's
+// spelling is the text under its span, so for the literal the spelling is left out as well: the
+// spelling is the one thing that a changed span moves.
+TEST(FieldSensitivity, EverySpanOfAnArrayTypeChangesOnlyItsOffsets) {
+    const ArrayParts base{};
+    ArrayParts alias = base;
+    alias.alias.end = 15;
+    ArrayParts element = base;
+    element.element.end = 11;
+    ArrayParts array = base;
+    array.array.end = 15;
+    ArrayParts length = base;
+    length.length.end = 14;
+
+    struct Changed {
+        std::string_view node;
+        ArrayParts parts;
+        std::string_view also_omit;
+    };
+
+    const std::array<Changed, 4> changes{
+        Changed{.node = "TypeAlias", .parts = alias, .also_omit = ""},
+        Changed{.node = "NamedType", .parts = element, .also_omit = ""},
+        Changed{.node = "ArrayType", .parts = array, .also_omit = ""},
+        Changed{.node = "Literal", .parts = length, .also_omit = "spelling"}};
+    for (const Changed& change : changes) {
+        EXPECT_NE(dump_array(base, {}), dump_array(change.parts, {})) << "span of " << change.node;
+        const nex_test::DumpOptions shape{
+            .offsets = false, .header = false, .omit = change.also_omit};
+        EXPECT_EQ(dump_array(base, shape), dump_array(change.parts, shape))
+            << "span of " << change.node << " changes more than its offsets";
+    }
+}
+
+// The literal kind: shown in the dump, and with it left out the two literals are the same.
+TEST(FieldSensitivity, TheLiteralKindIsShownAndNothingElseIsChanged) {
+    const ArrayParts integer{};
+    ArrayParts quoted{};
+    quoted.kind = nex::LiteralKind::string;
+    EXPECT_NE(dump_array(integer, kShape), dump_array(quoted, kShape));
+    EXPECT_EQ(dump_array(integer, without("kind")), dump_array(quoted, without("kind")))
+        << "more than the kind differs between the literals";
+}
+
+// The tree of "import a" with the declaration's end and the segment's begin given. Its span and its
+// path segment's span are the only things that change between the calls.
+[[nodiscard]] std::string dump_import(std::uint32_t decl_end, std::uint32_t segment_begin,
+                                      nex_test::DumpOptions options) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("import a");
+    nex::SyntaxTree tree{fixture.id};
+    const std::vector<nex::Span> segments{span_in(fixture.id, segment_begin, 8)};
+    tree.add_item(tree.add(
+        nex::DeclNode{.span = span_in(fixture.id, 0, decl_end),
+                      .data = nex::ImportDecl{
+                          .pub = false,
+                          .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
+                          .tail = nex::ImportPlain{}}}));
+    return nex_test::dump(tree, fixture.map.text(fixture.id).value(), options);
+}
+
+// The span of an import declaration shows in the offsets, and the shape is the same without them.
+// A name's text is the text under its span, so a segment's span is not changed alone here.
+TEST(FieldSensitivity, TheSpanOfAnImportChangesOnlyItsOffsets) {
+    EXPECT_NE(dump_import(8, 7, {}), dump_import(7, 7, {}));
+    EXPECT_EQ(dump_import(8, 7, kShape), dump_import(7, 7, kShape));
+}
+
+// ----- Error nodes -----
+
+// An ErrorType as the type of an alias, with the given span.
 [[nodiscard]] std::string dump_with_error_type(std::uint32_t begin, std::uint32_t end) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
     nex::SyntaxTree tree{fixture.id};
@@ -108,6 +321,7 @@ TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
     return nex_test::dump(tree, fixture.map.text(fixture.id).value());
 }
 
+// An ErrorExpr as the length of an array type, with the given span.
 [[nodiscard]] std::string dump_with_error_expr(std::uint32_t begin, std::uint32_t end) {
     const nex_test::Fixture fixture = nex_test::make_fixture("type T = [u8; 4]");
     nex::SyntaxTree tree{fixture.id};
@@ -128,12 +342,16 @@ TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
     return nex_test::dump(tree, fixture.map.text(fixture.id).value());
 }
 
+// The spans of the error nodes show in the dump. The error declaration of a file with a syntax
+// error runs from the failed token to the end of the file, so a longer file has a longer span, and
+// without the offsets the two are the same.
 TEST(FieldSensitivity, ErrorNodesShowTheirSpan) {
     EXPECT_NE(dump_with_error_type(9, 11), dump_with_error_type(9, 9));
     EXPECT_NE(dump_with_error_expr(14, 15), dump_with_error_expr(14, 16));
-    // The ErrorDecl of a file with a syntax error: the span runs from the first token of the failed
-    // item to the last token of the file, so a longer file gives a longer span.
-    EXPECT_NE(dump_program("import a\nfn f()"), dump_program("import a\nfn f() + 1"));
+    const std::string_view shorter = "import a\nfn f()";
+    const std::string_view longer = "import a\nfn f() + 1";
+    EXPECT_NE(dump_program(shorter), dump_program(longer));
+    EXPECT_EQ(dump_program(shorter, kShape), dump_program(longer, kShape));
 }
 
 }  // namespace

@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <source_location>
 #include <string>
@@ -50,28 +51,63 @@ struct Parsed {
     nex::ParseResult result;
 };
 
-// Parses the text with parse_once, twice, and checks it. The two trees must have the same dump and
-// the two diagnostics lists the same dump, or the test fails; so must a first tree that
-// validate_syntax reports, or a diagnostic that validate_diagnostics reports. The first result is
-// returned. Every parser test goes through parse_checked, which is this with nex::parse.
+// The largest tree, in nodes, whose full dump check_parse compares. Above it, check_parse compares
+// the digests only. The dump indents each line by the depth of its node, so its size is the sum of
+// the depths: a chain of n nodes gives about n squared spaces. Under this limit that is at most
+// four million, and a file of any size is still checked by its digest, which is linear. A tree
+// deeper than its node count is impossible, so the node count bounds the depth too.
+inline constexpr std::uint64_t kFullDumpNodeLimit = 2000;
+
+// Compares two parses of one text. The digests of the trees must match, and for a tree at or under
+// the limit the full dumps must match too; the diagnostics must match by their digest and, when
+// the digests agree, by their dump. Each comparison prints both values when it fails.
+inline void expect_same_parse(const nex::ParseResult& first, const nex::ParseResult& second,
+                              std::string_view source) {
+    const std::uint64_t first_digest = digest(first.tree);
+    const std::uint64_t second_digest = digest(second.tree);
+    EXPECT_EQ(first_digest, second_digest) << "two parses of the same text give different trees";
+    if (first_digest == second_digest && first.tree.node_count() <= kFullDumpNodeLimit) {
+        EXPECT_EQ(dump(first.tree, source), dump(second.tree, source))
+            << "two parses of the same text give different trees";
+    }
+    const std::uint64_t first_diagnostics = diagnostics_digest(first.diagnostics);
+    const std::uint64_t second_diagnostics = diagnostics_digest(second.diagnostics);
+    EXPECT_EQ(first_diagnostics, second_diagnostics)
+        << "two parses of the same text give different diagnostics";
+    if (first_diagnostics == second_diagnostics) {
+        EXPECT_EQ(dump_diagnostics(first.diagnostics, source),
+                  dump_diagnostics(second.diagnostics, source))
+            << "two parses of the same text give different diagnostics";
+    }
+}
+
+// One failure for a list of problems, with each problem on its own line.
+inline void expect_no_problems(const std::vector<std::string>& problems) {
+    if (problems.empty()) {
+        return;
+    }
+    std::string listing;
+    for (const std::string& problem : problems) {
+        listing += problem;
+        listing += '\n';
+    }
+    ADD_FAILURE() << listing;
+}
+
+// Parses the text with parse_once, twice, and checks it: the two parses must agree (see
+// expect_same_parse), and the first tree and its diagnostics must pass validate_syntax and
+// validate_diagnostics. The first result is returned. Every parser test goes through parse_checked,
+// which is this with nex::parse.
 template <typename ParseOnce>
 [[nodiscard]] Parsed check_parse(std::string text, ParseOnce parse_once) {
     Fixture fixture = make_fixture(std::move(text));
     nex::ParseResult first = parse_once(fixture.map, fixture.id).value();
     const nex::ParseResult second = parse_once(fixture.map, fixture.id).value();
     const std::string_view source = fixture.map.text(fixture.id).value();
-    EXPECT_TRUE(dump(first.tree, source) == dump(second.tree, source))
-        << "two parses of the same text give different trees";
-    EXPECT_TRUE(dump_diagnostics(first.diagnostics, source) ==
-                dump_diagnostics(second.diagnostics, source))
-        << "two parses of the same text give different diagnostics";
+    expect_same_parse(first, second, source);
     const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
-    for (const std::string& message : validate_syntax(first.tree, source, tokens)) {
-        ADD_FAILURE() << message;
-    }
-    for (const std::string& message : validate_diagnostics(source, tokens, first.diagnostics)) {
-        ADD_FAILURE() << message;
-    }
+    expect_no_problems(validate_syntax(first.tree, source, tokens));
+    expect_no_problems(validate_diagnostics(source, tokens, first.diagnostics));
     return Parsed{.fixture = std::move(fixture), .result = std::move(first)};
 }
 

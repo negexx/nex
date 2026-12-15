@@ -23,9 +23,21 @@
 
 namespace nex_test {
 
+// What the dump prints. The defaults give the full dump. The field-sensitivity test turns the
+// offsets off (no #index, no begin..end, no offsets on names) and the header off, and it can leave
+// out one field, named by its label as the dump writes it: pub, name, path, tail, alias (the alias
+// of an import item), type, args, element, length, kind or spelling. A child is a field: leaving
+// out its label leaves out the child.
+struct DumpOptions {
+    bool offsets = true;
+    bool header = true;
+    std::string_view omit{};
+};
+
 // The tree, one node per line. text is the source the tree was parsed from: names and literal
 // spellings are read from it.
-[[nodiscard]] std::string dump(const nex::SyntaxTree& tree, std::string_view text);
+[[nodiscard]] std::string dump(const nex::SyntaxTree& tree, std::string_view text,
+                               DumpOptions options = {});
 
 // The diagnostics, one per line in their order: code, severity, primary location, message, the
 // related locations, and whether there is help.
@@ -34,6 +46,7 @@ namespace nex_test {
 
 // The command behind nex_syntax_dump: parses the file and writes the dump of its tree to out.
 // Returns 0, or 1 when the file cannot be read or held (the reason goes to err).
-int dump_file(const std::filesystem::path& file, std::ostream& out, std::ostream& err);
+[[nodiscard]] int dump_file(const std::filesystem::path& file, std::ostream& out,
+                            std::ostream& err);
 
 }  // namespace nex_test

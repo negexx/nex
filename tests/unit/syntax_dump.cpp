@@ -6,12 +6,15 @@
 #include "frontend/syntax.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
+#include "syntax_kinds.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <ostream>
 #include <print>
@@ -44,54 +47,12 @@ struct Frame {
     std::size_t depth = 0;
 };
 
-// The line of one node, and its children in source order.
+// The line of one node, its span, and its children in source order.
 struct Entry {
     std::string line;
     Span span;
     std::vector<Work> children;
 };
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ImportDecl&) noexcept {
-    return "ImportDecl";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::TypeAlias&) noexcept {
-    return "TypeAlias";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorDecl&) noexcept {
-    return "ErrorDecl";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::NamedType&) noexcept {
-    return "NamedType";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ArrayType&) noexcept {
-    return "ArrayType";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorType&) noexcept {
-    return "ErrorType";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::Literal&) noexcept { return "Literal"; }
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::PathExpr&) noexcept {
-    return "PathExpr";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorExpr&) noexcept {
-    return "ErrorExpr";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorStmt&) noexcept {
-    return "ErrorStmt";
-}
-
-[[nodiscard]] constexpr std::string_view kind_of(const nex::ErrorPattern&) noexcept {
-    return "ErrorPattern";
-}
 
 [[nodiscard]] constexpr std::string_view literal_name(nex::LiteralKind kind) noexcept {
     switch (kind) {
@@ -117,18 +78,22 @@ struct Entry {
     return text.substr(span.begin, span.end - span.begin);
 }
 
-// The printer. It writes the header, then the items, and then each node with its children, from an
-// explicit stack that holds the nodes still to print in reverse source order.
+// The printer. It writes the header (when asked), then the items, and then each node with its
+// children, from an explicit stack that holds the nodes still to print in reverse source order.
 class Printer {
 public:
-    Printer(const SyntaxTree& tree, std::string_view text) : tree_{tree}, text_{text} {}
+    Printer(const SyntaxTree& syntax, std::string_view text, DumpOptions options)
+        : tree_{syntax}, text_{text}, options_{options} {}
 
     [[nodiscard]] std::string run() {
-        out_ = std::format(
-            "tree file={}:{} items={} decls={} stmts={} exprs={} types={} patterns={}\n",
-            tree_.file().index, tree_.file().revision, tree_.items().size(), tree_.decl_count(),
-            tree_.stmt_count(), tree_.expr_count(), tree_.type_count(), tree_.pattern_count());
-        for (const DeclId item : std::views::reverse(tree_.items())) {
+        if (options_.header) {
+            out_ = std::format(
+                "tree file={}:{} items={} decls={} stmts={} exprs={} types={} patterns={}\n",
+                tree().file().index, tree().file().revision, tree().items().size(),
+                tree().decl_count(), tree().stmt_count(), tree().expr_count(), tree().type_count(),
+                tree().pattern_count());
+        }
+        for (const DeclId item : std::views::reverse(tree().items())) {
             stack_.push_back(Frame{.work = Work{item}, .depth = 0});
         }
         while (!stack_.empty()) {
@@ -140,61 +105,76 @@ public:
     }
 
 private:
+    [[nodiscard]] const SyntaxTree& tree() const noexcept { return tree_.get(); }
+
+    // Whether a field with this label is printed.
+    [[nodiscard]] bool shown(std::string_view label) const noexcept {
+        return label != options_.omit;
+    }
+
     // ----- The nodes -----
 
     void print(DeclId id, std::size_t depth) {
-        if (!tree_.contains(id)) {
+        if (!tree().contains(id)) {
             emit_text(depth, std::format("<missing declaration #{}>", id.index));
             return;
         }
-        emit(depth, entry_of("decl", id.index, tree_.decl(id)));
+        emit(depth, entry_of("decl", id.index, tree().decl(id)));
     }
 
     void print(TypeId id, std::size_t depth) {
-        if (!tree_.contains(id)) {
+        if (!tree().contains(id)) {
             emit_text(depth, std::format("<missing type #{}>", id.index));
             return;
         }
-        emit(depth, entry_of("type", id.index, tree_.type(id)));
+        emit(depth, entry_of("type", id.index, tree().type(id)));
     }
 
     void print(ExprId id, std::size_t depth) {
-        if (!tree_.contains(id)) {
+        if (!tree().contains(id)) {
             emit_text(depth, std::format("<missing expr #{}>", id.index));
             return;
         }
-        emit(depth, entry_of("expr", id.index, tree_.expr(id)));
+        emit(depth, entry_of("expr", id.index, tree().expr(id)));
     }
 
     void print(StmtId id, std::size_t depth) {
-        if (!tree_.contains(id)) {
+        if (!tree().contains(id)) {
             emit_text(depth, std::format("<missing stmt #{}>", id.index));
             return;
         }
-        emit(depth, entry_of("stmt", id.index, tree_.stmt(id)));
+        emit(depth, entry_of("stmt", id.index, tree().stmt(id)));
     }
 
     void print(PatternId id, std::size_t depth) {
-        if (!tree_.contains(id)) {
+        if (!tree().contains(id)) {
             emit_text(depth, std::format("<missing pattern #{}>", id.index));
             return;
         }
-        emit(depth, entry_of("pattern", id.index, tree_.pattern(id)));
+        emit(depth, entry_of("pattern", id.index, tree().pattern(id)));
     }
 
-    // The line of a node: category, index, kind and span, then its fields and children.
+    // The line of a node: category, kind, and (with offsets) index and span; then its fields and
+    // its children.
     template <typename Node>
     [[nodiscard]] Entry entry_of(std::string_view category, std::uint32_t index,
                                  const Node& node) const {
         Entry entry{.line = {}, .span = node.span, .children = {}};
         std::visit(
             [this, &entry, &node, category, index](const auto& data) {
-                entry.line = std::format("{} #{} {} {}..{}", category, index, kind_of(data),
-                                         node.span.begin, node.span.end);
+                entry.line = head_of(category, index, node.span, kind_of(data));
                 this->describe(data, entry);
             },
             node.data);
         return entry;
+    }
+
+    [[nodiscard]] std::string head_of(std::string_view category, std::uint32_t index, Span span,
+                                      std::string_view kind) const {
+        if (!options_.offsets) {
+            return std::format("{} {}", category, kind);
+        }
+        return std::format("{} #{} {} {}..{}", category, index, kind, span.begin, span.end);
     }
 
     // Writes a node's line at its depth, and queues its children one level down, so that the first
@@ -212,41 +192,53 @@ private:
         out_ += '\n';
     }
 
-    // ----- The fields of each kind -----
+    // Adds " label=value" to the line of an entry, unless the label is left out.
+    void field(Entry& entry, std::string_view label, std::string_view value) const {
+        if (shown(label)) {
+            entry.line += std::format(" {}={}", label, value);
+        }
+    }
+
+    // ----- The fields of each kind: one overload per alternative -----
 
     void describe(const nex::ImportDecl& import, Entry& entry) const {
-        entry.line += std::format(" pub={} path={}", import.pub, names_of(import.path));
-        std::visit([this, &entry](const auto& tail) { this->describe_tail(tail, entry); },
-                   import.tail);
+        field(entry, "pub", import.pub ? "true" : "false");
+        field(entry, "path", names_of(import.path));
+        field(entry, "tail",
+              std::visit([this](const auto& tail) { return this->tail_text(tail); }, import.tail));
     }
 
-    void describe_tail([[maybe_unused]] const nex::ImportPlain& plain, Entry& entry) const {
-        entry.line += " tail=plain";
+    // The text of each tail alternative. The plain one reads no state, so it is static.
+    [[nodiscard]] static std::string tail_text(const nex::ImportPlain&) { return "plain"; }
+
+    [[nodiscard]] std::string tail_text(const nex::ImportAlias& alias) const {
+        return "as " + name_at(alias.name);
     }
 
-    void describe_tail(const nex::ImportAlias& alias, Entry& entry) const {
-        entry.line += std::format(" tail=as {}", name_at(alias.name));
-    }
-
-    void describe_tail(const nex::ImportList& list, Entry& entry) const {
-        entry.line += " tail=list" + items_of(list.items);
+    [[nodiscard]] std::string tail_text(const nex::ImportList& list) const {
+        return "list" + items_of(list.items);
     }
 
     void describe(const nex::TypeAlias& alias, Entry& entry) const {
-        entry.line += std::format(" pub={} name={}", alias.pub, name_at(alias.name));
-        entry.children.emplace_back(alias.type);
+        field(entry, "pub", alias.pub ? "true" : "false");
+        field(entry, "name", name_at(alias.name));
+        if (shown("type")) {
+            entry.children.emplace_back(alias.type);
+        }
     }
 
-    void describe([[maybe_unused]] const nex::ErrorDecl& error,
-                  [[maybe_unused]] Entry& entry) const {}
+    static void describe(const nex::ErrorDecl&, Entry&) {}
 
     void describe(const nex::NamedType& named, Entry& entry) const {
-        entry.line += std::format(" path={}", names_of(named.path));
-        if (!tree_.contains(named.type_args)) {
+        field(entry, "path", names_of(named.path));
+        if (!shown("args")) {
+            return;
+        }
+        if (!tree().contains(named.type_args)) {
             entry.line += " args=<bad list>";
             return;
         }
-        const std::span<const TypeId> arguments = tree_.list(named.type_args);
+        const std::span<const TypeId> arguments = tree().list(named.type_args);
         entry.line += std::format(" args={}", arguments.size());
         for (const TypeId argument : arguments) {
             entry.children.emplace_back(argument);
@@ -254,45 +246,48 @@ private:
     }
 
     void describe(const nex::ArrayType& array, Entry& entry) const {
-        entry.children.emplace_back(array.element);
-        entry.children.emplace_back(array.length);
+        if (shown("element")) {
+            entry.children.emplace_back(array.element);
+        }
+        if (shown("length")) {
+            entry.children.emplace_back(array.length);
+        }
     }
 
-    void describe([[maybe_unused]] const nex::ErrorType& error,
-                  [[maybe_unused]] Entry& entry) const {}
+    static void describe(const nex::ErrorType&, Entry&) {}
 
     void describe(const nex::Literal& literal, Entry& entry) const {
-        entry.line += std::format(" kind={} spelling={:?}", literal_name(literal.kind),
-                                  spelling(text_, entry.span));
+        field(entry, "kind", literal_name(literal.kind));
+        field(entry, "spelling", std::format("{:?}", spelling(text_, entry.span)));
     }
 
     void describe(const nex::PathExpr& path, Entry& entry) const {
-        entry.line += std::format(" path={}", names_of(path.path));
+        field(entry, "path", names_of(path.path));
     }
 
-    void describe([[maybe_unused]] const nex::ErrorExpr& error,
-                  [[maybe_unused]] Entry& entry) const {}
+    static void describe(const nex::ErrorExpr&, Entry&) {}
 
-    void describe([[maybe_unused]] const nex::ErrorStmt& error,
-                  [[maybe_unused]] Entry& entry) const {}
+    static void describe(const nex::ErrorStmt&, Entry&) {}
 
-    void describe([[maybe_unused]] const nex::ErrorPattern& error,
-                  [[maybe_unused]] Entry& entry) const {}
+    static void describe(const nex::ErrorPattern&, Entry&) {}
 
-    // ----- Names and lists, as text with their offsets -----
+    // ----- Names and lists, as text, with their offsets when they are printed -----
 
-    // A name as its text and its offsets: T@5..6.
+    // A name as its text, with its offsets when they are printed: T@5..6.
     [[nodiscard]] std::string name_at(Span span) const {
+        if (!options_.offsets) {
+            return std::string{spelling(text_, span)};
+        }
         return std::format("{}@{}..{}", spelling(text_, span), span.begin, span.end);
     }
 
     // A path: its segments in brackets, separated by commas.
     [[nodiscard]] std::string names_of(const nex::Path& path) const {
-        if (!tree_.contains(path.segments)) {
+        if (!tree().contains(path.segments)) {
             return "<bad list>";
         }
         std::string out{"["};
-        for (const Span segment : tree_.list(path.segments)) {
+        for (const Span segment : tree().list(path.segments)) {
             if (out.size() > 1U) {
                 out += ',';
             }
@@ -304,16 +299,16 @@ private:
 
     // The items of an import list in brackets; an alias follows its name.
     [[nodiscard]] std::string items_of(nex::ImportItemListId handle) const {
-        if (!tree_.contains(handle)) {
+        if (!tree().contains(handle)) {
             return "<bad list>";
         }
         std::string out{"["};
-        for (const nex::ImportItem item : tree_.list(handle)) {
+        for (const nex::ImportItem item : tree().list(handle)) {
             if (out.size() > 1U) {
                 out += ',';
             }
             out += name_at(item.name);
-            if (item.alias) {
+            if (item.alias && shown("alias")) {
                 out += std::format(" as {}", name_at(*item.alias));
             }
         }
@@ -321,8 +316,9 @@ private:
         return out;
     }
 
-    const SyntaxTree& tree_;
+    std::reference_wrapper<const SyntaxTree> tree_;
     std::string_view text_;
+    DumpOptions options_;
     std::vector<Frame> stack_;
     std::string out_;
 };
@@ -337,8 +333,8 @@ private:
 
 }  // namespace
 
-std::string dump(const SyntaxTree& tree, std::string_view text) {
-    return Printer{tree, text}.run();
+std::string dump(const SyntaxTree& tree, std::string_view text, DumpOptions options) {
+    return Printer{tree, text, options}.run();
 }
 
 std::string dump_diagnostics(std::span<const nex::Diagnostic> diagnostics, std::string_view text) {
