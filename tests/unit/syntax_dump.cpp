@@ -34,14 +34,16 @@ namespace {
 
 using nex::DeclId;
 using nex::ExprId;
+using nex::MemberId;
 using nex::PatternId;
+using nex::SigId;
 using nex::Span;
 using nex::StmtId;
 using nex::SyntaxTree;
 using nex::TypeId;
 
-// A node to print: one of the five arenas.
-using Work = std::variant<DeclId, TypeId, ExprId, StmtId, PatternId>;
+// A node to print: one of the arenas that have spans.
+using Work = std::variant<DeclId, TypeId, ExprId, StmtId, PatternId, MemberId, SigId>;
 
 // A node still to print, and how deep it is.
 struct Frame {
@@ -128,6 +130,34 @@ struct Entry {
             return "/=";
         case nex::AssignOp::remainder:
             return "%=";
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] constexpr std::string_view receiver_text(nex::Receiver receiver) noexcept {
+    switch (receiver) {
+        case nex::Receiver::none:
+            return "none";
+        case nex::Receiver::read:
+            return "read";
+        case nex::Receiver::edit:
+            return "edit";
+        case nex::Receiver::take:
+            return "take";
+        case nex::Receiver::static_fn:
+            return "static";
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] constexpr std::string_view form_text(nex::AttrArgForm form) noexcept {
+    switch (form) {
+        case nex::AttrArgForm::path:
+            return "path";
+        case nex::AttrArgForm::integer:
+            return "int";
+        case nex::AttrArgForm::string:
+            return "string";
     }
     std::unreachable();
 }
@@ -220,6 +250,35 @@ private:
             return;
         }
         emit(depth, entry_of("stmt", id.index, tree().stmt(id)));
+    }
+
+    // A member prints its attributes on its line, when it has any, as an attributed declaration
+    // does.
+    void print(MemberId id, std::size_t depth) {
+        if (!tree().contains(id)) {
+            emit_text(depth, std::format("<missing member #{}>", id.index));
+            return;
+        }
+        const nex::MemberNode& node = tree().member(id);
+        Entry entry = entry_of("member", id.index, node);
+        if (node.attributes.count != 0) {
+            field(entry, "attributes", attributes_of(node.attributes));
+        }
+        emit(depth, entry);
+    }
+
+    void print(SigId id, std::size_t depth) {
+        if (!tree().contains(id)) {
+            emit_text(depth, std::format("<missing signature #{}>", id.index));
+            return;
+        }
+        const nex::SigNode& node = tree().sig(id);
+        Entry entry{.line = head_of("sig", id.index, node.span, "MethodSig"),
+                    .span = node.span,
+                    .children = {}};
+        field(entry, "receiver", receiver_text(node.data.receiver));
+        describe_signature(node.data.signature, entry);
+        emit(depth, entry);
     }
 
     void print(PatternId id, std::size_t depth) {
@@ -348,6 +407,8 @@ private:
         describe(tree().fn(id), entry);
     }
 
+    // The name, the generics, the parameters, the result, the from clause and the throws type of
+    // a signature, as a function and a method signature print them.
     // A function: its name, its generics and parameters as text, then its children in source order:
     // the parameter types, the result, the throws type and the body. The parameter types go with
     // the parameter list, under its label, as the arguments of a call go with its argument list, so
@@ -355,26 +416,31 @@ private:
     // body have labels of their own.
     void describe(const nex::FnDecl& fn, Entry& entry) const {
         field(entry, "pub", fn.pub ? "true" : "false");
-        field(entry, "name", name_at(fn.name));
-        field(entry, "generics", generics_of(fn.generics));
-        field(entry, "params", params_of(fn.params));
-        if (tree().contains(fn.params) && shown("params")) {
-            for (const nex::Param param : tree().list(fn.params)) {
-                entry.children.emplace_back(param.type);
-            }
-        }
-        if (fn.result.has_value() && shown("result")) {
-            entry.children.emplace_back(*fn.result);
-        }
-        if (fn.from.has_value()) {
-            field(entry, "from", fn.from->self ? std::string{"self"} : name_at(fn.from->name));
-        }
-        if (fn.throws.has_value() && shown("throws")) {
-            entry.children.emplace_back(*fn.throws);
-        }
+        describe_signature(fn.signature, entry);
         field(entry, "body", fn.body.index() == 0 ? "block" : "expression");
         if (shown("body")) {
             std::visit([&entry](const auto id) { entry.children.emplace_back(id); }, fn.body);
+        }
+    }
+
+    void describe_signature(const nex::FnSignature& signature, Entry& entry) const {
+        field(entry, "name", name_at(signature.name));
+        field(entry, "generics", generics_of(signature.generics));
+        field(entry, "params", params_of(signature.params));
+        if (tree().contains(signature.params) && shown("params")) {
+            for (const nex::Param param : tree().list(signature.params)) {
+                entry.children.emplace_back(param.type);
+            }
+        }
+        if (signature.result.has_value() && shown("result")) {
+            entry.children.emplace_back(*signature.result);
+        }
+        if (signature.from.has_value()) {
+            field(entry, "from",
+                  signature.from->self ? std::string{"self"} : name_at(signature.from->name));
+        }
+        if (signature.throws.has_value() && shown("throws")) {
+            entry.children.emplace_back(*signature.throws);
         }
     }
 
@@ -383,6 +449,98 @@ private:
         if (shown("body")) {
             entry.children.emplace_back(test.body);
         }
+    }
+
+    // The attributes, then the declaration that they belong to.
+    void describe(const nex::AttributedDecl& wrapper, Entry& entry) const {
+        field(entry, "attributes", attributes_of(wrapper.attributes));
+        if (shown("item")) {
+            entry.children.emplace_back(wrapper.inner);
+        }
+    }
+
+    // A struct, an enum, an interface and an impl are the nodes of their own arenas that the
+    // declaration's ID names: their line and their children are those of the payload.
+    void describe(nex::StructId id, Entry& entry) const {
+        if (!tree().contains(id)) {
+            entry.line += std::format(" <missing struct #{}>", id.index);
+            return;
+        }
+        const nex::StructDecl& declaration = tree().struct_decl(id);
+        field(entry, "pub", declaration.pub ? "true" : "false");
+        field(entry, "name", name_at(declaration.name));
+        field(entry, "generics", generics_of(declaration.generics));
+        field(entry, "conformance", conformance_of(declaration.conformance));
+        members_of(declaration.members, "members", entry);
+    }
+
+    void describe(nex::EnumId id, Entry& entry) const {
+        if (!tree().contains(id)) {
+            entry.line += std::format(" <missing enum #{}>", id.index);
+            return;
+        }
+        const nex::EnumDecl& declaration = tree().enum_decl(id);
+        field(entry, "pub", declaration.pub ? "true" : "false");
+        field(entry, "name", name_at(declaration.name));
+        field(entry, "generics", generics_of(declaration.generics));
+        field(entry, "conformance", conformance_of(declaration.conformance));
+        cases_of(declaration.cases, entry);
+    }
+
+    void describe(nex::InterfaceId id, Entry& entry) const {
+        if (!tree().contains(id)) {
+            entry.line += std::format(" <missing interface #{}>", id.index);
+            return;
+        }
+        const nex::InterfaceDecl& declaration = tree().interface_decl(id);
+        field(entry, "pub", declaration.pub ? "true" : "false");
+        field(entry, "name", name_at(declaration.name));
+        if (!shown("sigs")) {
+            return;
+        }
+        if (!tree().contains(declaration.sigs)) {
+            entry.line += " sigs=<bad list>";
+            return;
+        }
+        const std::span<const SigId> sigs = tree().list(declaration.sigs);
+        entry.line += std::format(" sigs={}", sigs.size());
+        for (const SigId sig : sigs) {
+            entry.children.emplace_back(sig);
+        }
+    }
+
+    void describe(nex::ImplId id, Entry& entry) const {
+        if (!tree().contains(id)) {
+            entry.line += std::format(" <missing impl #{}>", id.index);
+            return;
+        }
+        const nex::ImplDecl& declaration = tree().impl_decl(id);
+        field(entry, "path", names_of(declaration.path));
+        if (shown("type")) {
+            entry.children.emplace_back(declaration.type);
+        }
+        members_of(declaration.methods, "methods", entry);
+    }
+
+    void describe(const nex::Field& field_node, Entry& entry) const {
+        field(entry, "pub", field_node.pub ? "true" : "false");
+        field(entry, "name", name_at(field_node.name));
+        if (shown("type")) {
+            entry.children.emplace_back(field_node.type);
+        }
+        if (field_node.default_value.has_value() && shown("default")) {
+            entry.children.emplace_back(*field_node.default_value);
+        }
+    }
+
+    // The receiver, then the function as a function declaration prints it.
+    void describe(const nex::MethodDecl& method, Entry& entry) const {
+        field(entry, "receiver", receiver_text(method.receiver));
+        if (!tree().contains(method.fn)) {
+            entry.line += std::format(" <missing function #{}>", method.fn.index);
+            return;
+        }
+        describe(tree().fn(method.fn), entry);
     }
 
     void describe(const nex::NamedType& named, Entry& entry) const {
@@ -668,6 +826,96 @@ private:
             return std::string{spelling(text_, span)};
         }
         return std::format("{}@{}..{}", spelling(text_, span), span.begin, span.end);
+    }
+
+    // The attributes of a list: each name, its span when offsets are printed, and its arguments in
+    // parentheses when it has any.
+    [[nodiscard]] std::string attributes_of(nex::AttributeListId handle) const {
+        if (!tree().contains(handle)) {
+            return "<bad list>";
+        }
+        std::string out{"["};
+        for (const nex::Attribute attribute : tree().list(handle)) {
+            if (out.size() > 1U) {
+                out += ',';
+            }
+            out += name_at(attribute.name);
+            if (options_.offsets) {
+                out += std::format("{{{}..{}}}", attribute.span.begin, attribute.span.end);
+            }
+            if (attribute.has_parens) {
+                out += '(' + arguments_of(attribute.args) + ')';
+            }
+        }
+        out += ']';
+        return out;
+    }
+
+    [[nodiscard]] std::string arguments_of(nex::AttrArgListId handle) const {
+        if (!tree().contains(handle)) {
+            return "<bad list>";
+        }
+        std::string out;
+        for (const nex::AttrArg arg : tree().list(handle)) {
+            if (!out.empty()) {
+                out += ',';
+            }
+            out += form_text(arg.form);
+            out += ' ';
+            out += arg.form == nex::AttrArgForm::path ? names_of(arg.path) : name_at(arg.span);
+        }
+        return out;
+    }
+
+    // The conformance of a struct or an enum: its path, or none.
+    [[nodiscard]] std::string conformance_of(const std::optional<nex::Path>& conformance) const {
+        return conformance.has_value() ? names_of(*conformance) : std::string{"none"};
+    }
+
+    // The members of a struct or the methods of an impl: their number on the line and each a child.
+    template <typename Kind>
+    void members_of(nex::ListId<Kind> handle, std::string_view label, Entry& entry) const {
+        if (!shown(label)) {
+            return;
+        }
+        if (!tree().contains(handle)) {
+            entry.line += std::format(" {}=<bad list>", label);
+            return;
+        }
+        const std::span<const MemberId> members = tree().list(handle);
+        entry.line += std::format(" {}={}", label, members.size());
+        for (const MemberId member : members) {
+            entry.children.emplace_back(member);
+        }
+    }
+
+    // The cases of an enum in brackets, each with the number of its payload types when it has any;
+    // the payload types are children, in order.
+    void cases_of(nex::EnumCaseListId handle, Entry& entry) const {
+        if (!shown("cases")) {
+            return;
+        }
+        if (!tree().contains(handle)) {
+            entry.line += " cases=<bad list>";
+            return;
+        }
+        std::string names{"["};
+        for (const nex::EnumCase enum_case : tree().list(handle)) {
+            names += names.size() > 1U ? "," : "";
+            names += name_at(enum_case.name);
+            if (!tree().contains(enum_case.payload)) {
+                names += "(<bad list>)";
+                continue;
+            }
+            const std::span<const TypeId> payload = tree().list(enum_case.payload);
+            if (!payload.empty()) {
+                names += std::format("({})", payload.size());
+            }
+            for (const TypeId type : payload) {
+                entry.children.emplace_back(type);
+            }
+        }
+        entry.line += std::format(" cases={}]", names);
     }
 
     // A path: its segments in brackets, separated by commas.

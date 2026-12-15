@@ -1466,14 +1466,15 @@ public:
         const nex::StmtId statement = tree_.add(nex::StmtNode{
             .span = at("match scr", 0, "{ }\n    }"), .data = nex::ExprStmt{.expr = matched}});
         const nex::StmtId body = block(at("{\n", 0, "    }\n}"), {first, second, third, statement});
-        const nex::FnId fn = tree_.add(nex::FnDecl{.pub = false,
-                                                   .name = part("f()", 0, 1),
-                                                   .generics = {},
-                                                   .params = {},
-                                                   .result = std::nullopt,
-                                                   .from = std::nullopt,
-                                                   .throws = std::nullopt,
-                                                   .body = body});
+        const nex::FnId fn =
+            tree_.add(nex::FnDecl{.pub = false,
+                                  .signature = nex::FnSignature{.name = part("f()", 0, 1),
+                                                                .generics = {},
+                                                                .params = {},
+                                                                .result = std::nullopt,
+                                                                .from = std::nullopt,
+                                                                .throws = std::nullopt},
+                                  .body = body});
         tree_.add_item(tree_.add(nex::DeclNode{.span = at("fn f()", 0, "    }\n}"), .data = fn}));
     }
 

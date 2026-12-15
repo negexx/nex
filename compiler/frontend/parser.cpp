@@ -707,11 +707,37 @@ private:
 
     // ----- Functions, tests and compile-time asserts -----
 
-    // fn_decl = [ "pub" ] "fn" fn_sig fn_body. At "fn". The signature is
-    //   IDENT [ generics ] params [ [ NL ] "->" type [ from ] ] [ [ NL ] "throws" "(" type ")" ]
-    // and a line break is allowed only before "->" and "throws", never before the body.
+    // fn_decl = [ "pub" ] "fn" fn_sig fn_body, as an item. At "fn" (or at the pub before it, which
+    // begin is).
     [[nodiscard]] Parsed<DeclId> parse_fn(std::uint32_t begin, bool pub) {
+        const Parsed<FnId> fn = parse_fn_declaration(pub);
+        if (!fn) {
+            return stop();
+        }
+        return tree_.add(DeclNode{.span = span_from(begin), .data = *fn});
+    }
+
+    // "fn" fn_sig fn_body. At "fn". The item and the method of a struct or an impl share it.
+    [[nodiscard]] Parsed<FnId> parse_fn_declaration(bool pub) {
         cursor_.advance();
+        const Parsed<FnSignature> signature = parse_fn_signature();
+        if (!signature) {
+            return stop();
+        }
+        const Parsed<FnBody> body =
+            parse_fn_body(body_expected(signature->result.has_value(), signature->from.has_value(),
+                                        signature->throws.has_value()));
+        if (!body) {
+            return stop();
+        }
+        return tree_.add(FnDecl{.pub = pub, .signature = *signature, .body = *body});
+    }
+
+    // fn_sig = IDENT [ generics ] params [ [ NL ] "->" type [ from ] ] [ [ NL ] "throws" "(" type
+    // ")" ], after the "fn". A line break is allowed only before "->" and "throws", never before
+    // the body. A function, a method and the method signature of an interface share it: the
+    // signature ends where the body or the separator of a signature list would begin.
+    [[nodiscard]] Parsed<FnSignature> parse_fn_signature() {
         const Parsed<Token> name = expect(Kind::ident, "a name");
         if (!name) {
             return stop();
@@ -751,20 +777,12 @@ private:
             }
             throws = *type;
         }
-        const Parsed<FnBody> body =
-            parse_fn_body(body_expected(result.has_value(), from.has_value(), throws.has_value()));
-        if (!body) {
-            return stop();
-        }
-        const FnId fn = tree_.add(FnDecl{.pub = pub,
-                                         .name = token_span(*name),
-                                         .generics = *generics,
-                                         .params = *params,
-                                         .result = result,
-                                         .from = from,
-                                         .throws = throws,
-                                         .body = *body});
-        return tree_.add(DeclNode{.span = span_from(begin), .data = fn});
+        return FnSignature{.name = token_span(*name),
+                           .generics = *generics,
+                           .params = *params,
+                           .result = result,
+                           .from = from,
+                           .throws = throws};
     }
 
     // Consumes the token of a signature that is kind, when it comes next or after one line break

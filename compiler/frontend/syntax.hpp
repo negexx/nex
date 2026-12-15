@@ -1,5 +1,6 @@
-// The syntax tree: five arenas of nodes (declarations, statements, expressions, types, patterns),
-// and the typed IDs between them.
+// The syntax tree: arenas of nodes (declarations, statements, expressions, types, patterns, and the
+// payloads of functions, structs, enums, interfaces and impls, their members and the method
+// signatures of an interface), and the typed IDs between them.
 //
 // A node is a source range and a std::variant of one small struct for each production or group
 // of productions, with an Error alternative that stands for a skipped region. Children are IDs,
@@ -73,6 +74,51 @@ struct FnId {
 
     friend bool operator==(const FnId&, const FnId&) = default;
     friend std::strong_ordering operator<=>(const FnId&, const FnId&) = default;
+};
+
+// The indexes of the declaration payloads that live out of line, as FnId does, so that DeclNode
+// stays 52 bytes: a struct, an enum, an interface and an impl each have an arena of their own. The
+// members of a struct or an impl and the method signatures of an interface are nodes of two more.
+struct StructId {
+    std::uint32_t index{};
+
+    friend bool operator==(const StructId&, const StructId&) = default;
+    friend std::strong_ordering operator<=>(const StructId&, const StructId&) = default;
+};
+
+struct EnumId {
+    std::uint32_t index{};
+
+    friend bool operator==(const EnumId&, const EnumId&) = default;
+    friend std::strong_ordering operator<=>(const EnumId&, const EnumId&) = default;
+};
+
+struct InterfaceId {
+    std::uint32_t index{};
+
+    friend bool operator==(const InterfaceId&, const InterfaceId&) = default;
+    friend std::strong_ordering operator<=>(const InterfaceId&, const InterfaceId&) = default;
+};
+
+struct ImplId {
+    std::uint32_t index{};
+
+    friend bool operator==(const ImplId&, const ImplId&) = default;
+    friend std::strong_ordering operator<=>(const ImplId&, const ImplId&) = default;
+};
+
+struct MemberId {
+    std::uint32_t index{};
+
+    friend bool operator==(const MemberId&, const MemberId&) = default;
+    friend std::strong_ordering operator<=>(const MemberId&, const MemberId&) = default;
+};
+
+struct SigId {
+    std::uint32_t index{};
+
+    friend bool operator==(const SigId&, const SigId&) = default;
+    friend std::strong_ordering operator<=>(const SigId&, const SigId&) = default;
 };
 
 struct StmtId {
@@ -685,16 +731,25 @@ struct FromClause {
 // The body of a function: a block (the ID of a BlockStmt), or "=>" and an expression.
 using FnBody = std::variant<StmtId, ExprId>;
 
-// [ "pub" ] "fn" fn_sig fn_body. The span starts at pub when there is one. The result is the type
-// after "->", and the throws clause is the type inside throws(...).
-struct FnDecl {
-    bool pub{};
+// The signature of a function: fn_sig = IDENT [ generics ] params [ result ] [ throws_clause ]. It
+// is the one part that a function declaration (FnDecl), a method (MethodDecl, through its FnDecl)
+// and a method signature of an interface (MethodSig) have in common. The result is the type after
+// "->", and the throws clause is the type inside throws(...).
+struct FnSignature {
     Span name;
     GenericListId generics;
     ParamListId params;
     std::optional<TypeId> result;
     std::optional<FromClause> from;
     std::optional<TypeId> throws;
+};
+
+// [ "pub" ] "fn" fn_sig fn_body. The span starts at pub when there is one. A method of a struct or
+// of an impl is a MethodDecl that holds the FnId of one of these, and its pub is this pub: it is
+// written once, in the function, and the method does not repeat it.
+struct FnDecl {
+    bool pub{};
+    FnSignature signature;
     FnBody body;
 };
 
@@ -704,11 +759,253 @@ struct TestDecl {
     StmtId body;
 };
 
-// The order of the alternatives of DeclData matters: the digest hashes the index of each one. A
-// function declaration holds the FnId of its FnDecl in the function arena: inline, its 84 bytes
-// made every declaration 104 bytes.
+// The mode that a method takes its receiver in: a method with no word reads it, and a method with
+// "static" has none (reference, functions and methods). A free function has none either, and the
+// parser makes no FnDecl with a receiver: only MethodDecl and MethodSig have one.
+enum class Receiver : std::uint8_t { none, read, edit, take, static_fn };
+
+// ----- Attributes -----
+
+// attr_arg = path | INT_LIT | STRING_LIT. The span covers the argument's tokens (a path's span runs
+// from its first segment to its last), and the path is set for the path form only: the other forms
+// leave it as the default, which is no list.
+enum class AttrArgForm : std::uint8_t { path, integer, string };
+
+struct AttrArg {
+    AttrArgForm form{AttrArgForm::path};
+    Span span;
+    Path path;
+};
+
+// An attribute argument without its file, which is the tree's.
+struct LocalAttrArg {
+    AttrArgForm form{AttrArgForm::path};
+    std::uint32_t begin{};
+    std::uint32_t end{};
+    Path path;
+};
+
+struct AttrArgCodec {
+    using Local = LocalAttrArg;
+    using Value = AttrArg;
+
+    [[nodiscard]] static constexpr Local encode(const AttrArg& arg) noexcept {
+        return Local{
+            .form = arg.form, .begin = arg.span.begin, .end = arg.span.end, .path = arg.path};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Value{.form = local.form,
+                     .span = Span{.file = file, .begin = local.begin, .end = local.end},
+                     .path = local.path};
+    }
+};
+
+// The arguments of an attribute, in order. No arguments is the empty list.
+struct AttrArgTag;
+using AttrArgKind = ListKind<AttrArgTag, AttrArgCodec>;
+using AttrArgListId = ListId<AttrArgKind>;
+using AttrArgList = LocalList<AttrArgCodec>;
+
+// attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]. The span runs from the
+// "@" to the last token of the attribute, and the name is the identifier. Any name parses: name
+// resolution decides whether it exists (reference, attributes). The parentheses are kept apart from
+// the arguments: `@a()` has them and an empty list, and `@a` has neither.
+struct Attribute {
+    Span span;
+    Span name;
+    AttrArgListId args;
+    bool has_parens{};
+};
+
+// An attribute without its file, which is the tree's.
+struct LocalAttribute {
+    std::uint32_t span_begin{};
+    std::uint32_t span_end{};
+    std::uint32_t name_begin{};
+    std::uint32_t name_end{};
+    AttrArgListId args;
+    bool has_parens{};
+};
+
+struct AttributeCodec {
+    using Local = LocalAttribute;
+    using Value = Attribute;
+
+    [[nodiscard]] static constexpr Local encode(const Attribute& attribute) noexcept {
+        return Local{.span_begin = attribute.span.begin,
+                     .span_end = attribute.span.end,
+                     .name_begin = attribute.name.begin,
+                     .name_end = attribute.name.end,
+                     .args = attribute.args,
+                     .has_parens = attribute.has_parens};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Value{.span = Span{.file = file, .begin = local.span_begin, .end = local.span_end},
+                     .name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+                     .args = local.args,
+                     .has_parens = local.has_parens};
+    }
+};
+
+// The attributes of an item or of a member, in source order. No attribute is the empty list.
+struct AttributeTag;
+using AttributeKind = ListKind<AttributeTag, AttributeCodec>;
+using AttributeListId = ListId<AttributeKind>;
+using AttributeList = LocalList<AttributeCodec>;
+
+// ----- Structs, enums, interfaces and impls -----
+
+// [ "pub" ] IDENT ":" type [ "=" expr ]. The default is the expression after "=".
+struct Field {
+    bool pub{};
+    Span name;
+    TypeId type;
+    std::optional<ExprId> default_value;
+};
+
+// [ receiver_mode ] "fn" ..., as a member of a struct or of an impl. The function is the FnDecl
+// that the FnId names, with the method's pub and its body; the receiver is the word before "fn".
+struct MethodDecl {
+    Receiver receiver{Receiver::none};
+    FnId fn;
+};
+
+using MemberData = std::variant<Field, MethodDecl>;
+
+// A member of a struct (a field or a method) or a method of an impl, with its attributes. The span
+// begins at the first attribute when there is one, as the span of an item does.
+struct MemberNode {
+    Span span;
+    AttributeListId attributes;
+    MemberData data;
+};
+
+// The members of a struct, in order. A kind of list of its own, whose elements are IDs: the list of
+// the methods of an impl holds the same IDs and is another kind.
+struct StructMemberTag;
+using MemberIdCodec = IdCodec<MemberId>;
+using StructMemberKind = ListKind<StructMemberTag, MemberIdCodec>;
+using StructMemberListId = ListId<StructMemberKind>;
+
+struct ImplMethodTag;
+using ImplMethodKind = ListKind<ImplMethodTag, MemberIdCodec>;
+using ImplMethodListId = ListId<ImplMethodKind>;
+
+// [ "pub" ] "struct" IDENT [ generics ] [ ":" path ] "{" ... "}". The conformance is the one
+// interface that the struct declares (reference: conformance = ":" path), or nothing. The span
+// is the declaration node's.
+struct StructDecl {
+    bool pub{};
+    Span name;
+    GenericListId generics;
+    std::optional<Path> conformance;
+    StructMemberListId members;
+};
+
+// The payload types of an enum case, in order: a kind of list of its own, whose elements are IDs
+// of types. A case with no payload has the empty list, and "a()" is not in the grammar.
+struct PayloadTypeTag;
+using PayloadTypeKind = ListKind<PayloadTypeTag, TypeIdCodec>;
+using PayloadTypeListId = ListId<PayloadTypeKind>;
+
+// enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
+struct EnumCase {
+    Span name;
+    PayloadTypeListId payload;
+};
+
+// An enum case without its file, which is the tree's.
+struct LocalEnumCase {
+    std::uint32_t name_begin{};
+    std::uint32_t name_end{};
+    PayloadTypeListId payload;
+};
+
+struct EnumCaseCodec {
+    using Local = LocalEnumCase;
+    using Value = EnumCase;
+
+    [[nodiscard]] static constexpr Local encode(const EnumCase& enum_case) noexcept {
+        return Local{.name_begin = enum_case.name.begin,
+                     .name_end = enum_case.name.end,
+                     .payload = enum_case.payload};
+    }
+
+    [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
+        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+                     .payload = local.payload};
+    }
+};
+
+// The cases of an enum, in order.
+struct EnumCaseTag;
+using EnumCaseKind = ListKind<EnumCaseTag, EnumCaseCodec>;
+using EnumCaseListId = ListId<EnumCaseKind>;
+using EnumCaseList = LocalList<EnumCaseCodec>;
+
+// [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] "{" ... "}"
+struct EnumDecl {
+    bool pub{};
+    Span name;
+    GenericListId generics;
+    std::optional<Path> conformance;
+    EnumCaseListId cases;
+};
+
+// [ receiver_mode ] "fn" fn_sig: a method of an interface, which has no body. It has no FnDecl,
+// because a FnDecl has a body, and the parts of a signature are the ones that the two share.
+struct MethodSig {
+    Receiver receiver{Receiver::none};
+    FnSignature signature;
+};
+
+// The node of a method signature, with its span: from the receiver word, or "fn", to the last token
+// of the signature.
+struct SigNode {
+    Span span;
+    MethodSig data;
+};
+
+// The method signatures of an interface, in order.
+struct SigListTag;
+using SigIdCodec = IdCodec<SigId>;
+using SigListKind = ListKind<SigListTag, SigIdCodec>;
+using SigListId = ListId<SigListKind>;
+
+// [ "pub" ] "interface" IDENT "{" [ method_sig { list_sep method_sig } [ list_sep ] ] "}"
+struct InterfaceDecl {
+    bool pub{};
+    Span name;
+    SigListId sigs;
+};
+
+// "impl" path "for" type "{" [ method_decl { list_sep method_decl } [ list_sep ] ] "}". The path is
+// the interface, and the type is the one that conforms. An impl takes no pub.
+struct ImplDecl {
+    Path path;
+    TypeId type;
+    ImplMethodListId methods;
+};
+
+// A declaration with attributes: "@a @b item". Its span begins at the first attribute, as the span
+// of the item in the reference's grammar does (item = { attribute [ NL ] } ...), and it ends where
+// the inner declaration ends. The inner declaration has the span of its own tokens, as if it had no
+// attribute, and is never another AttributedDecl: all the attributes of an item are in one list.
+// A declaration with no attribute is the declaration itself, with no wrapper.
+struct AttributedDecl {
+    AttributeListId attributes;
+    DeclId inner;
+};
+
+// The order of the alternatives of DeclData matters: the digest hashes the index of each one, so a
+// new alternative goes last. A function, a struct, an enum, an interface and an impl hold the ID of
+// their payload in an arena of their own: inline, they would make every declaration larger (the
+// FnDecl was 84 bytes and made every declaration 104).
 using DeclData =
-    std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl, FnId, TestDecl, ComptimeAssert>;
+    std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl, FnId, TestDecl, ComptimeAssert,
+                 StructId, EnumId, InterfaceId, ImplId, AttributedDecl>;
 
 struct DeclNode {
     Span span;
@@ -727,7 +1024,10 @@ public:
         std::tuple<ListPool<SegmentKind>, ListPool<TypeArgKind>, ListPool<ImportItemKind>,
                    ListPool<CallArgKind>, ListPool<ArrayElementKind>, ListPool<FieldInitKind>,
                    ListPool<ParamKind>, ListPool<GenericParamKind>, ListPool<ConstraintKind>,
-                   ListPool<StmtListKind>, ListPool<ArmKind>, ListPool<PatternListKind>>;
+                   ListPool<StmtListKind>, ListPool<ArmKind>, ListPool<PatternListKind>,
+                   ListPool<AttributeKind>, ListPool<AttrArgKind>, ListPool<StructMemberKind>,
+                   ListPool<ImplMethodKind>, ListPool<EnumCaseKind>, ListPool<PayloadTypeKind>,
+                   ListPool<SigListKind>>;
 
     // Where the size of the pool of a kind is in Mark::lists.
     template <typename Kind> [[nodiscard]] static consteval std::size_t pool_index() noexcept {
@@ -752,6 +1052,20 @@ public:
 
     [[nodiscard]] bool contains(FnId id) const noexcept { return id.index < fns_.size(); }
 
+    [[nodiscard]] bool contains(StructId id) const noexcept { return id.index < structs_.size(); }
+
+    [[nodiscard]] bool contains(EnumId id) const noexcept { return id.index < enums_.size(); }
+
+    [[nodiscard]] bool contains(InterfaceId id) const noexcept {
+        return id.index < interfaces_.size();
+    }
+
+    [[nodiscard]] bool contains(ImplId id) const noexcept { return id.index < impls_.size(); }
+
+    [[nodiscard]] bool contains(MemberId id) const noexcept { return id.index < members_.size(); }
+
+    [[nodiscard]] bool contains(SigId id) const noexcept { return id.index < sigs_.size(); }
+
     [[nodiscard]] bool contains(StmtId id) const noexcept { return id.index < stmts_.size(); }
 
     [[nodiscard]] bool contains(ExprId id) const noexcept { return id.index < exprs_.size(); }
@@ -768,6 +1082,20 @@ public:
     [[nodiscard]] const DeclNode& decl(DeclId id) const { return decls_[id.index]; }
 
     [[nodiscard]] const FnDecl& fn(FnId id) const { return fns_[id.index]; }
+
+    [[nodiscard]] const StructDecl& struct_decl(StructId id) const { return structs_[id.index]; }
+
+    [[nodiscard]] const EnumDecl& enum_decl(EnumId id) const { return enums_[id.index]; }
+
+    [[nodiscard]] const InterfaceDecl& interface_decl(InterfaceId id) const {
+        return interfaces_[id.index];
+    }
+
+    [[nodiscard]] const ImplDecl& impl_decl(ImplId id) const { return impls_[id.index]; }
+
+    [[nodiscard]] const MemberNode& member(MemberId id) const { return members_[id.index]; }
+
+    [[nodiscard]] const SigNode& sig(SigId id) const { return sigs_[id.index]; }
 
     [[nodiscard]] const StmtNode& stmt(StmtId id) const { return stmts_[id.index]; }
 
@@ -792,6 +1120,28 @@ public:
 
     [[nodiscard]] std::uint32_t fn_count() const noexcept { return tree_storage::count_of(fns_); }
 
+    [[nodiscard]] std::uint32_t struct_count() const noexcept {
+        return tree_storage::count_of(structs_);
+    }
+
+    [[nodiscard]] std::uint32_t enum_count() const noexcept {
+        return tree_storage::count_of(enums_);
+    }
+
+    [[nodiscard]] std::uint32_t interface_count() const noexcept {
+        return tree_storage::count_of(interfaces_);
+    }
+
+    [[nodiscard]] std::uint32_t impl_count() const noexcept {
+        return tree_storage::count_of(impls_);
+    }
+
+    [[nodiscard]] std::uint32_t member_count() const noexcept {
+        return tree_storage::count_of(members_);
+    }
+
+    [[nodiscard]] std::uint32_t sig_count() const noexcept { return tree_storage::count_of(sigs_); }
+
     [[nodiscard]] std::uint32_t stmt_count() const noexcept {
         return tree_storage::count_of(stmts_);
     }
@@ -808,10 +1158,12 @@ public:
         return tree_storage::count_of(patterns_);
     }
 
-    // The number of nodes in all six arenas (a function is a node of the function arena).
+    // The number of nodes in all twelve arenas (a function is a node of the function arena, and a
+    // struct, an enum, an interface and an impl are each a node of theirs).
     [[nodiscard]] std::uint64_t node_count() const noexcept {
-        return std::uint64_t{decl_count()} + fn_count() + stmt_count() + expr_count() +
-               type_count() + pattern_count();
+        return std::uint64_t{decl_count()} + fn_count() + struct_count() + enum_count() +
+               interface_count() + impl_count() + member_count() + sig_count() + stmt_count() +
+               expr_count() + type_count() + pattern_count();
     }
 
     // The size of each arena and of the pool of each kind of list element at one moment. lists
@@ -820,6 +1172,12 @@ public:
     struct Mark {
         std::uint32_t decls{};
         std::uint32_t fns{};
+        std::uint32_t structs{};
+        std::uint32_t enums{};
+        std::uint32_t interfaces{};
+        std::uint32_t impls{};
+        std::uint32_t members{};
+        std::uint32_t sigs{};
         std::uint32_t stmts{};
         std::uint32_t exprs{};
         std::uint32_t types{};
@@ -832,6 +1190,12 @@ public:
     [[nodiscard]] Mark mark() const noexcept {
         Mark now{.decls = decl_count(),
                  .fns = fn_count(),
+                 .structs = struct_count(),
+                 .enums = enum_count(),
+                 .interfaces = interface_count(),
+                 .impls = impl_count(),
+                 .members = member_count(),
+                 .sigs = sig_count(),
                  .stmts = stmt_count(),
                  .exprs = expr_count(),
                  .types = type_count(),
@@ -856,6 +1220,12 @@ public:
         const std::uint64_t before = node_count();
         tree_storage::truncate(decls_, to.decls);
         tree_storage::truncate(fns_, to.fns);
+        tree_storage::truncate(structs_, to.structs);
+        tree_storage::truncate(enums_, to.enums);
+        tree_storage::truncate(interfaces_, to.interfaces);
+        tree_storage::truncate(impls_, to.impls);
+        tree_storage::truncate(members_, to.members);
+        tree_storage::truncate(sigs_, to.sigs);
         tree_storage::truncate(stmts_, to.stmts);
         tree_storage::truncate(exprs_, to.exprs);
         tree_storage::truncate(types_, to.types);
@@ -876,6 +1246,20 @@ public:
     [[nodiscard]] DeclId add(DeclNode node) { return append<DeclId>(decls_, node); }
 
     [[nodiscard]] FnId add(FnDecl node) { return append<FnId>(fns_, node); }
+
+    [[nodiscard]] StructId add(StructDecl node) { return append<StructId>(structs_, node); }
+
+    [[nodiscard]] EnumId add(EnumDecl node) { return append<EnumId>(enums_, node); }
+
+    [[nodiscard]] InterfaceId add(InterfaceDecl node) {
+        return append<InterfaceId>(interfaces_, node);
+    }
+
+    [[nodiscard]] ImplId add(ImplDecl node) { return append<ImplId>(impls_, node); }
+
+    [[nodiscard]] MemberId add(MemberNode node) { return append<MemberId>(members_, node); }
+
+    [[nodiscard]] SigId add(SigNode node) { return append<SigId>(sigs_, node); }
 
     [[nodiscard]] StmtId add(StmtNode node) { return append<StmtId>(stmts_, node); }
 
@@ -922,6 +1306,12 @@ private:
     std::vector<DeclId> items_;
     std::vector<DeclNode> decls_;
     std::vector<FnDecl> fns_;
+    std::vector<StructDecl> structs_;
+    std::vector<EnumDecl> enums_;
+    std::vector<InterfaceDecl> interfaces_;
+    std::vector<ImplDecl> impls_;
+    std::vector<MemberNode> members_;
+    std::vector<SigNode> sigs_;
     std::vector<StmtNode> stmts_;
     std::vector<ExprNode> exprs_;
     std::vector<TypeNode> types_;
@@ -973,6 +1363,24 @@ static_assert(!std::is_same_v<ArmListId, StmtListId>);
 static_assert(!std::is_same_v<PatternListId, StmtListId>);
 static_assert(!std::is_convertible_v<ArmListId, PatternListId>);
 static_assert(!std::is_convertible_v<PatternListId, CallArgListId>);
+// The lists of the declarations are kinds of their own. The members of a struct and the methods of
+// an impl both hold MemberId, and the payload types of a case and the arguments of a type both hold
+// TypeId: the tags keep the handles apart.
+static_assert(!std::is_same_v<StructMemberListId, ImplMethodListId>);
+static_assert(!std::is_convertible_v<StructMemberListId, ImplMethodListId>);
+static_assert(!std::is_same_v<PayloadTypeListId, TypeListId>);
+static_assert(!std::is_convertible_v<PayloadTypeListId, TypeListId>);
+static_assert(!std::is_convertible_v<AttributeListId, AttrArgListId>);
+static_assert(!std::is_convertible_v<SigListId, StructMemberListId>);
+static_assert(std::ranges::random_access_range<AttributeList>);
+static_assert(std::ranges::sized_range<AttributeList>);
+static_assert(std::ranges::view<AttributeList>);
+static_assert(std::ranges::borrowed_range<AttributeList>);
+static_assert(std::ranges::random_access_range<AttrArgList>);
+static_assert(std::ranges::random_access_range<EnumCaseList>);
+static_assert(std::is_trivially_copyable_v<LocalAttribute>);
+static_assert(std::is_trivially_copyable_v<LocalAttrArg>);
+static_assert(std::is_trivially_copyable_v<LocalEnumCase>);
 
 // The nodes stay flat: copying or destroying an arena runs no code per node.
 static_assert(std::is_trivially_copyable_v<DeclNode>);
@@ -980,5 +1388,12 @@ static_assert(std::is_trivially_copyable_v<StmtNode>);
 static_assert(std::is_trivially_copyable_v<ExprNode>);
 static_assert(std::is_trivially_copyable_v<TypeNode>);
 static_assert(std::is_trivially_copyable_v<PatternNode>);
+static_assert(std::is_trivially_copyable_v<MemberNode>);
+static_assert(std::is_trivially_copyable_v<SigNode>);
+static_assert(std::is_trivially_copyable_v<FnDecl>);
+static_assert(std::is_trivially_copyable_v<StructDecl>);
+static_assert(std::is_trivially_copyable_v<EnumDecl>);
+static_assert(std::is_trivially_copyable_v<InterfaceDecl>);
+static_assert(std::is_trivially_copyable_v<ImplDecl>);
 
 }  // namespace nex

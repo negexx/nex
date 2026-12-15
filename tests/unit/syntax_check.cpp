@@ -32,13 +32,15 @@ namespace {
 
 using nex::DeclId;
 using nex::ExprId;
+using nex::MemberId;
 using nex::PatternId;
+using nex::SigId;
 using nex::StmtId;
 using nex::SyntaxTree;
 using nex::TypeId;
 
-// A node of one of the five arenas, as the walks keep it.
-using Work = std::variant<DeclId, TypeId, ExprId, StmtId, PatternId>;
+// A node of one of the arenas that have spans, as the walks keep it.
+using Work = std::variant<DeclId, TypeId, ExprId, StmtId, PatternId, MemberId, SigId>;
 
 constexpr std::string_view kInvalidUtf8 = "invalid UTF-8 byte sequence";
 constexpr unsigned char kAsciiLimit = 0x80U;
@@ -50,6 +52,30 @@ constexpr unsigned char kAsciiLimit = 0x80U;
 
 [[nodiscard]] constexpr std::string_view noun_of(nex::FnId /*fn_id*/) noexcept {
     return "function";
+}
+
+[[nodiscard]] constexpr std::string_view noun_of(nex::StructId /*struct_id*/) noexcept {
+    return "struct";
+}
+
+[[nodiscard]] constexpr std::string_view noun_of(nex::EnumId /*enum_id*/) noexcept {
+    return "enum";
+}
+
+[[nodiscard]] constexpr std::string_view noun_of(nex::InterfaceId /*interface_id*/) noexcept {
+    return "interface";
+}
+
+[[nodiscard]] constexpr std::string_view noun_of(nex::ImplId /*impl_id*/) noexcept {
+    return "impl";
+}
+
+[[nodiscard]] constexpr std::string_view noun_of(MemberId /*member_id*/) noexcept {
+    return "member";
+}
+
+[[nodiscard]] constexpr std::string_view noun_of(SigId /*sig_id*/) noexcept {
+    return "method signature";
 }
 
 [[nodiscard]] constexpr std::string_view noun_of(TypeId /*type_id*/) noexcept { return "type"; }
@@ -251,6 +277,12 @@ public:
         : tree_{syntax}, text_size_{text.size()}, tokens_{tokens}, offsets_{offsets_of(tokens)},
           decls_{.seen = std::vector<bool>(syntax.decl_count(), false)},
           fns_{.seen = std::vector<bool>(syntax.fn_count(), false)},
+          structs_{.seen = std::vector<bool>(syntax.struct_count(), false)},
+          enums_{.seen = std::vector<bool>(syntax.enum_count(), false)},
+          interfaces_{.seen = std::vector<bool>(syntax.interface_count(), false)},
+          impls_{.seen = std::vector<bool>(syntax.impl_count(), false)},
+          members_{.seen = std::vector<bool>(syntax.member_count(), false)},
+          sigs_{.seen = std::vector<bool>(syntax.sig_count(), false)},
           stmts_{.seen = std::vector<bool>(syntax.stmt_count(), false)},
           exprs_{.seen = std::vector<bool>(syntax.expr_count(), false)},
           types_{.seen = std::vector<bool>(syntax.type_count(), false)},
@@ -266,7 +298,14 @@ public:
           constraints_used_{unclaimed<nex::ConstraintKind>(syntax)},
           stmt_lists_used_{unclaimed<nex::StmtListKind>(syntax)},
           arms_used_{unclaimed<nex::ArmKind>(syntax)},
-          pattern_lists_used_{unclaimed<nex::PatternListKind>(syntax)} {}
+          pattern_lists_used_{unclaimed<nex::PatternListKind>(syntax)},
+          attributes_used_{unclaimed<nex::AttributeKind>(syntax)},
+          attr_args_used_{unclaimed<nex::AttrArgKind>(syntax)},
+          struct_members_used_{unclaimed<nex::StructMemberKind>(syntax)},
+          impl_methods_used_{unclaimed<nex::ImplMethodKind>(syntax)},
+          enum_cases_used_{unclaimed<nex::EnumCaseKind>(syntax)},
+          payload_types_used_{unclaimed<nex::PayloadTypeKind>(syntax)},
+          sig_lists_used_{unclaimed<nex::SigListKind>(syntax)} {}
 
     [[nodiscard]] std::vector<std::string> run() {
         check_items();
@@ -320,6 +359,32 @@ private:
     void examine(StmtId id) { examine_node(info(id), tree().stmt(id).data); }
 
     void examine(PatternId id) { examine_node(info(id), tree().pattern(id).data); }
+
+    // A member has its attributes apart from its data: they come first, as they do in the source,
+    // and the span begins at the first one.
+    void examine(MemberId id) {
+        const NodeInfo node = info(id);
+        const nex::MemberNode& member = tree().member(id);
+        check_span(node.subject, node.span, false);
+        Group group{.owner = node.subject,
+                    .span = node.span,
+                    .bounded = true,
+                    .furthest_end = std::nullopt};
+        attributes(member.attributes, group);
+        std::visit([this, &group](const auto& alternative) { this->children(alternative, group); },
+                   member.data);
+    }
+
+    // A method signature is no variant: its children are those of its signature.
+    void examine(SigId id) {
+        const NodeInfo node = info(id);
+        check_span(node.subject, node.span, false);
+        Group group{.owner = node.subject,
+                    .span = node.span,
+                    .bounded = true,
+                    .furthest_end = std::nullopt};
+        signature_children(tree().sig(id).data.signature, group);
+    }
 
     // Checks the span of a reached node, then its children. Each child is a node (queued to be
     // examined in turn) or a span (checked here).
@@ -379,44 +444,55 @@ private:
         node_child(group, constant.init);
     }
 
-    // A function declaration names its node in the function arena. The node is reached here,
-    // through its declaration, and only once: check_fn_arena counts it.
-    void children(nex::FnId id, Group& group) {
+    // A declaration whose payload is in an arena of its own names that node. The node is reached
+    // here, through its declaration (or through its member), and only once: the arena check counts
+    // it. False when the ID names no node or the node was reached before.
+    template <typename Id> [[nodiscard]] bool enter_payload(Reach& arena, Id id, Group& group) {
         if (!tree().contains(id)) {
             report(group.owner, group.span.begin,
-                   std::format("names no function node #{}", id.index));
-            return;
+                   std::format("names no {} node #{}", noun_of(id), id.index));
+            return false;
         }
-        if (fns_.seen[id.index]) {
+        if (arena.seen[id.index]) {
             report(group.owner, group.span.begin, "is reachable twice");
-            return;
+            return false;
         }
-        fns_.seen[id.index] = true;
-        ++fns_.reached;
-        children(tree().fn(id), group);
+        arena.seen[id.index] = true;
+        ++arena.reached;
+        return true;
     }
 
-    // The parts of a function in source order: the name, the generics, the parameters, the result,
-    // the from name, the throws type and the body.
-    void children(const nex::FnDecl& fn, Group& group) {
-        span_child(group, Subject{.kind = "name", .index = std::nullopt}, fn.name);
-        generic_params(fn.generics, group);
-        parameters(fn.params, group);
-        if (fn.result.has_value()) {
-            node_child(group, *fn.result);
+    void children(nex::FnId id, Group& group) {
+        if (enter_payload(fns_, id, group)) {
+            children(tree().fn(id), group);
         }
-        if (fn.from.has_value()) {
+    }
+
+    // A function: its signature in source order (the name, the generics, the parameters, the
+    // result, the from name and the throws type), then the body.
+    void children(const nex::FnDecl& fn, Group& group) {
+        signature_children(fn.signature, group);
+        std::visit([this, &group](const auto id) { this->node_child(group, id); }, fn.body);
+    }
+
+    void signature_children(const nex::FnSignature& signature, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, signature.name);
+        generic_params(signature.generics, group);
+        parameters(signature.params, group);
+        if (signature.result.has_value()) {
+            node_child(group, *signature.result);
+        }
+        if (signature.from.has_value()) {
             const Subject from{.kind = "from name", .index = std::nullopt};
-            if (fn.from->self) {
-                token_child(group, from, fn.from->name);
+            if (signature.from->self) {
+                token_child(group, from, signature.from->name);
             } else {
-                span_child(group, from, fn.from->name);
+                span_child(group, from, signature.from->name);
             }
         }
-        if (fn.throws.has_value()) {
-            node_child(group, *fn.throws);
+        if (signature.throws.has_value()) {
+            node_child(group, *signature.throws);
         }
-        std::visit([this, &group](const auto id) { this->node_child(group, id); }, fn.body);
     }
 
     // The name of a test is its string token, which is not an identifier.
@@ -428,6 +504,178 @@ private:
     void children(const nex::ComptimeAssert& assert_node, Group& group) {
         node_child(group, assert_node.condition);
     }
+
+    // ----- Structs, enums, interfaces, impls and attributes -----
+
+    // The attributes, in order and then the declaration: the span of the wrapper begins at the
+    // first attribute and ends where the declaration does, and a declaration with attributes is
+    // not wrapped twice.
+    void children(const nex::AttributedDecl& wrapper, Group& group) {
+        if (wrapper.attributes.count == 0) {
+            report(group.owner, group.span.begin, "has no attribute");
+        }
+        attributes(wrapper.attributes, group);
+        if (!tree().contains(wrapper.inner)) {
+            node_child(group, wrapper.inner);
+            return;
+        }
+        const nex::DeclNode& inner = tree().decl(wrapper.inner);
+        if (std::holds_alternative<nex::AttributedDecl>(inner.data)) {
+            report(group.owner, group.span.begin, "holds another attributed declaration");
+        }
+        if (inner.span.end != group.span.end) {
+            report(group.owner, group.span.end, "does not end where its declaration ends");
+        }
+        node_child(group, wrapper.inner);
+    }
+
+    // The attributes of a list: each is one span of whole tokens, and its name and its arguments
+    // lie inside it, in order. The first one begins where the owner does.
+    void attributes(nex::AttributeListId handle, Group& group) {
+        if (!claim(attributes_used_, handle, group.owner, group.span.begin)) {
+            return;
+        }
+        bool first = true;
+        for (const nex::Attribute attribute : tree().list(handle)) {
+            const Subject subject{.kind = "attribute", .index = std::nullopt};
+            if (first && attribute.span.begin != group.span.begin) {
+                report(group.owner, group.span.begin, "does not begin at its first attribute");
+            }
+            first = false;
+            token_child(group, subject, attribute.span);
+            Group inside{.owner = subject,
+                         .span = attribute.span,
+                         .bounded = true,
+                         .furthest_end = std::nullopt};
+            span_child(inside, Subject{.kind = "attribute name", .index = std::nullopt},
+                       attribute.name);
+            attribute_arguments(attribute, inside);
+        }
+    }
+
+    void attribute_arguments(const nex::Attribute& attribute, Group& inside) {
+        if (!attribute.has_parens && attribute.args.count != 0) {
+            report(inside.owner, inside.span.begin, "has arguments and no parentheses");
+        }
+        if (!claim(attr_args_used_, attribute.args, inside.owner, inside.span.begin)) {
+            return;
+        }
+        for (const nex::AttrArg arg : tree().list(attribute.args)) {
+            if (arg.form == nex::AttrArgForm::path) {
+                segments(arg.path, inside);
+                continue;
+            }
+            if (arg.path.segments.count != 0) {
+                report(inside.owner, arg.span.begin, "has a path in an argument that is no path");
+            }
+            token_child(inside, Subject{.kind = "attribute argument", .index = std::nullopt},
+                        arg.span);
+        }
+    }
+
+    void children(nex::StructId id, Group& group) {
+        if (enter_payload(structs_, id, group)) {
+            children(tree().struct_decl(id), group);
+        }
+    }
+
+    void children(const nex::StructDecl& declaration, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, declaration.name);
+        generic_params(declaration.generics, group);
+        if (declaration.conformance.has_value()) {
+            segments(*declaration.conformance, group);
+        }
+        member_list(struct_members_used_, declaration.members, group, false);
+    }
+
+    void children(nex::EnumId id, Group& group) {
+        if (enter_payload(enums_, id, group)) {
+            children(tree().enum_decl(id), group);
+        }
+    }
+
+    // The name, the generics, the conformance, and the cases: each case is its name and then its
+    // payload types.
+    void children(const nex::EnumDecl& declaration, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, declaration.name);
+        generic_params(declaration.generics, group);
+        if (declaration.conformance.has_value()) {
+            segments(*declaration.conformance, group);
+        }
+        if (!claim(enum_cases_used_, declaration.cases, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::EnumCase enum_case : tree().list(declaration.cases)) {
+            span_child(group, Subject{.kind = "case name", .index = std::nullopt}, enum_case.name);
+            if (!claim(payload_types_used_, enum_case.payload, group.owner, group.span.begin)) {
+                continue;
+            }
+            for (const TypeId payload : tree().list(enum_case.payload)) {
+                node_child(group, payload);
+            }
+        }
+    }
+
+    void children(nex::InterfaceId id, Group& group) {
+        if (enter_payload(interfaces_, id, group)) {
+            children(tree().interface_decl(id), group);
+        }
+    }
+
+    void children(const nex::InterfaceDecl& declaration, Group& group) {
+        span_child(group, Subject{.kind = "name", .index = std::nullopt}, declaration.name);
+        if (!claim(sig_lists_used_, declaration.sigs, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const SigId sig : tree().list(declaration.sigs)) {
+            node_child(group, sig);
+        }
+    }
+
+    void children(nex::ImplId id, Group& group) {
+        if (enter_payload(impls_, id, group)) {
+            children(tree().impl_decl(id), group);
+        }
+    }
+
+    void children(const nex::ImplDecl& declaration, Group& group) {
+        segments(declaration.path, group);
+        node_child(group, declaration.type);
+        member_list(impl_methods_used_, declaration.methods, group, true);
+    }
+
+    // The members of a struct (fields and methods) or the methods of an impl (methods only, with
+    // no attribute: the grammar gives an attribute to a struct member and to an item).
+    template <typename Kind>
+    void member_list(std::vector<bool>& used, nex::ListId<Kind> handle, Group& group,
+                     bool methods_only) {
+        if (!claim(used, handle, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const MemberId member : tree().list(handle)) {
+            if (methods_only && tree().contains(member)) {
+                const nex::MemberNode& node = tree().member(member);
+                if (!std::holds_alternative<nex::MethodDecl>(node.data)) {
+                    report(group.owner, node.span.begin, "holds a member that is not a method");
+                }
+                if (node.attributes.count != 0) {
+                    report(group.owner, node.span.begin, "holds a method with an attribute");
+                }
+            }
+            node_child(group, member);
+        }
+    }
+
+    void children(const nex::Field& field, Group& group) {
+        span_child(group, Subject{.kind = "field name", .index = std::nullopt}, field.name);
+        node_child(group, field.type);
+        if (field.default_value.has_value()) {
+            node_child(group, *field.default_value);
+        }
+    }
+
+    // The function of a method is reached through its member, and only once.
+    void children(const nex::MethodDecl& method, Group& group) { children(method.fn, group); }
 
     // The generic parameters of a list, each with its name and then its constraint paths.
     void generic_params(nex::GenericListId handle, Group& group) {
@@ -908,9 +1156,30 @@ private:
         }
     }
 
+    // Every payload of an arena with no span is reached once, through its declaration or member.
+    void check_unspanned_arena(const Reach& arena, std::string_view kind) {
+        for (std::size_t index = 0; index < arena.seen.size(); ++index) {
+            if (!arena.seen[index]) {
+                messages_.push_back(
+                    std::format("{} #{} is not reachable from items()", kind, index));
+            }
+        }
+        if (arena.reached != arena.seen.size()) {
+            messages_.push_back(
+                std::format("{} count mismatch: {} in the tree, {} reached from items()", kind,
+                            arena.seen.size(), arena.reached));
+        }
+    }
+
     void check_arenas() {
         check_arena<DeclId>(decls_);
         check_fn_arena();
+        check_unspanned_arena(structs_, "StructDecl");
+        check_unspanned_arena(enums_, "EnumDecl");
+        check_unspanned_arena(interfaces_, "InterfaceDecl");
+        check_unspanned_arena(impls_, "ImplDecl");
+        check_arena<MemberId>(members_);
+        check_arena<SigId>(sigs_);
         check_arena<TypeId>(types_);
         check_arena<ExprId>(exprs_);
         check_arena<StmtId>(stmts_);
@@ -920,7 +1189,7 @@ private:
     // Every element of a pool is named by a node: the coverage of the reached handles is total.
     // The six pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
     void check_pools() {
-        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 12,
+        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 19,
                       "a pool of the tree has no coverage check in syntax_check.cpp");
         report_orphans<nex::SegmentKind>(segments_used_, "path segment");
         report_orphans<nex::TypeArgKind>(type_args_used_, "type argument");
@@ -934,6 +1203,13 @@ private:
         report_orphans<nex::StmtListKind>(stmt_lists_used_, "statement");
         report_orphans<nex::ArmKind>(arms_used_, "match arm");
         report_orphans<nex::PatternListKind>(pattern_lists_used_, "payload pattern");
+        report_orphans<nex::AttributeKind>(attributes_used_, "attribute");
+        report_orphans<nex::AttrArgKind>(attr_args_used_, "attribute argument");
+        report_orphans<nex::StructMemberKind>(struct_members_used_, "struct member");
+        report_orphans<nex::ImplMethodKind>(impl_methods_used_, "impl method");
+        report_orphans<nex::EnumCaseKind>(enum_cases_used_, "enum case");
+        report_orphans<nex::PayloadTypeKind>(payload_types_used_, "payload type");
+        report_orphans<nex::SigListKind>(sig_lists_used_, "method signature in a list");
     }
 
     template <typename Kind>
@@ -1003,6 +1279,26 @@ private:
         return offset_of(arm.pattern);
     }
 
+    [[nodiscard]] static std::uint32_t offset_of(const nex::Attribute& attribute) noexcept {
+        return attribute.span.begin;
+    }
+
+    [[nodiscard]] static std::uint32_t offset_of(const nex::AttrArg& arg) noexcept {
+        return arg.span.begin;
+    }
+
+    [[nodiscard]] static std::uint32_t offset_of(const nex::EnumCase& enum_case) noexcept {
+        return enum_case.name.begin;
+    }
+
+    [[nodiscard]] std::uint32_t offset_of(MemberId id) const {
+        return tree().contains(id) ? tree().member(id).span.begin : 0U;
+    }
+
+    [[nodiscard]] std::uint32_t offset_of(SigId id) const {
+        return tree().contains(id) ? tree().sig(id).span.begin : 0U;
+    }
+
     [[nodiscard]] NodeInfo info(DeclId id) const { return info_of(tree().decl(id), id.index); }
 
     [[nodiscard]] NodeInfo info(TypeId id) const { return info_of(tree().type(id), id.index); }
@@ -1013,6 +1309,13 @@ private:
 
     [[nodiscard]] NodeInfo info(PatternId id) const {
         return info_of(tree().pattern(id), id.index);
+    }
+
+    [[nodiscard]] NodeInfo info(MemberId id) const { return info_of(tree().member(id), id.index); }
+
+    [[nodiscard]] NodeInfo info(SigId id) const {
+        return NodeInfo{.subject = Subject{.kind = "MethodSig", .index = id.index},
+                        .span = tree().sig(id).span};
     }
 
     template <typename Node>
@@ -1031,6 +1334,10 @@ private:
 
     [[nodiscard]] Reach& reach(PatternId /*pattern_id*/) noexcept { return patterns_; }
 
+    [[nodiscard]] Reach& reach(MemberId /*member_id*/) noexcept { return members_; }
+
+    [[nodiscard]] Reach& reach(SigId /*sig_id*/) noexcept { return sigs_; }
+
     void report(const Subject& subject, std::uint64_t offset, std::string_view problem) {
         messages_.push_back(describe_at(subject, offset, problem));
     }
@@ -1041,6 +1348,12 @@ private:
     Offsets offsets_;
     Reach decls_;
     Reach fns_;
+    Reach structs_;
+    Reach enums_;
+    Reach interfaces_;
+    Reach impls_;
+    Reach members_;
+    Reach sigs_;
     Reach stmts_;
     Reach exprs_;
     Reach types_;
@@ -1057,6 +1370,13 @@ private:
     std::vector<bool> stmt_lists_used_;
     std::vector<bool> arms_used_;
     std::vector<bool> pattern_lists_used_;
+    std::vector<bool> attributes_used_;
+    std::vector<bool> attr_args_used_;
+    std::vector<bool> struct_members_used_;
+    std::vector<bool> impl_methods_used_;
+    std::vector<bool> enum_cases_used_;
+    std::vector<bool> payload_types_used_;
+    std::vector<bool> sig_lists_used_;
     // The expressions that are a catch handler or an arm body, the only places of a BlockExpr.
     std::set<std::uint32_t> block_positions_;
     std::vector<Deferred> deferred_;
@@ -1244,13 +1564,11 @@ void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Con
     }
 }
 
-// The fields of a function, then its children in source order: the parameter types, the result, the
-// throws type and the body. The stack takes the children in reverse.
-void digest_data(Digest& hash, const SyntaxTree& tree, const nex::FnDecl& fn,
-                 std::vector<Work>& stack) {
-    hash.number(fn.pub ? 1U : 0U);
-    hash.span(fn.name);
-    const nex::GenericParamList generics = tree.list(fn.generics);
+// The fields of a signature in order: the name, the generics, the parameters, and whether there is
+// a result, a from clause and a throws type.
+void digest_signature(Digest& hash, const SyntaxTree& tree, const nex::FnSignature& signature) {
+    hash.span(signature.name);
+    const nex::GenericParamList generics = tree.list(signature.generics);
     hash.number(generics.size());
     for (const nex::GenericParam param : generics) {
         hash.span(param.name);
@@ -1260,30 +1578,45 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::FnDecl& fn,
             digest_path(hash, tree, constraint);
         }
     }
-    const nex::ParamList params = tree.list(fn.params);
+    const nex::ParamList params = tree.list(signature.params);
     hash.number(params.size());
     for (const nex::Param param : params) {
         hash.number(static_cast<std::uint64_t>(param.mode));
         hash.span(param.name);
     }
-    hash.number(fn.result.has_value() ? 1U : 0U);
-    hash.number(fn.from.has_value() ? 1U : 0U);
-    if (fn.from.has_value()) {
-        hash.span(fn.from->name);
-        hash.number(fn.from->self ? 1U : 0U);
+    hash.number(signature.result.has_value() ? 1U : 0U);
+    hash.number(signature.from.has_value() ? 1U : 0U);
+    if (signature.from.has_value()) {
+        hash.span(signature.from->name);
+        hash.number(signature.from->self ? 1U : 0U);
     }
-    hash.number(fn.throws.has_value() ? 1U : 0U);
-    hash.number(fn.body.index());
-    std::visit([&stack](const auto id) { stack.emplace_back(id); }, fn.body);
-    if (fn.throws.has_value()) {
-        stack.emplace_back(*fn.throws);
+    hash.number(signature.throws.has_value() ? 1U : 0U);
+}
+
+// The children of a signature, to the stack in reverse source order: the parameter types, the
+// result and the throws type, so the first parameter comes off first.
+void push_signature_children(const SyntaxTree& tree, const nex::FnSignature& signature,
+                             std::vector<Work>& stack) {
+    if (signature.throws.has_value()) {
+        stack.emplace_back(*signature.throws);
     }
-    if (fn.result.has_value()) {
-        stack.emplace_back(*fn.result);
+    if (signature.result.has_value()) {
+        stack.emplace_back(*signature.result);
     }
-    for (const nex::Param param : std::views::reverse(params)) {
+    for (const nex::Param param : std::views::reverse(tree.list(signature.params))) {
         stack.emplace_back(param.type);
     }
+}
+
+// The fields of a function, then its children in source order: the parameter types, the result, the
+// throws type and the body. The stack takes the children in reverse.
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::FnDecl& fn,
+                 std::vector<Work>& stack) {
+    hash.number(fn.pub ? 1U : 0U);
+    digest_signature(hash, tree, fn.signature);
+    hash.number(fn.body.index());
+    std::visit([&stack](const auto id) { stack.emplace_back(id); }, fn.body);
+    push_signature_children(tree, fn.signature, stack);
 }
 
 void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::TestDecl& test,
@@ -1562,6 +1895,128 @@ void digest_data(Digest& hash, const SyntaxTree& tree, nex::FnId id, std::vector
     digest_data(hash, tree, tree.fn(id), stack);
 }
 
+// ----- Structs, enums, interfaces, impls and attributes -----
+
+// The attributes of a list: how many, then each one's span, name, parentheses and arguments.
+void digest_attributes(Digest& hash, const SyntaxTree& tree, nex::AttributeListId handle) {
+    const nex::AttributeList attributes = tree.list(handle);
+    hash.number(attributes.size());
+    for (const nex::Attribute attribute : attributes) {
+        hash.span(attribute.span);
+        hash.span(attribute.name);
+        hash.number(attribute.has_parens ? 1U : 0U);
+        const nex::AttrArgList args = tree.list(attribute.args);
+        hash.number(args.size());
+        for (const nex::AttrArg arg : args) {
+            hash.number(static_cast<std::uint64_t>(arg.form));
+            hash.span(arg.span);
+            digest_path(hash, tree, arg.path);
+        }
+    }
+}
+
+void digest_conformance(Digest& hash, const SyntaxTree& tree,
+                        const std::optional<nex::Path>& conformance) {
+    hash.number(conformance.has_value() ? 1U : 0U);
+    if (conformance.has_value()) {
+        digest_path(hash, tree, *conformance);
+    }
+}
+
+void digest_generics(Digest& hash, const SyntaxTree& tree, nex::GenericListId handle) {
+    const nex::GenericParamList generics = tree.list(handle);
+    hash.number(generics.size());
+    for (const nex::GenericParam param : generics) {
+        hash.span(param.name);
+        const std::span<const nex::Path> constraints = tree.list(param.constraints);
+        hash.number(constraints.size());
+        for (const nex::Path& constraint : constraints) {
+            digest_path(hash, tree, constraint);
+        }
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::AttributedDecl& wrapper,
+                 std::vector<Work>& stack) {
+    digest_attributes(hash, tree, wrapper.attributes);
+    stack.emplace_back(wrapper.inner);
+}
+
+// A struct is digested by its fields, as a function is by its FnDecl: its StructId is not hashed.
+void digest_data(Digest& hash, const SyntaxTree& tree, nex::StructId id, std::vector<Work>& stack) {
+    const nex::StructDecl& declaration = tree.struct_decl(id);
+    hash.number(declaration.pub ? 1U : 0U);
+    hash.span(declaration.name);
+    digest_generics(hash, tree, declaration.generics);
+    digest_conformance(hash, tree, declaration.conformance);
+    const std::span<const MemberId> members = tree.list(declaration.members);
+    hash.number(members.size());
+    for (const MemberId member : std::views::reverse(members)) {
+        stack.emplace_back(member);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, nex::EnumId id, std::vector<Work>& stack) {
+    const nex::EnumDecl& declaration = tree.enum_decl(id);
+    hash.number(declaration.pub ? 1U : 0U);
+    hash.span(declaration.name);
+    digest_generics(hash, tree, declaration.generics);
+    digest_conformance(hash, tree, declaration.conformance);
+    const nex::EnumCaseList cases = tree.list(declaration.cases);
+    hash.number(cases.size());
+    std::vector<TypeId> payloads;
+    for (const nex::EnumCase enum_case : cases) {
+        hash.span(enum_case.name);
+        const std::span<const TypeId> types = tree.list(enum_case.payload);
+        hash.number(types.size());
+        payloads.insert(payloads.end(), types.begin(), types.end());
+    }
+    for (const TypeId payload : std::views::reverse(payloads)) {
+        stack.emplace_back(payload);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, nex::InterfaceId id,
+                 std::vector<Work>& stack) {
+    const nex::InterfaceDecl& declaration = tree.interface_decl(id);
+    hash.number(declaration.pub ? 1U : 0U);
+    hash.span(declaration.name);
+    const std::span<const SigId> sigs = tree.list(declaration.sigs);
+    hash.number(sigs.size());
+    for (const SigId sig : std::views::reverse(sigs)) {
+        stack.emplace_back(sig);
+    }
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, nex::ImplId id, std::vector<Work>& stack) {
+    const nex::ImplDecl& declaration = tree.impl_decl(id);
+    digest_path(hash, tree, declaration.path);
+    const std::span<const MemberId> methods = tree.list(declaration.methods);
+    hash.number(methods.size());
+    for (const MemberId method : std::views::reverse(methods)) {
+        stack.emplace_back(method);
+    }
+    stack.emplace_back(declaration.type);
+}
+
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Field& field,
+                 std::vector<Work>& stack) {
+    hash.number(field.pub ? 1U : 0U);
+    hash.span(field.name);
+    hash.number(field.default_value.has_value() ? 1U : 0U);
+    // The type comes off the stack first, then the default.
+    if (field.default_value.has_value()) {
+        stack.emplace_back(*field.default_value);
+    }
+    stack.emplace_back(field.type);
+}
+
+void digest_data(Digest& hash, const SyntaxTree& tree, const nex::MethodDecl& method,
+                 std::vector<Work>& stack) {
+    hash.number(static_cast<std::uint64_t>(method.receiver));
+    digest_data(hash, tree, tree.fn(method.fn), stack);
+}
+
 // The node of each arena: its header, then the fields of its alternative.
 void digest_node(Digest& hash, const SyntaxTree& tree, DeclId id, std::vector<Work>& stack) {
     const nex::DeclNode& node = tree.decl(id);
@@ -1589,6 +2044,22 @@ void digest_node(Digest& hash, const SyntaxTree& tree, StmtId id, std::vector<Wo
     digest_header(hash, "stmt", id.index, node.data.index(), node.span);
     std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
                node.data);
+}
+
+void digest_node(Digest& hash, const SyntaxTree& tree, MemberId id, std::vector<Work>& stack) {
+    const nex::MemberNode& node = tree.member(id);
+    digest_header(hash, "member", id.index, node.data.index(), node.span);
+    digest_attributes(hash, tree, node.attributes);
+    std::visit([&hash, &tree, &stack](const auto& data) { digest_data(hash, tree, data, stack); },
+               node.data);
+}
+
+void digest_node(Digest& hash, const SyntaxTree& tree, SigId id, std::vector<Work>& stack) {
+    const nex::SigNode& node = tree.sig(id);
+    digest_header(hash, "sig", id.index, 0, node.span);
+    hash.number(static_cast<std::uint64_t>(node.data.receiver));
+    digest_signature(hash, tree, node.data.signature);
+    push_signature_children(tree, node.data.signature, stack);
 }
 
 void digest_node(Digest& hash, const SyntaxTree& tree, PatternId id, std::vector<Work>& stack) {

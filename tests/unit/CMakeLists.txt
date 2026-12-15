@@ -101,3 +101,8 @@ add_test(NAME NexSyntaxDump.NoArgumentExitsTwo
     COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
         -DEXPECT_EXIT=2 "-DEXPECT_ERROR=usage: nex_syntax_dump"
         -P "${nex_dump_check}")
+
+# The declaration nodes: structs, enums, interfaces, impls and attributes (slice 3, step 8). The
+# tree test builds every node by hand; the parser test of step 8b comes with the parser.
+nex_add_frontend_test(declaration_tree_test declaration_tree_test.cpp)
+target_link_libraries(declaration_tree_test PRIVATE nex_syntax_test_support)

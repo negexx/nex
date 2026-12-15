@@ -20,7 +20,7 @@
 namespace nex_test {
 
 static_assert(
-    std::variant_size_v<nex::DeclData> == 7,
+    std::variant_size_v<nex::DeclData> == 12,
     "DeclData changed: add kind_of, children, digest_data and describe for it (syntax_kinds.hpp)");
 static_assert(
     std::variant_size_v<nex::TypeData> == 3,
@@ -33,6 +33,9 @@ static_assert(std::variant_size_v<nex::StmtData> == 12,
 static_assert(
     std::variant_size_v<nex::PatternData> == 4,
     "PatternData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
+static_assert(std::variant_size_v<nex::MemberData> == 2,
+              "MemberData changed: add kind_of, children, digest_data and describe for it "
+              "(syntax_kinds.hpp)");
 static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
               "the import tail changed: add digest_tail, tail_children and describe_tail for it");
 
@@ -138,6 +141,37 @@ kind_of(const nex::StructLiteral& /*struct_literal*/) noexcept {
 // The function declaration: its FnId is the alternative of DeclData, and its FnDecl is the node.
 [[nodiscard]] constexpr std::string_view kind_of(const nex::FnId& /*fn_id*/) noexcept {
     return "FnDecl";
+}
+
+// The declarations whose payload is in an arena of its own are named as their payload is.
+[[nodiscard]] constexpr std::string_view kind_of(const nex::StructId& /*struct_id*/) noexcept {
+    return "StructDecl";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::EnumId& /*enum_id*/) noexcept {
+    return "EnumDecl";
+}
+
+[[nodiscard]] constexpr std::string_view
+kind_of(const nex::InterfaceId& /*interface_id*/) noexcept {
+    return "InterfaceDecl";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::ImplId& /*impl_id*/) noexcept {
+    return "ImplDecl";
+}
+
+[[nodiscard]] constexpr std::string_view
+kind_of(const nex::AttributedDecl& /*attributed_decl*/) noexcept {
+    return "AttributedDecl";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::Field& /*field*/) noexcept {
+    return "Field";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::MethodDecl& /*method_decl*/) noexcept {
+    return "MethodDecl";
 }
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::TestDecl& /*test_decl*/) noexcept {
