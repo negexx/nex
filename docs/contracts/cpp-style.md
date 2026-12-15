@@ -255,11 +255,12 @@ One option is set: `bugprone-exception-escape.CheckMain: false`. A tool's `main`
 
 ### NOLINT in use
 
-Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. This is the only one in the repository:
+Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the code, with the reason on that one line. A `NOLINT` with no check name, or with no reason, is a finding. These are the only ones in the repository:
 
 | File | Check | Reason |
 |---|---|---|
 | `stdio_mode_windows.cpp`, on `#include <io.h>` and on the `_setmode` line | `misc-include-cleaner` | The UCRT declares `_setmode` in `corecrt_io.h` and `_fileno` in `stdio.h`, MinGW has only `io.h`, and `<stdio.h>` is itself rejected by `modernize-deprecated-headers`, so no one portable header satisfies the check for both toolchains |
+| `native_path_windows.cpp`, on `#include <windows.h>` | `misc-include-cleaner` | `stringapiset.h`, `errhandlingapi.h` and `winnls.h` are included for what the file uses, but none of them compiles alone: the target architecture macros come from `windows.h` (`No Target Architecture` otherwise under `cl` and `clang-cl`), so it is included first and the check sees it as unused. The same include is wrapped in `#pragma warning(push)`, `#pragma warning(disable : 4668)` and `pop`, because the SDK headers use undefined macros in `#if`, which `/w14668` makes an error under `cl`. The pragmas sit under `#ifdef _MSC_VER`, because `g++` reports them as unknown |
 
 A suppression that a rewrite avoids is rewritten instead. For example, with the MSVC standard library `misc-include-cleaner` reports `operator""sv` as having no header, however the literal namespace is brought in, so a string-view literal is written `std::string_view("_.-")` and needs no `NOLINT`.
 

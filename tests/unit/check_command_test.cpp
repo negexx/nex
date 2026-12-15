@@ -3,6 +3,7 @@
 // golden string is the whole output. The 4 GiB limit is tested through its size seam, because no
 // file that large is created.
 #include "nex/check.hpp"
+#include "nex/native_path.hpp"
 #include "parse_document.hpp"
 #include "support/diagnostic.hpp"
 #include "support/utf8.hpp"
@@ -756,6 +757,22 @@ TEST(CheckCommand, DeviceNameIsNx0001) {
     EXPECT_EQ(text.status, 1);
     EXPECT_EQ(text.out, "");
     EXPECT_TRUE(text.err.starts_with("error[NX0001]: cannot read NUL: ")) << text.err;
+}
+
+// The cases of native_path that hold on every platform. An accented path is covered by the end to
+// end tests, because it depends on the active code page of the process.
+TEST(NativePath, AsciiPathIsTheSamePath) {
+    const std::expected<fs::path, std::error_code> path = nex::native_path("dir/a.nex");
+
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, fs::path{"dir/a.nex"});
+}
+
+TEST(NativePath, EmptyPathIsAnEmptyPath) {
+    const std::expected<fs::path, std::error_code> path = nex::native_path("");
+
+    ASSERT_TRUE(path.has_value());
+    EXPECT_TRUE(path->empty());
 }
 
 }  // namespace

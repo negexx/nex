@@ -14,7 +14,7 @@ set(nex_e2e_schema "${PROJECT_SOURCE_DIR}/docs/contracts/diagnostics.schema.json
 # The ARGS list is joined with "|", so an argument that contains "|" or ";" breaks its test; no
 # test has one (accepted).
 function(nex_add_check_test name)
-    cmake_parse_arguments(TEST "" "STATUS;STDOUT;STDERR;CODE" "ARGS" ${ARGN})
+    cmake_parse_arguments(TEST "" "STATUS;STDOUT;STDERR;CODE;COPY_FROM;COPY_TO" "ARGS" ${ARGN})
     string(REPLACE ";" "|" joined_args "${TEST_ARGS}")
     add_test(NAME ${name} COMMAND ${CMAKE_COMMAND}
         "-DNEX=$<TARGET_FILE:nex>"
@@ -25,6 +25,8 @@ function(nex_add_check_test name)
         "-DEXPECT_STDOUT=${TEST_STDOUT}"
         "-DEXPECT_CODE=${TEST_CODE}"
         "-DEXPECT_STDERR=${TEST_STDERR}"
+        "-DCOPY_FROM=${TEST_COPY_FROM}"
+        "-DCOPY_TO=${TEST_COPY_TO}"
         "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/${name}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/run_nex_check.cmake")
 endfunction()
@@ -50,6 +52,27 @@ nex_add_check_test(nex_usage_unknown_option STATUS 2 STDOUT empty
     STDERR "nex: unknown option '--bogus'" ARGS check --bogus "${nex_valid}")
 nex_add_check_test(nex_usage_json_after_file STATUS 2 STDOUT empty
     STDERR "nex: --json must come before the file" ARGS check "${nex_valid}" --json)
+
+# A path with a character that is not ASCII, in the active code page. nex reads its arguments as
+# bytes of that page, so these tests cover the conversion to a native path. They are registered only
+# on Windows, and only when the code page is 1252 or 65001 (UTF-8), because the CMake files here are
+# UTF-8 and the accented names below are the bytes of those two pages that nex can open.
+if(WIN32)
+    cmake_host_system_information(RESULT nex_acp QUERY WINDOWS_REGISTRY
+        "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage" VALUE ACP)
+    if(nex_acp STREQUAL "1252" OR nex_acp STREQUAL "65001")
+        set(nex_accented "${CMAKE_CURRENT_BINARY_DIR}/café.nex")
+        nex_add_check_test(nex_check_accented_path_json STATUS 0 STDOUT json STDERR ""
+            COPY_FROM "${nex_valid}" COPY_TO "${nex_accented}" ARGS check --json "${nex_accented}")
+        nex_add_check_test(nex_check_accented_missing_json STATUS 1 STDOUT json STDERR ""
+            CODE NX0001 ARGS check --json "${CMAKE_CURRENT_BINARY_DIR}/cafè_absent.nex")
+    else()
+        message(STATUS "nex_check_accented_* skipped: the active code page is ${nex_acp}, not 1252 "
+            "or 65001")
+    endif()
+else()
+    message(STATUS "nex_check_accented_* skipped: Windows only")
+endif()
 
 # Negative controls: with --expect-invalid the validator returns 0 only when it read and parsed both
 # files and the schema reports an error, so a validator that accepts everything, a document that is
