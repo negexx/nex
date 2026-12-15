@@ -220,7 +220,7 @@ Third-party and LLVM headers are included as system or external headers, so thei
 
 ### What CMake provides
 
-Slice 2 applies this section through one `INTERFACE` library that every target links, tests included, so no target can leave the set out. It sets `CXX_STANDARD 23` and `CMAKE_CXX_EXTENSIONS OFF`, chooses the flag set by compiler id, adds `-Werror` or `/WX` in every configuration, defines the hardening macros in test builds, and exports `compile_commands.json`. It also provides two targets: `format-check` (`clang-format --dry-run --Werror` over every project source) and `tidy` (`clang-tidy` over every project source with the checked-in `.clang-tidy`). Both must pass. Until slice 2 lands, the commands in [`tests/conformance/README.md`](../../tests/conformance/README.md) apply the same sets by hand.
+Slice 2 applies this section through one `INTERFACE` library that every target links, tests included, so no target can leave the set out. It sets `CXX_STANDARD 23` and `CMAKE_CXX_EXTENSIONS OFF`, chooses the flag set by compiler id, adds `-Werror` or `/WX` in every configuration, defines the hardening macros in test builds, and exports `compile_commands.json`. It also provides two targets: `format-check` (`clang-format --dry-run --Werror` over every project source) and `tidy` (`clang-tidy` over this platform's project sources with the checked-in `.clang-tidy`, less the deliberate exclusions in item 3 of the [Tooling gate](#tooling-gate)). Both must pass. Until slice 2 lands, the commands in [`tests/conformance/README.md`](../../tests/conformance/README.md) apply the same sets by hand.
 
 ## Tooling gate
 
@@ -228,7 +228,7 @@ A C++ step is not done until all of these pass, and the step reports their outpu
 
 1. The change builds with the strict sets above under `cl` and `clang-cl`, and under `g++` for code that must stay portable, with warnings as errors.
 2. `clang-format --dry-run --Werror` reports nothing on every C++ file in the change.
-3. `clang-tidy` reports nothing on every C++ file in the change. `.clang-tidy` makes every diagnostic an error.
+3. `clang-tidy` reports nothing on every C++ file in the change. `.clang-tidy` makes every diagnostic an error. Three behaviours of the `tidy` target are deliberate: with `NEX_BUILD_TESTS=OFF` it skips the test sources; it skips the other platform's `stdio_mode_*` and `native_path_*` file, because each host checks its own; and it is registered only for `cl` and `clang-cl` builds, because it reads their compile database, so any other preset gets a `tidy` target that says so and fails.
 4. The tests pass.
 
 The commands, including the Windows environment that clang-tidy needs, are in [`tests/conformance/README.md`](../../tests/conformance/README.md#format-and-tidy-gate). clang-format and clang-tidy are pinned to 23.1.7 (the LLVM release in the [verified toolchain](../architecture.md#verified-local-toolchain)), because both change their output between releases.
