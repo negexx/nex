@@ -25,6 +25,8 @@ namespace {
 struct Counters {
     std::uint64_t allocations{};
     std::int64_t live_bytes{};
+    std::uint64_t total_bytes{};
+    std::int64_t peak_live_bytes{};
 };
 
 // A function-local static: it is constant-initialized, so it is usable before main, while other
@@ -82,7 +84,9 @@ void raw_release(void* block) noexcept { std::free(block); }
     // user pointer, and the alignment is the user's), and a store through a Header* would not be.
     std::memcpy(std::bit_cast<void*>(user - sizeof(Header)), &header, sizeof header);
     ++counters().allocations;
+    counters().total_bytes += size;
     counters().live_bytes += static_cast<std::int64_t>(size);
+    counters().peak_live_bytes = std::max(counters().peak_live_bytes, counters().live_bytes);
     return std::bit_cast<void*>(user);
 }
 
@@ -110,8 +114,15 @@ void release(void* block) noexcept {
 namespace nex_test {
 
 AllocStats alloc_stats() noexcept {
-    return AllocStats{.allocations = counters().allocations, .live_bytes = counters().live_bytes};
+    return AllocStats{.allocations = counters().allocations,
+                      .live_bytes = counters().live_bytes,
+                      .total_bytes = counters().total_bytes,
+                      .peak_live_bytes = counters().peak_live_bytes};
 }
+
+void reset_peak() noexcept { counters().peak_live_bytes = counters().live_bytes; }
+
+bool alloc_counting() noexcept { return true; }
 
 }  // namespace nex_test
 

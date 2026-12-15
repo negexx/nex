@@ -177,3 +177,21 @@ nex_add_frontend_test(scaling_test scaling_test.cpp)
 target_link_libraries(scaling_test PRIVATE nex_syntax_test_support nlohmann_json::nlohmann_json
     nlohmann_json_schema_validator::validator)
 unset(nex_frontend_test_labels)
+
+# The measurement harness (slice 3, step 14b): nex_frontend_measure lexes and parses one input many
+# times and prints times, counts and allocations. It is built with the tests and not registered in
+# CTest. The same source is built twice: with the counting allocator (the counts) and with it
+# switched off (the times and the peak working set: see measure_frontend.ps1). The test runs the
+# functions of measure_core.hpp, so that the harness cannot break unnoticed.
+add_executable(nex_frontend_measure measure_frontend.cpp program_generator.cpp alloc_counter.cpp)
+target_link_libraries(nex_frontend_measure PRIVATE nex_frontend nex_options)
+add_executable(nex_frontend_measure_timing measure_frontend.cpp program_generator.cpp
+    alloc_counter_off.cpp)
+target_link_libraries(nex_frontend_measure_timing PRIVATE nex_frontend nex_options)
+nex_add_frontend_test(measure_frontend_test measure_frontend_test.cpp program_generator.cpp
+    alloc_counter.cpp)
+
+# The keyword lookup experiment (slice 3, step 14b): the linear search of the lexer against buckets
+# by length, generated from the same table. It is built with the tests and not registered in CTest.
+add_executable(nex_keyword_lookup_experiment keyword_lookup_experiment.cpp program_generator.cpp)
+target_link_libraries(nex_keyword_lookup_experiment PRIVATE nex_frontend nex_options)
