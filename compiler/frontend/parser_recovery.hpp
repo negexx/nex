@@ -136,6 +136,7 @@ public:
 private:
     enum class Frame : std::uint8_t { paren, bracket, brace };
 
+    [[nodiscard]] std::vector<Frame>& stack();
     void track(TokenKind kind);
     void pop_if(Frame frame);
     void close_brace();

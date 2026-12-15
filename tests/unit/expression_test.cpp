@@ -939,20 +939,54 @@ void expect_malformed_alone(const Parsed& parsed, std::uint32_t offset) {
     EXPECT_EQ(line_at(parsed, offset), 2U);
 }
 
+// The constant after `import a` is complete, and the `&` and the `b` after it are the error
+// declaration.
+void expect_constant_then_error_declaration(const Parsed& parsed) {
+    const std::span<const nex::DeclId> items = tree_of(parsed).items();
+    ASSERT_EQ(items.size(), 3U);
+    EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(tree_of(parsed).decl(items[1]).data));
+    EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(tree_of(parsed).decl(items[2]).data));
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 2U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+}
+
 TEST(ExpressionRejected, AMalformedTokenAfterAnOperandIsNx0101AloneAndEndsTheItemSilently) {
     const std::string source = "import a\nconst c = a & b";
     const std::size_t at = source.find('&');
     for (const Variant variant : kVariants) {
         const Parsed parsed = parse_checked(in_variant(source, variant));
         expect_malformed_alone(parsed, offset_in(source, at, variant));
-        // The constant is complete (`a`); the `&` and the `b` after it are the error declaration.
-        const std::span<const nex::DeclId> items = tree_of(parsed).items();
-        ASSERT_EQ(items.size(), 3U);
-        EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(tree_of(parsed).decl(items[1]).data));
-        EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(tree_of(parsed).decl(items[2]).data));
-        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 2U);
-        EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+        expect_constant_then_error_declaration(parsed);
     }
+}
+
+// The ErrorExpr of the tree, one token wide at the offset, and no other: the token is an operand.
+void expect_one_error_operand(const Parsed& parsed, std::uint32_t offset) {
+    bool found = false;
+    for (std::uint32_t index = 0; index < tree_of(parsed).expr_count(); ++index) {
+        const nex::ExprNode& node = tree_of(parsed).expr(nex::ExprId{.index = index});
+        if (std::holds_alternative<nex::ErrorExpr>(node.data)) {
+            found = true;
+            EXPECT_EQ(node.span.begin, offset);
+            EXPECT_EQ(node.span.end, node.span.begin + 1U);
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+void expect_malformed_operand(const Malformed& row, Variant variant) {
+    SCOPED_TRACE(std::string{row.expression});
+    const std::string source = "import a\nconst c = " + std::string{row.expression};
+    const std::uint32_t offset = offset_in(source, source.find(row.needle), variant);
+    const Parsed parsed = parse_checked(in_variant(source, variant));
+    expect_malformed_alone(parsed, offset);
+    // No error region: the constant is complete, with an ErrorExpr for the token.
+    ASSERT_EQ(tree_of(parsed).items().size(), 2U);
+    EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(
+        tree_of(parsed).decl(tree_of(parsed).items()[1]).data));
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 0U);
+    EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
+    expect_one_error_operand(parsed, offset);
 }
 
 TEST(ExpressionRejected, AMalformedTokenWhereAnOperandIsWantedIsOneOperandAndNx0101Alone) {
@@ -963,28 +997,8 @@ TEST(ExpressionRejected, AMalformedTokenWhereAnOperandIsWantedIsOneOperandAndNx0
         Malformed{.expression = "x[$]", .needle = "$"},
     };
     for (const Malformed& row : rows) {
-        const std::string source = "import a\nconst c = " + std::string{row.expression};
-        const std::size_t at = source.find(row.needle);
         for (const Variant variant : kVariants) {
-            SCOPED_TRACE(std::string{row.expression});
-            const Parsed parsed = parse_checked(in_variant(source, variant));
-            expect_malformed_alone(parsed, offset_in(source, at, variant));
-            // No error region: the constant is complete, with an ErrorExpr for the token.
-            ASSERT_EQ(tree_of(parsed).items().size(), 2U);
-            EXPECT_TRUE(std::holds_alternative<nex::ConstDecl>(
-                tree_of(parsed).decl(tree_of(parsed).items()[1]).data));
-            EXPECT_EQ(parsed.result.parse_stats.error_regions, 0U);
-            EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
-            bool found = false;
-            for (std::uint32_t index = 0; index < tree_of(parsed).expr_count(); ++index) {
-                const nex::ExprNode& node = tree_of(parsed).expr(nex::ExprId{.index = index});
-                if (std::holds_alternative<nex::ErrorExpr>(node.data)) {
-                    found = true;
-                    EXPECT_EQ(node.span.begin, offset_in(source, at, variant));
-                    EXPECT_EQ(node.span.end, node.span.begin + 1U);
-                }
-            }
-            EXPECT_TRUE(found);
+            expect_malformed_operand(row, variant);
         }
     }
 }

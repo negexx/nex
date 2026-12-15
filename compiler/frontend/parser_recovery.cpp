@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace nex {
 
@@ -39,11 +40,7 @@ bool RecoveryTokens::ends_type_body(std::size_t index) const noexcept {
 
 Scan RegionScanner::scan(const RecoveryTokens& source, RegionKind kind, std::size_t first,
                          std::size_t error) {
-    if (frames_.has_value()) {
-        frames_->clear();
-    } else {
-        frames_.emplace();
-    }
+    stack().clear();
     braces_ = 0;
     std::uint64_t looks = 0;
     const std::size_t eof = source.eof_index();
@@ -59,19 +56,27 @@ Scan RegionScanner::scan(const RecoveryTokens& source, RegionKind kind, std::siz
     return Scan{.resume = index, .looks = looks};
 }
 
+// The stack of brackets, made by the first scan.
+std::vector<RegionScanner::Frame>& RegionScanner::stack() {
+    if (!frames_.has_value()) {
+        frames_.emplace();
+    }
+    return *frames_;
+}
+
 // The brackets as the lexer's stack has them: a closer pops only the opener it matches, except that
 // a } pops the ( and [ above the brace it closes, and a line break with no brace open means that
 // the lexer dropped the ( and [ that were left open (recovery rule R, which only acts then).
 void RegionScanner::track(TokenKind kind) {
     switch (kind) {
         case TokenKind::l_paren:
-            frames_->push_back(Frame::paren);
+            stack().push_back(Frame::paren);
             break;
         case TokenKind::l_bracket:
-            frames_->push_back(Frame::bracket);
+            stack().push_back(Frame::bracket);
             break;
         case TokenKind::l_brace:
-            frames_->push_back(Frame::brace);
+            stack().push_back(Frame::brace);
             ++braces_;
             break;
         case TokenKind::r_paren:
@@ -85,7 +90,7 @@ void RegionScanner::track(TokenKind kind) {
             break;
         case TokenKind::nl:
             if (braces_ == 0) {
-                frames_->clear();
+                stack().clear();
             }
             break;
         default:
@@ -94,8 +99,8 @@ void RegionScanner::track(TokenKind kind) {
 }
 
 void RegionScanner::pop_if(Frame frame) {
-    if (!frames_->empty() && frames_->back() == frame) {
-        frames_->pop_back();
+    if (!stack().empty() && stack().back() == frame) {
+        stack().pop_back();
     }
 }
 
@@ -103,10 +108,10 @@ void RegionScanner::close_brace() {
     if (braces_ == 0) {
         return;
     }
-    while (frames_->back() != Frame::brace) {
-        frames_->pop_back();
+    while (stack().back() != Frame::brace) {
+        stack().pop_back();
     }
-    frames_->pop_back();
+    stack().pop_back();
     --braces_;
 }
 

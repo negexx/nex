@@ -148,15 +148,23 @@ void expect_nesting_diagnostic(const Parsed& parsed, const nex::Diagnostic& diag
     EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
 }
 
-// The error nodes of the tree: error declarations and error statements.
-[[nodiscard]] std::size_t count_error_nodes(const nex::SyntaxTree& tree, bool statements) {
+// The error declarations and the error statements of the tree.
+[[nodiscard]] std::size_t count_error_decls(const nex::SyntaxTree& tree) {
     std::size_t found = 0;
-    for (std::uint32_t index = 0; index < (statements ? tree.stmt_count() : tree.decl_count());
-         ++index) {
-        found += statements ? std::holds_alternative<nex::ErrorStmt>(
-                                  tree.stmt(nex::StmtId{.index = index}).data)
-                            : std::holds_alternative<nex::ErrorDecl>(
-                                  tree.decl(nex::DeclId{.index = index}).data);
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        if (std::holds_alternative<nex::ErrorDecl>(tree.decl(nex::DeclId{.index = index}).data)) {
+            ++found;
+        }
+    }
+    return found;
+}
+
+[[nodiscard]] std::size_t count_error_stmts(const nex::SyntaxTree& tree) {
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        if (std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)) {
+            ++found;
+        }
     }
     return found;
 }
@@ -166,8 +174,8 @@ void expect_nesting_diagnostic(const Parsed& parsed, const nex::Diagnostic& diag
 void expect_one_error_region(const Parsed& parsed, bool in_body) {
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
     EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
-    EXPECT_EQ(count_error_nodes(parsed.result.tree, false), in_body ? 0U : 1U);
-    EXPECT_EQ(count_error_nodes(parsed.result.tree, true), in_body ? 1U : 0U);
+    EXPECT_EQ(count_error_decls(parsed.result.tree), in_body ? 0U : 1U);
+    EXPECT_EQ(count_error_stmts(parsed.result.tree), in_body ? 1U : 0U);
 }
 
 void expect_stops_at(const Parsed& parsed, std::size_t offset, bool in_body) {

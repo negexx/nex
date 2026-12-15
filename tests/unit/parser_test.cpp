@@ -1876,6 +1876,24 @@ TEST(ParseStats, CursorStepsAreAtLeastTheNumberOfTokens) {
     }
 }
 
+// The tokens, the eof not counted, that overlap an error declaration among the items.
+[[nodiscard]] std::uint64_t tokens_in_error_decls(const Parsed& parsed,
+                                                  const std::vector<nex::Token>& tokens) {
+    std::uint64_t covered = 0;
+    for (const DeclId item : tree_of(parsed).items()) {
+        const nex::DeclNode& node = tree_of(parsed).decl(item);
+        if (!is_error_decl(node)) {
+            continue;
+        }
+        covered += static_cast<std::uint64_t>(
+            std::ranges::count_if(tokens, [&node](const nex::Token& token) {
+                return token.kind != nex::TokenKind::eof && token.end > node.span.begin &&
+                       token.begin < node.span.end;
+            }));
+    }
+    return covered;
+}
+
 TEST(ParseStats, TokensSkippedAreTheTokensOfTheErrorNodes) {
     struct Row {
         std::string_view text;
@@ -1905,18 +1923,7 @@ TEST(ParseStats, TokensSkippedAreTheTokensOfTheErrorNodes) {
         EXPECT_EQ(parsed.result.parse_stats.error_regions, row.regions);
         // The tokens that no error node covers, the eof and the skipped ones are all the tokens
         // (the line breaks that end a region are covered by no node and are not skipped).
-        std::uint64_t covered = 0;
-        for (const DeclId item : tree_of(parsed).items()) {
-            const nex::DeclNode& node = tree_of(parsed).decl(item);
-            if (is_error_decl(node)) {
-                covered += static_cast<std::uint64_t>(
-                    std::ranges::count_if(tokens, [&](const nex::Token& token) {
-                        return token.kind != nex::TokenKind::eof && token.end > node.span.begin &&
-                               token.begin < node.span.end;
-                    }));
-            }
-        }
-        EXPECT_EQ(covered, row.skipped);
+        EXPECT_EQ(tokens_in_error_decls(parsed, tokens), row.skipped);
         EXPECT_EQ(tokens.back().kind, nex::TokenKind::eof);
     }
 }
@@ -2094,29 +2101,43 @@ void expect_node_spans(const Parsed& parsed, std::size_t size) {
     }
 }
 
-// The items are in the tree, ordered and disjoint. An error declaration may be anywhere among them
-// (the parse goes on after an error), and there are no more error nodes than regions. A syntax
-// diagnostic is in an error node, so there is one when there is a diagnostic.
-void expect_items(const Parsed& parsed, std::size_t syntax_diagnostics) {
+// The items are in the tree, ordered and disjoint. The result is how many of them are error
+// declarations.
+[[nodiscard]] std::size_t count_ordered_items(const Parsed& parsed) {
     const nex::SyntaxTree& tree = tree_of(parsed);
     const std::span<const DeclId> items = tree.items();
-    std::size_t error_nodes = 0;
+    std::size_t error_decls = 0;
     for (std::size_t index = 0; index < items.size(); ++index) {
-        ASSERT_TRUE(tree.contains(items[index]));
-        error_nodes += is_error_decl(tree.decl(items[index])) ? 1U : 0U;
+        EXPECT_TRUE(tree.contains(items[index]));
+        if (is_error_decl(tree.decl(items[index]))) {
+            ++error_decls;
+        }
         if (index + 1 < items.size()) {
             EXPECT_LE(tree.decl(items[index]).span.end, tree.decl(items[index + 1]).span.begin);
         }
     }
+    return error_decls;
+}
+
+[[nodiscard]] std::size_t count_error_statements(const nex::SyntaxTree& tree) {
+    std::size_t found = 0;
     for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
-        error_nodes +=
-            std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)
-                ? 1U
-                : 0U;
+        if (std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)) {
+            ++found;
+        }
     }
-    EXPECT_LE(error_nodes, parsed.result.parse_stats.error_regions);
-    EXPECT_EQ(error_nodes == 0, parsed.result.parse_stats.error_regions == 0 ||
-                                    parsed.result.parse_stats.tokens_skipped == 0);
+    return found;
+}
+
+// An error declaration may be anywhere among the items (the parse goes on after an error), and
+// there are no more error nodes than regions. A syntax diagnostic is in an error node, so there is
+// one when there is a diagnostic.
+void expect_items(const Parsed& parsed, std::size_t syntax_diagnostics) {
+    const std::size_t error_nodes =
+        count_ordered_items(parsed) + count_error_statements(tree_of(parsed));
+    const nex::ParseStats& stats = parsed.result.parse_stats;
+    EXPECT_LE(error_nodes, stats.error_regions);
+    EXPECT_EQ(error_nodes == 0, stats.error_regions == 0 || stats.tokens_skipped == 0);
     if (syntax_diagnostics > 0) {
         EXPECT_GT(error_nodes, 0U);
     }

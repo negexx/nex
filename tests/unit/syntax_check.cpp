@@ -3,6 +3,7 @@
 // 10,000-item file are the same work per node.
 #include "syntax_check.hpp"
 
+#include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "support/diagnostic.hpp"
@@ -2182,14 +2183,12 @@ namespace {
     return found == tokens.end() ? offset : found->begin;
 }
 
-}  // namespace
-
-std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_view text,
-                                           std::span<const nex::Token> tokens,
-                                           std::span<const nex::Diagnostic> diagnostics,
-                                           const nex::ParseStats& stats) {
-    std::vector<std::string> problems;
-    const std::vector<nex::Span> regions = skipped_regions(tree);
+// The tokens that the error nodes stand for: the tokens that overlap each region, the one that
+// holds its begin (a split >= begins before it) and every token that begins before its end. The eof
+// is no token of a region. The nodes must not overlap, their tokens add up to what the parse says
+// it skipped, and there are no more of them than regions entered.
+void check_regions(std::span<const nex::Span> regions, std::span<const nex::Token> tokens,
+                   const nex::ParseStats& stats, std::vector<std::string>& problems) {
     std::uint64_t covered = 0;
     for (std::size_t index = 0; index < regions.size(); ++index) {
         const nex::Span region = regions[index];
@@ -2197,8 +2196,6 @@ std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_v
             problems.push_back(
                 std::format("error node at offset {} overlaps the one before it", region.begin));
         }
-        // The tokens that overlap the region: the one that holds its begin (a split >= begins
-        // before it), then every token that begins before its end. The eof is no token of a region.
         auto token =
             std::ranges::upper_bound(tokens, region.begin, std::ranges::less{}, &nex::Token::begin);
         if (token != tokens.begin() && std::prev(token)->end > region.begin) {
@@ -2217,6 +2214,42 @@ std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_v
         problems.push_back(std::format("{} error nodes, and the parse entered {} regions",
                                        regions.size(), stats.error_regions));
     }
+}
+
+// One syntax diagnostic: not at a malformed token, and in an error node (or at the start of the
+// token after it).
+void check_syntax_diagnostic(const nex::Span& span, std::span<const nex::Span> regions,
+                             std::span<const nex::Token> tokens,
+                             std::vector<std::string>& problems) {
+    const std::optional<nex::Token> at = token_containing(tokens, span.begin);
+    const auto exact =
+        std::ranges::lower_bound(tokens, span.begin, std::ranges::less{}, &nex::Token::begin);
+    if (!at && exact != tokens.end() && exact->begin == span.begin &&
+        exact->kind == nex::TokenKind::error) {
+        problems.push_back(
+            std::format("the syntax diagnostic at offset {} is at a malformed token", span.begin));
+    }
+    // The error node that begins last at or before the offset: the regions are disjoint, so no
+    // other can hold it.
+    const auto holder =
+        std::ranges::upper_bound(regions, span.begin, std::ranges::less{}, &nex::Span::begin);
+    const bool inside =
+        holder != regions.begin() && span.begin <= next_token_begin(tokens, std::prev(holder)->end);
+    if (!inside) {
+        problems.push_back(
+            std::format("the syntax diagnostic at offset {} is in no error node", span.begin));
+    }
+}
+
+}  // namespace
+
+std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_view text,
+                                           std::span<const nex::Token> tokens,
+                                           std::span<const nex::Diagnostic> diagnostics,
+                                           const nex::ParseStats& stats) {
+    std::vector<std::string> problems;
+    const std::vector<nex::Span> regions = skipped_regions(tree);
+    check_regions(regions, tokens, stats, problems);
     std::uint64_t syntax_diagnostics = 0;
     std::uint32_t previous = 0;
     for (const nex::Diagnostic& diagnostic : diagnostics) {
@@ -2229,27 +2262,9 @@ std::vector<std::string> validate_recovery(const SyntaxTree& tree, std::string_v
                 std::format("the diagnostic at offset {} is not in ascending order", span->begin));
         }
         previous = span->begin;
-        if (!is_syntax_code(diagnostic.code)) {
-            continue;
-        }
-        ++syntax_diagnostics;
-        const std::optional<nex::Token> at = token_containing(tokens, span->begin);
-        const auto exact =
-            std::ranges::lower_bound(tokens, span->begin, std::ranges::less{}, &nex::Token::begin);
-        if (!at && exact != tokens.end() && exact->begin == span->begin &&
-            exact->kind == nex::TokenKind::error) {
-            problems.push_back(std::format(
-                "the syntax diagnostic at offset {} is at a malformed token", span->begin));
-        }
-        // The error node that begins last at or before the offset: the regions are disjoint, so no
-        // other can hold it.
-        const auto holder =
-            std::ranges::upper_bound(regions, span->begin, std::ranges::less{}, &nex::Span::begin);
-        const bool inside = holder != regions.begin() &&
-                            span->begin <= next_token_begin(tokens, std::prev(holder)->end);
-        if (!inside) {
-            problems.push_back(
-                std::format("the syntax diagnostic at offset {} is in no error node", span->begin));
+        if (is_syntax_code(diagnostic.code)) {
+            ++syntax_diagnostics;
+            check_syntax_diagnostic(*span, regions, tokens, problems);
         }
     }
     if (syntax_diagnostics > stats.error_regions) {

@@ -506,6 +506,21 @@ constexpr std::array kSoupPieces{
     }
 }
 
+// An item starter after ( or a continuation token: the break is made, and counted once.
+void expect_starter_recovers(const std::string& word) {
+    EXPECT_EQ(lex_with("f(\n" + word + " x", true).stats.recovery_breaks, 1U);
+    EXPECT_EQ(lex_with("a +\n" + word + " x", true).stats.recovery_breaks, 1U);
+}
+
+// Any other kind there: no nl, no counted break.
+void expect_non_starter_leaves_the_break(const std::string& word) {
+    for (const std::string& text : {"f(\n" + word + " x", "a +\n" + word + " x"}) {
+        const Lexed lexed = lex_with(text, true);
+        EXPECT_EQ(lexed.stats.recovery_breaks, 0U) << text;
+        EXPECT_EQ(std::ranges::count(lexed.tokens, Kind::nl, &Token::kind), 0) << text;
+    }
+}
+
 // The rule is keyed on the kind of the next token alone: of every kind there is, exactly the eleven
 // item starters recover. Each other kind, whatever it is (a keyword, a name, a literal, a bracket,
 // an operator, a malformed token), leaves a break inside ( and after a continuation token as the
@@ -524,15 +539,10 @@ TEST(LexerRecovery, EveryKindOfTokenThatIsNotAnItemStarterLeavesTheBreakAlone) {
         SCOPED_TRACE(word);
         if (starts_an_item(kind)) {
             ++starters;
-            EXPECT_EQ(lex_with("f(\n" + word + " x", true).stats.recovery_breaks, 1U);
-            EXPECT_EQ(lex_with("a +\n" + word + " x", true).stats.recovery_breaks, 1U);
-            continue;
-        }
-        ++checked;
-        for (const std::string& text : {"f(\n" + word + " x", "a +\n" + word + " x"}) {
-            const Lexed lexed = lex_with(text, true);
-            EXPECT_EQ(lexed.stats.recovery_breaks, 0U) << text;
-            EXPECT_EQ(std::ranges::count(lexed.tokens, Kind::nl, &Token::kind), 0) << text;
+            expect_starter_recovers(word);
+        } else {
+            ++checked;
+            expect_non_starter_leaves_the_break(word);
         }
     }
     EXPECT_EQ(starters, 11U);

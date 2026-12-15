@@ -259,17 +259,31 @@ constexpr std::array kShapes{
     Shape{.name = "patterns", .build = pattern_nest, .constant = true},
 };
 
-// The error nodes of the tree: error declarations and error statements.
-[[nodiscard]] std::size_t count_error_nodes(const nex::SyntaxTree& tree, bool statements) {
+// The error declarations and the error statements of the tree.
+[[nodiscard]] std::size_t count_error_decls(const nex::SyntaxTree& tree) {
     std::size_t found = 0;
-    for (std::uint32_t index = 0; index < (statements ? tree.stmt_count() : tree.decl_count());
-         ++index) {
-        found += statements ? std::holds_alternative<nex::ErrorStmt>(
-                                  tree.stmt(nex::StmtId{.index = index}).data)
-                            : std::holds_alternative<nex::ErrorDecl>(
-                                  tree.decl(nex::DeclId{.index = index}).data);
+    for (std::uint32_t index = 0; index < tree.decl_count(); ++index) {
+        if (std::holds_alternative<nex::ErrorDecl>(tree.decl(nex::DeclId{.index = index}).data)) {
+            ++found;
+        }
     }
     return found;
+}
+
+[[nodiscard]] std::size_t count_error_stmts(const nex::SyntaxTree& tree) {
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        if (std::holds_alternative<nex::ErrorStmt>(tree.stmt(nex::StmtId{.index = index}).data)) {
+            ++found;
+        }
+    }
+    return found;
+}
+
+// The one error node of a nest that is too deep: the declaration of a constant, or a statement.
+void expect_one_error_node(const nex::SyntaxTree& tree, bool constant) {
+    EXPECT_EQ(count_error_decls(tree), constant ? 1U : 0U);
+    EXPECT_EQ(count_error_stmts(tree), constant ? 0U : 1U);
 }
 
 // The one diagnostic of a nest that is too deep: NX0104 at the offset of its 257th guard, on line
@@ -284,8 +298,7 @@ void expect_too_deep(const Parsed& parsed, const Nest& nest, bool constant) {
     EXPECT_EQ(parsed.fixture.map.locate(parsed.fixture.id, span.begin).value().line, 1U);
     EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_EQ(count_error_nodes(parsed.result.tree, false), constant ? 1U : 0U);
-    EXPECT_EQ(count_error_nodes(parsed.result.tree, true), constant ? 0U : 1U);
+    expect_one_error_node(parsed.result.tree, constant);
 }
 
 // The nest parses with no diagnostic, and its one item is a function or a constant.

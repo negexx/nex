@@ -671,8 +671,10 @@ private:
         const std::uint64_t regions_before = error_regions_;
         const Parsed<DeclId> item = parse_item();
         if (!item) {
-            add_error_item(
-                recover_region(RegionKind::item, Region{first_index, first.begin, mark, skipped}));
+            add_error_item(recover_region(RegionKind::item, Region{.first_index = first_index,
+                                                                   .begin = first.begin,
+                                                                   .mark = mark,
+                                                                   .skipped_before = skipped}));
             return true;
         }
         tree_.add_item(*item);
@@ -693,8 +695,10 @@ private:
         // An item that held an error region of its own already has its diagnostic, and what follows
         // it is the same mess: the region is silent.
         report_separator(next, regions_before, "a line break or the end of the file");
-        add_error_item(recover_region(
-            RegionKind::item, Region{cursor_.index(), next.begin, tree_.mark(), tokens_skipped_}));
+        add_error_item(recover_region(RegionKind::item, Region{.first_index = cursor_.index(),
+                                                               .begin = next.begin,
+                                                               .mark = tree_.mark(),
+                                                               .skipped_before = tokens_skipped_}));
         return true;
     }
 
@@ -720,10 +724,10 @@ private:
     // token, or of the = that a split >= left), what to roll the tree back to, and the tokens
     // skipped before it, which the rollback takes back.
     struct Region {
-        std::size_t first_index;
-        std::uint32_t begin;
+        std::size_t first_index = 0;
+        std::uint32_t begin = 0;
         SyntaxTree::Mark mark;
-        std::uint64_t skipped_before;
+        std::uint64_t skipped_before = 0;
     };
 
     // Recovers from the failure that was just reported: rolls the tree back to the region's mark,
@@ -2412,7 +2416,10 @@ private:
             static_cast<void>(report_unclosed_body());
             return false;
         }
-        const Region region{cursor_.index(), first.begin, tree_.mark(), tokens_skipped_};
+        const Region region{.first_index = cursor_.index(),
+                            .begin = first.begin,
+                            .mark = tree_.mark(),
+                            .skipped_before = tokens_skipped_};
         const std::uint64_t regions_before = error_regions_;
         const Parsed<StmtId> statement = parse_statement();
         if (!statement) {
@@ -2430,8 +2437,10 @@ private:
             return true;
         }
         report_separator(next, regions_before, "a line break or `}`");
-        return recover_statement(
-            statements, Region{cursor_.index(), next.begin, tree_.mark(), tokens_skipped_});
+        return recover_statement(statements, Region{.first_index = cursor_.index(),
+                                                    .begin = next.begin,
+                                                    .mark = tree_.mark(),
+                                                    .skipped_before = tokens_skipped_});
     }
 
     // Recovers from a statement that failed: its region becomes an ErrorStmt in the block. False

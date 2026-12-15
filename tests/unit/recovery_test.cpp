@@ -19,7 +19,6 @@
 #include "frontend/parser_recovery.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
-#include "frontend/token.hpp"
 #include "parse_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -227,21 +226,26 @@ TEST(RecoveryItems, ABrokenItemAfterABom) {
               (std::vector<std::string>{"NX0102 1:6 expected a name, found a line break"}));
 }
 
+// A source that is nothing but errors: every item is an error declaration of one token or more.
+void expect_only_error_items(std::string_view source) {
+    SCOPED_TRACE(std::string{source});
+    const Parsed parsed = parse_checked(std::string{source});
+    const nex::ParseStats& stats = parsed.result.parse_stats;
+    EXPECT_GT(stats.error_regions, 0U);
+    EXPECT_GE(stats.tokens_skipped, parsed.result.tree.items().size());
+    for (const nex::DeclId item : parsed.result.tree.items()) {
+        const nex::DeclNode& node = parsed.result.tree.decl(item);
+        EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(node.data));
+        EXPECT_LT(node.span.begin, node.span.end);
+    }
+}
+
 TEST(RecoveryItems, ARegionIsNeverEmptyAndTheCursorAlwaysMoves) {
     // Every region holds its first token, so a source that is nothing but errors still ends, and
     // each error node stands for a token or more.
     for (const std::string_view source :
          {")", ") ) )", "}\n}\n}", "= = =\n= =", "fn\nfn\nfn", "@\n@\n@", "pub\npub", "]\n[\n]"}) {
-        SCOPED_TRACE(std::string{source});
-        const Parsed parsed = parse_checked(std::string{source});
-        const nex::ParseStats& stats = parsed.result.parse_stats;
-        EXPECT_GT(stats.error_regions, 0U);
-        EXPECT_GE(stats.tokens_skipped, parsed.result.tree.items().size());
-        for (const nex::DeclId item : parsed.result.tree.items()) {
-            const nex::DeclNode& node = parsed.result.tree.decl(item);
-            EXPECT_TRUE(std::holds_alternative<nex::ErrorDecl>(node.data));
-            EXPECT_LT(node.span.begin, node.span.end);
-        }
+        expect_only_error_items(source);
     }
 }
 
@@ -336,6 +340,33 @@ struct Ender {
     std::string_view found;
 };
 
+void expect_function_body_ends_at(const Ender& row) {
+    SCOPED_TRACE(std::string{row.source});
+    const std::string source = "fn f() {\n  x()\n" + std::string{row.source} + "\n";
+    const Parsed parsed = parse_checked(source);
+    EXPECT_EQ(
+        diagnostics_of(parsed),
+        (std::vector<std::string>{std::format("NX0102 3:1 expected `}}`, found {}", row.found)}));
+    const std::vector<std::string> nodes = outline(parsed, true);
+    ASSERT_GE(nodes.size(), 2U);
+    EXPECT_EQ(nodes.front(), "ErrorDecl 0..14");
+    EXPECT_FALSE(nodes[1].starts_with("ErrorDecl"));
+    EXPECT_EQ(parsed.result.tree.items().size(), 2U);
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+}
+
+void expect_type_body_ends_at(std::string_view head, const Ender& row) {
+    SCOPED_TRACE(std::string{head} + std::string{row.source});
+    const std::string source = std::string{head} + std::string{row.source} + "\n";
+    const Parsed parsed = parse_checked(source);
+    const std::size_t line = static_cast<std::size_t>(std::ranges::count(head, '\n')) + 1;
+    EXPECT_EQ(diagnostics_of(parsed),
+              (std::vector<std::string>{
+                  std::format("NX0102 {}:1 expected `}}`, found {}", line, row.found)}));
+    EXPECT_EQ(parsed.result.tree.items().size(), 2U);
+    EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
+}
+
 // A function body that is not closed ends at the first token of an item that no statement starts
 // with: one NX0102 "expected `}`" at that token, the function is one error declaration up to it,
 // no token is inserted, and the item that starts there parses.
@@ -354,17 +385,7 @@ TEST(RecoveryUnclosedBody, EveryTokenThatEndsAFunctionBodyIsPinned) {
     };
     EXPECT_EQ(rows.size(), nex::kFunctionBodyEnderKinds.size() + 1U);
     for (const Ender& row : rows) {
-        SCOPED_TRACE(std::string{row.source});
-        const std::string source = "fn f() {\n  x()\n" + std::string{row.source} + "\n";
-        const Parsed parsed = parse_checked(source);
-        EXPECT_EQ(diagnostics_of(parsed), (std::vector<std::string>{std::format(
-                                              "NX0102 3:1 expected `}}`, found {}", row.found)}));
-        const std::vector<std::string> nodes = outline(parsed, true);
-        ASSERT_GE(nodes.size(), 2U);
-        EXPECT_EQ(nodes.front(), "ErrorDecl 0..14");
-        EXPECT_FALSE(nodes[1].starts_with("ErrorDecl"));
-        EXPECT_EQ(parsed.result.tree.items().size(), 2U);
-        EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+        expect_function_body_ends_at(row);
     }
 }
 
@@ -387,15 +408,7 @@ TEST(RecoveryUnclosedBody, EveryTokenThatEndsATypeBodyIsPinned) {
          {"struct S {\n  a: u8\n", "enum E {\n  A\n", "interface I {\n  fn m()\n",
           "impl I for S {\n  fn m() { }\n"}) {
         for (const Ender& row : rows) {
-            SCOPED_TRACE(std::string{head} + std::string{row.source});
-            const std::string source = std::string{head} + std::string{row.source} + "\n";
-            const Parsed parsed = parse_checked(source);
-            const std::size_t line = static_cast<std::size_t>(std::ranges::count(head, '\n')) + 1;
-            EXPECT_EQ(diagnostics_of(parsed),
-                      (std::vector<std::string>{
-                          std::format("NX0102 {}:1 expected `}}`, found {}", line, row.found)}));
-            EXPECT_EQ(parsed.result.tree.items().size(), 2U);
-            EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
+            expect_type_body_ends_at(head, row);
         }
     }
 }
@@ -478,7 +491,7 @@ TEST(RecoveryUnchanged, MultiLineListsAndContextualWordsAreValid) {
 // ----- A malformed token of the lexer -----
 
 // The NX0101 alone, and the node that stands for the token.
-void expect_lexical_alone(std::string_view source, std::vector<std::string> nodes,
+void expect_lexical_alone(std::string_view source, const std::vector<std::string>& nodes,
                           std::uint64_t regions) {
     SCOPED_TRACE(std::string{source});
     const Parsed parsed = parse_checked(std::string{source});
@@ -537,6 +550,17 @@ TEST(RecoveryMalformedToken, AStatementWithAnErrorOperandIsNeverReportedAsNoCall
 
 // ----- The size of the work -----
 
+// The diagnostics, the error regions and the work of a parse that has one region for each of count
+// pieces. The work is linear in the tokens: the bounds are those of the generated programs
+// (generated_program_test.cpp), 6 steps and 1 node for a token, plus a constant.
+void expect_one_region_each(const Parsed& parsed, std::size_t count, std::size_t tokens) {
+    const nex::ParseStats& stats = parsed.result.parse_stats;
+    EXPECT_EQ(parsed.result.diagnostics.size(), count);
+    EXPECT_EQ(stats.error_regions, count);
+    EXPECT_LE(stats.cursor_steps, (6 * tokens) + 64);
+    EXPECT_LE(stats.nodes_created, tokens + 64);
+}
+
 TEST(RecoveryWork, AFileOfBrokenItemsHasOneDiagnosticForEachAndLinearWork) {
     for (const std::size_t count : {100U, 1000U, 5000U}) {
         std::string source;
@@ -544,15 +568,10 @@ TEST(RecoveryWork, AFileOfBrokenItemsHasOneDiagnosticForEachAndLinearWork) {
             source += "fn f(\n";
         }
         const Parsed parsed = parse_checked(source);
-        const nex::ParseStats& stats = parsed.result.parse_stats;
         SCOPED_TRACE(count);
-        EXPECT_EQ(parsed.result.diagnostics.size(), count);
+        expect_one_region_each(parsed, count, count * 4);
         EXPECT_EQ(parsed.result.tree.items().size(), count);
-        EXPECT_EQ(stats.error_regions, count);
-        EXPECT_EQ(stats.tokens_skipped, count * 3);
-        const std::size_t tokens = count * 4;
-        EXPECT_LE(stats.cursor_steps, 6 * tokens + 64);
-        EXPECT_LE(stats.nodes_created, 2 * tokens + 64);
+        EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, count * 3);
     }
 }
 
@@ -564,14 +583,9 @@ TEST(RecoveryWork, ABlockOfBrokenStatementsHasOneDiagnosticForEachAndLinearWork)
         }
         source += "}\n";
         const Parsed parsed = parse_checked(source);
-        const nex::ParseStats& stats = parsed.result.parse_stats;
         SCOPED_TRACE(count);
-        EXPECT_EQ(parsed.result.diagnostics.size(), count);
-        EXPECT_EQ(stats.error_regions, count);
+        expect_one_region_each(parsed, count, (count * 4) + 8);
         EXPECT_EQ(count_nodes_of(parsed, "ErrorStmt"), count);
-        const std::size_t tokens = (count * 4) + 8;
-        EXPECT_LE(stats.cursor_steps, 6 * tokens + 64);
-        EXPECT_LE(stats.nodes_created, 2 * tokens + 64);
     }
 }
 
