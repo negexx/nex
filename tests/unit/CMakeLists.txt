@@ -63,9 +63,14 @@ target_link_libraries(expression_oracle_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
 target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
 
-# Functions, blocks, simple statements, tests and compile-time asserts (slice 3, step 6).
+# Functions, blocks, simple statements, tests and compile-time asserts (slice 3, step 6). The block
+# depth tests build 100,000-level inputs, so they are slow, as the expression depth tests are.
 nex_add_frontend_test(statement_test statement_test.cpp)
 target_link_libraries(statement_test PRIVATE nex_syntax_test_support)
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(statement_depth_test statement_depth_test.cpp)
+target_link_libraries(statement_depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
 
 # nex_syntax_dump: a good file prints its tree and exits 0, a missing file exits 1, and no argument
 # exits 2. syntax_dump_check.cmake runs the tool and checks the exit code and the text. The good file

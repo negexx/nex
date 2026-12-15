@@ -335,14 +335,16 @@ private:
     }
 
     // A function: its name, its generics and parameters as text, then its children in source order:
-    // the parameter types, the result, the throws type and the body. The text of a parameter or a
-    // generic names only what is printed, so each child has a label of its own.
+    // the parameter types, the result, the throws type and the body. The parameter types go with
+    // the parameter list, under its label, as the arguments of a call go with its argument list, so
+    // that adding or reordering a parameter changes one label. The result, the throws type and the
+    // body have labels of their own.
     void describe(const nex::FnDecl& fn, Entry& entry) const {
         field(entry, "pub", fn.pub ? "true" : "false");
         field(entry, "name", name_at(fn.name));
         field(entry, "generics", generics_of(fn.generics));
         field(entry, "params", params_of(fn.params));
-        if (tree().contains(fn.params) && shown("param type")) {
+        if (tree().contains(fn.params) && shown("params")) {
             for (const nex::Param param : tree().list(fn.params)) {
                 entry.children.emplace_back(param.type);
             }

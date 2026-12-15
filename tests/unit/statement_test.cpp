@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace {
 
@@ -181,6 +182,17 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
         Accepted{.program = "fn f() -> u8\n    throws(E) {\n}\n", .items = 1},
         Accepted{.program = "fn f() =>\n    1\n", .items = 1},
         Accepted{.program = "fn f(a: u8) -> View<u8> from a {\n}\n", .items = 1},
+        // The origin lines of the reference (its origin section). Each signature parses; the origin
+        // rules that reject some of them are checked later, not here.
+        Accepted{.program = "fn pick(a: View<u8>, b: View<u8>) -> View<u8> {\n}\n", .items = 1},
+        Accepted{.program = "fn make(n: usize) -> View<u8> {\n}\n", .items = 1},
+        Accepted{.program = "fn f(take p: Buffer<u8>) -> View<u8> from p {\n}\n", .items = 1},
+        Accepted{.program = "fn g(n: usize) -> View<u8> from n {\n}\n", .items = 1},
+        Accepted{.program = "fn h(input: View<u8>) -> usize from input {\n}\n", .items = 1},
+        Accepted{.program = "fn w(read src: View<u8>) -> ViewMut<u8> from src {\n}\n", .items = 1},
+        Accepted{.program = "fn p(input: View<u8>) -> usize throws(Rest) {\n}\n", .items = 1},
+        Accepted{.program = "fn m(input: View<u8>) -> View<u8> from other {\n}\n", .items = 1},
+        Accepted{.program = "fn s() -> View<u8> from self {\n}\n", .items = 1},
         // A test is a string and a block, and a comptime assert is an item.
         Accepted{.program =
                      "test \"empty input\" {\n    expect.error(payload([]), .missing_length)\n"
@@ -288,6 +300,13 @@ TEST(StatementFunctions, RejectedSignatures) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected a name, found `>`"},
+        // A module has only items at its top level, so a let is not an item.
+        Rejected{.program = "let x = 1\n",
+                 .needle = "let",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found `let`"},
         // The test and comptime item forms.
         Rejected{.program = "test empty { }\n",
                  .needle = "test",
@@ -588,6 +607,37 @@ TEST(TemporaryStatementRecovery, ErrorTokenAtAStatementEndGivesTwoDiagnostics) {
     ASSERT_NE(at, std::string::npos);
     EXPECT_EQ(std::get<nex::Span>(lexical.primary).begin, at);
     EXPECT_EQ(std::get<nex::Span>(syntax.primary).begin, at);
+}
+
+// ----- Long inputs -----
+
+// A function of 10,000 statements: each is a call, an expression statement with no error. The body
+// is a block of all of them, in order.
+TEST(StatementScale, AFunctionOfTenThousandStatementsParses) {
+    std::string source = "fn f() {\n";
+    for (std::size_t index = 0; index < 10000; ++index) {
+        source += "    save()\n";
+    }
+    source += "}\n";
+    const nex_test::Parsed parsed = nex_test::parse_checked(source);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    const nex::SyntaxTree& tree = parsed.result.tree;
+    ASSERT_EQ(tree.items().size(), 1U);
+    const auto& fn = std::get<nex::FnDecl>(tree.decl(tree.items()[0]).data);
+    ASSERT_EQ(fn.body.index(), 0U);
+    const auto& block = std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
+    EXPECT_EQ(tree.list(block.statements).size(), 10000U);
+}
+
+// A file of 10,000 functions, each with an empty body: one item for each.
+TEST(StatementScale, AFileOfTenThousandFunctionsParses) {
+    std::string source;
+    for (std::size_t index = 0; index < 10000; ++index) {
+        source += "fn f() {}\n";
+    }
+    const nex_test::Parsed parsed = nex_test::parse_checked(source);
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(parsed.result.tree.items().size(), 10000U);
 }
 
 }  // namespace
