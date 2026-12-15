@@ -97,6 +97,10 @@ set(nex_validate_expect_invalid
     "$<TARGET_FILE:nex_json_validate>|--expect-invalid|${nex_e2e_schema}")
 add_test(NAME nex_json_validate_expect_invalid_needs_two_files COMMAND ${CMAKE_COMMAND}
     "-DCMD=${nex_validate_expect_invalid}" -DEXPECT_STATUS=2 -P "${nex_status_script}")
+# The option after the schema is a usage error too, not a file name.
+add_test(NAME nex_json_validate_expect_invalid_after_schema_is_usage COMMAND ${CMAKE_COMMAND}
+    "-DCMD=$<TARGET_FILE:nex_json_validate>|${nex_e2e_schema}|--expect-invalid"
+    -DEXPECT_STATUS=2 -P "${nex_status_script}")
 add_test(NAME nex_json_validate_expect_invalid_rejects_valid_document COMMAND ${CMAKE_COMMAND}
     "-DCMD=${nex_validate_expect_invalid}|${nex_e2e_fixtures}/valid_document.json"
     -DEXPECT_STATUS=1 -P "${nex_status_script}")
