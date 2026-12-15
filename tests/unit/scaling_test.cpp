@@ -716,30 +716,37 @@ constexpr std::array<std::size_t, 5> kNestDepths{1, 16, 64, 256, 1000};
 constexpr std::size_t kNestInnerLines = 2000;
 
 // The bound of a shape: the steps for a token at depth D are at most 1.15 x (base + per_level x
-// min(D, 256)), and never more than 256, the line that this gate keeps for a token (the depth guard
-// stops the nesting at 256 levels). The model is a rescan of the tokens of each failing level:
-// per_level is the steps a token gains from each level whose statement fails and is rolled back.
-// The values are read from the table of the measurements (2,000 inner lines):
+// nests), where nests is min(D, kMaxDepth / levels_per_nest): the depth guard stops the nesting at
+// kMaxDepth levels, and a shape whose nest takes two levels is stopped at half as many nests. The
+// bound is never more than 256 steps a token, the line that this gate keeps for a token. The model
+// is a rescan of the tokens of each failing nest: per_level is the steps a token gains from each
+// nest whose statement fails and is rolled back. The values are read from the table of the
+// measurements (2,000 inner lines):
 //   - base 5 is the cost of a token with no failing level (4.0 to 4.9 measured, 5.9 at D = 1 for
 //     the shapes that rescan);
 //   - for, block, catch, unclosed if, call arguments and struct literal do not rescan: their
 //     measured steps are flat from D = 1 to D = 64, so per_level is 0;
-//   - match arm: 20.8 at D = 16 and 67.8 at D = 64, a slope of 0.978 a level, rounded up to 0.98;
-//   - malformed else: 20.8 at D = 16 and 68.2 at D = 64, so 0.99 a level (the same as the if/else
+//   - match arm: 20.8 at D = 16 and 67.8 at D = 64, a slope of 0.978 a nest, rounded up to 0.98.
+//     It saturates at 128 nests (two levels each, as its regions show): 125.2 steps a token at
+//     D = 256, against a bound of 150.0. A doubling of its cost at the cap would fail that bound;
+//   - malformed else: 20.8 at D = 16 and 68.2 at D = 64, so 0.99 a nest (the same as the if/else
 //     family of recovery_scaling_test, whose per-level cost is 0.99);
 //   - mixed levels: one in three levels rescans (an if, closed by an else with a value):
-//     10.9 at D = 16 and 26.6 at D = 64, so 0.33 a level.
+//     10.9 at D = 16 and 26.6 at D = 64, so 0.33 a nest (one level each).
 struct NestModel {
     Shape shape;
     double base;
     double per_level;
+    // The guard levels that one nest takes: 2 for the match arm and the catch, which saturate at
+    // 128 nests as measured, and 1 for the others.
+    std::size_t levels_per_nest = 1;
 };
 
 constexpr std::array<NestModel, 9> kNestModels{{
     {.shape = Shape::for_then_junk, .base = 5, .per_level = 0},
     {.shape = Shape::block_then_junk, .base = 5, .per_level = 0},
-    {.shape = Shape::catch_then_junk, .base = 5, .per_level = 0},
-    {.shape = Shape::match_arm_then_junk, .base = 5, .per_level = 0.98},
+    {.shape = Shape::catch_then_junk, .base = 5, .per_level = 0, .levels_per_nest = 2},
+    {.shape = Shape::match_arm_then_junk, .base = 5, .per_level = 0.98, .levels_per_nest = 2},
     {.shape = Shape::unclosed_if, .base = 5, .per_level = 0},
     {.shape = Shape::malformed_else, .base = 5, .per_level = 0.99},
     {.shape = Shape::mixed_levels, .base = 5, .per_level = 0.33},
@@ -751,8 +758,9 @@ constexpr double kNestSlack = 1.15;
 constexpr double kStepsPerTokenLine = 256.0;
 
 [[nodiscard]] double allowed_steps_per_token(const NestModel& model, std::size_t depth) noexcept {
-    const double levels = static_cast<double>(std::min<std::size_t>(depth, nex::kMaxDepth));
-    return std::min(kStepsPerTokenLine, kNestSlack * (model.base + (model.per_level * levels)));
+    const std::size_t nests = std::min<std::size_t>(depth, nex::kMaxDepth / model.levels_per_nest);
+    const auto counted = static_cast<double>(nests);
+    return std::min(kStepsPerTokenLine, kNestSlack * (model.base + (model.per_level * counted)));
 }
 
 [[nodiscard]] double steps_per_token(const Measure& one) noexcept {
@@ -806,6 +814,12 @@ TEST(ScalingNested, TheBoundOfTheModelIsItsSlackOverTheBaseAndCappedAt256) {
     // 1.15 x (5 + 0.99 x 256) is 297.1, above the cap, and so is every deeper bound.
     EXPECT_NEAR(allowed_steps_per_token(malformed, 256), 256.0, 1e-9);
     EXPECT_NEAR(allowed_steps_per_token(malformed, 1000), 256.0, 1e-9);
+    // The match arm takes two levels a nest, so its bound stops at 128 nests, not at 256 levels.
+    const NestModel match_arm{
+        .shape = Shape::match_arm_then_junk, .base = 5, .per_level = 0.98, .levels_per_nest = 2};
+    EXPECT_NEAR(allowed_steps_per_token(match_arm, 64), 1.15 * (5 + (0.98 * 64)), 1e-9);
+    EXPECT_NEAR(allowed_steps_per_token(match_arm, 256), 1.15 * (5 + (0.98 * 128)), 1e-9);
+    EXPECT_NEAR(allowed_steps_per_token(match_arm, 1000), 1.15 * (5 + (0.98 * 128)), 1e-9);
 }
 
 TEST(ScalingNested, StepsPerTokenStayWithinTheModelOfEachShape) {
