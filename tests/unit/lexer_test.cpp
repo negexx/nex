@@ -8,6 +8,7 @@
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
+#include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 #include "support/utf8.hpp"

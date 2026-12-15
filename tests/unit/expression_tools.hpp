@@ -15,9 +15,8 @@
 //   StructLiteral       (struct path (name V) ...)
 //   Match               (match S (arm P B) ...), a block body is written (block N) for its N
 //                       statements
-//   patterns            _ for a wildcard, the name for a binding, (case .a P ...) or (case a.b P
-//   ...)
-//                       for a case, with () for empty parentheses
+//   patterns            _ for a wildcard, the name for a binding, and for a case (case .a P ...)
+//                       or (case a.b P ...), with () for empty parentheses
 // The walk keeps an explicit stack, so a deep tree is no deeper for it.
 #pragma once
 
@@ -143,27 +142,30 @@ private:
         return joined;
     }
 
-    void pieces_of(const nex::Literal&, nex::Span span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::Literal& /*literal*/, nex::Span span, std::vector<Piece>& out) const {
         out.emplace_back(spelled(span));
     }
 
-    void pieces_of(const nex::PathExpr& path, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::PathExpr& path, nex::Span /*span*/, std::vector<Piece>& out) const {
         out.emplace_back(path_text(path.path));
     }
 
-    static void pieces_of(const nex::ErrorExpr&, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::ErrorExpr& /*error_expr*/, nex::Span /*span*/,
+                          std::vector<Piece>& out) {
         out.emplace_back("(error)");
     }
 
-    static void pieces_of(const nex::SelfExpr&, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::SelfExpr& /*self_expr*/, nex::Span /*span*/,
+                          std::vector<Piece>& out) {
         out.emplace_back("self");
     }
 
-    void pieces_of(const nex::ContextCase& context_case, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::ContextCase& context_case, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         out.emplace_back("." + spelled(context_case.name));
     }
 
-    void pieces_of(const nex::Paren& paren, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::Paren& paren, nex::Span /*span*/, std::vector<Piece>& out) const {
         if (!keep_parens_) {
             out.emplace_back(paren.inner);
             return;
@@ -173,13 +175,13 @@ private:
         out.emplace_back(")");
     }
 
-    static void pieces_of(const nex::Unary& unary, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::Unary& unary, nex::Span /*span*/, std::vector<Piece>& out) {
         out.emplace_back(unary.op == nex::UnaryOp::negate ? "(neg " : "(not ");
         out.emplace_back(unary.operand);
         out.emplace_back(")");
     }
 
-    static void pieces_of(const nex::Binary& binary, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::Binary& binary, nex::Span /*span*/, std::vector<Piece>& out) {
         out.emplace_back("(" + std::string{binary_symbol(binary.op)} + " ");
         out.emplace_back(binary.lhs);
         out.emplace_back(" ");
@@ -187,7 +189,7 @@ private:
         out.emplace_back(")");
     }
 
-    void pieces_of(const nex::Call& call, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::Call& call, nex::Span /*span*/, std::vector<Piece>& out) const {
         out.emplace_back("(call ");
         out.emplace_back(call.callee);
         for (const nex::ExprId argument : tree_.get().list(call.args)) {
@@ -197,7 +199,7 @@ private:
         out.emplace_back(")");
     }
 
-    static void pieces_of(const nex::Index& index, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::Index& index, nex::Span /*span*/, std::vector<Piece>& out) {
         const nex::Subscript& subscript = index.subscript;
         out.emplace_back("(index ");
         out.emplace_back(index.base);
@@ -216,19 +218,21 @@ private:
         out.emplace_back("])");
     }
 
-    void pieces_of(const nex::Member& member, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::Member& member, nex::Span /*span*/, std::vector<Piece>& out) const {
         out.emplace_back("(. ");
         out.emplace_back(member.base);
         out.emplace_back(" " + spelled(member.name) + ")");
     }
 
-    static void pieces_of(const nex::Propagate& propagate, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::Propagate& propagate, nex::Span /*span*/,
+                          std::vector<Piece>& out) {
         out.emplace_back("(? ");
         out.emplace_back(propagate.operand);
         out.emplace_back(")");
     }
 
-    void pieces_of(const nex::ArrayLiteral& array, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::ArrayLiteral& array, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         out.emplace_back("(array");
         for (const nex::ArrayElement element : tree_.get().list(array.elements)) {
             out.emplace_back(element.spread ? " .." : " ");
@@ -237,7 +241,8 @@ private:
         out.emplace_back(")");
     }
 
-    void pieces_of(const nex::StructLiteral& literal, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::StructLiteral& literal, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         out.emplace_back("(struct " + path_text(literal.path));
         for (const nex::FieldInit field : tree_.get().list(literal.fields)) {
             out.emplace_back(" (" + spelled(field.name) + " ");
@@ -247,7 +252,8 @@ private:
         out.emplace_back(")");
     }
 
-    void pieces_of(const nex::CatchExpr& catch_expr, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::CatchExpr& catch_expr, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         out.emplace_back("(catch ");
         out.emplace_back(catch_expr.lhs);
         if (catch_expr.capture.has_value()) {
@@ -258,7 +264,7 @@ private:
         out.emplace_back(")");
     }
 
-    void pieces_of(const nex::Match& match, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::Match& match, nex::Span /*span*/, std::vector<Piece>& out) const {
         out.emplace_back("(match ");
         out.emplace_back(match.scrutinee);
         for (const nex::Arm arm : tree_.get().list(match.arms)) {
@@ -272,26 +278,31 @@ private:
     }
 
     // A block as an expression: the number of its statements.
-    void pieces_of(const nex::BlockExpr& block_expr, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::BlockExpr& block_expr, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         const auto* block = std::get_if<nex::BlockStmt>(&tree_.get().stmt(block_expr.block).data);
         const std::size_t count =
             block != nullptr ? tree_.get().list(block->statements).size() : 0U;
         out.emplace_back("(block " + std::to_string(count) + ")");
     }
 
-    static void pieces_of(const nex::ErrorPattern&, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::ErrorPattern& /*error_pattern*/, nex::Span /*span*/,
+                          std::vector<Piece>& out) {
         out.emplace_back("(error)");
     }
 
-    static void pieces_of(const nex::WildcardPattern&, nex::Span, std::vector<Piece>& out) {
+    static void pieces_of(const nex::WildcardPattern& /*wildcard_pattern*/, nex::Span /*span*/,
+                          std::vector<Piece>& out) {
         out.emplace_back("_");
     }
 
-    void pieces_of(const nex::BindingPattern& binding, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::BindingPattern& binding, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         out.emplace_back(spelled(binding.name));
     }
 
-    void pieces_of(const nex::CasePattern& pattern, nex::Span, std::vector<Piece>& out) const {
+    void pieces_of(const nex::CasePattern& pattern, nex::Span /*span*/,
+                   std::vector<Piece>& out) const {
         out.emplace_back("(case " + std::string{pattern.leading_dot ? "." : ""} +
                          path_text(pattern.path));
         for (const nex::PatternId payload : tree_.get().list(pattern.payload)) {

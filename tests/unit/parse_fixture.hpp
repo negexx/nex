@@ -6,6 +6,7 @@
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
+#include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 #include "syntax_check.hpp"
@@ -29,20 +30,6 @@ namespace nex_test {
 [[nodiscard]] inline std::filesystem::path repo_root() {
     const std::filesystem::path here{std::source_location::current().file_name()};
     return here.parent_path().parent_path().parent_path();
-}
-
-// A map with one file and the id of its first revision. The map owns the text.
-struct Fixture {
-    nex::SourceMap map;
-    nex::FileId id;
-};
-
-// The text is added under the path "test.nex". A text too large for 32-bit offsets cannot be added,
-// and then the id is the default one, which no lookup accepts.
-[[nodiscard]] inline Fixture make_fixture(std::string text) {
-    nex::SourceMap map;
-    const nex::FileId id = map.add("test.nex", std::move(text)).value_or(nex::FileId{});
-    return Fixture{.map = std::move(map), .id = id};
 }
 
 // A parsed text: the fixture that owns the text, and the result.

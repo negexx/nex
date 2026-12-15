@@ -26,9 +26,8 @@
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
-#include "parse_fixture.hpp"
+#include "source_fixture.hpp"
 #include "storage_workloads.hpp"
-#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 #include "syntax_check.hpp"
 
@@ -45,7 +44,6 @@
 #include <new>
 #include <optional>
 #include <print>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -408,8 +406,12 @@ constexpr std::uint64_t kTreeVectors =
 // The parser keeps one scratch stack for each element type of a list, and each kind of list has
 // one, so no more stacks than there are kinds of list in the tree's pools. Adding a kind of list
 // raises this bound by itself. (Two kinds with the same element type share a stack, and the bound
-// is then one too many, which is a valid upper bound.)
-constexpr std::uint64_t kScratchStacks = std::tuple_size_v<nex::SyntaxTree::Pools>;
+// is then one too many, which is a valid upper bound.) One stack has no pool: scratch_ifs_ holds
+// the parts of a chain of else if while it is read, and nothing of it reaches the tree. A scratch
+// stack added without a pool is counted here by hand.
+constexpr std::uint64_t kScratchStacksWithoutPool = 1;
+constexpr std::uint64_t kScratchStacks =
+    std::tuple_size_v<nex::SyntaxTree::Pools> + kScratchStacksWithoutPool;
 constexpr std::uint64_t kDiagnosticVectors = 2;
 constexpr std::uint64_t kLibraryVectors = kScratchStacks + kDiagnosticVectors;
 constexpr std::uint64_t kSortBuffers = 1;

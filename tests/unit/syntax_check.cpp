@@ -6,6 +6,7 @@
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 #include "syntax_kinds.hpp"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,17 +44,27 @@ constexpr std::string_view kInvalidUtf8 = "invalid UTF-8 byte sequence";
 constexpr unsigned char kAsciiLimit = 0x80U;
 
 // The word for each arena in the messages about a count.
-[[nodiscard]] constexpr std::string_view noun_of(DeclId) noexcept { return "declaration"; }
+[[nodiscard]] constexpr std::string_view noun_of(DeclId /*decl_id*/) noexcept {
+    return "declaration";
+}
 
-[[nodiscard]] constexpr std::string_view noun_of(nex::FnId) noexcept { return "function"; }
+[[nodiscard]] constexpr std::string_view noun_of(nex::FnId /*fn_id*/) noexcept {
+    return "function";
+}
 
-[[nodiscard]] constexpr std::string_view noun_of(TypeId) noexcept { return "type"; }
+[[nodiscard]] constexpr std::string_view noun_of(TypeId /*type_id*/) noexcept { return "type"; }
 
-[[nodiscard]] constexpr std::string_view noun_of(ExprId) noexcept { return "expression"; }
+[[nodiscard]] constexpr std::string_view noun_of(ExprId /*expr_id*/) noexcept {
+    return "expression";
+}
 
-[[nodiscard]] constexpr std::string_view noun_of(StmtId) noexcept { return "statement"; }
+[[nodiscard]] constexpr std::string_view noun_of(StmtId /*stmt_id*/) noexcept {
+    return "statement";
+}
 
-[[nodiscard]] constexpr std::string_view noun_of(PatternId) noexcept { return "pattern"; }
+[[nodiscard]] constexpr std::string_view noun_of(PatternId /*pattern_id*/) noexcept {
+    return "pattern";
+}
 
 // What a message is about: a node (its kind and its index in its arena), or a name, a segment or a
 // list element, which is no node and has only a label.
@@ -91,7 +103,7 @@ void check_token(std::vector<std::string>& problems, std::size_t index, const ne
         problems.push_back(std::format("token #{} is eof, but not the last token", index));
     }
     if (last && !eof) {
-        problems.push_back("the last token is not eof");
+        problems.emplace_back("the last token is not eof");
     }
     if (token.begin > token.end) {
         problems.push_back(std::format("token #{} begins after it ends", index));
@@ -329,7 +341,7 @@ private:
                    import.tail);
     }
 
-    static void tail_children(const nex::ImportPlain&, Group&) {}
+    static void tail_children(const nex::ImportPlain& /*import_plain*/, Group& /*group*/) {}
 
     void tail_children(const nex::ImportAlias& alias, Group& group) {
         span_child(group, Subject{.kind = "alias", .index = std::nullopt}, alias.name);
@@ -357,7 +369,7 @@ private:
         node_child(group, alias.type);
     }
 
-    static void children(const nex::ErrorDecl&, Group&) {}
+    static void children(const nex::ErrorDecl& /*error_decl*/, Group& /*group*/) {}
 
     void children(const nex::ConstDecl& constant, Group& group) {
         span_child(group, Subject{.kind = "name", .index = std::nullopt}, constant.name);
@@ -463,15 +475,15 @@ private:
         node_child(group, array.length);
     }
 
-    static void children(const nex::ErrorType&, Group&) {}
+    static void children(const nex::ErrorType& /*error_type*/, Group& /*group*/) {}
 
-    static void children(const nex::Literal&, Group&) {}
+    static void children(const nex::Literal& /*literal*/, Group& /*group*/) {}
 
     void children(const nex::PathExpr& path, Group& group) { segments(path.path, group); }
 
-    static void children(const nex::ErrorExpr&, Group&) {}
+    static void children(const nex::ErrorExpr& /*error_expr*/, Group& /*group*/) {}
 
-    static void children(const nex::SelfExpr&, Group&) {}
+    static void children(const nex::SelfExpr& /*self_expr*/, Group& /*group*/) {}
 
     void children(const nex::ContextCase& context_case, Group& group) {
         span_child(group, Subject{.kind = "case name", .index = std::nullopt}, context_case.name);
@@ -557,6 +569,7 @@ private:
                        *catch_expr.capture);
         }
         node_child(group, catch_expr.handler);
+        block_positions_.insert(catch_expr.handler.index);
     }
 
     // The arms in order, each its pattern and then its body.
@@ -568,16 +581,23 @@ private:
         for (const nex::Arm arm : tree().list(match.arms)) {
             node_child(group, arm.pattern);
             node_child(group, arm.body);
+            block_positions_.insert(arm.body.index);
         }
     }
 
-    // The block of a BlockExpr is a BlockStmt, as is every block of a statement.
+    // The block of a BlockExpr is a BlockStmt, as is every block of a statement. A BlockExpr is
+    // the handler of a catch or the body of an arm, and nowhere else: the parent has been walked
+    // before its child, so it has recorded the position.
     void children(const nex::BlockExpr& block_expr, Group& group) {
+        if (!group.owner.index.has_value() || !block_positions_.contains(*group.owner.index)) {
+            report(group.owner, group.span.begin,
+                   "is neither the handler of a catch nor the body of an arm");
+        }
         expect_block(group, block_expr.block);
         node_child(group, block_expr.block);
     }
 
-    static void children(const nex::ErrorStmt&, Group&) {}
+    static void children(const nex::ErrorStmt& /*error_stmt*/, Group& /*group*/) {}
 
     void children(const nex::Binding& binding, Group& group) {
         span_child(group, Subject{.kind = "name", .index = std::nullopt}, binding.name);
@@ -653,9 +673,9 @@ private:
         node_child(group, for_stmt.body);
     }
 
-    static void children(const nex::ErrorPattern&, Group&) {}
+    static void children(const nex::ErrorPattern& /*error_pattern*/, Group& /*group*/) {}
 
-    static void children(const nex::WildcardPattern&, Group&) {}
+    static void children(const nex::WildcardPattern& /*wildcard_pattern*/, Group& /*group*/) {}
 
     void children(const nex::BindingPattern& binding, Group& group) {
         span_child(group, Subject{.kind = "pattern name", .index = std::nullopt}, binding.name);
@@ -1001,15 +1021,15 @@ private:
                         .span = node.span};
     }
 
-    [[nodiscard]] Reach& reach(DeclId) noexcept { return decls_; }
+    [[nodiscard]] Reach& reach(DeclId /*decl_id*/) noexcept { return decls_; }
 
-    [[nodiscard]] Reach& reach(TypeId) noexcept { return types_; }
+    [[nodiscard]] Reach& reach(TypeId /*type_id*/) noexcept { return types_; }
 
-    [[nodiscard]] Reach& reach(ExprId) noexcept { return exprs_; }
+    [[nodiscard]] Reach& reach(ExprId /*expr_id*/) noexcept { return exprs_; }
 
-    [[nodiscard]] Reach& reach(StmtId) noexcept { return stmts_; }
+    [[nodiscard]] Reach& reach(StmtId /*stmt_id*/) noexcept { return stmts_; }
 
-    [[nodiscard]] Reach& reach(PatternId) noexcept { return patterns_; }
+    [[nodiscard]] Reach& reach(PatternId /*pattern_id*/) noexcept { return patterns_; }
 
     void report(const Subject& subject, std::uint64_t offset, std::string_view problem) {
         messages_.push_back(describe_at(subject, offset, problem));
@@ -1037,6 +1057,8 @@ private:
     std::vector<bool> stmt_lists_used_;
     std::vector<bool> arms_used_;
     std::vector<bool> pattern_lists_used_;
+    // The expressions that are a catch handler or an arm body, the only places of a BlockExpr.
+    std::set<std::uint32_t> block_positions_;
     std::vector<Deferred> deferred_;
     std::vector<std::uint32_t> typed_ends_;
     std::vector<Work> stack_;
@@ -1173,9 +1195,10 @@ void digest_path(Digest& hash, const SyntaxTree& tree, const nex::Path& path) {
 }
 
 // The fields of each alternative. A new alternative without an overload does not compile.
-void digest_tail(Digest&, const SyntaxTree&, const nex::ImportPlain&) {}
+void digest_tail(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ImportPlain& /*import_plain*/) {}
 
-void digest_tail(Digest& hash, const SyntaxTree&, const nex::ImportAlias& alias) {
+void digest_tail(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::ImportAlias& alias) {
     hash.span(alias.name);
 }
 
@@ -1192,23 +1215,24 @@ void digest_tail(Digest& hash, const SyntaxTree& tree, const nex::ImportList& li
 }
 
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::ImportDecl& import,
-                 std::vector<Work>&) {
+                 std::vector<Work>& /*stack*/) {
     hash.number(import.pub ? 1U : 0U);
     digest_path(hash, tree, import.path);
     hash.number(import.tail.index());
     std::visit([&hash, &tree](const auto& tail) { digest_tail(hash, tree, tail); }, import.tail);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::TypeAlias& alias,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::TypeAlias& alias,
                  std::vector<Work>& stack) {
     hash.number(alias.pub ? 1U : 0U);
     hash.span(alias.name);
     stack.emplace_back(alias.type);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ErrorDecl&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ErrorDecl& /*error_decl*/, std::vector<Work>& /*stack*/) {}
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::ConstDecl& constant,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::ConstDecl& constant,
                  std::vector<Work>& stack) {
     hash.number(constant.pub ? 1U : 0U);
     hash.span(constant.name);
@@ -1262,15 +1286,15 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::FnDecl& fn,
     }
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::TestDecl& test,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::TestDecl& test,
                  std::vector<Work>& stack) {
     hash.span(test.name);
     stack.emplace_back(test.body);
 }
 
 // The same node as an item and as a statement.
-void digest_data(Digest&, const SyntaxTree&, const nex::ComptimeAssert& assert_node,
-                 std::vector<Work>& stack) {
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ComptimeAssert& assert_node, std::vector<Work>& stack) {
     stack.emplace_back(assert_node.condition);
 }
 
@@ -1284,44 +1308,49 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::NamedType& nam
     }
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ArrayType& array,
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/, const nex::ArrayType& array,
                  std::vector<Work>& stack) {
     // The element comes off the stack first.
     stack.emplace_back(array.length);
     stack.emplace_back(array.element);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ErrorType&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ErrorType& /*error_type*/, std::vector<Work>& /*stack*/) {}
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Literal& literal, std::vector<Work>&) {
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Literal& literal,
+                 std::vector<Work>& /*stack*/) {
     hash.number(static_cast<std::uint64_t>(literal.kind));
 }
 
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::PathExpr& path,
-                 std::vector<Work>&) {
+                 std::vector<Work>& /*stack*/) {
     digest_path(hash, tree, path.path);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ErrorExpr&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ErrorExpr& /*error_expr*/, std::vector<Work>& /*stack*/) {}
 
-void digest_data(Digest&, const SyntaxTree&, const nex::SelfExpr&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::SelfExpr& /*self_expr*/, std::vector<Work>& /*stack*/) {}
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::ContextCase& context_case,
-                 std::vector<Work>&) {
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ContextCase& context_case, std::vector<Work>& /*stack*/) {
     hash.span(context_case.name);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::Paren& paren, std::vector<Work>& stack) {
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/, const nex::Paren& paren,
+                 std::vector<Work>& stack) {
     stack.emplace_back(paren.inner);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Unary& unary,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Unary& unary,
                  std::vector<Work>& stack) {
     hash.number(static_cast<std::uint64_t>(unary.op));
     stack.emplace_back(unary.operand);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Binary& binary,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Binary& binary,
                  std::vector<Work>& stack) {
     hash.number(static_cast<std::uint64_t>(binary.op));
     // The left operand comes off the stack first.
@@ -1339,7 +1368,7 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Call& call,
     stack.emplace_back(call.callee);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Index& index,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Index& index,
                  std::vector<Work>& stack) {
     const nex::Subscript& subscript = index.subscript;
     hash.number(subscript.lower.has_value() ? 1U : 0U);
@@ -1357,14 +1386,14 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::Index& index,
     stack.emplace_back(index.base);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Member& member,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Member& member,
                  std::vector<Work>& stack) {
     hash.span(member.name);
     stack.emplace_back(member.base);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::Propagate& propagate,
-                 std::vector<Work>& stack) {
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::Propagate& propagate, std::vector<Work>& stack) {
     stack.emplace_back(propagate.operand);
 }
 
@@ -1391,7 +1420,7 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::StructLiteral&
     }
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::CatchExpr& catch_expr,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::CatchExpr& catch_expr,
                  std::vector<Work>& stack) {
     hash.number(catch_expr.capture.has_value() ? 1U : 0U);
     if (catch_expr.capture.has_value()) {
@@ -1402,7 +1431,7 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::CatchExpr& catch_ex
     stack.emplace_back(catch_expr.lhs);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Binding& binding,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Binding& binding,
                  std::vector<Work>& stack) {
     hash.number(static_cast<std::uint64_t>(binding.kind));
     hash.span(binding.name);
@@ -1414,7 +1443,7 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::Binding& binding,
     }
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::ConstStmt& constant,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::ConstStmt& constant,
                  std::vector<Work>& stack) {
     hash.span(constant.name);
     hash.number(constant.type.has_value() ? 1U : 0U);
@@ -1424,12 +1453,12 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::ConstStmt& constant
     }
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::Discard& discard,
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/, const nex::Discard& discard,
                  std::vector<Work>& stack) {
     stack.emplace_back(discard.expr);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Assignment& assignment,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Assignment& assignment,
                  std::vector<Work>& stack) {
     hash.number(static_cast<std::uint64_t>(assignment.op));
     // The place comes off the stack first, then the value.
@@ -1437,7 +1466,7 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::Assignment& assignm
     stack.emplace_back(assignment.place);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::Return& ret,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Return& ret,
                  std::vector<Work>& stack) {
     hash.number(ret.value.has_value() ? 1U : 0U);
     if (ret.value.has_value()) {
@@ -1445,12 +1474,13 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::Return& ret,
     }
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::Throw& thrown, std::vector<Work>& stack) {
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/, const nex::Throw& thrown,
+                 std::vector<Work>& stack) {
     stack.emplace_back(thrown.value);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ExprStmt& statement,
-                 std::vector<Work>& stack) {
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ExprStmt& statement, std::vector<Work>& stack) {
     stack.emplace_back(statement.expr);
 }
 
@@ -1463,7 +1493,8 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::BlockStmt& blo
     }
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ErrorStmt&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ErrorStmt& /*error_stmt*/, std::vector<Work>& /*stack*/) {}
 
 // The scrutinee, then each arm's pattern and body, in source order: the stack takes them reversed.
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Match& match,
@@ -1477,12 +1508,12 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Match& match,
     stack.emplace_back(match.scrutinee);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::BlockExpr& block_expr,
-                 std::vector<Work>& stack) {
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::BlockExpr& block_expr, std::vector<Work>& stack) {
     stack.emplace_back(block_expr.block);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::If& if_stmt,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::If& if_stmt,
                  std::vector<Work>& stack) {
     hash.number(if_stmt.else_branch.has_value() ? 1U : 0U);
     // The condition comes off the stack first, then the block, then the else.
@@ -1493,7 +1524,7 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::If& if_stmt,
     stack.emplace_back(if_stmt.condition);
 }
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::For& for_stmt,
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::For& for_stmt,
                  std::vector<Work>& stack) {
     hash.number(for_stmt.wildcard ? 1U : 0U);
     hash.span(for_stmt.binding);
@@ -1502,12 +1533,14 @@ void digest_data(Digest& hash, const SyntaxTree&, const nex::For& for_stmt,
     stack.emplace_back(for_stmt.from);
 }
 
-void digest_data(Digest&, const SyntaxTree&, const nex::ErrorPattern&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::ErrorPattern& /*error_pattern*/, std::vector<Work>& /*stack*/) {}
 
-void digest_data(Digest&, const SyntaxTree&, const nex::WildcardPattern&, std::vector<Work>&) {}
+void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
+                 const nex::WildcardPattern& /*wildcard_pattern*/, std::vector<Work>& /*stack*/) {}
 
-void digest_data(Digest& hash, const SyntaxTree&, const nex::BindingPattern& binding,
-                 std::vector<Work>&) {
+void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/,
+                 const nex::BindingPattern& binding, std::vector<Work>& /*stack*/) {
     hash.span(binding.name);
 }
 

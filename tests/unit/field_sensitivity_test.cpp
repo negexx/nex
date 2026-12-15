@@ -9,11 +9,14 @@
 // The error nodes are built by hand, as a valid parse does not reach them in a row's position.
 #include "frontend/syntax.hpp"
 #include "parse_fixture.hpp"
+#include "source_fixture.hpp"
+#include "support/source_map.hpp"
 #include "syntax_dump.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -22,7 +25,8 @@
 namespace {
 
 // The dump with no offsets and no header: only the shape and the fields are compared.
-constexpr nex_test::DumpOptions kShape{.offsets = false, .header = false};
+constexpr nex_test::DumpOptions kShape{
+    .offsets = false, .header = false, .omit = std::string_view{}};
 
 // A span of the fixture's file.
 [[nodiscard]] nex::Span span_in(nex::FileId file, std::uint32_t begin, std::uint32_t end) noexcept {
@@ -524,11 +528,10 @@ constexpr std::array kRows{
     Row{.field = "BlockStmt.statements order",
         .before = "fn f() {\n    save()\n    load()\n}",
         .after = "fn f() {\n    load()\n    save()\n}",
-        .label = "statements"},  // Step 7: If (condition, then, else), For (binding, from, to,
-                                 // body), Match (scrutinee and arms),
-    // BlockExpr, and the patterns. A leading dot is part of the path of a case in the dump, so it
-    // has
-    // no row of its own: the golden dump of the control-flow test pins it.
+        .label = "statements"},
+    // Step 7: If (condition, then, else), For (binding, from, to, body), Match (scrutinee and
+    // arms), BlockExpr, and the patterns. A leading dot is part of the path of a case in the dump,
+    // so it has no row of its own: the golden dump of the control-flow test pins it.
     Row{.field = "If.condition",
         .before = "fn f() {\n    if a { }\n}",
         .after = "fn f() {\n    if b { }\n}",

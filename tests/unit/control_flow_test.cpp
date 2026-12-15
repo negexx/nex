@@ -9,6 +9,8 @@
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+#include "syntax_check.hpp"
 #include "syntax_dump.hpp"
 
 #include <gtest/gtest.h>
@@ -17,6 +19,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <span>
 #include <string>
@@ -492,6 +495,10 @@ TEST(ControlFlowTree, ACatchWithABlockBindsLikeACatch) {
         Shape{.expression = "x catch { f() } catch 0", .text = "(catch (catch x (block 1)) 0)"},
         Shape{.expression = "1 + x catch { f() }", .text = "(catch (+ 1 x) (block 1))"},
         Shape{.expression = "x catch { f() } < 1 + 2", .text = "(< (catch x (block 1)) (+ 1 2))"},
+        // A catch with a block under a pending comparison or conjunction closes at its block.
+        Shape{.expression = "a < b catch { f() }", .text = "(< a (catch b (block 1)))"},
+        Shape{.expression = "a && b catch { f() } || c",
+              .text = "(|| (&& a (catch b (block 1))) c)"},
         Shape{.expression = "(x catch { f() }) + 1", .text = "(+ (paren (catch x (block 1))) 1)"},
         Shape{.expression = "x catch 0 + 1", .text = "(catch x (+ 0 1))"},
     };
@@ -511,6 +518,10 @@ TEST(ControlFlowTree, AMatchAndItsPatternsHaveTheShapeOfTheirText) {
         Shape{.expression = "match f(a) { _ => 1 } + 1",
               .text = "(+ (match (call f a) (arm _ 1)) 1)"},
         Shape{.expression = "match x { _ => y catch 0 }", .text = "(match x (arm _ (catch y 0)))"},
+        // A catch with a block ends its arm: the line that follows, a leading dot included, is the
+        // next arm and no continuation of the block.
+        Shape{.expression = "match x {\n        .a => y catch { f() }\n        .b => 2\n    }",
+              .text = "(match x (arm (case .a) (catch y (block 1))) (arm (case .b) 2))"},
         Shape{.expression = "match x catch { f() } { _ => 1 }",
               .text = "(match (catch x (block 1)) (arm _ 1))"},
     };

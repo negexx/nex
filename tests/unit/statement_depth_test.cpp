@@ -13,6 +13,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
@@ -30,21 +31,22 @@ using nex_test::Parsed;
 constexpr std::size_t kLimit = nex::kMaxDepth;
 
 // A program being built, with the offset of the token that opens the 257th level (npos when no
-// level is that deep). Each level is opened where the next token is written: level() is called
-// before a block's "{", before the first token of an initializer, and after the opener of a
+// level is that deep). Each level is opened where the next token is written: level(program) is
+// called before a block's "{", before the first token of an initializer, and after the opener of a
 // wrapper.
 struct Program {
     std::string source;
     std::size_t levels = 0;
     std::size_t level_257 = std::string::npos;
-
-    void level() {
-        ++levels;
-        if (levels == kLimit + 1) {
-            level_257 = source.size();
-        }
-    }
 };
+
+// A level opens at the next token: call it before the token is written.
+void level(Program& program) {
+    ++program.levels;
+    if (program.levels == kLimit + 1) {
+        program.level_257 = program.source.size();
+    }
+}
 
 // A function whose body is a block, and that has the given number of blocks in all, the body
 // first. Each block opens one level, and the innermost is empty. The head is what comes before the
@@ -52,7 +54,7 @@ struct Program {
 [[nodiscard]] Program nested_blocks(std::size_t blocks, std::string_view head = "fn f() ") {
     Program program{.source = std::string{head}, .levels = 0, .level_257 = std::string::npos};
     for (std::size_t index = 0; index < blocks; ++index) {
-        program.level();
+        level(program);
         program.source += "{ ";
     }
     for (std::size_t index = 0; index < blocks; ++index) {
@@ -65,22 +67,22 @@ struct Program {
 // the initializer: one level, then `wrappers` nested wrappers that cycle through a parenthesis, an
 // array literal and a call argument, each opening one level. The wrappers are the mixed nesting.
 [[nodiscard]] Program mixed(std::size_t blocks, std::size_t wrappers) {
-    constexpr std::array<std::string_view, 3> openers{"(", "[", "f("};
-    constexpr std::array<std::string_view, 3> closers{")", "]", ")"};
+    constexpr std::array<std::string_view, 3> kOpeners{"(", "[", "f("};
+    constexpr std::array<std::string_view, 3> kClosers{")", "]", ")"};
     Program program{.source = "fn f() ", .levels = 0, .level_257 = std::string::npos};
     for (std::size_t index = 0; index < blocks; ++index) {
-        program.level();
+        level(program);
         program.source += "{ ";
     }
     program.source += "let a = ";
-    program.level();
+    level(program);
     for (std::size_t index = 0; index < wrappers; ++index) {
-        program.source += openers.at(index % openers.size());
-        program.level();
+        program.source += kOpeners.at(index % kOpeners.size());
+        level(program);
     }
     program.source += 'a';
     for (std::size_t index = wrappers; index > 0; --index) {
-        program.source += closers.at((index - 1) % closers.size());
+        program.source += kClosers.at((index - 1) % kClosers.size());
     }
     for (std::size_t index = 0; index < blocks; ++index) {
         program.source += " }";
@@ -92,10 +94,10 @@ struct Program {
 // around the name a is one more. The levels open where the body starts and after each parenthesis.
 [[nodiscard]] Program arrow_body(std::size_t wrappers) {
     Program program{.source = "fn f() => ", .levels = 0, .level_257 = std::string::npos};
-    program.level();
+    level(program);
     for (std::size_t index = 0; index < wrappers; ++index) {
         program.source += '(';
-        program.level();
+        level(program);
     }
     program.source += 'a';
     program.source.append(wrappers, ')');
@@ -108,15 +110,15 @@ struct Program {
 [[nodiscard]] Program annotated(std::size_t blocks, std::size_t depth) {
     Program program{.source = "fn f() ", .levels = 0, .level_257 = std::string::npos};
     for (std::size_t index = 0; index < blocks; ++index) {
-        program.level();
+        level(program);
         program.source += "{ ";
     }
     program.source += "let a: ";
     for (std::size_t index = 1; index < depth; ++index) {
-        program.level();
+        level(program);
         program.source += '[';
     }
-    program.level();
+    level(program);
     program.source += "u8";
     for (std::size_t index = 1; index < depth; ++index) {
         program.source += "; 1]";

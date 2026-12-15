@@ -48,7 +48,7 @@ enum class Form {
     paren,
     unary,
     binary,
-    catch_,
+    catch_expr,
     call,
     index,
     member,
@@ -120,7 +120,7 @@ using Tree = std::vector<Node>;
             return kPostfix;
         case Form::unary:
             return kPrefix;
-        case Form::catch_:
+        case Form::catch_expr:
             return kCatch;
         case Form::binary:
             return kOps.at(node.op).level;
@@ -177,7 +177,8 @@ public:
 
 private:
     // A new child of a node, queued to be filled.
-    std::size_t child(Tree& tree, std::size_t parent, std::size_t height, std::vector<Slot>& work) {
+    static std::size_t child(Tree& tree, std::size_t parent, std::size_t height,
+                             std::vector<Slot>& work) {
         const std::size_t index = tree.size();
         tree.emplace_back();
         tree.at(parent).kids.push_back(index);
@@ -220,10 +221,10 @@ private:
             Form form;
         };
 
-        constexpr std::array<Weight, 10> table{{
+        constexpr std::array<Weight, 10> kTable{{
             {.limit = 30, .form = Form::binary},
             {.limit = 38, .form = Form::unary},
-            {.limit = 46, .form = Form::catch_},
+            {.limit = 46, .form = Form::catch_expr},
             {.limit = 54, .form = Form::call},
             {.limit = 62, .form = Form::index},
             {.limit = 68, .form = Form::member},
@@ -232,7 +233,7 @@ private:
             {.limit = 88, .form = Form::structure},
             {.limit = 100, .form = Form::paren},
         }};
-        for (const Weight& weight : table) {
+        for (const Weight& weight : kTable) {
             if (roll < weight.limit) {
                 return weight.form;
             }
@@ -259,7 +260,7 @@ private:
                 tree.at(slot.node).op = rng_.below(2);
                 (void)child(tree, slot.node, slot.height, work);
                 break;
-            case Form::catch_:
+            case Form::catch_expr:
                 tree.at(slot.node).capture =
                     rng_.below(2) == 0 ? std::string{} : std::string{kCaptures.at(rng_.below(3))};
                 (void)child(tree, slot.node, slot.height, work);
@@ -397,7 +398,7 @@ public:
         stack.push_back(std::move(root));
         std::string out;
         while (!stack.empty()) {
-            Piece piece = std::move(stack.back());
+            const Piece piece = std::move(stack.back());
             stack.pop_back();
             if (piece.is_text) {
                 append(out, piece.text);
@@ -533,7 +534,7 @@ private:
                 return unary_body(node);
             case Form::binary:
                 return binary_body(node);
-            case Form::catch_:
+            case Form::catch_expr:
                 return catch_body(node);
             case Form::call:
                 return call_body(node);
@@ -574,7 +575,7 @@ public:
         stack.push_back(node_piece(0, kAnything));
         std::string out;
         while (!stack.empty()) {
-            Piece piece = std::move(stack.back());
+            const Piece piece = std::move(stack.back());
             stack.pop_back();
             if (piece.is_text) {
                 out += piece.text;
@@ -648,7 +649,7 @@ private:
             case Form::binary:
                 return {text_piece("(" + std::string{kOps.at(node.op).text} + " "), kid(node, 0),
                         text_piece(" "), kid(node, 1), text_piece(")")};
-            case Form::catch_:
+            case Form::catch_expr:
                 return {text_piece("(catch "), kid(node, 0),
                         text_piece(node.capture.empty() ? " " : " |" + node.capture + "| "),
                         kid(node, 1), text_piece(")")};
@@ -682,7 +683,7 @@ private:
                 return structure_parts(node);
             case Form::unary:
             case Form::binary:
-            case Form::catch_:
+            case Form::catch_expr:
             case Form::member:
             case Form::propagate:
                 return operator_parts(node);
@@ -757,41 +758,46 @@ struct Census {
     std::size_t ranges{0};
     std::size_t open_ranges{0};
     std::size_t largest{0};
-
-    void count_operators(const Node& node) {
-        ops.at(node.op) += node.form == Form::binary ? 1U : 0U;
-        unary.at(node.op % 2) += node.form == Form::unary ? 1U : 0U;
-        captures += node.form == Form::catch_ && !node.capture.empty() ? 1U : 0U;
-    }
-
-    void count_lists(const Node& node) {
-        spreads += static_cast<std::size_t>(std::ranges::count(node.spreads, true));
-        from_end += node.lower_from_end || node.upper_from_end ? 1U : 0U;
-        const bool range = node.form == Form::index && node.is_range;
-        ranges += range ? 1U : 0U;
-        open_ranges += range && (!node.has_lower || !node.has_upper) ? 1U : 0U;
-    }
-
-    void count(const Tree& tree) {
-        largest = std::max(largest, tree.size());
-        for (const Node& node : tree) {
-            ++forms.at(static_cast<std::size_t>(node.form));
-            count_operators(node);
-            count_lists(node);
-        }
-    }
 };
 
-// Every figure of a census is well above zero.
-void expect_reached(const Census& census) {
+void count_operators(Census& census, const Node& node) {
+    census.ops.at(node.op) += node.form == Form::binary ? 1U : 0U;
+    census.unary.at(node.op % 2) += node.form == Form::unary ? 1U : 0U;
+    census.captures += node.form == Form::catch_expr && !node.capture.empty() ? 1U : 0U;
+}
+
+void count_lists(Census& census, const Node& node) {
+    census.spreads += static_cast<std::size_t>(std::ranges::count(node.spreads, true));
+    census.from_end += node.lower_from_end || node.upper_from_end ? 1U : 0U;
+    const bool range = node.form == Form::index && node.is_range;
+    census.ranges += range ? 1U : 0U;
+    census.open_ranges += range && (!node.has_lower || !node.has_upper) ? 1U : 0U;
+}
+
+void count(Census& census, const Tree& tree) {
+    census.largest = std::max(census.largest, tree.size());
+    for (const Node& node : tree) {
+        ++census.forms.at(static_cast<std::size_t>(node.form));
+        count_operators(census, node);
+        count_lists(census, node);
+    }
+}
+
+void expect_forms_reached(const Census& census) {
     for (std::size_t form = 0; form < kFormCount; ++form) {
         EXPECT_GT(census.forms.at(form), 50U) << "form " << form;
     }
+}
+
+void expect_operators_reached(const Census& census) {
     for (std::size_t op = 0; op < kOps.size(); ++op) {
         EXPECT_GT(census.ops.at(op), 50U) << "operator " << kOps.at(op).text;
     }
     EXPECT_GT(census.unary.at(0), 50U);
     EXPECT_GT(census.unary.at(1), 50U);
+}
+
+void expect_subscripts_reached(const Census& census) {
     EXPECT_GT(census.captures, 50U);
     EXPECT_GT(census.spreads, 50U);
     EXPECT_GT(census.from_end, 50U);
@@ -800,13 +806,20 @@ void expect_reached(const Census& census) {
     EXPECT_GT(census.largest, 20U);
 }
 
+// Every figure of a census is well above zero.
+void expect_reached(const Census& census) {
+    expect_forms_reached(census);
+    expect_operators_reached(census);
+    expect_subscripts_reached(census);
+}
+
 TEST(ExpressionOracle, TheGeneratorReachesEveryFormEveryOperatorAndEveryShapeOfSubscript) {
     Generator generator{kSeed};
     Census census;
     for (std::size_t number = 0; number < kCases; ++number) {
         const Tree tree = generator.make();
-        EXPECT_LE(tree.size(), kMaxNodes + 4 * 4);
-        census.count(tree);
+        EXPECT_LE(tree.size(), kMaxNodes + 16U);
+        count(census, tree);
     }
     expect_reached(census);
 }
@@ -823,6 +836,14 @@ TEST(ExpressionOracle, TheSameSeedMakesTheSameTreesAndTheSameText) {
 }
 
 // ----- The printer, by hand -----
+
+// The node that index names after the root and the node at index 0 trade places.
+[[nodiscard]] constexpr std::size_t swapped_index(std::size_t kid, std::size_t root) noexcept {
+    if (kid == 0) {
+        return root;
+    }
+    return kid == root ? 0 : kid;
+}
 
 // A tree built from a few helpers, to pin the printer's output.
 class Builder {
@@ -850,9 +871,9 @@ public:
         return add(std::move(node));
     }
 
-    [[nodiscard]] std::size_t catch_(std::size_t lhs, std::size_t handler) {
+    [[nodiscard]] std::size_t catch_expr(std::size_t lhs, std::size_t handler) {
         Node node;
-        node.form = Form::catch_;
+        node.form = Form::catch_expr;
         node.kids = {lhs, handler};
         return add(std::move(node));
     }
@@ -891,7 +912,7 @@ public:
         std::swap(tree.at(0), tree.at(root));
         for (Node& node : tree) {
             for (std::size_t& kid : node.kids) {
-                kid = kid == 0 ? root : (kid == root ? 0 : kid);
+                kid = swapped_index(kid, root);
             }
         }
         return tree;
@@ -988,21 +1009,21 @@ TEST(ExpressionOraclePrinter, CatchPrefixAndPostfixBasesFollowTheirLevels) {
         const std::size_t a = b.name("a");
         const std::size_t bb = b.name("b");
         const std::size_t c = b.name("c");
-        expect_printed(b, b.catch_(b.binary("+", a, bb), c), "a + b catch c");
+        expect_printed(b, b.catch_expr(b.binary("+", a, bb), c), "a + b catch c");
     }
     {
         Builder b;
         const std::size_t a = b.name("a");
         const std::size_t bb = b.name("b");
         const std::size_t c = b.name("c");
-        expect_printed(b, b.catch_(a, b.catch_(bb, c)), "a catch (b catch c)");
+        expect_printed(b, b.catch_expr(a, b.catch_expr(bb, c)), "a catch (b catch c)");
     }
     {
         Builder b;
         const std::size_t a = b.name("a");
         const std::size_t bb = b.name("b");
         const std::size_t c = b.name("c");
-        expect_printed(b, b.catch_(a, b.binary("<", bb, c)), "a catch (b < c)");
+        expect_printed(b, b.catch_expr(a, b.binary("<", bb, c)), "a catch (b < c)");
     }
     {
         Builder b;

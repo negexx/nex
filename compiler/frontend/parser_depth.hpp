@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string_view>
 
 namespace nex {
 
@@ -53,29 +54,76 @@ inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, 
                                         DepthSite::block, DepthSite::pattern};
 
 // The functions of parser.cpp that carry the misc-no-recursion suppression, and the guard that
-// bounds each cycle (the inventory test of step 11 reads this list against the source). The cycles
-// close at blocks: an expression can hold a block (a catch handler, a match arm), a block holds
-// statements, and a statement holds expressions, types and blocks.
+// bounds the cycle each is in. The cycles close at blocks: an expression can hold a block (a catch
+// handler, a match arm), a block holds statements, and a statement holds expressions, types and
+// blocks.
 //   type site      parse_type, finish_array_type, parse_annotation. A type in an annotation of a
 //                  statement is in the cycle through the block of the statement.
-//   expression     parse_expression, parse_binary, parse_unary, parse_postfix, parse_suffix,
-//                  parse_call, parse_index, parse_subscript, parse_bound, parse_primary,
-//                  parse_path_or_struct_literal, parse_struct_literal, parse_paren,
-//                  parse_array_literal, parse_catch_head, parse_block_expression, parse_match,
-//                  parse_arm. Every cycle that runs through an expression passes parse_expression
-//                  (the one guarded function of the expression levels), or parse_unary after a
-//                  prefix operator.
-//   prefix site    parse_unary after a prefix operator.
+//   expression     parse_expression, parse_binary, parse_catch_head, parse_block_expression,
+//                  parse_unary, parse_postfix, parse_suffix, parse_call, parse_index,
+//                  parse_subscript, parse_bound, parse_primary, parse_path_or_struct_literal,
+//                  parse_struct_literal, parse_paren, parse_array_literal, parse_match, parse_arm.
+//                  Every cycle that runs through an expression passes parse_expression, the one
+//                  guarded function of the expression levels, or parse_unary, which takes the
+//                  prefix guard after a prefix operator.
 //   block site     parse_block, parse_statement, parse_binding, parse_const_statement,
 //                  parse_const_binding, parse_discard, parse_return, parse_throw,
 //                  parse_comptime_condition, parse_expression_statement, parse_if, parse_if_part,
 //                  parse_else_block, parse_for. Every cycle of statements passes parse_block.
-//   pattern site   parse_pattern, parse_case_pattern, parse_pattern_payload. A pattern is a cycle
-//                  of its own, bounded by its guard; a pattern is also in the expression cycle
-//                  through parse_arm, which the expression guard bounds.
+//   pattern site   parse_pattern, parse_case_pattern, parse_pattern_payload. A pattern holds only
+//                  patterns (parse_pattern calls no function of an expression), so its cycle is
+//                  its own, bounded by parse_pattern's guard.
 // A chain of "else if", the arms of a match, the operators of a chain and the suffixes of a
 // postfix expression are loops and open no level. The blocks, expressions and patterns that they
 // hold do.
+//
+// The same list as data, so that a test can compare it with the suppression lines of parser.cpp:
+// the inventory test of slice 3, step 11, reads it, and nothing reads it before.
+struct SuppressedFunction {
+    std::string_view name;
+    DepthSite bounded_by;
+};
+
+inline constexpr std::array kSuppressedFunctions{
+    SuppressedFunction{.name = "parse_type", .bounded_by = DepthSite::type},
+    SuppressedFunction{.name = "finish_array_type", .bounded_by = DepthSite::type},
+    SuppressedFunction{.name = "parse_annotation", .bounded_by = DepthSite::type},
+    SuppressedFunction{.name = "parse_expression", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_binary", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_catch_head", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_block_expression", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_unary", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_postfix", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_suffix", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_call", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_index", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_subscript", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_bound", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_primary", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_path_or_struct_literal", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_struct_literal", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_paren", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_array_literal", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_match", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_arm", .bounded_by = DepthSite::expression},
+    SuppressedFunction{.name = "parse_block", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_statement", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_binding", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_const_statement", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_const_binding", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_discard", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_return", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_throw", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_comptime_condition", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_expression_statement", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_if", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_if_part", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_else_block", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_for", .bounded_by = DepthSite::block},
+    SuppressedFunction{.name = "parse_pattern", .bounded_by = DepthSite::pattern},
+    SuppressedFunction{.name = "parse_case_pattern", .bounded_by = DepthSite::pattern},
+    SuppressedFunction{.name = "parse_pattern_payload", .bounded_by = DepthSite::pattern},
+};
 
 // The live guards. The parser holds one.
 class DepthState {

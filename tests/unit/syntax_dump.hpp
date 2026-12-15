@@ -32,7 +32,7 @@ namespace nex_test {
 struct DumpOptions {
     bool offsets = true;
     bool header = true;
-    std::string_view omit{};
+    std::string_view omit;
 };
 
 // The tree, one node per line. text is the source the tree was parsed from: names and literal

@@ -4,21 +4,16 @@
 // that offset's line, with the given number of items. Every program is checked in the four forms of
 // the text: LF or CR LF, with or without a byte order mark.
 #include "frontend/syntax.hpp"
-#include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
-#include "support/diagnostic.hpp"
 #include "syntax_dump.hpp"
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <string>
 #include <string_view>
-#include <variant>
 
 namespace {
 
@@ -706,8 +701,7 @@ void expect_one_function_with_a_block_of(const nex::SyntaxTree& tree, std::size_
     ASSERT_EQ(tree.items().size(), 1U);
     const nex::FnDecl& fn = tree.fn(std::get<nex::FnId>(tree.decl(tree.items()[0]).data));
     ASSERT_EQ(fn.body.index(), 0U);
-    const nex::BlockStmt& block =
-        std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
+    const auto& block = std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
     EXPECT_EQ(tree.list(block.statements).size(), statements);
 }
 

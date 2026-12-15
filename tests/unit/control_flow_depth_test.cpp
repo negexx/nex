@@ -15,6 +15,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
@@ -44,109 +45,109 @@ struct Nest {
     std::size_t over_at = std::string::npos;
     // What closes each open construct, innermost last: written in reverse at the end.
     std::vector<std::string_view> closers;
-
-    // The guard of the next token opens now: call it before the token is written.
-    void open() {
-        ++live;
-        peak = std::max(peak, live);
-        if (live == kLimit + 1 && over_at == std::string::npos) {
-            over_at = source.size();
-        }
-    }
-
-    void close() { --live; }
-
-    // A token that opens a guard and closes it at once.
-    void leaf(std::string_view token) {
-        open();
-        source += token;
-        close();
-    }
-
-    // A token that opens a guard that stays live until the construct is closed.
-    void enter(std::string_view token, std::string_view closer) {
-        open();
-        source += token;
-        closers.push_back(closer);
-    }
-
-    void write(std::string_view text) { source += text; }
-
-    // Closes every open construct, innermost first.
-    void finish() {
-        for (const std::string_view closer : std::views::reverse(closers)) {
-            source += closer;
-            close();
-        }
-        closers.clear();
-    }
 };
+
+// The guard of the next token opens now: call it before the token is written.
+void open_guard(Nest& nest) {
+    ++nest.live;
+    nest.peak = std::max(nest.peak, nest.live);
+    if (nest.live == kLimit + 1 && nest.over_at == std::string::npos) {
+        nest.over_at = nest.source.size();
+    }
+}
+
+void close_guard(Nest& nest) { --nest.live; }
+
+// A token that opens a guard and closes it at once.
+void leaf(Nest& nest, std::string_view token) {
+    open_guard(nest);
+    nest.source += token;
+    close_guard(nest);
+}
+
+// A token that opens a guard that stays live until the construct is closed.
+void enter(Nest& nest, std::string_view token, std::string_view closer) {
+    open_guard(nest);
+    nest.source += token;
+    nest.closers.push_back(closer);
+}
+
+void put(Nest& nest, std::string_view text) { nest.source += text; }
+
+// Closes every open construct, innermost first.
+void finish(Nest& nest) {
+    for (const std::string_view closer : std::views::reverse(nest.closers)) {
+        nest.source += closer;
+        close_guard(nest);
+    }
+    nest.closers.clear();
+}
 
 // One construct of a nest. The cost is the number of live guards that it leaves open.
 using Unit = void (*)(Nest&);
 
 // `{ ` for a block statement.
-void block_unit(Nest& nest) { nest.enter("{ ", "} "); }
+void block_unit(Nest& nest) { enter(nest, "{ ", "} "); }
 
 // `if a { <next> }`: the condition is a leaf, the block stays open.
 void if_unit(Nest& nest) {
-    nest.write("if ");
-    nest.leaf("a");
-    nest.write(" ");
-    nest.enter("{ ", "} ");
+    put(nest, "if ");
+    leaf(nest, "a");
+    put(nest, " ");
+    enter(nest, "{ ", "} ");
 }
 
 // `if a { } else if a { <next> }`: the first block and the first condition are siblings of the
 // block that holds the next unit.
 void else_if_unit(Nest& nest) {
-    nest.write("if ");
-    nest.leaf("a");
-    nest.write(" ");
-    nest.leaf("{ } ");
-    nest.write("else if ");
-    nest.leaf("a");
-    nest.write(" ");
-    nest.enter("{ ", "} ");
+    put(nest, "if ");
+    leaf(nest, "a");
+    put(nest, " ");
+    leaf(nest, "{ } ");
+    put(nest, "else if ");
+    leaf(nest, "a");
+    put(nest, " ");
+    enter(nest, "{ ", "} ");
 }
 
 // `if a { } else { <next> }`.
 void else_unit(Nest& nest) {
-    nest.write("if ");
-    nest.leaf("a");
-    nest.write(" ");
-    nest.leaf("{ } ");
-    nest.write("else ");
-    nest.enter("{ ", "} ");
+    put(nest, "if ");
+    leaf(nest, "a");
+    put(nest, " ");
+    leaf(nest, "{ } ");
+    put(nest, "else ");
+    enter(nest, "{ ", "} ");
 }
 
 // `for i in 0..n { <next> }`.
 void for_unit(Nest& nest) {
-    nest.write("for i in ");
-    nest.leaf("0");
-    nest.write("..");
-    nest.leaf("n");
-    nest.write(" ");
-    nest.enter("{ ", "} ");
+    put(nest, "for i in ");
+    leaf(nest, "0");
+    put(nest, "..");
+    leaf(nest, "n");
+    put(nest, " ");
+    enter(nest, "{ ", "} ");
 }
 
 // `match a { _ => { <next> } }` as a statement: the match is an expression (a guard that stays
 // open) and the arm block is a block (a second one). Two levels.
 void match_block_unit(Nest& nest) {
-    nest.enter("match ", "} ");
-    nest.leaf("a");
-    nest.write(" { ");
-    nest.leaf("_");
-    nest.write(" => ");
-    nest.enter("{ ", "} ");
+    enter(nest, "match ", "} ");
+    leaf(nest, "a");
+    put(nest, " { ");
+    leaf(nest, "_");
+    put(nest, " => ");
+    enter(nest, "{ ", "} ");
 }
 
 // `const c = x catch { <next> }`: the initializer is an expression, the handler a block. Two
 // levels.
 void const_catch_unit(Nest& nest) {
-    nest.write("const c = ");
-    nest.enter("x ", "");
-    nest.write("catch ");
-    nest.enter("{ ", "} ");
+    put(nest, "const c = ");
+    enter(nest, "x ", "");
+    put(nest, "catch ");
+    enter(nest, "{ ", "} ");
 }
 
 // What each unit leaves open.
@@ -167,8 +168,8 @@ constexpr std::array kStatementUnits{
 // than what is left is replaced by an if. A kind with one unit repeats it.
 [[nodiscard]] Nest statements_nest(std::size_t levels, std::span<const UnitKind> units) {
     Nest nest;
-    nest.write("fn f() ");
-    nest.enter("{ ", "} ");
+    put(nest, "fn f() ");
+    enter(nest, "{ ", "} ");
     std::size_t turn = 0;
     while (nest.live < levels) {
         UnitKind chosen = units[turn % units.size()];
@@ -178,22 +179,22 @@ constexpr std::array kStatementUnits{
         chosen.write(nest);
         ++turn;
     }
-    nest.finish();
+    finish(nest);
     return nest;
 }
 
 [[nodiscard]] Nest if_chain_nest(std::size_t levels) {
-    constexpr std::array units{
+    constexpr std::array kUnits{
         UnitKind{.write = if_unit, .cost = 1},
         UnitKind{.write = else_if_unit, .cost = 1},
         UnitKind{.write = else_unit, .cost = 1},
     };
-    return statements_nest(levels, units);
+    return statements_nest(levels, kUnits);
 }
 
 [[nodiscard]] Nest block_nest(std::size_t levels) {
-    constexpr std::array units{UnitKind{.write = block_unit, .cost = 1}};
-    return statements_nest(levels, units);
+    constexpr std::array kUnits{UnitKind{.write = block_unit, .cost = 1}};
+    return statements_nest(levels, kUnits);
 }
 
 [[nodiscard]] Nest mixed_nest(std::size_t levels) {
@@ -204,16 +205,16 @@ constexpr std::array kStatementUnits{
 // so each is one level (an expression), and the innermost body is a leaf one level deeper.
 [[nodiscard]] Nest match_arm_nest(std::size_t levels) {
     Nest nest;
-    nest.write("const c = ");
+    put(nest, "const c = ");
     while (nest.live + 1 < levels) {
-        nest.enter("match ", "} ");
-        nest.leaf("a");
-        nest.write(" { ");
-        nest.leaf("_");
-        nest.write(" => ");
+        enter(nest, "match ", "} ");
+        leaf(nest, "a");
+        put(nest, " { ");
+        leaf(nest, "_");
+        put(nest, " => ");
     }
-    nest.leaf("1");
-    nest.finish();
+    leaf(nest, "1");
+    finish(nest);
     return nest;
 }
 
@@ -221,19 +222,19 @@ constexpr std::array kStatementUnits{
 // leaf included, is k levels. The head and the body are leaves at the level after the match.
 [[nodiscard]] Nest pattern_nest(std::size_t levels) {
     Nest nest;
-    nest.write("const c = ");
-    nest.open();
-    nest.write("match ");
-    nest.leaf("a");
-    nest.write(" { ");
+    put(nest, "const c = ");
+    open_guard(nest);
+    put(nest, "match ");
+    leaf(nest, "a");
+    put(nest, " { ");
     while (nest.live + 1 < levels) {
-        nest.enter(".b(", ") ");
+        enter(nest, ".b(", ") ");
     }
-    nest.leaf("_");
-    nest.finish();
-    nest.write("=> ");
-    nest.leaf("1");
-    nest.write(" }");
+    leaf(nest, "_");
+    finish(nest);
+    put(nest, "=> ");
+    leaf(nest, "1");
+    put(nest, " }");
     return nest;
 }
 
@@ -352,6 +353,28 @@ TEST(ControlFlowDepth, ACasePatternOfOneHundredThousandPayloadsParses) {
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
 }
 
+// The statements of the body of the one function of a tree.
+[[nodiscard]] std::span<const nex::StmtId> body_statements(const nex::SyntaxTree& tree) {
+    const nex::FnDecl& fn = tree.fn(std::get<nex::FnId>(tree.decl(tree.items()[0]).data));
+    const auto& body = std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
+    return tree.list(body.statements);
+}
+
+// The ifs of a chain of else, from the first, and the statement that ends it.
+struct ElseChain {
+    std::size_t ifs = 0;
+    std::optional<nex::StmtId> last;
+};
+
+[[nodiscard]] ElseChain follow_else(const nex::SyntaxTree& tree, nex::StmtId first) {
+    ElseChain chain{.ifs = 0, .last = first};
+    while (chain.last.has_value() && std::holds_alternative<nex::If>(tree.stmt(*chain.last).data)) {
+        ++chain.ifs;
+        chain.last = std::get<nex::If>(tree.stmt(*chain.last).data).else_branch;
+    }
+    return chain;
+}
+
 // A chain of 100,000 else if: a loop, so it is no nesting; the tree is a chain of ifs, each the
 // else of the one before, and the last else is a block.
 TEST(ControlFlowDepth, AChainOfOneHundredThousandElseIfParses) {
@@ -364,23 +387,16 @@ TEST(ControlFlowDepth, AChainOfOneHundredThousandElseIfParses) {
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
     const nex::SyntaxTree& tree = parsed.result.tree;
-    const nex::FnDecl& fn = tree.fn(std::get<nex::FnId>(tree.decl(tree.items()[0]).data));
-    const auto& body = std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
-    ASSERT_EQ(tree.list(body.statements).size(), 1U);
-    std::size_t chain = 0;
-    std::optional<nex::StmtId> link = tree.list(body.statements).front();
-    while (link.has_value() && std::holds_alternative<nex::If>(tree.stmt(*link).data)) {
-        ++chain;
-        link = std::get<nex::If>(tree.stmt(*link).data).else_branch;
-    }
-    EXPECT_EQ(chain, 100000U);
-    ASSERT_TRUE(link.has_value());
-    EXPECT_TRUE(std::holds_alternative<nex::BlockStmt>(tree.stmt(*link).data));
+    ASSERT_EQ(body_statements(tree).size(), 1U);
+    const ElseChain chain = follow_else(tree, body_statements(tree).front());
+    EXPECT_EQ(chain.ifs, 100000U);
+    ASSERT_TRUE(chain.last.has_value());
+    EXPECT_TRUE(std::holds_alternative<nex::BlockStmt>(tree.stmt(*chain.last).data));
 }
 
 // A block of 100,000 statements of every kind: a list, so no levels.
 TEST(ControlFlowDepth, ABlockOfOneHundredThousandStatementsParses) {
-    constexpr std::array<std::string_view, 4> statements{
+    constexpr std::array<std::string_view, 4> kStatements{
         "    if a { } else { }\n",
         "    for i in 0..n { }\n",
         "    match a { _ => 1 }\n",
@@ -388,16 +404,13 @@ TEST(ControlFlowDepth, ABlockOfOneHundredThousandStatementsParses) {
     };
     std::string source = "fn f() {\n";
     for (std::size_t index = 0; index < 100000; ++index) {
-        source += statements.at(index % statements.size());
+        source += kStatements.at(index % kStatements.size());
     }
     source += "}\n";
     const Parsed parsed = parse_checked(source);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    const nex::SyntaxTree& tree = parsed.result.tree;
-    const nex::FnDecl& fn = tree.fn(std::get<nex::FnId>(tree.decl(tree.items()[0]).data));
-    const auto& body = std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
-    EXPECT_EQ(tree.list(body.statements).size(), 100000U);
+    EXPECT_EQ(body_statements(parsed.result.tree).size(), 100000U);
 }
 
 }  // namespace

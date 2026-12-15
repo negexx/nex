@@ -8,6 +8,7 @@
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
+#include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 #include "syntax_check.hpp"
@@ -22,6 +23,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -202,7 +204,7 @@ TEST(SyntaxSupport, EveryParseOfTheProgramsBelowIsValid) {
         "pub import version.{version}\npub import decoder",
         "type T = Option<u8>= 1",
         "type T = $",
-        "type T = \"\\q\"",
+        R"(type T = "\q")",
         "type T = u8 // x\xFF\n",
         "pub let x\n",
         "import a as\nimport b\n",
@@ -458,7 +460,7 @@ TEST(SyntaxSupport, AFileOfAnotherRevisionIsReportedForASpan) {
 
 TEST(SyntaxSupport, DiagnosticsOfTheParsesAreValid) {
     for (const std::string_view program :
-         {"type T = $", "type T = \"\\q\"", "type T = Option<u8>= 1", "type T = u8 // x\xFF\n"}) {
+         {"type T = $", R"(type T = "\q")", "type T = Option<u8>= 1", "type T = u8 // x\xFF\n"}) {
         const nex_test::Parsed parsed = nex_test::parse_checked(std::string{program});
         const std::vector<std::string> messages =
             diagnostic_messages_of(parsed.fixture, parsed.result.diagnostics);
@@ -1186,7 +1188,8 @@ TEST(SyntaxSupportExpressions, ParsingTheTextOfEveryKindGivesTheHandBuiltTree) {
     const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kEverything});
     const nex::SyntaxTree built = everything_tree(fixture.id);
     EXPECT_EQ(nex_test::digest(parsed.result.tree), nex_test::digest(built));
-    const nex_test::DumpOptions shape{.offsets = false, .header = false};
+    const nex_test::DumpOptions shape{
+        .offsets = false, .header = false, .omit = std::string_view{}};
     const std::string_view text = fixture.map.text(fixture.id).value();
     EXPECT_EQ(nex_test::dump(parsed.result.tree, text, shape), nex_test::dump(built, text, shape));
 }
@@ -1712,6 +1715,26 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionThatNamesNoBlockIsReported) {
     EXPECT_TRUE(
         reported(messages, "BlockExpr #1 at offset 10: names a statement that is not a block"))
         << listing(messages);
+}
+
+// `const c = { }`: a good block, as an expression that is the initializer of a constant. A
+// BlockExpr is the handler of a catch or the body of an arm, and this is neither.
+TEST(SyntaxSupportControlFlow, ABlockExpressionOutsideACatchHandlerAndAnArmBodyIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = { }");
+    nex::SyntaxTree tree{fixture.id};
+    const std::vector<nex::StmtId> none;
+    const nex::StmtId block = tree.add(nex::StmtNode{
+        .span = span_in(fixture.id, 10, 13),
+        .data = nex::BlockStmt{.statements = tree.add_list<nex::StmtListKind>(none)}});
+    const nex::ExprId block_expr =
+        add_expr(tree, fixture.id, 10, 13, nex::BlockExpr{.block = block});
+    add_const(tree, fixture.id, 13, block_expr);
+    const std::vector<std::string> messages = messages_of(fixture, tree);
+    EXPECT_TRUE(reported(
+        messages,
+        "BlockExpr #0 at offset 10: is neither the handler of a catch nor the body of an arm"))
+        << listing(messages);
+    EXPECT_EQ(messages.size(), 1U) << listing(messages);
 }
 
 // A match over `x` with the one arm that the planted pattern is the pattern of. The text is

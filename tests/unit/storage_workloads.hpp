@@ -2,9 +2,11 @@
 // benchmark parse the same eight files. Every one is deterministic and uses no random numbers.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <format>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace nex_test {
@@ -69,16 +71,9 @@ inline constexpr std::size_t kNestedRepeats = 50;
                                   })});
     workloads.push_back(
         {.name = "mixed", .text = repeat_each(kWorkloadItems, [](std::size_t i) {
-                              switch (i % 4) {
-                                  case 0:
-                                      return std::format("type M{} = io.File\n", i);
-                                  case 1:
-                                      return std::format("type M{} = Option<T>\n", i);
-                                  case 2:
-                                      return std::format("type M{} = Option<View<T>>\n", i);
-                                  default:
-                                      return std::format("type M{} = [T; 4]\n", i);
-                              }
+                              constexpr std::array<std::string_view, 4> kTypes{
+                                  "io.File", "Option<T>", "Option<View<T>>", "[T; 4]"};
+                              return std::format("type M{} = {}\n", i, kTypes.at(i % 4));
                           })});
     workloads.push_back(
         {.name = "distinct-names", .text = repeat_each(kWorkloadItems, [](std::size_t i) {

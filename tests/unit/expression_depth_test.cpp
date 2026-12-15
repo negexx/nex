@@ -20,6 +20,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
@@ -29,6 +30,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -255,7 +257,7 @@ constexpr std::size_t kChain = 100000;
 [[nodiscard]] std::string chain(std::string_view first, std::string_view repeat,
                                 std::size_t count) {
     std::string source{kPrefixText};
-    source.reserve(source.size() + first.size() + repeat.size() * count);
+    source.reserve(source.size() + first.size() + (repeat.size() * count));
     source += first;
     for (std::size_t index = 0; index < count; ++index) {
         source += repeat;
@@ -275,29 +277,29 @@ struct ChainCase {
 // term; a postfix chain is the first term and kChain repeats of the suffix. The nodes are the
 // constant and the expression.
 TEST(ExpressionChains, ALongChainOfOneKindOfTermIsALoopAndOpensNoLevel) {
-    constexpr std::size_t terms = kChain - 1;
+    constexpr std::size_t kTerms = kChain - 1;
     const std::array cases{
         // kChain names, kChain - 1 operators.
         ChainCase{
-            .name = "sum", .first = "a", .repeat = " + a", .repeats = terms, .nodes = 2 * kChain},
+            .name = "sum", .first = "a", .repeat = " + a", .repeats = kTerms, .nodes = 2 * kChain},
         ChainCase{.name = "product",
                   .first = "a",
                   .repeat = " * a",
-                  .repeats = terms,
+                  .repeats = kTerms,
                   .nodes = 2 * kChain},
         ChainCase{
-            .name = "or", .first = "a", .repeat = " || a", .repeats = terms, .nodes = 2 * kChain},
+            .name = "or", .first = "a", .repeat = " || a", .repeats = kTerms, .nodes = 2 * kChain},
         ChainCase{
-            .name = "and", .first = "a", .repeat = " && a", .repeats = terms, .nodes = 2 * kChain},
+            .name = "and", .first = "a", .repeat = " && a", .repeats = kTerms, .nodes = 2 * kChain},
         ChainCase{.name = "catch",
                   .first = "a",
                   .repeat = " catch a",
-                  .repeats = terms,
+                  .repeats = kTerms,
                   .nodes = 2 * kChain},
         ChainCase{.name = "catch with a capture",
                   .first = "a",
                   .repeat = " catch |e| a",
-                  .repeats = terms,
+                  .repeats = kTerms,
                   .nodes = 2 * kChain},
         // The constant, f, and kChain calls.
         ChainCase{
@@ -312,7 +314,7 @@ TEST(ExpressionChains, ALongChainOfOneKindOfTermIsALoopAndOpensNoLevel) {
                   .first = "a",
                   .repeat = "[0]",
                   .repeats = kChain,
-                  .nodes = 2 * kChain + 2},
+                  .nodes = (2 * kChain) + 2},
         // The constant, f, the call and kChain members.
         ChainCase{.name = "member",
                   .first = "f()",
@@ -345,8 +347,8 @@ TEST(ExpressionChains, AChainOfEveryLevelAtOnceStaysLeftLeaning) {
     // operator of each level, repeated and joined by "||". 20,000 groups of 12 names.
     const std::string group = "a * a + a catch a < a && a";
     std::string source{kPrefixText};
-    constexpr std::size_t groups = 20000;
-    for (std::size_t index = 0; index < groups; ++index) {
+    constexpr std::size_t kGroups = 20000;
+    for (std::size_t index = 0; index < kGroups; ++index) {
         source += index == 0 ? "" : " || ";
         source += group;
     }
@@ -354,7 +356,7 @@ TEST(ExpressionChains, AChainOfEveryLevelAtOnceStaysLeftLeaning) {
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     // Per group: 6 names and 5 binaries and catch (*, +, catch, <, &&): 11 nodes. Then the 19,999
     // "||" and the constant.
-    EXPECT_EQ(tree_of(parsed).node_count(), groups * 11 + (groups - 1) + 1);
+    EXPECT_EQ(tree_of(parsed).node_count(), (kGroups * 11) + (kGroups - 1) + 1);
 }
 
 TEST(ExpressionChains, AChainOfTermsInsideALevelIsNotADepthCountedByTheTreeOnTheSide) {
@@ -363,7 +365,7 @@ TEST(ExpressionChains, AChainOfTermsInsideALevelIsNotADepthCountedByTheTreeOnThe
     const std::string sum = chain("a", " + a", kChain - 1).substr(kPrefixText.size());
     const Parsed parsed = parse_checked("const c = f([(" + sum + ")])");
     EXPECT_TRUE(parsed.result.diagnostics.empty());
-    EXPECT_EQ(tree_of(parsed).node_count(), 2 * kChain - 1 + 5);
+    EXPECT_EQ(tree_of(parsed).node_count(), (2 * kChain) - 1 + 5);
 }
 
 }  // namespace

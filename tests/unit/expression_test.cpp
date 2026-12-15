@@ -23,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -291,11 +292,19 @@ TEST(ExpressionSubscript, ABoundOrARangeWithOptionalEndsAndFromEndBounds) {
 
 // The flags of a subscript as text: L and U for the bounds, ^ before a bound counted from the end,
 // and .. for a range.
+[[nodiscard]] std::string_view bound_flag(bool present, bool from_end, std::string_view plain,
+                                          std::string_view counted) {
+    if (!present) {
+        return "";
+    }
+    return from_end ? counted : plain;
+}
+
 [[nodiscard]] std::string flags_of(const nex::Subscript& subscript) {
     std::string flags;
-    flags += subscript.lower.has_value() ? (subscript.lower_from_end ? "^L" : "L") : "";
+    flags += bound_flag(subscript.lower.has_value(), subscript.lower_from_end, "L", "^L");
     flags += subscript.is_range ? ".." : "";
-    flags += subscript.upper.has_value() ? (subscript.upper_from_end ? "^U" : "U") : "";
+    flags += bound_flag(subscript.upper.has_value(), subscript.upper_from_end, "U", "^U");
     return flags;
 }
 
@@ -924,14 +933,20 @@ struct Malformed {
     std::string_view expected;
 };
 
-void expect_malformed_pair_in(const Parsed& parsed, const Malformed& row, std::uint32_t offset) {
-    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
-    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
-    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
+// The codes and the message of the pair: the lexer's NX0101, then the parser's NX0102.
+void expect_malformed_pair_text(const nex::Diagnostic& lexical, const nex::Diagnostic& syntax,
+                                const Malformed& row) {
     EXPECT_EQ(lexical.code, nex::codes::kMalformedToken);
     EXPECT_EQ(syntax.code, nex::kUnexpectedToken);
     EXPECT_EQ(syntax.message,
               "expected " + std::string{row.expected} + ", found a malformed token");
+}
+
+void expect_malformed_pair_in(const Parsed& parsed, const Malformed& row, std::uint32_t offset) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
+    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
+    expect_malformed_pair_text(lexical, syntax, row);
     EXPECT_EQ(span_of(lexical).begin, offset);
     EXPECT_EQ(span_of(syntax).begin, offset);
     EXPECT_EQ(line_at(parsed, offset), 2U);

@@ -15,7 +15,9 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <ios>
 #include <iterator>
+#include <optional>
 #include <ostream>
 #include <print>
 #include <ranges>
@@ -305,7 +307,9 @@ private:
     }
 
     // The text of each tail alternative. The plain one reads no state, so it is static.
-    [[nodiscard]] static std::string tail_text(const nex::ImportPlain&) { return "plain"; }
+    [[nodiscard]] static std::string tail_text(const nex::ImportPlain& /*import_plain*/) {
+        return "plain";
+    }
 
     [[nodiscard]] std::string tail_text(const nex::ImportAlias& alias) const {
         return "as " + name_at(alias.name);
@@ -323,7 +327,7 @@ private:
         }
     }
 
-    static void describe(const nex::ErrorDecl&, Entry&) {}
+    static void describe(const nex::ErrorDecl& /*error_decl*/, Entry& /*entry*/) {}
 
     void describe(const nex::ConstDecl& constant, Entry& entry) const {
         field(entry, "pub", constant.pub ? "true" : "false");
@@ -406,7 +410,7 @@ private:
         }
     }
 
-    static void describe(const nex::ErrorType&, Entry&) {}
+    static void describe(const nex::ErrorType& /*error_type*/, Entry& /*entry*/) {}
 
     void describe(const nex::Literal& literal, Entry& entry) const {
         field(entry, "kind", literal_name(literal.kind));
@@ -417,9 +421,9 @@ private:
         field(entry, "path", names_of(path.path));
     }
 
-    static void describe(const nex::ErrorExpr&, Entry&) {}
+    static void describe(const nex::ErrorExpr& /*error_expr*/, Entry& /*entry*/) {}
 
-    static void describe(const nex::SelfExpr&, Entry&) {}
+    static void describe(const nex::SelfExpr& /*self_expr*/, Entry& /*entry*/) {}
 
     void describe(const nex::ContextCase& context_case, Entry& entry) const {
         field(entry, "name", name_at(context_case.name));
@@ -543,7 +547,7 @@ private:
         }
     }
 
-    static void describe(const nex::ErrorStmt&, Entry&) {}
+    static void describe(const nex::ErrorStmt& /*error_stmt*/, Entry& /*entry*/) {}
 
     void describe(const nex::Binding& binding, Entry& entry) const {
         field(entry, "kind", binding.kind == nex::BindingKind::let ? "let" : "var");
@@ -626,9 +630,9 @@ private:
         }
     }
 
-    static void describe(const nex::ErrorPattern&, Entry&) {}
+    static void describe(const nex::ErrorPattern& /*error_pattern*/, Entry& /*entry*/) {}
 
-    static void describe(const nex::WildcardPattern&, Entry&) {}
+    static void describe(const nex::WildcardPattern& /*wildcard_pattern*/, Entry& /*entry*/) {}
 
     void describe(const nex::BindingPattern& binding, Entry& entry) const {
         field(entry, "name", name_at(binding.name));
@@ -774,8 +778,8 @@ std::string dump_diagnostics(std::span<const nex::Diagnostic> diagnostics, std::
             out += std::format(" related={}..{} {:?}", related.span.begin, related.span.end,
                                related.message);
         }
-        if (diagnostic.help.has_value()) {
-            out += std::format(" help={:?}", *diagnostic.help);
+        if (const std::optional<std::string>& help = diagnostic.help; help.has_value()) {
+            out += std::format(" help={:?}", *help);
         }
         out += '\n';
     }

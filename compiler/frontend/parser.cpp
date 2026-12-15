@@ -1692,7 +1692,8 @@ private:
     }
 
     // statement = binding_stmt | const_binding | discard_stmt | return_stmt | throw_stmt
-    //           | comptime_assert | block | expr_stmt. The statement is decided by its first token.
+    //           | comptime_assert | if_stmt | for_stmt | block | expr_stmt. The statement is
+    // decided by its first token.
     // A prefix operator cannot begin a statement, so it is rejected here.
     // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
     [[nodiscard]] Parsed<StmtId> parse_statement() {

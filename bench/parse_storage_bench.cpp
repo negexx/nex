@@ -23,7 +23,7 @@
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
-#include "parse_fixture.hpp"
+#include "source_fixture.hpp"
 #include "storage_workloads.hpp"
 #include "support/source_map.hpp"
 

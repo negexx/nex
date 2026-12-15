@@ -1242,13 +1242,18 @@ void add_nodes(nex::SyntaxTree& tree, const Counts& counts) {
     }
 }
 
-void expect_counts(const nex::SyntaxTree& tree, const Counts& counts) {
+// The size of each arena.
+void expect_arena_counts(const nex::SyntaxTree& tree, const Counts& counts) {
     EXPECT_EQ(tree.decl_count(), counts.decls);
     EXPECT_EQ(tree.fn_count(), counts.fns);
     EXPECT_EQ(tree.stmt_count(), counts.stmts);
     EXPECT_EQ(tree.expr_count(), counts.exprs);
     EXPECT_EQ(tree.type_count(), counts.types);
     EXPECT_EQ(tree.pattern_count(), counts.patterns);
+}
+
+void expect_counts(const nex::SyntaxTree& tree, const Counts& counts) {
+    expect_arena_counts(tree, counts);
     EXPECT_EQ(tree.node_count(), static_cast<std::uint64_t>(counts.decls) + counts.fns +
                                      counts.stmts + counts.exprs + counts.types + counts.patterns);
 }
