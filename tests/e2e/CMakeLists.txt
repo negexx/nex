@@ -77,3 +77,33 @@ add_test(NAME nex_json_validate_rejects_wrong_schema_version COMMAND
 add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
     $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"
     "${nex_e2e_fixtures}/missing_diagnostics.json")
+
+# The conformance corpus, end to end (slice 3, step 13). A case is an entry of pass/ or fail/: a
+# .nex file or a directory of them. Each case is one test, which run_corpus_case.cmake checks, and
+# nex_corpus_count checks that the corpus has 106 cases in 121 .nex files. The names start with
+# nex_corpus, so ctest -R nex_corpus runs them all.
+set(nex_corpus_root "${PROJECT_SOURCE_DIR}/tests/conformance")
+set(nex_corpus_script "${CMAKE_CURRENT_SOURCE_DIR}/run_corpus_case.cmake")
+file(GLOB_RECURSE nex_corpus_files CONFIGURE_DEPENDS
+    "${nex_corpus_root}/pass/*.nex" "${nex_corpus_root}/fail/*.nex")
+set(nex_corpus_cases "")
+foreach(nex_corpus_file IN LISTS nex_corpus_files)
+    file(RELATIVE_PATH nex_corpus_relative "${nex_corpus_root}" "${nex_corpus_file}")
+    string(REGEX MATCH "^(pass|fail)/[^/]+" nex_corpus_case "${nex_corpus_relative}")
+    list(APPEND nex_corpus_cases "${nex_corpus_case}")
+endforeach()
+list(REMOVE_DUPLICATES nex_corpus_cases)
+foreach(nex_corpus_case IN LISTS nex_corpus_cases)
+    string(REPLACE "/" "_" nex_corpus_name "${nex_corpus_case}")
+    add_test(NAME nex_corpus_${nex_corpus_name} COMMAND ${CMAKE_COMMAND}
+        "-DNEX=$<TARGET_FILE:nex>"
+        "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>"
+        "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
+        "-DSCHEMA=${nex_e2e_schema}"
+        "-DCASE=${nex_corpus_root}/${nex_corpus_case}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_corpus_${nex_corpus_name}"
+        -P "${nex_corpus_script}")
+endforeach()
+add_test(NAME nex_corpus_count COMMAND ${CMAKE_COMMAND}
+    "-DCORPUS=${nex_corpus_root}" "-DEXPECT_CASES=106" "-DEXPECT_FILES=121"
+    -P "${nex_corpus_script}")
