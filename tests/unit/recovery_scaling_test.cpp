@@ -3,12 +3,14 @@
 // algorithm: a cost that grows faster than the text fails, whatever the speed of the machine. Two
 // kinds of family.
 //
-// Flat families: an error in every item, in every statement of one block, and every kind of
-// unclosed bracket, repeated 1,000, 4,000 and 16,000 times. Each region is skipped once, so the
-// work is linear in the tokens with a small constant: at most 4.90 cursor steps and 0.47 nodes
-// created for a token were measured (the generated programs of step 9 give 4.00 and 0.71), and the
-// asserted bounds are 6 steps and 0.6 nodes, the same at 1,000 and at 16,000 repetitions: the
-// measured constant is identical at the three sizes, to the digit.
+// Flat families: an error in every item, in every statement of one block, every kind of unclosed
+// bracket, and two families whose errors are all on one line (the first error's region takes the
+// rest of the line: 2 steps for a token), repeated 1,000, 4,000 and 16,000 times, and one of them
+// 64,000 times. Each region is skipped once, so the work is linear in the tokens with a small
+// constant: at most 4.90 cursor steps and 0.47 nodes created for a token were measured (the
+// generated programs of step 9 give 4.00 and 0.71), and the asserted bounds are 6 steps and 0.6
+// nodes, the same at 1,000 and at 16,000 repetitions: the measured constant is identical at the
+// three sizes, to the digit.
 //
 // The nested-failure family (found by the reviewer of step 10b): `fn f() {`, then D lines
 // `if a {`, then 2,000 lines `g(1, 2, 3)`, then D lines `} else 1`, then `}`. The `1` after `else`
@@ -19,7 +21,7 @@
 // fixed depth, with a constant that grows with the depth D, at most the 256 levels that the depth
 // guard lets open. The measured steps for a token are about 5 + 0.98 D (5.9 at D = 1, 68.2 at 64,
 // 122.5 at 120, 245.2 at 250, 249 at D = 1,000, where the guard has ended the nesting at 256); the
-// asserted bound is 1.3 times (5 + 0.99 min(D, 256)), and never more than 256 steps for a token. A
+// asserted bound is 1.15 times (5 + 0.99 min(D, 256)), and never more than 256 steps for a token. A
 // cost that grows with the length of the text at a fixed D (a quadratic scan) is caught by a second
 // check: at D = 64 the steps for a token at 2,000, 8,000 and 32,000 inner lines agree within 5%.
 //
@@ -96,11 +98,12 @@ constexpr std::uint64_t kFlatSlack = 64;
 // much, in percent: the constant is the same at every size.
 constexpr std::uint64_t kSameConstantPercent = 105;
 
-// The nested family: steps for a token are at most 1.3 (5 + 0.99 D), D counted up to the 256 levels
-// that the guard allows, and never more than 256. In thousandths: 13 x (500 + 99 D) / 1000.
+// The nested family: steps for a token are at most 1.15 (5 + 0.99 D), D counted up to the 256
+// levels that the guard allows, and never more than 256. In hundredths of hundredths: 115 x (500 +
+// 99 D) / 10000.
 constexpr std::uint64_t kNestedBase = 500;
 constexpr std::uint64_t kNestedPerLevel = 99;
-constexpr std::uint64_t kNestedSlackTenths = 13;
+constexpr std::uint64_t kNestedSlackHundredths = 115;
 constexpr std::uint64_t kNestedMostStepsPerToken = 256;
 constexpr std::size_t kGuardLevels = 256;
 
@@ -123,7 +126,7 @@ constexpr std::size_t kGuardLevels = 256;
                                                      std::size_t depth) noexcept {
     const std::uint64_t levels = std::min<std::uint64_t>(depth, kGuardLevels);
     const std::uint64_t by_depth =
-        tokens * kNestedSlackTenths * (kNestedBase + (kNestedPerLevel * levels)) / 1000;
+        tokens * kNestedSlackHundredths * (kNestedBase + (kNestedPerLevel * levels)) / 10000;
     return std::min(by_depth, tokens * kNestedMostStepsPerToken);
 }
 
@@ -165,8 +168,11 @@ struct FlatFamily {
     std::string_view name;
     std::string (*build)(std::size_t repetitions);
     // Whether each repetition is a region of its own. False for the family that one unclosed
-    // bracket makes into a single region.
+    // bracket makes into a single region, and for the one whose items have no separator.
     bool region_each = true;
+    // Whether each repetition has a diagnostic. False for the family whose first error leaves the
+    // rest of the line to a region with no diagnostic of its own.
+    bool diagnostic_each = true;
 };
 
 [[nodiscard]] std::string repeated(std::size_t repetitions, std::string_view piece) {
@@ -197,6 +203,21 @@ struct FlatFamily {
 
 [[nodiscard]] std::string one_unclosed_statement_swallows_the_body(std::size_t n) {
     return "fn f() {\n    g(1 +\n" + repeated(n, "    let x = $\n") + "}\n";
+}
+
+// Many errors on ONE line, with no line break between them: the items follow each other with no
+// separator, and each function has a statement that fails. A region ends at a line break, so the
+// first error's region takes the rest of the line (the text of every repetition after it), and the
+// family is 2 regions and 1 diagnostic whatever its size: the cost is that of skipping the tokens
+// once, 2 steps for a token.
+[[nodiscard]] std::string every_error_on_one_line(std::size_t n) {
+    return repeated(n, "fn a() { let = 1 } ");
+}
+
+// The same on one line inside one function: each statement ends with a semicolon, and the region of
+// the first takes all the others.
+[[nodiscard]] std::string every_statement_on_one_line(std::size_t n) {
+    return "fn f() { " + repeated(n, "let = 1; ") + "}\n";
 }
 
 [[nodiscard]] std::string unclosed_paren(std::size_t n) {
@@ -231,11 +252,19 @@ struct FlatFamily {
     return repeated(n, "fn f() {\n    g(1)\nfn ok() { }\n");
 }
 
-constexpr std::array<FlatFamily, 14> kFlatFamilies{{
+constexpr std::array<FlatFamily, 16> kFlatFamilies{{
     {.name = "error-in-every-item", .build = &every_item},
     {.name = "error-in-every-type-item", .build = &every_type_item},
     {.name = "error-in-every-member-item", .build = &every_member_item},
     {.name = "error-in-every-statement", .build = &every_statement},
+    {.name = "error-in-every-function-on-one-line",
+     .build = &every_error_on_one_line,
+     .region_each = false,
+     .diagnostic_each = false},
+    {.name = "error-in-every-statement-on-one-line",
+     .build = &every_statement_on_one_line,
+     .region_each = false,
+     .diagnostic_each = false},
     {.name = "malformed-token-in-every-statement", .build = &every_malformed_statement},
     {.name = "one-unclosed-paren-swallows-the-body",
      .build = &one_unclosed_statement_swallows_the_body,
@@ -281,11 +310,28 @@ TEST(RecoveryScalingFlat, EveryFamilyIsLinearWithTheSameConstantAtEverySize) {
             SCOPED_TRACE(size);
             expect_no_problems(flat_problems(cost));
             // Every repetition has a diagnostic, and a region of its own where the family says so.
-            EXPECT_GE(cost.diagnostics, size);
+            EXPECT_GE(cost.diagnostics, family.diagnostic_each ? size : 1U);
             EXPECT_GE(cost.regions, family.region_each ? size : 1U);
         }
         expect_no_problems(same_constant_problems(costs));
     }
+}
+
+// One flat family at 64,000 repetitions (512,000 tokens, counters only: the parse is not checked by
+// the validators): the constant for a token is the one of 1,000 repetitions.
+TEST(RecoveryScalingFlat, AFamilyAtSixtyFourThousandRepetitionsHasTheSameConstant) {
+    constexpr std::size_t kRepetitions = 64000;
+    const FlatFamily& family = kFlatFamilies.at(1);
+    ASSERT_EQ(family.name, "error-in-every-type-item");
+    std::vector<Cost> costs;
+    costs.push_back(cost_of(family.build(1000)));
+    costs.push_back(cost_of(family.build(kRepetitions)));
+    print_flat_row(family, 1000, costs.front());
+    print_flat_row(family, kRepetitions, costs.back());
+    expect_no_problems(flat_problems(costs.back()));
+    expect_no_problems(same_constant_problems(costs));
+    EXPECT_GE(costs.back().regions, kRepetitions);
+    EXPECT_GE(costs.back().tokens, 500000U);
 }
 
 // ----- The nested-failure family -----
@@ -315,12 +361,10 @@ TEST(RecoveryScalingNested, StepsForATokenAreBoundedByTheDepthOfTheFailingLevels
                      per_token(nested_allowed(cost.tokens, depth), cost),
                      per_token(cost.nodes, cost), cost.regions);
         expect_no_problems(nested_problems(cost, depth));
-        // The family does what it says: a region for each level the guard allows, and the work for
-        // a token grows with the depth (about one step for a token for each level).
+        // The family does what it says: a region for each level the guard allows. (The work for a
+        // token grows with the depth today, one step for each level; no lower bound is asserted on
+        // it, since a rescan that is improved would only make it smaller.)
         EXPECT_GE(cost.regions, std::min<std::uint64_t>(depth, 250));
-        if (depth >= 4) {
-            EXPECT_GE(cost.steps, cost.tokens * std::min<std::uint64_t>(depth, kGuardLevels) / 2);
-        }
         EXPECT_LE(cost.nodes, cost.tokens);
     }
 }
@@ -372,23 +416,22 @@ TEST(RecoveryScalingHarness, TooManyNodesOrStepsForAFlatFamilyAreReported) {
 }
 
 TEST(RecoveryScalingHarness, ADepthBoundThatIsExceededOrNeverReachedIsReported) {
-    // At D = 64 the bound is 1.3 x (5 + 0.99 x 64) = 88.87 steps a token, and at D = 1 it is 7.8.
-    EXPECT_EQ(nested_allowed(1000, 64), 88868U);
-    EXPECT_EQ(nested_allowed(1000, 1), 7787U);
+    // At D = 64 the bound is 1.15 x (5 + 0.99 x 64) = 78.6 steps a token, and at D = 1 it is 6.9.
+    EXPECT_EQ(nested_allowed(1000, 64), 78614U);
+    EXPECT_EQ(nested_allowed(1000, 1), 6888U);
     // From 256 levels on the depth no longer counts, and a token never costs more than 256 steps.
     EXPECT_EQ(nested_allowed(1000, 300), 256000U);
     EXPECT_EQ(nested_allowed(1000, 1000), nested_allowed(1000, 300));
-    EXPECT_EQ(nested_allowed(1000, 120), 160940U);
+    EXPECT_EQ(nested_allowed(1000, 120), 142370U);
     EXPECT_TRUE(nested_problems(Cost{.tokens = 1000, .steps = 68200}, 64).empty());
-    EXPECT_FALSE(nested_problems(Cost{.tokens = 1000, .steps = 89000}, 64).empty());
+    EXPECT_FALSE(nested_problems(Cost{.tokens = 1000, .steps = 79000}, 64).empty());
     // A cost that grows with the depth beyond the guard's 256 is reported at a small D.
     EXPECT_FALSE(nested_problems(Cost{.tokens = 1000, .steps = 128000}, 16).empty());
     EXPECT_FALSE(nested_problems(Cost{.tokens = 1000, .steps = 257000}, 1000).empty());
 }
 
 // The families are what they claim: the nested text of D levels has D failing levels and its
-// tokens are the 2,000 lines of nine tokens (and a line break) each, and the flat ones have one
-// region for each repetition.
+// tokens are the 2,000 lines of nine tokens (and a line break) each.
 TEST(RecoveryScalingHarness, TheNestedFamilyHasTheShapeOfTheReviewersFamily) {
     const Cost small = cost_of(nested_failure(1, kInnerLines));
     EXPECT_EQ(small.regions, 1U);
@@ -397,7 +440,6 @@ TEST(RecoveryScalingHarness, TheNestedFamilyHasTheShapeOfTheReviewersFamily) {
     const Cost deep = cost_of(nested_failure(64, kInnerLines));
     EXPECT_EQ(deep.regions, 64U);
     EXPECT_EQ(deep.diagnostics, 64U);
-    EXPECT_GT(deep.steps, 10 * small.steps);
 }
 
 }  // namespace
