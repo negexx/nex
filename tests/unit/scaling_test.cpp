@@ -38,6 +38,7 @@
 #include "parse_fixture.hpp"
 #include "parse_properties.hpp"
 #include "source_fixture.hpp"
+#include "storage_workloads.hpp"
 
 #include <gtest/gtest.h>
 
@@ -488,22 +489,29 @@ TEST(ScalingFamilies, ErrorFamiliesHaveOneRegionAndOneDiagnosticPerUnit) {
 // guard's limit of 256, and never 257. Its 200-unit size is one alias of 200 levels, a different
 // structure from the 2,000 and 20,000 sizes, which are repeated aliases of 255 levels and a last
 // one of the remainder. The baseline of the ratio is that one alias.
+// The aliases of the nesting family at one size: every alias is at most kNestingLevels deep, the
+// levels add up to the units, there are as many aliases as the levels need, and all but the last
+// are full.
+void expect_aliases_under_the_limit(std::size_t units) {
+    SCOPED_TRACE(units);
+    const std::vector<std::size_t> depths =
+        alias_depths(nex_test::generate(nex_test::Family::nesting_under_limit, units));
+    std::size_t levels = 0;
+    for (const std::size_t depth : depths) {
+        levels += depth;
+        EXPECT_LE(depth, nex_test::kNestingLevels);
+    }
+    EXPECT_EQ(levels, units);
+    EXPECT_EQ(depths.size(), (units + nex_test::kNestingLevels - 1) / nex_test::kNestingLevels);
+    for (std::size_t index = 0; index + 1 < depths.size(); ++index) {
+        EXPECT_EQ(depths.at(index), nex_test::kNestingLevels);
+    }
+}
+
 TEST(ScalingGenerators, NestingAliasesHoldAtMostTheLevelsUnderTheLimit) {
     static_assert(nex_test::kNestingLevels < nex::kMaxDepth);
     for (const std::size_t units : nex_test::kUnitCounts) {
-        SCOPED_TRACE(units);
-        const std::vector<std::size_t> depths =
-            alias_depths(nex_test::generate(nex_test::Family::nesting_under_limit, units));
-        std::size_t levels = 0;
-        for (const std::size_t depth : depths) {
-            levels += depth;
-            EXPECT_LE(depth, nex_test::kNestingLevels);
-        }
-        EXPECT_EQ(levels, units);
-        EXPECT_EQ(depths.size(), (units + nex_test::kNestingLevels - 1) / nex_test::kNestingLevels);
-        for (std::size_t index = 0; index + 1 < depths.size(); ++index) {
-            EXPECT_EQ(depths.at(index), nex_test::kNestingLevels);
-        }
+        expect_aliases_under_the_limit(units);
     }
 }
 
@@ -782,9 +790,9 @@ constexpr std::size_t kNestInnerLines = 2000;
 //     and three levels a nest, so they stop at 86 nests (85.5 and 84.8 steps a token at D = 256);
 //   - call-if: one region and 2.00 steps a token at every depth, so per_level is 0.
 struct NestModel {
-    Shape shape;
-    double base;
-    double per_level;
+    Shape shape{};
+    double base{};
+    double per_level{};
     // The guard levels that one nest takes, as the regions show where they saturate: 2 for the
     // match arm and the catch (128 nests), 3 for the call with a catch or a match (86 nests), and 1
     // for the others.
@@ -879,6 +887,23 @@ TEST(ScalingNested, TheBoundOfTheModelIsItsSlackOverTheBaseAndCappedAt256) {
     EXPECT_NEAR(allowed_steps_per_token(match_arm, 1000), 1.15 * (5 + (0.98 * 128)), 1e-9);
 }
 
+// One shape at one depth: its steps for a token within the bound of its model, the bound fitted (a
+// rescanning shape up to kFittedDepth), and its regions and diagnostics as facts.
+void expect_shape_at_depth(const NestModel& model, std::size_t depth) {
+    SCOPED_TRACE(depth);
+    const Measure one = measure(shape_text(model.shape, depth, kNestInnerLines));
+    const double allowed = allowed_steps_per_token(model, depth);
+    print_shape_row(model.shape, depth, one, allowed);
+    EXPECT_LE(steps_per_token(one), allowed);
+    // The per-nest slope is fitted: up to kFittedDepth the bound of a rescanning shape is at most
+    // kFitFactor times the steps measured, so a slope that is loose is a failure.
+    if (model.per_level > 0 && depth <= kFittedDepth) {
+        EXPECT_LE(allowed, kFitFactor * steps_per_token(one));
+    }
+    EXPECT_GE(one.diagnostics, 1U);
+    expect_no_problems(facts_problems(model.shape, depth, one));
+}
+
 TEST(ScalingNested, StepsPerTokenStayWithinTheModelOfEachShape) {
     std::println("nested shapes, {} inner lines: steps for a token, the bound of the model and "
                  "the nodes and regions",
@@ -886,18 +911,7 @@ TEST(ScalingNested, StepsPerTokenStayWithinTheModelOfEachShape) {
     for (const NestModel& model : kNestModels) {
         SCOPED_TRACE(std::string{shape_name(model.shape)});
         for (const std::size_t depth : kNestDepths) {
-            SCOPED_TRACE(depth);
-            const Measure one = measure(shape_text(model.shape, depth, kNestInnerLines));
-            const double allowed = allowed_steps_per_token(model, depth);
-            print_shape_row(model.shape, depth, one, allowed);
-            EXPECT_LE(steps_per_token(one), allowed);
-            // The per-nest slope is fitted: up to kFittedDepth the bound of a rescanning shape is
-            // at most kFitFactor times the steps measured, so a slope that is loose is a failure.
-            if (model.per_level > 0 && depth <= kFittedDepth) {
-                EXPECT_LE(allowed, kFitFactor * steps_per_token(one));
-            }
-            EXPECT_GE(one.diagnostics, 1U);
-            expect_no_problems(facts_problems(model.shape, depth, one));
+            expect_shape_at_depth(model, depth);
         }
     }
 }
