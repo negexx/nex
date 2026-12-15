@@ -64,7 +64,7 @@ Keep LLVM headers, compile definitions, handles and library version checks in `n
 | Compiler build | CMake, Ninja, CTest and a C++23 standard library | Slice 2. Prefer Clang or clang-cl where available. MSVC is the local Windows fallback |
 | Test infrastructure | Register unit and integration programs with CTest. Use GoogleTest for suites that benefit from fixtures | From slice 2. Keep the initial probe small. Consider LLVM lit and FileCheck for native IR regression cases |
 | Dependencies | Prefer target-local CMake configuration. Use a pinned vcpkg manifest for third-party test libraries when introduced | Isolate LLVM as a separately versioned development package. No automatic LLVM download in the checker configuration |
-| Quality tools | clang-format, clang-tidy and supported sanitizer builds | Check host code, especially invalidated views, source revisions and allocation failures |
+| Quality tools | clang-format, clang-tidy and supported sanitizer builds ([C++ coding standard](contracts/cpp-style.md)) | Check host code, especially invalidated views, source revisions and allocation failures |
 | Native output | LLVM C++ API and platform driver with LLD preferred where verified, otherwise the platform linker | Slice 10. Record the SDK, runtime and linker used by each target |
 | Measurement | CTest correctness fixtures and optional Google Benchmark for C++ components | Keep compiler measurements separate from the common C, C++, Rust and Nex application harness |
 

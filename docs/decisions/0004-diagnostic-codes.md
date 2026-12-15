@@ -28,3 +28,7 @@ Adding a group or changing the form needs a new ADR, because the registry patter
 ## Verification
 
 `tests/conformance/tools/corpus_lint_test.cpp` checks both rules against fixtures in `tests/conformance/tools/fixtures/`. The `unregistered-code` case runs a program that expects `NX0299`, which has no row, and expects `[unregistered-code]` on that line. The `registry` case runs `registry-duplicate.md`, which repeats the `NX0201` row, and expects `[registry]` on the second row.
+
+## Amendment 15 December 2026
+
+The registry starts at `NX0001`, not `NX0101`, as the Pinned code row above says. Group 00 (driver and source input) holds `NX0001` and `NX0002`, which slice 2 added for reading source files. Their rows are defined in the [source input errors](../contracts/diagnostics-json.md#source-input-errors) of the diagnostics contract. The text above is kept as it was written on 13 December 2026.

@@ -40,13 +40,17 @@ namespace {
     return repeated(nex::kReplacementCharacter, count);
 }
 
-// Encode the two- and three-byte controls used below without embedding them in source.
+// Encode a code point of two, three or four bytes without embedding it in source.
 [[nodiscard]] std::string utf8_of(std::uint32_t code_point) {
     std::string out;
     if (code_point < 0x800U) {
         out.push_back(static_cast<char>(0xC0U | (code_point >> 6U)));
-    } else {
+    } else if (code_point < 0x10000U) {
         out.push_back(static_cast<char>(0xE0U | (code_point >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((code_point >> 6U) & 0x3FU)));
+    } else {
+        out.push_back(static_cast<char>(0xF0U | (code_point >> 18U)));
+        out.push_back(static_cast<char>(0x80U | ((code_point >> 12U) & 0x3FU)));
         out.push_back(static_cast<char>(0x80U | ((code_point >> 6U) & 0x3FU)));
     }
     out.push_back(static_cast<char>(0x80U | (code_point & 0x3FU)));
@@ -1158,4 +1162,72 @@ TEST(RenderText, ZeroLengthSpanAtTheEndOfALongLineShowsTheLastCells) {
     // The window starts 80 cells before the end, so it holds the last 80 cells and no dots follow.
     EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 1000, .end = 1000})),
               snippet_output(1001, "..." + std::string(80, 'a'), std::string(83, ' ') + "^"));
+}
+
+TEST(RenderText, SpanOnALaterLineAfterA500ByteLineStartsAtItsOwnFirstByte) {
+    nex::SourceMap map;
+    // Line 1 is 500 bytes and ends in an LF. Line 2 is 300 bytes, from byte 501 to byte 800.
+    const auto file =
+        map.add("w.nex", std::string(500, 'a') + "\n" + std::string(300, 'b') + "\n").value();
+
+    // Byte 511 is cell 10 of line 2. The cut is 328 bytes before it, inside line 1, so the search
+    // finds the LF there and that LF starts the line.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 511, .end = 512})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:2:11\n"
+              "  |\n"
+              "2 | " +
+                  std::string(240, 'b') +
+                  "...\n"
+                  "  | " +
+                  std::string(10, ' ') + "^\n");
+
+    // Byte 600 is cell 99 of line 2. Its window starts 80 cells before it, at byte 520.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 600, .end = 601})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:2:100\n"
+              "  |\n"
+              "2 | ..." +
+                  std::string(240, 'b') +
+                  "...\n"
+                  "  | " +
+                  std::string(83, ' ') + "^\n");
+}
+
+TEST(RenderText, FileStartingWithLineFeedAndSpanAtOffsetZeroShowsAnEmptyCodeLine) {
+    nex::SourceMap map;
+    // The first line is empty and its end is found at byte 0. The end is not moved back over a CR
+    // in front of it, because there is no byte before the line to read.
+    const auto file = map.add("l.nex", "\nab\n").value();
+
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 0, .end = 1})),
+              "error[NX0101]: malformed token\n"
+              " --> l.nex:1:1\n"
+              "  |\n"
+              "1 |\n"
+              "  | ^\n");
+}
+
+TEST(RenderText, WindowThroughFourByteCharactersKeepsEveryCellWhole) {
+    nex::SourceMap map;
+    const std::string emoji = utf8_of(0x1F600U);
+    // 100 emoji of four bytes each, an x at byte 400, then 200 more emoji and an LF.
+    const auto file =
+        map.add("w.nex", repeated(emoji, 100) + "x" + repeated(emoji, 200) + "\n").value();
+
+    // The span is the first emoji after the x, at byte 401 and column 102. The window starts 80
+    // cells before the span, at the emoji at byte 84. The search starts at byte 73, one byte into
+    // an emoji, and skips the bytes that finish it. The output is the same either way, so this test
+    // pins the four-byte cell budget (kBytesBefore and kBytesAfter with kMaxCellBytes = 4), which
+    // kMaxCellBytes = 3 changes. The skip loop's lower bound has no observable effect and is not
+    // tested.
+    EXPECT_EQ(render_one(map, malformed_at(nex::Span{.file = file, .begin = 401, .end = 402})),
+              "error[NX0101]: malformed token\n"
+              " --> w.nex:1:102\n"
+              "  |\n"
+              "1 | ..." +
+                  repeated(emoji, 79) + "x" + repeated(emoji, 160) +
+                  "...\n"
+                  "  | " +
+                  std::string(83, ' ') + "^\n");
 }

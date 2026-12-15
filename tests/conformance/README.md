@@ -6,9 +6,9 @@ Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `c
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
 - Checker: `tools/corpus_lint.cpp` (entry point) and `tools/corpus_lint.hpp` (shared implementation, not built on its own). Its test: `tools/corpus_lint_test.cpp`. Fixtures: `tools/fixtures/`.
 
-## Hand build until slice 2
+## Hand build without CMake
 
-Slice 2 replaces these commands with CMake and CTest. Run them from the repository root, in a shell where the MSVC environment is set up (a Developer Command Prompt, or a shell after `vcvars64.bat` has run).
+The current build is CMake and CTest, which build and run this test and the checker. These commands are the standalone path, with no CMake. Run them from the repository root, in a shell where the MSVC environment is set up (a Developer Command Prompt, or a shell after `vcvars64.bat` has run).
 
 The tool follows the [C++ coding standard](../../docs/contracts/cpp-style.md), so every build uses its strict warning set with warnings as errors, and the language level is C++23 with extensions off. MSVC 19.51 has no `/std:c++23`: use `/std:c++23preview`, because `/std:c++latest` selects the C++26 draft. The test commands also define the standard library's own checks: `_MSVC_STL_HARDENING=1` for the MSVC library, which defaults the macro to 0, and `_GLIBCXX_ASSERTIONS` for libstdc++. With them an out-of-range `operator[]` stops the program. Define both flag sets once per shell:
 
@@ -28,6 +28,7 @@ build\conformance\corpus_lint_test.exe
 Build and run the test with clang-cl. Put the LLVM `bin` directory on PATH first.
 
 ```bat
+if not exist build\conformance mkdir build\conformance
 clang-cl /nologo /std:c++23preview /EHsc /MD /D_MSVC_STL_HARDENING=1 %CLANGCL_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint_test_clang.exe tests\conformance\tools\corpus_lint_test.cpp
 build\conformance\corpus_lint_test_clang.exe
 ```
@@ -35,6 +36,7 @@ build\conformance\corpus_lint_test_clang.exe
 Build the checker and run it on a corpus:
 
 ```bat
+if not exist build\conformance mkdir build\conformance
 cl /nologo /std:c++23preview /EHsc /MD %MSVC_WARN% /Fo:build\conformance\ /Fe:build\conformance\corpus_lint.exe tests\conformance\tools\corpus_lint.cpp
 build\conformance\corpus_lint.exe tests\conformance docs\contracts\diagnostic-codes.md
 ```
@@ -58,7 +60,7 @@ Both checks are part of every C++ step. `.clang-format` and `.clang-tidy` are at
 clang-format --dry-run --Werror tests/conformance/tools/corpus_lint.cpp tests/conformance/tools/corpus_lint.hpp tests/conformance/tools/corpus_lint_test.cpp
 ```
 
-clang-tidy needs the MSVC and Windows SDK header paths. Run it in the same shell where `vcvars64.bat` has run, so that `INCLUDE` is set, and pass the compile line after `--`. `--driver-mode=cl` makes clang-tidy parse it like a `clang-cl` command, and the options are the ones the builds above use. There is no `compile_commands.json` until slice 2, which exports one for `clang-tidy -p`.
+clang-tidy needs the MSVC and Windows SDK header paths. Run it in the same shell where `vcvars64.bat` has run, so that `INCLUDE` is set, and pass the compile line after `--`. `--driver-mode=cl` makes clang-tidy parse it like a `clang-cl` command, and the options are the ones the builds above use. CMake exports a `compile_commands.json` for `clang-tidy -p` (since slice 2); this command passes the compile line instead.
 
 ```bat
 clang-tidy tests\conformance\tools\corpus_lint.cpp tests\conformance\tools\corpus_lint.hpp tests\conformance\tools\corpus_lint_test.cpp -- --driver-mode=cl /std:c++23preview /EHsc /Zc:__cplusplus

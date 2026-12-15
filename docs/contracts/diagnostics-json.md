@@ -55,7 +55,7 @@ A file is at most 4294967295 bytes, so `offset` is at most 4294967295. `line` an
 
 - `schema_version` is the integer 1. Any change to the shape of the document, including an added field, makes it 2. A client compares it for equality and refuses a version it does not know.
 - Every object has exactly the members the schema lists. `related` is always an array and `help` is always present, as a string or `null`.
-- `location.path` is the path as the user gave it, or `null` when the span could not be resolved. `location.range` is `null` when the diagnostic is about a file as a whole (an unreadable file) or when the span could not be resolved.
+- `location.path` is the path as the user gave it, or `null` when the span could not be resolved. `location.range` is `null` when the diagnostic is about a file as a whole (an unreadable file) or when the span could not be resolved. The schema requires `range` to be `null` whenever `path` is `null`.
 - Strings are valid UTF-8. A byte in a message or path that is not valid UTF-8 is written as U+FFFD, and the characters below U+0020 and DEL are escaped, so the document is always valid JSON. Other characters, C1 controls and bidirectional controls included, are written as they are: JSON is data, and a tool that shows a string from it on a terminal must sanitise it as the text form does.
 - Diagnostics are listed in the order the checker reports them. A check with no problems gives `"diagnostics": []`.
 
@@ -93,7 +93,7 @@ A long line is shown through a window: the 80 cells before the range, the range,
 
 Arguments are exactly `nex check <file>` or `nex check --json <file>`. Any other form is a usage error: a missing command, an unknown command, no file, more than one file, `--json` twice, `--json` after the file, or any other argument that starts with `-`, so a file called `-x` is written `./-x` (there is no `--` terminator in slice 2). The path is passed through as given and is the `path` of the diagnostics.
 
-Known limit on Windows in slice 2: the path is read through the process's ANSI code page, so a path with characters that page cannot show is rewritten or cannot be opened, and the `path` in a diagnostic is not always the bytes the user typed. Giving `nex.exe` a UTF-8 code page manifest is the planned fix and is not part of slice 2. The reason text of NX0001 is the operating system's own message and may not be UTF-8 on Windows. Bytes that are not valid UTF-8 in either are shown as U+FFFD.
+Known limit on Windows in slice 2: the path argument is read through the process's ANSI code page, by an explicit conversion (`MultiByteToWideChar` with `CP_ACP` and `MB_ERR_INVALID_CHARS`, in `nex::native_path`), so it is the same under the MSVC standard library and libstdc++. A byte that the page cannot map makes the file unreadable and gives NX0001, with the system's reason. The `path` in a diagnostic is always the argument bytes, never the converted text. A path with a character outside the active code page cannot be given at all, because the argument itself was already rewritten when the process started. Giving `nex.exe` a UTF-8 code page manifest is the planned fix and is not part of slice 2. The reason text of NX0001 is the operating system's own message and may not be UTF-8 on Windows. Bytes that are not valid UTF-8 in either are shown as U+FFFD.
 
 In slice 2 the checker only reads the file and checks that it is valid UTF-8, so the document is empty for a readable, well-formed file.
 

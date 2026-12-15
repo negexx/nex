@@ -1,16 +1,19 @@
 # The checker's logic lives in nex_cli, so that the unit tests call it without a process. main.cpp
-# is the thin process boundary around it. The one platform-specific file is picked here rather
-# than by a macro in the sources: Windows sets binary mode on the standard streams, POSIX has no
-# text mode.
-add_library(nex_cli STATIC check.cpp)
-target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(nex_cli PUBLIC nex_support nex_options)
-
+# is the thin process boundary around it. The platform-specific files are picked here rather
+# than by a macro in the sources: Windows sets binary mode on the standard streams and converts a
+# path argument from the active code page, POSIX has no text mode and takes the bytes as the path.
+# The path file is part of nex_cli because check.cpp calls it, and check_command_test links nex_cli.
 if(WIN32)
     set(nex_stdio_mode stdio_mode_windows.cpp)
+    set(nex_native_path native_path_windows.cpp)
 else()
     set(nex_stdio_mode stdio_mode_posix.cpp)
+    set(nex_native_path native_path_posix.cpp)
 endif()
+
+add_library(nex_cli STATIC check.cpp ${nex_native_path})
+target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(nex_cli PUBLIC nex_support nex_options)
 
 add_executable(nex main.cpp ${nex_stdio_mode})
 target_link_libraries(nex PRIVATE nex_cli nex_options)

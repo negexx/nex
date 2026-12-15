@@ -43,3 +43,12 @@ indent_style = unset
 indent_size = unset
 insert_final_newline = unset
 trim_trailing_whitespace = false
+
+# End-to-end fixtures keep their exact bytes too. invalid_utf8.nex is invalid UTF-8 on purpose.
+[tests/e2e/fixtures/**]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = false

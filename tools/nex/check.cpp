@@ -1,5 +1,6 @@
 #include "nex/check.hpp"
 
+#include "nex/native_path.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"
@@ -207,9 +208,13 @@ struct CheckedFile {
 // file larger than limit bytes is reported without being read.
 [[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit) {
     CheckedFile checked;
-    const fs::path file{path};
+    const std::expected<fs::path, std::error_code> file = native_path(path);
+    if (!file) {
+        checked.diagnostics.push_back(cannot_read(path, file.error().message()));
+        return checked;
+    }
     std::error_code error;
-    const fs::file_status status = fs::status(file, error);
+    const fs::file_status status = fs::status(*file, error);
     if (error) {
         checked.diagnostics.push_back(cannot_read(path, error.message()));
         return checked;
@@ -227,7 +232,7 @@ struct CheckedFile {
         return checked;
     }
     errno = 0;
-    std::ifstream input{file, std::ios::binary};
+    std::ifstream input{*file, std::ios::binary};
     if (!input.is_open()) {
         checked.diagnostics.push_back(cannot_read(path, last_error().message()));
         return checked;
