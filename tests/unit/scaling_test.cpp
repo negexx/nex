@@ -920,6 +920,16 @@ TEST(ScalingNested, EachShapeIsLinearInTheFileAtDepth64) {
                          inner, measures.back().tokens, steps_per_token(measures.back()));
         }
         expect_no_problems(same_rate_problems(measures));
+        // The slope too: the cursor steps against the tokens, the units of the three sizes. The
+        // steps of a shape of the table are linear in the tokens, so the marginal cost agrees
+        // within 5%.
+        Counts steps{};
+        Counts tokens{};
+        for (std::size_t index = 0; index < measures.size(); ++index) {
+            steps.at(index) = measures.at(index).cursor_steps;
+            tokens.at(index) = measures.at(index).tokens;
+        }
+        expect_no_problems(slope_problems(shape_name(shape), steps, tokens));
     }
 }
 
