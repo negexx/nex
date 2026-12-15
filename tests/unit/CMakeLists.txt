@@ -148,3 +148,11 @@ nex_add_frontend_test(recovery_fuzz_test recovery_fuzz_test.cpp program_generato
 target_link_libraries(recovery_fuzz_test PRIVATE nex_syntax_test_support
     nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
 unset(nex_frontend_test_labels)
+
+# Linear work of the recovery on error-dense input (slice 3, step 10c): families of errors, and the
+# nested-failure family with its multiplier per depth.
+# The flat families parse files of up to 270,000 tokens, so it is slow in a Debug build.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(recovery_scaling_test recovery_scaling_test.cpp)
+target_link_libraries(recovery_scaling_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
