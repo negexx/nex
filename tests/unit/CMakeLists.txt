@@ -166,3 +166,10 @@ target_link_libraries(depth_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
 nex_add_frontend_test(depth_inventory_test depth_inventory_test.cpp)
 target_link_libraries(depth_inventory_test PRIVATE nex_syntax_test_support)
+
+# The scaling gate (slice 3, step 14a): the generated families at 200, 2,000 and 20,000 units, the
+# work counters against the 1.5 ratio and the 5% slope, and the nested shapes beyond if/else.
+# parse_properties.hpp gives the shared bounds, and it needs the JSON schema validator to link.
+nex_add_frontend_test(scaling_test scaling_test.cpp)
+target_link_libraries(scaling_test PRIVATE nex_syntax_test_support nlohmann_json::nlohmann_json
+    nlohmann_json_schema_validator::validator)
