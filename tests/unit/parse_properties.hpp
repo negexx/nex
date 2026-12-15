@@ -132,16 +132,11 @@ inline void check_error_nodes(const nex::ParseResult& first, std::span<const nex
     }
 }
 
-// The line breaks of a text, as the lexer sees them: each LF, and each CR that no LF follows. A CR
-// LF is one. The lexer's recovery breaks (rule R) are at most this many.
+// The line breaks of a text, as the lexer sees them: the LF bytes (a CR LF is one, ended by its
+// LF). A CR that no LF follows is a malformed token, not a line break. The lexer's recovery breaks
+// (rule R) are at most this many.
 [[nodiscard]] inline std::uint64_t line_breaks_of(std::string_view text) noexcept {
-    std::uint64_t breaks = 0;
-    for (std::size_t index = 0; index < text.size(); ++index) {
-        const bool lone_cr =
-            text[index] == '\r' && (index + 1 == text.size() || text[index + 1] != '\n');
-        breaks += (text[index] == '\n' || lone_cr) ? 1U : 0U;
-    }
-    return breaks;
+    return static_cast<std::uint64_t>(std::ranges::count(text, '\n'));
 }
 
 inline void check_recovery_breaks(std::string_view text, const nex::LexStats& stats,
@@ -328,10 +323,12 @@ private:
 // whatever its hash; json_render_test.cpp checks the schema against the shapes of the renderer.
 constexpr std::uint64_t kSchemaSample = 8;
 
-[[nodiscard]] constexpr std::uint64_t fnv1a_of(std::string_view text) noexcept {
-    constexpr std::uint64_t kOffsetBasis = 0xCBF29CE484222325ULL;
+constexpr std::uint64_t kFnvOffsetBasis = 0xCBF29CE484222325ULL;
+
+// The FNV-1a hash of the bytes, continuing from `hash` (the offset basis for a first text).
+[[nodiscard]] constexpr std::uint64_t fnv1a_of(std::string_view text,
+                                               std::uint64_t hash = kFnvOffsetBasis) noexcept {
     constexpr std::uint64_t kPrime = 0x100000001B3ULL;
-    std::uint64_t hash = kOffsetBasis;
     for (const char character : text) {
         hash = (hash ^ static_cast<unsigned char>(character)) * kPrime;
     }

@@ -60,6 +60,7 @@
 #include <print>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -111,6 +112,10 @@ constexpr std::size_t kMostBytes = 120;
 // about twice as many).
 constexpr std::size_t kLeastWithErrorNodes = kInputsPerPart * 30 / 100;
 constexpr std::size_t kLeastWithTwoRegions = 250;
+// And in each family: a diagnostic in at least this percentage of its inputs, an error node in at
+// least the second percentage for the families made of tokens.
+constexpr std::size_t kLeastDiagnosticsPercent = 20;
+constexpr std::size_t kLeastErrorNodesPercent = 50;
 // The codes that some input must give (NX0104 needs 257 levels, which no soup has).
 constexpr std::array<std::uint16_t, 3> kCodesReached{101, 102, 103};
 
@@ -239,19 +244,19 @@ constexpr std::string_view kByteOrderMark{"\xEF\xBB\xBF"};
 }
 
 // The text of each token of a source, but the line breaks and the end of the file, in order.
-[[nodiscard]] std::vector<std::string> token_texts(const std::string& text) {
-    const nex_test::Fixture fixture = nex_test::make_fixture(text);
+[[nodiscard]] std::vector<std::string> token_texts(std::string_view text) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{text});
     const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
     std::vector<std::string> words;
     for (const nex::Token& token : lexed.tokens) {
         if (token.kind != nex::TokenKind::nl && token.kind != nex::TokenKind::eof) {
-            words.emplace_back(text, token.begin, token.end - token.begin);
+            words.emplace_back(text.substr(token.begin, token.end - token.begin));
         }
     }
     return words;
 }
 
-template <typename Element> void shuffle(std::vector<Element>& elements, Rng& rng) {
+template <typename Element> void fisher_yates(std::vector<Element>& elements, Rng& rng) {
     for (std::size_t index = elements.size(); index > 1; --index) {
         std::swap(elements.at(index - 1), elements.at(below(rng, index)));
     }
@@ -280,14 +285,14 @@ template <typename Element>
 }
 
 // The tokens of a source, one by one, in random order.
-[[nodiscard]] std::string shuffled_tokens(const std::string& source, Rng& rng) {
+[[nodiscard]] std::string shuffled_tokens(std::string_view source, Rng& rng) {
     std::vector<std::string> words = window_of(token_texts(source), kMostWindowTokens, rng);
-    shuffle(words, rng);
+    fisher_yates(words, rng);
     return joined_words(words, rng);
 }
 
 // The tokens of a source in runs of one to six, the runs in random order: valid-shaped pieces.
-[[nodiscard]] std::string shuffled_runs(const std::string& source, Rng& rng) {
+[[nodiscard]] std::string shuffled_runs(std::string_view source, Rng& rng) {
     const std::vector<std::string> words = window_of(token_texts(source), kMostWindowTokens, rng);
     std::vector<std::string> runs;
     for (std::size_t at = 0; at < words.size();) {
@@ -299,7 +304,7 @@ template <typename Element>
         runs.push_back(std::move(run));
         at += length;
     }
-    shuffle(runs, rng);
+    fisher_yates(runs, rng);
     std::string text;
     for (const std::string& run : runs) {
         text += run;
@@ -307,21 +312,21 @@ template <typename Element>
     return text;
 }
 
-[[nodiscard]] std::vector<std::string> lines_of(const std::string& text) {
+[[nodiscard]] std::vector<std::string> lines_of(std::string_view text) {
     std::vector<std::string> lines;
     for (std::size_t at = 0; at < text.size();) {
         const std::size_t end = text.find('\n', at);
         const std::size_t stop = end == std::string::npos ? text.size() : end;
-        lines.emplace_back(text, at, stop - at);
+        lines.emplace_back(text.substr(at, stop - at));
         at = stop + 1;
     }
     return lines;
 }
 
 // Whole lines of a source, shuffled, each dropped or copied now and then.
-[[nodiscard]] std::string shuffled_lines(const std::string& source, Rng& rng) {
+[[nodiscard]] std::string shuffled_lines(std::string_view source, Rng& rng) {
     std::vector<std::string> lines = window_of(lines_of(source), kMostLines, rng);
-    shuffle(lines, rng);
+    fisher_yates(lines, rng);
     std::string text;
     for (const std::string& line : lines) {
         const std::size_t dice = below(rng, 8);
@@ -336,7 +341,10 @@ template <typename Element>
 
 // ----- The sources of the shuffles -----
 
-// The files of tests/conformance, sorted by path (the order of a directory is not specified).
+// The files of tests/conformance, sorted by path (the order of a directory is not specified). The
+// shuffled-corpus family, and the shuffled lines that draw from a corpus file, depend on these
+// files: a new file or a changed one re-rolls those inputs (and the digest of the first inputs,
+// below), so the digest is re-recorded on purpose then.
 [[nodiscard]] const std::vector<std::string>& corpus_texts() {
     static const std::vector<std::string> texts = [] {
         std::vector<std::filesystem::path> paths;
@@ -349,9 +357,13 @@ template <typename Element>
         std::ranges::sort(paths);
         std::vector<std::string> files;
         for (const std::filesystem::path& path : paths) {
-            if (std::optional<std::string> text = nex_test::read_file_text(path)) {
-                files.push_back(std::move(*text));
+            std::optional<std::string> text = nex_test::read_file_text(path);
+            if (!text.has_value()) {
+                // A file that cannot be read would silently change every input of the shuffled
+                // corpus family, so the run stops here.
+                throw std::runtime_error("cannot read the corpus file " + path.string());
             }
+            files.push_back(std::move(*text));
         }
         return files;
     }();
@@ -398,7 +410,7 @@ constexpr std::array<std::string_view, kFamilyCount> kFamilyNames{
 };
 
 // The family of each input by its index: twenty entries that repeat, so that each family is spread
-// over the whole run (2,000 + 3,000 + 5,000 + 4,000 + 2,500 + 3,500 inputs).
+// over the whole run (2,000 + 3,000 + 5,000 + 4,000 + 2,000 + 4,000 inputs).
 constexpr std::array kPlan{
     Family::random_bytes,    Family::token_soup,        Family::shuffled_programs,
     Family::weird_bytes,     Family::shuffled_lines,    Family::token_soup,
@@ -571,8 +583,8 @@ void print_seen(std::uint32_t part, const Seen& seen) {
     std::println("recovery fuzz, part {} of {}: {} inputs, seed NEX-FUZZ", part + 1, kParts,
                  kInputsPerPart);
     std::println("  diagnostics per input: 0: {}, 1: {}, 2: {}, 3 or more: {}",
-                 seen.by_diagnostics[0], seen.by_diagnostics[1], seen.by_diagnostics[2],
-                 seen.by_diagnostics[3]);
+                 seen.by_diagnostics.at(0), seen.by_diagnostics.at(1), seen.by_diagnostics.at(2),
+                 seen.by_diagnostics.at(3));
     std::println("  inputs with error nodes: {} ({:.1f}%), with 2 or more regions: {}, with "
                  "recovery breaks of the lexer: {}",
                  seen.with_error_nodes,
@@ -624,16 +636,36 @@ void expect_the_counts_reach_the_recovery(const Seen& seen) {
         std::ranges::all_of(seen.by_diagnostics, [](std::size_t bucket) { return bucket > 0; }));
 }
 
-void expect_every_family_and_code_is_reached(Seen& seen) {
-    for (const std::uint16_t code : kCodesReached) {
-        EXPECT_GT(seen.with_code[code], 0U) << code;
-    }
+// The families whose text is made of tokens or of the lines of programs: most of their inputs have
+// error nodes. The two families of bytes need not.
+[[nodiscard]] constexpr bool is_made_of_tokens(std::size_t family) noexcept {
+    return family != std::to_underlying(Family::random_bytes) &&
+           family != std::to_underlying(Family::weird_bytes);
+}
+
+// Every family reaches a diagnostic in at least 20% of its inputs, and each family made of tokens
+// an error node in at least half.
+void expect_every_family_reaches_the_recovery(const Seen& seen) {
     for (std::size_t family = 0; family < kFamilyCount; ++family) {
-        EXPECT_GT(seen.by_family.at(family).with_diagnostics, 0U) << kFamilyNames.at(family);
+        const FamilySeen& one = seen.by_family.at(family);
+        EXPECT_GE(one.with_diagnostics * 100, one.inputs * kLeastDiagnosticsPercent)
+            << kFamilyNames.at(family);
+        if (is_made_of_tokens(family)) {
+            EXPECT_GE(one.with_error_nodes * 100, one.inputs * kLeastErrorNodesPercent)
+                << kFamilyNames.at(family);
+        }
     }
 }
 
-void expect_the_run_is_not_vacuous(Seen& seen) {
+void expect_every_family_and_code_is_reached(const Seen& seen) {
+    for (const std::uint16_t code : kCodesReached) {
+        const auto found = seen.with_code.find(code);
+        EXPECT_TRUE(found != seen.with_code.end() && found->second > 0) << code;
+    }
+    expect_every_family_reaches_the_recovery(seen);
+}
+
+void expect_the_run_is_not_vacuous(const Seen& seen) {
     expect_the_counts_reach_the_recovery(seen);
     expect_every_family_and_code_is_reached(seen);
 }
@@ -680,6 +712,7 @@ TEST(RecoveryFuzz, TheFourthFiveThousandInputsKeepEveryPropertyOfTheParser) {
 // ----- The inputs themselves -----
 
 TEST(RecoveryFuzzInputs, TheSameSeedGivesTheSameInputs) {
+    ASSERT_FALSE(corpus_texts().empty());
     Rng first = make_rng(0);
     Rng second = make_rng(0);
     for (std::size_t index = 0; index < 500; ++index) {
@@ -694,6 +727,22 @@ TEST(RecoveryFuzzInputs, TheSameSeedGivesTheSameInputs) {
         different += input_at(index, elsewhere).text == input_at(index, again).text ? 0U : 1U;
     }
     EXPECT_GT(different, 150U);
+}
+
+// The first twenty inputs of part 0, hashed, with the same chain of FNV-1a as the pin of the
+// generator in generated_program_test.cpp. The inputs use only std::mt19937_64, std::seed_seq and
+// remainders, so the same number is expected from every compiler and standard library; a difference
+// between the presets is a portability bug of the fuzz, and an edit of the families, the pieces or
+// the plan, of the generated programs (they are the source of the shuffles) or of the files of
+// tests/conformance changes it on purpose.
+TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
+    ASSERT_FALSE(corpus_texts().empty());
+    Rng rng = make_rng(0);
+    std::uint64_t hash = nex_test::kFnvOffsetBasis;
+    for (std::size_t index = 0; index < 20; ++index) {
+        hash = nex_test::fnv1a_of(input_at(index, rng).text, hash);
+    }
+    EXPECT_EQ(hash, 0xc6268568cadeddddULL) << std::format("{:#x}", hash);
 }
 
 // The pieces cover every kind of token of the lexer (the line break and the end of the file are
@@ -731,17 +780,28 @@ struct BytesSeen {
     bool lf = false;
 };
 
+// Whether a CR has no LF after it.
+[[nodiscard]] bool has_lone_cr(std::string_view text) {
+    for (std::size_t at = text.find('\r'); at != std::string_view::npos;
+         at = text.find('\r', at + 1)) {
+        if (!text.substr(at + 1).starts_with('\n')) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void note_bytes(std::string_view text, BytesSeen& seen) {
     seen.not_utf8 = seen.not_utf8 || nex::first_invalid_utf8(text).has_value();
     seen.nul = seen.nul || text.contains(kNul);
     seen.bom_inside = seen.bom_inside || text.find(kByteOrderMark, 1) != std::string::npos;
     seen.crlf = seen.crlf || text.contains("\r\n");
-    const auto lfs = static_cast<std::uint64_t>(std::ranges::count(text, '\n'));
-    seen.lone_cr = seen.lone_cr || nex_test::line_breaks_of(text) > lfs;
-    seen.lf = seen.lf || lfs > 0;
+    seen.lone_cr = seen.lone_cr || has_lone_cr(text);
+    seen.lf = seen.lf || text.contains('\n');
 }
 
 TEST(RecoveryFuzzInputs, TheInputsHoldTheBytesTheFamiliesPromise) {
+    ASSERT_FALSE(corpus_texts().empty());
     BytesSeen seen;
     for (std::uint32_t part = 0; part < kParts; ++part) {
         Rng rng = make_rng(part);
@@ -850,7 +910,9 @@ TEST(RecoveryFuzzHarness, MoreRecoveryBreaksThanLineBreaksAreReported) {
     EXPECT_TRUE(analysis.problems.empty());
     nex_test::check_recovery_breaks("a\nb", nex::LexStats{.recovery_breaks = 2}, analysis);
     EXPECT_TRUE(reports(analysis, "2 recovery breaks for 1 line breaks"));
-    EXPECT_EQ(nex_test::line_breaks_of("a\r\nb\rc\nd\r"), 4U);
+    // A CR LF is one line break (its LF); a CR that no LF follows is a malformed token.
+    EXPECT_EQ(nex_test::line_breaks_of("a\r\nb\rc\nd\r"), 2U);
+    EXPECT_EQ(nex_test::line_breaks_of("\r\r"), 0U);
 }
 
 TEST(RecoveryFuzzHarness, DiagnosticsOutOfOrderOrOutsideTheTextAreReported) {
