@@ -1,0 +1,930 @@
+// The inventory of the recursive functions of the parser (slice 3, step 11).
+//
+// THIS IS A SOURCE SCAN. It reads compiler/frontend/parser.cpp as text and compares what it finds
+// with the two machine-readable tables of compiler/frontend/parser_depth.hpp:
+//   kSuppressedFunctions  each function that carries the misc-no-recursion suppression, with the
+//                         DepthSite whose guard bounds its cycle;
+//   kDepthSites           each DepthSite value.
+// What the scan counts, by line and never by substring:
+//   - a suppression is a line whose `//` comment is a clang-tidy suppression (the NEXTLINE form, or
+//     the form for its own line; the BEGIN and END forms are refused) with misc-no-recursion in its
+//     check list. The function is the identifier before the first `(` on the line below, or on the
+//     same line for the form for its own line;
+//   - a guard construction is a line whose code (comments and the contents of string and character
+//     literals removed) holds the word DepthGuard followed by an optional name and `{` or `(`, and
+//     the site is the identifier after `DepthSite::` on that line;
+//   - a function body runs from the signature line to the brace that closes it.
+// It requires: every suppressed function is in kSuppressedFunctions and the other way round (so the
+// two counts are equal); every DepthSite has a guard and every guard names a DepthSite; every guard
+// is inside a suppressed function (a recursive one: only those take a guard); and, by the calls
+// between the suppressed functions that the scan sees, no cycle of them is without a function that
+// holds a guard. A recursive function that is added with a suppression and no row, or a row and no
+// guard, fails here.
+//
+// What it cannot see: a recursive function with NO suppression. misc-no-recursion reports it, and
+// the gate for that case is clang-tidy (`tidy`), which this test does not replace. The scan also
+// cannot tell that a guard sits on the path that recurses, so the call check is only as good as the
+// rule that a function that holds a guard is bounded by it.
+//
+// The scanner takes text, not a path, so the tests of the scanner itself feed it synthetic source.
+#include "file_text.hpp"
+#include "frontend/parser_depth.hpp"
+#include "parse_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using nex::DepthSite;
+using nex::SuppressedFunction;
+
+constexpr std::string_view kNoRecursion = "misc-no-recursion";
+// The word that starts a clang-tidy suppression. It is written in two pieces so that clang-tidy
+// does not read this file's own text as a suppression, and the same holds for the synthetic sources
+// below, which spell it SUPPRESS and have it put in place by realize().
+constexpr std::string_view kMarker = "NO"
+                                     "LINT";
+constexpr std::string_view kGuardWord = "DepthGuard";
+constexpr std::string_view kSitePrefix = "DepthSite::";
+
+[[nodiscard]] constexpr std::string_view site_name(DepthSite site) noexcept {
+    switch (site) {
+        case DepthSite::type:
+            return "type";
+        case DepthSite::expression:
+            return "expression";
+        case DepthSite::prefix:
+            return "prefix";
+        case DepthSite::block:
+            return "block";
+        case DepthSite::pattern:
+            return "pattern";
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] constexpr bool is_identifier_char(char character) noexcept {
+    return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+           (character >= '0' && character <= '9') || character == '_';
+}
+
+// ----- Reading lines -----
+
+// A line of source split into its code and its `//` comment. The contents of string and character
+// literals are not code, and a block comment is neither.
+struct Parts {
+    std::string code;
+    std::string comment;
+};
+
+[[nodiscard]] bool opens_literal(std::string_view line, std::size_t index) noexcept {
+    if (line[index] == '"') {
+        return true;
+    }
+    // A quote after a digit is a digit separator (100'000), not a character literal.
+    const bool after_digit = index > 0 && line[index - 1] >= '0' && line[index - 1] <= '9';
+    return line[index] == '\'' && !after_digit;
+}
+
+// The index after the literal that opens at index.
+[[nodiscard]] std::size_t after_literal(std::string_view line, std::size_t index) noexcept {
+    const char quote = line[index];
+    std::size_t cursor = index + 1;
+    while (cursor < line.size() && line[cursor] != quote) {
+        cursor += line[cursor] == '\\' ? 2 : 1;
+    }
+    return std::min(cursor + 1, line.size());
+}
+
+class LineReader {
+public:
+    [[nodiscard]] Parts read(std::string_view line) {
+        Parts parts;
+        std::size_t index = 0;
+        while (index < line.size()) {
+            if (in_block_comment_) {
+                const std::size_t end = line.find("*/", index);
+                in_block_comment_ = end == std::string_view::npos;
+                index = in_block_comment_ ? line.size() : end + 2;
+            } else if (line.substr(index).starts_with("//")) {
+                parts.comment.assign(line.substr(index + 2));
+                break;
+            } else if (line.substr(index).starts_with("/*")) {
+                in_block_comment_ = true;
+                index += 2;
+            } else if (opens_literal(line, index)) {
+                parts.code += "\"\"";
+                index = after_literal(line, index);
+            } else {
+                parts.code += line[index];
+                ++index;
+            }
+        }
+        return parts;
+    }
+
+private:
+    bool in_block_comment_ = false;
+};
+
+[[nodiscard]] std::vector<Parts> read_lines(std::string_view text) {
+    std::vector<Parts> lines;
+    LineReader reader;
+    for (const auto piece : text | std::views::split('\n')) {
+        std::string_view line{piece};
+        if (line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
+        lines.push_back(reader.read(line));
+    }
+    return lines;
+}
+
+// ----- What a line says -----
+
+enum class Suppress { none, same_line, next_line, block };
+
+// What a comment says about misc-no-recursion: a suppression for its own line or for the next one,
+// or a block form, with the check in the list. A suppression of another check, or with no list,
+// says nothing here.
+[[nodiscard]] Suppress suppression_in(std::string_view comment) {
+    const std::size_t at = comment.find(kMarker);
+    if (at == std::string_view::npos) {
+        return Suppress::none;
+    }
+    const std::string_view rest = comment.substr(at + kMarker.size());
+    const std::size_t open = rest.find('(');
+    const std::size_t close = rest.find(')');
+    if (open == std::string_view::npos || close == std::string_view::npos || close < open ||
+        !rest.substr(open, close - open).contains(kNoRecursion)) {
+        return Suppress::none;
+    }
+    const std::string_view kind = rest.substr(0, open);
+    if (kind.empty()) {
+        return Suppress::same_line;
+    }
+    return kind == "NEXTLINE" ? Suppress::next_line : Suppress::block;
+}
+
+// The identifier before the first `(` of the code of a line: the name of the function whose
+// signature it is, or empty.
+[[nodiscard]] std::string signature_name(std::string_view code) {
+    const std::size_t paren = code.find('(');
+    if (paren == std::string_view::npos) {
+        return {};
+    }
+    std::size_t end = paren;
+    while (end > 0 && code[end - 1] == ' ') {
+        --end;
+    }
+    std::size_t begin = end;
+    while (begin > 0 && is_identifier_char(code[begin - 1])) {
+        --begin;
+    }
+    return std::string{code.substr(begin, end - begin)};
+}
+
+// The position of the word in the code at or after from, or npos: not part of a longer name.
+[[nodiscard]] std::size_t find_word(std::string_view code, std::string_view word,
+                                    std::size_t from) noexcept {
+    for (std::size_t at = code.find(word, from); at != std::string_view::npos;
+         at = code.find(word, at + 1)) {
+        const bool starts = at == 0 || !is_identifier_char(code[at - 1]);
+        const std::size_t after = at + word.size();
+        if (starts && (after >= code.size() || !is_identifier_char(code[after]))) {
+            return at;
+        }
+    }
+    return std::string_view::npos;
+}
+
+// Whether what follows the word DepthGuard (from, the index after it) is a construction: an
+// optional name, then `{` or `(`.
+[[nodiscard]] bool is_construction(std::string_view code, std::size_t from) noexcept {
+    std::size_t cursor = from;
+    const auto skip_spaces = [&] {
+        while (cursor < code.size() && code[cursor] == ' ') {
+            ++cursor;
+        }
+    };
+    skip_spaces();
+    while (cursor < code.size() && is_identifier_char(code[cursor])) {
+        ++cursor;
+    }
+    skip_spaces();
+    return cursor < code.size() && (code[cursor] == '{' || code[cursor] == '(');
+}
+
+// The site named after `DepthSite::` at or after from, or empty.
+[[nodiscard]] std::string site_after(std::string_view code, std::size_t from) {
+    const std::size_t at = code.find(kSitePrefix, from);
+    if (at == std::string_view::npos) {
+        return {};
+    }
+    const std::size_t begin = at + kSitePrefix.size();
+    std::size_t end = begin;
+    while (end < code.size() && is_identifier_char(code[end])) {
+        ++end;
+    }
+    return std::string{code.substr(begin, end - begin)};
+}
+
+// The names that the code calls: each identifier that is followed by `(`.
+[[nodiscard]] std::vector<std::string> called_names(std::string_view code) {
+    std::vector<std::string> names;
+    std::size_t index = 0;
+    while (index < code.size()) {
+        if (!is_identifier_char(code[index])) {
+            ++index;
+            continue;
+        }
+        const std::size_t begin = index;
+        while (index < code.size() && is_identifier_char(code[index])) {
+            ++index;
+        }
+        std::size_t next = index;
+        while (next < code.size() && code[next] == ' ') {
+            ++next;
+        }
+        if (next < code.size() && code[next] == '(') {
+            names.emplace_back(code.substr(begin, index - begin));
+        }
+    }
+    return names;
+}
+
+// ----- The scan -----
+
+struct Function {
+    std::string name;
+    // The lines of its signature and of the brace that ends its body.
+    std::size_t line = 0;
+    std::size_t last_line = 0;
+    // The guard constructions inside it, and the suppressed functions it calls.
+    std::size_t guards = 0;
+    std::vector<std::string> callees;
+};
+
+struct Guard {
+    std::string site;
+    std::size_t line = 0;
+    // The suppressed function that it is in, or empty.
+    std::string function;
+};
+
+struct Scan {
+    std::vector<Function> functions;
+    std::vector<Guard> guards;
+    // What the scan itself could not read: a suppression with no function under it, a guard with
+    // no site, a body that does not end.
+    std::vector<std::string> problems;
+};
+
+void find_suppressed_functions(const std::vector<Parts>& lines, Scan& scan) {
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        const Suppress kind = suppression_in(lines[index].comment);
+        if (kind == Suppress::none) {
+            continue;
+        }
+        if (kind == Suppress::block) {
+            scan.problems.push_back(std::format(
+                "line {}: a block suppression of misc-no-recursion is not supported", index + 1));
+            continue;
+        }
+        const std::size_t target = kind == Suppress::next_line ? index + 1 : index;
+        std::string name =
+            target < lines.size() ? signature_name(lines[target].code) : std::string{};
+        if (name.empty()) {
+            scan.problems.push_back(std::format(
+                "line {}: the misc-no-recursion suppression has no function signature on its "
+                "line or the line below",
+                index + 1));
+            continue;
+        }
+        scan.functions.push_back(Function{.name = std::move(name),
+                                          .line = target + 1,
+                                          .last_line = 0,
+                                          .guards = 0,
+                                          .callees = {}});
+    }
+}
+
+// Sets the last line of the body of the function: where the braces that it opened are closed.
+void find_body_end(const std::vector<Parts>& lines, Function& function,
+                   std::vector<std::string>& problems) {
+    std::ptrdiff_t depth = 0;
+    bool opened = false;
+    for (std::size_t index = function.line - 1; index < lines.size(); ++index) {
+        for (const char character : lines[index].code) {
+            depth += character == '{' ? 1 : 0;
+            depth -= character == '}' ? 1 : 0;
+            opened = opened || character == '{';
+        }
+        if (opened && depth <= 0) {
+            function.last_line = index + 1;
+            return;
+        }
+    }
+    problems.push_back(
+        std::format("{} (line {}): its body has no end", function.name, function.line));
+}
+
+// The suppressed function that holds the line: the innermost one, or none.
+[[nodiscard]] Function* enclosing_function(Scan& scan, std::size_t line) {
+    Function* found = nullptr;
+    for (Function& function : scan.functions) {
+        const bool inside = function.line <= line && line <= function.last_line;
+        if (inside && (found == nullptr || function.line > found->line)) {
+            found = &function;
+        }
+    }
+    return found;
+}
+
+void find_guards(const std::vector<Parts>& lines, Scan& scan) {
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        const std::string_view code = lines[index].code;
+        for (std::size_t at = find_word(code, kGuardWord, 0); at != std::string_view::npos;
+             at = find_word(code, kGuardWord, at + 1)) {
+            const std::size_t after = at + kGuardWord.size();
+            if (!is_construction(code, after)) {
+                continue;
+            }
+            Function* holder = enclosing_function(scan, index + 1);
+            if (holder != nullptr) {
+                ++holder->guards;
+            }
+            Guard guard{.site = site_after(code, after),
+                        .line = index + 1,
+                        .function = holder != nullptr ? holder->name : std::string{}};
+            if (guard.site.empty()) {
+                scan.problems.push_back(std::format(
+                    "line {}: a DepthGuard construction that names no DepthSite on its line",
+                    index + 1));
+            }
+            scan.guards.push_back(std::move(guard));
+        }
+    }
+}
+
+// Each suppressed function and the suppressed functions that its body calls (a call to its own
+// name on its signature line is the signature).
+void find_callees(const std::vector<Parts>& lines, Scan& scan) {
+    for (Function& function : scan.functions) {
+        bool signature_seen = false;
+        for (std::size_t line = function.line; line <= function.last_line; ++line) {
+            for (std::string& name : called_names(lines.at(line - 1).code)) {
+                const bool own_signature =
+                    line == function.line && name == function.name && !signature_seen;
+                signature_seen = signature_seen || own_signature;
+                const bool suppressed =
+                    std::ranges::contains(scan.functions, name, &Function::name);
+                if (!own_signature && suppressed &&
+                    !std::ranges::contains(function.callees, name)) {
+                    function.callees.push_back(std::move(name));
+                }
+            }
+        }
+    }
+}
+
+[[nodiscard]] Scan scan_source(std::string_view text) {
+    const std::vector<Parts> lines = read_lines(text);
+    Scan scan;
+    find_suppressed_functions(lines, scan);
+    for (Function& function : scan.functions) {
+        find_body_end(lines, function, scan.problems);
+    }
+    find_guards(lines, scan);
+    find_callees(lines, scan);
+    return scan;
+}
+
+// ----- The comparison with the tables -----
+
+// The suppressed functions that are in a cycle of calls with no function that holds a guard in it:
+// what remains when the functions that call nothing that remains are taken away again and again,
+// the guarded functions being taken away first.
+[[nodiscard]] std::vector<std::string> unguarded_cycle(const Scan& scan) {
+    std::vector<bool> remains(scan.functions.size());
+    for (std::size_t index = 0; index < scan.functions.size(); ++index) {
+        remains.at(index) = scan.functions.at(index).guards == 0;
+    }
+    const auto calls_a_remaining = [&](const Function& function) {
+        return std::ranges::any_of(function.callees, [&](const std::string& callee) {
+            const auto found = std::ranges::find(scan.functions, callee, &Function::name);
+            return found != scan.functions.end() &&
+                   remains.at(static_cast<std::size_t>(found - scan.functions.begin()));
+        });
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (std::size_t index = 0; index < scan.functions.size(); ++index) {
+            if (remains.at(index) && !calls_a_remaining(scan.functions.at(index))) {
+                remains.at(index) = false;
+                changed = true;
+            }
+        }
+    }
+    std::vector<std::string> names;
+    for (std::size_t index = 0; index < scan.functions.size(); ++index) {
+        if (remains.at(index)) {
+            names.push_back(scan.functions.at(index).name);
+        }
+    }
+    return names;
+}
+
+void compare_functions(const Scan& scan, std::span<const SuppressedFunction> rows,
+                       std::vector<std::string>& problems) {
+    for (const Function& function : scan.functions) {
+        const auto count = std::ranges::count(scan.functions, function.name, &Function::name);
+        if (count > 1) {
+            problems.push_back(std::format("{} has {} suppressions", function.name, count));
+        }
+        if (!std::ranges::contains(rows, function.name, &SuppressedFunction::name)) {
+            problems.push_back(
+                std::format("{} (line {}) has a misc-no-recursion suppression and no row in "
+                            "kSuppressedFunctions",
+                            function.name, function.line));
+        }
+    }
+    for (const SuppressedFunction& row : rows) {
+        if (!std::ranges::contains(scan.functions, row.name, &Function::name)) {
+            problems.push_back(std::format(
+                "kSuppressedFunctions lists {}, which has no suppression in the source", row.name));
+        }
+        if (std::ranges::count(rows, row.name, &SuppressedFunction::name) > 1) {
+            problems.push_back(std::format("kSuppressedFunctions lists {} twice", row.name));
+        }
+    }
+    if (scan.functions.size() != rows.size()) {
+        problems.push_back(std::format("{} suppressions in the source, {} rows in the table",
+                                       scan.functions.size(), rows.size()));
+    }
+}
+
+void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
+                    std::span<const DepthSite> sites, std::vector<std::string>& problems) {
+    const auto listed = [&](std::string_view name) {
+        return std::ranges::any_of(sites, [&](DepthSite site) { return site_name(site) == name; });
+    };
+    const auto guards_of = [&](DepthSite site) {
+        return std::ranges::count(scan.guards, site_name(site), &Guard::site);
+    };
+    for (const DepthSite site : sites) {
+        if (guards_of(site) == 0) {
+            problems.push_back(
+                std::format("DepthSite::{} has no DepthGuard construction", site_name(site)));
+        }
+    }
+    for (const Guard& guard : scan.guards) {
+        if (!guard.site.empty() && !listed(guard.site)) {
+            problems.push_back(std::format(
+                "line {}: a DepthGuard names DepthSite::{}, which is not in kDepthSites",
+                guard.line, guard.site));
+        }
+        if (guard.function.empty()) {
+            problems.push_back(
+                std::format("line {}: a DepthGuard that is in no function with a misc-no-recursion "
+                            "suppression",
+                            guard.line));
+        }
+    }
+    for (const SuppressedFunction& row : rows) {
+        if (!std::ranges::contains(sites, row.bounded_by)) {
+            problems.push_back(
+                std::format("{} is bounded by a site that is not in kDepthSites", row.name));
+        }
+    }
+    if (scan.guards.size() < sites.size()) {
+        problems.push_back(std::format("{} DepthGuard constructions for {} DepthSite values",
+                                       scan.guards.size(), sites.size()));
+    }
+}
+
+// Every problem that the source has against the tables, one message each. Empty means it agrees.
+[[nodiscard]] std::vector<std::string> check_inventory(std::string_view source,
+                                                       std::span<const SuppressedFunction> rows,
+                                                       std::span<const DepthSite> sites) {
+    const Scan scan = scan_source(source);
+    std::vector<std::string> problems = scan.problems;
+    compare_functions(scan, rows, problems);
+    compare_guards(scan, rows, sites, problems);
+    const std::vector<std::string> cycle = unguarded_cycle(scan);
+    if (!cycle.empty()) {
+        std::string names;
+        for (const std::string& name : cycle) {
+            names += names.empty() ? "" : ", ";
+            names += name;
+        }
+        problems.push_back(
+            std::format("these suppressed functions call each other in a cycle with no "
+                        "DepthGuard in it: {}",
+                        names));
+    }
+    return problems;
+}
+
+// ----- The enumerators of DepthSite, read from the header -----
+
+// The enumerators of `enum class DepthSite` in the text of parser_depth.hpp, in order, or none.
+[[nodiscard]] std::vector<std::string> enumerators_of(std::string_view header) {
+    std::string code;
+    for (const Parts& line : read_lines(header)) {
+        code += line.code;
+        code += '\n';
+    }
+    const std::size_t keyword = code.find("enum class DepthSite");
+    const std::size_t open = code.find('{', keyword);
+    const std::size_t close = code.find('}', open);
+    std::vector<std::string> names;
+    if (keyword == std::string::npos || open == std::string::npos || close == std::string::npos) {
+        return names;
+    }
+    const std::string body = code.substr(open + 1, close - open - 1);
+    for (const auto piece : std::string_view{body} | std::views::split(',')) {
+        const std::string_view text{piece};
+        const std::size_t begin = text.find_first_not_of(" \n\t");
+        if (begin == std::string_view::npos) {
+            continue;
+        }
+        const std::size_t end = text.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", begin);
+        names.emplace_back(text.substr(begin, end == std::string_view::npos ? end : end - begin));
+    }
+    return names;
+}
+
+[[nodiscard]] std::string listing(const std::vector<std::string>& problems) {
+    std::string text;
+    for (const std::string& problem : problems) {
+        text += problem;
+        text += '\n';
+    }
+    return text;
+}
+
+[[nodiscard]] bool mentions(const std::vector<std::string>& problems, std::string_view needle) {
+    return std::ranges::any_of(
+        problems, [&](const std::string& problem) { return problem.contains(needle); });
+}
+
+// A synthetic source with its suppression words put in place: SUPPRESS_NEXT, SUPPRESS_BEGIN and
+// SUPPRESS( stand for the three forms.
+[[nodiscard]] std::string realize(std::string_view synthetic) {
+    std::string text{synthetic};
+    const auto put_in_place = [&text](std::string_view placeholder, std::string_view form) {
+        for (std::size_t at = text.find(placeholder); at != std::string::npos;
+             at = text.find(placeholder, at + form.size())) {
+            text.replace(at, placeholder.size(), form);
+        }
+    };
+    put_in_place("SUPPRESS_NEXT", std::string{kMarker} + "NEXTLINE");
+    put_in_place("SUPPRESS_BEGIN", std::string{kMarker} + "BEGIN");
+    put_in_place("SUPPRESS(", std::string{kMarker} + "(");
+    return text;
+}
+
+[[nodiscard]] Scan scan_synthetic(std::string_view synthetic) {
+    return scan_source(realize(synthetic));
+}
+
+[[nodiscard]] std::optional<std::string> read_repo_file(const std::filesystem::path& relative) {
+    return nex_test::read_file_text(nex_test::repo_root() / relative);
+}
+
+// ----- The real source -----
+
+TEST(DepthInventory, TheSuppressionsAndTheGuardsOfTheParserAgreeWithTheTables) {
+    const std::optional<std::string> source = read_repo_file("compiler/frontend/parser.cpp");
+    ASSERT_TRUE(source.has_value());
+    const std::vector<std::string> problems =
+        check_inventory(*source, nex::kSuppressedFunctions, nex::kDepthSites);
+    EXPECT_TRUE(problems.empty()) << listing(problems);
+}
+
+TEST(DepthInventory, TheScanSeesTheSuppressionsAndTheGuardsThatAreThere) {
+    // Not a pin of the numbers: a scan that finds nothing would agree with an empty table, so the
+    // scan is shown to find the tables' own counts in the real source.
+    const std::optional<std::string> source = read_repo_file("compiler/frontend/parser.cpp");
+    ASSERT_TRUE(source.has_value());
+    const Scan scan = scan_source(*source);
+    EXPECT_EQ(scan.functions.size(), nex::kSuppressedFunctions.size());
+    EXPECT_GE(scan.guards.size(), nex::kDepthSites.size());
+    EXPECT_GT(scan.functions.size(), 1U);
+    for (const Function& function : scan.functions) {
+        EXPECT_GT(function.last_line, function.line) << function.name;
+    }
+}
+
+TEST(DepthInventory, EveryDepthSiteIsAnEnumeratorAndEveryEnumeratorIsInTheList) {
+    const std::optional<std::string> header = read_repo_file("compiler/frontend/parser_depth.hpp");
+    ASSERT_TRUE(header.has_value());
+    const std::vector<std::string> enumerators = enumerators_of(*header);
+    const std::vector<std::string> listed =
+        nex::kDepthSites |
+        std::views::transform([](DepthSite site) { return std::string{site_name(site)}; }) |
+        std::ranges::to<std::vector<std::string>>();
+    EXPECT_EQ(enumerators, listed);
+}
+
+TEST(DepthInventory, TheRowsOfTheTableAreUniqueAndBoundedBySitesOfTheList) {
+    for (const SuppressedFunction& row : nex::kSuppressedFunctions) {
+        EXPECT_EQ(
+            std::ranges::count(nex::kSuppressedFunctions, row.name, &SuppressedFunction::name), 1)
+            << row.name;
+        EXPECT_TRUE(std::ranges::contains(nex::kDepthSites, row.bounded_by)) << row.name;
+    }
+}
+
+// The sources of a directory of the repository other than the two that the scan is for: parser.cpp,
+// which the inventory covers, and parser_depth.hpp, which defines DepthGuard and constructs none.
+[[nodiscard]] std::vector<std::filesystem::path> other_sources(const char* directory) {
+    std::vector<std::filesystem::path> paths;
+    std::error_code error;
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(nex_test::repo_root() / directory, error)) {
+        const std::string name = entry.path().filename().string();
+        const bool source = name.ends_with(".cpp") || name.ends_with(".hpp");
+        if (source && name != "parser.cpp" && name != "parser_depth.hpp") {
+            paths.push_back(entry.path());
+        }
+    }
+    return paths;
+}
+
+// What the scan finds in a file that holds no recursion: nothing, and nothing that it cannot read.
+[[nodiscard]] std::string trace_in(const std::filesystem::path& path) {
+    const std::optional<std::string> text = nex_test::read_file_text(path);
+    if (!text.has_value()) {
+        return std::format("{} cannot be read", path.string());
+    }
+    const Scan scan = scan_source(*text);
+    const bool clean = scan.functions.empty() && scan.guards.empty() && scan.problems.empty();
+    return clean ? std::string{} : std::format("{} holds a suppression or a guard", path.string());
+}
+
+// A recursive function added to another file (the lexer, the recovery scanner, the driver) with the
+// same suppression is not in the inventory of parser.cpp, so none may carry one.
+TEST(DepthInventory, NoOtherFileOfTheCompilerOrTheToolsHoldsASuppressionOrAGuard) {
+    std::vector<std::string> traces;
+    std::size_t files = 0;
+    for (const char* directory : {"compiler", "tools"}) {
+        for (const std::filesystem::path& path : other_sources(directory)) {
+            const std::string trace = trace_in(path);
+            if (!trace.empty()) {
+                traces.push_back(trace);
+            }
+            ++files;
+        }
+    }
+    EXPECT_TRUE(traces.empty()) << listing(traces);
+    EXPECT_GT(files, 15U);
+}
+
+// ----- The scanner on synthetic source -----
+
+constexpr std::array kTwoSites{DepthSite::type, DepthSite::block};
+
+constexpr std::array kTwoRows{
+    SuppressedFunction{.name = "parse_type", .bounded_by = DepthSite::type},
+    SuppressedFunction{.name = "parse_block", .bounded_by = DepthSite::block},
+};
+
+// Two functions that call each other, each with the suppression and a guard of its own site.
+constexpr std::string_view kGoodSource = R"(class Parser {
+    // SUPPRESS_NEXT(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<TypeId> parse_type() {
+        const DepthGuard guard{depth_, DepthSite::type};
+        return parse_block();
+    }
+
+    // SUPPRESS_NEXT(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<StmtId> parse_block() {
+        const DepthGuard guard{depth_, DepthSite::block};
+        return parse_type();
+    }
+};
+)";
+
+[[nodiscard]] std::vector<std::string>
+check_two(std::string_view source, std::span<const SuppressedFunction> rows = kTwoRows,
+          std::span<const DepthSite> sites = kTwoSites) {
+    return check_inventory(realize(source), rows, sites);
+}
+
+// The good source with more text in the class, after its last function.
+[[nodiscard]] std::string with_functions(std::string_view added) {
+    std::string result{kGoodSource};
+    result.insert(result.rfind("};"), added);
+    return result;
+}
+
+[[nodiscard]] std::string replaced(std::string_view text, std::string_view from,
+                                   std::string_view to) {
+    std::string result{text};
+    const std::size_t at = result.find(from);
+    if (at != std::string::npos) {
+        result.replace(at, from.size(), to);
+    }
+    return result;
+}
+
+TEST(DepthInventoryScanner, ASourceThatAgreesWithItsTablesHasNoProblem) {
+    const std::vector<std::string> problems = check_two(kGoodSource);
+    EXPECT_TRUE(problems.empty()) << listing(problems);
+    const Scan scan = scan_synthetic(kGoodSource);
+    ASSERT_EQ(scan.functions.size(), 2U);
+    EXPECT_EQ(scan.functions.at(0).name, "parse_type");
+    EXPECT_EQ(scan.functions.at(0).line, 3U);
+    EXPECT_EQ(scan.functions.at(0).last_line, 6U);
+    EXPECT_EQ(scan.functions.at(1).name, "parse_block");
+    EXPECT_EQ(scan.functions.at(1).callees, std::vector<std::string>{"parse_type"});
+    ASSERT_EQ(scan.guards.size(), 2U);
+    EXPECT_EQ(scan.guards.at(1).site, "block");
+    EXPECT_EQ(scan.guards.at(1).function, "parse_block");
+}
+
+TEST(DepthInventoryScanner, ASuppressionWithNoRowIsReported) {
+    // A recursive function added with the suppression and not listed.
+    const std::string source = with_functions(R"(    // SUPPRESS_NEXT(misc-no-recursion): x
+    [[nodiscard]] int parse_new() {
+        return parse_new();
+    }
+)");
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "parse_new (line 14) has a misc-no-recursion suppression"))
+        << listing(problems);
+    EXPECT_TRUE(mentions(problems, "3 suppressions in the source, 2 rows")) << listing(problems);
+}
+
+TEST(DepthInventoryScanner, ASuppressedFunctionWithNoGuardAnywhereInItsCycleIsReported) {
+    // Two new functions call each other, are suppressed, are in the table, and hold no guard. The
+    // guards that exist are in other functions and are not in their cycle.
+    const std::string source = with_functions(R"(    // SUPPRESS_NEXT(misc-no-recursion): x
+    [[nodiscard]] int parse_a() {
+        return parse_b();
+    }
+    // SUPPRESS_NEXT(misc-no-recursion): x
+    [[nodiscard]] int parse_b() {
+        return parse_a();
+    }
+)");
+    std::array rows{kTwoRows[0], kTwoRows[1],
+                    SuppressedFunction{.name = "parse_a", .bounded_by = DepthSite::type},
+                    SuppressedFunction{.name = "parse_b", .bounded_by = DepthSite::type}};
+    const std::vector<std::string> problems = check_two(source, rows);
+    ASSERT_EQ(problems.size(), 1U) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "in a cycle with no DepthGuard in it: parse_a, parse_b"))
+        << listing(problems);
+}
+
+TEST(DepthInventoryScanner, ASelfRecursiveFunctionWithNoGuardIsReportedAndAGuardedOneIsNot) {
+    const std::string source = R"(class P {
+    // SUPPRESS_NEXT(misc-no-recursion): x
+    int parse_type() {
+        return parse_type();
+    }
+    // SUPPRESS_NEXT(misc-no-recursion): x
+    int parse_block() {
+        const DepthGuard guard{depth_, DepthSite::block};
+        return parse_block();
+    }
+};
+)";
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "with no DepthGuard in it: parse_type")) << listing(problems);
+    EXPECT_FALSE(mentions(problems, "parse_block")) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "DepthSite::type has no DepthGuard construction"));
+}
+
+TEST(DepthInventoryScanner, AGuardThatNamesNoSiteOfTheListIsReported) {
+    const std::string source = replaced(kGoodSource, "DepthSite::block", "DepthSite::unlisted");
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "names DepthSite::unlisted, which is not in kDepthSites"))
+        << listing(problems);
+    // The site that lost its guard is missing too.
+    EXPECT_TRUE(mentions(problems, "DepthSite::block has no DepthGuard construction"));
+}
+
+TEST(DepthInventoryScanner, ARowWithNoFunctionIsReported) {
+    std::array rows{kTwoRows[0], kTwoRows[1],
+                    SuppressedFunction{.name = "parse_gone", .bounded_by = DepthSite::type}};
+    const std::vector<std::string> problems = check_two(kGoodSource, rows);
+    EXPECT_TRUE(
+        mentions(problems, "kSuppressedFunctions lists parse_gone, which has no suppression"))
+        << listing(problems);
+    EXPECT_TRUE(mentions(problems, "2 suppressions in the source, 3 rows"));
+}
+
+TEST(DepthInventoryScanner, ASiteWithNoGuardIsReported) {
+    // The guard of the block site is removed, and the site is still in the list.
+    const std::string source =
+        replaced(kGoodSource, "        const DepthGuard guard{depth_, DepthSite::block};\n", "");
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "DepthSite::block has no DepthGuard construction"))
+        << listing(problems);
+}
+
+TEST(DepthInventoryScanner, AGuardOutsideASuppressedFunctionIsReported) {
+    const std::string source = with_functions(R"(    int helper() {
+        const DepthGuard guard{depth_, DepthSite::type};
+        return 0;
+    }
+)");
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "a DepthGuard that is in no function with a misc-no-recursion"))
+        << listing(problems);
+}
+
+TEST(DepthInventoryScanner, AGuardWithNoSiteOnItsLineIsReported) {
+    const std::string source = replaced(kGoodSource, "DepthGuard guard{depth_, DepthSite::block}",
+                                        "DepthGuard guard{depth_, site}");
+    const std::vector<std::string> problems = check_two(source);
+    EXPECT_TRUE(mentions(problems, "a DepthGuard construction that names no DepthSite"))
+        << listing(problems);
+}
+
+TEST(DepthInventoryScanner, OnlyLinesOfCodeAreCountedNeverSubstringsOrComments) {
+    // The guard of the block site is only in a comment, in a string, and in a type name that
+    // contains the word: none counts, so the site has no guard. A suppression of another check is
+    // no suppression of the recursion check, and a mention of the check name is no suppression.
+    const std::string source = R"(class Parser {
+    // SUPPRESS_NEXT(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<TypeId> parse_type() {
+        const DepthGuard guard{depth_, DepthSite::type};
+        // const DepthGuard guard{depth_, DepthSite::block};
+        const char* text = "DepthGuard guard{depth_, DepthSite::block}";
+        const MyDepthGuard other{depth_, DepthSite::block};
+        /* const DepthGuard hidden{depth_, DepthSite::block}; */
+        return parse_type();
+    }
+    // SUPPRESS_NEXT(misc-include-cleaner): another check
+    int other() { return 0; }
+    // the misc-no-recursion suppression lines are listed in the style guide
+    int more() { return 0; }
+};
+)";
+    const std::vector<std::string> problems = check_two(source, std::array{kTwoRows[0]}, kTwoSites);
+    // The site that has no guard, and the count that follows from it: nothing else.
+    EXPECT_EQ(problems.size(), 2U) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "DepthSite::block has no DepthGuard construction"));
+    EXPECT_TRUE(mentions(problems, "1 DepthGuard constructions for 2 DepthSite values"));
+    const Scan scan = scan_synthetic(source);
+    EXPECT_EQ(scan.functions.size(), 1U);
+    EXPECT_EQ(scan.guards.size(), 1U);
+}
+
+TEST(DepthInventoryScanner, ASuppressionWithNoFunctionUnderItIsReported) {
+    const std::vector<std::string> problems =
+        check_two("class P {\n    // SUPPRESS_NEXT(misc-no-recursion): x\n};\n");
+    EXPECT_TRUE(mentions(problems, "line 2: the misc-no-recursion suppression has no function"))
+        << listing(problems);
+    const std::vector<std::string> block = check_two("// SUPPRESS_BEGIN(misc-no-recursion)\n");
+    EXPECT_TRUE(mentions(block, "a block suppression of misc-no-recursion is not supported"));
+}
+
+TEST(DepthInventoryScanner, ASameLineSuppressionNamesTheFunctionOnItsLine) {
+    const std::string source = R"(int parse_type() { // SUPPRESS(misc-no-recursion): x
+    const DepthGuard guard{depth_, DepthSite::type};
+    return parse_type();
+}
+)";
+    const Scan scan = scan_synthetic(source);
+    ASSERT_EQ(scan.functions.size(), 1U);
+    EXPECT_EQ(scan.functions.at(0).name, "parse_type");
+    EXPECT_EQ(scan.functions.at(0).line, 1U);
+    EXPECT_EQ(scan.functions.at(0).last_line, 4U);
+    EXPECT_EQ(scan.functions.at(0).guards, 1U);
+}
+
+TEST(DepthInventoryScanner, TheEnumeratorsAreReadFromTheEnumAndNotFromItsComments) {
+    const std::vector<std::string> names = enumerators_of(R"(
+// enum class DepthSite { not_this };
+enum class DepthSite : std::ptrdiff_t {
+    // one, two
+    first,
+    second = 5,  // third,
+    third
+};
+enum class Other { fourth };
+)");
+    EXPECT_EQ(names, (std::vector<std::string>{"first", "second", "third"}));
+}
+
+}  // namespace
