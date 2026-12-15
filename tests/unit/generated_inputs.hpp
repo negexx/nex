@@ -91,7 +91,9 @@ inline constexpr std::array<std::size_t, 3> kUnitCounts{200, 2000, 20000};
 //   - long-binary-chain: one `+ 1` term of one expression (a left-leaning chain);
 //   - long-call-arguments: one argument of one call;
 //   - nesting-under-limit: one level of a nested generic type (`Option<`), in aliases of up to
-//     255 levels;
+//     255 levels. The 200-unit size is one alias of 200 levels, a different structure from the
+//     2,000 and 20,000 sizes (repeated aliases of 255 levels, and one of the remainder): the
+//     baseline of the gate's ratio is that one alias;
 //   - error-in-every-item: one alias with a stray `]` after it: one ErrorDecl, one diagnostic;
 //   - error-in-every-statement: one let statement with an extra operand (`let x = 1 2`): one
 //     ErrorStmt, one diagnostic.
