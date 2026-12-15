@@ -1,10 +1,10 @@
 #include "nex/check.hpp"
 
+#include "frontend/parser.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"
 #include "support/text_render.hpp"
-#include "support/utf8.hpp"
 
 #include <algorithm>
 #include <array>
@@ -115,19 +115,6 @@ parse_request(std::span<const std::string_view> args) {
     };
 }
 
-// The NX0101 diagnostic for the lead byte of an ill-formed sequence: a range of one byte.
-[[nodiscard]] Diagnostic malformed_utf8(FileId file, std::size_t offset) {
-    const auto begin = static_cast<std::uint32_t>(offset);
-    return Diagnostic{
-        .code = codes::kMalformedToken,
-        .severity = Severity::error,
-        .message = "invalid UTF-8 byte sequence",
-        .primary = Span{.file = file, .begin = begin, .end = begin + 1U},
-        .related = {},
-        .help = std::nullopt,
-    };
-}
-
 // The reason of the last failed stream operation, as the C library recorded it in errno. Each
 // operation that can fail clears errno first, so a value from earlier is never reported.
 [[nodiscard]] std::error_code last_error() noexcept {
@@ -162,8 +149,21 @@ struct CheckedFile {
     std::vector<Diagnostic> diagnostics;
 };
 
+// The NX0001 or NX0002 diagnostic for a read that did not give the text.
+[[nodiscard]] Diagnostic read_failure(std::string_view path, const ReadError& error,
+                                      std::uintmax_t limit) {
+    if (const auto* too_big = std::get_if<TextTooLarge>(&error)) {
+        return too_large(path, too_big->size, limit);
+    }
+    if (std::holds_alternative<TextEndedEarly>(error)) {
+        return cannot_read(path, kEndedEarlyReason);
+    }
+    return cannot_read(path, std::get<std::error_code>(error).message());
+}
+
 // Checks the text of an open file whose size was measured as size bytes: a file larger than limit
-// bytes is reported without being read, and a text that is not valid UTF-8 is NX0101.
+// bytes is reported without being read, and the text of one that is read is parsed, so its
+// diagnostics are the lexical and syntax diagnostics of the parser, in ascending order of offset.
 [[nodiscard]] CheckedFile check_text(std::string_view path, std::istream& input,
                                      std::uintmax_t size, std::uintmax_t limit) {
     CheckedFile checked;
@@ -173,24 +173,14 @@ struct CheckedFile {
     }
     std::expected<std::string, ReadError> text = read_bounded(input, size, limit);
     if (!text) {
-        if (const auto* too_big = std::get_if<TextTooLarge>(&text.error())) {
-            checked.diagnostics.push_back(too_large(path, too_big->size, limit));
-        } else if (std::holds_alternative<TextEndedEarly>(text.error())) {
-            checked.diagnostics.push_back(cannot_read(path, kEndedEarlyReason));
-        } else {
-            const std::error_code& io_error = std::get<std::error_code>(text.error());
-            checked.diagnostics.push_back(cannot_read(path, io_error.message()));
-        }
+        checked.diagnostics.push_back(read_failure(path, text.error(), limit));
         return checked;
     }
-    // Only a diagnostic needs an indexed snapshot. A caller may set a limit above the offset
-    // bound, so enforce that bound even when the file has no UTF-8 error.
+    // A caller may set a limit above the offset bound, so enforce that bound before the text is
+    // indexed.
     const std::size_t text_size = text->size();
-    const std::optional<std::size_t> invalid = first_invalid_utf8(*text);
-    if (!invalid) {
-        if (auto oversized = too_large_diagnostic(path, text_size)) {
-            checked.diagnostics.push_back(std::move(*oversized));
-        }
+    if (auto oversized = too_large_diagnostic(path, text_size)) {
+        checked.diagnostics.push_back(std::move(*oversized));
         return checked;
     }
     const std::expected<FileId, SourceError> id =
@@ -199,11 +189,16 @@ struct CheckedFile {
         checked.diagnostics.push_back(too_large(path, text_size, kSourceSizeLimit));
         return checked;
     }
-    checked.diagnostics.push_back(malformed_utf8(*id, *invalid));
+    std::expected<ParseResult, SourceError> parsed = parse(checked.map, *id);
+    if (!parsed) {
+        checked.diagnostics.push_back(cannot_read(path, to_string(parsed.error())));
+        return checked;
+    }
+    checked.diagnostics = std::move(parsed->diagnostics);
     return checked;
 }
 
-// Reads the file and checks that its text is valid UTF-8. Only a regular file is opened, and a
+// Reads the file and checks its text. Only a regular file is opened, and a
 // file larger than limit bytes is reported without being read.
 [[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit) {
     CheckedFile checked;

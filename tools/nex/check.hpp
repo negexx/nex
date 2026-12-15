@@ -1,6 +1,6 @@
-// The nex check command: its arguments, reading one file, checking that the file is valid UTF-8,
-// and choosing what goes to standard output and standard error. It returns the bytes and the exit
-// status and writes nothing itself, so the unit tests call it without a process.
+// The nex check command: its arguments, reading one file, parsing its text and choosing what goes
+// to standard output and standard error. It returns the bytes and the exit status and writes
+// nothing itself, so the unit tests call it without a process.
 #pragma once
 
 #include "support/diagnostic.hpp"

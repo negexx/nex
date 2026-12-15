@@ -5,6 +5,7 @@
 #   EXPECT_STDERR  "": standard error must be empty; otherwise it must start with this text
 #   EXPECT_CODE    optional, with "json" only: the document must hold exactly one diagnostic and its
 #                  code must be this text exactly. Without it the document must hold none.
+#   EXPECT_LINE    optional, with EXPECT_CODE: the line of the start of that diagnostic's range
 # NEX and VALIDATOR are the built executables, SCHEMA is the checked-in schema, and OUT_PREFIX
 # names the two files that hold the captured streams. CTest runs it with cmake -P, see CMakeLists.
 # A script run with cmake -P has no policy version of its own, so the minimum is set here: without
@@ -79,6 +80,13 @@ elseif("${EXPECT_STDOUT}" STREQUAL "json")
         if(NOT first_code STREQUAL EXPECT_CODE)
             message(FATAL_ERROR "nex ${NEX_ARGS}: the diagnostic code is ${first_code}, "
                 "expected ${EXPECT_CODE}")
+        endif()
+        if(DEFINED EXPECT_LINE AND NOT "${EXPECT_LINE}" STREQUAL "")
+            string(JSON first_line GET "${stdout_text}" diagnostics 0 location range start line)
+            if(NOT first_line STREQUAL EXPECT_LINE)
+                message(FATAL_ERROR "nex ${NEX_ARGS}: the diagnostic is on line ${first_line}, "
+                    "expected ${EXPECT_LINE}")
+            endif()
         endif()
     elseif(NOT diagnostic_count EQUAL 0)
         message(FATAL_ERROR

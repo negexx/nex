@@ -1,6 +1,6 @@
 # Nex compiler architecture
 
-**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Slice 2 has implemented the build, the source map, diagnostics and the `nex check` driver shell; there is no language checker or compiler yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
+**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Slice 2 has implemented the build, the source map, diagnostics and the `nex check` driver shell. Slice 3 adds the lexer and the parser, which `nex check` runs, so it reports lexical and syntax errors; there is no semantic checker or compiler yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
