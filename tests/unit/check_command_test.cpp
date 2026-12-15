@@ -444,7 +444,7 @@ TEST(CheckCommand, OnlyTheFirstInvalidByteIsReported) {
 
 TEST(CheckCommand, TextModeNeverWritesStandardOutputAndJsonModeNeverWritesStandardError) {
     const TempDirectory dir;
-    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+    write_bytes(dir.file("ok.nex"), "const answer = 42\n");
     write_bytes(dir.file("bad.nex"), "let \xE2( = 1\n");
     const std::array<std::string, 3> files{dir.file("ok.nex"), dir.file("bad.nex"),
                                            dir.file("missing.nex")};
@@ -660,11 +660,14 @@ struct Found {
     if (document.is_discarded()) {
         return found;
     }
-    for (const nlohmann::json& diagnostic : document.at("diagnostics")) {
+    const nlohmann::json& diagnostics = document.at("diagnostics");
+    found.reserve(diagnostics.size());
+    for (const nlohmann::json& diagnostic : diagnostics) {
         const nlohmann::json& start = diagnostic.at("location").at("range").at("start");
-        found.emplace_back(
-            diagnostic.at("code").get<std::string>(), start.at("offset").get<std::size_t>(),
-            start.at("line").get<std::size_t>(), start.at("column").get<std::size_t>());
+        found.push_back(Found{.code = diagnostic.at("code").get<std::string>(),
+                              .offset = start.at("offset").get<std::size_t>(),
+                              .line = start.at("line").get<std::size_t>(),
+                              .column = start.at("column").get<std::size_t>()});
     }
     return found;
 }
@@ -706,14 +709,16 @@ TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheDocumentOnStandardOutput)
 
     EXPECT_EQ(json.status, 1);
     EXPECT_EQ(json.err, "");
-    EXPECT_EQ(found_in(json.out), (std::vector<Found>{{"NX0102", 6, 1, 7}}));
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 6, .line = 1, .column = 7}}));
 }
 
 TEST(CheckCommand, ExpressionStatementThatIsNotACallIsNx0103) {
     const nex::CheckRun json = check_source("fn f() {\n    1 + 2\n}\n", true);
 
     EXPECT_EQ(json.status, 1);
-    EXPECT_EQ(found_in(json.out), (std::vector<Found>{{"NX0103", 13, 2, 5}}));
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0103", .offset = 13, .line = 2, .column = 5}}));
 }
 
 TEST(CheckCommand, NestingBeyondTheLimitIsOneNx0104) {
@@ -739,10 +744,11 @@ TEST(CheckCommand, LexicalAndSyntaxDiagnosticsOfOneFileAreOrderedByOffset) {
     const nex::CheckRun text = check_source(kSource, false);
 
     EXPECT_EQ(json.status, 1);
-    EXPECT_EQ(found_in(json.out), (std::vector<Found>{{"NX0102", 18, 2, 7},
-                                                      {"NX0103", 35, 4, 5},
-                                                      {"NX0101", 53, 6, 11},
-                                                      {"NX0102", 61, 7, 7}}));
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 18, .line = 2, .column = 7},
+                                  {.code = "NX0103", .offset = 35, .line = 4, .column = 5},
+                                  {.code = "NX0101", .offset = 53, .line = 6, .column = 11},
+                                  {.code = "NX0102", .offset = 61, .line = 7, .column = 7}}));
     EXPECT_EQ(text.status, 1);
     EXPECT_EQ(text.out, "");
     const std::size_t first = text.err.find("NX0102");
@@ -807,7 +813,8 @@ TEST(CheckCommand, ByteOrderMarkCountsInTheOffsetOfASyntaxErrorButNotInItsColumn
                                             true);
 
     EXPECT_EQ(json.status, 1);
-    EXPECT_EQ(found_in(json.out), (std::vector<Found>{{"NX0102", 9, 1, 7}}));
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 9, .line = 1, .column = 7}}));
 }
 
 TEST(CheckCommand, CrLfProgramIsValidAndALineEndingIsNeverShownInASyntaxError) {
@@ -819,7 +826,8 @@ TEST(CheckCommand, CrLfProgramIsValidAndALineEndingIsNeverShownInASyntaxError) {
     EXPECT_EQ(valid.out, kEmptyDocument);
     EXPECT_EQ(broken.status, 1);
     EXPECT_FALSE(broken.err.contains('\r')) << broken.err;
-    EXPECT_EQ(found_in(broken_json.out), (std::vector<Found>{{"NX0102", 19, 2, 7}}));
+    EXPECT_EQ(found_in(broken_json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 19, .line = 2, .column = 7}}));
 }
 
 TEST(CheckCommand, EmptyAndBlankTextsAreValid) {

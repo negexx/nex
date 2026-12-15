@@ -190,6 +190,7 @@ struct CheckedFile {
         return checked;
     }
     std::expected<ParseResult, SourceError> parsed = parse(checked.map, *id);
+    // Cannot happen: parse fails only for a stale or invalid FileId, and id was just added.
     if (!parsed) {
         checked.diagnostics.push_back(cannot_read(path, to_string(parsed.error())));
         return checked;

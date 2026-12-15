@@ -4,7 +4,8 @@
 # mode on the standard streams, POSIX has no text mode.
 add_library(nex_cli STATIC check.cpp)
 target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(nex_cli PUBLIC nex_frontend nex_support nex_options)
+target_link_libraries(nex_cli PUBLIC nex_support nex_options)
+target_link_libraries(nex_cli PRIVATE nex_frontend)
 
 if(WIN32)
     set(nex_stdio_mode stdio_mode_windows.cpp)
