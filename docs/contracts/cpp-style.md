@@ -11,7 +11,7 @@ All C++ the project owns: compiler libraries, the driver, tools (`corpus_lint`),
 ## Language level
 
 - C++23, and nothing newer. No C++26 language or library feature, and no use of a feature-test macro above the C++23 value.
-- No compiler extensions. CMake sets `CXX_STANDARD 23`, `CXX_STANDARD_REQUIRED ON` and `CMAKE_CXX_EXTENSIONS OFF` (`-std=c++23`, never `-std=gnu++23`). No `__attribute__`, `__declspec`, `__builtin_*`, `__int128`, statement expressions or other vendor syntax in project code. `#pragma once` is the one non-standard directive, because `cl`, `clang-cl`, GCC and Clang all accept it.
+- No compiler extensions. CMake sets `CXX_STANDARD 23`, `CXX_STANDARD_REQUIRED ON` and `CMAKE_CXX_EXTENSIONS OFF` (`-std=c++23`, never `-std=gnu++23`). No `__attribute__`, `__declspec`, `__builtin_*`, `__int128`, statement expressions or other vendor syntax in project code. `#pragma once` is the one non-standard directive that needs no reason, because `cl`, `clang-cl`, GCC and Clang all accept it. A `#pragma warning` that silences a warning follows the suppression rule below.
 - Each compiler gets the switch that means C++23, checked on 13 December 2026:
 
   | Compiler | Switch | `__cplusplus` seen |
