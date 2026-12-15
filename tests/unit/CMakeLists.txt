@@ -119,3 +119,5 @@ unset(nex_frontend_test_labels)
 # corpus_parse_test parses every program of tests/conformance.
 nex_add_frontend_test(grammar_examples_test grammar_examples_test.cpp)
 target_link_libraries(grammar_examples_test PRIVATE nex_syntax_test_support)
+nex_add_frontend_test(corpus_parse_test corpus_parse_test.cpp)
+target_link_libraries(corpus_parse_test PRIVATE nex_syntax_test_support)
