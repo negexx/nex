@@ -32,7 +32,7 @@ Layout rules, each breach is `bad-layout`:
 - An entry directly in `pass/` or `fail/` is a `.nex` file or a directory. A symbolic link, or any other entry, is `bad-layout`.
 - A directory case mixes no layouts: either every file is under `src/`, or every file is under `rev1/src/` or `rev2/src/` and both revisions have a `.nex` file.
 - Every file in a directory case is a `.nex` file. Subdirectories are allowed. A symbolic link, or any entry that is neither a file nor a directory, is `bad-layout`.
-- `pass/`, `fail/` and `coverage.txt` must exist.
+- `pass/` and `fail/` must exist. `coverage.txt` must exist as a regular file: a directory, a symbolic link or any other entry in its place is `bad-layout`. The registry path must also be a regular file, and a symbolic link in its place cannot be read.
 - Every file and directory name below `pass/` and `fail/`, at any depth, matches `[A-Za-z0-9_.-]+`: ASCII letters, digits, underscore, dot and hyphen. A space, any other punctuation and any non-ASCII character make the name `bad-layout`, and the message gives the name. So a path in an `expect:` value is plain ASCII with no space, and it sorts the same on every system.
 
 ## Header
