@@ -63,6 +63,10 @@ target_link_libraries(expression_oracle_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
 target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
 
+# Functions, blocks, simple statements, tests and compile-time asserts (slice 3, step 6).
+nex_add_frontend_test(statement_test statement_test.cpp)
+target_link_libraries(statement_test PRIVATE nex_syntax_test_support)
+
 # nex_syntax_dump: a good file prints its tree and exits 0, a missing file exits 1, and no argument
 # exits 2. syntax_dump_check.cmake runs the tool and checks the exit code and the text. The good file
 # is written at configure time, in the build directory.

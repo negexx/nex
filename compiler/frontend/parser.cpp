@@ -43,7 +43,12 @@ template <typename T> using Parsed = std::expected<T, Stop>;
 }
 
 // What kind of problem report describes. Each has one code.
-enum class Problem { unexpected_token, nesting_too_deep };
+enum class Problem { unexpected_token, nesting_too_deep, expression_statement };
+
+// The message of an expression statement that is not a call (NX0103): the forms the reference
+// allows for one.
+constexpr std::string_view kExpressionStatementMessage =
+    "an expression statement must be a call, a call followed by `?` or `catch`, or a `match`";
 
 // Where a path ends. An import path stops before a "." that is followed by "{", which opens the
 // import list. Every other path takes every ".name" it can.
@@ -139,6 +144,26 @@ struct Infix {
             return UnaryOp::negate;
         case Kind::bang:
             return UnaryOp::logical_not;
+        default:
+            return std::nullopt;
+    }
+}
+
+// The assignment operator that a token is, or nothing.
+[[nodiscard]] constexpr std::optional<AssignOp> assign_op_of(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::equal:
+            return AssignOp::assign;
+        case Kind::plus_equal:
+            return AssignOp::add;
+        case Kind::minus_equal:
+            return AssignOp::subtract;
+        case Kind::star_equal:
+            return AssignOp::multiply;
+        case Kind::slash_equal:
+            return AssignOp::divide;
+        case Kind::percent_equal:
+            return AssignOp::remainder;
         default:
             return std::nullopt;
     }
@@ -288,6 +313,30 @@ private:
     std::size_t base_;
 };
 
+// The parts of a constant after its keyword: the name, the optional type and the initializer. A
+// constant declaration and a constant statement each keep them in their own node.
+struct ConstParts {
+    Span name;
+    std::optional<TypeId> type;
+    ExprId init;
+};
+
+// What a function body may begin with, given the parts of its signature that came before it: the
+// message of a missing body lists the parts that could still come.
+[[nodiscard]] constexpr std::string_view body_expected(bool result, bool from,
+                                                       bool throws) noexcept {
+    if (throws) {
+        return "`{` or `=>`";
+    }
+    if (from) {
+        return "`throws`, `{` or `=>`";
+    }
+    if (result) {
+        return "`from`, `throws`, `{` or `=>`";
+    }
+    return "`->`, `throws`, `{` or `=>`";
+}
+
 // What a parse of the tokens gives, before parse merges the lexical diagnostics in.
 struct Outcome {
     SyntaxTree tree;
@@ -296,7 +345,8 @@ struct Outcome {
 };
 
 // A recursive descent parser for the grammar of the reference, as far as this step has it: the
-// source file, imports, type aliases, constants, types and expressions.
+// source file, imports, type aliases, constants, functions, tests, compile-time asserts, types,
+// expressions, and blocks with their simple statements.
 //
 // A function takes a DepthGuard where a level of nesting opens, and each recursive function
 // carries the misc-no-recursion suppression line that cpp-style.md lists. The convention is in
@@ -392,17 +442,51 @@ private:
     // up.
     [[nodiscard]] std::unexpected<Stop> report(Problem problem, const Token& token,
                                                std::string_view expected = {}) {
-        const bool too_deep = problem == Problem::nesting_too_deep;
-        std::string message = too_deep
-                                  ? std::format("nesting too deep: more than {} levels", kMaxDepth)
-                                  : std::format("expected {}, found {}", expected, describe(token));
-        diagnostics_.push_back(Diagnostic{.code = too_deep ? kNestingTooDeep : kUnexpectedToken,
+        DiagnosticCode code = kUnexpectedToken;
+        std::string message;
+        switch (problem) {
+            case Problem::unexpected_token:
+                message = std::format("expected {}, found {}", expected, describe(token));
+                break;
+            case Problem::nesting_too_deep:
+                code = kNestingTooDeep;
+                message = std::format("nesting too deep: more than {} levels", kMaxDepth);
+                break;
+            case Problem::expression_statement:
+                code = kExpressionStatement;
+                message = std::string{kExpressionStatementMessage};
+                break;
+        }
+        diagnostics_.push_back(Diagnostic{.code = code,
                                           .severity = Severity::error,
                                           .message = std::move(message),
                                           .primary = token_span(token),
                                           .related = {},
                                           .help = std::nullopt});
         return stop();
+    }
+
+    // The text of a token, from the source.
+    [[nodiscard]] std::string_view spelling(const Token& token) const noexcept {
+        return text_.substr(token.begin, token.end - token.begin);
+    }
+
+    // The access mode that a word is. A word is a mode only before a name, which the caller checks.
+    [[nodiscard]] std::optional<AccessMode> access_mode_of(const Token& token) const noexcept {
+        if (token.kind != Kind::ident) {
+            return std::nullopt;
+        }
+        const std::string_view word = spelling(token);
+        if (word == "read") {
+            return AccessMode::read;
+        }
+        if (word == "edit") {
+            return AccessMode::edit;
+        }
+        if (word == "take") {
+            return AccessMode::take;
+        }
+        return std::nullopt;
     }
 
     // Consumes a token of the kind, or reports that what was wanted is missing.
@@ -444,7 +528,8 @@ private:
 
     // ----- Items -----
 
-    // item = [ "pub" ] ( import_decl | type_decl | const_decl ) in this step.
+    // item = [ "pub" ] ( import_decl | type_decl | const_decl | fn_decl ) | test_decl
+    //      | comptime_assert. A test and a compile-time assert take no pub.
     [[nodiscard]] Parsed<DeclId> parse_item() {
         const Token first = cursor_.peek();
         bool pub = false;
@@ -461,9 +546,23 @@ private:
                 return parse_type_alias(first.begin, pub);
             case Kind::kw_const:
                 return parse_const(first.begin, pub);
+            case Kind::kw_fn:
+                return parse_fn(first.begin, pub);
+            case Kind::kw_comptime:
+                if (!pub) {
+                    return parse_comptime_item(first.begin);
+                }
+                break;
+            case Kind::ident:
+                // "test" is a name everywhere else, so it starts an item only before a string.
+                if (!pub && spelling(head) == "test" && cursor_.peek(1).kind == Kind::string_lit) {
+                    return parse_test(first.begin);
+                }
+                break;
             default:
-                return report(Problem::unexpected_token, head, "an item");
+                break;
         }
+        return report(Problem::unexpected_token, head, "an item");
     }
 
     // import_decl = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]. At "import".
@@ -546,32 +645,299 @@ private:
                      .data = TypeAlias{.pub = pub, .name = token_span(*name), .type = *type}});
     }
 
-    // const_decl = [ "pub" ] "const" IDENT [ ":" type ] "=" expr. At "const".
-    [[nodiscard]] Parsed<DeclId> parse_const(std::uint32_t begin, bool pub) {
+    // [ ":" type ]: the optional type of a constant or a binding.
+    [[nodiscard]] Parsed<std::optional<TypeId>> parse_annotation() {
+        if (cursor_.peek().kind != Kind::colon) {
+            return std::optional<TypeId>{};
+        }
+        cursor_.advance();
+        const Parsed<TypeId> type = parse_type();
+        if (!type) {
+            return stop();
+        }
+        return std::optional<TypeId>{*type};
+    }
+
+    // const_binding = "const" IDENT [ ":" type ] "=" expr, without a pub. At "const". The item and
+    // the statement share it.
+    [[nodiscard]] Parsed<ConstParts> parse_const_binding() {
         cursor_.advance();
         const Parsed<Token> name = expect(Kind::ident, "a name");
         if (!name) {
             return stop();
         }
-        std::optional<TypeId> type;
-        if (cursor_.peek().kind == Kind::colon) {
-            cursor_.advance();
-            const Parsed<TypeId> declared = parse_type();
-            if (!declared) {
-                return stop();
-            }
-            type = *declared;
-        }
-        if (!expect(Kind::equal, "`=`")) {
+        const Parsed<std::optional<TypeId>> type = parse_annotation();
+        if (!type || !expect(Kind::equal, "`=`")) {
             return stop();
         }
         const Parsed<ExprId> init = parse_expression(StructLiterals::allowed);
         if (!init) {
             return stop();
         }
+        return ConstParts{.name = token_span(*name), .type = *type, .init = *init};
+    }
+
+    // const_decl = [ "pub" ] const_binding. At the token after pub, which is "const".
+    [[nodiscard]] Parsed<DeclId> parse_const(std::uint32_t begin, bool pub) {
+        const Parsed<ConstParts> parts = parse_const_binding();
+        if (!parts) {
+            return stop();
+        }
         return tree_.add(DeclNode{
             .span = span_from(begin),
-            .data = ConstDecl{.pub = pub, .name = token_span(*name), .type = type, .init = *init}});
+            .data = ConstDecl{
+                .pub = pub, .name = parts->name, .type = parts->type, .init = parts->init}});
+    }
+
+    // ----- Functions, tests and compile-time asserts -----
+
+    // fn_decl = [ "pub" ] "fn" fn_sig fn_body. At "fn". The signature is
+    //   IDENT [ generics ] params [ [ NL ] "->" type [ from ] ] [ [ NL ] "throws" "(" type ")" ]
+    // and a line break is allowed only before "->" and "throws", never before the body.
+    [[nodiscard]] Parsed<DeclId> parse_fn(std::uint32_t begin, bool pub) {
+        cursor_.advance();
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        const Parsed<GenericListId> generics = parse_generics();
+        if (!generics) {
+            return stop();
+        }
+        const Parsed<ParamListId> params = parse_params();
+        if (!params) {
+            return stop();
+        }
+        std::optional<TypeId> result;
+        std::optional<FromClause> from;
+        if (take_signature_token(Kind::arrow)) {
+            const Parsed<TypeId> type = parse_type();
+            if (!type) {
+                return stop();
+            }
+            result = *type;
+            if (cursor_.peek().kind == Kind::kw_from) {
+                const Parsed<FromClause> clause = parse_from_clause();
+                if (!clause) {
+                    return stop();
+                }
+                from = *clause;
+            }
+        }
+        std::optional<TypeId> throws;
+        if (take_signature_token(Kind::kw_throws)) {
+            if (!expect(Kind::l_paren, "`(`")) {
+                return stop();
+            }
+            const Parsed<TypeId> type = parse_type();
+            if (!type || !expect(Kind::r_paren, "`)`")) {
+                return stop();
+            }
+            throws = *type;
+        }
+        const Parsed<FnBody> body =
+            parse_fn_body(body_expected(result.has_value(), from.has_value(), throws.has_value()));
+        if (!body) {
+            return stop();
+        }
+        return tree_.add(DeclNode{.span = span_from(begin),
+                                  .data = FnDecl{.pub = pub,
+                                                 .name = token_span(*name),
+                                                 .generics = *generics,
+                                                 .params = *params,
+                                                 .result = result,
+                                                 .from = from,
+                                                 .throws = throws,
+                                                 .body = *body}});
+    }
+
+    // Consumes the token of a signature that is kind, when it comes next or after one line break
+    // (the break is part of the signature then). Returns whether it did. Otherwise nothing is
+    // consumed.
+    [[nodiscard]] bool take_signature_token(Kind kind) {
+        if (cursor_.peek().kind == Kind::nl && cursor_.peek(1).kind == kind) {
+            cursor_.advance();
+        }
+        if (cursor_.peek().kind != kind) {
+            return false;
+        }
+        cursor_.advance();
+        return true;
+    }
+
+    // "from" ( IDENT | "self" ), after the result type. At "from".
+    [[nodiscard]] Parsed<FromClause> parse_from_clause() {
+        cursor_.advance();
+        const Token name = cursor_.peek();
+        if (name.kind == Kind::kw_self) {
+            cursor_.advance();
+            return FromClause{.name = token_span(name), .self = true};
+        }
+        if (name.kind != Kind::ident) {
+            return report(Problem::unexpected_token, name, "a name or `self`");
+        }
+        cursor_.advance();
+        return FromClause{.name = token_span(name), .self = false};
+    }
+
+    // fn_body = block | "=>" expr. The expected text names what could have come, for a body that
+    // is missing.
+    [[nodiscard]] Parsed<FnBody> parse_fn_body(std::string_view expected) {
+        const Token token = cursor_.peek();
+        if (token.kind == Kind::l_brace) {
+            const Parsed<StmtId> block = parse_block();
+            if (!block) {
+                return stop();
+            }
+            return FnBody{*block};
+        }
+        if (token.kind == Kind::fat_arrow) {
+            cursor_.advance();
+            const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
+            if (!value) {
+                return stop();
+            }
+            return FnBody{*value};
+        }
+        return report(Problem::unexpected_token, token, expected);
+    }
+
+    // generics = "<" generic_param { "," generic_param } [ "," ] ">", or nothing. At "<" or at the
+    // token after the name.
+    [[nodiscard]] Parsed<GenericListId> parse_generics() {
+        if (cursor_.peek().kind != Kind::less) {
+            return GenericListId{};
+        }
+        cursor_.advance();
+        Gathered<GenericParam> generics{scratch_generics_};
+        while (true) {
+            const Parsed<GenericParam> generic = parse_generic_param();
+            if (!generic) {
+                return stop();
+            }
+            generics.push(*generic);
+            if (cursor_.peek().kind != Kind::comma) {
+                break;
+            }
+            cursor_.advance();
+            if (cursor_.peek().kind == Kind::greater) {
+                break;
+            }
+        }
+        if (!expect_close_angle()) {
+            return stop();
+        }
+        return tree_.add_list<GenericParamKind>(generics.elements());
+    }
+
+    // generic_param = IDENT [ ":" constraint { "+" constraint } ], constraint = path.
+    [[nodiscard]] Parsed<GenericParam> parse_generic_param() {
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        Gathered<Path> constraints{scratch_constraints_};
+        if (cursor_.peek().kind == Kind::colon) {
+            cursor_.advance();
+            while (true) {
+                const Parsed<Path> constraint = parse_path(PathEnd::whole);
+                if (!constraint) {
+                    return stop();
+                }
+                constraints.push(*constraint);
+                if (cursor_.peek().kind != Kind::plus) {
+                    break;
+                }
+                cursor_.advance();
+            }
+        }
+        return GenericParam{.name = token_span(*name),
+                            .constraints = tree_.add_list<ConstraintKind>(constraints.elements())};
+    }
+
+    // params = "(" [ param { "," param } [ "," ] ] ")". At "(".
+    [[nodiscard]] Parsed<ParamListId> parse_params() {
+        if (!expect(Kind::l_paren, "`(`")) {
+            return stop();
+        }
+        Gathered<Param> params{scratch_params_};
+        while (cursor_.peek().kind != Kind::r_paren) {
+            const Parsed<Param> param = parse_param();
+            if (!param) {
+                return stop();
+            }
+            params.push(*param);
+            if (cursor_.peek().kind != Kind::comma) {
+                break;
+            }
+            cursor_.advance();
+        }
+        if (!expect(Kind::r_paren, "`,` or `)`")) {
+            return stop();
+        }
+        return tree_.add_list<ParamKind>(params.elements());
+    }
+
+    // param = [ access_mode ] IDENT ":" type. A word is a mode only before a name, so a parameter
+    // named read is still a name.
+    [[nodiscard]] Parsed<Param> parse_param() {
+        AccessMode mode = AccessMode::implicit_read;
+        const Token first = cursor_.peek();
+        if (const std::optional<AccessMode> written = access_mode_of(first);
+            written && cursor_.peek(1).kind == Kind::ident) {
+            cursor_.advance();
+            mode = *written;
+        }
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name || !expect(Kind::colon, "`:`")) {
+            return stop();
+        }
+        const Parsed<TypeId> type = parse_type();
+        if (!type) {
+            return stop();
+        }
+        return Param{.mode = mode, .name = token_span(*name), .type = *type};
+    }
+
+    // test_decl = "test" STRING_LIT block. At "test". The caller has seen the string after it.
+    [[nodiscard]] Parsed<DeclId> parse_test(std::uint32_t begin) {
+        cursor_.advance();
+        const Token name = cursor_.advance();
+        const Parsed<StmtId> body = parse_block();
+        if (!body) {
+            return stop();
+        }
+        return tree_.add(DeclNode{.span = span_from(begin),
+                                  .data = TestDecl{.name = token_span(name), .body = *body}});
+    }
+
+    // comptime_assert = "comptime" "assert" "(" expr ")". At "comptime". Returns the condition. The
+    // item and the statement share it.
+    [[nodiscard]] Parsed<ExprId> parse_comptime_condition() {
+        cursor_.advance();
+        const Token word = cursor_.peek();
+        if (word.kind != Kind::ident || spelling(word) != "assert") {
+            return report(Problem::unexpected_token, word, "`assert`");
+        }
+        cursor_.advance();
+        if (!expect(Kind::l_paren, "`(`")) {
+            return stop();
+        }
+        const Parsed<ExprId> condition = parse_expression(StructLiterals::allowed);
+        if (!condition || !expect(Kind::r_paren, "`)`")) {
+            return stop();
+        }
+        return *condition;
+    }
+
+    // The compile-time assert as an item. At "comptime".
+    [[nodiscard]] Parsed<DeclId> parse_comptime_item(std::uint32_t begin) {
+        const Parsed<ExprId> condition = parse_comptime_condition();
+        if (!condition) {
+            return stop();
+        }
+        return tree_.add(
+            DeclNode{.span = span_from(begin), .data = ComptimeAssert{.condition = *condition}});
     }
 
     // ----- Paths -----
@@ -1064,6 +1430,219 @@ private:
                                                            elements.elements())}});
     }
 
+    // ----- Statements -----
+
+    // block = "{" [ statement { NL statement } ] "}". At "{". A block is a level of nesting, so the
+    // guard of DepthSite::block is here, and a block in a block takes one more.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<StmtId> parse_block() {
+        const DepthGuard guard{depth_, DepthSite::block};
+        const Token open = cursor_.peek();
+        if (guard.too_deep()) {
+            return report(Problem::nesting_too_deep, open);
+        }
+        if (!expect(Kind::l_brace, "`{`")) {
+            return stop();
+        }
+        Gathered<StmtId> statements{scratch_stmts_};
+        while (cursor_.peek().kind != Kind::r_brace) {
+            const Parsed<StmtId> statement = parse_statement();
+            if (!statement) {
+                return stop();
+            }
+            statements.push(*statement);
+            const Token next = cursor_.peek();
+            if (next.kind == Kind::nl) {
+                cursor_.advance();
+            } else if (next.kind != Kind::r_brace) {
+                // TEMPORARY (step 10): a malformed token (Kind::error) here, as in `let a = 1 $`,
+                // is also reported by the lexer (NX0101), so this is a second diagnostic at the
+                // same offset. Step 10 makes the parser recover from the lexer's error tokens and
+                // removes the second diagnostic.
+                return report(Problem::unexpected_token, next, "a line break or `}`");
+            }
+        }
+        cursor_.advance();
+        return tree_.add(StmtNode{
+            .span = span_from(open.begin),
+            .data = BlockStmt{.statements = tree_.add_list<StmtListKind>(statements.elements())}});
+    }
+
+    // statement = binding_stmt | const_binding | discard_stmt | return_stmt | throw_stmt
+    //           | comptime_assert | block | expr_stmt. The statement is decided by its first token.
+    // A prefix operator cannot begin a statement, so it is rejected here.
+    // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
+    [[nodiscard]] Parsed<StmtId> parse_statement() {
+        const Token first = cursor_.peek();
+        switch (first.kind) {
+            case Kind::kw_let:
+            case Kind::kw_var:
+                return parse_binding(first);
+            case Kind::kw_const:
+                return parse_const_statement(first.begin);
+            case Kind::underscore:
+                return parse_discard(first);
+            case Kind::kw_return:
+                return parse_return(first);
+            case Kind::kw_throw:
+                return parse_throw(first);
+            case Kind::kw_comptime: {
+                const Parsed<ExprId> condition = parse_comptime_condition();
+                if (!condition) {
+                    return stop();
+                }
+                return tree_.add(StmtNode{.span = span_from(first.begin),
+                                          .data = ComptimeAssert{.condition = *condition}});
+            }
+            case Kind::l_brace:
+                return parse_block();
+            case Kind::minus:
+            case Kind::bang:
+                return report(Problem::unexpected_token, first, "a statement");
+            default:
+                return parse_expression_statement(first);
+        }
+    }
+
+    // binding_stmt = ( "let" | "var" ) IDENT [ ":" type ] "=" expr. At "let" or "var".
+    [[nodiscard]] Parsed<StmtId> parse_binding(const Token& first) {
+        cursor_.advance();
+        const Parsed<Token> name = expect(Kind::ident, "a name");
+        if (!name) {
+            return stop();
+        }
+        const Parsed<std::optional<TypeId>> type = parse_annotation();
+        if (!type || !expect(Kind::equal, "`=`")) {
+            return stop();
+        }
+        const Parsed<ExprId> init = parse_expression(StructLiterals::allowed);
+        if (!init) {
+            return stop();
+        }
+        return tree_.add(StmtNode{
+            .span = span_from(first.begin),
+            .data =
+                Binding{.kind = first.kind == Kind::kw_let ? BindingKind::let : BindingKind::var,
+                        .name = token_span(*name),
+                        .type = *type,
+                        .init = *init}});
+    }
+
+    // The constant of a block: const_binding, as a statement. At "const".
+    [[nodiscard]] Parsed<StmtId> parse_const_statement(std::uint32_t begin) {
+        const Parsed<ConstParts> parts = parse_const_binding();
+        if (!parts) {
+            return stop();
+        }
+        return tree_.add(StmtNode{
+            .span = span_from(begin),
+            .data = ConstStmt{.name = parts->name, .type = parts->type, .init = parts->init}});
+    }
+
+    // discard_stmt = "_" "=" expr. At "_".
+    [[nodiscard]] Parsed<StmtId> parse_discard(const Token& first) {
+        cursor_.advance();
+        if (!expect(Kind::equal, "`=`")) {
+            return stop();
+        }
+        const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
+        if (!value) {
+            return stop();
+        }
+        return tree_.add(StmtNode{.span = span_from(first.begin), .data = Discard{.expr = *value}});
+    }
+
+    // return_stmt = "return" [ expr ]. A bare return is followed by a line break or "}". At
+    // "return".
+    [[nodiscard]] Parsed<StmtId> parse_return(const Token& first) {
+        cursor_.advance();
+        const Kind next = cursor_.peek().kind;
+        std::optional<ExprId> value;
+        if (next != Kind::nl && next != Kind::r_brace) {
+            const Parsed<ExprId> expression = parse_expression(StructLiterals::allowed);
+            if (!expression) {
+                return stop();
+            }
+            value = *expression;
+        }
+        return tree_.add(StmtNode{.span = span_from(first.begin), .data = Return{.value = value}});
+    }
+
+    // throw_stmt = "throw" expr. At "throw".
+    [[nodiscard]] Parsed<StmtId> parse_throw(const Token& first) {
+        cursor_.advance();
+        const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
+        if (!value) {
+            return stop();
+        }
+        return tree_.add(StmtNode{.span = span_from(first.begin), .data = Throw{.value = *value}});
+    }
+
+    // A statement that starts with an expression: an assignment, or an expression statement.
+    //
+    // The place of an assignment is a name, a member or an index. The operator is reported when
+    // the place is not one. An expression statement must be a call (with "?" or "catch" after it,
+    // or a match). The line break or "}" that ends the statement is checked first, so a statement
+    // that goes on past its expression (as "x := 1" or "a = b = c" does) is reported as the
+    // syntax error it is, and only a complete expression is classified as a call or not.
+    [[nodiscard]] Parsed<StmtId> parse_expression_statement(const Token& first) {
+        const Parsed<ExprId> expression = parse_expression(StructLiterals::allowed);
+        if (!expression) {
+            return stop();
+        }
+        if (const std::optional<AssignOp> op = assign_op_of(cursor_.peek().kind)) {
+            const Token op_token = cursor_.advance();
+            if (!is_place(*expression)) {
+                return report(Problem::unexpected_token, op_token, "a place");
+            }
+            const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
+            if (!value) {
+                return stop();
+            }
+            return tree_.add(
+                StmtNode{.span = span_from(first.begin),
+                         .data = Assignment{.place = *expression, .op = *op, .value = *value}});
+        }
+        const Token next = cursor_.peek();
+        if (next.kind != Kind::nl && next.kind != Kind::r_brace) {
+            // TEMPORARY (step 10): a malformed token here is also reported by the lexer (NX0101),
+            // as in parse_block. Step 10 removes the second diagnostic.
+            return report(Problem::unexpected_token, next, "a line break or `}`");
+        }
+        if (!is_call_statement(*expression)) {
+            return report(Problem::expression_statement, first);
+        }
+        return tree_.add(
+            StmtNode{.span = span_from(first.begin), .data = ExprStmt{.expr = *expression}});
+    }
+
+    // A place is a name (a path), a member or an index.
+    [[nodiscard]] bool is_place(ExprId expression) const {
+        const auto& data = tree_.expr(expression).data;
+        return std::holds_alternative<PathExpr>(data) || std::holds_alternative<Member>(data) ||
+               std::holds_alternative<Index>(data);
+    }
+
+    // Whether an expression is a call, a call followed by "?" or "catch", or a match (step 7). The
+    // "?" and the "catch" are peeled one at a time down to the call, in a loop, so a long chain
+    // takes no more stack than one link.
+    [[nodiscard]] bool is_call_statement(ExprId expression) const {
+        ExprId current = expression;
+        while (true) {
+            const auto& data = tree_.expr(current).data;
+            if (std::holds_alternative<Call>(data)) {
+                return true;
+            }
+            if (const auto* propagate = std::get_if<Propagate>(&data)) {
+                current = propagate->operand;
+            } else if (const auto* handled = std::get_if<CatchExpr>(&data)) {
+                current = handled->lhs;
+            } else {
+                return false;
+            }
+        }
+    }
+
     std::string_view text_;
     FileId file_;
     Cursor cursor_;
@@ -1077,6 +1656,10 @@ private:
     std::vector<ExprId> scratch_exprs_;
     std::vector<ArrayElement> scratch_elements_;
     std::vector<FieldInit> scratch_fields_;
+    std::vector<Param> scratch_params_;
+    std::vector<GenericParam> scratch_generics_;
+    std::vector<Path> scratch_constraints_;
+    std::vector<StmtId> scratch_stmts_;
     std::uint64_t tokens_skipped_ = 0;
     std::uint64_t rolled_back_ = 0;
 };

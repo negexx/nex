@@ -1,0 +1,593 @@
+// Functions, blocks, simple statements, tests and compile-time asserts (slice 3, step 6). Each
+// accepted program parses with no diagnostic and has the given number of items. Each rejected one
+// has exactly one diagnostic: its code and message, at the offset of a needle of the program, on
+// that offset's line, with the given number of items. Every program is checked in the four forms of
+// the text: LF or CR LF, with or without a byte order mark.
+#include "frontend/syntax.hpp"
+#include "frontend/syntax_codes.hpp"
+#include "parse_fixture.hpp"
+#include "support/diagnostic.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace {
+
+// The four forms of a program: LF or CR LF, with or without a byte order mark.
+struct Form {
+    bool crlf;
+    bool bom;
+};
+
+constexpr std::array kForms{
+    Form{.crlf = false, .bom = false},
+    Form{.crlf = true, .bom = false},
+    Form{.crlf = false, .bom = true},
+    Form{.crlf = true, .bom = true},
+};
+
+// The text of an LF program in one form.
+[[nodiscard]] std::string in_form(std::string_view lf, Form form) {
+    std::string text = form.bom ? "\xEF\xBB\xBF" : "";
+    for (const char character : lf) {
+        if (character == '\n' && form.crlf) {
+            text += "\r\n";
+        } else {
+            text += character;
+        }
+    }
+    return text;
+}
+
+// The offset, in a form, of the byte at offset in the LF program. A CR LF form has one more byte
+// for each line break before it, and a byte order mark has three.
+[[nodiscard]] std::uint32_t offset_in(std::string_view lf, std::size_t offset, Form form) {
+    std::size_t shifted = offset + (form.bom ? 3U : 0U);
+    if (form.crlf) {
+        shifted += static_cast<std::size_t>(std::ranges::count(lf.substr(0, offset), '\n'));
+    }
+    return static_cast<std::uint32_t>(shifted);
+}
+
+// The line of an offset in a text, 1 for the first line. A CR LF line break counts once, as an LF.
+[[nodiscard]] std::uint64_t line_of(std::string_view text, std::size_t offset) {
+    return static_cast<std::uint64_t>(std::ranges::count(text.substr(0, offset), '\n')) + 1U;
+}
+
+// The offset of the occurrence (from 0) of a needle in the LF program, or npos.
+[[nodiscard]] std::size_t needle_at(std::string_view lf, std::string_view needle,
+                                    std::size_t occurrence) {
+    std::size_t at = lf.find(needle);
+    for (std::size_t seen = 0; seen < occurrence && at != std::string_view::npos; ++seen) {
+        at = lf.find(needle, at + 1);
+    }
+    return at;
+}
+
+// A program that parses with no diagnostic, and its item count.
+struct Accepted {
+    // Owned: a row may hold a program that is built by a call (in_body), which is a temporary.
+    std::string program;
+    std::size_t items;
+};
+
+// Every form of the program parses with no diagnostic and the given number of items.
+void expect_accepted(const Accepted& row) {
+    for (const Form form : kForms) {
+        SCOPED_TRACE(std::string{row.program});
+        const nex_test::Parsed parsed = nex_test::parse_checked(in_form(row.program, form));
+        for (const nex::Diagnostic& diagnostic : parsed.result.diagnostics) {
+            ADD_FAILURE() << "unexpected diagnostic: " << diagnostic.message;
+        }
+        EXPECT_EQ(parsed.result.tree.items().size(), row.items);
+    }
+}
+
+// A program with one diagnostic. The needle names the token it is reported at.
+struct Rejected {
+    // Owned, as in Accepted.
+    std::string program;
+    std::string_view needle;
+    std::size_t occurrence;
+    std::size_t items;
+    nex::DiagnosticCode code;
+    std::string_view message;
+};
+
+// Every form of the program has the one diagnostic at the needle's offset, on its line, with the
+// code and message of the row, and the given number of items.
+void expect_rejected(const Rejected& row) {
+    const std::size_t at = needle_at(row.program, row.needle, row.occurrence);
+    ASSERT_NE(at, std::string_view::npos) << "the needle is not in " << row.program;
+    for (const Form form : kForms) {
+        SCOPED_TRACE(std::string{row.program});
+        const std::string text = in_form(row.program, form);
+        const nex_test::Parsed parsed = nex_test::parse_checked(text);
+        ASSERT_EQ(parsed.result.diagnostics.size(), 1U) << row.program;
+        const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+        EXPECT_EQ(diagnostic.code, row.code);
+        EXPECT_EQ(diagnostic.message, row.message);
+        const auto* span = std::get_if<nex::Span>(&diagnostic.primary);
+        ASSERT_NE(span, nullptr);
+        EXPECT_EQ(span->begin, offset_in(row.program, at, form));
+        EXPECT_EQ(line_of(text, span->begin), line_of(row.program, at));
+        EXPECT_EQ(parsed.result.tree.items().size(), row.items);
+    }
+}
+
+constexpr nex::DiagnosticCode kNx0102 = nex::kUnexpectedToken;
+constexpr nex::DiagnosticCode kNx0103 = nex::kExpressionStatement;
+
+constexpr std::string_view kNx0103Message =
+    "an expression statement must be a call, a call followed by `?` or `catch`, or a `match`";
+
+// ----- Functions -----
+
+TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
+    const std::array rows{
+        // The reference's function examples: visibility, generics, modes, from, throws.
+        Accepted{.program = "pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {\n"
+                            "    return input\n"
+                            "}\n",
+                 .items = 1},
+        Accepted{.program = "fn main() throws(IoError) {\n    return\n}\n", .items = 1},
+        Accepted{.program = "fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n    return a\n}\n",
+                 .items = 1},
+        Accepted{.program = "fn add(a: View<f32>, b: View<f32>, edit dst: ViewMut<f32>)\n"
+                            "    throws(MathError) {\n"
+                            "    return\n"
+                            "}\n",
+                 .items = 1},
+        Accepted{.program = "fn finish<T: Closable>(take resource: T) throws(IoError) {\n"
+                            "    resource.close()?\n"
+                            "}\n",
+                 .items = 1},
+        Accepted{.program = "fn area() -> f32 => width * height\n", .items = 1},
+        Accepted{.program = "fn select_field(input: View<u8>, edit scratch: Buffer<u8>)\n"
+                            "    -> View<u8> from input throws(DecodeError) {\n"
+                            "    return input\n"
+                            "}\n",
+                 .items = 1},
+        Accepted{.program = "fn first(items: View<u8>) -> Option<View<u8>> {\n"
+                            "    return items\n"
+                            "}\n",
+                 .items = 1},
+        Accepted{.program =
+                     "fn find(key: usize, table: View<u8>) -> Result<View<u8>, FindError> {\n"
+                     "    return table\n"
+                     "}\n",
+                 .items = 1},
+        Accepted{.program = "fn head(other: View<u8>) -> View<u8> from self {\n"
+                            "    return other\n"
+                            "}\n",
+                 .items = 1},
+        Accepted{.program = "fn name(e: DecodeError) -> str {\n    return\n}\n", .items = 1},
+        Accepted{.program = "fn edit_head(edit buf: Buffer<u8>) -> ViewMut<u8> {\n    return\n}\n",
+                 .items = 1},
+        // Trailing commas, contextual mode words used as names, dotted constraints, empty bodies.
+        Accepted{.program = "fn f<T,>(x: T,) {\n}\n", .items = 1},
+        Accepted{.program = "fn f(read x: u8, edit y: u8, take z: u8) {\n}\n", .items = 1},
+        Accepted{.program = "fn f(read: u8, take: u8) {\n}\n", .items = 1},
+        Accepted{.program = "fn f<A: X.Y, B>(a: A) {\n}\n", .items = 1},
+        Accepted{.program = "fn f() {}\n", .items = 1},
+        // A line break is allowed before -> and before throws, and after => (rule 4).
+        Accepted{.program = "fn f()\n    -> u8 {\n    return 1\n}\n", .items = 1},
+        Accepted{.program = "fn f() -> u8\n    throws(E) {\n}\n", .items = 1},
+        Accepted{.program = "fn f() =>\n    1\n", .items = 1},
+        Accepted{.program = "fn f(a: u8) -> View<u8> from a {\n}\n", .items = 1},
+        // A test is a string and a block, and a comptime assert is an item.
+        Accepted{.program =
+                     "test \"empty input\" {\n    expect.error(payload([]), .missing_length)\n"
+                     "}\n",
+                 .items = 1},
+        Accepted{.program = "const block_size = 4_096\ncomptime assert(block_size > 0)\n",
+                 .items = 2},
+    };
+    for (const Accepted& row : rows) {
+        expect_accepted(row);
+    }
+}
+
+TEST(StatementFunctions, RejectedSignatures) {
+    const std::array rows{
+        Rejected{.program = "fn f(x) { }\n",
+                 .needle = ")",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `:`, found `)`"},
+        Rejected{.program = "fn f() -> { }\n",
+                 .needle = "{",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a type, found `{`"},
+        Rejected{.program = "fn f() throws IoError { }\n",
+                 .needle = "IoError",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `(`, found a name"},
+        Rejected{.program = "fn f(a: u8,, b: u8) { }\n",
+                 .needle = ",",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `,`"},
+        // The body brace stays on the signature's line: the line break is an NL there.
+        // After the parameters the signature may go on with -> or throws, and a line break may come
+        // before either of them, but not before the body.
+        Rejected{.program = "fn f()\n{ }\n",
+                 .needle = "\n",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `->`, `throws`, `{` or `=>`, found a line break"},
+        // -> comes before throws: after throws(E) only the body can follow, and a line break is not
+        // allowed before it.
+        Rejected{.program = "fn f() throws(E)\n    -> u8 { }\n",
+                 .needle = "\n",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `{` or `=>`, found a line break"},
+        Rejected{.program = "fn f() throws(E) -> u8 { }\n",
+                 .needle = "->",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `{` or `=>`, found `->`"},
+        // The reference's module-level rules: no receiver modifiers on a free function.
+        Rejected{.program = "static fn f() { }\n",
+                 .needle = "static",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found `static`"},
+        Rejected{.program = "edit fn reset() { }\n",
+                 .needle = "edit",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found a name"},
+        // from names one parameter: a second name is not accepted (ADR 0006).
+        Rejected{.program = "fn k(a: View<u8>, b: View<u8>) -> View<u8> from a, b { }\n",
+                 .needle = ", b { }",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `throws`, `{` or `=>`, found `,`"},
+        Rejected{.program = "fn f() from x { }\n",
+                 .needle = "from",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `->`, `throws`, `{` or `=>`, found `from`"},
+        Rejected{.program = "fn f() -> u8 from { }\n",
+                 .needle = "{",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name or `self`, found `{`"},
+        // Generics: at least one parameter, and a name before any constraint.
+        Rejected{.program = "fn f<>() { }\n",
+                 .needle = ">",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `>`"},
+        Rejected{.program = "fn f<T: >() { }\n",
+                 .needle = ">",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `>`"},
+        // The test and comptime item forms.
+        Rejected{.program = "test empty { }\n",
+                 .needle = "test",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an item, found a name"},
+        Rejected{.program = "test \"a\" { } test \"b\" { }\n",
+                 .needle = "test \"b\"",
+                 .occurrence = 0,
+                 .items = 2,
+                 .code = kNx0102,
+                 .message = "expected a line break or the end of the file, found a name"},
+        Rejected{.program = "comptime assert(true, \"ok\")\n",
+                 .needle = ",",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `)`, found `,`"},
+        // A line break at the end of the file is dropped by the lexer, so the break here is the one
+        // before the next item.
+        Rejected{.program = "const n\nconst m = 1\n",
+                 .needle = "\n",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `=`, found a line break"},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+// ----- Statements -----
+
+// One statement in the body of a function. The function is named host, so that a call in the
+// statement is the only f() of the program, and the needles of the rows stay unambiguous.
+[[nodiscard]] std::string in_body(std::string_view statement) {
+    return "fn host() {\n    " + std::string{statement} + "\n}\n";
+}
+
+TEST(StatementForms, AcceptedStatements) {
+    const std::array statements{
+        "let a = 1",
+        "var b: u8 = 2",
+        "const c = 3",
+        "_ = write_statistics()",
+        "_ = save()?",
+        "x = 1",
+        "self.count = count",
+        "dst[i] = a[i] + b[i]",
+        "available -= requested",
+        "total *= 2",
+        "return",
+        "return input.len",
+        "throw .truncated",
+        "comptime assert(x > 0)",
+        "let x: Option<u8>= y",
+        "let v = [1, ..a]",
+        "let p = Point { x: 1 }",
+        "resource.close()?",
+        "load() catch 0",
+        "load() catch |err| 0",
+        "save() catch 0 + 1",
+        "send(connect()?, read_message()?)?",
+        "fetch()?.decode()?",
+    };
+    for (const std::string_view statement : statements) {
+        expect_accepted(Accepted{.program = in_body(statement), .items = 1});
+    }
+    // A bare block is a statement, and so is a nested one.
+    expect_accepted(
+        Accepted{.program = "fn f() {\n    {\n        let inner = 1\n    }\n}\n", .items = 1});
+    // A return, or a throw, followed by a line that starts with a dot takes it as its operand
+    // (rule 5 joins the lines, ADR 0005).
+    expect_accepted(Accepted{.program = "fn f() {\n    return\n        .x\n}\n", .items = 1});
+    expect_accepted(
+        Accepted{.program = "fn f() {\n    throw\n        .truncated\n}\n", .items = 1});
+}
+
+TEST(StatementForms, RejectedStatements) {
+    const std::array rows{
+        // Not statements: the reference's error lines without a code are NX0102.
+        Rejected{.program = in_body("x := 1"),
+                 .needle = ":",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a line break or `}`, found `:`"},
+        // The lexer drops the line break before a closing brace, so the brace is what is found.
+        Rejected{.program = in_body("let x"),
+                 .needle = "}",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `=`, found `}`"},
+        Rejected{.program = in_body("x++"),
+                 .needle = "+",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an expression, found `+`"},
+        Rejected{.program = in_body("a = b = c"),
+                 .needle = "=",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a line break or `}`, found `=`"},
+        Rejected{.program = in_body("f() = 1"),
+                 .needle = "=",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a place, found `=`"},
+        Rejected{.program = in_body("let a = 1; let b = 2"),
+                 .needle = ";",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a line break or `}`, found `;`"},
+        Rejected{.program = in_body("-b"),
+                 .needle = "-",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a statement, found `-`"},
+        Rejected{.program = in_body("!ok"),
+                 .needle = "!",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a statement, found `!`"},
+        Rejected{.program = in_body("let _ = 1"),
+                 .needle = "_",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `_`"},
+        Rejected{.program = in_body("let fn = 3"),
+                 .needle = "fn",
+                 .occurrence = 1,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `fn`"},
+        Rejected{.program = in_body("let async = 4"),
+                 .needle = "async",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `async`"},
+        Rejected{.program = in_body("if (x) y"),
+                 .needle = "if",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an expression, found `if`"},
+        Rejected{.program = in_body("for i in items { }"),
+                 .needle = "for",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected an expression, found `for`"},
+        Rejected{.program = in_body("while x { }"),
+                 .needle = "x {",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a line break or `}`, found a name"},
+        Rejected{.program = in_body("return x y"),
+                 .needle = "y",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a line break or `}`, found a name"},
+        Rejected{.program = in_body("_ x"),
+                 .needle = "x",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `=`, found a name"},
+        Rejected{.program = in_body("comptime assert(true, \"ok\")"),
+                 .needle = ",",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `)`, found `,`"},
+        Rejected{.program = in_body("comptime x"),
+                 .needle = "x",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `assert`, found a name"},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+// ----- Expression statements (NX0103) -----
+
+TEST(StatementExpressions, CallsAreAcceptedAndOtherExpressionsAreNx0103) {
+    const std::array accepted{
+        "save()", "save()?", "save() catch 0", "save()? catch 0", "self.reset()", "a.b.c()",
+    };
+    for (const std::string_view statement : accepted) {
+        expect_accepted(Accepted{.program = in_body(statement), .items = 1});
+    }
+    const std::array rejected{
+        Rejected{.program = in_body("count"),
+                 .needle = "count",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("input.len"),
+                 .needle = "input",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("load() + 1"),
+                 .needle = "load",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("x catch 0"),
+                 .needle = "x",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("load()?.x?"),
+                 .needle = "load",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("f()[0]"),
+                 .needle = "f()",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        // A call with a ? after an index is not a call followed by ?: the index is the expression.
+        Rejected{.program = in_body("f(x)[0]?"),
+                 .needle = "f(x)",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("f().len"),
+                 .needle = "f()",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("self"),
+                 .needle = "self",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        Rejected{.program = in_body("1"),
+                 .needle = "1",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+        // A parenthesised call is not a call: the statement is the parenthesis.
+        Rejected{.program = in_body("(f())"),
+                 .needle = "(f())",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0103,
+                 .message = kNx0103Message},
+    };
+    for (const Rejected& row : rejected) {
+        expect_rejected(row);
+    }
+}
+
+// ----- Items -----
+
+// TEMPORARY (step 10): a malformed token where a line break is expected is reported twice, by the
+// lexer (NX0101) and by the parser (NX0102), at the same offset. Recovery removes the second one.
+// Both diagnostics are pinned here, so the step that removes it has to change this test.
+TEST(TemporaryStatementRecovery, ErrorTokenAtAStatementEndGivesTwoDiagnostics) {
+    const std::string text = in_body("let a = 1 $");
+    const nex_test::Parsed parsed = nex_test::parse_checked(text);
+    ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
+    const nex::Diagnostic& lexical = parsed.result.diagnostics[0];
+    const nex::Diagnostic& syntax = parsed.result.diagnostics[1];
+    EXPECT_EQ(lexical.code, nex::codes::kMalformedToken);
+    EXPECT_EQ(syntax.code, nex::kUnexpectedToken);
+    EXPECT_EQ(syntax.message, "expected a line break or `}`, found a malformed token");
+    const std::size_t at = text.find('$');
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_EQ(std::get<nex::Span>(lexical.primary).begin, at);
+    EXPECT_EQ(std::get<nex::Span>(syntax.primary).begin, at);
+}
+
+}  // namespace

@@ -40,10 +40,14 @@ enum class DepthSite : std::ptrdiff_t {
     expression,
     // parse_unary, after a prefix operator: the operand of "-" and "!" is one level deeper.
     prefix,
+    // parse_block: a block opens a level, and so does a block in a block (a statement that is a
+    // block). The body of a function and of a test are blocks, so they are levels too.
+    block,
 };
 
 // Every DepthSite, in declaration order.
-inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, DepthSite::prefix};
+inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, DepthSite::prefix,
+                                        DepthSite::block};
 
 // The live guards. The parser holds one.
 class DepthState {
