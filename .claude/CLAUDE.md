@@ -32,7 +32,8 @@ Requirements, all on Windows x86-64 for now (the presets have a Windows conditio
 ```sh
 cmake --preset clang-cl-debug
 cmake --build --preset clang-cl-debug
-ctest --preset clang-cl-debug
+ctest --preset clang-cl-debug            # 8 parallel jobs
+ctest --preset quick-clang-cl-debug      # same, without the `slow` label (inner loop)
 cmake --build --preset clang-cl-debug --target format-check
 cmake --build --preset clang-cl-debug --target tidy
 ```
