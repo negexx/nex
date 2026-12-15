@@ -4,7 +4,7 @@ Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cp
 
 The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/language/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No Nex compiler exists yet, so no program in the corpus has been compiled or run.
 
-Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
+Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A CR counts as a line ending only before an LF, so a lone CR at the end of a line stays in the text. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
 
 ## Layout
 
@@ -101,7 +101,7 @@ corpus_lint: ok (<p> pass, <f> fail, <m> manifest entries)
 
 | Id | Reported when |
 |---|---|
-| `bad-layout` | an entry in `pass/` or `fail/` is not a `.nex` file or a directory; a directory case breaks the layout rules; a file or directory name is outside `[A-Za-z0-9_.-]+`; `pass/`, `fail/` or `coverage.txt` is missing; a manifest line has no valid id or no description |
+| `bad-layout` | an entry in `pass/` or `fail/` is not a `.nex` file or a directory; a directory case breaks the layout rules; a file or directory name is outside `[A-Za-z0-9_.-]+`; `pass/` or `fail/` is missing; `coverage.txt` is missing or is not a regular file; a manifest line has no valid id or no description |
 | `bad-header` | a header line has no `key:` or an unknown key; `covers:` is empty or has an empty id; `expect:` or `runs:` is repeated |
 | `late-header` | a `//! ` line is outside the header block |
 | `missing-expect` | the header has no `expect:` line |

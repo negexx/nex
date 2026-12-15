@@ -180,14 +180,15 @@ split_word(std::string_view text) noexcept {
 }
 
 // Physical lines. A final line without a newline counts; a trailing newline
-// adds no line. A CR before the LF is removed.
+// adds no line. A CR is removed only when an LF follows it, so a lone CR stays in the text.
 [[nodiscard]] inline std::vector<std::string> split_lines(std::string_view text) {
     std::vector<std::string> lines;
     while (!text.empty()) {
         const std::size_t end = std::min(text.find('\n'), text.size());
         std::string_view line = text.substr(0, end);
+        const bool ended_by_lf = end < text.size();
         text.remove_prefix(std::min(end + 1, text.size()));
-        if (line.ends_with('\r')) {
+        if (ended_by_lf && line.ends_with('\r')) {
             line.remove_suffix(1);
         }
         lines.emplace_back(line);
@@ -200,8 +201,16 @@ split_word(std::string_view text) noexcept {
     return std::views::zip(std::views::iota(std::size_t{1}), lines);
 }
 
+// The path in UTF-8 with '/' separators. Unlike generic_string it does not go through the Windows
+// code page, which cannot hold every file name and throws for the ones it cannot.
+[[nodiscard]] inline std::string generic_utf8(const fs::path& path) {
+    return path.generic_u8string() |
+           std::views::transform([](char8_t c) { return static_cast<char>(c); }) |
+           std::ranges::to<std::string>();
+}
+
 [[noreturn]] inline void cannot_read(const fs::path& path) {
-    throw std::runtime_error(std::format("cannot read {}", path.string()));
+    throw std::runtime_error(std::format("cannot read {}", generic_utf8(path)));
 }
 
 // A read that fails can look like the end of the file, with no error
@@ -218,8 +227,11 @@ split_word(std::string_view text) noexcept {
 }
 
 [[nodiscard]] inline std::string read_file(const fs::path& path) {
+    if (!fs::is_regular_file(fs::symlink_status(path))) {
+        cannot_read(path);
+    }
     std::ifstream in(path, std::ios::binary);
-    if (!in || !fs::is_regular_file(path)) {
+    if (!in) {
         cannot_read(path);
     }
     in.seekg(0, std::ios::end);
@@ -233,14 +245,6 @@ split_word(std::string_view text) noexcept {
         text.erase(0, kUtf8Bom.size());
     }
     return text;
-}
-
-// The path in UTF-8 with '/' separators. Unlike generic_string it does not go through the Windows
-// code page, which cannot hold every file name and throws for the ones it cannot.
-[[nodiscard]] inline std::string generic_utf8(const fs::path& path) {
-    return path.generic_u8string() |
-           std::views::transform([](char8_t c) { return static_cast<char>(c); }) |
-           std::ranges::to<std::string>();
 }
 
 // What an entry is itself, without following a symbolic link. A link is `other`, like a socket
@@ -378,7 +382,7 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
 
 [[nodiscard]] inline Registry read_registry(const fs::path& path, Report& report) {
     Registry codes;
-    const std::string shown = path.generic_string();
+    const std::string shown = generic_utf8(path);
     const std::vector<std::string> lines = split_lines(read_file(path));
     for (const auto [number, line] : numbered(lines)) {
         const std::optional<std::string_view> code = registry_code(line);
@@ -397,8 +401,13 @@ load_directory_sources(const fs::path& dir, std::string_view shown, Report& repo
 
 [[nodiscard]] inline std::vector<Entry> read_manifest(const fs::path& path, Report& report) {
     std::vector<Entry> manifest;
-    if (!fs::is_regular_file(path)) {
+    const fs::file_status status = fs::symlink_status(path);
+    if (status.type() == fs::file_type::not_found) {
         report.add("coverage.txt", 1, "bad-layout", "coverage.txt is missing");
+        return manifest;
+    }
+    if (!fs::is_regular_file(status)) {
+        report.add("coverage.txt", 1, "bad-layout", "coverage.txt is not a regular file");
         return manifest;
     }
     const std::vector<std::string> lines = split_lines(read_file(path));
@@ -646,7 +655,7 @@ inline void check_case(const Case& program, const Registry& codes, std::span<Ent
 [[nodiscard]] inline int corpus_lint_run(const fs::path& conformance, const fs::path& registry_path,
                                          std::ostream& out) {
     if (!fs::is_directory(conformance)) {
-        throw std::runtime_error(std::format("not a directory: {}", conformance.string()));
+        throw std::runtime_error(std::format("not a directory: {}", generic_utf8(conformance)));
     }
     Report report(out);
     const Registry codes = read_registry(registry_path, report);

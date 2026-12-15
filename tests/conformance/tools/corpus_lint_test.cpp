@@ -143,7 +143,7 @@ public:
             const std::string text = corpus_lint::read_exact(in, size, path);
             require(false, std::format("{}: returned '{}', want an exception", name, text));
         } catch (const std::runtime_error& error) {
-            const std::string want = std::format("cannot read {}", path.string());
+            const std::string want = std::format("cannot read {}", corpus_lint::generic_utf8(path));
             require(error.what() == want,
                     std::format("{}: message '{}', want '{}'", name, error.what(), want));
         }
@@ -237,6 +237,15 @@ void check_failing_fixtures(Suite& suite, const fs::path& fixtures) {
     check("missing-fail", {"fail:1: [bad-layout]"});
     check("missing-coverage", {"coverage.txt:1: [bad-layout]", "pass/ok.nex:2: [unknown-cover]",
                                "fail/ok.nex:2: [unknown-cover]"});
+    // A directory named coverage.txt is not a missing manifest, so the message must say so.
+    const std::string directory_manifest = suite.check_problems(
+        "manifest-is-directory", fixtures / "manifest-is-directory", fixtures / "registry.md",
+        {"coverage.txt:1: [bad-layout]", "pass/ok.nex:2: [unknown-cover]",
+         "fail/ok.nex:2: [unknown-cover]"});
+    suite.require(directory_manifest.contains("coverage.txt is not a regular file"),
+                  "manifest-is-directory: the message says coverage.txt is not a regular file");
+    suite.require(!directory_manifest.contains("is missing"),
+                  "manifest-is-directory: the message does not say coverage.txt is missing");
     check("bad-header", {"pass/bad.nex:3: [bad-header]"});
     check("bad-header-forms",
           {"pass/colon.nex:3: [bad-header]", "pass/empty-covers.nex:2: [bad-header]",
@@ -250,6 +259,8 @@ void check_failing_fixtures(Suite& suite, const fs::path& fixtures) {
     check("missing-expect", {"pass/missing.nex:1: [missing-expect]"});
     check("missing-covers", {"pass/missing.nex:1: [missing-covers]"});
     check("bad-expect", {"fail/bad.nex:1: [bad-expect]"});
+    // The CR is not a line ending without its LF, so the value is "ok" plus a CR, not ok.
+    check("header-lone-cr", {"pass/cr.nex:2: [bad-expect]"});
     check("bad-expect-forms",
           {"fail/dir/src/a.nex:1: [bad-expect]", "fail/path.nex:1: [bad-expect]"});
     check("bad-runs", {"pass/runs.nex:3: [bad-runs]"});
@@ -345,11 +356,11 @@ void check_cli_errors(Suite& suite, const fs::path& fixtures, const fs::path& mi
     const fs::path registry = fixtures / "registry.md";
     const fs::path clean = fixtures / "clean";
     suite.check_throws("missing conformance directory", missing, registry,
-                       std::format("not a directory: {}", missing.string()));
+                       std::format("not a directory: {}", corpus_lint::generic_utf8(missing)));
     suite.check_throws("missing registry", clean, missing,
-                       std::format("cannot read {}", missing.string()));
+                       std::format("cannot read {}", corpus_lint::generic_utf8(missing)));
     suite.check_throws("directory as registry", clean, clean,
-                       std::format("cannot read {}", clean.string()));
+                       std::format("cannot read {}", corpus_lint::generic_utf8(clean)));
 
     constexpr std::string_view kUsage = "usage: corpus_lint <conformance-dir> <registry>\n";
     const std::string clean_path = clean.string();
@@ -359,10 +370,12 @@ void check_cli_errors(Suite& suite, const fs::path& fixtures, const fs::path& mi
     suite.check_cli("cli one argument", {clean_path}, 1, "", kUsage);
     suite.check_cli("cli three arguments", {clean_path, registry_path, registry_path}, 1, "",
                     kUsage);
-    suite.check_cli("cli missing conformance directory", {missing_path, registry_path}, 1, "",
-                    std::format("corpus_lint: not a directory: {}\n", missing_path));
-    suite.check_cli("cli missing registry", {clean_path, missing_path}, 1, "",
-                    std::format("corpus_lint: cannot read {}\n", missing_path));
+    suite.check_cli(
+        "cli missing conformance directory", {missing_path, registry_path}, 1, "",
+        std::format("corpus_lint: not a directory: {}\n", corpus_lint::generic_utf8(missing)));
+    suite.check_cli(
+        "cli missing registry", {clean_path, missing_path}, 1, "",
+        std::format("corpus_lint: cannot read {}\n", corpus_lint::generic_utf8(missing)));
     suite.check_cli("cli problems", {(fixtures / "uncovered-entry").string(), registry_path}, 1,
                     "coverage.txt:2: [uncovered-entry] no program covers b\n"
                     "corpus_lint: 1 problem(s)\n",
