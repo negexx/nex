@@ -10,11 +10,12 @@
 #   ok                 a pass/ case: every file is clean
 #   NXnnnn line N      a single-file case
 #   NXnnnn <path>:N    a directory case, <path> is the file that gives the diagnostic
-# For a syntax code (NX0101 to NX0104) the named file gives exactly one diagnostic, with that code
-# on line N, and the other files are clean. Any other code is semantic: nex check has no semantic
-# checker yet, so every file of the case is clean. For every file, nex check --json and
-# nex_syntax_dump each run twice, and each pair must give the same exit status and byte-identical
-# standard output and standard error. Then nex check exits 1 or 0 as its file must, and the JSON
+# For a syntax code (NX0101 to NX0103; NX0104 is a limit of this compiler, not a rule of the
+# language, so no corpus program expects it, as in the in-process corpus test) the named file
+# gives exactly one diagnostic, with that code on line N, and the other files are clean. Any
+# other code is semantic: nex check has no semantic checker yet, so every file of the case is
+# clean. For every file, nex check --json and nex_syntax_dump each run twice, and each pair must
+# give the same exit status and byte-identical standard output and standard error. Then nex check exits 1 or 0 as its file must, and the JSON
 # document validates.
 #
 # Count mode. CORPUS is tests/conformance, EXPECT_CASES and EXPECT_FILES are the counts. A case is
@@ -104,8 +105,14 @@ endif()
 # The expectation, from the header file: the first file of the case. The header is the run of
 # "//! " lines at its start, and its expect line is the one that gives the value.
 list(GET case_files 0 header_file)
-file(READ "${header_file}" header_text)
-string(REGEX MATCH "^(//! [^\r\n]*\r?\n)*" header_block "${header_text}")
+# A UTF-8 byte order mark at the start of a file is ignored (conformance-corpus contract).
+file(READ "${header_file}" header_start HEX LIMIT 3)
+if(header_start STREQUAL "efbbbf")
+    file(READ "${header_file}" header_text OFFSET 3)
+else()
+    file(READ "${header_file}" header_text)
+endif()
+string(REGEX MATCH "^(//! [^\r\n]*(\r?\n|$))*" header_block "${header_text}")
 string(REGEX MATCH "//! expect: ([^\r\n]*)" expect_match "${header_block}")
 if(expect_match STREQUAL "")
     message(FATAL_ERROR "${header_file}: its header has no //! expect: line")
@@ -146,7 +153,7 @@ endif()
 # A syntax program gives one diagnostic, on its named file. Any other file of it, and every file
 # of a semantic case or a pass/ case, is clean.
 set(is_syntax FALSE)
-if(expect_code MATCHES "^NX010[1-4]$")
+if(expect_code MATCHES "^NX010[1-3]$")
     set(is_syntax TRUE)
 endif()
 set(named_seen FALSE)
