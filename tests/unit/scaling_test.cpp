@@ -1,6 +1,7 @@
 // The scaling gate of the front end (slice 3, step 14a). The families of generated_inputs.hpp are
-// parsed at 200, 2,000 and 20,000 units, and the three work counters (the lexer's scan steps, the
-// parser's cursor steps and the nodes created) must grow no faster than the units:
+// parsed at 200, 2,000 and 20,000 units, and the four work counters (the lexer's scan steps and
+// bracket operations, the parser's cursor steps and the nodes created) must grow no faster than the
+// units:
 //   - the ratio, the plan's gate: count(kx) <= 1.5 * k * count(1x) + 1024 for k = 10 and 100, 1x
 //     being 200 units;
 //   - the slope, a second and more sensitive check: the marginal cost of a unit between 200 and
@@ -67,6 +68,8 @@ struct Measure {
     std::uint64_t cursor_steps = 0;
     // ParseStats::nodes_created: every node of every category, rolled-back nodes included.
     std::uint64_t nodes = 0;
+    // LexStats::bracket_operations: every push and pop of the lexer's bracket stack.
+    std::uint64_t brackets = 0;
     std::uint64_t regions = 0;
     std::uint64_t diagnostics = 0;
 };
@@ -85,6 +88,7 @@ constexpr std::uint64_t kCheckedTokens = 12000;
                                         ? nex_test::parse_checked(std::move(text)).result
                                         : nex::parse(fixture.map, fixture.id).value();
     measured.scan_steps = result.lex_stats.bytes_examined;
+    measured.brackets = result.lex_stats.bracket_operations;
     measured.cursor_steps = result.parse_stats.cursor_steps;
     measured.nodes = result.parse_stats.nodes_created;
     measured.regions = result.parse_stats.error_regions;
@@ -99,8 +103,9 @@ struct NamedCounter {
     Counter counter;
 };
 
-constexpr std::array<NamedCounter, 3> kCounters{{
+constexpr std::array<NamedCounter, 4> kCounters{{
     {.name = "lexer scan steps", .counter = &Measure::scan_steps},
+    {.name = "lexer bracket operations", .counter = &Measure::brackets},
     {.name = "parser cursor steps", .counter = &Measure::cursor_steps},
     {.name = "nodes created", .counter = &Measure::nodes},
 }};
@@ -145,35 +150,52 @@ constexpr std::uint64_t kRatioAllowance = 1024;
     return problems;
 }
 
-// The slope of the gate: the marginal cost of a unit between 200 and 2,000 units, and between
-// 2,000 and 20,000 units, agree within 5%, so the cost of a unit is the same at every size.
+// The slope of the gate: the marginal cost of a unit between the first two sizes and between the
+// last two agree within 5%, so the cost of a unit is the same at every size. The check is
+// two-sided: a marginal cost that rises by more than 5% fails it, and so does one that falls by
+// more than 5%. Detection threshold: a counter a unit + b unit^2 has the marginal costs a + 2,200 b
+// (200 to 2,000 units) and a + 22,000 b (2,000 to 20,000 units), so it fails at b / a of
+// about 2.5e-6, a quadratic share of about 5% at 20,000 units. A constant offset cancels in the
+// differences, so it passes. A flat counter passes too: one-very-long-line has about no nodes, so
+// its nodes are not gated by the slope (nor by the ratio, which they pass trivially).
 constexpr double kSlopeTolerance = 0.05;
 
-[[nodiscard]] double marginal_cost(std::uint64_t smaller, std::uint64_t larger,
-                                   std::size_t from_index) noexcept {
-    const auto units = static_cast<double>(nex_test::kUnitCounts.at(from_index + 1) -
-                                           nex_test::kUnitCounts.at(from_index));
-    return (static_cast<double>(larger) - static_cast<double>(smaller)) / units;
+// The marginal cost of the units between two sizes: the growth of the count for one more unit.
+[[nodiscard]] constexpr double marginal_cost(std::uint64_t smaller, std::uint64_t larger,
+                                             std::uint64_t smaller_units,
+                                             std::uint64_t larger_units) {
+    return (static_cast<double>(larger) - static_cast<double>(smaller)) /
+           (static_cast<double>(larger_units) - static_cast<double>(smaller_units));
 }
 
-[[nodiscard]] std::vector<std::string> slope_problems(std::string_view name, const Counts& counts) {
-    const double first = marginal_cost(counts.at(0), counts.at(1), 0);
-    const double second = marginal_cost(counts.at(1), counts.at(2), 1);
+// The sizes of the gate as counts, in the order of kUnitCounts.
+[[nodiscard]] Counts gate_sizes() {
+    Counts sizes{};
+    for (std::size_t index = 0; index < sizes.size(); ++index) {
+        sizes.at(index) = nex_test::kUnitCounts.at(index);
+    }
+    return sizes;
+}
+
+// The slope check of one counter measured at three sizes, whose units are given in `units`.
+[[nodiscard]] std::vector<std::string> slope_problems(std::string_view name, const Counts& counts,
+                                                      const Counts& units) {
+    const double first = marginal_cost(counts.at(0), counts.at(1), units.at(0), units.at(1));
+    const double second = marginal_cost(counts.at(1), counts.at(2), units.at(1), units.at(2));
     std::vector<std::string> problems;
     if (second > (1 + kSlopeTolerance) * first || first > (1 + kSlopeTolerance) * second) {
         problems.push_back(
             std::format("{}: {:.3f} a unit from {} to {} units, {:.3f} a unit from {} to {} units",
-                        name, first, nex_test::kUnitCounts.at(0), nex_test::kUnitCounts.at(1),
-                        second, nex_test::kUnitCounts.at(1), nex_test::kUnitCounts.at(2)));
+                        name, first, units.at(0), units.at(1), second, units.at(1), units.at(2)));
     }
     return problems;
 }
 
-// Both checks, for one counter.
+// Both checks, for one counter of the gate.
 [[nodiscard]] std::vector<std::string> growth_problems(std::string_view name,
                                                        const Counts& counts) {
     std::vector<std::string> problems = ratio_problems(name, counts);
-    for (std::string& problem : slope_problems(name, counts)) {
+    for (std::string& problem : slope_problems(name, counts, gate_sizes())) {
         problems.push_back(std::move(problem));
     }
     return problems;
@@ -181,9 +203,12 @@ constexpr double kSlopeTolerance = 0.05;
 
 // The constants of parse_properties.hpp for the parser's work, for one parse: at most
 // kStepsPerToken cursor steps and kNodesPerToken nodes for a token, each plus kWorkSlack. The
-// lexer's scan steps are not bounded by a constant here: kScanStepsPerByte (2) was measured on
-// generated programs, and the punctuation-dense families of this test read a byte 3.5 to 4 times,
-// at every size. The gate on the scan steps is their growth (the ratio and the slope), which holds.
+// binary chain reaches 1.00 nodes a token (its nodes are its tokens less 3), so for it the node
+// bound holds only through the slack of kWorkSlack (64): that slack is the margin, not the ratio.
+// The lexer has no constant here. parse_properties.hpp says a valid program costs at most
+// kScanStepsPerByte (2) scan steps a byte, but the punctuation-dense families of this test read a
+// byte 3.5 to 4 times (the binary chain and the call arguments) at every size. So this file gates
+// the lexer's scan steps and bracket operations by their growth alone (the ratio and the slope).
 [[nodiscard]] std::vector<std::string> constant_problems(const Measure& measured) {
     std::vector<std::string> problems;
     if (measured.cursor_steps >
