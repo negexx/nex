@@ -25,9 +25,10 @@
 //
 // The nested shapes (the second part of the file) are the ones that step 10c left open: a `for`
 // closed by `} junk`, bare blocks, `catch` blocks, match arms with block bodies, an unclosed nest,
-// a malformed token in each else, mixed levels, call arguments and struct literals. For each, the
-// steps for a token at depths 1, 16, 64, 256 and 1000 are bounded by a model fitted to the
-// measurements, and at depth 64 they agree within 5% at 2,000, 8,000 and 32,000 inner lines. A
+// a malformed token in each else, mixed levels, call arguments and struct literals, and blocks in
+// argument values (a catch, a match and an if). For each, the steps for a token at depths 1, 16,
+// 64, 256 and 1000 are bounded by a model fitted to the measurements, its regions and diagnostics
+// are exact facts, and at depth 64 they agree within 5% at 2,000, 8,000 and 32,000 inner lines. A
 // `for` needs a range (`for x in 0..n {`): `for x in y {` is NX0102 at its brace, so the shape uses
 // the range.
 #include "frontend/lexer.hpp"
@@ -544,7 +545,15 @@ TEST(ScalingGenerators, TheBinaryChainIsOneExpressionOfTheUnitsOperators) {
 
 // The nested shapes of step 14a, beyond the if/else family of recovery_scaling_test.cpp. Each has
 // `depth` levels of nesting around `inner_lines` lines of `g(1, 2, 3)`, and closes them with one
-// failing line per level (except the unclosed shape, which is closed by the next item).
+// failing line per level (except the unclosed shape, which is closed by the next item). The last
+// three put a block in an argument value (`g(a catch {`, `g(match z {`, `g(if a {`); the match
+// closes its arm and the match with `} }`, as its shape does).
+//
+// Which shapes cannot rescan by construction: call arguments, struct literals and call-if have one
+// failing statement over the whole nest, so one region and one diagnostic whatever the depth. For,
+// block and catch have a region per level, but only the innermost failure is a diagnostic, so the
+// outer regions are silent and the work of a level is not repeated. The others rescan: a level
+// whose statement fails scans its tokens again, and the model's per_level counts that.
 enum class Shape {
     for_then_junk,
     block_then_junk,
@@ -555,12 +564,16 @@ enum class Shape {
     mixed_levels,
     call_arguments,
     struct_literal,
+    call_catch,
+    call_match,
+    call_if,
 };
 
-constexpr std::array<Shape, 9> kShapes{
+constexpr std::array<Shape, 12> kShapes{
     Shape::for_then_junk,       Shape::block_then_junk, Shape::catch_then_junk,
     Shape::match_arm_then_junk, Shape::unclosed_if,     Shape::malformed_else,
     Shape::mixed_levels,        Shape::call_arguments,  Shape::struct_literal,
+    Shape::call_catch,          Shape::call_match,      Shape::call_if,
 };
 
 [[nodiscard]] constexpr std::string_view shape_name(Shape shape) noexcept {
@@ -583,6 +596,12 @@ constexpr std::array<Shape, 9> kShapes{
             return "call-arguments";
         case Shape::struct_literal:
             return "struct-literal";
+        case Shape::call_catch:
+            return "call-catch";
+        case Shape::call_match:
+            return "call-match";
+        case Shape::call_if:
+            return "call-if";
     }
     std::unreachable();
 }
@@ -650,31 +669,49 @@ constexpr std::array<Shape, 9> kShapes{
             return "fn f() {\n    x = " + times(depth, "S { a: ") + "\n" +
                    times(inner_lines, "        b: 1,\n") + "        c: 2" + times(depth, " }") +
                    " junk\n}\n";
+        case Shape::call_catch:
+            return "fn f() {\n" + times(depth, "    x = g(a catch {\n") + inner +
+                   times(depth, "} junk\n") + "}\n";
+        case Shape::call_match:
+            return "fn f() {\n" + times(depth, "    x = g(match z {\n.a => {\n") + inner +
+                   times(depth, "} } junk\n") + "}\n";
+        case Shape::call_if:
+            return "fn f() {\n" + times(depth, "    x = g(if a {\n") + inner +
+                   times(depth, "} junk\n") + "}\n";
     }
     std::unreachable();
 }
 
 // The regions and the diagnostics a shape shows at a depth, as measured with 2,000 inner lines. The
-// depth guard stops every nest at nex::kMaxDepth levels, and a shape that takes two levels a nest
-// stops at half of them (the match arm and the catch, as measured). The facts are exact: a shape
+// depth guard stops every nest at nex::kMaxDepth levels: a shape that takes two levels a nest stops
+// at 128 nests (the match arm and the catch), and one that takes three stops at 86 (the calls with
+// a catch or a match, as measured). The facts are exact: a shape
 // that rescanned, or that failed at a level it should not, would show other regions or diagnostics.
 struct ShapeFacts {
     std::size_t regions;
     std::size_t diagnostics;
 };
 
+// The nests that the depth guard holds for a shape that takes `levels_per_nest` levels a nest: the
+// guard's kMaxDepth levels, divided and rounded up (256 for one level, 128 for two, 86 for three).
+[[nodiscard]] constexpr std::size_t nests_under_guard(std::size_t levels_per_nest) noexcept {
+    return (nex::kMaxDepth + levels_per_nest - 1) / levels_per_nest;
+}
+
 [[nodiscard]] ShapeFacts expected_facts(Shape shape, std::size_t depth) noexcept {
     const std::size_t levels = std::min<std::size_t>(depth, nex::kMaxDepth);
-    const std::size_t nests = std::min<std::size_t>(depth, nex::kMaxDepth / 2);
     switch (shape) {
         case Shape::for_then_junk:
         case Shape::block_then_junk:
             // Every level is a region, and only the innermost failure is a diagnostic.
             return {.regions = levels, .diagnostics = 1};
         case Shape::catch_then_junk:
-            return {.regions = nests, .diagnostics = 1};
-        case Shape::match_arm_then_junk:
+            return {.regions = std::min<std::size_t>(depth, nests_under_guard(2)),
+                    .diagnostics = 1};
+        case Shape::match_arm_then_junk: {
+            const std::size_t nests = std::min<std::size_t>(depth, nests_under_guard(2));
             return {.regions = nests, .diagnostics = nests};
+        }
         case Shape::unclosed_if: {
             // The next item closes the nest, so one region, and two once the guard is reached.
             const std::size_t regions = depth < nex::kMaxDepth ? 1 : 2;
@@ -688,8 +725,16 @@ struct ShapeFacts {
             return {.regions = levels, .diagnostics = (levels + 2) / 3};
         case Shape::call_arguments:
         case Shape::struct_literal:
+        case Shape::call_if:
             // One failing statement holds the whole nest: one region, one diagnostic.
             return {.regions = 1, .diagnostics = 1};
+        case Shape::call_catch:
+        case Shape::call_match: {
+            // Each level takes three guard levels (the call, and the catch or the match with its
+            // block), so the nests stop at 86, and each nest gives one region and one diagnostic.
+            const std::size_t nests = std::min<std::size_t>(depth, nests_under_guard(3));
+            return {.regions = nests, .diagnostics = nests};
+        }
     }
     std::unreachable();
 }
@@ -732,17 +777,21 @@ constexpr std::size_t kNestInnerLines = 2000;
 //   - malformed else: 20.8 at D = 16 and 68.2 at D = 64, so 0.99 a nest (the same as the if/else
 //     family of recovery_scaling_test, whose per-level cost is 0.99);
 //   - mixed levels: one in three levels rescans (an if, closed by an else with a value):
-//     10.9 at D = 16 and 26.6 at D = 64, so 0.33 a nest (one level each).
+//     10.9 at D = 16 and 26.6 at D = 64, so 0.33 a nest (one level each);
+//   - call-catch and call-match: 20.8 and 20.8 at D = 16, 67.9 and 67.4 at D = 64, so 0.99 a nest,
+//     and three levels a nest, so they stop at 86 nests (85.5 and 84.8 steps a token at D = 256);
+//   - call-if: one region and 2.00 steps a token at every depth, so per_level is 0.
 struct NestModel {
     Shape shape;
     double base;
     double per_level;
-    // The guard levels that one nest takes: 2 for the match arm and the catch, which saturate at
-    // 128 nests as measured, and 1 for the others.
+    // The guard levels that one nest takes, as the regions show where they saturate: 2 for the
+    // match arm and the catch (128 nests), 3 for the call with a catch or a match (86 nests), and 1
+    // for the others.
     std::size_t levels_per_nest = 1;
 };
 
-constexpr std::array<NestModel, 9> kNestModels{{
+constexpr std::array<NestModel, 12> kNestModels{{
     {.shape = Shape::for_then_junk, .base = 5, .per_level = 0},
     {.shape = Shape::block_then_junk, .base = 5, .per_level = 0},
     {.shape = Shape::catch_then_junk, .base = 5, .per_level = 0, .levels_per_nest = 2},
@@ -752,13 +801,17 @@ constexpr std::array<NestModel, 9> kNestModels{{
     {.shape = Shape::mixed_levels, .base = 5, .per_level = 0.33},
     {.shape = Shape::call_arguments, .base = 5, .per_level = 0},
     {.shape = Shape::struct_literal, .base = 5, .per_level = 0},
+    {.shape = Shape::call_catch, .base = 5, .per_level = 0.99, .levels_per_nest = 3},
+    {.shape = Shape::call_match, .base = 5, .per_level = 0.99, .levels_per_nest = 3},
+    {.shape = Shape::call_if, .base = 5, .per_level = 0},
 }};
 
 constexpr double kNestSlack = 1.15;
 constexpr double kStepsPerTokenLine = 256.0;
 
 [[nodiscard]] double allowed_steps_per_token(const NestModel& model, std::size_t depth) noexcept {
-    const std::size_t nests = std::min<std::size_t>(depth, nex::kMaxDepth / model.levels_per_nest);
+    const std::size_t nests =
+        std::min<std::size_t>(depth, nests_under_guard(model.levels_per_nest));
     const auto counted = static_cast<double>(nests);
     return std::min(kStepsPerTokenLine, kNestSlack * (model.base + (model.per_level * counted)));
 }
