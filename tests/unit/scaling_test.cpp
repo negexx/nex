@@ -808,6 +808,10 @@ constexpr std::array<NestModel, 12> kNestModels{{
 
 constexpr double kNestSlack = 1.15;
 constexpr double kStepsPerTokenLine = 256.0;
+// The slope of a rescanning shape is fitted up to depth 64, before the guard truncates the cost,
+// and there its bound is 1.04 to 1.17 times the steps measured (the table of the nested shapes).
+constexpr std::size_t kFittedDepth = 64;
+constexpr double kFitFactor = 1.5;
 
 [[nodiscard]] double allowed_steps_per_token(const NestModel& model, std::size_t depth) noexcept {
     const std::size_t nests =
@@ -887,6 +891,11 @@ TEST(ScalingNested, StepsPerTokenStayWithinTheModelOfEachShape) {
             const double allowed = allowed_steps_per_token(model, depth);
             print_shape_row(model.shape, depth, one, allowed);
             EXPECT_LE(steps_per_token(one), allowed);
+            // The per-nest slope is fitted: up to kFittedDepth the bound of a rescanning shape is
+            // at most kFitFactor times the steps measured, so a slope that is loose is a failure.
+            if (model.per_level > 0 && depth <= kFittedDepth) {
+                EXPECT_LE(allowed, kFitFactor * steps_per_token(one));
+            }
             EXPECT_GE(one.diagnostics, 1U);
             expect_no_problems(facts_problems(model.shape, depth, one));
         }
