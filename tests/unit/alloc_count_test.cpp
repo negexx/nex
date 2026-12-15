@@ -19,9 +19,9 @@
 // ones that a failed item had made and the tree rolled back included: it is the work done, and
 // the number that the tree's own node count is at most.
 //
-// The structural digest walks a tree through the public accessors only and hashes every node's
-// kind, span, ID and children in source order, and every list element, so it is the same
-// for any storage that gives the same answers to those accessors.
+// The structural digest (nex_test::digest, syntax_check.hpp) walks a tree through the public
+// accessors only and hashes every node's kind, span, ID and children in source order, and every
+// list element, so it is the same for any storage that gives the same answers to those accessors.
 #include "alloc_counter.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
@@ -30,6 +30,7 @@
 #include "storage_workloads.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
+#include "syntax_check.hpp"
 
 #include <gtest/gtest.h>
 
@@ -45,19 +46,13 @@
 #include <optional>
 #include <print>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace {
-
-using nex::DeclId;
-using nex::ExprId;
-using nex::TypeId;
 
 // ----- The counter itself -----
 
@@ -105,163 +100,12 @@ TEST(AllocCounter, CountsEveryFormOfNewAndDeleteAndTheLiveBytes) {
 
 // ----- The structural digest -----
 
-// FNV-1a over 64-bit numbers (a byte at a time) and over text.
-class Digest {
-public:
-    void number(std::uint64_t value) noexcept {
-        for (unsigned shift = 0; shift < 64; shift += 8) {
-            byte(static_cast<unsigned char>((value >> shift) & 0xFFU));
-        }
-    }
-
-    void text(std::string_view value) noexcept {
-        number(value.size());
-        for (const char character : value) {
-            byte(static_cast<unsigned char>(character));
-        }
-    }
-
-    [[nodiscard]] std::uint64_t value() const noexcept { return state_; }
-
-private:
-    static constexpr std::uint64_t kPrime = 1099511628211ULL;
-
-    void byte(unsigned char value) noexcept {
-        state_ ^= value;
-        state_ *= kPrime;
-    }
-
-    std::uint64_t state_ = 14695981039346656037ULL;
-};
-
-void mix(Digest& digest, nex::Span span) noexcept {
-    digest.number(span.begin);
-    digest.number(span.end);
-}
-
-// A path: how many segments, then each.
-void mix(Digest& digest, const nex::SyntaxTree& tree, const nex::Path& path) {
-    const auto segments = tree.list(path.segments);
-    digest.number(segments.size());
-    for (const nex::Span segment : segments) {
-        mix(digest, segment);
-    }
-}
-
-// What is left to visit: a node of one of three arenas the parser fills.
-using Work = std::variant<DeclId, TypeId, ExprId>;
-
-void visit(Digest& digest, const nex::SyntaxTree& tree, DeclId id, std::vector<Work>& stack) {
-    const nex::DeclNode& node = tree.decl(id);
-    digest.text("decl");
-    digest.number(id.index);
-    digest.number(node.data.index());
-    mix(digest, node.span);
-    if (const auto* import = std::get_if<nex::ImportDecl>(&node.data)) {
-        digest.number(import->pub ? 1U : 0U);
-        mix(digest, tree, import->path);
-        digest.number(import->tail.index());
-        if (const auto* alias = std::get_if<nex::ImportAlias>(&import->tail)) {
-            mix(digest, alias->name);
-        } else if (const auto* list = std::get_if<nex::ImportList>(&import->tail)) {
-            const auto items = tree.list(list->items);
-            digest.number(items.size());
-            for (const nex::ImportItem item : items) {
-                mix(digest, item.name);
-                digest.number(item.alias.has_value() ? 1U : 0U);
-                if (item.alias.has_value()) {
-                    mix(digest, *item.alias);
-                }
-            }
-        }
-    } else if (const auto* alias = std::get_if<nex::TypeAlias>(&node.data)) {
-        digest.number(alias->pub ? 1U : 0U);
-        mix(digest, alias->name);
-        stack.emplace_back(alias->type);
-    }
-}
-
-void visit(Digest& digest, const nex::SyntaxTree& tree, TypeId id, std::vector<Work>& stack) {
-    const nex::TypeNode& node = tree.type(id);
-    digest.text("type");
-    digest.number(id.index);
-    digest.number(node.data.index());
-    mix(digest, node.span);
-    if (const auto* named = std::get_if<nex::NamedType>(&node.data)) {
-        mix(digest, tree, named->path);
-        const std::span<const TypeId> arguments = tree.list(named->type_args);
-        digest.number(arguments.size());
-        for (const TypeId argument : std::views::reverse(arguments)) {
-            stack.emplace_back(argument);
-        }
-    } else if (const auto* array = std::get_if<nex::ArrayType>(&node.data)) {
-        // The element comes off the stack first.
-        stack.emplace_back(array->length);
-        stack.emplace_back(array->element);
-    }
-}
-
-void visit(Digest& digest, const nex::SyntaxTree& tree, ExprId id, std::vector<Work>& /*stack*/) {
-    const nex::ExprNode& node = tree.expr(id);
-    digest.text("expr");
-    digest.number(id.index);
-    digest.number(node.data.index());
-    mix(digest, node.span);
-    if (const auto* literal = std::get_if<nex::Literal>(&node.data)) {
-        digest.number(static_cast<std::uint64_t>(literal->kind));
-    } else if (const auto* path = std::get_if<nex::PathExpr>(&node.data)) {
-        mix(digest, tree, path->path);
-    }
-}
-
-// The digest of a whole tree, from the public accessors only, with an explicit stack and no
-// recursion: the number of nodes of every arena, then every node reachable from items() in
-// pre-order, children in source order.
-[[nodiscard]] std::uint64_t tree_digest(const nex::SyntaxTree& tree) {
-    Digest digest;
-    digest.number(tree.decl_count());
-    digest.number(tree.stmt_count());
-    digest.number(tree.expr_count());
-    digest.number(tree.type_count());
-    digest.number(tree.pattern_count());
-    digest.number(tree.items().size());
-    std::vector<Work> stack;
-    const std::span<const DeclId> items = tree.items();
-    for (const DeclId item : std::views::reverse(items)) {
-        stack.emplace_back(item);
-    }
-    while (!stack.empty()) {
-        const Work work = stack.back();
-        stack.pop_back();
-        std::visit([&](const auto id) { visit(digest, tree, id, stack); }, work);
-    }
-    return digest.value();
-}
-
-// The diagnostics in their order: code, severity, message, primary span, the count of related
-// locations and whether there is help.
-[[nodiscard]] std::uint64_t diagnostics_digest(const std::vector<nex::Diagnostic>& diagnostics) {
-    Digest digest;
-    digest.number(diagnostics.size());
-    for (const nex::Diagnostic& diagnostic : diagnostics) {
-        digest.number(diagnostic.code.number());
-        digest.number(static_cast<std::uint64_t>(diagnostic.severity));
-        digest.text(diagnostic.message);
-        if (const auto* span = std::get_if<nex::Span>(&diagnostic.primary)) {
-            mix(digest, *span);
-        } else {
-            digest.number(~std::uint64_t{});
-        }
-        digest.number(diagnostic.related.size());
-        digest.number(diagnostic.help.has_value() ? 1U : 0U);
-    }
-    return digest.value();
-}
-
+// The digests are nex_test::digest and nex_test::diagnostics_digest (syntax_check.hpp): one
+// implementation for this test and for the validators. The recorded values below pin its bytes.
 [[nodiscard]] std::uint64_t digest_of_text(std::string text) {
     const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
     const nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
-    return tree_digest(result.tree);
+    return nex_test::digest(result.tree);
 }
 
 TEST(StorageDigest, SeesTheStructureTheSpansAndTheListsOfATree) {
@@ -336,8 +180,8 @@ struct Measurement {
     measured.nodes_created = result.parse_stats.nodes_created;
     measured.nodes_in_tree = result.tree.node_count();
     measured.most_elements = most_elements_of(result.tree);
-    measured.tree_digest = tree_digest(result.tree);
-    measured.diagnostics_digest = diagnostics_digest(result.diagnostics);
+    measured.tree_digest = nex_test::digest(result.tree);
+    measured.diagnostics_digest = nex_test::diagnostics_digest(result.diagnostics);
     measured.diagnostics = result.diagnostics.size();
     measured.items = result.tree.items().size();
     return measured;

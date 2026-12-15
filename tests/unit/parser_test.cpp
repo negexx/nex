@@ -56,17 +56,10 @@ static_assert(!std::is_convertible_v<std::uint32_t, DeclId>);
 static_assert(DeclId{1} < DeclId{2});
 static_assert(DeclId{2} == DeclId{2});
 
-// A parsed file: the fixture that owns the text, and the result.
-struct Parsed {
-    nex_test::Fixture fixture;
-    nex::ParseResult result;
-};
-
-[[nodiscard]] Parsed parse_text(std::string text) {
-    nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
-    nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
-    return Parsed{.fixture = std::move(fixture), .result = std::move(result)};
-}
+// Every parse of this file goes through parse_checked (parse_fixture.hpp): the parse is repeated,
+// and the tree and the diagnostics are validated.
+using nex_test::parse_checked;
+using nex_test::Parsed;
 
 [[nodiscard]] const nex::SyntaxTree& tree_of(const Parsed& parsed) { return parsed.result.tree; }
 
@@ -154,7 +147,7 @@ struct OneAlias {
 };
 
 [[nodiscard]] OneAlias parse_alias(std::string_view type_text) {
-    Parsed parsed = parse_text(std::format("type T = {}", type_text));
+    Parsed parsed = parse_checked(std::format("type T = {}", type_text));
     EXPECT_TRUE(parsed.result.diagnostics.empty()) << type_text;
     EXPECT_EQ(tree_of(parsed).items().size(), 1U) << type_text;
     const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
@@ -243,7 +236,7 @@ void expect_rejection_tree(const Parsed& parsed, const Rejected& row) {
 void expect_rejected(const Rejected& row) {
     for (const Variant variant : kVariants) {
         SCOPED_TRACE(std::format("{} crlf={} bom={}", row.name, variant.crlf, variant.bom));
-        const Parsed parsed = parse_text(with_variant(row.source, variant));
+        const Parsed parsed = parse_checked(with_variant(row.source, variant));
         expect_rejection_diagnostic(parsed, row, variant);
         ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
         EXPECT_EQ(line_of(parsed, span_of(parsed.result.diagnostics.front()).begin), row.line);
@@ -254,7 +247,7 @@ void expect_rejected(const Rejected& row) {
 // ----- Empty files -----
 
 TEST(Parser, EmptyFileHasNoItemsAndNoDiagnostics) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     EXPECT_TRUE(tree_of(parsed).items().empty());
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     EXPECT_EQ(tree_of(parsed).file(), parsed.fixture.id);
@@ -265,7 +258,7 @@ TEST(Parser, OnlyCommentsAndBlankLinesHaveNoItems) {
          {"// one\n", "/* block\n   spanning lines */\n\n", "/// doc\n//! also\n\n\n   \t\n",
           "\n\n\n", "   ", "\xEF\xBB\xBF", "\xEF\xBB\xBF// only a comment\r\n"}) {
         SCOPED_TRACE(std::string{text});
-        const Parsed parsed = parse_text(std::string{text});
+        const Parsed parsed = parse_checked(std::string{text});
         EXPECT_TRUE(tree_of(parsed).items().empty());
         EXPECT_TRUE(parsed.result.diagnostics.empty());
         EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
@@ -275,7 +268,7 @@ TEST(Parser, OnlyCommentsAndBlankLinesHaveNoItems) {
 // ----- Imports -----
 
 TEST(Parser, ImportOfAPath) {
-    const Parsed parsed = parse_text("import a.b");
+    const Parsed parsed = parse_checked("import a.b");
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const nex::DeclNode& node = item_at(parsed, 0);
@@ -292,7 +285,7 @@ TEST(Parser, ImportOfAPath) {
 }
 
 TEST(Parser, ImportWithAnAlias) {
-    const Parsed parsed = parse_text("import records as rec\n");
+    const Parsed parsed = parse_checked("import records as rec\n");
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const auto& import = item_as<nex::ImportDecl>(parsed, 0);
@@ -305,7 +298,7 @@ TEST(Parser, ImportWithAnAlias) {
 }
 
 TEST(Parser, ImportWithAListOfNames) {
-    const Parsed parsed = parse_text("import std.fs.{File, IoError}");
+    const Parsed parsed = parse_checked("import std.fs.{File, IoError}");
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const auto& import = item_as<nex::ImportDecl>(parsed, 0);
@@ -321,7 +314,8 @@ TEST(Parser, ImportWithAListOfNames) {
 }
 
 TEST(Parser, ImportListWithAliasesAndATrailingComma) {
-    const Parsed parsed = parse_text("import m.{x, y as z,}\nimport records.{version as current}");
+    const Parsed parsed =
+        parse_checked("import m.{x, y as z,}\nimport records.{version as current}");
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const auto& first = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
@@ -344,7 +338,7 @@ TEST(Parser, ImportListWithAliasesAndATrailingComma) {
 }
 
 TEST(Parser, ImportListMayBreakAfterBracesAndCommas) {
-    const Parsed parsed = parse_text("import m.{\n    x,\n    y as z,\n}\n");
+    const Parsed parsed = parse_checked("import m.{\n    x,\n    y as z,\n}\n");
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
@@ -352,7 +346,7 @@ TEST(Parser, ImportListMayBreakAfterBracesAndCommas) {
 }
 
 TEST(Parser, PubImportIsPubAndItsSpanStartsAtPub) {
-    const Parsed parsed = parse_text("pub import version.{version}\npub import decoder");
+    const Parsed parsed = parse_checked("pub import version.{version}\npub import decoder");
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     EXPECT_TRUE(item_as<nex::ImportDecl>(parsed, 0).pub);
@@ -363,7 +357,7 @@ TEST(Parser, PubImportIsPubAndItsSpanStartsAtPub) {
 
 TEST(Parser, ItemsAreSeparatedByLineBreaksAndKeepSourceOrder) {
     const Parsed parsed =
-        parse_text("// first\nimport a\n\n/* between */\nimport b\r\nimport c.d // last\n");
+        parse_checked("// first\nimport a\n\n/* between */\nimport b\r\nimport c.d // last\n");
     ASSERT_EQ(tree_of(parsed).items().size(), 3U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     EXPECT_EQ(path_text(parsed, item_as<nex::ImportDecl>(parsed, 0).path), "a");
@@ -373,7 +367,7 @@ TEST(Parser, ItemsAreSeparatedByLineBreaksAndKeepSourceOrder) {
 }
 
 TEST(Parser, TheImportPathStopsBeforeADotAndABrace) {
-    const Parsed parsed = parse_text("import a.b.{c}");
+    const Parsed parsed = parse_checked("import a.b.{c}");
     const auto& import = item_as<nex::ImportDecl>(parsed, 0);
     EXPECT_EQ(path_text(parsed, import.path), "a.b");
     EXPECT_TRUE(std::holds_alternative<nex::ImportList>(import.tail));
@@ -510,7 +504,7 @@ TEST(Parser, EveryRejectedImportFormHasItsCodeOffsetAndLine) {
 TEST(Parser, ALineBreakThatCannotContinueIsTheOffendingTokenOnTheLineItEnds) {
     // as ends no continuation, so the break after it is an nl, and no production accepts it there.
     for (const Variant variant : kVariants) {
-        const Parsed parsed = parse_text(with_variant("import a as\nimport b\n", variant));
+        const Parsed parsed = parse_checked(with_variant("import a as\nimport b\n", variant));
         ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
         const nex::Span span = span_of(parsed.result.diagnostics.front());
         // The nl spans its first line break: an LF, or a CR LF.
@@ -520,7 +514,7 @@ TEST(Parser, ALineBreakThatCannotContinueIsTheOffendingTokenOnTheLineItEnds) {
 }
 
 TEST(Parser, AnEndOfFileErrorIsOnTheLineOfTheEnd) {
-    const Parsed parsed = parse_text("import a\nimport b as");
+    const Parsed parsed = parse_checked("import a\nimport b as");
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     const nex::Span span = span_of(parsed.result.diagnostics.front());
     const auto size = static_cast<std::uint32_t>(std::string_view{"import a\nimport b as"}.size());
@@ -532,7 +526,7 @@ TEST(Parser, AnEndOfFileErrorIsOnTheLineOfTheEnd) {
 TEST(Parser, ARejectedItemAfterPubIsSkippedFromThePub) {
     // The failed item starts at pub, so the error declaration does too, and its three tokens
     // (pub, let, x) are skipped, though the diagnostic is at the let.
-    const Parsed parsed = parse_text("pub let x\n");
+    const Parsed parsed = parse_checked("pub let x\n");
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(parsed.result.diagnostics.front()).begin, 4U);
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
@@ -568,7 +562,7 @@ TEST(Parser, TheMessageSaysWhatWasWantedAndWhatWasFound) {
     };
     for (const Row& row : kRows) {
         SCOPED_TRACE(std::string{row.source});
-        const Parsed parsed = parse_text(std::string{row.source});
+        const Parsed parsed = parse_checked(std::string{row.source});
         ASSERT_FALSE(parsed.result.diagnostics.empty());
         EXPECT_EQ(parsed.result.diagnostics.back().message, row.message);
     }
@@ -581,7 +575,7 @@ TEST(Parser, ALexicalErrorTokenWhereATypeIsWantedGivesTheLexicalDiagnosticFirstA
     // The second diagnostic is TEMPORARY: until recovery exists (step 10 of the slice 3 plan), an
     // error token is an unexpected token like any other. Step 10 makes an error token stand for
     // an operand or a name, and then this input has the NX0101 alone. Update this test then.
-    const Parsed parsed = parse_text("type T = $");
+    const Parsed parsed = parse_checked("type T = $");
     ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
     EXPECT_EQ(parsed.result.diagnostics[0].code, nex::codes::kMalformedToken);
     EXPECT_EQ(parsed.result.diagnostics[1].code, nex::kUnexpectedToken);
@@ -601,7 +595,7 @@ TEST(Parser, TypeAliasOfANamedType) {
 }
 
 TEST(Parser, PubTypeAlias) {
-    const Parsed parsed = parse_text("pub type Bytes = View<u8>\n");
+    const Parsed parsed = parse_checked("pub type Bytes = View<u8>\n");
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
@@ -645,7 +639,7 @@ TEST(Parser, EveryTypeFormOfTheReference) {
 }
 
 TEST(Parser, ATypeMayContinueOnTheNextLineAfterTheEquals) {
-    const Parsed parsed = parse_text("type T =\n    u8\ntype U = [u8; 4]\n");
+    const Parsed parsed = parse_checked("type T =\n    u8\ntype U = [u8; 4]\n");
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     EXPECT_EQ(tree_of(parsed).items().size(), 2U);
 }
@@ -834,7 +828,7 @@ TEST(Parser, GreaterEqualAfterTypeArgumentsIsSplit) {
 
 TEST(Parser, TheSplitLeavesTheAliasEndingAfterTheGreaterSign) {
     const std::string source = "type T = Option<u8>= 1";
-    const Parsed parsed = parse_text(source);
+    const Parsed parsed = parse_checked(source);
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     const std::size_t greater_equal = source.find(">=");
     const nex::DeclNode& alias = item_at(parsed, 0);
@@ -853,14 +847,14 @@ TEST(Parser, TheSplitLeavesTheAliasEndingAfterTheGreaterSign) {
 }
 
 TEST(Parser, GreaterEqualOutsideTypeArgumentsIsNotSplit) {
-    const Parsed parsed = parse_text("type T = u8>= 1");
+    const Parsed parsed = parse_checked("type T = u8>= 1");
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     const nex::Span span = span_of(parsed.result.diagnostics.front());
     EXPECT_EQ(spelling(parsed, span), ">=");
 }
 
 TEST(Parser, AGreaterEqualAfterAnArrayIsNotSplit) {
-    const Parsed parsed = parse_text("type T = [Option<u8>; 2]>= 1");
+    const Parsed parsed = parse_checked("type T = [Option<u8>; 2]>= 1");
     // The array closes, then >= cannot continue: it is the offending token, whole.
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     EXPECT_EQ(spelling(parsed, span_of(parsed.result.diagnostics.front())), ">=");
@@ -870,7 +864,7 @@ TEST(Parser, AGreaterEqualAfterAnArrayIsNotSplit) {
 
 TEST(Parser, TheFirstErrorMakesTheRestOfTheFileOneErrorDeclaration) {
     const std::string source = "import a.*\ntype T = u8\n";
-    const Parsed parsed = parse_text(source);
+    const Parsed parsed = parse_checked(source);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
     const nex::DeclNode& error = item_at(parsed, 0);
@@ -885,7 +879,7 @@ TEST(Parser, TheFirstErrorMakesTheRestOfTheFileOneErrorDeclaration) {
 
 TEST(Parser, AnErrorAfterGoodItemsKeepsThemAndStartsTheErrorAtTheBadItem) {
     const std::string source = "import a\ntype T = u8\nimport b.*\nimport c\n";
-    const Parsed parsed = parse_text(source);
+    const Parsed parsed = parse_checked(source);
     ASSERT_EQ(tree_of(parsed).items().size(), 3U);
     EXPECT_TRUE(std::holds_alternative<nex::ImportDecl>(item_at(parsed, 0).data));
     EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 1).data));
@@ -897,7 +891,7 @@ TEST(Parser, AnErrorAfterGoodItemsKeepsThemAndStartsTheErrorAtTheBadItem) {
 
 TEST(Parser, ABadSeparatorStartsTheErrorDeclarationAtTheOffendingToken) {
     const std::string source = "type A = u8 type B = u8\n";
-    const Parsed parsed = parse_text(source);
+    const Parsed parsed = parse_checked(source);
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
     EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(parsed, 0).data));
     EXPECT_EQ(item_at(parsed, 0).span.end, source.find(" type B"));
@@ -909,7 +903,7 @@ TEST(Parser, ABadSeparatorStartsTheErrorDeclarationAtTheOffendingToken) {
 TEST(Parser, TheNodesOfAFailedItemAreRolledBackOutOfTheArenas) {
     // u8 was parsed before the length failed, and the failed item's nodes are gone: the tree holds
     // the error declaration and nothing else.
-    const Parsed parsed = parse_text("type T = [u8; ]\n");
+    const Parsed parsed = parse_checked("type T = [u8; ]\n");
     const nex::SyntaxTree& tree = tree_of(parsed);
     ASSERT_EQ(tree.items().size(), 1U);
     EXPECT_TRUE(is_error_decl(item_at(parsed, 0)));
@@ -925,7 +919,7 @@ TEST(Parser, TheNodesOfAFailedItemAreRolledBackOutOfTheArenas) {
 TEST(Parser, ARollbackKeepsTheEarlierItemsAndTheirNodes) {
     // Two good items (a declaration and a type each), then a failed item that made a type and an
     // expression before it failed, then the error declaration.
-    const Parsed parsed = parse_text("type A = u8\nimport b\ntype T = [Option<u8>; n");
+    const Parsed parsed = parse_checked("type A = u8\nimport b\ntype T = [Option<u8>; n");
     const nex::SyntaxTree& tree = tree_of(parsed);
     ASSERT_EQ(tree.items().size(), 3U);
     EXPECT_TRUE(is_error_decl(item_at(parsed, 2)));
@@ -940,7 +934,7 @@ TEST(Parser, ARollbackKeepsTheEarlierItemsAndTheirNodes) {
 
 TEST(Parser, AnItemThatEndsBeforeAFailedSeparatorIsNotRolledBack) {
     // The alias is complete: only the token after it fails, so its nodes stay.
-    const Parsed parsed = parse_text("type T = Option<u8>= 1");
+    const Parsed parsed = parse_checked("type T = Option<u8>= 1");
     const nex::SyntaxTree& tree = tree_of(parsed);
     ASSERT_EQ(tree.items().size(), 2U);
     EXPECT_EQ(tree.decl_count(), 2U);
@@ -949,7 +943,7 @@ TEST(Parser, AnItemThatEndsBeforeAFailedSeparatorIsNotRolledBack) {
 }
 
 TEST(Parser, ALexicalErrorInsideTheSkippedRegionIsStillReported) {
-    const Parsed parsed = parse_text("import a.*\nimport $b\n");
+    const Parsed parsed = parse_checked("import a.*\nimport $b\n");
     ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
     EXPECT_EQ(parsed.result.diagnostics[0].code, nex::kUnexpectedToken);
     EXPECT_EQ(parsed.result.diagnostics[1].code, nex::codes::kMalformedToken);
@@ -958,7 +952,7 @@ TEST(Parser, ALexicalErrorInsideTheSkippedRegionIsStillReported) {
 TEST(Parser, LexicalAndSyntaxDiagnosticsAreMergedInOffsetOrder) {
     // The comment holds an ill-formed byte: NX0101 at offset 3, found first by the lexer, then the
     // syntax error at the let.
-    const Parsed parsed = parse_text("// \xFF\nlet x = 1\n");
+    const Parsed parsed = parse_checked("// \xFF\nlet x = 1\n");
     ASSERT_EQ(parsed.result.diagnostics.size(), 2U);
     EXPECT_EQ(parsed.result.diagnostics[0].code, nex::codes::kMalformedToken);
     EXPECT_EQ(span_of(parsed.result.diagnostics[0]).begin, 3U);
@@ -969,7 +963,7 @@ TEST(Parser, LexicalAndSyntaxDiagnosticsAreMergedInOffsetOrder) {
 TEST(Parser, ASyntaxErrorBeforeALexicalErrorComesFirst) {
     // The lexer finds the $ later in its pass, but it is later in the file, and the order is by
     // offset whichever component reported it.
-    const Parsed parsed = parse_text("let x\ntype T = u8 $\n");
+    const Parsed parsed = parse_checked("let x\ntype T = u8 $\n");
     ASSERT_GE(parsed.result.diagnostics.size(), 2U);
     EXPECT_EQ(parsed.result.diagnostics[0].code, nex::kUnexpectedToken);
     EXPECT_EQ(parsed.result.diagnostics[1].code, nex::codes::kMalformedToken);
@@ -978,7 +972,7 @@ TEST(Parser, ASyntaxErrorBeforeALexicalErrorComesFirst) {
 }
 
 TEST(Parser, ADiagnosticHasNoRelatedLocationsOrHelp) {
-    const Parsed parsed = parse_text("let x\n");
+    const Parsed parsed = parse_checked("let x\n");
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
     EXPECT_TRUE(diagnostic.related.empty());
@@ -1040,12 +1034,12 @@ void expect_nesting_diagnostic(const Parsed& parsed, std::size_t offset) {
 void expect_depth_limit(std::string_view name, const std::string& at_limit,
                         const std::string& over_limit, std::size_t over_offset) {
     SCOPED_TRACE(std::string{name});
-    const Parsed fine = parse_text(at_limit);
+    const Parsed fine = parse_checked(at_limit);
     EXPECT_TRUE(fine.result.diagnostics.empty());
     ASSERT_EQ(tree_of(fine).items().size(), 1U);
     EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(fine, 0).data));
 
-    const Parsed deep = parse_text(over_limit);
+    const Parsed deep = parse_checked(over_limit);
     expect_nesting_diagnostic(deep, over_offset);
     ASSERT_EQ(tree_of(deep).items().size(), 1U);
     EXPECT_TRUE(is_error_decl(item_at(deep, 0)));
@@ -1071,7 +1065,7 @@ TEST(ParserDepth, ArraysAndArgumentListsShareOneLimit) {
 
 TEST(ParserDepth, AHundredThousandLevelsGiveOneNestingErrorAndNoCrash) {
     for (const std::string& text : {nested_arrays(100000), nested_arguments(100000)}) {
-        const Parsed parsed = parse_text(text);
+        const Parsed parsed = parse_checked(text);
         ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
         EXPECT_EQ(parsed.result.diagnostics.front().code, nex::kNestingTooDeep);
         ASSERT_EQ(tree_of(parsed).items().size(), 1U);
@@ -1083,7 +1077,7 @@ TEST(ParserDepth, TheGuardIsReleasedSoSiblingsAndLaterItemsMayBeAsDeep) {
     // Three items, each of depth 256.
     const std::string text =
         nested_arrays(256) + "\n" + nested_arrays(256) + "\n" + nested_arrays(256);
-    const Parsed parsed = parse_text(text);
+    const Parsed parsed = parse_checked(text);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     EXPECT_EQ(tree_of(parsed).items().size(), 3U);
 
@@ -1098,16 +1092,16 @@ TEST(ParserDepth, TheGuardIsReleasedSoSiblingsAndLaterItemsMayBeAsDeep) {
         }
     }
     siblings += '>';
-    const Parsed wide = parse_text(siblings);
+    const Parsed wide = parse_checked(siblings);
     EXPECT_TRUE(wide.result.diagnostics.empty());
     // One level more in the last argument is too deep.
-    const Parsed over = parse_text(siblings.replace(siblings.rfind("u8"), 2, "[u8; 1]"));
+    const Parsed over = parse_checked(siblings.replace(siblings.rfind("u8"), 2, "[u8; 1]"));
     ASSERT_EQ(over.result.diagnostics.size(), 1U);
     EXPECT_EQ(over.result.diagnostics.front().code, nex::kNestingTooDeep);
 }
 
 TEST(ParserDepth, ANestingErrorAfterGoodItemsKeepsThem) {
-    const Parsed parsed = parse_text("import a\n" + nested_arrays(257));
+    const Parsed parsed = parse_checked("import a\n" + nested_arrays(257));
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     EXPECT_EQ(parsed.result.diagnostics.front().code, nex::kNestingTooDeep);
     ASSERT_EQ(tree_of(parsed).items().size(), 2U);
@@ -1157,7 +1151,7 @@ TEST(DepthGuard, AReleasedGuardFreesItsLevel) {
 // ----- IDs, the tree and the source map -----
 
 TEST(SyntaxTree, ContainsIsFalseForAnOutOfRangeIdOfEachCategory) {
-    const Parsed parsed = parse_text("import a.b\ntype T = [Option<u8>; 4]\n");
+    const Parsed parsed = parse_checked("import a.b\ntype T = [Option<u8>; 4]\n");
     const nex::SyntaxTree& tree = tree_of(parsed);
     constexpr std::uint32_t kMax = std::numeric_limits<std::uint32_t>::max();
     ASSERT_GT(tree.decl_count(), 0U);
@@ -1184,7 +1178,7 @@ TEST(SyntaxTree, ContainsIsFalseForAnOutOfRangeIdOfEachCategory) {
 
 TEST(SyntaxTree, EachCategoryHasItsOwnIndexSpace) {
     // "type T = u8": one declaration (ID 0), one type (ID 0), and no expression at all.
-    const Parsed parsed = parse_text("type T = u8");
+    const Parsed parsed = parse_checked("type T = u8");
     const nex::SyntaxTree& tree = tree_of(parsed);
     EXPECT_TRUE(tree.contains(DeclId{.index = 0}));
     EXPECT_TRUE(tree.contains(TypeId{.index = 0}));
@@ -1193,7 +1187,7 @@ TEST(SyntaxTree, EachCategoryHasItsOwnIndexSpace) {
 }
 
 TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const nex::Span span{.file = parsed.fixture.id, .begin = 0, .end = 0};
     const ExprId literal = tree.add(
@@ -1255,7 +1249,7 @@ void expect_counts(const nex::SyntaxTree& tree, const Counts& counts) {
 }
 
 TEST(SyntaxTree, RollbackTruncatesEveryArenaToItsMark) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Counts before{.decls = 1, .stmts = 2, .exprs = 3, .types = 4, .patterns = 5};
     add_nodes(tree, before);
@@ -1281,7 +1275,7 @@ TEST(SyntaxTree, ARollbackToAMarkAheadOfAnArenaLeavesThatArenaAlone) {
     // A mark that does not come from this tree, or that a rollback has made stale, can name more
     // nodes than an arena holds. The rollback clamps each field to the arena's size: it removes
     // nothing from that arena, and the other arenas still go back to the mark.
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     add_nodes(tree, Counts{.decls = 5, .stmts = 5, .exprs = 5, .types = 5, .patterns = 5});
     const nex::SyntaxTree::Mark stale = tree.mark();
@@ -1355,7 +1349,7 @@ TEST(SyntaxTree, ParseOfAStaleOrUnknownIdIsTheSourceError) {
 }
 
 TEST(SyntaxTreeLists, ThePathOfAnImportIsAListOfSegments) {
-    const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
+    const Parsed parsed = parse_checked("import a.b.{x, y as z}\n");
     const auto& import = item_as<nex::ImportDecl>(parsed, 0);
     const auto segments = tree_of(parsed).list(import.path.segments);
     EXPECT_EQ(segments.size(), 2U);
@@ -1366,7 +1360,7 @@ TEST(SyntaxTreeLists, ThePathOfAnImportIsAListOfSegments) {
 }
 
 TEST(SyntaxTreeLists, TheItemsOfAnImportListAreAListOfItems) {
-    const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
+    const Parsed parsed = parse_checked("import a.b.{x, y as z}\n");
     const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 0).tail);
     const auto items = tree_of(parsed).list(list.items);
     ASSERT_EQ(items.size(), 2U);
@@ -1380,7 +1374,7 @@ TEST(SyntaxTreeLists, TheItemsOfAnImportListAreAListOfItems) {
 }
 
 TEST(SyntaxTreeLists, TheArgumentsOfANamedTypeAreAListOfTypes) {
-    const Parsed parsed = parse_text("type T = Option<fs.File, [u8; 4]>\n");
+    const Parsed parsed = parse_checked("type T = Option<fs.File, [u8; 4]>\n");
     const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
     const auto& named = std::get<nex::NamedType>(tree_of(parsed).type(alias.type).data);
     EXPECT_EQ(path_text(parsed, named.path), "Option");
@@ -1391,7 +1385,7 @@ TEST(SyntaxTreeLists, TheArgumentsOfANamedTypeAreAListOfTypes) {
 }
 
 TEST(SyntaxTreeLists, AListInsideAListHasItsOwnElements) {
-    const Parsed parsed = parse_text("type T = Option<fs.File, u8>\n");
+    const Parsed parsed = parse_checked("type T = Option<fs.File, u8>\n");
     const auto& alias = item_as<nex::TypeAlias>(parsed, 0);
     const auto& named = std::get<nex::NamedType>(tree_of(parsed).type(alias.type).data);
     const std::span<const TypeId> arguments = tree_of(parsed).list(named.type_args);
@@ -1453,7 +1447,7 @@ struct Planted {
 }
 
 TEST(SyntaxTreeLists, AListCanBePlantedByHandAndKeepsItsOrder) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Material material = material_of(tree);
     const Planted planted = plant(tree, material);
@@ -1510,7 +1504,7 @@ private:
 
 TEST(SyntaxTreeLists, EveryPoolOfTheTreeRollsBack) {
     using Every = EveryPool<nex::SyntaxTree::Pools>;
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const nex::SyntaxTree::Mark before = tree.mark();
     const Every::Handles handles = Every::add_one_to_each(tree);
@@ -1522,7 +1516,7 @@ TEST(SyntaxTreeLists, EveryPoolOfTheTreeRollsBack) {
 }
 
 TEST(SyntaxTreeLists, AnEmptyListIsAListThatNeedsNoStorage) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const nex::SyntaxTree::Mark empty = tree.mark();
     const nex::TypeListId none = tree.add_list<nex::TypeArgKind>(std::span<const TypeId>{});
@@ -1536,7 +1530,7 @@ TEST(SyntaxTreeLists, AnEmptyListIsAListThatNeedsNoStorage) {
 TEST(SyntaxTreeLists, TheOffsetsOfAListSurviveItsLocalForm) {
     // The segments and the import items are stored as offsets alone. The largest offsets, and an
     // alias that is present and empty at offset 0, come back as they went in.
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     constexpr std::uint32_t kLargest = std::numeric_limits<std::uint32_t>::max();
     const auto span_at = [&](std::uint32_t begin, std::uint32_t end) {
@@ -1553,7 +1547,7 @@ TEST(SyntaxTreeLists, TheOffsetsOfAListSurviveItsLocalForm) {
 }
 
 TEST(SyntaxTreeLists, TheViewOfSegmentsIsARandomAccessRangeOfSpans) {
-    const Parsed parsed = parse_text("import a.b.c.d\n");
+    const Parsed parsed = parse_checked("import a.b.c.d\n");
     const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
     const auto segments = tree_of(parsed).list(path.segments);
     EXPECT_EQ(segments.end() - segments.begin(), 4);
@@ -1569,7 +1563,7 @@ TEST(SyntaxTreeLists, TheViewOfSegmentsIsARandomAccessRangeOfSpans) {
 
 TEST(SyntaxTreeLists, AnIteratorOutlivesTheTemporaryViewThatGaveIt) {
     // list() gives its view by value, and the iterator names the tree's storage, not the view.
-    const Parsed parsed = parse_text("import a.b.{x, y as z}\n");
+    const Parsed parsed = parse_checked("import a.b.{x, y as z}\n");
     const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
     auto position = tree_of(parsed).list(path.segments).begin();
     EXPECT_EQ(spelling(parsed, *position), "a");
@@ -1581,7 +1575,7 @@ TEST(SyntaxTreeLists, AnIteratorOutlivesTheTemporaryViewThatGaveIt) {
 }
 
 TEST(SyntaxTreeLists, AViewIsTakenInTheInitStatementOfAFor) {
-    const Parsed parsed = parse_text("import a.b.c\n");
+    const Parsed parsed = parse_checked("import a.b.c\n");
     const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
     std::vector<std::string> names;
     for (auto at = tree_of(parsed).list(path.segments).begin();
@@ -1592,7 +1586,7 @@ TEST(SyntaxTreeLists, AViewIsTakenInTheInitStatementOfAFor) {
 }
 
 TEST(SyntaxTreeLists, AnAlgorithmOfATemporaryViewReturnsAUsableIterator) {
-    const Parsed parsed = parse_text("import a.b.c\n");
+    const Parsed parsed = parse_checked("import a.b.c\n");
     const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
     const nex::Span second = tree_of(parsed).list(path.segments)[1];
     const auto found =
@@ -1607,7 +1601,7 @@ TEST(SyntaxTreeLists, AnAlgorithmOfATemporaryViewReturnsAUsableIterator) {
 }
 
 TEST(SyntaxTreeLists, TheViewOfAnEmptyListIsEmpty) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     const auto none = tree_of(parsed).list(nex::SegmentListId{});
     EXPECT_TRUE(none.empty());
     EXPECT_EQ(none.size(), 0U);
@@ -1619,7 +1613,7 @@ TEST(SyntaxTreeLists, TheViewOfAnEmptyListIsEmpty) {
 }
 
 TEST(SyntaxTreeLists, ViewsWalkBackwardAndGiveTheirCounts) {
-    const Parsed parsed = parse_text("import a.b.c.{x, y}\n");
+    const Parsed parsed = parse_checked("import a.b.c.{x, y}\n");
     const nex::Path& path = item_as<nex::ImportDecl>(parsed, 0).path;
     const auto segments = tree_of(parsed).list(path.segments);
     std::vector<std::string> backward;
@@ -1633,7 +1627,7 @@ TEST(SyntaxTreeLists, ViewsWalkBackwardAndGiveTheirCounts) {
 }
 
 TEST(SyntaxTreeLists, ANodePlantedWithHandlesReadsThemBackThroughTheTree) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Planted planted = plant(tree, material_of(tree));
     const nex::Span span{.file = tree.file(), .begin = 0, .end = 12};
@@ -1650,7 +1644,7 @@ TEST(SyntaxTreeLists, ANodePlantedWithHandlesReadsThemBackThroughTheTree) {
 }
 
 TEST(SyntaxTreeLists, RollbackRemovesTheListsOfTheRolledBackRegion) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Material material = material_of(tree);
     const Planted kept = plant(tree, material);
@@ -1668,7 +1662,7 @@ TEST(SyntaxTreeLists, RollbackRemovesTheListsOfTheRolledBackRegion) {
 }
 
 TEST(SyntaxTreeLists, TheHandlesAboveTheMarkAreMadeAgainAfterARollback) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Material material = material_of(tree);
     static_cast<void>(plant(tree, material));
@@ -1685,7 +1679,7 @@ TEST(SyntaxTreeLists, TheHandlesAboveTheMarkAreMadeAgainAfterARollback) {
 }
 
 TEST(SyntaxTreeLists, ARollbackOfListsAloneRemovesNoNode) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const nex::SyntaxTree::Mark before = tree.mark();
     const Planted lone = plant(tree, material_of(tree));
@@ -1695,7 +1689,7 @@ TEST(SyntaxTreeLists, ARollbackOfListsAloneRemovesNoNode) {
 }
 
 TEST(SyntaxTreeLists, ARollbackToAMarkAheadOfAListStorageLeavesThatStorageAlone) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Material material = material_of(tree);
     const Planted first = plant(tree, material);
@@ -1710,7 +1704,7 @@ TEST(SyntaxTreeLists, ARollbackToAMarkAheadOfAListStorageLeavesThatStorageAlone)
 }
 
 TEST(SyntaxTreeLists, ARollbackGoesBackInOneListStorageWhileAnotherIsClamped) {
-    const Parsed parsed = parse_text("");
+    const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
     const Planted planted = plant(tree, material_of(tree));
     nex::SyntaxTree::Mark half = tree.mark();
@@ -1730,7 +1724,7 @@ TEST(Parser, TheListsOfAFailedItemAreRolledBackWithItsNodes) {
     // nodes, and the second must not be there, so the tree ends as the tree of a file that holds
     // the two good items and an error declaration, whose mark is that of the reference.
     const std::string good = "type A = Option<a.b>\nimport m.{x as y}\n";
-    const Parsed reference = parse_text(good + "let");
+    const Parsed reference = parse_checked(good + "let");
     ASSERT_EQ(tree_of(reference).items().size(), 3U);
     for (const std::string_view failing : {
              "type T = Option<c.d, Option<e.f, [u8; ]>>",
@@ -1742,7 +1736,7 @@ TEST(Parser, TheListsOfAFailedItemAreRolledBackWithItsNodes) {
              "pub import p.q.{x, y.z}",
          }) {
         SCOPED_TRACE(std::string{failing});
-        const Parsed parsed = parse_text(good + std::string{failing});
+        const Parsed parsed = parse_checked(good + std::string{failing});
         ASSERT_EQ(tree_of(parsed).items().size(), 3U);
         EXPECT_TRUE(is_error_decl(item_at(parsed, 2)));
         EXPECT_EQ(tree_of(parsed).mark(), tree_of(reference).mark());
@@ -1751,7 +1745,7 @@ TEST(Parser, TheListsOfAFailedItemAreRolledBackWithItsNodes) {
 
 TEST(Parser, TheListsOfTheGoodItemsBeforeAFailedItemStillRead) {
     const Parsed parsed =
-        parse_text("type A = Option<a.b>\nimport m.{x as y}\nimport p.q.{x, y.z}");
+        parse_checked("type A = Option<a.b>\nimport m.{x as y}\nimport p.q.{x, y.z}");
     ASSERT_EQ(tree_of(parsed).items().size(), 3U);
     EXPECT_EQ(describe_type(parsed, item_as<nex::TypeAlias>(parsed, 0).type), "Option<a.b>");
     const auto& list = std::get<nex::ImportList>(item_as<nex::ImportDecl>(parsed, 1).tail);
@@ -1761,7 +1755,7 @@ TEST(Parser, TheListsOfTheGoodItemsBeforeAFailedItemStillRead) {
 // ----- Counts -----
 
 TEST(ParseStats, CountNodesAndStepsOfAFileWithNoError) {
-    const Parsed parsed = parse_text("import a.b\ntype T = Option<[u8; 4]>\n");
+    const Parsed parsed = parse_checked("import a.b\ntype T = Option<[u8; 4]>\n");
     const nex::SyntaxTree& tree = tree_of(parsed);
     EXPECT_EQ(parsed.result.parse_stats.tokens_skipped, 0U);
     // 2 declarations, 3 types (u8, the array, Option) and 1 expression (the length).
@@ -1779,7 +1773,7 @@ TEST(ParseStats, CursorStepsOfOneTinyInputAreExact) {
     // the present implementation, kept exact on purpose: a parser change that moves it updates the
     // number here deliberately, with the reason. The bounds that hold for every input are in the
     // tests around this one.
-    const Parsed parsed = parse_text("import a");
+    const Parsed parsed = parse_checked("import a");
     EXPECT_EQ(parsed.result.parse_stats.cursor_steps, 8U);
 }
 
@@ -1787,7 +1781,7 @@ TEST(ParseStats, CursorStepsAreAtLeastTheNumberOfTokens) {
     for (const std::string_view text :
          {"", "import a", "type T = u8\n", "import a.*\ntype T = u8\n", "type T = Option<u8>= 1"}) {
         SCOPED_TRACE(std::string{text});
-        const Parsed parsed = parse_text(std::string{text});
+        const Parsed parsed = parse_checked(std::string{text});
         const std::size_t tokens =
             nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens.size();
         // An empty file is one eof token and one peek. Every other token is advanced at least once.
@@ -1800,7 +1794,7 @@ TEST(ParseStats, TokensSkippedPlusConsumedTokensAreAllTheTokens) {
          {"import a.*\ntype T = u8\n", "import a\nimport b.*", "type T = Option<u8>= 1\n",
           "type A = u8 type B = u8", "import", "let x\n", "type T = [u8;\n"}) {
         SCOPED_TRACE(std::string{text});
-        const Parsed parsed = parse_text(std::string{text});
+        const Parsed parsed = parse_checked(std::string{text});
         const std::vector<nex::Token> tokens =
             nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens;
         ASSERT_FALSE(tree_of(parsed).items().empty());
@@ -2089,8 +2083,8 @@ void expect_reachable_exactly_once(const Parsed& parsed) {
 // and disjoint, the error declaration is last and the counts add up.
 void expect_parse_invariants(const std::string& text) {
     SCOPED_TRACE(text);
-    const Parsed parsed = parse_text(text);
-    const Parsed again = parse_text(text);
+    const Parsed parsed = parse_checked(text);
+    const Parsed again = parse_checked(text);
     expect_same_diagnostics(parsed, again);
     expect_same_stats(parsed.result.parse_stats, again.result.parse_stats);
     EXPECT_EQ(fingerprint(tree_of(parsed)), fingerprint(tree_of(again)));
@@ -2136,7 +2130,7 @@ TEST(ParserProperties, MutatedValidSourcesAlwaysParseAndAreDeterministic) {
 TEST(ParserProperties, TheSeedSourcesThemselvesAreValid) {
     for (const char* source : kSeedSources) {
         SCOPED_TRACE(source);
-        const Parsed parsed = parse_text(source);
+        const Parsed parsed = parse_checked(source);
         EXPECT_TRUE(parsed.result.diagnostics.empty());
         EXPECT_GT(tree_of(parsed).items().size(), 0U);
     }
@@ -2158,7 +2152,7 @@ TEST(ParserScaling, CursorStepsStayLinearOnAHundredThousandItems) {
     for (const std::string_view item : {"type T = u8\n", "pub type T = Option<[u8; 4]>\n",
                                         "import a.b.{x, y as z,}\n", "import records as rec\n"}) {
         SCOPED_TRACE(std::string{item});
-        const Parsed parsed = parse_text(repeated_items(item, 100000));
+        const Parsed parsed = parse_checked(repeated_items(item, 100000));
         EXPECT_TRUE(parsed.result.diagnostics.empty());
         EXPECT_EQ(tree_of(parsed).items().size(), 100000U);
         const std::size_t tokens =
@@ -2170,7 +2164,7 @@ TEST(ParserScaling, CursorStepsStayLinearOnAHundredThousandItems) {
 TEST(ParserScaling, CursorStepsStayLinearWhenTheFirstItemFailsOnALongFile) {
     // The failed item and the skip to the end of the file together are linear too.
     const std::string text = "import a.*\n" + repeated_items("type T = u8\n", 100000);
-    const Parsed parsed = parse_text(text);
+    const Parsed parsed = parse_checked(text);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     const std::size_t tokens =
         nex::lex(parsed.fixture.map, parsed.fixture.id).value().tokens.size();
