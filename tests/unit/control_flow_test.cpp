@@ -6,7 +6,6 @@
 // Expressions (if_stmt, for_stmt, match_expr, arm, pattern, case_pattern, catch_expr).
 #include "expression_tools.hpp"
 #include "frontend/syntax.hpp"
-#include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
 #include "support/diagnostic.hpp"
@@ -22,8 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
+#include <variant>
 
 namespace {
 
