@@ -93,7 +93,7 @@ void expect_fits(const Program& program, std::string_view label) {
     const Parsed parsed = parse_checked(program.source);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     ASSERT_EQ(parsed.result.tree.items().size(), 1U);
-    EXPECT_TRUE(std::holds_alternative<nex::FnDecl>(
+    EXPECT_TRUE(std::holds_alternative<nex::FnId>(
         parsed.result.tree.decl(parsed.result.tree.items()[0]).data));
 }
 

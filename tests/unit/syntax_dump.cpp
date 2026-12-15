@@ -334,6 +334,16 @@ private:
         child(entry, "init", constant.init);
     }
 
+    // A function declaration is the node of the function arena that its FnId names: its line and
+    // its children are those of the FnDecl.
+    void describe(nex::FnId id, Entry& entry) const {
+        if (!tree().contains(id)) {
+            entry.line += std::format(" <missing function #{}>", id.index);
+            return;
+        }
+        describe(tree().fn(id), entry);
+    }
+
     // A function: its name, its generics and parameters as text, then its children in source order:
     // the parameter types, the result, the throws type and the body. The parameter types go with
     // the parameter list, under its label, as the arguments of a call go with its argument list, so

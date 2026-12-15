@@ -44,6 +44,8 @@ constexpr unsigned char kAsciiLimit = 0x80U;
 // The word for each arena in the messages about a count.
 [[nodiscard]] constexpr std::string_view noun_of(DeclId) noexcept { return "declaration"; }
 
+[[nodiscard]] constexpr std::string_view noun_of(nex::FnId) noexcept { return "function"; }
+
 [[nodiscard]] constexpr std::string_view noun_of(TypeId) noexcept { return "type"; }
 
 [[nodiscard]] constexpr std::string_view noun_of(ExprId) noexcept { return "expression"; }
@@ -236,6 +238,7 @@ public:
                   std::span<const nex::Token> tokens)
         : tree_{syntax}, text_size_{text.size()}, tokens_{tokens}, offsets_{offsets_of(tokens)},
           decls_{.seen = std::vector<bool>(syntax.decl_count(), false)},
+          fns_{.seen = std::vector<bool>(syntax.fn_count(), false)},
           stmts_{.seen = std::vector<bool>(syntax.stmt_count(), false)},
           exprs_{.seen = std::vector<bool>(syntax.expr_count(), false)},
           types_{.seen = std::vector<bool>(syntax.type_count(), false)},
@@ -360,6 +363,23 @@ private:
             node_child(group, *constant.type);
         }
         node_child(group, constant.init);
+    }
+
+    // A function declaration names its node in the function arena. The node is reached here,
+    // through its declaration, and only once: check_fn_arena counts it.
+    void children(nex::FnId id, Group& group) {
+        if (!tree().contains(id)) {
+            report(group.owner, group.span.begin,
+                   std::format("names no function node #{}", id.index));
+            return;
+        }
+        if (fns_.seen[id.index]) {
+            report(group.owner, group.span.begin, "is reachable twice");
+            return;
+        }
+        fns_.seen[id.index] = true;
+        ++fns_.reached;
+        children(tree().fn(id), group);
     }
 
     // The parts of a function in source order: the name, the generics, the parameters, the result,
@@ -771,8 +791,24 @@ private:
         }
     }
 
+    // Every function of the function arena is reached once, through its declaration. A function has
+    // no span of its own, so an unreached one is named by its index alone.
+    void check_fn_arena() {
+        for (std::size_t index = 0; index < fns_.seen.size(); ++index) {
+            if (!fns_.seen[index]) {
+                messages_.push_back(std::format("FnDecl #{} is not reachable from items()", index));
+            }
+        }
+        if (fns_.reached != fns_.seen.size()) {
+            messages_.push_back(
+                std::format("{} count mismatch: {} in the tree, {} reached from items()",
+                            noun_of(nex::FnId{}), fns_.seen.size(), fns_.reached));
+        }
+    }
+
     void check_arenas() {
         check_arena<DeclId>(decls_);
+        check_fn_arena();
         check_arena<TypeId>(types_);
         check_arena<ExprId>(exprs_);
         check_arena<StmtId>(stmts_);
@@ -892,6 +928,7 @@ private:
     std::span<const nex::Token> tokens_;
     Offsets offsets_;
     Reach decls_;
+    Reach fns_;
     Reach stmts_;
     Reach exprs_;
     Reach types_;
@@ -1335,6 +1372,12 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::BlockStmt& blo
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorStmt&, std::vector<Work>&) {}
 
 void digest_data(Digest&, const SyntaxTree&, const nex::ErrorPattern&, std::vector<Work>&) {}
+
+// A function declaration is digested by the fields of its FnDecl, as before it had its own arena:
+// the FnId is not hashed, so the digest depends on the content and not on where the node sits.
+void digest_data(Digest& hash, const SyntaxTree& tree, nex::FnId id, std::vector<Work>& stack) {
+    digest_data(hash, tree, tree.fn(id), stack);
+}
 
 // The node of each arena: its header, then the fields of its alternative.
 void digest_node(Digest& hash, const SyntaxTree& tree, DeclId id, std::vector<Work>& stack) {

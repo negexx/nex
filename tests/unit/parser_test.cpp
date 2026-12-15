@@ -1208,6 +1208,7 @@ TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
 // that swaps two arenas, or leaves one out, changes some count.
 struct Counts {
     std::uint32_t decls;
+    std::uint32_t fns;
     std::uint32_t stmts;
     std::uint32_t exprs;
     std::uint32_t types;
@@ -1219,6 +1220,9 @@ void add_nodes(nex::SyntaxTree& tree, const Counts& counts) {
     for (std::uint32_t i = 0; i < counts.decls; ++i) {
         [[maybe_unused]] const DeclId id =
             tree.add(nex::DeclNode{.span = span, .data = nex::ErrorDecl{}});
+    }
+    for (std::uint32_t i = 0; i < counts.fns; ++i) {
+        [[maybe_unused]] const nex::FnId id = tree.add(nex::FnDecl{});
     }
     for (std::uint32_t i = 0; i < counts.stmts; ++i) {
         [[maybe_unused]] const StmtId id =
@@ -1240,33 +1244,40 @@ void add_nodes(nex::SyntaxTree& tree, const Counts& counts) {
 
 void expect_counts(const nex::SyntaxTree& tree, const Counts& counts) {
     EXPECT_EQ(tree.decl_count(), counts.decls);
+    EXPECT_EQ(tree.fn_count(), counts.fns);
     EXPECT_EQ(tree.stmt_count(), counts.stmts);
     EXPECT_EQ(tree.expr_count(), counts.exprs);
     EXPECT_EQ(tree.type_count(), counts.types);
     EXPECT_EQ(tree.pattern_count(), counts.patterns);
-    EXPECT_EQ(tree.node_count(), static_cast<std::uint64_t>(counts.decls) + counts.stmts +
-                                     counts.exprs + counts.types + counts.patterns);
+    EXPECT_EQ(tree.node_count(), static_cast<std::uint64_t>(counts.decls) + counts.fns +
+                                     counts.stmts + counts.exprs + counts.types + counts.patterns);
 }
 
 TEST(SyntaxTree, RollbackTruncatesEveryArenaToItsMark) {
     const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
-    const Counts before{.decls = 1, .stmts = 2, .exprs = 3, .types = 4, .patterns = 5};
+    const Counts before{.decls = 1, .fns = 2, .stmts = 3, .exprs = 4, .types = 5, .patterns = 6};
     add_nodes(tree, before);
     expect_counts(tree, before);
     const nex::SyntaxTree::Mark mark = tree.mark();
-    add_nodes(tree, Counts{.decls = 7, .stmts = 6, .exprs = 11, .types = 8, .patterns = 9});
-    expect_counts(tree, Counts{.decls = 8, .stmts = 8, .exprs = 14, .types = 12, .patterns = 14});
+    add_nodes(tree,
+              Counts{.decls = 7, .fns = 8, .stmts = 9, .exprs = 10, .types = 11, .patterns = 12});
+    expect_counts(
+        tree, Counts{.decls = 8, .fns = 10, .stmts = 12, .exprs = 14, .types = 16, .patterns = 18});
 
-    EXPECT_EQ(tree.rollback(mark), 41U);
+    // The rollback removes the 7, 8, 9, 10, 11 and 12 added after the mark: 57 nodes.
+    EXPECT_EQ(tree.rollback(mark), 57U);
     expect_counts(tree, before);
-    EXPECT_FALSE(tree.contains(ExprId{.index = 3}));
-    EXPECT_TRUE(tree.contains(ExprId{.index = 2}));
+    EXPECT_FALSE(tree.contains(ExprId{.index = 4}));
+    EXPECT_TRUE(tree.contains(ExprId{.index = 3}));
+    EXPECT_FALSE(tree.contains(nex::FnId{.index = 2}));
+    EXPECT_TRUE(tree.contains(nex::FnId{.index = 1}));
     // IDs above the mark are made again.
     const nex::Span span{.file = tree.file(), .begin = 0, .end = 0};
-    EXPECT_EQ(tree.add(nex::StmtNode{.span = span, .data = nex::ErrorStmt{}}), StmtId{.index = 2});
+    EXPECT_EQ(tree.add(nex::StmtNode{.span = span, .data = nex::ErrorStmt{}}), StmtId{.index = 3});
     EXPECT_EQ(tree.add(nex::PatternNode{.span = span, .data = nex::ErrorPattern{}}),
-              PatternId{.index = 5});
+              PatternId{.index = 6});
+    EXPECT_EQ(tree.add(nex::FnDecl{}), nex::FnId{.index = 2});
     // A rollback to the present is nothing.
     EXPECT_EQ(tree.rollback(tree.mark()), 0U);
 }
@@ -1277,20 +1288,24 @@ TEST(SyntaxTree, ARollbackToAMarkAheadOfAnArenaLeavesThatArenaAlone) {
     // nothing from that arena, and the other arenas still go back to the mark.
     const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
-    add_nodes(tree, Counts{.decls = 5, .stmts = 5, .exprs = 5, .types = 5, .patterns = 5});
+    add_nodes(tree,
+              Counts{.decls = 5, .fns = 5, .stmts = 5, .exprs = 5, .types = 5, .patterns = 5});
     const nex::SyntaxTree::Mark stale = tree.mark();
     EXPECT_EQ(tree.rollback(nex::SyntaxTree::Mark{
-                  .decls = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2}),
-              15U);
-    expect_counts(tree, Counts{.decls = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2});
+                  .decls = 2, .fns = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2}),
+              18U);
+    expect_counts(tree,
+                  Counts{.decls = 2, .fns = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2});
 
     EXPECT_EQ(tree.rollback(stale), 0U);
-    expect_counts(tree, Counts{.decls = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2});
+    expect_counts(tree,
+                  Counts{.decls = 2, .fns = 2, .stmts = 2, .exprs = 2, .types = 2, .patterns = 2});
 
     EXPECT_EQ(tree.rollback(nex::SyntaxTree::Mark{
-                  .decls = 9, .stmts = 1, .exprs = 9, .types = 0, .patterns = 9}),
+                  .decls = 9, .fns = 9, .stmts = 1, .exprs = 9, .types = 0, .patterns = 9}),
               3U);
-    expect_counts(tree, Counts{.decls = 2, .stmts = 1, .exprs = 2, .types = 0, .patterns = 2});
+    expect_counts(tree,
+                  Counts{.decls = 2, .fns = 2, .stmts = 1, .exprs = 2, .types = 0, .patterns = 2});
 }
 
 TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItStale) {
@@ -1649,7 +1664,8 @@ TEST(SyntaxTreeLists, RollbackRemovesTheListsOfTheRolledBackRegion) {
     const Material material = material_of(tree);
     const Planted kept = plant(tree, material);
     const nex::SyntaxTree::Mark mark = tree.mark();
-    add_nodes(tree, Counts{.decls = 2, .stmts = 0, .exprs = 0, .types = 0, .patterns = 0});
+    add_nodes(tree,
+              Counts{.decls = 2, .fns = 0, .stmts = 0, .exprs = 0, .types = 0, .patterns = 0});
     const Planted dropped = plant(tree, material);
     ASSERT_TRUE(contains_all(tree, dropped));
 

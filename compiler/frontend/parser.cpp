@@ -740,15 +740,15 @@ private:
         if (!body) {
             return stop();
         }
-        return tree_.add(DeclNode{.span = span_from(begin),
-                                  .data = FnDecl{.pub = pub,
-                                                 .name = token_span(*name),
-                                                 .generics = *generics,
-                                                 .params = *params,
-                                                 .result = result,
-                                                 .from = from,
-                                                 .throws = throws,
-                                                 .body = *body}});
+        const FnId fn = tree_.add(FnDecl{.pub = pub,
+                                         .name = token_span(*name),
+                                         .generics = *generics,
+                                         .params = *params,
+                                         .result = result,
+                                         .from = from,
+                                         .throws = throws,
+                                         .body = *body});
+        return tree_.add(DeclNode{.span = span_from(begin), .data = fn});
     }
 
     // Consumes the token of a signature that is kind, when it comes next or after one line break

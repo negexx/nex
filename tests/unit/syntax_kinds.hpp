@@ -110,7 +110,8 @@ static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
     return "CatchExpr";
 }
 
-[[nodiscard]] constexpr std::string_view kind_of(const nex::FnDecl&) noexcept { return "FnDecl"; }
+// The function declaration: its FnId is the alternative of DeclData, and its FnDecl is the node.
+[[nodiscard]] constexpr std::string_view kind_of(const nex::FnId&) noexcept { return "FnDecl"; }
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::TestDecl&) noexcept {
     return "TestDecl";

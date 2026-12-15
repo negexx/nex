@@ -282,40 +282,33 @@ struct Baseline {
 // the tree gains. empty_live_bytes is that cost on the layout of commit 1, measured on commit
 // 63474f3 in a throwaway worktree in each of the three builds. Adding a pool or a node field
 // changes the fixed cost, which the subtraction takes out, and so changes no figure here.
-// The row of the msvc-stl build with iterator debugging on is re-recorded at slice 3 step 6, when
-// DeclNode grew from 52 to 104 bytes and StmtNode from 20 to 52 (see the static_asserts above). Its
-// figures are the measured ones of that build: tree_allocations is the raw count of the report
-// (parse minus lex), live_bytes and empty_live_bytes are as the test reads them. The commit-1 row
-// it replaces was {78731, 78732, 133034, 78731, 88711, 2382, 123935, 62} allocations, {2228267,
-// 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 560} live bytes and 160 empty live bytes.
-// The msvc-stl build without iterator debugging (clang-cl-release) and the libstdc++ build
-// (gcc-debug) are re-recorded at the same step, from the report of each build, with the same
-// meaning. Their commit-1 figures are these: msvc-stl {10121, 10122, 25148, 10121, 20101, 558,
-// 25549, 10} allocations, {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 1641925, 320} live
-// bytes; libstdc++ {10076, 10077, 25094, 10076, 20065, 540, 25511, 11} allocations, {2257152,
-// 2417152, 3790640, 2257152, 3038400, 24604, 1503312, 306} live bytes. Both have no fixed cost of
-// an empty parse, so their empty_live_bytes is zero.
+// These are the rows of commit 1 (63474f3), restored at slice 3 step 6 after DeclNode had grown to
+// 104 bytes. The seven workloads that commit 1 measured are unchanged; the eighth row is the
+// nested-255-repeated figure measured on that layout. Both the allocation counts and the live bytes
+// are the figures of commit 1, so TheNetLiveBytesAreNoMoreThanTheBaselineOfCommit1 compares against
+// commit 1 itself. The msvc-stl build with iterator debugging on has 160 empty live bytes, and the
+// two other builds have none.
 constexpr std::array<Baseline, 3> kBaselines{{
     {.build = "msvc-stl, iterator debugging on",
-     .tree_allocations = {134, 135, 164, 134, 138, 104, 134, 89},
-     .live_bytes = {2490828, 2621900, 3441194, 2490828, 3015116, 12715, 793804, 680},
-     .empty_live_bytes = 272},
+     .tree_allocations = {78731, 78732, 133034, 78731, 88711, 2382, 123935, 62},
+     .live_bytes = {2228267, 2388267, 3557874, 2228267, 3128356, 42681, 2341421, 560},
+     .empty_live_bytes = 160},
     {.build = "msvc-stl, iterator debugging off",
-     .tree_allocations = {61, 62, 91, 61, 65, 31, 61, 8},
-     .live_bytes = {2490524, 2621596, 3440874, 2490524, 3014812, 12435, 793500, 344},
+     .tree_allocations = {10121, 10122, 25148, 10121, 20101, 558, 25549, 10},
+     .live_bytes = {1713859, 1873859, 2706354, 1713859, 2613956, 29281, 1641925, 320},
      .empty_live_bytes = 0},
     {.build = "libstdc++",
-     .tree_allocations = {61, 62, 91, 61, 65, 31, 61, 9},
-     .live_bytes = {2490368, 2621440, 3440640, 2490368, 3014656, 12396, 793344, 330},
+     .tree_allocations = {10076, 10077, 25094, 10076, 20065, 540, 25511, 11},
+     .live_bytes = {2257152, 2417152, 3790640, 2257152, 3038400, 24604, 1503312, 306},
      .empty_live_bytes = 0},
 }};
 
 // The baselines below depend on the size of the nodes: a larger node changes every figure. Step 8
 // re-records the baselines: change both together.
-// Step 6 (slice 3) grew the declarations and the statements: FnDecl is 84 bytes (its name, its
-// lists and its optional parts), so DeclNode is 104 (the span, and the variant with its index), and
-// Binding is 32 bytes, so StmtNode is 52. ExprNode, TypeNode and PatternNode are unchanged.
-static_assert(sizeof(nex::DeclNode) == 104);
+// DeclNode is 52 bytes, as on commit 1: FnDecl is 84 bytes and lives in the function arena, so the
+// declaration holds only an FnId. Binding is 32 bytes, so StmtNode is 52 (the statements are in no
+// baseline workload). ExprNode, TypeNode and PatternNode are unchanged.
+static_assert(sizeof(nex::DeclNode) == 52);
 static_assert(sizeof(nex::StmtNode) == 52);
 static_assert(sizeof(nex::ExprNode) == 48);
 static_assert(sizeof(nex::TypeNode) == 36);

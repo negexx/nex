@@ -58,12 +58,21 @@
 
 namespace nex {
 
-// A typed index into one arena of one tree. The five types are distinct and do not convert.
+// A typed index into one arena of one tree. The six types are distinct and do not convert.
 struct DeclId {
     std::uint32_t index{};
 
     friend bool operator==(const DeclId&, const DeclId&) = default;
     friend std::strong_ordering operator<=>(const DeclId&, const DeclId&) = default;
+};
+
+// The index of a function declaration in the function arena (FnDecl). A declaration of a function
+// holds one, so that DeclNode stays 52 bytes.
+struct FnId {
+    std::uint32_t index{};
+
+    friend bool operator==(const FnId&, const FnId&) = default;
+    friend std::strong_ordering operator<=>(const FnId&, const FnId&) = default;
 };
 
 struct StmtId {
@@ -622,9 +631,11 @@ struct TestDecl {
     StmtId body;
 };
 
-// The order of the alternatives of DeclData matters: the digest hashes the index of each one.
+// The order of the alternatives of DeclData matters: the digest hashes the index of each one. A
+// function declaration holds the FnId of its FnDecl in the function arena: inline, its 84 bytes
+// made every declaration 104 bytes.
 using DeclData =
-    std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl, FnDecl, TestDecl, ComptimeAssert>;
+    std::variant<ImportDecl, TypeAlias, ErrorDecl, ConstDecl, FnId, TestDecl, ComptimeAssert>;
 
 struct DeclNode {
     Span span;
@@ -666,6 +677,8 @@ public:
     // traps on an ID that is not in range.
     [[nodiscard]] bool contains(DeclId id) const noexcept { return id.index < decls_.size(); }
 
+    [[nodiscard]] bool contains(FnId id) const noexcept { return id.index < fns_.size(); }
+
     [[nodiscard]] bool contains(StmtId id) const noexcept { return id.index < stmts_.size(); }
 
     [[nodiscard]] bool contains(ExprId id) const noexcept { return id.index < exprs_.size(); }
@@ -680,6 +693,8 @@ public:
     }
 
     [[nodiscard]] const DeclNode& decl(DeclId id) const { return decls_[id.index]; }
+
+    [[nodiscard]] const FnDecl& fn(FnId id) const { return fns_[id.index]; }
 
     [[nodiscard]] const StmtNode& stmt(StmtId id) const { return stmts_[id.index]; }
 
@@ -702,6 +717,8 @@ public:
         return tree_storage::count_of(decls_);
     }
 
+    [[nodiscard]] std::uint32_t fn_count() const noexcept { return tree_storage::count_of(fns_); }
+
     [[nodiscard]] std::uint32_t stmt_count() const noexcept {
         return tree_storage::count_of(stmts_);
     }
@@ -718,10 +735,10 @@ public:
         return tree_storage::count_of(patterns_);
     }
 
-    // The number of nodes in all five arenas.
+    // The number of nodes in all six arenas (a function is a node of the function arena).
     [[nodiscard]] std::uint64_t node_count() const noexcept {
-        return std::uint64_t{decl_count()} + stmt_count() + expr_count() + type_count() +
-               pattern_count();
+        return std::uint64_t{decl_count()} + fn_count() + stmt_count() + expr_count() +
+               type_count() + pattern_count();
     }
 
     // The size of each arena and of the pool of each kind of list element at one moment. lists
@@ -729,6 +746,7 @@ public:
     // and not nodes: node_count and rollback's result count nodes only.
     struct Mark {
         std::uint32_t decls{};
+        std::uint32_t fns{};
         std::uint32_t stmts{};
         std::uint32_t exprs{};
         std::uint32_t types{};
@@ -740,6 +758,7 @@ public:
 
     [[nodiscard]] Mark mark() const noexcept {
         Mark now{.decls = decl_count(),
+                 .fns = fn_count(),
                  .stmts = stmt_count(),
                  .exprs = expr_count(),
                  .types = type_count(),
@@ -763,6 +782,7 @@ public:
     std::uint64_t rollback(const Mark& to) {
         const std::uint64_t before = node_count();
         tree_storage::truncate(decls_, to.decls);
+        tree_storage::truncate(fns_, to.fns);
         tree_storage::truncate(stmts_, to.stmts);
         tree_storage::truncate(exprs_, to.exprs);
         tree_storage::truncate(types_, to.types);
@@ -781,6 +801,8 @@ public:
     // node is trivially copyable (it holds spans, IDs and handles, never a container), so there is
     // nothing to move.
     [[nodiscard]] DeclId add(DeclNode node) { return append<DeclId>(decls_, node); }
+
+    [[nodiscard]] FnId add(FnDecl node) { return append<FnId>(fns_, node); }
 
     [[nodiscard]] StmtId add(StmtNode node) { return append<StmtId>(stmts_, node); }
 
@@ -826,6 +848,7 @@ private:
     FileId file_;
     std::vector<DeclId> items_;
     std::vector<DeclNode> decls_;
+    std::vector<FnDecl> fns_;
     std::vector<StmtNode> stmts_;
     std::vector<ExprNode> exprs_;
     std::vector<TypeNode> types_;

@@ -623,7 +623,7 @@ TEST(StatementScale, AFunctionOfTenThousandStatementsParses) {
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     const nex::SyntaxTree& tree = parsed.result.tree;
     ASSERT_EQ(tree.items().size(), 1U);
-    const auto& fn = std::get<nex::FnDecl>(tree.decl(tree.items()[0]).data);
+    const nex::FnDecl& fn = tree.fn(std::get<nex::FnId>(tree.decl(tree.items()[0]).data));
     ASSERT_EQ(fn.body.index(), 0U);
     const auto& block = std::get<nex::BlockStmt>(tree.stmt(std::get<nex::StmtId>(fn.body)).data);
     EXPECT_EQ(tree.list(block.statements).size(), 10000U);
