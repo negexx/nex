@@ -256,7 +256,8 @@ struct EntryFiles {
 
 // The problems of the diagnostics of the named file of a syntax program: exactly one diagnostic,
 // with the code, on the line. The three NX0101 programs give their lexical diagnostic alone: a
-// malformed token makes no syntax diagnostic of its own.
+// malformed token makes no syntax diagnostic of its own. The diagnostics are a vector, not a span:
+// the callers pass braced lists, which std::span does not take in C++23.
 [[nodiscard]] std::vector<std::string>
 named_file_problems(const CorpusCase& program, std::string_view text,
                     const std::vector<nex::Diagnostic>& diagnostics) {
@@ -279,7 +280,8 @@ named_file_problems(const CorpusCase& program, std::string_view text,
     return problems;
 }
 
-// The problems of one file of a case, given the diagnostics the parser gave for it.
+// The problems of one file of a case, given the diagnostics the parser gave for it. The diagnostics
+// are a vector, not a span: the callers pass braced lists, which std::span does not take in C++23.
 [[nodiscard]] std::vector<std::string>
 file_problems(const CorpusCase& program, const CorpusFile& file,
               const std::vector<nex::Diagnostic>& diagnostics) {

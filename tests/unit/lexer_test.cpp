@@ -101,6 +101,7 @@ void expect_nl_placement(std::span<const Token> tokens) {
     return std::move(result.tokens);
 }
 
+// A vector, not a span: the callers pass braced lists, which std::span does not take in C++23.
 void expect_tokens(std::string_view text, const std::vector<Token>& expected) {
     SCOPED_TRACE(std::string{text});
     EXPECT_EQ(tokens_of(std::string{text}), expected);
@@ -1421,7 +1422,7 @@ void expect_shape(std::string_view lf_text, std::string_view expected) {
 // The lines of the nl tokens of one form of a text. An nl spans its first line break: an LF, or a
 // CR LF in the CR LF form.
 void expect_nl_lines_in(std::string_view text, std::string_view line_break,
-                        const std::vector<std::uint64_t>& lines) {
+                        std::span<const std::uint64_t> lines) {
     SCOPED_TRACE(text);
     const auto fixture = nex_test::make_fixture(std::string{text});
     const nex::LexResult result = nex::lex(fixture.map, fixture.id).value();
@@ -1433,10 +1434,12 @@ void expect_nl_lines_in(std::string_view text, std::string_view line_break,
         }
         previous_end = token.end;
     }
-    EXPECT_EQ(actual, lines);
+    const std::vector<std::uint64_t> expected(lines.begin(), lines.end());
+    EXPECT_EQ(actual, expected);
 }
 
-// expect_shape, and the line of each nl in both forms.
+// expect_shape, and the line of each nl in both forms. A vector, not a span: the callers pass
+// braced lists, which std::span does not take in C++23.
 void expect_lexed(std::string_view lf_text, std::string_view expected,
                   const std::vector<std::uint64_t>& lines) {
     expect_shape(lf_text, expected);

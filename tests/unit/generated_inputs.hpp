@@ -21,15 +21,18 @@ enum class Family {
     one_very_long_line,
     long_binary_chain,
     long_call_arguments,
+    long_call_chain,
+    long_method_chain,
     nesting_under_limit,
     error_in_every_item,
     error_in_every_statement,
 };
 
-inline constexpr std::array<Family, 8> kFamilies{
-    Family::many_small_items,    Family::long_statement_list,      Family::one_very_long_line,
-    Family::long_binary_chain,   Family::long_call_arguments,      Family::nesting_under_limit,
-    Family::error_in_every_item, Family::error_in_every_statement,
+inline constexpr std::array<Family, 10> kFamilies{
+    Family::many_small_items,         Family::long_statement_list, Family::one_very_long_line,
+    Family::long_binary_chain,        Family::long_call_arguments, Family::long_call_chain,
+    Family::long_method_chain,        Family::nesting_under_limit, Family::error_in_every_item,
+    Family::error_in_every_statement,
 };
 
 // The sizes of the gate, in units. kUnitCounts[0] is the base (1x) and the others are 10x and 100x.
@@ -47,6 +50,10 @@ inline constexpr std::array<std::size_t, 3> kUnitCounts{200, 2000, 20000};
             return "long-binary-chain";
         case Family::long_call_arguments:
             return "long-call-arguments";
+        case Family::long_call_chain:
+            return "long-call-chain";
+        case Family::long_method_chain:
+            return "long-method-chain";
         case Family::nesting_under_limit:
             return "nesting-under-limit";
         case Family::error_in_every_item:
@@ -90,6 +97,8 @@ inline constexpr std::array<std::size_t, 3> kUnitCounts{200, 2000, 20000};
 //   - one-very-long-line: one enum case, all on one line (the whole file is that line);
 //   - long-binary-chain: one `+ 1` term of one expression (a left-leaning chain);
 //   - long-call-arguments: one argument of one call;
+//   - long-call-chain: one call of what came before, `const c = f()()()` (each unit a `()`);
+//   - long-method-chain: two members and two calls, `const c = a.b().c()` (each unit `.b().c()`);
 //   - nesting-under-limit: one level of a nested generic type (`Option<`), in aliases of up to
 //     255 levels. The 200-unit size is one alias of 200 levels, a different structure from the
 //     2,000 and 20,000 sizes (repeated aliases of 255 levels, and one of the remainder): the
@@ -120,6 +129,12 @@ inline constexpr std::array<std::size_t, 3> kUnitCounts{200, 2000, 20000};
         case Family::long_call_arguments:
             return "const c = f(0" +
                    repeat_each(units, [](std::size_t) { return std::string{", 1"}; }) + ")\n";
+        case Family::long_call_chain:
+            return "const c = f" +
+                   repeat_each(units, [](std::size_t) { return std::string{"()"}; }) + "\n";
+        case Family::long_method_chain:
+            return "const c = a" +
+                   repeat_each(units, [](std::size_t) { return std::string{".b().c()"}; }) + "\n";
         case Family::nesting_under_limit:
             return nested_aliases(units);
         case Family::error_in_every_item:

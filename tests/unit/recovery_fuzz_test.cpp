@@ -266,11 +266,10 @@ template <typename Element> void fisher_yates(std::vector<Element>& elements, Rn
 }
 
 // At most `most` consecutive elements from a random place.
-template <typename Element>
-[[nodiscard]] std::vector<Element> window_of(const std::vector<Element>& all, std::size_t most,
-                                             Rng& rng) {
+[[nodiscard]] std::vector<std::string> window_of(std::span<const std::string> all, std::size_t most,
+                                                 Rng& rng) {
     if (all.size() <= most) {
-        return all;
+        return {all.begin(), all.end()};
     }
     const std::size_t length = 1 + below(rng, most);
     const std::size_t first = below(rng, all.size() - length + 1);

@@ -22,6 +22,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -33,14 +34,14 @@ using nex_test::Parsed;
 
 constexpr std::size_t kLimit = nex::kMaxDepth;
 
-// A program being built, with the offset of the token that opens the 257th level (npos when no
+// A program being built, with the offset of the token that opens the 257th level (nullopt when no
 // level is that deep). Each level is opened where the next token is written: level(program) is
 // called before a block's "{", before the first token of an initializer, and after the opener of a
 // wrapper.
 struct Program {
     std::string source;
     std::size_t levels = 0;
-    std::size_t level_257 = std::string::npos;
+    std::optional<std::size_t> level_257 = std::nullopt;
 };
 
 // A level opens at the next token: call it before the token is written.
@@ -55,7 +56,7 @@ void level(Program& program) {
 // first. Each block opens one level, and the innermost is empty. The head is what comes before the
 // first block: a test's head is its name.
 [[nodiscard]] Program nested_blocks(std::size_t blocks, std::string_view head = "fn f() ") {
-    Program program{.source = std::string{head}, .levels = 0, .level_257 = std::string::npos};
+    Program program{.source = std::string{head}, .levels = 0, .level_257 = std::nullopt};
     for (std::size_t index = 0; index < blocks; ++index) {
         level(program);
         program.source += "{ ";
@@ -72,7 +73,7 @@ void level(Program& program) {
 [[nodiscard]] Program mixed(std::size_t blocks, std::size_t wrappers) {
     constexpr std::array<std::string_view, 3> kOpeners{"(", "[", "f("};
     constexpr std::array<std::string_view, 3> kClosers{")", "]", ")"};
-    Program program{.source = "fn f() ", .levels = 0, .level_257 = std::string::npos};
+    Program program{.source = "fn f() ", .levels = 0, .level_257 = std::nullopt};
     for (std::size_t index = 0; index < blocks; ++index) {
         level(program);
         program.source += "{ ";
@@ -96,7 +97,7 @@ void level(Program& program) {
 // A function whose body is an expression after "=>": the body is one level, and each parenthesis
 // around the name a is one more. The levels open where the body starts and after each parenthesis.
 [[nodiscard]] Program arrow_body(std::size_t wrappers) {
-    Program program{.source = "fn f() => ", .levels = 0, .level_257 = std::string::npos};
+    Program program{.source = "fn f() => ", .levels = 0, .level_257 = std::nullopt};
     level(program);
     for (std::size_t index = 0; index < wrappers; ++index) {
         program.source += '(';
@@ -111,7 +112,7 @@ void level(Program& program) {
 // array type of the given depth, the leaf u8 included. Each block is a level, and each type is one:
 // a level opens where its "[" is written, and the leaf's where u8 is.
 [[nodiscard]] Program annotated(std::size_t blocks, std::size_t depth) {
-    Program program{.source = "fn f() ", .levels = 0, .level_257 = std::string::npos};
+    Program program{.source = "fn f() ", .levels = 0, .level_257 = std::nullopt};
     for (std::size_t index = 0; index < blocks; ++index) {
         level(program);
         program.source += "{ ";
@@ -190,9 +191,10 @@ struct ErrorNodes {
 void expect_stops_at_level_257(const Program& program, std::string_view label,
                                Recovered recovered = Recovered::statement, std::size_t items = 1) {
     SCOPED_TRACE(std::string{label});
+    ASSERT_TRUE(program.level_257.has_value()) << "the program has no 257th level";
     const Parsed parsed = parse_checked(program.source);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-    expect_nesting_error_at(parsed, program.level_257);
+    expect_nesting_error_at(parsed, *program.level_257);
     EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
     EXPECT_EQ(parsed.result.tree.items().size(), items);
     const ErrorNodes nodes = error_nodes_of(parsed.result.tree);

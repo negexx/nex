@@ -662,7 +662,8 @@ TEST(RecoveryUnchanged, MultiLineListsAndContextualWordsAreValid) {
 
 // ----- A malformed token of the lexer -----
 
-// The NX0101 alone, and the node that stands for the token.
+// The NX0101 alone, and the node that stands for the token. The nodes are a vector, not a span: the
+// callers pass braced lists, which std::span does not take in C++23.
 void expect_lexical_alone(std::string_view source, const std::vector<std::string>& nodes,
                           std::uint64_t regions) {
     SCOPED_TRACE(std::string{source});

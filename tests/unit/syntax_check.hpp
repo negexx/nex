@@ -100,7 +100,8 @@ validate_recovery(const nex::SyntaxTree& tree, std::span<const nex::Token> token
 }
 
 // A path of the segments, each the LocalSpan of an identifier token. They are added to the tree's
-// segment pool as Spans of the tree's own file.
+// segment pool as Spans of the tree's own file. The segments are a vector, not a span: the callers
+// pass braced lists, which std::span does not take in C++23.
 [[nodiscard]] inline nex::Path path_of(nex::SyntaxTree& tree,
                                        const std::vector<nex::LocalSpan>& segments) {
     std::vector<nex::Span> spans;

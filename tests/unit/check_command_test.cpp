@@ -1002,6 +1002,7 @@ constexpr std::string_view kFiveErrors{"const = 1\nconst = 2\nconst = 3\nconst =
 // The errors of the checked-in schema against a document: zero when it conforms.
 class CountingErrors final : public nlohmann::json_schema::basic_error_handler {
 public:
+    // The base class fixes this signature, so the message is a const std::string&.
     void error(const nlohmann::json::json_pointer& /*pointer*/, const nlohmann::json& /*instance*/,
                const std::string& /*message*/) override {
         ++count_;

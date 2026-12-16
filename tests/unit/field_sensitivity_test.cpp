@@ -7,7 +7,9 @@
 //   - Mutation self-check: a dump that drops a field's label cannot tell its row apart, so the row
 //     check would fail on it.
 // The error nodes are built by hand, as a valid parse does not reach them in a row's position.
+#include "frontend/lexer.hpp"
 #include "frontend/syntax.hpp"
+#include "frontend/token.hpp"
 #include "parse_fixture.hpp"
 #include "source_fixture.hpp"
 #include "support/source_map.hpp"
@@ -19,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1063,6 +1066,32 @@ struct Range {
     std::uint32_t end = 0;
 };
 
+// The texts that the hand-built trees are built over. A tree is built over the fixture of one of
+// them, so its spans are offsets into that text.
+constexpr std::string_view kArrayText = "type T = [u8; 4]";
+constexpr std::string_view kImportText = "import a";
+constexpr std::string_view kErrorTypeText = "type T = u8";
+
+// The problems that validate_syntax finds in a tree built over the fixture's text, as messages. A
+// hand-built tree is given what a parse gives the check: the fixture holds the text and the file,
+// and the tokens come from the lexer.
+[[nodiscard]] std::vector<std::string> problems_of(const nex_test::Fixture& fixture,
+                                                   const nex::SyntaxTree& tree) {
+    const std::string_view source = fixture.map.text(fixture.id).value();
+    const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
+    return nex_test::validate_syntax(tree, source, tokens, fixture.id);
+}
+
+// The verdict on one hand-built tree: a valid tree has no problem, and a tree built to break a rule
+// of validate_syntax has at least one.
+void expect_verdict(std::span<const std::string> problems, bool valid) {
+    if (valid) {
+        nex_test::expect_no_problems(problems);
+    } else {
+        EXPECT_FALSE(problems.empty()) << "a tree built to break a rule has no problem";
+    }
+}
+
 // The spans of the nodes of "type T = [u8; 4]" and the literal kind: the defaults are the parse.
 struct ArrayParts {
     Range alias{.begin = 0, .end = 16};
@@ -1072,9 +1101,9 @@ struct ArrayParts {
     nex::LiteralKind kind{nex::LiteralKind::integer};
 };
 
-// The tree of "type T = [u8; 4]" with the given spans and literal kind, dumped with the options.
-[[nodiscard]] std::string dump_array(const ArrayParts& parts, nex_test::DumpOptions options) {
-    const nex_test::Fixture fixture = nex_test::make_fixture("type T = [u8; 4]");
+// The tree of kArrayText with the given spans and literal kind.
+[[nodiscard]] nex::SyntaxTree array_tree(const nex_test::Fixture& fixture,
+                                         const ArrayParts& parts) {
     const auto at = [](Range range) { return range_in(range.begin, range.end); };
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, 10, 12)};
@@ -1091,7 +1120,20 @@ struct ArrayParts {
         .span = at(parts.alias),
         .data =
             nex::TypeAlias{.pub = false, .name = at(Range{.begin = 5, .end = 6}), .type = array}}));
-    return nex_test::dump(tree, fixture.map.text(fixture.id).value(), options);
+    return tree;
+}
+
+// The dump of the tree of kArrayText with the given spans and literal kind.
+[[nodiscard]] std::string dump_array(const ArrayParts& parts, nex_test::DumpOptions options) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kArrayText});
+    return nex_test::dump(array_tree(fixture, parts), fixture.map.text(fixture.id).value(),
+                          options);
+}
+
+// The problems of the tree of kArrayText with the given spans and literal kind.
+[[nodiscard]] std::vector<std::string> array_problems(const ArrayParts& parts) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kArrayText});
+    return problems_of(fixture, array_tree(fixture, parts));
 }
 
 // Each node's span, changed by one byte: the full dump changes, and without the offsets the dump is
@@ -1108,19 +1150,26 @@ TEST(FieldSensitivity, EverySpanOfAnArrayTypeChangesOnlyItsOffsets) {
     array.array.end = 15;
     ArrayParts length = base;
     length.length.end = 14;
+    expect_verdict(array_problems(base), true);
 
     struct Changed {
         std::string_view node;
         ArrayParts parts;
         std::string_view also_omit;
+        // Whether validate_syntax accepts the tree with this span. A span that no longer holds its
+        // child, or that ends inside a token, is refused. The array's span may end before its `]`:
+        // the rules check containment and the token edges, not the brackets.
+        bool valid;
     };
 
     const std::array<Changed, 4> changes{
-        Changed{.node = "TypeAlias", .parts = alias, .also_omit = ""},
-        Changed{.node = "NamedType", .parts = element, .also_omit = ""},
-        Changed{.node = "ArrayType", .parts = array, .also_omit = ""},
-        Changed{.node = "Literal", .parts = length, .also_omit = "spelling"}};
+        Changed{.node = "TypeAlias", .parts = alias, .also_omit = "", .valid = false},
+        Changed{.node = "NamedType", .parts = element, .also_omit = "", .valid = false},
+        Changed{.node = "ArrayType", .parts = array, .also_omit = "", .valid = true},
+        Changed{.node = "Literal", .parts = length, .also_omit = "spelling", .valid = false}};
     for (const Changed& change : changes) {
+        SCOPED_TRACE(std::string{change.node});
+        expect_verdict(array_problems(change.parts), change.valid);
         EXPECT_NE(dump_array(base, {}), dump_array(change.parts, {})) << "span of " << change.node;
         const nex_test::DumpOptions shape{
             .offsets = false, .header = false, .omit = change.also_omit};
@@ -1134,16 +1183,17 @@ TEST(FieldSensitivity, TheLiteralKindIsShownAndNothingElseIsChanged) {
     const ArrayParts integer{};
     ArrayParts quoted{};
     quoted.kind = nex::LiteralKind::string;
+    expect_verdict(array_problems(integer), true);
+    expect_verdict(array_problems(quoted), true);
     EXPECT_NE(dump_array(integer, kShape), dump_array(quoted, kShape));
     EXPECT_EQ(dump_array(integer, without("kind")), dump_array(quoted, without("kind")))
         << "more than the kind differs between the literals";
 }
 
-// The tree of "import a" with the declaration's end and the segment's begin given. Its span and its
-// path segment's span are the only things that change between the calls.
-[[nodiscard]] std::string dump_import(std::uint32_t decl_end, std::uint32_t segment_begin,
-                                      nex_test::DumpOptions options) {
-    const nex_test::Fixture fixture = nex_test::make_fixture("import a");
+// The tree of kImportText with the declaration's end and the segment's begin given. Its span and
+// its path segment's span are the only things that change between the calls.
+[[nodiscard]] nex::SyntaxTree import_tree(const nex_test::Fixture& fixture, std::uint32_t decl_end,
+                                          std::uint32_t segment_begin) {
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, segment_begin, 8)};
     tree.add_item(tree.add(
@@ -1152,33 +1202,62 @@ TEST(FieldSensitivity, TheLiteralKindIsShownAndNothingElseIsChanged) {
                           .pub = false,
                           .path = nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)},
                           .tail = nex::ImportPlain{}}}));
-    return nex_test::dump(tree, fixture.map.text(fixture.id).value(), options);
+    return tree;
+}
+
+[[nodiscard]] std::string dump_import(std::uint32_t decl_end, std::uint32_t segment_begin,
+                                      nex_test::DumpOptions options) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kImportText});
+    return nex_test::dump(import_tree(fixture, decl_end, segment_begin),
+                          fixture.map.text(fixture.id).value(), options);
+}
+
+[[nodiscard]] std::vector<std::string> import_problems(std::uint32_t decl_end,
+                                                       std::uint32_t segment_begin) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kImportText});
+    return problems_of(fixture, import_tree(fixture, decl_end, segment_begin));
 }
 
 // The span of an import declaration shows in the offsets, and the shape is the same without them.
 // A name's text is the text under its span, so a segment's span is not changed alone here.
 TEST(FieldSensitivity, TheSpanOfAnImportChangesOnlyItsOffsets) {
+    // The span that holds its segment is valid. The one that ends before the segment puts the
+    // segment outside its parent, which validate_syntax refuses.
+    expect_verdict(import_problems(8, 7), true);
+    expect_verdict(import_problems(7, 7), false);
     EXPECT_NE(dump_import(8, 7, {}), dump_import(7, 7, {}));
     EXPECT_EQ(dump_import(8, 7, kShape), dump_import(7, 7, kShape));
 }
 
 // ----- Error nodes -----
 
-// An ErrorType as the type of an alias, with the given span.
-[[nodiscard]] std::string dump_with_error_type(std::uint32_t begin, std::uint32_t end) {
-    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
+// The tree of kErrorTypeText with an ErrorType as the type of its alias, and the given span.
+[[nodiscard]] nex::SyntaxTree error_type_tree(const nex_test::Fixture& fixture, std::uint32_t begin,
+                                              std::uint32_t end) {
     nex::SyntaxTree tree{fixture.id};
     const nex::TypeId type =
         tree.add(nex::TypeNode{.span = range_in(begin, end), .data = nex::ErrorType{}});
     tree.add_item(tree.add(
         nex::DeclNode{.span = range_in(0, 11),
                       .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = type}}));
-    return nex_test::dump(tree, fixture.map.text(fixture.id).value());
+    return tree;
 }
 
-// An ErrorExpr as the length of an array type, with the given span.
-[[nodiscard]] std::string dump_with_error_expr(std::uint32_t begin, std::uint32_t end) {
-    const nex_test::Fixture fixture = nex_test::make_fixture("type T = [u8; 4]");
+// An ErrorType as the type of an alias, with the given span.
+[[nodiscard]] std::string dump_with_error_type(std::uint32_t begin, std::uint32_t end) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kErrorTypeText});
+    return nex_test::dump(error_type_tree(fixture, begin, end),
+                          fixture.map.text(fixture.id).value());
+}
+
+[[nodiscard]] std::vector<std::string> error_type_problems(std::uint32_t begin, std::uint32_t end) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kErrorTypeText});
+    return problems_of(fixture, error_type_tree(fixture, begin, end));
+}
+
+// The tree of kArrayText with an ErrorExpr as the length of its array type, and the given span.
+[[nodiscard]] nex::SyntaxTree error_expr_tree(const nex_test::Fixture& fixture, std::uint32_t begin,
+                                              std::uint32_t end) {
     nex::SyntaxTree tree{fixture.id};
     const std::vector<nex::Span> segments{span_in(fixture.id, 10, 12)};
     const nex::TypeId element = tree.add(nex::TypeNode{
@@ -1193,13 +1272,32 @@ TEST(FieldSensitivity, TheSpanOfAnImportChangesOnlyItsOffsets) {
     tree.add_item(tree.add(nex::DeclNode{
         .span = range_in(0, 16),
         .data = nex::TypeAlias{.pub = false, .name = range_in(5, 6), .type = array}}));
-    return nex_test::dump(tree, fixture.map.text(fixture.id).value());
+    return tree;
+}
+
+// An ErrorExpr as the length of an array type, with the given span.
+[[nodiscard]] std::string dump_with_error_expr(std::uint32_t begin, std::uint32_t end) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kArrayText});
+    return nex_test::dump(error_expr_tree(fixture, begin, end),
+                          fixture.map.text(fixture.id).value());
+}
+
+[[nodiscard]] std::vector<std::string> error_expr_problems(std::uint32_t begin, std::uint32_t end) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kArrayText});
+    return problems_of(fixture, error_expr_tree(fixture, begin, end));
 }
 
 // The spans of the error nodes show in the dump. The error declaration of a file with a syntax
 // error runs from the failed token to the end of the file, so a longer file has a longer span, and
 // without the offsets the two are the same.
 TEST(FieldSensitivity, ErrorNodesShowTheirSpan) {
+    // An error node stands for one malformed token (validate_syntax checks it), and these texts
+    // have none: each tree is built to break that rule, and the dump of its span is what is
+    // compared.
+    expect_verdict(error_type_problems(9, 11), false);
+    expect_verdict(error_type_problems(9, 9), false);
+    expect_verdict(error_expr_problems(14, 15), false);
+    expect_verdict(error_expr_problems(14, 16), false);
     EXPECT_NE(dump_with_error_type(9, 11), dump_with_error_type(9, 9));
     EXPECT_NE(dump_with_error_expr(14, 15), dump_with_error_expr(14, 16));
     const std::string_view shorter = "import a\nfn f()";

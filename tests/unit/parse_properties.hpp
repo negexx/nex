@@ -309,6 +309,7 @@ struct Renderers {
 // Counts the errors that the schema validator reports; a count is enough to report a problem.
 class CountingErrors final : public nlohmann::json_schema::basic_error_handler {
 public:
+    // The base class fixes this signature, so the message is a const std::string&.
     void error(const nlohmann::json::json_pointer& /*pointer*/, const nlohmann::json& /*instance*/,
                const std::string& /*message*/) override {
         ++count_;

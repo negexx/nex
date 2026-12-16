@@ -418,7 +418,8 @@ void find_guards(std::span<const Parts> lines, Scan& scan) {
 }
 
 // Each suppressed function and the suppressed functions that its body calls (a call to its own
-// name on its signature line is the signature).
+// name on its signature line is the signature). The lines are a vector, not a span: they are read
+// with at(), which std::span does not have.
 void find_callees(const std::vector<Parts>& lines, Scan& scan) {
     for (Function& function : scan.functions) {
         bool signature_seen = false;

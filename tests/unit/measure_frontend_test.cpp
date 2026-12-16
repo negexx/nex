@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <expected>
@@ -90,6 +91,18 @@ TEST(MeasureInputs, TheValidInputsParseWithNoDiagnostic) {
     const nex_test::Sample programs = run_of("valid-program", 300000, Phase::both);
     EXPECT_EQ(value_of(programs, "diagnostics"), 0);
     EXPECT_EQ(value_of(programs, "regions"), 0);
+}
+
+// The call chain and the method chain of scaling_test.cpp are families of generated_inputs.hpp, so
+// the harness measures them by name, and their text parses with no diagnostic.
+TEST(MeasureInputs, TheChainFamiliesAreMeasureInputsThatParseWithNoDiagnostic) {
+    const std::vector<std::string> names = nex_test::measure_input_names();
+    for (const std::string_view name : {"long-call-chain", "long-method-chain"}) {
+        EXPECT_TRUE(std::ranges::contains(names, std::string{name})) << name;
+        const nex_test::Sample sample = run_of(name, 40, Phase::both);
+        EXPECT_EQ(value_of(sample, "diagnostics"), 0) << name;
+        EXPECT_EQ(value_of(sample, "regions"), 0) << name;
+    }
 }
 
 TEST(MeasureInputs, TheErrorInputsHaveARegionAndADiagnosticForEachUnit) {

@@ -1628,6 +1628,8 @@ public:
         return add_name(tree_, file_, span.begin, span.end);
     }
 
+    // The statements are a vector, not a span: the callers pass braced lists, which std::span does
+    // not take in C++23.
     [[nodiscard]] nex::StmtId block(nex::LocalSpan span, const std::vector<nex::StmtId>& inner) {
         return tree_.add(nex::StmtNode{
             .span = span,
@@ -1821,7 +1823,8 @@ struct PlantedBody {
 };
 
 // The test declaration of a text that begins `test "t" {` and ends `}`, whose block holds the
-// statements, validated.
+// statements, validated. The statements are a vector, not a span: the callers pass braced lists,
+// which std::span does not take in C++23.
 [[nodiscard]] PlantedBody plant_in_test(const nex_test::Fixture& fixture, nex::SyntaxTree tree,
                                         const std::vector<nex::StmtId>& statements) {
     const auto end = static_cast<std::uint32_t>(fixture.map.text(fixture.id).value().size());
@@ -1967,7 +1970,8 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionOutsideACatchHandlerAndAnArmBodyI
     return messages_of(fixture, tree);
 }
 
-// A path of the given spans, as the segments of a case pattern.
+// A path of the given spans, as the segments of a case pattern. The spans are a vector, not a span:
+// the callers pass braced lists, which std::span does not take in C++23.
 [[nodiscard]] nex::Path path_in(nex::SyntaxTree& tree, const std::vector<nex::Span>& segments) {
     return nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)};
 }

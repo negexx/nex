@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <format>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -146,7 +147,7 @@ constexpr std::size_t kGuardLevels = 256;
 
 // The steps for a token of the largest of the costs are no more than kSameConstantPercent percent
 // of the smallest's, and no less than the other way: the cost is linear, not growing with the text.
-[[nodiscard]] std::vector<std::string> same_constant_problems(const std::vector<Cost>& costs) {
+[[nodiscard]] std::vector<std::string> same_constant_problems(std::span<const Cost> costs) {
     std::vector<std::string> problems;
     for (const Cost& small : costs) {
         for (const Cost& large : costs) {
@@ -402,11 +403,11 @@ TEST(RecoveryScalingHarness, ACostThatIsQuadraticInTheTextIsReported) {
     EXPECT_FALSE(same_constant_problems(quadratic).empty());
     EXPECT_FALSE(flat_problems(quadratic.back()).empty());
     // A constant 4% above the others is within the 5%, and 6% is not.
-    EXPECT_TRUE(same_constant_problems(
-                    {Cost{.tokens = 1000, .steps = 4000}, Cost{.tokens = 4000, .steps = 16640}})
+    EXPECT_TRUE(same_constant_problems(std::array{Cost{.tokens = 1000, .steps = 4000},
+                                                  Cost{.tokens = 4000, .steps = 16640}})
                     .empty());
-    EXPECT_FALSE(same_constant_problems(
-                     {Cost{.tokens = 1000, .steps = 4000}, Cost{.tokens = 4000, .steps = 16960}})
+    EXPECT_FALSE(same_constant_problems(std::array{Cost{.tokens = 1000, .steps = 4000},
+                                                   Cost{.tokens = 4000, .steps = 16960}})
                      .empty());
 }
 

@@ -147,6 +147,8 @@ private:
         return joined;
     }
 
+    // Every pieces_of appends to `out`, the list that the walk builds for its caller: a sink, which
+    // the Values row of the contract allows (the walk adds to it at each level of the tree).
     void pieces_of(const nex::Literal& /*literal*/, nex::LocalSpan span,
                    std::vector<Piece>& out) const {
         out.emplace_back(spelled(span));

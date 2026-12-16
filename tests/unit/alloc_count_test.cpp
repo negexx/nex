@@ -238,13 +238,15 @@ struct Measurement {
 };
 
 // The heap bytes of a string: none while it fits the buffer that a string has in itself, else its
-// capacity and the terminator.
+// capacity and the terminator. The string is taken, not a string_view, because the heap bytes are
+// its capacity(), which std::string_view does not have.
 [[nodiscard]] std::uint64_t heap_bytes_of(const std::string& text) {
     return text.capacity() > std::string{}.capacity() ? text.capacity() + 1 : 0;
 }
 
 // What the diagnostics of a parse keep: the vector of Diagnostic objects, and what each holds on
-// the heap.
+// the heap. The vector is taken, not a span, because its buffer's size is capacity(), which
+// std::span does not have.
 [[nodiscard]] std::uint64_t diagnostic_bytes_of(const std::vector<nex::Diagnostic>& diagnostics) {
     std::uint64_t bytes = std::uint64_t{diagnostics.capacity()} * sizeof(nex::Diagnostic);
     for (const nex::Diagnostic& diagnostic : diagnostics) {

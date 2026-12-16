@@ -443,6 +443,7 @@ struct Timed {
     double paired_speedup = 0;
 };
 
+// `checksum` is an accumulator: each sum is added to it, which the contract's Values row allows.
 template <typename Classify>
 [[nodiscard]] double megabytes_per_second(std::string_view text, Classify classify,
                                           std::uint64_t& checksum) {
@@ -458,6 +459,7 @@ template <typename Classify>
     return static_cast<double>(text.size()) / (1024.0 * 1024.0) / seconds;
 }
 
+// `checksums` is an accumulator, as in megabytes_per_second: each lookup adds its sums to it.
 [[nodiscard]] Timed time_text(std::string_view text, std::size_t repetitions,
                               std::array<std::uint64_t, 3>& checksums) {
     std::vector<double> floor;
@@ -494,12 +496,10 @@ template <typename Classify>
                        spread.median, spread.min, spread.max, nex_test::spread_percent(spread));
 }
 
-void report(std::string_view label, std::string_view text, std::size_t repetitions,
-            bool& same_sums) {
+// Whether the two lookups gave the same sum on this text.
+[[nodiscard]] bool report(std::string_view label, std::string_view text, std::size_t repetitions) {
     std::array<std::uint64_t, 3> checksums{};
     const Timed timed = time_text(text, repetitions, checksums);
-    // The floor sums idents only, so it differs; the two lookups must give the same sum.
-    same_sums = same_sums && checksums[1] == checksums[2];
     std::println("{}: {} bytes", label, text.size());
     std::println("{}", series_line("floor", timed.floor));
     std::println("{}", series_line("current", timed.current));
@@ -514,6 +514,8 @@ void report(std::string_view label, std::string_view text, std::size_t repetitio
     std::println(
         "  classification cost over the floor: current {:.3f} ns/byte, buckets {:.3f} ns/byte",
         cost(timed.current), cost(timed.buckets));
+    // The floor sums idents only, so it differs; the two lookups must give the same sum.
+    return checksums[1] == checksums[2];
 }
 
 }  // namespace
@@ -536,11 +538,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::size_t bytes = *megabytes * 1024 * 1024;
-    bool same_sums = true;
-    report("identifiers", identifier_text(bytes), *repetitions, same_sums);
-    report("keywords", keyword_text(bytes), *repetitions, same_sums);
-    report("near-misses", near_miss_text(bytes), *repetitions, same_sums);
-    report("program", program_text(bytes), *repetitions, same_sums);
+    // Each report runs before the sums are combined, so that every text is timed.
+    const bool identifiers = report("identifiers", identifier_text(bytes), *repetitions);
+    const bool keywords = report("keywords", keyword_text(bytes), *repetitions);
+    const bool near_misses = report("near-misses", near_miss_text(bytes), *repetitions);
+    const bool program = report("program", program_text(bytes), *repetitions);
+    const bool same_sums = identifiers && keywords && near_misses && program;
     std::println("the two lookups gave the same sum on every text: {}", same_sums ? "yes" : "NO");
     return same_sums ? 0 : 1;
 }

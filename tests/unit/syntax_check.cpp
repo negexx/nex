@@ -1269,6 +1269,8 @@ private:
         report_orphans<nex::SigListKind>(sig_lists_used_, "method signature in a list");
     }
 
+    // A vector<bool> has no contiguous storage, so std::span cannot view it: the flags stay a
+    // vector.
     template <typename Kind>
     void report_orphans(const std::vector<bool>& used, std::string_view label) {
         for (std::size_t at = 0; at < used.size(); ++at) {
@@ -2261,7 +2263,8 @@ void check_syntax_diagnostic(const nex::Span& span, std::span<const nex::Span> r
 // The error node that a syntax diagnostic at offset belongs to: the one that holds the offset, and
 // the one before it, at whose end the diagnostic may be (a body that is not closed is reported at
 // the token that ends it, which is also the first token of the next region). The earlier one takes
-// the diagnostic if it has none yet.
+// the diagnostic if it has none yet. The flags are a vector<bool>, which has no contiguous storage,
+// so std::span cannot view them.
 [[nodiscard]] std::optional<std::size_t> region_of(std::span<const nex::Span> regions,
                                                    std::span<const nex::Token> tokens,
                                                    std::uint32_t offset,

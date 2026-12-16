@@ -1,8 +1,8 @@
-// The scaling gate of the front end (slice 3, step 14a). The families of generated_inputs.hpp, and
-// the call chains, silent regions and recovery breaks of this file, are parsed at 200, 2,000 and
-// 20,000 units, and every count of LexStats and ParseStats (the lexer's scan steps, bracket
-// operations and recovery breaks; the parser's cursor steps, nodes created, tokens skipped, error
-// regions and silent regions) must grow no faster than the units:
+// The scaling gate of the front end (slice 3, step 14a). The families of generated_inputs.hpp (the
+// call chains among them), and the silent regions and recovery breaks of this file, are parsed at
+// 200, 2,000 and 20,000 units, and every count of LexStats and ParseStats (the lexer's scan steps,
+// bracket operations and recovery breaks; the parser's cursor steps, nodes created, tokens skipped,
+// error regions and silent regions) must grow no faster than the units:
 //   - the ratio, the plan's gate: count(kx) <= 1.5 * k * count(1x) + 1024 for k = 10 and 100, 1x
 //     being 200 units;
 //   - the slope, a second and more sensitive check: the marginal cost of a unit between 200 and
@@ -53,6 +53,7 @@
 #include <initializer_list>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -501,20 +502,9 @@ TEST(ScalingFamilies, ErrorFamiliesHaveOneRegionAndOneDiagnosticPerUnit) {
 
 // ----- The call chains, the silent regions and the recovery breaks -----
 
-// The families of generated_inputs.hpp have no chain of calls, no silent region and no recovery
-// break, so those are generated here. Every unit has the same number of bytes.
-
-// `const c = f()()()`: each unit is a call of what came before.
-[[nodiscard]] std::string call_chain(std::size_t units) {
-    return "const c = f" +
-           nex_test::repeat_each(units, [](std::size_t) { return std::string{"()"}; }) + "\n";
-}
-
-// `const c = a.b().c()`: each unit is two members and two calls.
-[[nodiscard]] std::string method_chain(std::size_t units) {
-    return "const c = a" +
-           nex_test::repeat_each(units, [](std::size_t) { return std::string{".b().c()"}; }) + "\n";
-}
+// The families of generated_inputs.hpp have no silent region and no recovery break, so those are
+// generated here. The call chains are families of generated_inputs.hpp. Every unit has the same
+// number of bytes.
 
 // A statement that is wrong, and more on the line of its function: the second region is silent.
 [[nodiscard]] std::string silent_functions(std::size_t units) {
@@ -559,9 +549,10 @@ void expect_growth_of(const std::array<Measure, 3>& measures,
     }
 }
 
-// One family of call chains: valid at every size, and linear.
-void expect_linear_chain(Generator generate) {
-    const std::array<Measure, 3> measures = measure_sizes("call chain", generate);
+// One family of call chains at the three sizes: valid at every size, and linear.
+void expect_linear_chain(nex_test::Family family) {
+    const std::array<Measure, 3> measures = measure_family(family);
+    print_family(family, measures);
     for (std::size_t index = 0; index < measures.size(); ++index) {
         SCOPED_TRACE(nex_test::kUnitCounts.at(index));
         const Measure& one = measures.at(index);
@@ -575,8 +566,8 @@ void expect_linear_chain(Generator generate) {
 }
 
 TEST(ScalingFamilies, CallChainsAreValidAndLinear) {
-    expect_linear_chain(call_chain);
-    expect_linear_chain(method_chain);
+    expect_linear_chain(nex_test::Family::long_call_chain);
+    expect_linear_chain(nex_test::Family::long_method_chain);
 }
 
 TEST(ScalingFamilies, SilentRegionsAreLinear) {
@@ -1002,7 +993,7 @@ void print_shape_row(Shape shape, std::size_t depth, const Measure& one, double 
 
 // The steps for a token of every pair of measures agree within 5%: the cost of a token does not
 // depend on the size of the file.
-[[nodiscard]] std::vector<std::string> same_rate_problems(const std::vector<Measure>& measures) {
+[[nodiscard]] std::vector<std::string> same_rate_problems(std::span<const Measure> measures) {
     std::vector<std::string> problems;
     for (const Measure& small : measures) {
         for (const Measure& large : measures) {
@@ -1022,9 +1013,9 @@ TEST(ScalingNested, SameRateAllowsFourPercentAndRefusesSixPercent) {
         return Measure{.tokens = tokens, .cursor_steps = steps};
     };
     // 4.00 and 4.16 steps a token.
-    expect_no_problems(same_rate_problems({rate(1000, 4000), rate(4000, 16640)}));
+    expect_no_problems(same_rate_problems(std::array{rate(1000, 4000), rate(4000, 16640)}));
     // 4.00 and 4.24 steps a token.
-    EXPECT_FALSE(same_rate_problems({rate(1000, 4000), rate(4000, 16960)}).empty());
+    EXPECT_FALSE(same_rate_problems(std::array{rate(1000, 4000), rate(4000, 16960)}).empty());
 }
 
 // The bound of a model that does not rescan is 1.15 times its base at every depth, and a bound that
