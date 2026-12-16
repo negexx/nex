@@ -1075,3 +1075,32 @@ Ruling 28: the fuzz of recovery_fuzz_test.cpp takes its corpus texts from tests/
 Stack-frame reduction: 357b4c4 (session on claude/parser-stack-frames), merged as 944d718 on the maintainer's word (16 December 2026, "Include it"). Review (reviewer sonnet): pass, no change in behaviour, no blockers or majors. ADR 0010 topic 4 has an amendment with the new stack figures; architecture.md follows.
 Minor (not fixed): no test pins the smaller frames; the depth tests crash only when a frame grows by more than about two times, so a partial regression would pass. A committed stack probe would close it.
 Minor (not fixed): binary_step hands its result back through ExprId& and an enumerator for failure, where cpp-style prefers std::expected; operand reads as an accumulator, and a change may cost stack in the frame being shrunk.
+
+Verification of 944d718 (orchestrator, after the merges of main and of the stack-frame reduction): clang-cl-debug, clang-cl-release, msvc-debug, msvc-release, gcc-debug and gcc-release build with warnings as errors and ctest passes 1146 of 1146 on each (CheckCommand.NonRegularFileIsNx0001 skipped on the clang-cl and msvc presets); format-check exit 0 on six; tidy 0 findings on the four clang-cl and msvc presets. Commits after it change documents only.
+Parse time before and after the frame reduction, `nex_frontend_measure_timing <input> <units> <runs> --phase parse` on the release presets, best of two medians, five inputs: clang-cl and gcc equal or up to 9 percent faster, msvc from 10 percent faster to 6 percent slower, within the difference between its own runs. A check, not part of the step 19 record.
+
+Verified: 8a634827fcd42660eee1546c3e4abc1a611d74c6 24
+Criterion: Every token kind has an accepting test, longest match included — ctest --preset clang-cl-release -R "^Lexer\.(EachPunctuationTokenIsOneToken|LongestMatchWins|EveryKeywordIsItsOwnKind|EveryReservedWordIsReserved|ContextualWordsAreOrdinaryNames|ByteOrderMark|BlockCommentsNest|IntegerLiterals|FloatLiterals|APointJoins|StringLiterals|EveryEscape)" (13 tests) — pass
+Criterion: Each malformed-token row gives one NX0101 at the stated place — ctest --preset clang-cl-release -R "^Lexer\.(EachMalformed|EveryControlCharacter|OnlyTheFirstIllFormed|AQuote|ACharacterLiteral|AStringHas)" (8 tests) — pass
+Criterion: The lexer agrees with first_invalid_utf8 — ctest --preset clang-cl-release -R "^Lexer\.(UtfOracle|RandomSourcesReportTheFirstIllFormedByte)" (4 tests) — pass
+Criterion: The newline rules hold in LF and CRLF — ctest --preset clang-cl-release -R "^LexerNewlines|^ControlFlowCatchBlock" (42 tests) — pass
+Criterion: Every production has an accepting test — ctest --preset clang-cl-release -R "^Grammar(Examples|Productions)|^(Declaration|Expression|Statement|ControlFlow)[A-Za-z]*(Rejected|Accepted)|^Parser\." (76 tests) — pass
+Criterion: Precedence and associativity — ctest --preset clang-cl-release -R "^Expression(Levels|Associativity|Oracle|OraclePrinter|Catch|Postfix|Chains|Rejected)\." (27 tests) — pass
+Criterion: The backlog cases parse as specified — ctest --preset clang-cl-release -R "^Expression(Continuation|Constants|ContextCase|Catch)\.|^ControlFlow(CatchBlock|Match|Head)\.|Split|GreaterEqual|AClosingAngle" (32 tests) — pass
+Criterion: A non-call expression statement is NX0103 — ctest --preset clang-cl-release -R "^Statement(Expressions|Forms)\." (8 tests) — pass
+Criterion: parse runs on every corpus pass file — ctest --preset clang-cl-release -R "^Corpus" (18 tests) — pass
+Criterion: nex check runs on every corpus file end to end — ctest --preset clang-cl-release -R "^nex_corpus" (107 tests) — pass
+Criterion: Independent errors give independent diagnostics — ctest --preset clang-cl-release -R "^Recovery(Items|Statements|Unchanged|Regressions)\." (25 tests) — pass
+Criterion: The recovery guarantees hold — ctest --preset clang-cl-release -R "^Recovery|^LexerRecovery" (128 tests) — pass
+Criterion: The depth limit covers every recursive path — ctest --preset clang-cl-release -R "^Depth|DepthGuard|^(ExpressionDepth|StatementDepth|ControlFlowDepth|DeclarationDepth|ParserDepth|RecoveryDepth)" (87 tests) — pass
+Criterion: Linear scaling is gated on operation counts — ctest --preset clang-cl-release -R "^Scaling|^RecoveryScaling|^ParserScaling|^GrammarScaling" (38 tests) — pass
+Criterion: Time, throughput and memory are measured — ledger, Step 19 measurement record (commands and run counts there) — pass
+Criterion: The range validator runs over every corpus tree and unit-test tree — ctest --preset clang-cl-release -R "^SyntaxTree|^DeclarationTree|^FieldSensitivity|^Corpus|^ParserProperties" (75 tests) — pass
+Criterion: Parsing the same text twice gives equal results — ctest --preset clang-cl-release -R "^FieldSensitivity|^NexSyntaxDump|^ParserProperties" (16 tests) — pass
+Criterion: IDs are local to their tree — ctest --preset clang-cl-release -R "^SyntaxTreeDeathTest|ReplacedRevision" (2 tests) — pass
+Criterion: nex check and its JSON form report syntax diagnostics — ctest --preset clang-cl-release -R "^CheckCommand|^nex_check|^nex_usage|^nex_json" (83 tests) — pass
+Criterion: The NX0104 row, corpus_lint and the frontend dependency rule — ctest --preset clang-cl-release -R "^SyntaxCodes|^DiagnosticCode|^corpus_lint" (13 tests) — pass
+Criterion: All C++ follows cpp-style — six-preset warnings-as-errors builds, format-check and tidy targets at 944d718 (verification entry above) — pass
+Criterion: ctest passes on all six presets — ctest on the six presets at 944d718, 1146 of 1146 each (verification entry above) — pass
+Criterion: ADR, architecture, JSON contract, master plan and measurement records — ADR 0010, docs/architecture.md, docs/contracts/diagnostics-json.md, the master plan and the step 19 record, checked by the re-audit and spec correction 11 — pass
+Criterion: The 1,000-diagnostic cap and NX0105 — ctest --preset clang-cl-release -R "^DiagnosticLimit|^DiagnosticStorage" (12 tests) — pass
