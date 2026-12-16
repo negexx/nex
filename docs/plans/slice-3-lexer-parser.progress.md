@@ -1039,3 +1039,34 @@ Criterion: All C++ follows cpp-style — six-preset warnings-as-errors builds, f
 Criterion: ctest passes on all six presets — ctest on the six presets at 2ffbe8a, 1128 of 1128 each (verification entry above) — pass
 Criterion: ADR, architecture, JSON contract, master plan and measurement records — ADR 0010, docs/architecture.md, docs/contracts/diagnostics-json.md, the master plan and the step 19 record, checked by the re-audit and spec correction 11 — pass
 Criterion: The 1,000-diagnostic cap and NX0105 — ctest --preset clang-cl-release -R "^DiagnosticLimit|^DiagnosticStorage" (12 tests) — pass
+
+Ruling 27: the maintainer approved ADR 0010 (16 December 2026, in chat); its status is Accepted.
+Verification of e83685d (orchestrator): since 2ffbe8a only documents changed (ADR 0010 status, one sentence of architecture.md, this ledger), so nothing was built or run again; the six-preset results are those of 2ffbe8a.
+
+Verified: e83685d39e2985c023b8c0724a45ed696be3a87f 24
+Criterion: Every token kind has an accepting test, longest match included — ctest --preset clang-cl-release -R "^Lexer\.(EachPunctuationTokenIsOneToken|LongestMatchWins|EveryKeywordIsItsOwnKind|EveryReservedWordIsReserved|ContextualWordsAreOrdinaryNames|ByteOrderMark|BlockCommentsNest|IntegerLiterals|FloatLiterals|APointJoins|StringLiterals|EveryEscape)" (13 tests) — pass
+Criterion: Each malformed-token row gives one NX0101 at the stated place — ctest --preset clang-cl-release -R "^Lexer\.(EachMalformed|EveryControlCharacter|OnlyTheFirstIllFormed|AQuote|ACharacterLiteral|AStringHas)" (8 tests) — pass
+Criterion: The lexer agrees with first_invalid_utf8 — ctest --preset clang-cl-release -R "^Lexer\.(UtfOracle|RandomSourcesReportTheFirstIllFormedByte)" (4 tests) — pass
+Criterion: The newline rules hold in LF and CRLF — ctest --preset clang-cl-release -R "^LexerNewlines|^ControlFlowCatchBlock" (42 tests) — pass
+Criterion: Every production has an accepting test — ctest --preset clang-cl-release -R "^Grammar(Examples|Productions)|^(Declaration|Expression|Statement|ControlFlow)[A-Za-z]*(Rejected|Accepted)|^Parser\." (76 tests) — pass
+Criterion: Precedence and associativity — ctest --preset clang-cl-release -R "^Expression(Levels|Associativity|Oracle|OraclePrinter|Catch|Postfix|Chains|Rejected)\." (27 tests) — pass
+Criterion: The backlog cases parse as specified — ctest --preset clang-cl-release -R "^Expression(Continuation|Constants|ContextCase|Catch)\.|^ControlFlow(CatchBlock|Match|Head)\.|Split|GreaterEqual|AClosingAngle" (32 tests) — pass
+Criterion: A non-call expression statement is NX0103 — ctest --preset clang-cl-release -R "^Statement(Expressions|Forms)\." (8 tests) — pass
+Criterion: parse runs on every corpus pass file — ctest --preset clang-cl-release -R "^Corpus" (18 tests) — pass
+Criterion: nex check runs on every corpus file end to end — ctest --preset clang-cl-release -R "^nex_corpus" (107 tests) — pass
+Criterion: Independent errors give independent diagnostics — ctest --preset clang-cl-release -R "^Recovery(Items|Statements|Unchanged|Regressions)\." (25 tests) — pass
+Criterion: The recovery guarantees hold — ctest --preset clang-cl-release -R "^Recovery|^LexerRecovery" (128 tests) — pass
+Criterion: The depth limit covers every recursive path — ctest --preset clang-cl-release -R "^Depth|DepthGuard|^(ExpressionDepth|StatementDepth|ControlFlowDepth|DeclarationDepth|ParserDepth|RecoveryDepth)" (87 tests) — pass
+Criterion: Linear scaling is gated on operation counts — ctest --preset clang-cl-release -R "^Scaling|^RecoveryScaling|^ParserScaling|^GrammarScaling" (38 tests) — pass
+Criterion: Time, throughput and memory are measured — ledger, Step 19 measurement record (commands and run counts there) — pass
+Criterion: The range validator runs over every corpus tree and unit-test tree — ctest --preset clang-cl-release -R "^SyntaxTree|^DeclarationTree|^FieldSensitivity|^Corpus|^ParserProperties" (75 tests) — pass
+Criterion: Parsing the same text twice gives equal results — ctest --preset clang-cl-release -R "^FieldSensitivity|^NexSyntaxDump|^ParserProperties" (16 tests) — pass
+Criterion: IDs are local to their tree — ctest --preset clang-cl-release -R "^SyntaxTreeDeathTest|ReplacedRevision" (2 tests) — pass
+Criterion: nex check and its JSON form report syntax diagnostics — ctest --preset clang-cl-release -R "^CheckCommand|^nex_check|^nex_usage|^nex_json" (73 tests) — pass
+Criterion: The NX0104 row, corpus_lint and the frontend dependency rule — ctest --preset clang-cl-release -R "^SyntaxCodes|^DiagnosticCode|^corpus_lint" (12 tests) — pass
+Criterion: All C++ follows cpp-style — six-preset warnings-as-errors builds, format-check and tidy targets at 2ffbe8a (verification entry above) — pass
+Criterion: ctest passes on all six presets — ctest on the six presets at 2ffbe8a, 1128 of 1128 each (verification entry above) — pass
+Criterion: ADR, architecture, JSON contract, master plan and measurement records — ADR 0010, docs/architecture.md, docs/contracts/diagnostics-json.md, the master plan and the step 19 record, checked by the re-audit and spec correction 11 — pass
+Criterion: The 1,000-diagnostic cap and NX0105 — ctest --preset clang-cl-release -R "^DiagnosticLimit|^DiagnosticStorage" (12 tests) — pass
+
+Finished: 2026-12-16
