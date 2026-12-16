@@ -316,6 +316,14 @@ struct Planted {
     return out;
 }
 
+// The validator's problems for a tree of the fixture's text, with the fixture's tokens and file.
+[[nodiscard]] std::vector<std::string> problems_of(const nex_test::Fixture& fixture,
+                                                   const nex::SyntaxTree& tree) {
+    const std::string_view text = fixture.map.text(fixture.id).value();
+    const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
+    return nex_test::validate_syntax(tree, text, tokens, fixture.id);
+}
+
 TEST(DeclarationTree, AHandBuiltTreeOfEveryDeclarationNodeIsValid) {
     const Planted planted = plant(Fault::none);
     EXPECT_TRUE(planted.messages.empty()) << listing(planted.messages);
@@ -437,7 +445,11 @@ TEST(DeclarationTree, TheDigestChangesWithEachPlantedChange) {
 
 TEST(DeclarationTree, ARollbackRemovesEveryDeclarationArena) {
     Planted planted = plant(Fault::none);
-    const nex::SyntaxTree::Mark empty = nex::SyntaxTree{planted.fixture.id}.mark();
+    // The empty tree is valid: the validator finds no problem, and its mark is the empty one.
+    const nex::SyntaxTree empty_tree{planted.fixture.id};
+    const std::vector<std::string> empty_problems = problems_of(planted.fixture, empty_tree);
+    EXPECT_TRUE(empty_problems.empty()) << listing(empty_problems);
+    const nex::SyntaxTree::Mark empty = empty_tree.mark();
     const std::uint64_t before = planted.tree.node_count();
     EXPECT_EQ(before, 22U);
     const std::uint64_t removed = planted.tree.rollback(empty);

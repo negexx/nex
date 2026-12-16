@@ -1212,6 +1212,11 @@ TEST(CheckParse, ASecondParseWithAnotherTreeFails) {
     };
     EXPECT_NONFATAL_FAILURE(static_cast<void>(nex_test::check_parse("type T = u8", stub)),
                             "two parses of the same text give different trees");
+    // The second parse's tree is valid: the pub flag alone breaks no rule of the validator.
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
+    const nex::ParseResult second = alias_result(fixture.id, true, {});
+    const std::vector<std::string> messages = messages_of(fixture, second.tree);
+    EXPECT_TRUE(messages.empty()) << listing(messages);
 }
 
 TEST(CheckParse, ASecondParseWithAnotherDiagnosticFails) {
@@ -1227,6 +1232,12 @@ TEST(CheckParse, ASecondParseWithAnotherDiagnosticFails) {
     };
     EXPECT_NONFATAL_FAILURE(static_cast<void>(nex_test::check_parse("type T = u8", stub)),
                             "two parses of the same text give different diagnostics");
+    // The second parse's tree is valid: a diagnostic is not part of the tree, so it is the first's.
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8");
+    const nex::ParseResult second =
+        alias_result(fixture.id, false, {diagnostic_at(span_in(fixture.id, 0, 4), "second")});
+    const std::vector<std::string> messages = messages_of(fixture, second.tree);
+    EXPECT_TRUE(messages.empty()) << listing(messages);
 }
 
 TEST(CheckParse, AnInvalidTreeFails) {

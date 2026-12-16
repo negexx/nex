@@ -651,18 +651,25 @@ TEST(GrammarHarness, ADiagnosticOutOfOrderOrOutsideTheTextIsReported) {
 
 TEST(GrammarHarness, ADifferentSecondTreeIsReported) {
     int calls = 0;
-    const auto stub = [&calls](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
+    std::vector<std::string> second_problems;
+    const auto stub = [&calls, &second_problems](const nex::SourceMap& map,
+                                                 nex::FileId id) -> ParseResultOrError {
         nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         if (calls++ > 0) {
             nex::SyntaxTree tree{id};
             tree.add_item(tree.add(
                 nex::DeclNode{.span = nex_test::range_in(0, 5), .data = nex::ErrorDecl{}}));
+            const std::vector<nex::Token> tokens = nex::lex(map, id).value().tokens;
+            second_problems = nex_test::validate_syntax(tree, map.text(id).value(), tokens, id);
             result.tree = std::move(tree);
         }
         return result;
     };
     const Analysis analysis = analyse(std::string{kSmallProgram}, stub);
     EXPECT_TRUE(reports(analysis, "different trees"));
+    // The second tree is valid: its error node covers exactly the token "const". It still differs
+    // from the first tree, which the harness reports.
+    nex_test::expect_no_problems(second_problems);
 }
 
 TEST(GrammarHarness, MoreTokensSkippedThanThereAreAreReported) {
