@@ -203,6 +203,19 @@ Amendment to the 4a' pass rule (maintainer, 15 December 2026, after the 4a' resu
    Blocked by: 16.   Complexity: medium.
    Check: every named site uses the listed form or says why it cannot; three debug presets, `format-check`, `tidy` on the changed files; the six-preset gate runs again afterwards.
 
+18. **Close the code gaps of the re-audit.**
+   Files: Modify `tests/unit/generated_inputs.hpp`, `scaling_test.cpp`, `field_sensitivity_test.cpp`, `measure_frontend_test.cpp` and the files with a remaining cpp-style finding.
+   Interface: two families, `long_call_chain` and `long_method_chain`, in `Family`, so the measurement harness takes them as inputs.
+   Reuse: `call_chain` and `method_chain` of `scaling_test.cpp` (move them), `expect_valid_tree` of `parse_fixture.hpp`.
+   Blocked by: 17.   Complexity: medium.
+   Check: three debug presets, `format-check`, `tidy` on the changed files; the six-preset gate afterwards.
+19. **Complete the measurement record.**
+   Files: Modify the ledger and `docs/decisions/0010-syntax-tree-and-recovery.md`.
+   Interface: none.
+   Reuse: `nex_frontend_measure`, `nex_frontend_measure_timing`, `measure_frontend.ps1`, `nex_keyword_lookup_experiment`.
+   Blocked by: 18.   Complexity: medium (run by the orchestrator: no code).
+   Check: every row of the record has machine, compiler, command and at least 7 samples, on the three release presets, the call chain families included; older figures are marked as working notes.
+
 ## Criteria map
 
 Every spec criterion has a step: lexer tokens, malformed tokens, UTF-8 oracle, newline rules (1 to 3); 115 productions and rejected lines (4a to 9); precedence (5); backlog cases (3, 7); NX0103 (6); corpus in process (9); whole corpus end to end (13); recovery (10); depth (4a to 8 per site, 11 for all); scaling gate (14a) and measurements (14b); range validator and in-process determinism (4b, every parser test through `parse_checked`); dump field test (4b, 5 to 8); two-process determinism (13); ID locality (4a); driver and slice 2 tests (12); NX0104 row and registry test (4a); quality gates (every step, 15); ADR, docs, ticks, ledger (15).
