@@ -4,8 +4,6 @@
 
 This record fixes the decisions that slice 3 took inside the approved [spec, revision 5](../specs/2026-12-14-slice-3-lexer-parser.md) and the [architecture review](../plans/slice-3-architecture-review.md): the tree, the recovery rules, the depth limit and the diagnostic limit. It amends [ADR 0005](0005-statement-continuation.md) for invalid input (rule R). Every number comes from the slice 3 ledger, [docs/plans/slice-3-lexer-parser.progress.md](../plans/slice-3-lexer-parser.progress.md), and names its preset or library build where the ledger does. The frontend is a syntax checker: there is no name resolution, no semantic check and no compiler, and no number here is a compiler benchmark.
 
-Number check: 0001 to 0009 are the ADRs on this branch, and no ref in the repository has a file numbered 0010. Other branches cite "ADR 0010" for this record.
-
 ## Context
 
 The spec fixed the shape of the tree, the recovery granularity and the depth limit, and left the storage and the depth accounting to the plan. The architecture review of 14 December 2026 changed four of those (storage, one depth counter, rule R, and the unclosed-body rule), and the build then found more recovery sync points and the diagnostic limit. This record gathers the decisions and the measurements behind them. Each topic below has its context, its decision and its consequences.
@@ -118,7 +116,7 @@ The worst mixed nest of 120 levels used 55.1% on msvc-debug and 39.1% on clang-c
 
 **Context.** Lexical and syntax diagnostics are not produced in offset order: an NX0103 is reported after the errors inside its statement, and an unterminated comment is reported after what it holds (review, row 7; `lexer.hpp`).
 
-**Decision.** `parse` merges the two lists and sorts them stably by begin offset, with a lexical diagnostic before a syntax one at the same offset (`parser.hpp`). Scanning and parsing are linear in the text. Ordering is O(d log d) in the number d of diagnostics kept, and the kept list is a heap of places (topic 12).
+**Decision.** `parse` merges the two lists and sorts them stably by begin offset, with a lexical diagnostic before a syntax one at the same offset (`parser.hpp`). Scanning and parsing are linear in the text. Ordering is O(d log d) in the number d of diagnostics found. With the limit, the kept list is a heap of at most N places and ordering is O(d log N) (topic 12).
 
 **Consequences.** The linear counters of `LexStats` and `ParseStats` do not cover the sort. The scaling gate says so (spec revision 4).
 
@@ -155,17 +153,17 @@ Step 14b (clang-cl-release, uncapped, the same family) measured 217 to 385 live 
 
 **Consequences.** With the limit, a million errors still use about 200 to 330 MiB, because tokens and the tree grow with the input and rolled-back arenas keep their capacity. The limit does not bound time: nested failures still rescan (topic 11). A bound on the tree's own memory for error-dense input is not decided; the ruling chose the diagnostic limit and asked for the memory measurement, which is recorded here.
 
-### 13. Expression statements: NX0103 and a bare `match`
+### 13. Expression statements: NX0103 and `match`
 
-**Context.** The registry row, the reference and ADR 0007 describe NX0103 as covering "a match" used as an expression statement. The step 7 implementer read the rule more narrowly.
+**Context.** An expression statement must be a call, a call followed by `?` or `catch`, or a `match` ([statements](../language/reference.md#statements)). The words do not say what a `match` followed by another operator is.
 
-**Decision.** A bare `match` with its arms is an accepted expression statement (ledger, ruling 62(1); pinned by `ABareMatchIsAnExpressionStatementAndNothingAfterItIs`, `tests/unit/control_flow_test.cpp`). NX0103 is reported at the first token of the statement for an expression that is not a call (`load() + 1`), for a call followed by `?` or `catch`, and for a `match` followed by `?`, `.len`, `[0]` or `catch`, or written in parentheses (ledger, ruling 62(1) and finding S2).
+**Decision.** A bare `match` with its arms is accepted. A `match` followed by `?`, `.len`, `[0]` or `catch`, or written in parentheses, is no longer a bare `match` and is NX0103, like `load() + 1` (ledger, step 7 rulings; pinned by `ABareMatchIsAnExpressionStatementAndNothingAfterItIs`, `tests/unit/control_flow_test.cpp`).
 
-**Consequences.** The registry row, the reference and ADR 0007 say more than the build does. They are not changed here, and the maintainer should align them with this reading.
+**Consequences.** This agrees with the registry row, the reference and ADR 0007. No document changes.
 
 ## Consequences
 
 - Stack: at 256 levels the worst construct uses 78.1% of the 1 MiB default stack on msvc-debug. Frame reduction is a separate task (topic 4).
 - Not built: member-level recovery, an `ErrorArm`, a bound on the tree's memory for error-dense input, and the three rescan bounds of topic 11.
-- For the maintainer to confirm: the operator stack (topic 6), the NX0103 reading (topic 13), and the recorded limits of topic 8.
+- For the maintainer to confirm: the operator stack (topic 6) and the recorded limits of topic 8.
 - Not claimed: a working compiler, a semantic check, a benchmark of a compiler, or any measurement on Linux. The ledger's figures come from the presets and library builds named in each topic. The six-preset verification of plan step 15 is not part of this record.
