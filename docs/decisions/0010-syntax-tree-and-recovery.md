@@ -65,6 +65,18 @@ The worst mixed nest of 120 levels used 55.1% on msvc-debug and 39.1% on clang-c
 
 **Consequences.** The counter bounds the number of guarded frames, not their size. On msvc-debug, 22% of the default stack is the remaining margin at the limit. The re-measurement that ruling 12 asked for at step 14b is not in the tree: `tests/unit/measure_frontend.cpp` has no stack mode, so the table above is the step 11 result. The 36 depth tests of step 11 cover every site, mixed nests and the inventory; the nest tests are labelled `slow` (ledger, step 11).
 
+**Amendment, 16 December 2026: smaller frames.** The frame reduction is in slice 3 (commit 357b4c4, `parser.cpp` only): each hot recursive function keeps only what lives across its recursive call, and the rest is in non-recursive helpers. The worst pure nest of 256 levels, on the same base without and with the change, as a share of 1 MiB:
+
+| Build | Before | After |
+|---|---|---|
+| msvc-debug | 772 KiB, 75.4% (struct literal) | 452 KiB, 44.1% (subscript) |
+| clang-cl-debug | 576 KiB, 56.2% | 388 KiB, 37.9% |
+| gcc-debug | 580 KiB, 56.6% | 388 KiB, 37.9% |
+| msvc-release | 452 KiB, 44.1% | 388 KiB, 37.9% |
+| clang-cl-release | 260 KiB or less | 260 KiB or less (below what the probe resolves) |
+
+These supersede the step 11 table and the margin above. They are working notes too: the probe is not committed. The limit stays at 256.
+
 ### 5. Splitting `>=` after type arguments
 
 **Context.** In `Option<u8>= x` the `>=` closes a type argument list. The reference says the parser reads it as `>` followed by `=`.
@@ -179,7 +191,7 @@ With no limit (clang-cl-release, the four error families), the parse result hold
 
 ## Consequences
 
-- Stack: at 256 levels the worst construct used 78.1% of the 1 MiB default stack on msvc-debug (a working note, topic 4). Frame reduction is a separate task (topic 4).
+- Stack: at 256 levels the worst construct uses about 44% of the 1 MiB default stack on msvc-debug (a working note, topic 4, amendment).
 - Not built: member-level recovery, an `ErrorArm`, a bound on the tree's memory for error-dense input, and the three rescan bounds of topic 11.
 - For the maintainer to confirm: the operator stack (topic 6) and the recorded limits of topic 8.
 - Not claimed: a working compiler, a semantic check, a benchmark of a compiler, or any measurement on Linux. The ledger's figures come from the presets and library builds named in each topic. The six-preset verification of plan step 15 is not part of this record.
