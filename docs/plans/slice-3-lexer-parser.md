@@ -176,6 +176,13 @@ Amendment to the 4a' pass rule (maintainer, 15 December 2026, after the 4a' resu
    Blocked by: 14a.   Complexity: medium.
    Check: the harness builds warning-free and `tidy` clean on all six presets and runs; the ledger records, for `clang-cl-release`, `msvc-release` and `gcc-release`, the median of at least 7 runs and the spread, the machine, compiler and exact command, MB/s, bytes per token and per node, allocations and peak working set, for each family and for a generated 1 MB and 100 MB file. Nothing is gated on them.
 
+14c. **Bounded diagnostics (D6).**
+   Files: Modify `compiler/frontend/lexer.hpp`, `lexer.cpp`, `parser.hpp`, `parser.cpp`, `syntax_codes.hpp`, `tools/nex/check.hpp`, `check.cpp`, `tests/unit/` (new and existing tests, the measurement harness), `tests/unit/CMakeLists.txt`, `docs/contracts/diagnostic-codes.md`, `docs/contracts/diagnostics-json.md`, `docs/architecture.md`.
+   Interface: a default limit of 1,000 as a named constant in the frontend; `lex` and `parse` take the limit, 0 meaning none; `NX0105` defined in `syntax_codes.hpp`, severity `note`; `nex check [--json] [--max-errors=<n>] <file>`.
+   Reuse: `Severity::note` and the existing renderers; no edit of `compiler/support/`.
+   Blocked by: 14b.   Complexity: high.
+   Check: the capped list equals the first N of the uncapped list plus the note, over error-dense and generated inputs; tree and `ParseStats` are equal at every limit; a suppressed diagnostic allocates nothing; three debug presets, `format-check`, `tidy` on the changed files; then release memory measurements on the error workloads, before and after, in the ledger.
+
 15. **Records, ADR, docs and final verification.**
    Files: Create `docs/decisions/0010-syntax-tree-and-recovery.md`. Modify `docs/architecture.md` (status line, the `nex_frontend` row, a section on tokens, tree, recovery and the depth limit), `docs/contracts/cpp-style.md` (confirm the row from step 4a), `docs/specs/2026-12-14-slice-3-lexer-parser.md` (the three corrections, as revision 3), `docs/specs/2026-12-12-nex-master-plan.md` (tick slice 3 boxes on evidence), `.claude/CLAUDE.md` (project status, commands), `docs/backlog.md` (#4 status), `docs/plans/slice-3-lexer-parser.progress.md`.
    Reuse: none.
