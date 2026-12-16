@@ -13,5 +13,7 @@ inline constexpr DiagnosticCode kUnexpectedToken = DiagnosticCode::code<102>();
 inline constexpr DiagnosticCode kExpressionStatement = DiagnosticCode::code<103>();
 // A limit of this compiler, not a rule of the language: constructs nested too deep.
 inline constexpr DiagnosticCode kNestingTooDeep = DiagnosticCode::code<104>();
+// Not an error of the source: the note that says how many diagnostics were not reported.
+inline constexpr DiagnosticCode kErrorsNotReported = DiagnosticCode::code<105>();
 
 }  // namespace nex

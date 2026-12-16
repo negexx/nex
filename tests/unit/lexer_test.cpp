@@ -5,6 +5,7 @@
 // tests the nl token and the bracket stack (newlines and statement continuation, ADR 0005): each
 // rule in LF and CR LF form, every case of the ADR's verification list, the stack's treatment of
 // a closer that does not match, and linear time on deep and long inputs.
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
@@ -75,7 +76,9 @@ void expect_nl_placement(const std::vector<Token>& tokens) {
 [[nodiscard]] nex::LexResult lex_text(std::string text) {
     const std::size_t size = text.size();
     const auto fixture = nex_test::make_fixture(std::move(text));
-    nex::LexResult result = nex::lex(fixture.map, fixture.id).value();
+    nex::LexResult result = nex::lex(fixture.map, fixture.id,
+                                     nex::LexOptions{.max_diagnostics = nex::kNoDiagnosticLimit})
+                                .value();
     EXPECT_EQ(result.file, fixture.id);
     EXPECT_EQ(std::ranges::count(result.tokens, TokenKind::eof, &Token::kind), 1);
     if (!result.tokens.empty()) {

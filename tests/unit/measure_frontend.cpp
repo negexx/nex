@@ -59,16 +59,18 @@ int main(int argc, char** argv) {
         std::println(stderr, "nex_frontend_measure: {}", nex::to_string(file.error()));
         return 1;
     }
-    print_line(std::format("config input={} units={} phase={} keep={} counting={}",
+    print_line(std::format("config input={} units={} phase={} keep={} counting={} max_errors={}",
                            options->file.empty() ? options->input : options->file.string(),
                            options->units, nex_test::phase_name(options->phase),
-                           options->keep ? 1 : 0, nex_test::alloc_counting() ? 1 : 0));
+                           options->keep ? 1 : 0, nex_test::alloc_counting() ? 1 : 0,
+                           options->max_errors));
 
     // A parse result that stays alive through every run, when asked: the state of a process that
     // holds an earlier tree while it lexes again.
     std::optional<nex::ParseResult> kept;
     if (options->keep) {
-        std::expected<nex::ParseResult, nex::SourceError> first = nex::parse(map, *file);
+        std::expected<nex::ParseResult, nex::SourceError> first =
+            nex::parse(map, *file, options->max_errors);
         if (!first) {
             std::println(stderr, "nex_frontend_measure: {}", nex::to_string(first.error()));
             return 1;
@@ -79,7 +81,7 @@ int main(int argc, char** argv) {
     std::vector<nex_test::Sample> samples;
     for (std::size_t run = 1; run <= options->runs; ++run) {
         std::expected<nex_test::Sample, std::string> sample =
-            nex_test::measure_run(map, *file, options->phase);
+            nex_test::measure_run(map, *file, options->phase, options->max_errors);
         if (!sample) {
             std::println(stderr, "nex_frontend_measure: {}", sample.error());
             return 1;

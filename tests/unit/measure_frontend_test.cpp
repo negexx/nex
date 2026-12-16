@@ -5,6 +5,7 @@
 // This test is its own executable because it links the counting allocator (alloc_counter.cpp),
 // which replaces the global allocation functions.
 #include "alloc_counter.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "generated_inputs.hpp"
 #include "measure_core.hpp"
@@ -25,6 +26,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -37,13 +39,14 @@ arguments(std::vector<std::string_view> args) {
     return nex_test::parse_measure_arguments(args);
 }
 
-// One run of a phase on a generated input.
+// One run of a phase on a generated input, with no limit on the diagnostics, so that the counts are
+// those of the input.
 [[nodiscard]] nex_test::Sample run_of(std::string_view input, std::size_t units, Phase phase) {
     const std::optional<std::string> text = nex_test::make_measure_input(input, units);
     EXPECT_TRUE(text.has_value()) << input;
     const nex_test::Fixture fixture = nex_test::make_fixture(text.value_or(""));
     const std::expected<nex_test::Sample, std::string> sample =
-        nex_test::measure_run(fixture.map, fixture.id, phase);
+        nex_test::measure_run(fixture.map, fixture.id, phase, nex::kNoDiagnosticLimit);
     EXPECT_TRUE(sample.has_value()) << input;
     return sample.value_or(nex_test::Sample{});
 }
@@ -409,6 +412,37 @@ TEST(MeasureText, AFileIsReadAsItIsAndAMissingFileIsAnError) {
     nex_test::MeasureOptions unknown;
     unknown.input = "no-such-input";
     EXPECT_FALSE(nex_test::measure_text_of(unknown).has_value());
+}
+
+// ----- The limit on diagnostics -----
+
+TEST(MeasureArguments, TheLimitOfDiagnosticsIsTheCompilersDefaultOrTheOneNamed) {
+    const auto plain = arguments({"long-binary-chain", "200", "7"});
+    ASSERT_TRUE(plain.has_value());
+    EXPECT_EQ(plain->max_errors, nex::kDefaultMaxDiagnostics);
+    const auto none = arguments({"long-binary-chain", "200", "7", "--max-errors", "0"});
+    ASSERT_TRUE(none.has_value());
+    EXPECT_EQ(none->max_errors, nex::kNoDiagnosticLimit);
+    const auto five = arguments({"--file", "a.nex", "1", "--max-errors", "5", "--keep"});
+    ASSERT_TRUE(five.has_value());
+    EXPECT_EQ(five->max_errors, 5U);
+    EXPECT_FALSE(arguments({"long-binary-chain", "200", "7", "--max-errors", "x"}).has_value());
+    EXPECT_FALSE(arguments({"long-binary-chain", "200", "7", "--max-errors", "-1"}).has_value());
+    EXPECT_FALSE(arguments({"long-binary-chain", "200", "7", "--max-errors"}).has_value());
+}
+
+TEST(MeasureRun, TheLimitReachesTheLexerAndTheParser) {
+    const std::optional<std::string> text = nex_test::make_measure_input("error-in-every-item", 50);
+    ASSERT_TRUE(text.has_value());
+    const nex_test::Fixture fixture = nex_test::make_fixture(*text + std::string(30, '$'));
+    const auto diagnostics_of = [&fixture](std::size_t limit) {
+        const auto sample =
+            nex_test::measure_run(fixture.map, fixture.id, Phase::both, limit).value();
+        return std::pair{value_of(sample, "lex_diagnostics"), value_of(sample, "diagnostics")};
+    };
+    EXPECT_EQ(diagnostics_of(10), (std::pair{11.0, 11.0}));
+    EXPECT_EQ(diagnostics_of(nex::kNoDiagnosticLimit).first, 30.0);
+    EXPECT_GT(diagnostics_of(nex::kNoDiagnosticLimit).second, 50.0);
 }
 
 }  // namespace

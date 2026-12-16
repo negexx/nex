@@ -28,6 +28,7 @@
 // What is not covered is a deliberate attack on the constant: 256 steps for a token is the worst
 // case of the design, and the memory of an error-dense file is the subject of alloc_count_test.cpp.
 // The tests print their tables, for the ledger.
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "parse_fixture.hpp"
@@ -74,7 +75,7 @@ constexpr std::uint64_t kCheckedTokens = 12000;
         if (tokens <= kCheckedTokens) {
             return nex_test::parse_checked(std::move(text)).result;
         }
-        return nex::parse(counted.map, counted.id).value();
+        return nex::parse(counted.map, counted.id, nex::kNoDiagnosticLimit).value();
     }();
     return Cost{.tokens = tokens,
                 .steps = result.parse_stats.cursor_steps,

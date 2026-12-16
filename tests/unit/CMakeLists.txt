@@ -15,7 +15,8 @@ target_link_libraries(json_render_test PRIVATE nlohmann_json::nlohmann_json
     nlohmann_json_schema_validator::validator)
 
 nex_add_unit_test(check_command_test check_command_test.cpp)
-target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
+target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json
+    nlohmann_json_schema_validator::validator)
 
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
 # parse_fixture.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
@@ -177,6 +178,12 @@ nex_add_frontend_test(scaling_test scaling_test.cpp)
 target_link_libraries(scaling_test PRIVATE nex_syntax_test_support nlohmann_json::nlohmann_json
     nlohmann_json_schema_validator::validator)
 unset(nex_frontend_test_labels)
+
+# The bounded diagnostics (slice 3, step 14c): the first ones by offset and the NX0105 note, and
+# the same tokens, tree and counts at every limit.
+nex_add_frontend_test(diagnostic_limit_test diagnostic_limit_test.cpp program_generator.cpp
+    program_mutator.cpp)
+target_link_libraries(diagnostic_limit_test PRIVATE nex_syntax_test_support)
 
 # The measurement harness (slice 3, step 14b): nex_frontend_measure lexes and parses one input many
 # times and prints times, counts and allocations. It is built with the tests and not registered in

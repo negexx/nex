@@ -2,6 +2,7 @@
 // later parser tests extend this header.
 #pragma once
 
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -106,7 +107,7 @@ inline void expect_no_problems(const std::vector<std::string>& problems) {
 // Parses the text with parse_once, twice, and checks it: the two parses must agree (see
 // expect_same_parse), and the first tree and its diagnostics must pass validate_syntax and
 // validate_diagnostics. The first result is returned. Every parser test goes through parse_checked,
-// which is this with nex::parse.
+// which is this with nex::parse and no limit on the diagnostics.
 template <typename ParseOnce>
 [[nodiscard]] Parsed check_parse(std::string text, ParseOnce parse_once) {
     Fixture fixture = make_fixture(std::move(text));
@@ -121,10 +122,11 @@ template <typename ParseOnce>
     return Parsed{.fixture = std::move(fixture), .result = std::move(first)};
 }
 
-// The text parsed by nex::parse, checked as check_parse checks it.
+// The text parsed by nex::parse with no limit on the diagnostics (the validators need every one),
+// checked as check_parse checks it.
 [[nodiscard]] inline Parsed parse_checked(std::string text) {
     return check_parse(std::move(text), [](const nex::SourceMap& map, nex::FileId id) {
-        return nex::parse(map, id);
+        return nex::parse(map, id, nex::kNoDiagnosticLimit);
     });
 }
 

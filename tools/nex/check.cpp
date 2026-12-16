@@ -1,5 +1,6 @@
 #include "nex/check.hpp"
 
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -17,6 +19,7 @@
 #include <fstream>
 #include <ios>
 #include <istream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -40,20 +43,37 @@ constexpr int kUsageStatus = 2;
 constexpr std::string_view kEndedEarlyReason{"the file ended before its measured size"};
 
 // The last line of every usage error.
-constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
+constexpr std::string_view kUsageLine{"usage: nex check [--json] [--max-errors=<n>] <file>\n"};
+
+// The option that sets the most diagnostics to report, up to its value.
+constexpr std::string_view kMaxErrorsOption{"--max-errors="};
 
 // The bytes asked of the stream at a time. A read stops at most one chunk beyond the limit.
 constexpr std::size_t kChunkBytes = 64UZ * 1024UZ;
 
-// The arguments of one check: the file, and whether the JSON document is wanted. The path is a view
-// of an argument, so a Request is valid only while the arguments it was parsed from are.
+// The arguments of one check: the file, whether the JSON document is wanted, and the most
+// diagnostics to report. The path is a view of an argument, so a Request is valid only while the
+// arguments it was parsed from are.
 struct Request {
     std::string_view path;
     bool json = false;
+    std::size_t max_errors = kDefaultMaxDiagnostics;
 };
 
-// Parses the arguments after the program name: check, then --json or nothing, then the file. Any
-// other arrangement fails with the reason, as one sentence.
+// The value of --max-errors: decimal digits only, of a number that std::size_t holds.
+[[nodiscard]] std::optional<std::size_t> count_of(std::string_view text) noexcept {
+    std::size_t value = 0;
+    const char* const end = std::to_address(text.end());
+    const auto [stop, error] = std::from_chars(std::to_address(text.begin()), end, value);
+    if (error != std::errc{} || stop != end) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// Parses the arguments after the program name: check, then the options --json and
+// --max-errors=<n> in either order, each at most once, then the file. Any other arrangement fails
+// with the reason, as one sentence.
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     if (args.empty()) {
@@ -64,6 +84,7 @@ parse_request(std::span<const std::string_view> args) {
     }
     Request request;
     std::optional<std::string_view> path;
+    std::optional<std::size_t> max_errors;
     for (const std::string_view argument : args.subspan(1)) {
         if (argument == "--json") {
             if (request.json) {
@@ -73,6 +94,18 @@ parse_request(std::span<const std::string_view> args) {
                 return std::unexpected("--json must come before the file");
             }
             request.json = true;
+        } else if (argument.starts_with(kMaxErrorsOption)) {
+            if (max_errors) {
+                return std::unexpected("--max-errors given more than once");
+            }
+            if (path) {
+                return std::unexpected("--max-errors must come before the file");
+            }
+            const std::string_view value = argument.substr(kMaxErrorsOption.size());
+            max_errors = count_of(value);
+            if (!max_errors) {
+                return std::unexpected(std::format("invalid value for --max-errors: '{}'", value));
+            }
         } else if (argument.starts_with('-')) {
             return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
@@ -85,6 +118,7 @@ parse_request(std::span<const std::string_view> args) {
         return std::unexpected("missing file");
     }
     request.path = *path;
+    request.max_errors = max_errors.value_or(kDefaultMaxDiagnostics);
     return request;
 }
 
@@ -163,9 +197,11 @@ struct CheckedFile {
 
 // Checks the text of an open file whose size was measured as size bytes: a file larger than limit
 // bytes is reported without being read, and the text of one that is read is parsed, so its
-// diagnostics are the lexical and syntax diagnostics of the parser, in ascending order of offset.
+// diagnostics are the lexical and syntax diagnostics of the parser, in ascending order of offset,
+// at most max_errors of them and then the parser's note.
 [[nodiscard]] CheckedFile check_text(std::string_view path, std::istream& input,
-                                     std::uintmax_t size, std::uintmax_t limit) {
+                                     std::uintmax_t size, std::uintmax_t limit,
+                                     std::size_t max_errors) {
     CheckedFile checked;
     if (size > limit) {
         checked.diagnostics.push_back(too_large(path, size, limit));
@@ -189,7 +225,7 @@ struct CheckedFile {
         checked.diagnostics.push_back(too_large(path, text_size, kSourceSizeLimit));
         return checked;
     }
-    std::expected<ParseResult, SourceError> parsed = parse(checked.map, *id);
+    std::expected<ParseResult, SourceError> parsed = parse(checked.map, *id, max_errors);
     // Cannot happen: parse fails only for a stale or invalid FileId, and id was just added.
     if (!parsed) {
         checked.diagnostics.push_back(cannot_read(path, to_string(parsed.error())));
@@ -201,7 +237,8 @@ struct CheckedFile {
 
 // Reads the file and checks its text. Only a regular file is opened, and a
 // file larger than limit bytes is reported without being read.
-[[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit) {
+[[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit,
+                                     std::size_t max_errors) {
     CheckedFile checked;
     const fs::path file{path};
     std::error_code error;
@@ -233,7 +270,7 @@ struct CheckedFile {
         checked.diagnostics.push_back(cannot_read(path, size.error().message()));
         return checked;
     }
-    return check_text(path, input, *size, limit);
+    return check_text(path, input, *size, limit, max_errors);
 }
 
 [[nodiscard]] constexpr bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
@@ -301,12 +338,12 @@ CheckRun run_check(std::span<const std::string_view> args, std::uintmax_t limit)
                         .out = {},
                         .err = std::format("nex: {}\n{}", request.error(), kUsageLine)};
     }
-    return finish(check_file(request->path, limit), request->json);
+    return finish(check_file(request->path, limit, request->max_errors), request->json);
 }
 
 CheckRun check_stream(std::string_view path, std::istream& input, std::uintmax_t measured_size,
                       std::uintmax_t limit, bool json) {
-    return finish(check_text(path, input, measured_size, limit), json);
+    return finish(check_text(path, input, measured_size, limit, kDefaultMaxDiagnostics), json);
 }
 
 std::optional<Diagnostic> too_large_diagnostic(std::string_view path, std::uintmax_t size) {

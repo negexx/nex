@@ -32,6 +32,8 @@ struct CheckRun {
 // Runs nex check on the arguments after the program name, so args[0] is "check". Returns 0 when no
 // diagnostic has severity error, 1 when one does, and 2 for a usage error. A file larger than limit
 // bytes gets NX0002 and is not read. run_check uses kSourceSizeLimit; tests pass a small limit.
+// --max-errors=<n> is the most lexical and syntax diagnostics to report (0: all), in place of
+// kDefaultMaxDiagnostics.
 [[nodiscard]] CheckRun run_check(std::span<const std::string_view> args,
                                  std::uintmax_t limit = kSourceSizeLimit);
 

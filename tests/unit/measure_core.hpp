@@ -15,6 +15,7 @@
 
 #include "alloc_counter.hpp"
 #include "file_text.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -133,6 +134,8 @@ struct MeasureOptions {
     Phase phase = Phase::both;
     // Parse once before the first run and keep that result alive through all the runs.
     bool keep = false;
+    // The most diagnostics that lex and parse keep (nex::kNoDiagnosticLimit: all).
+    std::size_t max_errors = nex::kDefaultMaxDiagnostics;
 };
 
 [[nodiscard]] constexpr std::optional<Phase> phase_of(std::string_view name) noexcept {
@@ -189,9 +192,9 @@ struct MeasureOptions {
 
 inline constexpr std::string_view kUsage =
     "usage: nex_frontend_measure <input> <units> <runs> [--phase none|lex|parse|both|text|json] "
-    "[--keep]\n"
+    "[--keep] [--max-errors <n>]\n"
     "       nex_frontend_measure --file <path> <runs> [--phase none|lex|parse|both|text|json] "
-    "[--keep]";
+    "[--keep] [--max-errors <n>]";
 
 // The positional part: `<input> <units> <runs>` or `--file <path> <runs>`.
 [[nodiscard]] inline std::expected<std::size_t, std::string>
@@ -241,6 +244,13 @@ parse_measure_arguments(std::span<const std::string_view> args) {
                 return std::unexpected{std::format("unknown phase `{}`", args[index])};
             }
             options.phase = *phase;
+        } else if (args[index] == "--max-errors" && index + 1 < args.size()) {
+            const std::optional<std::size_t> max_errors = count_of(args[++index], 0);
+            if (!max_errors) {
+                return std::unexpected{
+                    std::format("--max-errors must be a number, not `{}`", args[index])};
+            }
+            options.max_errors = *max_errors;
         } else {
             return std::unexpected{std::format("unknown option `{}`", args[index])};
         }
@@ -361,11 +371,12 @@ inline void add_alloc_fields(Sample& sample, std::string_view prefix, const Allo
 // The lexer alone: time, tokens, lexical diagnostics and allocations. The tokens are freed at the
 // end, after the clock stops.
 [[nodiscard]] inline std::expected<void, std::string>
-measure_lex(const nex::SourceMap& map, nex::FileId file, Sample& sample) {
+measure_lex(const nex::SourceMap& map, nex::FileId file, std::size_t max_errors, Sample& sample) {
     reset_peak();
     const AllocStats before = alloc_stats();
     const Clock::time_point start = Clock::now();
-    const std::expected<nex::LexResult, nex::SourceError> lexed = nex::lex(map, file);
+    const std::expected<nex::LexResult, nex::SourceError> lexed =
+        nex::lex(map, file, nex::LexOptions{.max_diagnostics = max_errors});
     const Clock::time_point stop = Clock::now();
     const AllocStats after = alloc_stats();
     if (!lexed) {
@@ -418,12 +429,14 @@ inline void measure_render(const nex::SourceMap& map, const nex::ParseResult& re
 // The whole parse, the rendering when the phase asks for it, then the destruction of the result in
 // two steps: the diagnostics, then the rest (the tree). The live bytes that each step releases are
 // the bytes that each held.
-[[nodiscard]] inline std::expected<void, std::string>
-measure_parse(const nex::SourceMap& map, nex::FileId file, Phase phase, Sample& sample) {
+[[nodiscard]] inline std::expected<void, std::string> measure_parse(const nex::SourceMap& map,
+                                                                    nex::FileId file, Phase phase,
+                                                                    std::size_t max_errors,
+                                                                    Sample& sample) {
     reset_peak();
     const AllocStats before = alloc_stats();
     const Clock::time_point start = Clock::now();
-    std::expected<nex::ParseResult, nex::SourceError> parsed = nex::parse(map, file);
+    std::expected<nex::ParseResult, nex::SourceError> parsed = nex::parse(map, file, max_errors);
     const Clock::time_point stop = Clock::now();
     const AllocStats after = alloc_stats();
     if (!parsed) {
@@ -464,8 +477,9 @@ measure_parse(const nex::SourceMap& map, nex::FileId file, Phase phase, Sample& 
 }
 
 // One run of the phase on the file. The first field is the size of the file.
-[[nodiscard]] inline std::expected<Sample, std::string> measure_run(const nex::SourceMap& map,
-                                                                    nex::FileId file, Phase phase) {
+[[nodiscard]] inline std::expected<Sample, std::string>
+measure_run(const nex::SourceMap& map, nex::FileId file, Phase phase,
+            std::size_t max_errors = nex::kDefaultMaxDiagnostics) {
     Sample sample;
     const std::expected<std::string_view, nex::SourceError> text = map.text(file);
     if (!text) {
@@ -474,12 +488,12 @@ measure_parse(const nex::SourceMap& map, nex::FileId file, Phase phase, Sample& 
     sample.push_back({.key = "bytes", .value = static_cast<double>(text->size())});
     if (phase == Phase::lex || phase == Phase::both || phase == Phase::text ||
         phase == Phase::json) {
-        if (const auto lexed = measure_lex(map, file, sample); !lexed) {
+        if (const auto lexed = measure_lex(map, file, max_errors, sample); !lexed) {
             return std::unexpected{lexed.error()};
         }
     }
     if (phase != Phase::none && phase != Phase::lex) {
-        if (const auto parsed = measure_parse(map, file, phase, sample); !parsed) {
+        if (const auto parsed = measure_parse(map, file, phase, max_errors, sample); !parsed) {
             return std::unexpected{parsed.error()};
         }
     }

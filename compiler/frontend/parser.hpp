@@ -3,7 +3,9 @@
 // parse lexes the file, parses the tokens and returns the tree with the lexical and the syntax
 // diagnostics together, stably sorted by begin offset (a lexical diagnostic comes before a syntax
 // one at the same offset). The parse is a pure function of the text: no global state, so two
-// calls give equal results.
+// calls give equal results. With a limit, only the first diagnostics of that order are kept and one
+// NX0105 note follows them (diagnostic_list.hpp); the tree and the counts are the same at every
+// limit.
 //
 // A syntax error is recovered from (slice 3, step 10b). The item or the statement that holds it is
 // rolled back, one syntax diagnostic is reported for the region, and an error node stands for the
@@ -18,11 +20,13 @@
 // docs/architecture.md and parser_recovery.hpp.
 #pragma once
 
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/syntax.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <vector>
@@ -63,8 +67,10 @@ struct ParseResult {
 };
 
 // Parses the current text of file. A file id that names no current snapshot gives its error.
-// Scanning and parsing are linear in the size of the text. Merging and ordering the diagnostics is
-// O(d log d) in their number d, which the counters of LexStats and ParseStats do not cover.
-[[nodiscard]] std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file);
+// max_diagnostics is the most diagnostics to keep, the note not counted (kNoDiagnosticLimit: all).
+// Scanning and parsing are linear in the size of the text. Ordering the diagnostics is O(d log d)
+// in the number d of those kept, which the counters of LexStats and ParseStats do not cover.
+[[nodiscard]] std::expected<ParseResult, SourceError>
+parse(const SourceMap& map, FileId file, std::size_t max_diagnostics = kDefaultMaxDiagnostics);
 
 }  // namespace nex

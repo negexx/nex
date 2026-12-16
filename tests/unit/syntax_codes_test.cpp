@@ -26,6 +26,7 @@ constexpr std::array kSyntaxCodes{
     Expected{.code = nex::kUnexpectedToken, .number = 102},
     Expected{.code = nex::kExpressionStatement, .number = 103},
     Expected{.code = nex::kNestingTooDeep, .number = 104},
+    Expected{.code = nex::kErrorsNotReported, .number = 105},
 };
 
 [[nodiscard]] std::string read_registry() {

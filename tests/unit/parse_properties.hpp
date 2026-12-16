@@ -20,6 +20,7 @@
 #pragma once
 
 #include "file_text.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -438,8 +439,10 @@ template <typename ParseOnce>
                                       ScanBound scan_bound = ScanBound::valid_text) {
     return analyse(
         std::move(text),
-        [](const nex::SourceMap& map, nex::FileId id) { return nex::parse(map, id); }, Renderers{},
-        scan_bound);
+        [](const nex::SourceMap& map, nex::FileId id) {
+            return nex::parse(map, id, nex::kNoDiagnosticLimit);
+        },
+        Renderers{}, scan_bound);
 }
 
 [[nodiscard]] inline std::string joined(const std::vector<std::string>& problems) {

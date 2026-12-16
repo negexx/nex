@@ -31,6 +31,7 @@
 // are exact facts, and at depth 64 they agree within 5% at 2,000, 8,000 and 32,000 inner lines. A
 // `for` needs a range (`for x in 0..n {`): `for x in y {` is NX0102 at its brace, so the shape uses
 // the range.
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/parser_depth.hpp"
@@ -87,9 +88,10 @@ constexpr std::uint64_t kCheckedTokens = 12000;
     measured.bytes = text.size();
     const nex_test::Fixture fixture = nex_test::make_fixture(text);
     measured.tokens = nex::lex(fixture.map, fixture.id).value().tokens.size();
-    const nex::ParseResult result = measured.tokens <= kCheckedTokens
-                                        ? nex_test::parse_checked(std::move(text)).result
-                                        : nex::parse(fixture.map, fixture.id).value();
+    const nex::ParseResult result =
+        measured.tokens <= kCheckedTokens
+            ? nex_test::parse_checked(std::move(text)).result
+            : nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
     measured.scan_steps = result.lex_stats.bytes_examined;
     measured.brackets = result.lex_stats.bracket_operations;
     measured.cursor_steps = result.parse_stats.cursor_steps;

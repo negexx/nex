@@ -1,5 +1,6 @@
 #include "frontend/parser.hpp"
 
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser_depth.hpp"
 #include "frontend/parser_recovery.hpp"
@@ -419,10 +420,9 @@ struct IfPart {
     return "`->`, `throws`, `{` or `=>`";
 }
 
-// What a parse of the tokens gives, before parse merges the lexical diagnostics in.
+// What a parse of the tokens gives. Its diagnostics go to the list that the parser is given.
 struct Outcome {
     SyntaxTree tree;
-    std::vector<Diagnostic> diagnostics;
     ParseStats stats;
 };
 
@@ -436,8 +436,10 @@ struct Outcome {
 // parser_depth.hpp.
 class Parser {
 public:
-    Parser(std::string_view text, std::span<const Token> tokens, FileId file)
-        : text_{text}, file_{file}, cursor_{tokens}, tokens_{text, tokens}, tree_{file} {}
+    Parser(std::string_view text, std::span<const Token> tokens, FileId file,
+           DiagnosticList& diagnostics)
+        : text_{text}, file_{file}, cursor_{tokens}, tokens_{text, tokens}, tree_{file},
+          diagnostics_{diagnostics} {}
 
     // Parses the whole file: the items one after the other, each with the recovery of a syntax
     // error in it (recover_region), until the end of the file.
@@ -449,8 +451,7 @@ public:
                                .tokens_skipped = tokens_skipped_,
                                .error_regions = error_regions_,
                                .silent_regions = silent_regions_};
-        return Outcome{
-            .tree = std::move(tree_), .diagnostics = std::move(diagnostics_), .stats = stats};
+        return Outcome{.tree = std::move(tree_), .stats = stats};
     }
 
 private:
@@ -574,6 +575,16 @@ private:
             return stop();
         }
         eof_reported_ = eof_reported_ || token.kind == Kind::eof;
+        // Built only when the list keeps it: a diagnostic past the limit allocates nothing.
+        if (diagnostics_.get().admit(token_span(token))) {
+            diagnostics_.get().add(syntax_diagnostic(problem, token, expected, ends_body));
+        }
+        return stop();
+    }
+
+    // The diagnostic that report gives the list. failure_ is that of this problem.
+    [[nodiscard]] Diagnostic syntax_diagnostic(Problem problem, const Token& token,
+                                               std::string_view expected, bool ends_body) const {
         DiagnosticCode code = kUnexpectedToken;
         std::string message;
         switch (problem) {
@@ -595,13 +606,12 @@ private:
                 message = std::string{kExpressionStatementMessage};
                 break;
         }
-        diagnostics_.push_back(Diagnostic{.code = code,
-                                          .severity = Severity::error,
-                                          .message = std::move(message),
-                                          .primary = token_span(token),
-                                          .related = {},
-                                          .help = std::nullopt});
-        return stop();
+        return Diagnostic{.code = code,
+                          .severity = Severity::error,
+                          .message = std::move(message),
+                          .primary = token_span(token),
+                          .related = {},
+                          .help = std::nullopt};
     }
 
     // The text of a token, from the source.
@@ -2791,7 +2801,7 @@ private:
     // The tokens with the questions of parser_recovery.hpp.
     RecoveryTokens tokens_;
     SyntaxTree tree_;
-    std::vector<Diagnostic> diagnostics_;
+    std::reference_wrapper<DiagnosticList> diagnostics_;
     DepthState depth_;
     // The stacks on which lists are gathered, one for each element type (see Gathered).
     std::vector<Span> scratch_segments_;
@@ -2833,34 +2843,28 @@ private:
     std::uint64_t error_operands_ = 0;
 };
 
-// The begin offset of a diagnostic, for the merge: every diagnostic of this slice has a span.
-[[nodiscard]] constexpr std::uint32_t begin_offset(const Diagnostic& diagnostic) noexcept {
-    const Span* span = std::get_if<Span>(&diagnostic.primary);
-    return span != nullptr ? span->begin : 0;
-}
-
 }  // namespace
 
-std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file) {
+std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file,
+                                              std::size_t max_diagnostics) {
     const std::expected<std::string_view, SourceError> text = map.text(file);
     if (!text) {
         return std::unexpected(text.error());
     }
-    std::expected<LexResult, SourceError> lexed = lex(map, file);
+    // The lexical diagnostics, then the syntax ones, in one list with one limit.
+    DiagnosticList diagnostics{max_diagnostics};
+    const std::expected<LexResult, SourceError> lexed =
+        lex_into(map, file, LexOptions{}.recovery, diagnostics);
     if (!lexed) {
         return std::unexpected(lexed.error());
     }
-    Outcome outcome = Parser{*text, lexed->tokens, file}.run();
+    Outcome outcome = Parser{*text, lexed->tokens, file, diagnostics}.run();
 
-    // The lexical diagnostics, then the syntax ones, stably sorted by begin offset, so an equal
-    // offset keeps the lexical one first.
-    std::vector<Diagnostic> diagnostics = std::move(lexed->diagnostics);
-    diagnostics.insert(diagnostics.end(), std::make_move_iterator(outcome.diagnostics.begin()),
-                       std::make_move_iterator(outcome.diagnostics.end()));
-    std::ranges::stable_sort(diagnostics, {}, begin_offset);
-
+    // Stably sorted by begin offset, so an equal offset keeps the lexical one first. The parser can
+    // find one before an earlier offset: an NX0103 after the errors inside its statement.
+    diagnostics.sort_by_offset();
     return ParseResult{.tree = std::move(outcome.tree),
-                       .diagnostics = std::move(diagnostics),
+                       .diagnostics = std::move(diagnostics).take(),
                        .lex_stats = lexed->stats,
                        .parse_stats = outcome.stats};
 }

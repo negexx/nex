@@ -8,6 +8,7 @@
 #include "support/utf8.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json-schema.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <source_location>
 #include <sstream>
 #include <streambuf>
 #include <string>
@@ -39,7 +41,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // The line that every usage error ends with.
-constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
+constexpr std::string_view kUsageLine{"usage: nex check [--json] [--max-errors=<n>] <file>\n"};
 
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
@@ -990,6 +992,171 @@ TEST(CheckCommand, DeviceNameIsNx0001) {
     EXPECT_EQ(text.status, 1);
     EXPECT_EQ(text.out, "");
     EXPECT_TRUE(text.err.starts_with("error[NX0001]: cannot read NUL: ")) << text.err;
+}
+
+// ----- The limit on diagnostics -----
+
+// Five lines, each with one NX0102 at offset 6 of the line.
+constexpr std::string_view kFiveErrors{"const = 1\nconst = 2\nconst = 3\nconst = 4\nconst = 5\n"};
+
+// The errors of the checked-in schema against a document: zero when it conforms.
+class CountingErrors final : public nlohmann::json_schema::basic_error_handler {
+public:
+    void error(const nlohmann::json::json_pointer& /*pointer*/, const nlohmann::json& /*instance*/,
+               const std::string& /*message*/) override {
+        ++count_;
+    }
+
+    [[nodiscard]] std::size_t count() const noexcept { return count_; }
+
+private:
+    std::size_t count_ = 0;
+};
+
+void expect_conforms(std::string_view document_text) {
+    const fs::path here{std::source_location::current().file_name()};
+    const std::ifstream input{here.parent_path().parent_path().parent_path() / "docs" /
+                              "contracts" / "diagnostics.schema.json"};
+    ASSERT_TRUE(input.is_open());
+    std::ostringstream text;
+    text << input.rdbuf();
+    nlohmann::json_schema::json_validator validator;
+    validator.set_root_schema(parse_document(text.view()));
+    const nlohmann::json document = parse_document(document_text);
+    ASSERT_FALSE(document.is_discarded());
+    CountingErrors handler;
+    static_cast<void>(validator.validate(document, handler));
+    EXPECT_EQ(handler.count(), 0U);
+}
+
+TEST(CheckCommand, MaxErrorsKeepsTheFirstAndAddsTheNoteInTheText) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    const nex::CheckRun text = run({"check", "--max-errors=2", path});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(count_of(text.err, "error[NX0102]"), 2U);
+    EXPECT_TRUE(text.err.ends_with(std::format("note[NX0105]: 3 further errors were not reported\n"
+                                               " --> {}:3:7\n"
+                                               "  |\n"
+                                               "3 | const = 3\n"
+                                               "  |       ^\n",
+                                               path)))
+        << text.err;
+}
+
+TEST(CheckCommand, MaxErrorsAddsTheNoteToAJsonDocumentThatConforms) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    const nex::CheckRun json = run({"check", "--json", "--max-errors=4", path});
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 6, .line = 1, .column = 7},
+                                  {.code = "NX0102", .offset = 16, .line = 2, .column = 7},
+                                  {.code = "NX0102", .offset = 26, .line = 3, .column = 7},
+                                  {.code = "NX0102", .offset = 36, .line = 4, .column = 7},
+                                  {.code = "NX0105", .offset = 46, .line = 5, .column = 7}}));
+    const nlohmann::json document = parse_document(json.out);
+    const nlohmann::json& note = document.at("diagnostics").at(4U);
+    EXPECT_EQ(note.at("severity"), "note");
+    EXPECT_EQ(note.at("message"), "1 further error was not reported");
+    expect_conforms(json.out);
+}
+
+TEST(CheckCommand, MaxErrorsOptionsMayComeInEitherOrderBeforeTheFile) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    const nex::CheckRun limit_first = run({"check", "--max-errors=2", "--json", path});
+    EXPECT_EQ(found_in(limit_first.out).size(), 3U);
+    EXPECT_EQ(limit_first.out, run({"check", "--json", "--max-errors=2", path}).out);
+}
+
+TEST(CheckCommand, TheDefaultLimitIsOneThousandAndZeroIsNone) {
+    const TempDirectory dir;
+    const std::string path = dir.file("many.nex");
+    std::string source;
+    for (std::size_t line = 0; line < 1001; ++line) {
+        source += "const = 1\n";
+    }
+    write_bytes(path, source);
+
+    const std::vector<Found> bounded = found_in(run({"check", "--json", path}).out);
+    ASSERT_EQ(bounded.size(), 1001U);
+    EXPECT_EQ(bounded.back(),
+              (Found{.code = "NX0105", .offset = 10006, .line = 1001, .column = 7}));
+    EXPECT_EQ(found_in(run({"check", "--json", "--max-errors=0", path}).out),
+              expected_for_each_line(1001));
+}
+
+TEST(CheckCommand, MaxErrorsAtTheNumberOfDiagnosticsOrTheLargestValueAddsNoNote) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    for (const std::string_view option :
+         {"--max-errors=5", "--max-errors=007", "--max-errors=18446744073709551615"}) {
+        const nex::CheckRun json = run({"check", "--json", option, path});
+        EXPECT_EQ(found_in(json.out), expected_for_each_line(5)) << option;
+    }
+}
+
+TEST(CheckCommand, MaxErrorsDoesNotChangeAReadFailure) {
+    const TempDirectory dir;
+
+    const nex::CheckRun json = run({"check", "--json", "--max-errors=1", dir.file("missing.nex")});
+
+    EXPECT_EQ(json.status, 1);
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_EQ(document.at("diagnostics").size(), 1U);
+    EXPECT_EQ(document.at("diagnostics").at(0U).at("code"), "NX0001");
+}
+
+TEST(CheckCommand, ABadMaxErrorsIsAUsageError) {
+    struct UsageCase {
+        std::vector<std::string_view> arguments;
+        std::string_view reason;
+    };
+
+    const auto cases = std::to_array<UsageCase>({
+        {.arguments = {"check", "--max-errors=", "f.nex"},
+         .reason = "invalid value for --max-errors: ''"},
+        {.arguments = {"check", "--max-errors=ten", "f.nex"},
+         .reason = "invalid value for --max-errors: 'ten'"},
+        {.arguments = {"check", "--max-errors=1x", "f.nex"},
+         .reason = "invalid value for --max-errors: '1x'"},
+        {.arguments = {"check", "--max-errors=-1", "f.nex"},
+         .reason = "invalid value for --max-errors: '-1'"},
+        {.arguments = {"check", "--max-errors=+1", "f.nex"},
+         .reason = "invalid value for --max-errors: '+1'"},
+        {.arguments = {"check", "--max-errors= 1", "f.nex"},
+         .reason = "invalid value for --max-errors: ' 1'"},
+        {.arguments = {"check", "--max-errors=99999999999999999999999", "f.nex"},
+         .reason = "invalid value for --max-errors: '99999999999999999999999'"},
+        {.arguments = {"check", "--max-errors=1", "--max-errors=1", "f.nex"},
+         .reason = "--max-errors given more than once"},
+        {.arguments = {"check", "f.nex", "--max-errors=1"},
+         .reason = "--max-errors must come before the file"},
+        {.arguments = {"check", "--max-errors", "1", "f.nex"},
+         .reason = "unknown option '--max-errors'"},
+        {.arguments = {"check", "--max-errors=1"}, .reason = "missing file"},
+    });
+
+    for (const UsageCase& test_case : cases) {
+        const nex::CheckRun result = nex::run_check(test_case.arguments);
+
+        EXPECT_EQ(result.status, 2) << test_case.reason;
+        EXPECT_EQ(result.out, "") << test_case.reason;
+        EXPECT_EQ(result.err, std::format("nex: {}\n{}", test_case.reason, kUsageLine));
+    }
 }
 
 }  // namespace

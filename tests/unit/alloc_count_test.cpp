@@ -23,6 +23,7 @@
 // accessors only and hashes every node's kind, span, ID and children in source order, and every
 // list element, so it is the same for any storage that gives the same answers to those accessors.
 #include "alloc_counter.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -95,6 +96,59 @@ TEST(AllocCounter, CountsEveryFormOfNewAndDeleteAndTheLiveBytes) {
     const nex_test::AllocStats end = nex_test::alloc_stats();
     EXPECT_EQ(end.allocations - start.allocations, 5U);
     EXPECT_EQ(end.live_bytes, start.live_bytes);
+}
+
+// ----- Suppressed diagnostics -----
+
+// The allocations of one lex, or of one parse, of a text at a limit, with its result freed.
+[[nodiscard]] std::uint64_t lex_allocations(std::string text, std::size_t limit) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
+    const nex_test::AllocStats before = nex_test::alloc_stats();
+    {
+        const nex::LexResult lexed =
+            nex::lex(fixture.map, fixture.id, nex::LexOptions{.max_diagnostics = limit}).value();
+    }
+    return nex_test::alloc_stats().allocations - before.allocations;
+}
+
+[[nodiscard]] std::uint64_t parse_allocations(std::string text, std::size_t limit) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
+    const nex_test::AllocStats before = nex_test::alloc_stats();
+    {
+        const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id, limit).value();
+    }
+    return nex_test::alloc_stats().allocations - before.allocations;
+}
+
+constexpr std::size_t kFewErrors = 2000;
+constexpr std::size_t kManyErrors = 20000;
+
+// `$` and `;` are one byte and one token each, so the two lexes grow the token vector alike, and
+// what `$` costs above `;` is the cost of the diagnostics. With a limit it is the same for 2,000
+// and for 20,000 of them; without one it grows with each.
+TEST(DiagnosticStorage, ASuppressedLexicalDiagnosticAllocatesNothing) {
+    const auto cost = [](std::size_t count, std::size_t limit) {
+        return lex_allocations(std::string(count, '$'), limit) -
+               lex_allocations(std::string(count, ';'), limit);
+    };
+    EXPECT_EQ(cost(kFewErrors, 10), cost(kManyErrors, 10));
+    EXPECT_GE(cost(kManyErrors, nex::kNoDiagnosticLimit),
+              cost(kFewErrors, nex::kNoDiagnosticLimit) + (kManyErrors - kFewErrors));
+}
+
+// A syntax error in every item. With a limit, ten times the errors cost only the further growth of
+// the tokens and of the tree, a few allocations for each container; without one, at least one for
+// each message.
+TEST(DiagnosticStorage, ASuppressedSyntaxDiagnosticAllocatesNothing) {
+    constexpr std::uint64_t kGrowth = 128;
+    const auto cost = [](std::size_t count, std::size_t limit) {
+        return parse_allocations(
+            nex_test::repeat_each(count, [](std::size_t) { return std::string{"const = 1\n"}; }),
+            limit);
+    };
+    EXPECT_LT(cost(kManyErrors, 10), cost(kFewErrors, 10) + kGrowth);
+    EXPECT_GE(cost(kManyErrors, nex::kNoDiagnosticLimit),
+              cost(kFewErrors, nex::kNoDiagnosticLimit) + (kManyErrors - kFewErrors));
 }
 
 // ----- The structural digest -----
@@ -189,13 +243,17 @@ struct Measurement {
 
     const nex_test::AllocStats before_lex = nex_test::alloc_stats();
     {
-        const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
+        const nex::LexResult lexed =
+            nex::lex(fixture.map, fixture.id,
+                     nex::LexOptions{.max_diagnostics = nex::kNoDiagnosticLimit})
+                .value();
         measured.tokens = lexed.tokens.size();
     }
     measured.lex_allocations = nex_test::alloc_stats().allocations - before_lex.allocations;
 
     const nex_test::AllocStats before = nex_test::alloc_stats();
-    std::expected<nex::ParseResult, nex::SourceError> parsed = nex::parse(fixture.map, fixture.id);
+    std::expected<nex::ParseResult, nex::SourceError> parsed =
+        nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit);
     const nex_test::AllocStats after = nex_test::alloc_stats();
     measured.parse_allocations = after.allocations - before.allocations;
     measured.live_bytes = after.live_bytes - before.live_bytes;

@@ -9,6 +9,10 @@
 // the token before the break and the token after it. An nl spans the first line break of its run of
 // breaks, blanks and comments: an LF, or a CR LF. A CR with no LF is not a line break.
 //
+// With a limit (LexOptions::max_diagnostics), only the first diagnostics in ascending order of
+// begin offset are kept, and one NX0105 note follows them (diagnostic_list.hpp). The limit changes
+// nothing else.
+//
 // Recovery rule R (ADR 0005, the amendment of 14 December 2026) applies to invalid input only.
 // With a line break pending, no brace or match body open and an item keyword next, the lexer pops
 // every open ( and [, forgets the match keywords that wait for a brace, and emits the nl that rule
@@ -16,10 +20,12 @@
 // break. On a valid program it never acts, so the tokens are the same with and without it.
 #pragma once
 
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/token.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <vector>
@@ -47,6 +53,8 @@ struct LexStats {
 struct LexOptions {
     // Recovery rule R. Off only for tests that compare the tokens with and without the rule.
     bool recovery = true;
+    // The most diagnostics to keep, the NX0105 note not counted (kNoDiagnosticLimit: all).
+    std::size_t max_diagnostics = kDefaultMaxDiagnostics;
 };
 
 struct LexResult {
@@ -59,8 +67,13 @@ struct LexResult {
 // Lexes the current text of file. A file id that names no current snapshot gives its error. Time is
 // linear in the size of the text. The diagnostics of the result come in the order the lexer found
 // them, which is not promised to ascend by offset (an unterminated block comment is reported after
-// what it holds); parse sorts them.
+// what it holds); parse sorts them. When the limit leaves some out, those kept do ascend.
 [[nodiscard]] std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file,
                                                         LexOptions options = {});
+
+// lex, with the diagnostics offered to `diagnostics`: the result's own list is empty. parse uses
+// it, so that lexical and syntax diagnostics share one list and one limit.
+[[nodiscard]] std::expected<LexResult, SourceError>
+lex_into(const SourceMap& map, FileId file, bool recovery, DiagnosticList& diagnostics);
 
 }  // namespace nex

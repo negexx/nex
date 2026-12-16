@@ -421,7 +421,7 @@ template <typename Classify>
     text.reserve(bytes + 16);
     for (std::size_t index = 0; text.size() < bytes; ++index) {
         std::string name{kWords.at(index % kWords.size()).spelling};
-        name.back() = name.back() == 'z' ? 'a' : 'z';
+        name.back() = name.ends_with('z') ? 'a' : 'z';
         text += name;
         text += ' ';
     }

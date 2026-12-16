@@ -1,5 +1,6 @@
 #include "frontend/lexer.hpp"
 
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/token.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -211,8 +213,8 @@ struct Body {
 
 class Lexer {
 public:
-    Lexer(std::string_view text, FileId file, LexOptions options)
-        : text_{text}, file_{file}, recovery_{options.recovery} {}
+    Lexer(std::string_view text, FileId file, bool recovery, DiagnosticList& diagnostics)
+        : text_{text}, file_{file}, recovery_{recovery}, diagnostics_{diagnostics} {}
 
     [[nodiscard]] LexResult run() {
         skip_byte_order_mark();
@@ -223,10 +225,8 @@ public:
         // A line break still waiting is after the last token of the file: rule 1, no nl.
         const auto end = static_cast<std::uint32_t>(text_.size());
         tokens_.push_back(Token{.kind = TokenKind::eof, .begin = end, .end = end});
-        return LexResult{.file = file_,
-                         .tokens = std::move(tokens_),
-                         .diagnostics = std::move(diagnostics_),
-                         .stats = stats_};
+        return LexResult{
+            .file = file_, .tokens = std::move(tokens_), .diagnostics = {}, .stats = stats_};
     }
 
 private:
@@ -440,13 +440,17 @@ private:
     }
 
     void report(std::string_view message, std::size_t begin, std::size_t end) {
-        diagnostics_.push_back(Diagnostic{
+        const Span at{.file = file_,
+                      .begin = static_cast<std::uint32_t>(begin),
+                      .end = static_cast<std::uint32_t>(end)};
+        if (!diagnostics_.get().admit(at)) {
+            return;
+        }
+        diagnostics_.get().add(Diagnostic{
             .code = codes::kMalformedToken,
             .severity = Severity::error,
             .message = std::string{message},
-            .primary = Span{.file = file_,
-                            .begin = static_cast<std::uint32_t>(begin),
-                            .end = static_cast<std::uint32_t>(end)},
+            .primary = at,
             .related = {},
             .help = std::nullopt,
         });
@@ -938,18 +942,29 @@ private:
     // see that it has nothing to close without a scan.
     std::size_t braces_open_ = 0;
     std::vector<Token> tokens_;
-    std::vector<Diagnostic> diagnostics_;
+    std::reference_wrapper<DiagnosticList> diagnostics_;
     LexStats stats_;
 };
 
 }  // namespace
 
-std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file, LexOptions options) {
+std::expected<LexResult, SourceError> lex_into(const SourceMap& map, FileId file, bool recovery,
+                                               DiagnosticList& diagnostics) {
     const std::expected<std::string_view, SourceError> text = map.text(file);
     if (!text) {
         return std::unexpected(text.error());
     }
-    return Lexer{*text, file, options}.run();
+    return Lexer{*text, file, recovery, diagnostics}.run();
+}
+
+std::expected<LexResult, SourceError> lex(const SourceMap& map, FileId file, LexOptions options) {
+    DiagnosticList diagnostics{options.max_diagnostics};
+    std::expected<LexResult, SourceError> result =
+        lex_into(map, file, options.recovery, diagnostics);
+    if (result) {
+        result->diagnostics = std::move(diagnostics).take();
+    }
+    return result;
 }
 
 }  // namespace nex

@@ -29,6 +29,7 @@
 // The negative tests give analyse a parser that breaks one property on a soup, as the step 9
 // harness tests do, and require the report: the fuzz can fail.
 #include "file_text.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -840,7 +841,7 @@ TEST(RecoveryFuzzHarness, ASoupIsNotReportedAndHasErrorNodes) {
 TEST(RecoveryFuzzHarness, ADifferentSecondParseOfASoupIsReported) {
     int calls = 0;
     const auto stub = [&calls](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result = nex::parse(map, id).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         if (calls++ > 0) {
             result.diagnostics.pop_back();
         }
@@ -851,7 +852,7 @@ TEST(RecoveryFuzzHarness, ADifferentSecondParseOfASoupIsReported) {
 
 TEST(RecoveryFuzzHarness, ARunawayParseOfASoupIsReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result = nex::parse(map, id).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         result.parse_stats.cursor_steps *= 100;
         result.parse_stats.nodes_created *= 100;
         return result;
@@ -877,7 +878,7 @@ TEST(RecoveryFuzzHarness, AnErrorNodeThatCoversOnlyALineBreakIsReported) {
     EXPECT_EQ(line_break->end, kFirstLineBreak + 1);
 
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result = nex::parse(map, id).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         nex::SyntaxTree tree{id};
         tree.add_item(
             tree.add(nex::DeclNode{.span = nex_test::range_in(kFirstLineBreak, kFirstLineBreak + 1),
@@ -894,7 +895,7 @@ TEST(RecoveryFuzzHarness, AnErrorNodeThatCoversOnlyALineBreakIsReported) {
 
 TEST(RecoveryFuzzHarness, ErrorNodesThatTheCountersDoNotKnowAreReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result = nex::parse(map, id).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         result.parse_stats.error_regions = 0;
         result.parse_stats.silent_regions = 0;
         return result;
@@ -919,7 +920,7 @@ TEST(RecoveryFuzzHarness, MoreRecoveryBreaksThanLineBreaksAreReported) {
 
 TEST(RecoveryFuzzHarness, DiagnosticsOutOfOrderOrOutsideTheTextAreReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result = nex::parse(map, id).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         std::ranges::reverse(result.diagnostics);
         result.diagnostics.push_back(
             nex::Diagnostic{.code = nex::codes::kMalformedToken,
@@ -955,7 +956,9 @@ constexpr nex_test::Render kJsonWithoutDiagnostics =
     };
 
 TEST(RecoveryFuzzHarness, ARenderingThatIsNotWellFormedIsReported) {
-    const auto real = [](const nex::SourceMap& map, nex::FileId id) { return nex::parse(map, id); };
+    const auto real = [](const nex::SourceMap& map, nex::FileId id) {
+        return nex::parse(map, id, nex::kNoDiagnosticLimit);
+    };
     const std::string soup{kSoup};
     const auto broken = [&](Renderers renderers) {
         return reports(analyse(soup, real, renderers), "not well formed");
@@ -976,7 +979,8 @@ struct SoupDocument {
 [[nodiscard]] SoupDocument soup_document() {
     const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kSoup});
     SoupDocument made;
-    made.diagnostics = nex::parse(fixture.map, fixture.id).value().diagnostics;
+    made.diagnostics =
+        nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value().diagnostics;
     made.json = nex::render_json(fixture.map, made.diagnostics);
     return made;
 }
