@@ -899,6 +899,166 @@ TEST(RecoveryItems, TestWithoutAStringStaysAName) {
     }
 }
 
+// ----- A keyword used as a name on a line of its own -----
+
+// A word that starts an item begins a line, but what follows it is not what its item needs: it is
+// a name that is wrong, not an item. One diagnostic, the declaration is one error node, and what
+// follows it stays.
+TEST(RecoveryKeywordName, AParameterNamedByAKeywordOnItsOwnLine) {
+    expect_one_error_first("impl I for S {\n    read fn a(x: i32,\n        type: i32) {}\n"
+                           "    pub fn new() {}\n}\nfn ok() {}\n",
+                           "NX0102 3:9 expected a name, found `type`", 2);
+    expect_one_error_first("interface I {\n    fn a(x: i32,\n        type: i32)\n    fn b()\n"
+                           "    fn c()\n    fn d()\n}\nfn ok() {}\n",
+                           "NX0102 3:9 expected a name, found `type`", 2);
+    // At the module level the lexer makes a line break before the word (rule R), inside the `(`.
+    expect_one_error_first("fn a(x: i32,\n    type: i32) {}\nfn ok() {}\n",
+                           "NX0102 1:13 expected a name, found a line break", 2);
+}
+
+// After the mistake, the scan of the region passes such a word too.
+TEST(RecoveryKeywordName, ARegionDoesNotEndAtAKeywordThatStartsNoItem) {
+    expect_one_error_first("impl I for S {\n    fn a(x y,\n        type: i32,\n        struct)\n"
+                           "    {}\n    pub fn new() {}\n}\nfn ok() {}\n",
+                           "NX0102 2:12 expected `:`, found a name", 2);
+    expect_one_error_first("import a.{\n    x y\n    type,\n    fn,\n}\nfn ok() {}\n",
+                           "NX0102 2:7 expected `,` or `}`, found a name", 2);
+    expect_one_error_first("const x = S {\n    a: )\n    const,\n    comptime: 1\n    type,\n}\n"
+                           "fn ok() {}\n",
+                           "NX0102 2:8 expected an expression, found `)`", 2);
+    expect_one_error_statement("fn f() {\n    g(1 2,\n        fn)\n    y()\n}\nfn ok() {}\n");
+}
+
+TEST(RecoveryKeywordName, AnImportItemOrAFieldNamedByAKeywordOnItsOwnLine) {
+    for (const std::string_view word : {"type", "const", "fn", "struct", "enum", "interface",
+                                        "impl", "import", "pub", "comptime", "@"}) {
+        const std::string name = std::format("expected a name, found `{}`", word);
+        expect_one_error_first(
+            std::format("import a.{{\n    x,\n    {},\n    y,\n}}\nfn ok() {{}}\n", word),
+            "NX0102 3:5 " + name, 2);
+        expect_one_error_first(
+            std::format("const x = S {{\n    a: 1,\n    {}: 2,\n}}\nfn ok() {{}}\n", word),
+            "NX0102 3:5 " + name, 2);
+        // With a line break for a separator.
+        expect_one_error_first(
+            std::format("const x = S {{\n    a: 1\n    {}: 2\n}}\nfn ok() {{}}\n", word),
+            "NX0102 3:5 " + name, 2);
+        expect_one_error_first(std::format("import a.{{\n    x\n    {},\n}}\nfn ok() {{}}\n", word),
+                               "NX0102 2:6 expected `,` or `}`, found a line break", 2);
+    }
+    expect_one_error_first("const x = match a {\n    .a => 1,\n    const => 2,\n}\nfn ok() {}\n",
+                           "NX0102 3:5 expected a pattern, found `const`", 2);
+    expect_one_error_first("const x = S { const: 1 }\nfn ok() {}\n",
+                           "NX0102 1:15 expected a name, found `const`", 2);
+}
+
+// The source, in LF and CR LF form: one diagnostic, and two items of which one is an error.
+void expect_one_error_declaration_of_two(std::string_view lf) {
+    for (const std::string& source : {std::string{lf}, with_crlf(lf)}) {
+        SCOPED_TRACE(source);
+        const Parsed parsed = parse_checked(source);
+        EXPECT_EQ(parsed.result.diagnostics.size(), 1U);
+        EXPECT_EQ(parsed.result.tree.items().size(), 2U);
+        EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
+    }
+}
+
+TEST(RecoveryKeywordName, AStatementOfAFunctionWithAKeywordOnItsOwnLine) {
+    for (const std::string_view statement :
+         {"type: u8", "type", "fn,", "fn(1)", "const,", "comptime, 1", "comptime x", "pub x",
+          "struct)", "@,", "impl = 1", "import: 1", "g(1\n    type)", "g(1\n    fn: 2)",
+          "let v = a[1\n    struct]", "let v = x.\n    type", "let v = x.\n    fn"}) {
+        SCOPED_TRACE(std::string{statement});
+        expect_one_error_statement(
+            std::format("fn f() {{\n    x()\n    {}\n}}\nfn ok() {{}}\n", statement));
+    }
+    // A public field of that name.
+    expect_one_error_first("struct S {\n    a: u8\n    pub type: u8\n}\nfn ok() {}\n",
+                           "NX0102 3:9 expected a field or a method, found `type`", 2);
+    // The last statement of the block, and a member of a type body.
+    expect_one_error_statement("fn f() {\n    type\n}\nfn ok() {}\n");
+    for (const std::string_view head : {"struct S {\n    a: u8\n", "enum E {\n    A\n"}) {
+        for (const std::string_view member : {"type: u8", "const,", "comptime: u8", "struct"}) {
+            expect_one_error_declaration_of_two(
+                std::format("{}    {}\n}}\nfn ok() {{}}\n", head, member));
+        }
+    }
+}
+
+// The other direction: the forms of an item that the other tests of this file do not have. Where
+// the item is one of a member only, or not of this grammar, it has a diagnostic of its own.
+TEST(RecoveryKeywordName, EveryFormThatAnItemStartsWithStillEndsTheBody) {
+    const std::array rows{
+        Ender{.source = "pub static fn good() {}", .found = "`pub`"},
+        Ender{.source = "pub read fn good() {}", .found = "`pub`"},
+        Ender{.source = "pub edit fn good() {}", .found = "`pub`"},
+        Ender{.source = "pub take fn good() {}", .found = "`pub`"},
+        Ender{.source = "pub struct S {}", .found = "`pub`"},
+        Ender{.source = "pub enum E { A }", .found = "`pub`"},
+        Ender{.source = "pub interface I {}", .found = "`pub`"},
+        Ender{.source = "pub type T = u8", .found = "`pub`"},
+        Ender{.source = "pub const k = 1", .found = "`pub`"},
+        Ender{.source = "pub import a", .found = "`pub`"},
+        Ender{.source = "impl<T> I for S {}", .found = "`impl`"},
+    };
+    for (const Ender& row : rows) {
+        const std::string lf = std::format("fn f() {{\n    g(1\n{}\n", row.source);
+        for (const std::string& form : {lf, with_crlf(lf)}) {
+            SCOPED_TRACE(form);
+            const Parsed parsed = parse_checked(form);
+            const std::vector<std::string> shown = diagnostics_of(parsed);
+            EXPECT_EQ(shown.empty() ? std::string{} : shown.front(),
+                      std::format("NX0102 3:1 expected `,` or `)`, found {}", row.found));
+            EXPECT_EQ(outline(parsed, false).front(), "ErrorDecl");
+        }
+    }
+}
+
+// `test` before a string is an item only where it begins a line.
+TEST(RecoveryKeywordName, TestAndAStringOnTheLineOfAConstantIsNoItem) {
+    // The constant is complete, and the string that follows it is the mistake.
+    expect_case(
+        {.name = "one line",
+         .source = "const x = test \"a\"\nfn ok() {}\n",
+         .nodes = {"ConstDecl 0..14", "ErrorDecl 15..18", "FnDecl 19..29", "BlockStmt 27..29"},
+         .diagnostics = {"NX0102 1:16 expected a line break or the end of the file, found "
+                         "a literal"}});
+}
+
+// A documented limitation: a wrong token before the end of a line, with a ( left open inside the
+// brace of a constant, leaves no line break for the scan to stop at, so a later `const` or `fn` is
+// part of the one error declaration.
+TEST(RecoveryLimits, AWrongTokenInAnOpenCallOfAConstantHidesTheNextItems) {
+    expect_one_error_first("const x = match a {\n    .a => g(1 2\nconst y = 2\nfn f() {}\n",
+                           "NX0102 2:15 expected `,` or `)`, found a literal", 1);
+}
+
+// The source, in LF and CR LF form: two diagnostics, and the constant that the split left.
+void expect_the_constant_split_in_two(std::string_view lf) {
+    for (const std::string& source : {std::string{lf}, with_crlf(lf)}) {
+        SCOPED_TRACE(source);
+        const Parsed parsed = parse_checked(source);
+        EXPECT_EQ(parsed.result.diagnostics.size(), 2U);
+        EXPECT_EQ(count_nodes_of(parsed, "ConstDecl"), 1U);
+        EXPECT_EQ(count_nodes_of(parsed, "FnDecl"), 1U);
+    }
+}
+
+// A documented limitation (ruling 23): a block is the `{` after `=>`, `catch` or the `|` of a
+// capture. After a mistyped introducer it is not seen as a block, so a `const` on a later line of
+// it ends the broken constant early, and the rest of the block is a second mistake.
+TEST(RecoveryLimits, ABlockAfterAMistypedIntroducerIsNotSeenAsABlock) {
+    for (const std::string_view source :
+         {"const x = match a {\n    .a -> {\n        g()\n        const y = 1\n    }\n}\n"
+          "fn f() {}\n",
+          "const x = match a {\n    .a = {\n        g()\n        const y = 1\n    }\n}\n"
+          "fn f() {}\n",
+          "const x = S {\n    a: load() catch |e {\n        g()\n        const y = 1\n    }\n}\n"
+          "fn f() {}\n"}) {
+        expect_the_constant_split_in_two(source);
+    }
+}
+
 // ----- What recovery leaves alone -----
 
 TEST(RecoveryUnchanged, MultiLineListsAndContextualWordsAreValid) {

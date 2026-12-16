@@ -55,14 +55,15 @@ constexpr std::string_view kExpectedPattern = "a pattern";
 // boundary (parser_recovery.hpp). A failure at the end of the file, or at a token that cannot
 // belong to the body that is open and starts an item, ends the body where it is: nothing is
 // skipped. It passes every statement loop and ends the item that holds the body (the unclosed body
-// rule). Such a token ends the body where an operand is wanted, and anywhere at the start of a
-// line.
+// rule). Such a token ends the body where an operand is wanted, and at the start of a line where
+// it has the shape of an item: a word there that starts no item is a name that is wrong.
 enum class FailureKind : std::uint8_t { skip, end_of_body };
 
 // What the parser is directly inside, for the unclosed body rule: the tokens that end a body depend
 // on it (parser_recovery.hpp). A block is a function body wherever it is. A module brace is the
 // `{` of an import list, or of a struct literal or a match that is not inside a block or a type
-// body (that of a constant): every token that starts an item ends it when it is not closed.
+// body (that of a constant): the tokens of a function body end it when it is not closed, and so
+// does `const` or `comptime` at the start of a line.
 enum class Body : std::uint8_t { none, type_body, function_body, module_brace };
 
 // The result of a parsing function: what it parsed, or that an error was reported.
@@ -503,15 +504,14 @@ private:
         }
     }
 
-    // Whether the token at the cursor cannot belong to the body that is open, and starts an item or
-    // a member that the body cannot hold (parser_recovery.hpp): it ends the body. A split token is
-    // not one, and nothing ends a body outside a body.
+    // Whether the token at the cursor, by its kind, cannot belong to the body that is open, and
+    // starts an item or a member that the body cannot hold (parser_recovery.hpp): it ends the
+    // body where an operand is wanted. A split token is not one.
     [[nodiscard]] bool ends_body_here() const noexcept {
         switch (body_) {
             case Body::function_body:
-                return tokens_.ends_function_body(cursor_.index());
             case Body::module_brace:
-                return tokens_.starts_item(cursor_.index());
+                return tokens_.ends_function_body(cursor_.index());
             case Body::type_body:
                 return tokens_.ends_type_body(cursor_.index());
             case Body::none:
@@ -531,32 +531,40 @@ private:
     // what is open. Outside every body only one that begins a line does. `test` alone is a name,
     // and `f(\n test)` is a call.
     [[nodiscard]] bool test_item_here() const noexcept {
-        return tokens_.starts_test(cursor_.index()) && (body_ != Body::none || on_new_line());
+        return tokens_.starts_test(cursor_.index()) &&
+               (body_ != Body::none || tokens_.starts_line(cursor_.index()));
     }
 
-    // Whether a line break comes between the token at the cursor and the one before it. The lexer
-    // makes no nl inside ( and [ or after a continuation token, so the text says it.
-    [[nodiscard]] bool on_new_line() const noexcept {
+    // Whether the token at the cursor begins a line and starts an item, with what that item needs,
+    // that the open body cannot hold. The brace of a module holds no `const` or `comptime` either.
+    [[nodiscard]] bool item_line_ends_body() const noexcept {
         const std::size_t index = cursor_.index();
-        if (index == 0) {
+        if (!tokens_.starts_line(index) || !tokens_.has_item_shape(index)) {
             return false;
         }
-        const std::uint32_t before = cursor_.token_at(index - 1).begin;
-        return text_.substr(before, cursor_.token_at(index).begin - before).contains('\n');
+        return body_ == Body::module_brace ? tokens_.starts_item(index) : ends_body_here();
     }
 
-    // The failure that a problem at the token at the cursor is: the end of the file, and a token
-    // that ends the open body, where an operand is wanted or at the start of a line (inside an
-    // open ( or [, the lexer emitted no line break before it), end the body. Everything else is
-    // recovered by skipping, so a keyword used as a name on its line (`let fn = 3`, `g(1 fn)`)
-    // is a statement that is wrong, not a body that is not closed.
+    // Whether the token at the cursor ends the body at the start of a statement, a member, a field
+    // or an arm: in the middle of a line by its kind, at the start of one only as an item.
+    [[nodiscard]] bool ends_body_at_start() const noexcept {
+        return tokens_.starts_line(cursor_.index()) ? item_line_ends_body() : ends_body_here();
+    }
+
+    // The failure that a problem at the token at the cursor is: the end of the file, a token that
+    // ends the open body where an operand is wanted (inside an open ( or [, the lexer emitted no
+    // line break before it), and an item at the start of a line wherever it is, end the body.
+    // Everything else is recovered by skipping, so a keyword used as a name (`let fn = 3`,
+    // `g(1 fn)`, `type: u8` on its own line) is a statement that is wrong, not a body that is not
+    // closed.
     [[nodiscard]] FailureKind failure_of(Problem problem, const Token& token,
                                          std::string_view expected) const noexcept {
         if (token.kind == Kind::eof) {
             return FailureKind::end_of_body;
         }
-        const bool unclosed = problem == Problem::unexpected_token && ends_body_here() &&
-                              (is_operand_text(expected) || on_new_line());
+        const bool unclosed =
+            problem == Problem::unexpected_token &&
+            (item_line_ends_body() || (is_operand_text(expected) && ends_body_here()));
         return unclosed ? FailureKind::end_of_body : FailureKind::skip;
     }
 
@@ -821,7 +829,7 @@ private:
     // Whether a body that is being read cannot go on at the token at the cursor: the end of the
     // file, or a token that ends the body (a function body or a type body, whichever is open).
     [[nodiscard]] bool at_body_end() const noexcept {
-        return cursor_.eof_index() == cursor_.index() || ends_body_here();
+        return cursor_.eof_index() == cursor_.index() || ends_body_at_start();
     }
 
     // ----- Items -----
@@ -933,7 +941,7 @@ private:
         Gathered<ImportItem> items{scratch_items_};
         while (true) {
             // `test` is a name, but not where it begins a line and a string follows: an item.
-            if (test_item_here() && on_new_line()) {
+            if (test_item_here() && tokens_.starts_line(cursor_.index())) {
                 return report(Problem::unexpected_token, cursor_.peek(), "a name");
             }
             const Parsed<Token> name = expect_name();
@@ -2214,7 +2222,7 @@ private:
         const BodyScope scope{body_, brace_body()};
         Gathered<FieldInit> fields{scratch_fields_};
         while (cursor_.peek().kind != Kind::r_brace) {
-            if (ends_body_here()) {
+            if (ends_body_at_start()) {
                 return report_unclosed_body();
             }
             const Parsed<Token> name = expect_name();
@@ -2299,7 +2307,7 @@ private:
         const BodyScope scope{body_, brace_body()};
         Gathered<Arm> arms{scratch_arms_};
         while (cursor_.peek().kind != Kind::r_brace) {
-            if (ends_body_here()) {
+            if (ends_body_at_start()) {
                 return report_unclosed_body();
             }
             const Parsed<Arm> arm = parse_arm();
@@ -2548,6 +2556,17 @@ private:
                 return parse_for();
             case Kind::minus:
             case Kind::bang:
+            // A word that starts an item, left here by the loop of the block: it begins a line and
+            // starts none, so it is a statement that is wrong and no operand is wanted at it.
+            case Kind::kw_fn:
+            case Kind::kw_pub:
+            case Kind::kw_struct:
+            case Kind::kw_enum:
+            case Kind::kw_interface:
+            case Kind::kw_impl:
+            case Kind::kw_import:
+            case Kind::kw_type:
+            case Kind::at:
                 return report(Problem::unexpected_token, first, "a statement");
             default:
                 return parse_expression_statement(first);

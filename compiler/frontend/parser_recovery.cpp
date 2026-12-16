@@ -14,12 +14,55 @@ TokenKind RecoveryTokens::kind_at(std::size_t index) const noexcept {
     return index < tokens_.size() ? tokens_[index].kind : TokenKind::eof;
 }
 
-bool RecoveryTokens::starts_test(std::size_t index) const noexcept {
-    if (kind_at(index) != TokenKind::ident || kind_at(index + 1) != TokenKind::string_lit) {
+// A malformed token stands for a name, as it does in the parser.
+bool RecoveryTokens::is_name(std::size_t index) const noexcept {
+    return kind_at(index) == TokenKind::ident || kind_at(index) == TokenKind::error;
+}
+
+bool RecoveryTokens::is_word(std::size_t index, std::string_view word) const noexcept {
+    if (kind_at(index) != TokenKind::ident) {
         return false;
     }
     const Token token = tokens_[index];
-    return text_.substr(token.begin, token.end - token.begin) == "test";
+    return text_.substr(token.begin, token.end - token.begin) == word;
+}
+
+bool RecoveryTokens::starts_test(std::size_t index) const noexcept {
+    return is_word(index, "test") && kind_at(index + 1) == TokenKind::string_lit;
+}
+
+bool RecoveryTokens::starts_line(std::size_t index) const noexcept {
+    if (index == 0 || index >= tokens_.size()) {
+        return false;
+    }
+    const std::uint32_t before = tokens_[index - 1].begin;
+    return text_.substr(before, tokens_[index].begin - before).contains('\n');
+}
+
+bool RecoveryTokens::has_public_shape(std::size_t index) const noexcept {
+    const std::size_t next = index + 1;
+    if (kind_at(next) == TokenKind::kw_static || is_word(next, "read") || is_word(next, "edit") ||
+        is_word(next, "take")) {
+        return kind_at(next + 1) == TokenKind::kw_fn && is_name(next + 2);
+    }
+    return std::ranges::contains(kNamedItemKinds, kind_at(next)) && is_name(next + 1);
+}
+
+bool RecoveryTokens::has_item_shape(std::size_t index) const noexcept {
+    const TokenKind kind = kind_at(index);
+    if (kind == TokenKind::kw_pub) {
+        return has_public_shape(index);
+    }
+    if (kind == TokenKind::kw_impl) {
+        return is_name(index + 1) || kind_at(index + 1) == TokenKind::less;
+    }
+    if (kind == TokenKind::kw_comptime) {
+        return is_word(index + 1, "assert");
+    }
+    if (kind == TokenKind::at || std::ranges::contains(kNamedItemKinds, kind)) {
+        return is_name(index + 1);
+    }
+    return starts_test(index);
 }
 
 bool RecoveryTokens::starts_item(std::size_t index) const noexcept {
@@ -132,22 +175,31 @@ void RegionScanner::close_brace() {
 // keyword used as a name, as in `let type = 1`, does not cut the statement or the item in two. An
 // item that failed inside a brace of the module (braced_item) also ends at the line break before
 // an item start, whatever is open: inside a block, only before a token that ends a function body.
+// Inside a brace, or a ( or [ that is still open, a word at the start of a line that starts no item
+// (has_item_shape) ends no region. With nothing open, the word alone ends an item's region.
 bool RegionScanner::stops_at(const RecoveryTokens& source, RegionKind kind, std::size_t index,
                              bool past_error) const noexcept {
     const TokenKind token = source.kind_at(index);
     if (kind == RegionKind::statement) {
         const bool block_level =
             braces_ == 0 && (token == TokenKind::nl || token == TokenKind::r_brace);
-        return block_level || (past_error && source.ends_function_body(index));
+        return block_level ||
+               (past_error && source.ends_function_body(index) && source.may_start_item(index));
     }
-    if (past_error && source.is_boundary(index)) {
+    if (past_error && source.is_boundary(index) && source.may_start_item(index)) {
         return true;
     }
-    if (kind == RegionKind::braced_item && token == TokenKind::nl &&
-        (blocks_ == 0 ? source.starts_item(index + 1) : source.ends_function_body(index + 1))) {
-        return true;
+    // The line break before an item.
+    if (token != TokenKind::nl) {
+        return false;
     }
-    return token == TokenKind::nl && braces_ == 0 && source.starts_item(index + 1);
+    if (braces_ == 0) {
+        // An open ( or [ here: the lexer made this break for the word (recovery rule R).
+        return source.starts_item(index + 1) &&
+               (!frames_.has_value() || frames_->empty() || source.has_item_shape(index + 1));
+    }
+    return kind == RegionKind::braced_item && source.has_item_shape(index + 1) &&
+           (blocks_ == 0 ? source.starts_item(index + 1) : source.ends_function_body(index + 1));
 }
 
 }  // namespace nex

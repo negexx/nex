@@ -17,6 +17,10 @@
 // "an item or a member starts here". They hold keywords and `@`, and the contextual word `test`
 // before a string literal, which is the one item that starts with a name. `test` is no entry of the
 // tables: starts_test says it from the text.
+//
+// A word of the tables can also be a name that is wrong, as `type: u8` is. At the start of a line
+// it is taken for an item only if what follows it is what its item needs (has_item_shape); in the
+// middle of a line it is taken by its kind where the rules below say so.
 #pragma once
 
 #include "frontend/token.hpp"
@@ -39,6 +43,12 @@ inline constexpr std::array kItemStartKinds{
     TokenKind::kw_pub,       TokenKind::kw_fn,       TokenKind::kw_struct, TokenKind::kw_enum,
     TokenKind::kw_interface, TokenKind::kw_impl,     TokenKind::kw_import, TokenKind::kw_type,
     TokenKind::kw_const,     TokenKind::kw_comptime, TokenKind::at,
+};
+
+// The words of kItemStartKinds that a name follows in their item. `pub` takes each of them.
+inline constexpr std::array kNamedItemKinds{
+    TokenKind::kw_fn,   TokenKind::kw_struct, TokenKind::kw_enum,   TokenKind::kw_interface,
+    TokenKind::kw_type, TokenKind::kw_const,  TokenKind::kw_import,
 };
 
 // The tokens that no function body, struct body, parameter list, type or expression can contain:
@@ -98,7 +108,27 @@ public:
     // The token ends an unclosed type body (kTypeBodyEnderKinds, or `test` before a string).
     [[nodiscard]] bool ends_type_body(std::size_t index) const noexcept;
 
+    // A line break comes between the token and the one before it. The lexer makes no nl inside (
+    // and [ or after a continuation token, so the text says it.
+    [[nodiscard]] bool starts_line(std::size_t index) const noexcept;
+
+    // The token starts an item and what follows it is what that item needs: a name after `fn`,
+    // `type`, `struct`, `enum`, `interface`, `const`, `import` and `@`, a name or `<` after
+    // `impl`, after `pub` one of those items or a method, `assert` after `comptime`, a string
+    // after `test`.
+    [[nodiscard]] bool has_item_shape(std::size_t index) const noexcept;
+
+    // The token may be an item where it stands: at the start of a line only with the shape of one.
+    [[nodiscard]] bool may_start_item(std::size_t index) const noexcept {
+        return !starts_line(index) || has_item_shape(index);
+    }
+
 private:
+    [[nodiscard]] bool is_name(std::size_t index) const noexcept;
+    [[nodiscard]] bool is_word(std::size_t index, std::string_view word) const noexcept;
+    // `pub` is followed by an item that takes it, or by a method: [ receiver_mode ] "fn" IDENT.
+    [[nodiscard]] bool has_public_shape(std::size_t index) const noexcept;
+
     std::string_view text_;
     std::span<const Token> tokens_;
 };
