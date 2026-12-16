@@ -461,6 +461,8 @@ TEST(DeclarationTree, ARollbackRemovesEveryDeclarationArena) {
     EXPECT_EQ(planted.tree.member_count(), 0U);
     EXPECT_EQ(planted.tree.sig_count(), 0U);
     EXPECT_EQ(planted.tree.mark(), empty);
+    // Invalid on purpose: a rollback leaves items() alone, so the four items name removed nodes.
+    EXPECT_FALSE(problems_of(planted.fixture, planted.tree).empty());
 }
 
 }  // namespace
