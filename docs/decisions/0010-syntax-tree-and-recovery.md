@@ -14,7 +14,7 @@ The spec fixed the shape of the tree, the recovery granularity and the depth lim
 
 **Context.** The first tree gave each list-bearing node its own `std::vector`: 1.0 to 2.5 heap allocations per type node (review, section 1). The review's layout benchmark (orchestrator, type aliases only, one machine) counted 80,082 allocations for the repeated workload with that layout and 138 with pooled lists; retained tree bytes were 4.40 MB and 2.14 MB.
 
-**Decision.** `SyntaxTree` (`compiler/frontend/syntax.hpp`) holds 12 arenas (the five categories and seven out-of-line payloads) and 19 list pools. A list is a typed handle (`ListId<Kind>`) read through `SyntaxTree::list` as a read-only view. The parser gathers a parent's children in scratch stacks and appends each finished list once. One `Mark` covers all 12 arenas and 19 pools, so a failed region rolls back in one step. The checkpoint (step 4a', ledger) measured the pooled layout against the vector layout on clang-cl-release, with allocations from the implementer's count and timings from interleaved runs without the counting allocator:
+**Decision.** `SyntaxTree` (`compiler/frontend/syntax.hpp`) holds 12 arenas (the five categories and seven out-of-line payloads) and 19 list pools. A list is a typed handle (`ListId<Kind>`) read through `SyntaxTree::list` as a read-only view. The parser gathers a parent's children in scratch stacks and appends each finished list once. One `Mark` covers all 12 arenas and 19 pools, so a failed region rolls back in one step. The checkpoint (step 4a', ledger) measured the pooled layout against the vector layout on clang-cl-release, with allocations from the implementer's count and timings from interleaved runs without the counting allocator (the figures below are working notes of that step, not re-run):
 
 - tree allocations, vector to pooled: single-name types 10,121 to 61; import lists 20,101 to 65; mixed 25,148 to 91; nested 255 levels 558 to 31;
 - live bytes: 1.71 to 1.64 MB; 2.61 to 2.16 MB; 2.71 to 2.51 MB; 29 KB to 12 KB, in the same order;
@@ -51,7 +51,7 @@ Evidence (ledger, step 10a; `tests/unit/lexer_recovery_test.cpp`): with the rule
 
 **Decision.** `DepthGuard` (`compiler/frontend/parser_depth.hpp`) counts the live guards of every site. The five `DepthSite` names (type, expression, prefix, block, pattern) are for the tests and the inventory only. `kMaxDepth` is 256 live guards. The leaf counts as a level, so 256 pass and the 257th reports NX0104 once, at its first token. One exception: when the token that would start the 257th level is a malformed (`error`) token, no NX0104 is reported. Its NX0101 is the only diagnostic, and a later ill-formed UTF-8 byte has none, since the lexer reports only the first ill-formed sequence of a file (checked with `nex check` on a nest of 255 parentheses). NX0104 is the compiler's limit, not a rule of the language. Thirty-nine functions of `parser.cpp` carry a `misc-no-recursion` suppression; each cycle holds a guarded function, which `depth_inventory_test.cpp` checks.
 
-Stack at 256 levels, worst construct (struct-literal field), step 11 (ledger; probe not committed; method: a Debug build of the nest of each site, the test thread's stack cut by a linker `/STACK` reservation, bisected to the smallest size that does not crash):
+Stack at 256 levels, worst construct (struct-literal field), step 11. These are working notes: the probe is not committed, so they cannot be re-run from the repository (method: a Debug build of the nest of each site, the test thread's stack cut by a linker `/STACK` reservation, bisected to the smallest size that does not crash, one run each):
 
 | Build | Bytes | Share of 1 MiB |
 |---|---|---|
@@ -147,7 +147,7 @@ With an identifier in place of `match`, the same file gives no diagnostic.
 
 The bound asserted is 1.15 times (5 + 0.99 min(D, 256)), capped at 256 (step 10c). The scaling gate (step 14a) also checks the slope between consecutive sizes.
 
-**Consequences.** The cost is linear in the file at a fixed depth, with a constant of up to about 250 steps per token at the cap. A nested failure at depth 256 ran at about 2 MB/s in clang-cl-release (ledger, step 14b). Three bounds are not implemented: skipping balanced groups with a matching-bracket index, memoising failed regions, and a per-file recovery budget that degrades to one coarse region (ledger, rulings 8 and 14b).
+**Consequences.** The cost is linear in the file at a fixed depth, with a constant of up to about 250 steps per token at the cap. A nested failure at depth 256 ran at 1.7 MiB/s in clang-cl-release (ledger, step 19 record). Three bounds are not implemented: skipping balanced groups with a matching-bracket index, memoising failed regions, and a per-file recovery budget that degrades to one coarse region (ledger, rulings 8 and 14b).
 
 ### 12. Bounded diagnostics (D6)
 
@@ -155,17 +155,17 @@ The bound asserted is 1.15 times (5 + 0.99 min(D, 256)), capped at 256 (step 10c
 
 **Decision.** `lex` and `parse` keep the first 1,000 diagnostics in ascending offset order (`kDefaultMaxDiagnostics`) and count the rest. A diagnostic rejected on arrival is never built. The list ends with one `NX0105` note (severity `note`, the `kErrorsNotReported` constant), placed at the first diagnostic left out and stating the count. `nex check --max-errors=<n>` overrides the limit, where 0 means none, for testing and debugging. The JSON format is unchanged ([diagnostic limit](../contracts/diagnostics-json.md#diagnostic-limit)). Tokens, tree and both stats are the same at every limit. With no limit, a list longer than 65,536 keeps its spare capacity, because trimming it would hold it twice: the `$` peak was 3,498 MiB against 2,778 MiB (ledger, ruling 15). The maintainer ruled on 16 December 2026 (ledger, ruling 13).
 
-Peak working set of one parse, release, MiB, clang-cl (implementer's measurements, step 14c; "before" is commit 4c80afa). The orchestrator re-measured two rows on clang-cl-release at 7061714 and got 207 MiB and 490 MiB for the first, 199 MiB and 2,778 MiB for the second; msvc and gcc agree within about 3%.
+Peak working set of one parse, clang-cl-release, MiB, median of 7 processes (ledger, step 19 record, which has the msvc and gcc rows; "before" is a build of commit 4c80afa).
 
 | Input | Before | Limit 1,000 | No limit |
 |---|---|---|---|
-| error in every item, 1,000,000 | 627.9 | 208.4 | 489.9 |
-| error in every statement, 1,000,000 | 629.1 | 217.5 | 491.8 |
-| error in every member, 1,000,000 | 571.7 | 212.6 | 434.4 |
-| unclosed bracket in every item, 1,000,000 | 735.7 | 331.4 | 598.5 |
-| 10 MiB of `$` | 2,777.7 | 199.0 | 2,777.7 |
+| error in every item, 1,000,000 | 626.7 | 207.8 | 489.2 |
+| error in every statement, 1,000,000 | 628.6 | 216.8 | 491.2 |
+| error in every member, 1,000,000 | 571.2 | 212.1 | 433.8 |
+| unclosed bracket in every item, 1,000,000 | 735.2 | 330.9 | 598.1 |
+| 10 MiB of `$` | 2,777.2 | 198.4 | 2,777.1 |
 
-Step 14b (clang-cl-release, uncapped, the same family) measured 217 to 385 live bytes per region, and at 1,000,000 regions 330 MB live at the end, 63% of it diagnostics. Rendering a million diagnostics takes about as long as parsing them.
+With no limit (clang-cl-release, the four error families), the parse result holds 217 to 493 live bytes per region; at 1,000,000 errors in every item it holds 321 MiB, 64% of it diagnostics. Rendering a million diagnostics takes 0.75 to 1.2 times as long as parsing them.
 
 **Consequences.** With the limit, a million errors still use about 200 to 330 MiB, because tokens and the tree grow with the input and rolled-back arenas keep their capacity. The limit does not bound time: nested failures still rescan (topic 11). A bound on the tree's own memory for error-dense input is not decided; the ruling chose the diagnostic limit and asked for the memory measurement, which is recorded here.
 
@@ -179,7 +179,7 @@ Step 14b (clang-cl-release, uncapped, the same family) measured 217 to 385 live 
 
 ## Consequences
 
-- Stack: at 256 levels the worst construct uses 78.1% of the 1 MiB default stack on msvc-debug. Frame reduction is a separate task (topic 4).
+- Stack: at 256 levels the worst construct used 78.1% of the 1 MiB default stack on msvc-debug (a working note, topic 4). Frame reduction is a separate task (topic 4).
 - Not built: member-level recovery, an `ErrorArm`, a bound on the tree's memory for error-dense input, and the three rescan bounds of topic 11.
 - For the maintainer to confirm: the operator stack (topic 6) and the recorded limits of topic 8.
 - Not claimed: a working compiler, a semantic check, a benchmark of a compiler, or any measurement on Linux. The ledger's figures come from the presets and library builds named in each topic. The six-preset verification of plan step 15 is not part of this record.
