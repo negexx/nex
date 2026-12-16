@@ -264,6 +264,147 @@ Times are medians over `runs`; spread is (max - min) / median in percent. MiB/s 
 | gcc | nested-failure | 64 | 31 | 23035 | 18390 | 4 | 0.365 (35) | 4.924 (8) | 60.2 | 4.5 | 1.25 | 5758.75 | 178 | 2291543 | 6.4 |
 | gcc | nested-failure | 256 | 31 | 26107 | 19542 | 4 | 0.381 (14) | 16.627 (11) | 65.3 | 1.5 | 1.34 | 6526.75 | 330 | 965156 | 6.1 |
 
+Memory per token and per node, step 14b (the rows above give source bytes per token and per node, which is density, not memory). From the counting allocator, same commands and inputs as above: live = bytes still held by the parse result (tokens freed, tree and diagnostics kept), peak = highest counted live bytes during the parse. One run each, the counts are deterministic.
+
+| preset | input | units | live B/token | live B/node | peak B/token | peak B/node |
+|---|---|---|---|---|---|---|
+| clang-cl | many-small-items | 200 | 19.5 | 48.8 | 36.5 | 91.3 |
+| clang-cl | many-small-items | 2000 | 15.6 | 39.0 | 33.4 | 83.6 |
+| clang-cl | many-small-items | 20000 | 24.9 | 62.3 | 46.7 | 116.8 |
+| clang-cl | long-statement-list | 200 | 19.3 | 48.2 | 36.3 | 90.7 |
+| clang-cl | long-statement-list | 2000 | 15.6 | 38.9 | 33.4 | 83.5 |
+| clang-cl | long-statement-list | 20000 | 24.4 | 61.0 | 46.8 | 117.0 |
+| clang-cl | one-very-long-line | 200 | 8.1 | 1640.0 | 35.1 | 7107.0 |
+| clang-cl | one-very-long-line | 2000 | 8.0 | 16059.5 | 40.1 | 80392.5 |
+| clang-cl | one-very-long-line | 20000 | 8.0 | 160059.5 | 39.6 | 792052.5 |
+| clang-cl | long-binary-chain | 200 | 45.7 | 46.0 | 82.6 | 83.2 |
+| clang-cl | long-binary-chain | 2000 | 36.8 | 36.9 | 71.4 | 71.5 |
+| clang-cl | long-binary-chain | 20000 | 59.0 | 59.0 | 100.8 | 100.8 |
+| clang-cl | long-call-arguments | 200 | 24.8 | 49.5 | 49.6 | 99.1 |
+| clang-cl | long-call-arguments | 2000 | 20.4 | 40.8 | 44.9 | 89.7 |
+| clang-cl | long-call-arguments | 20000 | 31.5 | 63.0 | 58.3 | 116.7 |
+| clang-cl | nesting-under-limit | 200 | 17.1 | 51.3 | 36.4 | 109.2 |
+| clang-cl | nesting-under-limit | 2000 | 13.7 | 41.0 | 33.9 | 101.6 |
+| clang-cl | nesting-under-limit | 20000 | 21.9 | 65.5 | 40.6 | 121.7 |
+| clang-cl | error-in-every-item | 200 | 59.5 | 119.0 | 112.9 | 225.8 |
+| clang-cl | error-in-every-item | 2000 | 54.5 | 109.0 | 107.4 | 214.8 |
+| clang-cl | error-in-every-item | 20000 | 66.3 | 132.7 | 124.9 | 249.9 |
+| clang-cl | error-in-every-statement | 200 | 58.9 | 117.9 | 112.0 | 224.1 |
+| clang-cl | error-in-every-statement | 2000 | 54.4 | 108.9 | 107.3 | 214.6 |
+| clang-cl | error-in-every-statement | 20000 | 65.5 | 131.0 | 124.1 | 248.2 |
+| clang-cl | valid-program | 1MB | 25.5 | 55.2 | 47.9 | 103.5 |
+| clang-cl | valid-program | 100MB | 29.3 | 63.3 | 53.8 | 116.3 |
+| clang-cl | error-in-every-item | 1000 | 54.5 | 109.0 | 108.3 | 216.6 |
+| clang-cl | error-in-every-item | 10000 | 66.3 | 132.7 | 119.8 | 239.5 |
+| clang-cl | error-in-every-item | 100000 | 60.0 | 120.0 | 119.2 | 238.4 |
+| clang-cl | error-in-every-item | 1000000 | 54.9 | 109.9 | 108.1 | 216.2 |
+| clang-cl | error-in-every-statement | 1000 | 54.4 | 108.8 | 108.1 | 216.3 |
+| clang-cl | error-in-every-statement | 10000 | 65.5 | 131.0 | 118.9 | 237.8 |
+| clang-cl | error-in-every-statement | 100000 | 59.6 | 119.2 | 118.8 | 237.5 |
+| clang-cl | error-in-every-statement | 1000000 | 54.9 | 109.7 | 108.0 | 216.0 |
+| clang-cl | error-in-every-member | 1000 | 21.7 | 217.2 | 58.8 | 588.4 |
+| clang-cl | error-in-every-member | 10000 | 24.2 | 241.6 | 65.4 | 654.3 |
+| clang-cl | error-in-every-member | 100000 | 22.8 | 228.4 | 62.6 | 625.5 |
+| clang-cl | error-in-every-member | 1000000 | 21.8 | 217.9 | 58.5 | 584.6 |
+| clang-cl | unclosed-bracket-in-every-item | 1000 | 34.6 | 95.2 | 68.3 | 188.0 |
+| clang-cl | unclosed-bracket-in-every-item | 10000 | 44.9 | 123.4 | 82.4 | 226.5 |
+| clang-cl | unclosed-bracket-in-every-item | 100000 | 39.4 | 108.3 | 81.2 | 223.3 |
+| clang-cl | unclosed-bracket-in-every-item | 1000000 | 35.0 | 96.2 | 68.3 | 187.9 |
+| clang-cl | nested-failure | 64 | 40.3 | 185381.5 | 72.7 | 334259.2 |
+| clang-cl | nested-failure | 256 | 3.1 | 15169.5 | 28.2 | 137844.2 |
+| msvc | many-small-items | 200 | 19.5 | 48.8 | 36.5 | 91.3 |
+| msvc | many-small-items | 2000 | 15.6 | 39.0 | 33.4 | 83.6 |
+| msvc | many-small-items | 20000 | 24.9 | 62.3 | 46.7 | 116.8 |
+| msvc | long-statement-list | 200 | 19.3 | 48.2 | 36.3 | 90.7 |
+| msvc | long-statement-list | 2000 | 15.6 | 38.9 | 33.4 | 83.5 |
+| msvc | long-statement-list | 20000 | 24.4 | 61.0 | 46.8 | 117.0 |
+| msvc | one-very-long-line | 200 | 8.1 | 1640.0 | 35.1 | 7107.0 |
+| msvc | one-very-long-line | 2000 | 8.0 | 16059.5 | 40.1 | 80392.5 |
+| msvc | one-very-long-line | 20000 | 8.0 | 160059.5 | 39.6 | 792052.5 |
+| msvc | long-binary-chain | 200 | 45.7 | 46.0 | 82.6 | 83.2 |
+| msvc | long-binary-chain | 2000 | 36.8 | 36.9 | 71.4 | 71.5 |
+| msvc | long-binary-chain | 20000 | 59.0 | 59.0 | 100.8 | 100.8 |
+| msvc | long-call-arguments | 200 | 24.8 | 49.5 | 49.6 | 99.1 |
+| msvc | long-call-arguments | 2000 | 20.4 | 40.8 | 44.9 | 89.7 |
+| msvc | long-call-arguments | 20000 | 31.5 | 63.0 | 58.3 | 116.7 |
+| msvc | nesting-under-limit | 200 | 17.1 | 51.3 | 36.4 | 109.2 |
+| msvc | nesting-under-limit | 2000 | 13.7 | 41.0 | 33.9 | 101.6 |
+| msvc | nesting-under-limit | 20000 | 21.9 | 65.5 | 40.6 | 121.7 |
+| msvc | error-in-every-item | 200 | 59.5 | 119.0 | 112.9 | 225.8 |
+| msvc | error-in-every-item | 2000 | 54.5 | 109.0 | 107.4 | 214.8 |
+| msvc | error-in-every-item | 20000 | 66.3 | 132.7 | 124.9 | 249.9 |
+| msvc | error-in-every-statement | 200 | 58.9 | 117.9 | 112.0 | 224.1 |
+| msvc | error-in-every-statement | 2000 | 54.4 | 108.9 | 107.3 | 214.6 |
+| msvc | error-in-every-statement | 20000 | 65.5 | 131.0 | 124.1 | 248.2 |
+| msvc | valid-program | 1MB | 25.5 | 55.2 | 47.9 | 103.5 |
+| msvc | valid-program | 100MB | 29.3 | 63.3 | 53.8 | 116.3 |
+| msvc | error-in-every-item | 1000 | 54.5 | 109.0 | 108.3 | 216.6 |
+| msvc | error-in-every-item | 10000 | 66.3 | 132.7 | 119.8 | 239.5 |
+| msvc | error-in-every-item | 100000 | 60.0 | 120.0 | 119.2 | 238.4 |
+| msvc | error-in-every-item | 1000000 | 54.9 | 109.9 | 108.1 | 216.2 |
+| msvc | error-in-every-statement | 1000 | 54.4 | 108.8 | 108.1 | 216.3 |
+| msvc | error-in-every-statement | 10000 | 65.5 | 131.0 | 118.9 | 237.8 |
+| msvc | error-in-every-statement | 100000 | 59.6 | 119.2 | 118.8 | 237.5 |
+| msvc | error-in-every-statement | 1000000 | 54.9 | 109.7 | 108.0 | 216.0 |
+| msvc | error-in-every-member | 1000 | 21.7 | 217.2 | 58.8 | 588.4 |
+| msvc | error-in-every-member | 10000 | 24.2 | 241.6 | 65.4 | 654.3 |
+| msvc | error-in-every-member | 100000 | 22.8 | 228.4 | 62.6 | 625.5 |
+| msvc | error-in-every-member | 1000000 | 21.8 | 217.9 | 58.5 | 584.6 |
+| msvc | unclosed-bracket-in-every-item | 1000 | 34.6 | 95.2 | 68.3 | 188.0 |
+| msvc | unclosed-bracket-in-every-item | 10000 | 44.9 | 123.4 | 82.4 | 226.5 |
+| msvc | unclosed-bracket-in-every-item | 100000 | 39.4 | 108.3 | 81.2 | 223.3 |
+| msvc | unclosed-bracket-in-every-item | 1000000 | 35.0 | 96.2 | 68.3 | 187.9 |
+| msvc | nested-failure | 64 | 40.3 | 185381.5 | 72.7 | 334259.2 |
+| msvc | nested-failure | 256 | 3.1 | 15169.5 | 28.2 | 137844.2 |
+| gcc | many-small-items | 200 | 19.5 | 48.6 | 35.9 | 89.6 |
+| gcc | many-small-items | 2000 | 15.6 | 38.9 | 38.5 | 96.3 |
+| gcc | many-small-items | 20000 | 24.9 | 62.3 | 45.9 | 114.7 |
+| gcc | long-statement-list | 200 | 19.2 | 48.0 | 35.6 | 88.9 |
+| gcc | long-statement-list | 2000 | 15.5 | 38.9 | 38.5 | 96.2 |
+| gcc | long-statement-list | 20000 | 24.4 | 61.0 | 45.9 | 114.7 |
+| gcc | one-very-long-line | 200 | 8.1 | 1640.0 | 38.4 | 7784.0 |
+| gcc | one-very-long-line | 2000 | 8.0 | 16040.0 | 32.6 | 65192.0 |
+| gcc | one-very-long-line | 20000 | 8.0 | 160040.0 | 49.1 | 983040.0 |
+| gcc | long-binary-chain | 200 | 45.6 | 46.0 | 83.4 | 84.1 |
+| gcc | long-binary-chain | 2000 | 36.8 | 36.9 | 67.5 | 67.6 |
+| gcc | long-binary-chain | 20000 | 59.0 | 59.0 | 108.1 | 108.1 |
+| gcc | long-call-arguments | 200 | 24.7 | 49.4 | 50.3 | 100.5 |
+| gcc | long-call-arguments | 2000 | 20.4 | 40.8 | 40.9 | 81.8 |
+| gcc | long-call-arguments | 20000 | 31.5 | 63.0 | 65.5 | 131.0 |
+| gcc | nesting-under-limit | 200 | 17.1 | 51.1 | 42.6 | 127.5 |
+| gcc | nesting-under-limit | 2000 | 13.7 | 41.0 | 34.1 | 102.1 |
+| gcc | nesting-under-limit | 20000 | 21.9 | 65.5 | 41.4 | 124.2 |
+| gcc | error-in-every-item | 200 | 58.1 | 116.2 | 121.3 | 242.6 |
+| gcc | error-in-every-item | 2000 | 53.1 | 106.3 | 106.1 | 212.2 |
+| gcc | error-in-every-item | 20000 | 65.0 | 130.0 | 129.4 | 258.9 |
+| gcc | error-in-every-statement | 200 | 55.9 | 111.7 | 118.7 | 237.5 |
+| gcc | error-in-every-statement | 2000 | 51.4 | 102.8 | 104.3 | 208.7 |
+| gcc | error-in-every-statement | 20000 | 62.5 | 125.0 | 126.9 | 253.8 |
+| gcc | valid-program | 1MB | 25.5 | 55.2 | 50.1 | 108.3 |
+| gcc | valid-program | 100MB | 29.3 | 63.3 | 51.2 | 110.7 |
+| gcc | error-in-every-item | 1000 | 53.1 | 106.3 | 106.1 | 212.2 |
+| gcc | error-in-every-item | 10000 | 65.0 | 130.0 | 129.4 | 258.9 |
+| gcc | error-in-every-item | 100000 | 58.7 | 117.3 | 123.1 | 246.2 |
+| gcc | error-in-every-item | 1000000 | 53.6 | 107.2 | 107.5 | 215.1 |
+| gcc | error-in-every-statement | 1000 | 51.4 | 102.8 | 104.3 | 208.6 |
+| gcc | error-in-every-statement | 10000 | 62.5 | 125.0 | 126.9 | 253.8 |
+| gcc | error-in-every-statement | 100000 | 56.6 | 113.2 | 121.0 | 242.0 |
+| gcc | error-in-every-statement | 1000000 | 51.9 | 103.7 | 105.8 | 211.6 |
+| gcc | error-in-every-member | 1000 | 21.6 | 216.0 | 63.2 | 632.1 |
+| gcc | error-in-every-member | 10000 | 24.1 | 240.5 | 70.6 | 705.8 |
+| gcc | error-in-every-member | 100000 | 22.7 | 227.4 | 61.4 | 614.0 |
+| gcc | error-in-every-member | 1000000 | 21.7 | 216.9 | 64.1 | 641.3 |
+| gcc | unclosed-bracket-in-every-item | 1000 | 33.5 | 92.1 | 71.3 | 196.1 |
+| gcc | unclosed-bracket-in-every-item | 10000 | 43.8 | 120.4 | 86.1 | 236.7 |
+| gcc | unclosed-bracket-in-every-item | 100000 | 38.3 | 105.3 | 84.9 | 233.4 |
+| gcc | unclosed-bracket-in-every-item | 1000000 | 33.9 | 93.2 | 72.5 | 199.3 |
+| gcc | nested-failure | 64 | 40.3 | 185163.0 | 76.2 | 350216.0 |
+| gcc | nested-failure | 256 | 3.0 | 14510.2 | 30.6 | 149504.0 |
+
+Commands and run counts for the other records. Step 14b D6 figures: the commands above on the four error families, at 1,000 / 10,000 / 100,000 / 1,000,000 regions with 61 / 31 / 15 / 5 timed runs; the peak working set from one fresh parse; the 10 MiB hostile files with `--file <path> <runs>`.
+Step 14c memory: `nex_frontend_measure_timing.exe <family> <units> 1 --phase parse --max-errors 1000` (and `0`), and `--file <path> 1` for the `$` file, one fresh process per peak; the "before" column is the same command without the option on a build of 4c80afa. Parse times were medians of 15 runs at 100,000 regions and 7 otherwise, with `--phase both`. The orchestrator's re-measurement is one run of `tests\unit\measure_frontend.ps1 build\clang-cl-release\tests\unit\nex_frontend_measure_timing.exe <input> 1 --phase parse --max-errors <n>`.
+Step 11 stack figures: a Debug build of the probe (not committed) running one nest per site at 256 levels on a test thread whose stack was set by the linker `/STACK` reservation, bisected to the smallest size that did not crash; each size run once. They cannot be re-run from the repository.
+
 Ruling 16: the plan asks for the median of at least 7 runs; the 100 MB program was measured with 3 and the workloads of 1,000,000 error regions with 5 — each run takes seconds and the spreads were 2% to 19% — a rerun with 7 if the figures are ever compared closely.
 Converge (audit at 9d0b546, Sonnet, read only): 15 of 24 criteria pass, 9 partial (3, 5, 7, 13, 14, 15, 16, 21, 23), none fail; no product defect found.
 Ruling 17: the partial criteria become plan step 16 (tests), a record of the cpp-style review checklist (criterion 21) and completed measurement records (criteria 15 and 23) — a partial criterion is not a pass — about an hour of work.
