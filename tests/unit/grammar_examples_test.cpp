@@ -244,6 +244,8 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
     const nex_test::Fixture bare =
         nex_test::make_fixture(std::string{wrapper.before} + std::string{wrapper.after});
     const nex::ParseResult without = nex::parse(bare.map, bare.id).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, with);
+    nex_test::expect_valid_tree(bare.map, bare.id, without);
     if (nex_test::digest(with.tree) == nex_test::digest(without.tree) &&
         nex_test::diagnostics_digest(with.diagnostics) ==
             nex_test::diagnostics_digest(without.diagnostics)) {

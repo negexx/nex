@@ -1,7 +1,8 @@
-// The scaling gate of the front end (slice 3, step 14a). The families of generated_inputs.hpp are
-// parsed at 200, 2,000 and 20,000 units, and the four work counters (the lexer's scan steps and
-// bracket operations, the parser's cursor steps and the nodes created) must grow no faster than the
-// units:
+// The scaling gate of the front end (slice 3, step 14a). The families of generated_inputs.hpp, and
+// the call chains, silent regions and recovery breaks of this file, are parsed at 200, 2,000 and
+// 20,000 units, and every count of LexStats and ParseStats (the lexer's scan steps, bracket
+// operations and recovery breaks; the parser's cursor steps, nodes created, tokens skipped, error
+// regions and silent regions) must grow no faster than the units:
 //   - the ratio, the plan's gate: count(kx) <= 1.5 * k * count(1x) + 1024 for k = 10 and 100, 1x
 //     being 200 units;
 //   - the slope, a second and more sensitive check: the marginal cost of a unit between 200 and
@@ -49,6 +50,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <print>
 #include <string>
@@ -74,29 +76,48 @@ struct Measure {
     std::uint64_t nodes = 0;
     // LexStats::bracket_operations: every push and pop of the lexer's bracket stack.
     std::uint64_t brackets = 0;
+    // LexStats::recovery_breaks: how often recovery rule R of the lexer acted.
+    std::uint64_t recovery_breaks = 0;
+    // ParseStats::tokens_skipped, error_regions and silent_regions.
+    std::uint64_t skipped = 0;
     std::uint64_t regions = 0;
+    std::uint64_t silent = 0;
     std::uint64_t diagnostics = 0;
 };
 
 // Texts of at most this many tokens are parsed with parse_checked (every validator, and two parses
-// that must agree); the largest are parsed once, since the validators are the same code and their
-// time is the larger part of the test.
+// that must agree); the largest are parsed once, and their tree is checked with validate_syntax.
 constexpr std::uint64_t kCheckedTokens = 12000;
+
+// Every count of LexStats and ParseStats. The bindings name every member, so a count added to
+// either does not compile until it is named here, and it then needs a row in kCounters.
+void take_counts(const nex::ParseResult& result, Measure& measured) {
+    const auto& [bytes_examined, bracket_operations, recovery_breaks] = result.lex_stats;
+    const auto& [cursor_steps, nodes_created, tokens_skipped, error_regions, silent_regions] =
+        result.parse_stats;
+    measured.scan_steps = bytes_examined;
+    measured.brackets = bracket_operations;
+    measured.recovery_breaks = recovery_breaks;
+    measured.cursor_steps = cursor_steps;
+    measured.nodes = nodes_created;
+    measured.skipped = tokens_skipped;
+    measured.regions = error_regions;
+    measured.silent = silent_regions;
+}
 
 [[nodiscard]] Measure measure(std::string text) {
     Measure measured;
     measured.bytes = text.size();
     const nex_test::Fixture fixture = nex_test::make_fixture(text);
     measured.tokens = nex::lex(fixture.map, fixture.id).value().tokens.size();
+    const bool checked = measured.tokens <= kCheckedTokens;
     const nex::ParseResult result =
-        measured.tokens <= kCheckedTokens
-            ? nex_test::parse_checked(std::move(text)).result
-            : nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
-    measured.scan_steps = result.lex_stats.bytes_examined;
-    measured.brackets = result.lex_stats.bracket_operations;
-    measured.cursor_steps = result.parse_stats.cursor_steps;
-    measured.nodes = result.parse_stats.nodes_created;
-    measured.regions = result.parse_stats.error_regions;
+        checked ? nex_test::parse_checked(std::move(text)).result
+                : nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
+    if (!checked) {
+        nex_test::expect_valid_tree(fixture.map, fixture.id, result);
+    }
+    take_counts(result, measured);
     measured.diagnostics = result.diagnostics.size();
     return measured;
 }
@@ -108,12 +129,20 @@ struct NamedCounter {
     Counter counter;
 };
 
-constexpr std::array<NamedCounter, 4> kCounters{{
+constexpr std::array<NamedCounter, 8> kCounters{{
     {.name = "lexer scan steps", .counter = &Measure::scan_steps},
     {.name = "lexer bracket operations", .counter = &Measure::brackets},
+    {.name = "lexer recovery breaks", .counter = &Measure::recovery_breaks},
     {.name = "parser cursor steps", .counter = &Measure::cursor_steps},
     {.name = "nodes created", .counter = &Measure::nodes},
+    {.name = "tokens skipped", .counter = &Measure::skipped},
+    {.name = "error regions", .counter = &Measure::regions},
+    {.name = "silent regions", .counter = &Measure::silent},
 }};
+
+static_assert(kCounters.size() * sizeof(std::uint64_t) ==
+                  sizeof(nex::LexStats) + sizeof(nex::ParseStats),
+              "every count of LexStats and ParseStats is gated");
 
 // The values of one counter at kUnitCounts, in order.
 using Counts = std::array<std::uint64_t, 3>;
@@ -398,6 +427,10 @@ void print_family(nex_test::Family family, const std::array<Measure, 3>& measure
         one.brackets = 10 * units;
         one.cursor_steps = 10 * units;
         one.nodes = 10 * units;
+        one.recovery_breaks = 10 * units;
+        one.skipped = 10 * units;
+        one.regions = 10 * units;
+        one.silent = 10 * units;
         if (quadratic.has_value()) {
             one.*quadratic.value() = units * units;
         }
@@ -405,14 +438,18 @@ void print_family(nex_test::Family family, const std::array<Measure, 3>& measure
     return measures;
 }
 
-// The gate reports each of its four counters under the counter's own name, and only that one when
+// The gate reports each of its eight counters under the counter's own name, and only that one when
 // that one is quadratic. The linear measures pass.
 TEST(ScalingGate, EachCounterOfTheGateIsReportedUnderItsOwnName) {
-    constexpr std::array<std::pair<std::string_view, Counter>, 4> kGated{{
+    constexpr std::array<std::pair<std::string_view, Counter>, 8> kGated{{
         {"lexer scan steps", &Measure::scan_steps},
         {"lexer bracket operations", &Measure::brackets},
+        {"lexer recovery breaks", &Measure::recovery_breaks},
         {"parser cursor steps", &Measure::cursor_steps},
         {"nodes created", &Measure::nodes},
+        {"tokens skipped", &Measure::skipped},
+        {"error regions", &Measure::regions},
+        {"silent regions", &Measure::silent},
     }};
     expect_no_problems(growth_problems_of(measures_by_units(std::nullopt)));
     for (const auto& [name, counter] : kGated) {
@@ -460,6 +497,126 @@ TEST(ScalingFamilies, ErrorFamiliesHaveOneRegionAndOneDiagnosticPerUnit) {
         }
         expect_no_problems(growth_problems_of(measures));
     }
+}
+
+// ----- The call chains, the silent regions and the recovery breaks -----
+
+// The families of generated_inputs.hpp have no chain of calls, no silent region and no recovery
+// break, so those are generated here. Every unit has the same number of bytes.
+
+// `const c = f()()()`: each unit is a call of what came before.
+[[nodiscard]] std::string call_chain(std::size_t units) {
+    return "const c = f" +
+           nex_test::repeat_each(units, [](std::size_t) { return std::string{"()"}; }) + "\n";
+}
+
+// `const c = a.b().c()`: each unit is two members and two calls.
+[[nodiscard]] std::string method_chain(std::size_t units) {
+    return "const c = a" +
+           nex_test::repeat_each(units, [](std::size_t) { return std::string{".b().c()"}; }) + "\n";
+}
+
+// A statement that is wrong, and more on the line of its function: the second region is silent.
+[[nodiscard]] std::string silent_functions(std::size_t units) {
+    return nex_test::repeat_each(units, [](std::size_t index) {
+        return std::format("fn a{:05}() {{ let = 1 }}  garbage\n", index);
+    });
+}
+
+// A call that is not closed before the next item: rule R of the lexer ends each but the last.
+[[nodiscard]] std::string unclosed_calls(std::size_t units) {
+    return nex_test::repeat_each(
+        units, [](std::size_t index) { return std::format("const c{:05} = f(\n", index); });
+}
+
+using Generator = std::string (*)(std::size_t units);
+
+[[nodiscard]] std::array<Measure, 3> measure_sizes(std::string_view name, Generator generate) {
+    std::array<Measure, 3> measures{};
+    for (std::size_t index = 0; index < measures.size(); ++index) {
+        measures.at(index) = measure(generate(nex_test::kUnitCounts.at(index)));
+        const Measure& one = measures.at(index);
+        std::println("  {:<16} units={:>6} tokens={:>8} skipped={:>7} regions={:>6} silent={:>6} "
+                     "breaks={:>6} brackets={:>6}",
+                     name, nex_test::kUnitCounts.at(index), one.tokens, one.skipped, one.regions,
+                     one.silent, one.recovery_breaks, one.brackets);
+    }
+    return measures;
+}
+
+// Whether the counter is larger at each size than at the one before: a count that stays is not
+// gated by a family, whatever the gate says.
+[[nodiscard]] bool grows(const std::array<Measure, 3>& measures, Counter counter) {
+    const Counts counts = counts_of(measures, counter);
+    return counts.at(0) < counts.at(1) && counts.at(1) < counts.at(2);
+}
+
+// Each of the counters grows from size to size.
+void expect_growth_of(const std::array<Measure, 3>& measures,
+                      std::initializer_list<Counter> counters) {
+    for (const Counter counter : counters) {
+        EXPECT_TRUE(grows(measures, counter));
+    }
+}
+
+// One family of call chains: valid at every size, and linear.
+void expect_linear_chain(Generator generate) {
+    const std::array<Measure, 3> measures = measure_sizes("call chain", generate);
+    for (std::size_t index = 0; index < measures.size(); ++index) {
+        SCOPED_TRACE(nex_test::kUnitCounts.at(index));
+        const Measure& one = measures.at(index);
+        EXPECT_EQ(one.diagnostics, 0U);
+        EXPECT_GE(one.nodes, nex_test::kUnitCounts.at(index));
+        expect_no_problems(constant_problems(one));
+    }
+    expect_no_problems(growth_problems_of(measures));
+    expect_growth_of(measures, {&Measure::scan_steps, &Measure::brackets, &Measure::cursor_steps,
+                                &Measure::nodes});
+}
+
+TEST(ScalingFamilies, CallChainsAreValidAndLinear) {
+    expect_linear_chain(call_chain);
+    expect_linear_chain(method_chain);
+}
+
+TEST(ScalingFamilies, SilentRegionsAreLinear) {
+    const std::array<Measure, 3> measures = measure_sizes("silent regions", silent_functions);
+    for (std::size_t index = 0; index < measures.size(); ++index) {
+        const std::uint64_t units = nex_test::kUnitCounts.at(index);
+        SCOPED_TRACE(units);
+        const Measure& one = measures.at(index);
+        EXPECT_EQ(one.diagnostics, units);
+        EXPECT_EQ(one.regions, 2 * units);
+        EXPECT_EQ(one.silent, units);
+        expect_no_problems(constant_problems(one));
+    }
+    expect_no_problems(growth_problems_of(measures));
+    expect_growth_of(measures, {&Measure::skipped, &Measure::regions, &Measure::silent});
+}
+
+TEST(ScalingFamilies, RecoveryBreaksAreLinear) {
+    const std::array<Measure, 3> measures = measure_sizes("recovery breaks", unclosed_calls);
+    for (std::size_t index = 0; index < measures.size(); ++index) {
+        const std::uint64_t units = nex_test::kUnitCounts.at(index);
+        SCOPED_TRACE(units);
+        const Measure& one = measures.at(index);
+        EXPECT_EQ(one.recovery_breaks, units - 1);
+        EXPECT_EQ(one.diagnostics, units);
+        EXPECT_EQ(one.regions, units);
+        expect_no_problems(constant_problems(one));
+    }
+    expect_no_problems(growth_problems_of(measures));
+    EXPECT_TRUE(grows(measures, &Measure::recovery_breaks));
+}
+
+// The negative control of grows: a counter that stays is not one that a family gates.
+TEST(ScalingCheck, ACountThatStaysDoesNotGrow) {
+    std::array<Measure, 3> measures = measures_by_units(std::nullopt);
+    EXPECT_TRUE(grows(measures, &Measure::silent));
+    for (Measure& one : measures) {
+        one.silent = 7;
+    }
+    EXPECT_FALSE(grows(measures, &Measure::silent));
 }
 
 // ----- The facts of the generated texts -----
@@ -548,6 +705,7 @@ TEST(ScalingGenerators, TheBinaryChainIsOneExpressionOfTheUnitsOperators) {
         const nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
         EXPECT_EQ(result.tree.items().size(), 1U);
         EXPECT_EQ(result.diagnostics.size(), 0U);
+        nex_test::expect_valid_tree(fixture.map, fixture.id, result);
     }
 }
 

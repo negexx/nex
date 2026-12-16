@@ -32,11 +32,22 @@
 // by the cycle check, not twice. Which of several guards of a cycle really bounds a given path is
 // information for the reader, not something the scan decides.
 //
-// What it cannot see: a recursive function with NO suppression. misc-no-recursion reports it, and
-// the gate for that case is clang-tidy (`tidy`), which this test does not replace. The scan also
-// cannot tell that a guard sits on the path that recurses, so the call check is only as good as the
-// rule that a function that holds a guard is bounded by it. Its other blind spots, none of which
-// parser.cpp has today (checked with grep, and one test pins the calls and lines below):
+// The scan above starts at the suppressions, so a recursive function with none is not in it. A
+// second check starts at the definitions: it reads every function of parser.cpp and of the two
+// parser_recovery files, builds the graph of the names that each body calls (or names as
+// `Parser::name`), and requires the functions that can reach themselves to be exactly those of
+// kSuppressedFunctions. Functions of one name are one node, whatever their class, so it can report
+// a recursion that is not there, and never hides one by that.
+//
+// What neither sees: a call through a pointer, a std::function or a stored lambda (a reference
+// written `Parser::name` is seen); recursion through an operator, a constructor written with
+// braces, a conversion or a destructor; a cycle through a file other than those three; a macro; and
+// a definition that the scan does not recognize (an operator, or a requires clause after the
+// parameters), which matters only for a function with no suppression. misc-no-recursion in `tidy`
+// stays the gate that reads the compiler's own graph. The scan also cannot tell that a guard sits
+// on the path that recurses, so the call check is only as good as the rule that a function that
+// holds a guard is bounded by it. Its other blind spots, none of which parser.cpp has today
+// (checked with grep, and one test pins the calls and lines below):
 //   - a bare NOLINTNEXTLINE with no check list is read as no suppression;
 //   - a suppression in a block comment is ignored, and block comments are removed from the code;
 //   - preprocessor lines are read as code, so a macro that expands to a guard or a call is not seen
@@ -58,8 +69,10 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1153,6 +1166,302 @@ enum class DepthSite : std::ptrdiff_t {
 enum class Other { fourth };
 )");
     EXPECT_EQ(names, (std::vector<std::string>{"first", "second", "third"}));
+}
+
+// ----- The call graph of every function -----
+
+// The code of the text as tokens: names and numbers, "::", "->" and single characters.
+[[nodiscard]] std::vector<std::string> code_tokens(std::string_view text) {
+    std::vector<std::string> tokens;
+    for (const Parts& line : read_lines(text)) {
+        const std::string_view code = line.code;
+        for (std::size_t index = 0; index < code.size();) {
+            std::size_t length = 1;
+            if (is_identifier_char(code[index])) {
+                while (index + length < code.size() && is_identifier_char(code[index + length])) {
+                    ++length;
+                }
+            } else if (code.substr(index).starts_with("::") ||
+                       code.substr(index).starts_with("->")) {
+                length = 2;
+            }
+            if (code[index] != ' ' && code[index] != '\t') {
+                tokens.emplace_back(code.substr(index, length));
+            }
+            index += length;
+        }
+    }
+    return tokens;
+}
+
+using Tokens = std::span<const std::string>;
+
+// The token at the index, or nothing past the end.
+[[nodiscard]] std::string_view token_at(Tokens tokens, std::size_t index) noexcept {
+    return index < tokens.size() ? std::string_view{tokens[index]} : std::string_view{};
+}
+
+// The index after the bracket that closes the ( or { at open, or the end.
+[[nodiscard]] std::size_t after_group(Tokens tokens, std::size_t open) noexcept {
+    const std::string_view opener = tokens[open];
+    const std::string_view closer = opener == "(" ? ")" : "}";
+    std::size_t depth = 0;
+    for (std::size_t index = open; index < tokens.size(); ++index) {
+        depth += tokens[index] == opener ? 1U : 0U;
+        if (tokens[index] == closer && --depth == 0) {
+            return index + 1;
+        }
+    }
+    return tokens.size();
+}
+
+// The index after the template arguments that start at open, or open when no list of them does.
+[[nodiscard]] std::size_t after_template_arguments(Tokens tokens, std::size_t open) noexcept {
+    if (token_at(tokens, open) != "<") {
+        return open;
+    }
+    std::size_t depth = 0;
+    for (std::size_t index = open; index < tokens.size(); ++index) {
+        const std::string_view token = tokens[index];
+        if (token == "<") {
+            ++depth;
+        } else if (token == ">") {
+            if (--depth == 0) {
+                return index + 1;
+            }
+        } else if (!is_identifier_char(token.front()) && token != "::" && token != "," &&
+                   token != "*" && token != "&") {
+            break;
+        }
+    }
+    return open;
+}
+
+// Past what may stand between the parameters of a function and its body or its initializers.
+[[nodiscard]] std::size_t after_specifiers(Tokens tokens, std::size_t index) noexcept {
+    constexpr std::array<std::string_view, 5> kSpecifiers{"const", "noexcept", "override", "final",
+                                                          "&"};
+    while (std::ranges::contains(kSpecifiers, token_at(tokens, index))) {
+        const bool conditional = tokens[index] == "noexcept" && token_at(tokens, index + 1) == "(";
+        index = conditional ? after_group(tokens, index + 1) : index + 1;
+    }
+    if (token_at(tokens, index) == "->") {
+        while (index < tokens.size() && tokens[index] != "{" && tokens[index] != ";") {
+            ++index;
+        }
+    }
+    return index;
+}
+
+// Past the initializers of a constructor, from the token after its ":".
+[[nodiscard]] std::size_t after_initializers(Tokens tokens, std::size_t index) noexcept {
+    while (index < tokens.size()) {
+        while (index < tokens.size() &&
+               (is_identifier_char(tokens[index].front()) || tokens[index] == "::")) {
+            index = after_template_arguments(tokens, index + 1);
+        }
+        if (token_at(tokens, index) != "{" && token_at(tokens, index) != "(") {
+            break;
+        }
+        index = after_group(tokens, index);
+        if (token_at(tokens, index) != ",") {
+            break;
+        }
+        ++index;
+    }
+    return index;
+}
+
+struct Definition {
+    std::string name;
+    // The tokens from the one after the name to the end of the body, and the brace of the body.
+    std::size_t begin = 0;
+    std::size_t body = 0;
+    std::size_t end = 0;
+};
+
+// The definition of the function whose name is at the index, if that is one.
+[[nodiscard]] std::optional<Definition> definition_at(Tokens tokens, std::size_t name) {
+    constexpr std::array<std::string_view, 12> kNotNames{
+        "if",     "for",      "while",    "switch",        "catch",     "return",
+        "sizeof", "decltype", "noexcept", "static_assert", "constexpr", "alignof"};
+    if (!is_identifier_char(tokens[name].front()) || token_at(tokens, name + 1) != "(" ||
+        std::ranges::contains(kNotNames, std::string_view{tokens[name]})) {
+        return std::nullopt;
+    }
+    std::size_t next = after_specifiers(tokens, after_group(tokens, name + 1));
+    if (token_at(tokens, next) == ":") {
+        next = after_initializers(tokens, next + 1);
+    }
+    if (token_at(tokens, next) != "{") {
+        return std::nullopt;
+    }
+    return Definition{
+        .name = tokens[name], .begin = name + 1, .body = next, .end = after_group(tokens, next)};
+}
+
+// Whether the name at the index is a call of it, or a reference to the member of the parser.
+[[nodiscard]] bool refers_to_function(Tokens tokens, std::size_t index) noexcept {
+    return token_at(tokens, after_template_arguments(tokens, index + 1)) == "(" ||
+           (index >= 2 && tokens[index - 1] == "::" && tokens[index - 2] == "Parser");
+}
+
+// Each function of the source, and the functions of the source that its bodies name.
+using CallGraph = std::map<std::string, std::set<std::string>>;
+
+[[nodiscard]] CallGraph call_graph(std::string_view source) {
+    const std::vector<std::string> tokens = code_tokens(source);
+    std::vector<Definition> definitions;
+    CallGraph graph;
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        if (std::optional<Definition> definition = definition_at(tokens, index)) {
+            graph[definition->name];
+            // Past the parameters and the initializers: `member(x) {` there is no definition.
+            index = definition->body;
+            definitions.push_back(std::move(*definition));
+        }
+    }
+    for (const Definition& definition : definitions) {
+        for (std::size_t index = definition.begin; index < definition.end; ++index) {
+            if (graph.contains(tokens[index]) && refers_to_function(tokens, index)) {
+                graph[definition.name].insert(tokens[index]);
+            }
+        }
+    }
+    return graph;
+}
+
+[[nodiscard]] bool reaches_itself(const CallGraph& graph, const std::string& start) {
+    std::set<std::string> seen;
+    std::vector<std::string> waiting{start};
+    while (!waiting.empty()) {
+        const std::string name = std::move(waiting.back());
+        waiting.pop_back();
+        for (const std::string& callee : graph.at(name)) {
+            if (callee == start) {
+                return true;
+            }
+            if (seen.insert(callee).second) {
+                waiting.push_back(callee);
+            }
+        }
+    }
+    return false;
+}
+
+// The functions that can reach themselves and are not in the table, and those of the table that
+// cannot: the second shows a definition or a call that this scan did not read.
+[[nodiscard]] std::vector<std::string>
+recursion_problems(std::string_view source, std::span<const SuppressedFunction> rows) {
+    const CallGraph graph = call_graph(source);
+    std::vector<std::string> problems;
+    for (const auto& [name, callees] : graph) {
+        if (reaches_itself(graph, name) &&
+            !std::ranges::contains(rows, name, &SuppressedFunction::name)) {
+            problems.push_back(
+                std::format("{} can reach itself and is not in kSuppressedFunctions", name));
+        }
+    }
+    for (const SuppressedFunction& row : rows) {
+        const std::string name{row.name};
+        if (!graph.contains(name) || !reaches_itself(graph, name)) {
+            problems.push_back(std::format(
+                "{} is in kSuppressedFunctions and the call graph shows no way back to it", name));
+        }
+    }
+    return problems;
+}
+
+// The text of the parser: parser.cpp and the recovery scan that it calls.
+[[nodiscard]] std::optional<std::string> parser_sources() {
+    std::string text;
+    for (const char* file : {"parser.cpp", "parser_recovery.hpp", "parser_recovery.cpp"}) {
+        const std::optional<std::string> source =
+            read_repo_file(std::filesystem::path{"compiler/frontend"} / file);
+        if (!source.has_value()) {
+            return std::nullopt;
+        }
+        text += *source;
+    }
+    return text;
+}
+
+TEST(DepthInventory, EveryFunctionOfTheParserThatCanReachItselfIsInTheInventory) {
+    const std::optional<std::string> source = parser_sources();
+    ASSERT_TRUE(source.has_value());
+    const std::vector<std::string> problems =
+        recursion_problems(*source, nex::kSuppressedFunctions);
+    EXPECT_TRUE(problems.empty()) << listing(problems);
+    // The graph holds the functions that are not recursive too.
+    const CallGraph graph = call_graph(*source);
+    EXPECT_GT(graph.size(), 2 * nex::kSuppressedFunctions.size());
+    EXPECT_TRUE(graph.contains("parse_path"));
+    EXPECT_TRUE(graph.contains("Parser"));
+}
+
+// The parser's text with two functions that have no suppression and no row. The one calls itself,
+// and the other is called by parse_path and calls it back. Empty when the text could not be
+// planted.
+[[nodiscard]] std::string with_planted_recursion(std::string_view source) {
+    constexpr std::string_view kPaths = "    // ----- Paths -----\n";
+    constexpr std::string_view kFirst = "const Parsed<Token> first = expect_name();";
+    const std::string alone =
+        replaced(source, kPaths,
+                 "    int planted_alone(int left) {\n"
+                 "        return left > 0 ? planted_alone(left - 1) : 0;\n"
+                 "    }\n"
+                 "    void planted_partner() { static_cast<void>(parse_path(\n"
+                 "        PathEnd::whole)); }\n");
+    const std::string planted = replaced(
+        alone, kFirst, "planted_partner();\n        const Parsed<Token> first = expect_name();");
+    return source.contains(kPaths) && source.contains(kFirst) ? planted : std::string{};
+}
+
+// The negative control. The scan of the suppressions sees nothing wrong with the planted parser.
+TEST(DepthInventory, ARecursiveFunctionPlantedInTheParserWithNoSuppressionIsReported) {
+    const std::optional<std::string> source = parser_sources();
+    ASSERT_TRUE(source.has_value());
+    const std::string planted = with_planted_recursion(*source);
+    ASSERT_FALSE(planted.empty());
+    EXPECT_TRUE(check_inventory(planted, nex::kSuppressedFunctions, nex::kDepthSites).empty());
+    const std::vector<std::string> problems =
+        recursion_problems(planted, nex::kSuppressedFunctions);
+    EXPECT_EQ(problems.size(), 3U) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "planted_alone can reach itself")) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "planted_partner can reach itself")) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "parse_path can reach itself")) << listing(problems);
+}
+
+TEST(DepthInventoryGraph, TheCallsOfEveryKindOfDefinitionAreRead) {
+    constexpr std::string_view kSource = R"code(class P {
+    P(int x) noexcept : first_{make(x)}, second_(x) { start(); }
+    [[nodiscard]] static constexpr int make(int x) noexcept(true) { return x; }
+    void start() const { if (ready()) { helper<int, std::pair<a, b>>(); } }
+    auto ready() -> bool { return std::ranges::any_of(all_, &Parser::start); }
+    template <typename T, typename U> void helper() {
+        // planted_in_a_comment() and "make(1)" in a string are no calls
+        const char* text = "start()";
+        other_.make(1);
+    }
+};
+)code";
+    const CallGraph graph = call_graph(kSource);
+    const CallGraph expected{{"P", {"make", "start"}},
+                             {"helper", {"make"}},
+                             {"make", {}},
+                             {"ready", {"start"}},
+                             {"start", {"helper", "ready"}}};
+    EXPECT_EQ(graph, expected);
+    EXPECT_TRUE(reaches_itself(graph, "start"));
+    EXPECT_FALSE(reaches_itself(graph, "make"));
+}
+
+TEST(DepthInventoryGraph, ARowThatTheGraphShowsNoWayBackToIsReported) {
+    constexpr std::array kRows{
+        SuppressedFunction{.name = "parse_type", .bounded_by = DepthSite::type}};
+    EXPECT_TRUE(recursion_problems("int parse_type() { return parse_type(); }", kRows).empty());
+    EXPECT_TRUE(mentions(recursion_problems("int parse_type() { return 0; }", kRows),
+                         "parse_type is in kSuppressedFunctions and the call graph shows no way"));
 }
 
 }  // namespace

@@ -227,7 +227,17 @@ struct Rejected {
     std::size_t trailing_items = 0;
     // The syntax diagnostics, the first of which is at the offset of the row.
     std::size_t diagnostics = 1;
+    // The offset in the LF form just past the first diagnostic, when the row pins its end too. A
+    // line break token that ends there is one byte longer in the CR LF form.
+    std::optional<std::size_t> end = std::nullopt;
 };
+
+// The end of the diagnostic, when the row pins it.
+void expect_end_of_row(const nex::Diagnostic& diagnostic, const Rejected& row, Variant variant) {
+    if (row.end.has_value()) {
+        EXPECT_EQ(span_of(diagnostic).end, offset_in(row.source, *row.end, variant));
+    }
+}
 
 // The diagnostics of a rejected source: the first is NX0102 at the offset of the row, on the line
 // of the row.
@@ -238,6 +248,7 @@ void expect_rejection_diagnostic(const Parsed& parsed, const Rejected& row, Vari
     EXPECT_EQ(diagnostic.severity, nex::Severity::error);
     EXPECT_EQ(span_of(diagnostic).file, parsed.fixture.id);
     EXPECT_EQ(span_of(diagnostic).begin, offset_in(row.source, row.offset, variant));
+    expect_end_of_row(diagnostic, row, variant);
 }
 
 // The tree of a rejected source: the good items, one error declaration, and the items after it.
@@ -774,7 +785,8 @@ TEST(Parser, EveryRejectedTypeFormHasItsCodeOffsetAndLine) {
          .source = "type T = Result<void,\n    IoError\n>\n",
          .offset = where("type T = Result<void,\n    IoError\n>\n", "IoError\n", 7),
          .line = 2,
-         .good_items = 0},
+         .good_items = 0,
+         .end = where("type T = Result<void,\n    IoError\n>\n", "IoError\n", 8)},
         {.name = "two types",
          .source = "type T = u8 u8\n",
          .offset = where("type T = u8 u8\n", "u8 u8", 3),
@@ -814,6 +826,135 @@ TEST(Parser, EveryRejectedTypeFormHasItsCodeOffsetAndLine) {
     for (const Rejected& row : rows) {
         expect_rejected(row);
     }
+}
+
+// ----- The rejected lines of the reference -----
+
+// The text of the reference's block, comment and all: the > starts a line outside every bracket.
+constexpr std::string_view kBrokenAlias =
+    "type Bytes = View<u8             // rejected (NX0102): reported at this line. The break is "
+    "an NL here, and > cannot follow an NL\n>\n";
+
+TEST(Parser, TheClosingAngleOfTheReferenceOnItsOwnLineIsReportedAtTheLineThatItEnds) {
+    const std::size_t line_break = where(kBrokenAlias, "\n");
+    expect_rejected({.name = "the block of the reference",
+                     .source = std::string{kBrokenAlias},
+                     .offset = line_break,
+                     .line = 1,
+                     .good_items = 0,
+                     .end = line_break + 1});
+    expect_rejected({.name = "without its comment",
+                     .source = "type Bytes = View<u8\n>\n",
+                     .offset = where("type Bytes = View<u8\n>\n", "\n"),
+                     .line = 1,
+                     .good_items = 0,
+                     .end = where("type Bytes = View<u8\n>\n", "\n", 1)});
+}
+
+// No diagnostic, and the one item is a function.
+void expect_accepted_function(std::string_view source) {
+    for (const Variant variant : kVariants) {
+        SCOPED_TRACE(std::format("{} crlf={} bom={}", source, variant.crlf, variant.bom));
+        const Parsed parsed = parse_checked(with_variant(source, variant));
+        EXPECT_TRUE(parsed.result.diagnostics.empty());
+        ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+        EXPECT_TRUE(std::holds_alternative<nex::FnId>(item_at(parsed, 0).data));
+        EXPECT_EQ(parsed.result.parse_stats.error_regions, 0U);
+    }
+}
+
+// The other side of the same rule: inside ( the break is suppressed, so the > may start a line.
+TEST(Parser, AClosingAngleThatStartsALineInsideParenthesesIsAccepted) {
+    expect_accepted_function("fn f(x: View<u8\n>) { }\n");
+    expect_accepted_function(
+        "fn f(x: View<u8\n>) { }                         // accepted: the innermost open "
+        "bracket is (, so the break is suppressed\n");
+}
+
+// A rejected statement or match arm of a function: the function stays, and the statement that is
+// wrong is one recovery region.
+struct RejectedInBody {
+    std::string_view name;
+    std::string source;
+    // The first token that cannot continue the parse, in the LF form of the source.
+    std::size_t offset;
+    std::size_t end;
+    std::uint64_t line;
+};
+
+// The one diagnostic of the row: its code, its range and its line.
+void expect_body_diagnostic(const Parsed& parsed, const RejectedInBody& row, Variant variant) {
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
+    EXPECT_EQ(span_of(diagnostic).begin, offset_in(row.source, row.offset, variant));
+    EXPECT_EQ(span_of(diagnostic).end, offset_in(row.source, row.end, variant));
+    EXPECT_EQ(line_of(parsed, span_of(diagnostic).begin), row.line);
+}
+
+// The function of the row stays, with one recovery region.
+void expect_body_tree(const Parsed& parsed) {
+    ASSERT_EQ(tree_of(parsed).items().size(), 1U);
+    EXPECT_TRUE(std::holds_alternative<nex::FnId>(item_at(parsed, 0).data));
+    EXPECT_EQ(parsed.result.parse_stats.error_regions, 1U);
+}
+
+void expect_rejected_in_body(const RejectedInBody& row) {
+    for (const Variant variant : kVariants) {
+        SCOPED_TRACE(std::format("{} crlf={} bom={}", row.name, variant.crlf, variant.bom));
+        const Parsed parsed = parse_checked(with_variant(row.source, variant));
+        expect_body_diagnostic(parsed, row, variant);
+        expect_body_tree(parsed);
+    }
+}
+
+// The row of a source whose first wrong token is `token`, the first one at or after `after`.
+[[nodiscard]] RejectedInBody in_body(std::string_view name, std::string source,
+                                     std::string_view after, std::string_view token,
+                                     std::uint64_t line) {
+    const std::size_t from = where(source, after) + after.size();
+    const std::size_t offset = source.find(token, from);
+    EXPECT_NE(offset, std::string::npos) << name;
+    return RejectedInBody{.name = name,
+                          .source = std::move(source),
+                          .offset = offset,
+                          .end = offset + token.size(),
+                          .line = line};
+}
+
+TEST(Parser, TheMemberAccessLiteralsOfTheReferenceAreRejected) {
+    // `1.` is 1 then ., and the break after the . is suppressed: the } cannot be its name.
+    expect_rejected_in_body(
+        in_body("dot and no name", "fn f() {\n    let x = 1.\n}\n", "1.\n", "}", 3));
+    expect_rejected_in_body(
+        in_body("dot and no name on one line", "fn f() { let x = 1. }\n", "1.", "}", 1));
+    // `.5` is . then 5.
+    expect_rejected_in_body(
+        in_body("dot before a digit", "fn f() {\n    let y = .5\n}\n", "= .", "5", 2));
+}
+
+// In a match body a line that starts with . begins an arm, and this one has no =>. With an arm
+// after it, the break that ends the line is the wrong token. As the last arm no break comes before
+// the }, so the } is, on its own line.
+TEST(Parser, ALineThatStartsWithADotInAMatchBodyIsAnArmWithoutAnArrow) {
+    expect_rejected_in_body(in_body("with a following arm",
+                                    "fn f() {\n    match x {\n        .a => foo\n            "
+                                    ".bar()\n        .b => none\n    }\n}\n",
+                                    ".bar()", "\n", 4));
+    expect_rejected_in_body(in_body("as the last arm",
+                                    "fn f() {\n    match x {\n        .a => foo\n            "
+                                    ".bar()\n    }\n}\n",
+                                    ".bar()\n", "}", 5));
+}
+
+TEST(Parser, ThePatternFormsThatTheReferenceLeavesOutAreRejected) {
+    const auto arm = [](std::string_view pattern) {
+        return std::format("fn f() {{\n    match r {{\n        {} => 1\n    }}\n}}\n", pattern);
+    };
+    expect_rejected_in_body(in_body("or-pattern", arm(".ok(data) | .none"), ".ok(data) ", "|", 3));
+    expect_rejected_in_body(in_body("tuple", arm("(a, b)"), "match r {\n", "(", 3));
+    expect_rejected_in_body(in_body("guard", arm(".ok(x) if x > 0"), ".ok(x) ", "if", 3));
+    expect_rejected_in_body(in_body("list", arm("[first, ..rest]"), "match r {\n", "[", 3));
 }
 
 // ----- The split of >= -----
@@ -1403,6 +1544,7 @@ TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItSt
     const nex::FileId first = map.add("a.nex", "import a\n").value();
     const nex::ParseResult result = nex::parse(map, first).value();
     EXPECT_EQ(result.tree.file(), first);
+    nex_test::expect_valid_tree(map, first, result);
 
     const nex::FileId second = map.replace(first, "import b\n").value();
     ASSERT_NE(first, second);
@@ -1416,6 +1558,7 @@ TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItSt
     // The new revision parses on its own.
     const nex::ParseResult again = nex::parse(map, second).value();
     EXPECT_EQ(again.tree.file(), second);
+    nex_test::expect_valid_tree(map, second, again);
 }
 
 // A Span with the FileId and the offsets that a test expects.
@@ -1436,6 +1579,7 @@ TEST(SyntaxTree, TheSpansOfATreeOfALaterRevisionCarryItsFileIdAndItsRevision) {
     const nex::ParseResult result = nex::parse(map, second).value();
     const nex::SyntaxTree& tree = result.tree;
     ASSERT_EQ(tree.file(), second);
+    nex_test::expect_valid_tree(map, second, result);
     const nex::DeclNode& node = tree.decl(tree.items()[0]);
     expect_span_is(tree.span(node.span), second, 0U, 15U);
     const auto& import = std::get<nex::ImportDecl>(node.data);

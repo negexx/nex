@@ -115,6 +115,7 @@ void expect_lex_capped(const nex_test::Fixture& fixture, const nex::LexResult& a
 void expect_parse_capped(const nex_test::Fixture& fixture, const nex::ParseResult& all,
                          std::size_t limit) {
     const nex::ParseResult some = nex::parse(fixture.map, fixture.id, limit).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, some);
     EXPECT_EQ(nex_test::digest(some.tree), nex_test::digest(all.tree)) << "limit " << limit;
     if (all.tree.node_count() <= nex_test::kFullDumpNodeLimit) {
         const std::string_view source = fixture.map.text(fixture.id).value();
@@ -135,6 +136,7 @@ void expect_capped_at_every_limit(const std::string& text) {
             .value();
     const nex::ParseResult parsed =
         nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
     for (const std::size_t limit : limits_for(lexed.diagnostics.size())) {
         expect_lex_capped(fixture, lexed, limit);
     }
@@ -152,6 +154,7 @@ void expect_capped_at_small_limits(const std::string& text) {
             .value();
     const nex::ParseResult parsed =
         nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
     for (const std::size_t limit : {std::size_t{1}, std::size_t{3}}) {
         expect_lex_capped(fixture, lexed, limit);
         expect_parse_capped(fixture, parsed, limit);
@@ -225,10 +228,12 @@ TEST(DiagnosticLimit, TheDefaultIsOneThousand) {
     const nex::ParseResult all = nex::parse(at.map, at.id).value();
     ASSERT_EQ(all.diagnostics.size(), 1000U);
     EXPECT_EQ(all.diagnostics.back().code, nex::kUnexpectedToken);
+    nex_test::expect_valid_tree(at.map, at.id, all);
 
     const nex_test::Fixture over = nex_test::make_fixture(repeated("const = 1\n", 1001));
     const nex::ParseResult some = nex::parse(over.map, over.id).value();
     ASSERT_EQ(some.diagnostics.size(), 1001U);
+    nex_test::expect_valid_tree(over.map, over.id, some);
     const nex::Diagnostic& note = some.diagnostics.back();
     EXPECT_EQ(note.code, nex::kErrorsNotReported);
     EXPECT_EQ(note.severity, nex::Severity::note);
@@ -254,6 +259,7 @@ TEST(DiagnosticLimit, ZeroKeepsEveryDiagnostic) {
     const nex::ParseResult all =
         nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
     EXPECT_EQ(all.diagnostics.size(), 6000U);
+    nex_test::expect_valid_tree(fixture.map, fixture.id, all);
     const nex::LexResult lexed =
         nex::lex(fixture.map, fixture.id,
                  nex::LexOptions{.max_diagnostics = nex::kNoDiagnosticLimit})
@@ -281,6 +287,7 @@ TEST(DiagnosticLimit, AnEarlierSyntaxDiagnosticFoundLaterTakesThePlaceOfALaterOn
         "fn f() {\n    1 + (a catch {\n        let\n        let\n        let\n    })\n}\n");
     const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id, 1).value();
     ASSERT_EQ(parsed.diagnostics.size(), 2U);
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
     EXPECT_EQ(parsed.diagnostics[0].code, nex::kExpressionStatement);
     EXPECT_EQ(begin_of(parsed.diagnostics[0]), 13U);
     EXPECT_EQ(parsed.diagnostics[1].code, nex::kErrorsNotReported);

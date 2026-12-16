@@ -9,6 +9,7 @@
 #include "frontend/parser.hpp"
 #include "generated_inputs.hpp"
 #include "measure_core.hpp"
+#include "parse_fixture.hpp"
 #include "source_fixture.hpp"
 #include "support/source_map.hpp"
 
@@ -290,6 +291,7 @@ TEST(MeasureRun, TheTextIsTheTerminalFormAndTheJsonIsTheDocument) {
     const nex_test::Fixture fixture = nex_test::make_fixture(*input);
     const auto parsed = nex::parse(fixture.map, fixture.id);
     ASSERT_TRUE(parsed.has_value());
+    nex_test::expect_valid_tree(fixture.map, fixture.id, *parsed);
     const std::string text = nex_test::render_of(fixture.map, parsed->diagnostics, Phase::text);
     const std::string json = nex_test::render_of(fixture.map, parsed->diagnostics, Phase::json);
     EXPECT_TRUE(json.starts_with('{'));

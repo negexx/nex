@@ -449,6 +449,7 @@ TEST(LexerRecovery, TheOptionDefaultsToOnAndTheCountReachesParseStats) {
     EXPECT_NE(on.tokens, off.tokens);
     const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id).value();
     EXPECT_EQ(parsed.lex_stats.recovery_breaks, 1U);
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
 }
 
 // ----- Token soups: what holds for any input -----

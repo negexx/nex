@@ -625,10 +625,11 @@ void expect_agrees_in_context(std::string_view before, std::string_view body,
         << "context: " << before << "..." << after << " body: " << hex(body);
 }
 
-// body has no LF or CR. It is checked in a line comment, in code (after a space), in a block
-// comment, where the lexer reads the same bytes by different paths, in a string literal, after an
-// unknown escape (the string's own problem, which must not hide the byte), and in a character
-// literal. A string body with a quote or backslash, and a quote body with a quote, would end the
+// body is checked in a line comment, in code (after a space), in a block comment, where the lexer
+// reads the same bytes by different paths, in a string literal, after an unknown escape (the
+// string's own problem, which must not hide the byte), and in a character literal. A line break in
+// the body ends the line comment and leaves a string unterminated, and what follows it is read as
+// code. A string body with a quote or backslash, and a quote body with a quote, would end the
 // literal early, so those bodies are not wrapped.
 void expect_agrees_with_the_oracle(std::string_view body) {
     expect_agrees_in_context("//", body, "");
@@ -645,9 +646,6 @@ void expect_agrees_with_the_oracle(std::string_view body) {
 
 TEST(Lexer, UtfOracleEveryOneByteInput) {
     for (int first = 0; first < 256; ++first) {
-        if (first == '\n' || first == '\r') {
-            continue;
-        }
         const std::string body{static_cast<char>(first)};
         expect_agrees_with_the_oracle(body);
     }
@@ -656,9 +654,6 @@ TEST(Lexer, UtfOracleEveryOneByteInput) {
 TEST(Lexer, UtfOracleEveryTwoByteInput) {
     for (int first = 0; first < 256; ++first) {
         for (int second = 0; second < 256; ++second) {
-            if (first == '\n' || first == '\r' || second == '\n' || second == '\r') {
-                continue;
-            }
             const std::string body{static_cast<char>(first), static_cast<char>(second)};
             expect_agrees_with_the_oracle(body);
         }

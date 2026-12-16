@@ -28,6 +28,7 @@
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
+#include "parse_fixture.hpp"
 #include "source_fixture.hpp"
 #include "storage_workloads.hpp"
 #include "support/diagnostic.hpp"
@@ -115,10 +116,11 @@ TEST(AllocCounter, CountsEveryFormOfNewAndDeleteAndTheLiveBytes) {
 [[nodiscard]] std::uint64_t parse_allocations(std::string text, std::size_t limit) {
     const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
     const nex_test::AllocStats before = nex_test::alloc_stats();
-    {
-        const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id, limit).value();
-    }
-    return nex_test::alloc_stats().allocations - before.allocations;
+    const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id, limit).value();
+    const std::uint64_t allocations = nex_test::alloc_stats().allocations - before.allocations;
+    // After the count: the check allocates.
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
+    return allocations;
 }
 
 constexpr std::size_t kFewErrors = 2000;
@@ -178,6 +180,8 @@ TEST(DiagnosticStorage, ALongListIsNotHeldTwice) {
     });
     const std::int64_t growing = nex_test::alloc_stats().peak_live_bytes - held;
     EXPECT_LT(parsing, growing + kSlack);
+    // After both measurements: the check allocates.
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
 }
 
 // ----- The structural digest -----
@@ -187,6 +191,7 @@ TEST(DiagnosticStorage, ALongListIsNotHeldTwice) {
 [[nodiscard]] std::uint64_t digest_of_text(std::string text) {
     const nex_test::Fixture fixture = nex_test::make_fixture(std::move(text));
     const nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, result);
     return nex_test::digest(result.tree);
 }
 
@@ -297,6 +302,8 @@ struct Measurement {
     measured.items = result.tree.items().size();
     measured.regions = result.parse_stats.error_regions;
     measured.diagnostic_bytes = diagnostic_bytes_of(result.diagnostics);
+    // After every measurement: the check allocates.
+    nex_test::expect_valid_tree(fixture.map, fixture.id, result);
     return measured;
 }
 

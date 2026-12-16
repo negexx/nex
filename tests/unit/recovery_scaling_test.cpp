@@ -64,8 +64,7 @@ struct Cost {
 };
 
 // Texts of at most this many tokens are parsed with parse_checked (every validator, and two parses
-// that must agree); the largest are parsed once, since the validators are the same code and their
-// time is the larger part of the test.
+// that must agree); the largest are parsed once, and their tree is checked with validate_syntax.
 constexpr std::uint64_t kCheckedTokens = 12000;
 
 [[nodiscard]] Cost cost_of(std::string text) {
@@ -75,7 +74,10 @@ constexpr std::uint64_t kCheckedTokens = 12000;
         if (tokens <= kCheckedTokens) {
             return nex_test::parse_checked(std::move(text)).result;
         }
-        return nex::parse(counted.map, counted.id, nex::kNoDiagnosticLimit).value();
+        nex::ParseResult once =
+            nex::parse(counted.map, counted.id, nex::kNoDiagnosticLimit).value();
+        nex_test::expect_valid_tree(counted.map, counted.id, once);
+        return once;
     }();
     return Cost{.tokens = tokens,
                 .steps = result.parse_stats.cursor_steps,

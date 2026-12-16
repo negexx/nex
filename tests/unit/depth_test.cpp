@@ -547,6 +547,109 @@ TEST(DepthMixed, AMixThatIsTooDeepLeavesTheCounterAtZero) {
     }
 }
 
+// ----- The statements that no frame of depth_nests.hpp writes -----
+
+// A statement that holds an expression, opened as far as that expression, whose guard is taken
+// here. These are not frames of kFrames: a frame added there would change the mix of every seed.
+struct StatementForm {
+    std::string_view name;
+    std::string_view open;
+    std::string_view close;
+    // Whether a statement of the tree is one of this form.
+    bool (*is_one)(const nex::StmtData& data);
+};
+
+template <typename Alternative> [[nodiscard]] bool holds(const nex::StmtData& data) {
+    return std::holds_alternative<Alternative>(data);
+}
+
+constexpr std::array kStatementForms{
+    StatementForm{.name = "throw", .open = "throw ", .close = "", .is_one = holds<nex::Throw>},
+    StatementForm{.name = "discard", .open = "_ = ", .close = "", .is_one = holds<nex::Discard>},
+    StatementForm{
+        .name = "const", .open = "const c = ", .close = "", .is_one = holds<nex::ConstStmt>},
+    StatementForm{.name = "comptime assert",
+                  .open = "comptime assert(",
+                  .close = ")",
+                  .is_one = holds<nex::ComptimeAssert>},
+};
+
+struct StatementNest {
+    Nest nest;
+    std::size_t statements = 0;
+};
+
+// `fn f() { throw x catch { throw x catch { } } }`, with the statement of the form: the body is a
+// level, and then each statement's expression and each catch's block are one. A shifted nest has
+// one bare block in the body first, so the other of the two is the one past the limit.
+[[nodiscard]] StatementNest statement_nest(const StatementForm& form, std::size_t levels,
+                                           bool shifted) {
+    StatementNest made{.nest = nex_test::start_nest(Root::function)};
+    if (shifted) {
+        nex_test::block_statement(made.nest);
+    }
+    Context context = Context::statement;
+    while (made.nest.live < levels) {
+        if (context == Context::statement) {
+            nex_test::wrap(made.nest, form.open, form.close);
+            ++made.statements;
+            context = Context::expression;
+        } else {
+            nex_test::catch_block(made.nest);
+            context = Context::statement;
+        }
+    }
+    made.nest = nex_test::end_nest(std::move(made.nest), context);
+    return made;
+}
+
+[[nodiscard]] std::size_t statements_of(const nex::SyntaxTree& tree, const StatementForm& form) {
+    std::size_t found = 0;
+    for (std::uint32_t index = 0; index < tree.stmt_count(); ++index) {
+        found += form.is_one(tree.stmt(nex::StmtId{.index = index}).data) ? 1U : 0U;
+    }
+    return found;
+}
+
+// A nest at or under the limit: it fits, and the tree holds a statement of the form for each one
+// written, so the parser went through the function of that statement at every one of them.
+void expect_statement_nest_fits(const StatementForm& form, std::size_t levels, bool shifted) {
+    const StatementNest made = statement_nest(form, levels, shifted);
+    const std::string label = std::format("{} at {} shifted={}", form.name, levels, shifted);
+    EXPECT_EQ(made.nest.peak, levels) << label;
+    expect_fits(made.nest, Root::function, label);
+    const Parsed parsed = parse_checked(made.nest.source);
+    EXPECT_GT(made.statements, levels / 4) << label;
+    EXPECT_EQ(statements_of(parsed.result.tree, form), made.statements) << label;
+}
+
+TEST(DepthStatements, EachStatementAccepts255And256LevelsAndRejectsTheNext) {
+    for (const StatementForm& form : kStatementForms) {
+        std::array<bool, nex_test::kSiteCount> overflowed{};
+        for (const bool shifted : {false, true}) {
+            expect_statement_nest_fits(form, kLimit - 1, shifted);
+            expect_statement_nest_fits(form, kLimit, shifted);
+            const Nest over = statement_nest(form, kLimit + 1, shifted).nest;
+            expect_too_deep(over, std::format("{} at 257 shifted={}", form.name, shifted));
+            if (over.over_site.has_value()) {
+                overflowed.at(nex_test::site_index(*over.over_site)) = true;
+            }
+        }
+        // The 257th guard is that of the statement's expression in one nest, and that of the catch
+        // block in the other.
+        EXPECT_TRUE(overflowed.at(nex_test::site_index(nex::DepthSite::expression))) << form.name;
+        EXPECT_TRUE(overflowed.at(nex_test::site_index(nex::DepthSite::block))) << form.name;
+    }
+}
+
+TEST(DepthStatements, EachStatement100000LevelsDeepIsOneNestingErrorAndNoCrash) {
+    for (const StatementForm& form : kStatementForms) {
+        const Nest nest = statement_nest(form, 100000, false).nest;
+        EXPECT_EQ(nest.peak, 100000U);
+        expect_too_deep(nest, std::format("{} at 100000", form.name));
+    }
+}
+
 // ----- Chains and lists are loops -----
 
 constexpr std::size_t kTerms = 100000;

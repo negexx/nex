@@ -197,6 +197,7 @@ add_executable(nex_frontend_measure_timing measure_frontend.cpp program_generato
 target_link_libraries(nex_frontend_measure_timing PRIVATE nex_frontend nex_options)
 nex_add_frontend_test(measure_frontend_test measure_frontend_test.cpp program_generator.cpp
     alloc_counter.cpp)
+target_link_libraries(measure_frontend_test PRIVATE nex_syntax_test_support)
 
 # The exit status of the harness: 0 when it measures, 2 for a usage error. No test times anything.
 add_test(NAME NexFrontendMeasure.OneRunExitsZeroAndPrintsItsConfig

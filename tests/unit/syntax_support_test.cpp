@@ -1280,6 +1280,18 @@ TEST(CheckParse, AWideTreeThatDiffersIsCaughtByItsDigest) {
                             "two parses of the same text give different trees");
 }
 
+// The negative control of expect_valid_tree: a tree with a node past the end of the text.
+TEST(CheckParse, ATreeThatATestParsedItselfAndThatIsInvalidIsReported) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("type T = u8\n");
+    nex::ParseResult result = nex::parse(fixture.map, fixture.id).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, result);
+    nex::SyntaxTree tree{fixture.id};
+    tree.add_item(
+        tree.add(nex::DeclNode{.span = nex_test::range_in(0, 4000), .data = nex::ErrorDecl{}}));
+    result.tree = std::move(tree);
+    EXPECT_NONFATAL_FAILURE(nex_test::expect_valid_tree(fixture.map, fixture.id, result), "4000");
+}
+
 // ----- Expressions (step 5): hand-built trees of every node -----
 
 // One expression node of a hand-built tree, with its offsets.

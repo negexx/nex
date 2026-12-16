@@ -104,6 +104,16 @@ inline void expect_no_problems(const std::vector<std::string>& problems) {
     ADD_FAILURE() << listing;
 }
 
+// The tree of a parse of the file's current text, checked with validate_syntax: for a tree that a
+// test parses itself and that check_parse does not see. Not to be called in a measured region, as
+// it lexes the text again and allocates.
+inline void expect_valid_tree(const nex::SourceMap& map, nex::FileId file,
+                              const nex::ParseResult& result) {
+    const std::string_view source = map.text(file).value();
+    const std::vector<nex::Token> tokens = nex::lex(map, file).value().tokens;
+    expect_no_problems(validate_syntax(result.tree, source, tokens, file));
+}
+
 // Parses the text with parse_once, twice, and checks it: the two parses must agree (see
 // expect_same_parse), and the first tree and its diagnostics must pass validate_syntax and
 // validate_diagnostics. The first result is returned. Every parser test goes through parse_checked,

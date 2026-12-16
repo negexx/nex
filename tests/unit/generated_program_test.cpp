@@ -30,6 +30,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "frontend/token.hpp"
 #include "grammar_productions.hpp"
+#include "parse_fixture.hpp"
 #include "parse_properties.hpp"
 #include "program_generator.hpp"
 #include "program_mutator.hpp"
@@ -160,6 +161,7 @@ void observe(std::string text, Observed& observed) {
         ++observed.tokens.at(index_of_kind(token.kind));
     }
     const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id).value();
+    nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
     const nex::SyntaxTree& tree = parsed.tree;
     const auto tally = [&observed](std::uint32_t count, const auto& node_at) {
         for (std::uint32_t index = 0; index < count; ++index) {
