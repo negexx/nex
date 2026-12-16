@@ -265,3 +265,5 @@ Times are medians over `runs`; spread is (max - min) / median in percent. MiB/s 
 | gcc | nested-failure | 256 | 31 | 26107 | 19542 | 4 | 0.381 (14) | 16.627 (11) | 65.3 | 1.5 | 1.34 | 6526.75 | 330 | 965156 | 6.1 |
 
 Ruling 16: the plan asks for the median of at least 7 runs; the 100 MB program was measured with 3 and the workloads of 1,000,000 error regions with 5 — each run takes seconds and the spreads were 2% to 19% — a rerun with 7 if the figures are ever compared closely.
+Converge (audit at 9d0b546, Sonnet, read only): 15 of 24 criteria pass, 9 partial (3, 5, 7, 13, 14, 15, 16, 21, 23), none fail; no product defect found.
+Ruling 17: the partial criteria become plan step 16 (tests), a record of the cpp-style review checklist (criterion 21) and completed measurement records (criteria 15 and 23) — a partial criterion is not a pass — about an hour of work.
