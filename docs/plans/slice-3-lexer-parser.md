@@ -213,8 +213,15 @@ Amendment to the 4a' pass rule (maintainer, 15 December 2026, after the 4a' resu
    Files: Modify the ledger and `docs/decisions/0010-syntax-tree-and-recovery.md`.
    Interface: none.
    Reuse: `nex_frontend_measure`, `nex_frontend_measure_timing`, `measure_frontend.ps1`, `nex_keyword_lookup_experiment`.
-   Blocked by: 18.   Complexity: medium (run by the orchestrator: no code).
+   Blocked by: 18, 20.   Complexity: medium (run by the orchestrator: no code).
    Check: every row of the record has machine, compiler, command and at least 7 samples, on the three release presets, the call chain families included; older figures are marked as working notes.
+
+20. **Fix the findings of the Codex branch review.**
+   Files: Modify `compiler/frontend/parser.cpp`, `parser_recovery.{hpp,cpp}` and the tests in `tests/unit/` (with `CMakeLists.txt`).
+   Interface: none public. A range subscript is not an assignment target (NX0102); an unclosed import list, match or struct literal at module level, a call or array with a missing closer in a function, and `test` at the start of a line after an open constant no longer take the declarations that follow.
+   Reuse: `Body` and `ends_body_here` of `parser.cpp`, the braced-item region of `parser_recovery.cpp`.
+   Blocked by: 18.   Complexity: high.
+   Check: a failing test per finding first, in LF and CRLF, with its valid-program controls; three debug presets, `format-check`, `tidy` on the changed files; then a review of the diff.
 
 ## Criteria map
 
