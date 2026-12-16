@@ -53,11 +53,35 @@ A file is at most 4294967295 bytes, so `offset` is at most 4294967295. `line` an
 }
 ```
 
+A file with a syntax error gets the same shape. This is the document for a file whose second line is `const = 2`:
+
+```json
+{
+  "schema_version": 1,
+  "diagnostics": [
+    {
+      "code": "NX0102",
+      "severity": "error",
+      "message": "expected a name, found `=`",
+      "location": {
+        "path": "src/a.nex",
+        "range": {
+          "start": { "offset": 18, "line": 2, "column": 7 },
+          "end": { "offset": 19, "line": 2, "column": 8 }
+        }
+      },
+      "related": [],
+      "help": null
+    }
+  ]
+}
+```
+
 - `schema_version` is the integer 1. Any change to the shape of the document, including an added field, makes it 2. A client compares it for equality and refuses a version it does not know.
 - Every object has exactly the members the schema lists. `related` is always an array and `help` is always present, as a string or `null`.
 - `location.path` is the path as the user gave it, or `null` when the span could not be resolved. `location.range` is `null` when the diagnostic is about a file as a whole (an unreadable file) or when the span could not be resolved. The schema requires `range` to be `null` whenever `path` is `null`.
 - Strings are valid UTF-8. A byte in a message or path that is not valid UTF-8 is written as U+FFFD, and the characters below U+0020 and DEL are escaped, so the document is always valid JSON. Other characters, C1 controls and bidirectional controls included, are written as they are: JSON is data, and a tool that shows a string from it on a terminal must sanitise it as the text form does.
-- Diagnostics are listed in the order the checker reports them. A check with no problems gives `"diagnostics": []`.
+- Diagnostics are listed in the order the checker reports them. For a file that was read, that is ascending order of the start offset of the primary range, with a lexical diagnostic before a syntax diagnostic at the same offset, and the same input always gives the same order. The one exception is the `NX0105` note of the [diagnostic limit](#diagnostic-limit): it is last, and it points at the first diagnostic that was left out, so its offset is not before any other. A check with no problems gives `"diagnostics": []`.
 
 ## Text
 
@@ -83,7 +107,7 @@ A long line is shown through a window: the 80 cells before the range, the range,
 
 ## `nex check`
 
-`nex check [--json] <file>` reads one file and reports its diagnostics.
+`nex check [--json] [--max-errors=<n>] <file>` reads one file, parses it and reports its diagnostics.
 
 | Part | Behaviour |
 |---|---|
@@ -91,11 +115,20 @@ A long line is shown through a window: the 80 cells before the range, the range,
 | Standard error | Without `--json`, the text of every diagnostic. A usage error message and the usage line. An internal failure message (`nex: internal error: <what>`, `nex: cannot set binary mode on the standard streams` or `nex: cannot write the JSON document`). Nothing else |
 | Exit status | `0` when no diagnostic has severity `error`, `1` when one does, `2` for a usage error, `70` for an internal failure (an exception reaches `main`, a write to standard output or error fails, or binary mode cannot be set). A usage error and an internal failure write no JSON document |
 
-Arguments are exactly `nex check <file>` or `nex check --json <file>`. Any other form is a usage error: a missing command, an unknown command, no file, more than one file, `--json` twice, `--json` after the file, or any other argument that starts with `-`, so a file called `-x` is written `./-x` (there is no `--` terminator in slice 2). The path is passed through as given and is the `path` of the diagnostics.
+The arguments are `nex check`, the options, then the file. The options are `--json` and `--max-errors=<n>`, in either order, each at most once, and both before the file. `<n>` is the [diagnostic limit](#diagnostic-limit): decimal digits, `0` for none. Any other form is a usage error: a missing command, an unknown command, no file, more than one file, an option twice, an option after the file, a value of `--max-errors` that is empty, is not decimal digits or does not fit the host's `size_t`, or any other argument that starts with `-` (`--max-errors <n>` with a space included), so a file called `-x` is written `./-x` (there is no `--` terminator in slice 2). The path is passed through as given and is the `path` of the diagnostics.
 
 Known limit on Windows in slice 2: the path argument is read through the process's ANSI code page, by an explicit conversion (`MultiByteToWideChar` with `CP_ACP` and `MB_ERR_INVALID_CHARS`, in `nex::native_path`), so it is the same under the MSVC standard library and libstdc++. A byte that the page cannot map makes the file unreadable and gives NX0001, with the system's reason. The `path` in a diagnostic is always the argument bytes, never the converted text. A path with a character outside the active code page cannot be given at all, because the argument itself was already rewritten when the process started. Giving `nex.exe` a UTF-8 code page manifest is the planned fix and is not part of slice 2. The reason text of NX0001 is the operating system's own message and may not be UTF-8 on Windows. Bytes that are not valid UTF-8 in either are shown as U+FFFD.
 
-In slice 2 the checker only reads the file and checks that it is valid UTF-8, so the document is empty for a readable, well-formed file.
+Since slice 3 the checker lexes and parses the file after it has read it. One run gives one document or one text, whatever the number of problems: the lexical and syntax diagnostics of the file, NX0101 to NX0104, in the order above and up to the [diagnostic limit](#diagnostic-limit), and a recovered syntax error does not hide the diagnostics after it (a region of the file that failed to parse gets at most one syntax diagnostic, never one per token; one mistake can still give more than one diagnostic, because the recovery has known limits). A file that could not be read (NX0001) or is too large (NX0002) is not parsed and gets that one diagnostic. The exit status is `1` when a diagnostic has severity `error`, as the table above says, so a syntax error exits `1` in both forms, and `0` when none has. A file that gives `0` is a syntactically valid Nex module and nothing more: there is no semantic checking yet, so a name that is not declared, a type that does not fit and an ownership error are not reported until later slices add them, and the document of such a file is still empty.
+
+## Diagnostic limit
+
+A file that is wrong in every byte would otherwise give one diagnostic for each, so the checker keeps a limited number of lexical and syntax diagnostics: 1,000 unless `--max-errors=<n>` says otherwise, and `0` means no limit. The limit is a limit of this compiler and not a rule of the language. It was added with slice 3, and it changes neither the shape of the document nor `schema_version`.
+
+- The ones kept are the first `n` in the order above, so the ones with the lowest start offsets, lexical and syntax counted together.
+- When some are left out, one more diagnostic is last: code `NX0105`, severity `note`, message `N further errors were not reported` (`1 further error was not reported` for one), with the primary range of the first diagnostic left out. When none is left out there is no such note, so a file with exactly `n` diagnostics has none.
+- The limit changes nothing else: the file is lexed and parsed to its end, and the exit status is the same, because a limit of one or more keeps at least one error.
+- `NX0001` and `NX0002` are not counted: each is the only diagnostic of its run.
 
 ## Source input errors
 
@@ -106,4 +139,4 @@ These are the group 00 codes of the [registry](diagnostic-codes.md).
 | NX0001 | The file does not exist, is a directory, is not a regular file or cannot be read | The path as given, no range | `cannot read <path>: <reason>`, where the reason is the operating system's text, the literal `the file ended before its measured size` when a read stops short of the size taken before it (the file changed or an I/O error cut the read), or the literal `not a regular file` for a device, FIFO or socket that the driver sees as one (a device name such as `NUL` on Windows can instead give the operating system's own text) |
 | NX0002 | The file is 4 GiB or more, so a byte offset would not fit 32 bits | The path as given, no range | `<path> is too large: <size> bytes, the limit is 4294967295` |
 
-Malformed UTF-8 in a file that was read is NX0101, reported at the lead byte of the first ill-formed sequence (or at the stray byte itself), with a range of one byte. Slice 3's lexer reports the same code at the same place, and `nex check` stops reporting it from the source reader once the lexer does. `corpus_lint` and the conformance runner match a diagnostic by code and line only, never by message.
+Malformed UTF-8 in a file that was read is NX0101, reported at the lead byte of the first ill-formed sequence (or at the stray byte itself), with a range of one byte, and only for that first one: the file gets one invalid-UTF-8 diagnostic, whether the byte is in code, in a comment or in a string. NX0101 also covers every other malformed token (a bad digit separator, an unterminated string and so on), and each of those is its own diagnostic. Since slice 3 the lexer reports it, at the same place as the slice 2 reader did; the driver no longer checks the bytes itself. The syntax codes NX0102, NX0103 and NX0104 are in the [registry](diagnostic-codes.md). `corpus_lint` and the conformance runner match a diagnostic by code and line only, never by message.

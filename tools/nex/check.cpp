@@ -1,15 +1,17 @@
 #include "nex/check.hpp"
 
+#include "frontend/diagnostic_list.hpp"
+#include "frontend/parser.hpp"
 #include "nex/native_path.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"
 #include "support/text_render.hpp"
-#include "support/utf8.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -18,6 +20,7 @@
 #include <fstream>
 #include <ios>
 #include <istream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,20 +44,37 @@ constexpr int kUsageStatus = 2;
 constexpr std::string_view kEndedEarlyReason{"the file ended before its measured size"};
 
 // The last line of every usage error.
-constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
+constexpr std::string_view kUsageLine{"usage: nex check [--json] [--max-errors=<n>] <file>\n"};
+
+// The option that sets the most diagnostics to report, up to its value.
+constexpr std::string_view kMaxErrorsOption{"--max-errors="};
 
 // The bytes asked of the stream at a time. A read stops at most one chunk beyond the limit.
 constexpr std::size_t kChunkBytes = 64UZ * 1024UZ;
 
-// The arguments of one check: the file, and whether the JSON document is wanted. The path is a view
-// of an argument, so a Request is valid only while the arguments it was parsed from are.
+// The arguments of one check: the file, whether the JSON document is wanted, and the most
+// diagnostics to report. The path is a view of an argument, so a Request is valid only while the
+// arguments it was parsed from are.
 struct Request {
     std::string_view path;
     bool json = false;
+    std::size_t max_errors = kDefaultMaxDiagnostics;
 };
 
-// Parses the arguments after the program name: check, then --json or nothing, then the file. Any
-// other arrangement fails with the reason, as one sentence.
+// The value of --max-errors: decimal digits only, of a number that std::size_t holds.
+[[nodiscard]] std::optional<std::size_t> count_of(std::string_view text) noexcept {
+    std::size_t value = 0;
+    const char* const end = std::to_address(text.end());
+    const auto [stop, error] = std::from_chars(std::to_address(text.begin()), end, value);
+    if (error != std::errc{} || stop != end) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// Parses the arguments after the program name: check, then the options --json and
+// --max-errors=<n> in either order, each at most once, then the file. Any other arrangement fails
+// with the reason, as one sentence.
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     if (args.empty()) {
@@ -65,6 +85,7 @@ parse_request(std::span<const std::string_view> args) {
     }
     Request request;
     std::optional<std::string_view> path;
+    std::optional<std::size_t> max_errors;
     for (const std::string_view argument : args.subspan(1)) {
         if (argument == "--json") {
             if (request.json) {
@@ -74,6 +95,18 @@ parse_request(std::span<const std::string_view> args) {
                 return std::unexpected("--json must come before the file");
             }
             request.json = true;
+        } else if (argument.starts_with(kMaxErrorsOption)) {
+            if (max_errors) {
+                return std::unexpected("--max-errors given more than once");
+            }
+            if (path) {
+                return std::unexpected("--max-errors must come before the file");
+            }
+            const std::string_view value = argument.substr(kMaxErrorsOption.size());
+            max_errors = count_of(value);
+            if (!max_errors) {
+                return std::unexpected(std::format("invalid value for --max-errors: '{}'", value));
+            }
         } else if (argument.starts_with('-')) {
             return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
@@ -86,6 +119,7 @@ parse_request(std::span<const std::string_view> args) {
         return std::unexpected("missing file");
     }
     request.path = *path;
+    request.max_errors = max_errors.value_or(kDefaultMaxDiagnostics);
     return request;
 }
 
@@ -111,19 +145,6 @@ parse_request(std::span<const std::string_view> args) {
         .severity = Severity::error,
         .message = std::format("{} is too large: {} bytes, the limit is {}", path, size, limit),
         .primary = PathOnly{.path = std::string(path)},
-        .related = {},
-        .help = std::nullopt,
-    };
-}
-
-// The NX0101 diagnostic for the lead byte of an ill-formed sequence: a range of one byte.
-[[nodiscard]] Diagnostic malformed_utf8(FileId file, std::size_t offset) {
-    const auto begin = static_cast<std::uint32_t>(offset);
-    return Diagnostic{
-        .code = codes::kMalformedToken,
-        .severity = Severity::error,
-        .message = "invalid UTF-8 byte sequence",
-        .primary = Span{.file = file, .begin = begin, .end = begin + 1U},
         .related = {},
         .help = std::nullopt,
     };
@@ -163,10 +184,25 @@ struct CheckedFile {
     std::vector<Diagnostic> diagnostics;
 };
 
+// The NX0001 or NX0002 diagnostic for a read that did not give the text.
+[[nodiscard]] Diagnostic read_failure(std::string_view path, const ReadError& error,
+                                      std::uintmax_t limit) {
+    if (const auto* too_big = std::get_if<TextTooLarge>(&error)) {
+        return too_large(path, too_big->size, limit);
+    }
+    if (std::holds_alternative<TextEndedEarly>(error)) {
+        return cannot_read(path, kEndedEarlyReason);
+    }
+    return cannot_read(path, std::get<std::error_code>(error).message());
+}
+
 // Checks the text of an open file whose size was measured as size bytes: a file larger than limit
-// bytes is reported without being read, and a text that is not valid UTF-8 is NX0101.
+// bytes is reported without being read, and the text of one that is read is parsed, so its
+// diagnostics are the lexical and syntax diagnostics of the parser, in ascending order of offset,
+// at most max_errors of them and then the parser's note.
 [[nodiscard]] CheckedFile check_text(std::string_view path, std::istream& input,
-                                     std::uintmax_t size, std::uintmax_t limit) {
+                                     std::uintmax_t size, std::uintmax_t limit,
+                                     std::size_t max_errors) {
     CheckedFile checked;
     if (size > limit) {
         checked.diagnostics.push_back(too_large(path, size, limit));
@@ -174,24 +210,14 @@ struct CheckedFile {
     }
     std::expected<std::string, ReadError> text = read_bounded(input, size, limit);
     if (!text) {
-        if (const auto* too_big = std::get_if<TextTooLarge>(&text.error())) {
-            checked.diagnostics.push_back(too_large(path, too_big->size, limit));
-        } else if (std::holds_alternative<TextEndedEarly>(text.error())) {
-            checked.diagnostics.push_back(cannot_read(path, kEndedEarlyReason));
-        } else {
-            const std::error_code& io_error = std::get<std::error_code>(text.error());
-            checked.diagnostics.push_back(cannot_read(path, io_error.message()));
-        }
+        checked.diagnostics.push_back(read_failure(path, text.error(), limit));
         return checked;
     }
-    // Only a diagnostic needs an indexed snapshot. A caller may set a limit above the offset
-    // bound, so enforce that bound even when the file has no UTF-8 error.
+    // A caller may set a limit above the offset bound, so enforce that bound before the text is
+    // indexed.
     const std::size_t text_size = text->size();
-    const std::optional<std::size_t> invalid = first_invalid_utf8(*text);
-    if (!invalid) {
-        if (auto oversized = too_large_diagnostic(path, text_size)) {
-            checked.diagnostics.push_back(std::move(*oversized));
-        }
+    if (auto oversized = too_large_diagnostic(path, text_size)) {
+        checked.diagnostics.push_back(std::move(*oversized));
         return checked;
     }
     const std::expected<FileId, SourceError> id =
@@ -200,13 +226,20 @@ struct CheckedFile {
         checked.diagnostics.push_back(too_large(path, text_size, kSourceSizeLimit));
         return checked;
     }
-    checked.diagnostics.push_back(malformed_utf8(*id, *invalid));
+    std::expected<ParseResult, SourceError> parsed = parse(checked.map, *id, max_errors);
+    // Cannot happen: parse fails only for a stale or invalid FileId, and id was just added.
+    if (!parsed) {
+        checked.diagnostics.push_back(cannot_read(path, to_string(parsed.error())));
+        return checked;
+    }
+    checked.diagnostics = std::move(parsed->diagnostics);
     return checked;
 }
 
-// Reads the file and checks that its text is valid UTF-8. Only a regular file is opened, and a
+// Reads the file and checks its text. Only a regular file is opened, and a
 // file larger than limit bytes is reported without being read.
-[[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit) {
+[[nodiscard]] CheckedFile check_file(std::string_view path, std::uintmax_t limit,
+                                     std::size_t max_errors) {
     CheckedFile checked;
     const std::expected<fs::path, std::error_code> file = native_path(path);
     if (!file) {
@@ -242,7 +275,7 @@ struct CheckedFile {
         checked.diagnostics.push_back(cannot_read(path, size.error().message()));
         return checked;
     }
-    return check_text(path, input, *size, limit);
+    return check_text(path, input, *size, limit, max_errors);
 }
 
 [[nodiscard]] constexpr bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
@@ -310,12 +343,12 @@ CheckRun run_check(std::span<const std::string_view> args, std::uintmax_t limit)
                         .out = {},
                         .err = std::format("nex: {}\n{}", request.error(), kUsageLine)};
     }
-    return finish(check_file(request->path, limit), request->json);
+    return finish(check_file(request->path, limit, request->max_errors), request->json);
 }
 
 CheckRun check_stream(std::string_view path, std::istream& input, std::uintmax_t measured_size,
                       std::uintmax_t limit, bool json) {
-    return finish(check_text(path, input, measured_size, limit), json);
+    return finish(check_text(path, input, measured_size, limit, kDefaultMaxDiagnostics), json);
 }
 
 std::optional<Diagnostic> too_large_diagnostic(std::string_view path, std::uintmax_t size) {

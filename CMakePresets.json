@@ -78,13 +78,22 @@
       "name": "base",
       "hidden": true,
       "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
+      "execution": { "noTestsAction": "error", "jobs": 8 }
     },
     { "name": "clang-cl-debug", "inherits": "base", "configurePreset": "clang-cl-debug" },
     { "name": "clang-cl-release", "inherits": "base", "configurePreset": "clang-cl-release" },
     { "name": "msvc-debug", "inherits": "base", "configurePreset": "msvc-debug" },
     { "name": "msvc-release", "inherits": "base", "configurePreset": "msvc-release" },
     { "name": "gcc-debug", "inherits": "base", "configurePreset": "gcc-debug" },
-    { "name": "gcc-release", "inherits": "base", "configurePreset": "gcc-release" }
+    { "name": "gcc-release", "inherits": "base", "configurePreset": "gcc-release" },
+    {
+      "name": "quick-base",
+      "hidden": true,
+      "inherits": "base",
+      "filter": { "exclude": { "label": "slow" } }
+    },
+    { "name": "quick-clang-cl-debug", "inherits": "quick-base", "configurePreset": "clang-cl-debug" },
+    { "name": "quick-msvc-debug", "inherits": "quick-base", "configurePreset": "msvc-debug" },
+    { "name": "quick-gcc-debug", "inherits": "quick-base", "configurePreset": "gcc-debug" }
   ]
 }

@@ -2542,7 +2542,7 @@ fn at_fixed() -> u8 {
 
 **Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need, except raw multiline strings, which the feature catalogue labels Core and which this grammar leaves out (ADR 0007). **Later** forms have no production. Some keep a reserved word, and the rest need no new word.
 
-The grammar is hand-written and not machine-checked in slice 1. No parser, grammar tool or compiler has run it on a program, and nothing has tested it for ambiguity, so it can contain mistakes. The slice 3 parser and the conformance corpus are the executable check. The accept and reject lines below are predictions made from the productions by hand, not tool output. A `nex` block in this part shows syntax, so it need not satisfy the semantic rules of the earlier sections.
+The grammar is hand-written. No grammar tool has checked it, and nothing has tested it for ambiguity, so it can contain mistakes. The slice 3 parser and the conformance corpus are the executable check: the parser's tests run accept and reject cases for the productions, as a syntax check only. The accept and reject lines below were written from the productions by hand. A `nex` block in this part shows syntax, so it need not satisfy the semantic rules of the earlier sections.
 
 ### Notation
 
@@ -3293,6 +3293,8 @@ An NX0102 diagnostic is reported at the line of the first token that cannot cont
 ```text
 if p == Point { x: 1 } { }       // rejected (NX0102): reported at the :, because x: 1 is not a statement
 ```
+
+A token that the lexer rejected (a malformed token, NX0101) never gets an NX0102 of its own: its NX0101 is its diagnostic, and the parser reads it as one operand, name, type or pattern, or ends the statement or the item at it. After the first syntax error in an item or a statement, the rest of that item or statement produces no further diagnostic: a compiler reports one NX0102 for it, and goes on at the next item or statement.
 
 An NX0101 diagnostic is reported at one place, by case.
 

@@ -9,6 +9,7 @@
 #include "support/utf8.hpp"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json-schema.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <source_location>
 #include <sstream>
 #include <stdexcept>
 #include <streambuf>
@@ -44,7 +46,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // The line that every usage error ends with.
-constexpr std::string_view kUsageLine{"usage: nex check [--json] <file>\n"};
+constexpr std::string_view kUsageLine{"usage: nex check [--json] [--max-errors=<n>] <file>\n"};
 
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
@@ -136,13 +138,13 @@ using nex_test::parse_document;
                        path_json, offset, column, offset + 1, column + 1);
 }
 
-// The text for one NX0101 in the file "let <bad byte>( = 1", on line 1 at column 5.
+// The text for one NX0101 in the file "// <bad byte>( = 1", on line 1 at column 4.
 [[nodiscard]] std::string malformed_text(std::string_view path_text) {
     return std::format("error[NX0101]: invalid UTF-8 byte sequence\n"
-                       " --> {0}:1:5\n"
+                       " --> {0}:1:4\n"
                        "  |\n"
-                       "1 | let {1}( = 1\n"
-                       "  |     ^\n",
+                       "1 | // {1}( = 1\n"
+                       "  |    ^\n",
                        path_text, nex::kReplacementCharacter);
 }
 
@@ -182,13 +184,14 @@ using nex_test::parse_document;
 // Paths that name a character device on one platform each: NUL on Windows, /dev/null elsewhere.
 constexpr std::array<std::string_view, 2> kDevicePaths{"NUL", "/dev/null"};
 
-// The text of the file in a test that has no file: all 'a'. A stream buffer over a virtual text of
-// a given number of bytes, which counts the bytes it hands out. At the end of its text a read stops
-// short, and the stream sets eofbit and failbit but not badbit, as the MSVC file buffer does after
-// an I/O error such as a locked byte range.
+// The text of the file in a test that has no file: the prefix, if one is given, and then all 'a'. A
+// stream buffer over a virtual text of a given number of bytes, which counts the bytes it hands
+// out. At the end of its text a read stops short, and the stream sets eofbit and failbit but not
+// badbit, as the MSVC file buffer does after an I/O error such as a locked byte range.
 class VirtualText final : public std::streambuf {
 public:
-    explicit VirtualText(std::uintmax_t size) : remaining_{size} {}
+    explicit VirtualText(std::uintmax_t size, std::string_view prefix = {})
+        : remaining_{size}, prefix_{prefix} {}
 
     // The bytes handed out so far.
     [[nodiscard]] std::uintmax_t served() const noexcept { return served_; }
@@ -197,6 +200,10 @@ protected:
     std::streamsize xsgetn(char* out, std::streamsize count) override {
         const std::uintmax_t given = std::min(static_cast<std::uintmax_t>(count), remaining_);
         std::ranges::fill_n(out, static_cast<std::streamsize>(given), 'a');
+        if (served_ < prefix_.size()) {
+            const auto from = static_cast<std::size_t>(served_);
+            std::ranges::copy(prefix_.substr(from, static_cast<std::size_t>(given)), out);
+        }
         remaining_ -= given;
         served_ += given;
         return static_cast<std::streamsize>(given);
@@ -204,6 +211,7 @@ protected:
 
 private:
     std::uintmax_t remaining_;
+    std::string_view prefix_;
     std::uintmax_t served_ = 0;
 };
 
@@ -253,7 +261,7 @@ private:
 
 TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
     const TempDirectory dir;
-    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+    write_bytes(dir.file("ok.nex"), "const answer = 42\n");
 
     const nex::CheckRun result = run({"check", dir.file("ok.nex")});
 
@@ -264,7 +272,7 @@ TEST(CheckCommand, ValidFileWritesNothingInTextMode) {
 
 TEST(CheckCommand, ValidFileWritesTheEmptyDocumentInJsonMode) {
     const TempDirectory dir;
-    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+    write_bytes(dir.file("ok.nex"), "const answer = 42\n");
 
     const nex::CheckRun result = run({"check", "--json", dir.file("ok.nex")});
 
@@ -296,7 +304,7 @@ TEST(CheckCommand, FileOfOnlyCrLfIsValid) {
 
 TEST(CheckCommand, VeryLongSingleLineIsValid) {
     const TempDirectory dir;
-    write_bytes(dir.file("long.nex"), std::string(kVeryLongLineLength, 'a') + "\n");
+    write_bytes(dir.file("long.nex"), "//" + std::string(kVeryLongLineLength - 2U, 'a') + "\n");
 
     const nex::CheckRun result = run({"check", dir.file("long.nex")});
 
@@ -308,7 +316,7 @@ TEST(CheckCommand, VeryLongSingleLineIsValid) {
 TEST(CheckCommand, InvalidByteAtTheEndOfAVeryLongLineGivesItsColumn) {
     const TempDirectory dir;
     const std::string path = dir.file("long.nex");
-    write_bytes(path, std::string(kVeryLongLineLength, 'a') + "\xFF\n");
+    write_bytes(path, "//" + std::string(kVeryLongLineLength - 2U, 'a') + "\xFF\n");
 
     const nex::CheckRun text = run({"check", path});
     const nex::CheckRun json = run({"check", "--json", path});
@@ -405,7 +413,7 @@ TEST(CheckCommand, TrailingSpacesOfAPathAreNotPrintedOnTheArrowLineButStayInTheJ
 TEST(CheckCommand, InvalidUtf8IsNx0101AtTheLeadByteInBothForms) {
     const TempDirectory dir;
     const std::string path = dir.file("bad.nex");
-    write_bytes(path, "let \xE2( = 1\n");
+    write_bytes(path, "// \xE2( = 1\n");
 
     const nex::CheckRun text = run({"check", path});
     const nex::CheckRun json = run({"check", "--json", path});
@@ -415,20 +423,20 @@ TEST(CheckCommand, InvalidUtf8IsNx0101AtTheLeadByteInBothForms) {
     EXPECT_EQ(text.err, malformed_text(path));
     EXPECT_EQ(json.status, 1);
     EXPECT_EQ(json.err, "");
-    EXPECT_EQ(json.out, malformed_document(json_string(path), 4, 5));
+    EXPECT_EQ(json.out, malformed_document(json_string(path), 3, 4));
 }
 
 TEST(CheckCommand, InvalidUtf8AfterAByteOrderMarkCountsTheMarkInTheOffset) {
     const TempDirectory dir;
     const std::string path = dir.file("bom.nex");
     write_bytes(path, "\xEF\xBB\xBF"
-                      "let \xE2( = 1\n");
+                      "// \xE2( = 1\n");
 
     const nex::CheckRun text = run({"check", path});
     const nex::CheckRun json = run({"check", "--json", path});
 
     EXPECT_EQ(text.err, malformed_text(path));
-    EXPECT_EQ(json.out, malformed_document(json_string(path), 7, 5));
+    EXPECT_EQ(json.out, malformed_document(json_string(path), 6, 4));
 }
 
 // The size of one read chunk of read_bounded.
@@ -441,7 +449,7 @@ TEST(CheckCommand, IllFormedSequenceAcrossTheReadChunkBoundaryIsReportedAtItsLea
     // E2 82 and a '(' that breaks the sequence: the chunk ends before the 82 or before the '('.
     for (const std::size_t lead : {kReadChunk - 2U, kReadChunk - 1U}) {
         SCOPED_TRACE(lead);
-        write_bytes(path, std::string(lead, 'a') + "\xE2\x82(\n");
+        write_bytes(path, "//" + std::string(lead - 2U, 'a') + "\xE2\x82(\n");
 
         const nex::CheckRun json = run({"check", "--json", path});
 
@@ -456,7 +464,7 @@ TEST(CheckCommand, WellFormedSequenceAcrossTheReadChunkBoundaryIsValid) {
     constexpr std::array<std::string_view, 2> kSequences{"\xE2\x82\xAC", "\xF0\x9F\x98\x80"};
 
     for (const std::string_view sequence : kSequences) {
-        write_bytes(path, std::format("{}{}\n", std::string(kReadChunk - 1U, 'a'), sequence));
+        write_bytes(path, std::format("//{}{}\n", std::string(kReadChunk - 3U, 'a'), sequence));
 
         const nex::CheckRun json = run({"check", "--json", path});
 
@@ -468,7 +476,7 @@ TEST(CheckCommand, WellFormedSequenceAcrossTheReadChunkBoundaryIsValid) {
 TEST(CheckCommand, OnlyTheFirstInvalidByteIsReported) {
     const TempDirectory dir;
     const std::string path = dir.file("two.nex");
-    write_bytes(path, "let \xE2( = \xFF\n");
+    write_bytes(path, "// \xE2( = \xFF\n");
 
     const nex::CheckRun json = run({"check", "--json", path});
 
@@ -482,12 +490,12 @@ TEST(CheckCommand, OnlyTheFirstInvalidByteIsReported) {
                   .at("start")
                   .at("offset")
                   .get<std::size_t>(),
-              4U);
+              3U);
 }
 
 TEST(CheckCommand, TextModeNeverWritesStandardOutputAndJsonModeNeverWritesStandardError) {
     const TempDirectory dir;
-    write_bytes(dir.file("ok.nex"), "let answer = 42\n");
+    write_bytes(dir.file("ok.nex"), "const answer = 42\n");
     write_bytes(dir.file("bad.nex"), "let \xE2( = 1\n");
     const std::array<std::string, 3> files{dir.file("ok.nex"), dir.file("bad.nex"),
                                            dir.file("missing.nex")};
@@ -600,7 +608,7 @@ TEST(CheckCommand, FileOverTheLimitIsNotCheckedAsUtf8) {
 TEST(CheckCommand, FileExactlyAtTheLimitIsRead) {
     const TempDirectory dir;
     const std::string path = dir.file("ten.nex");
-    write_bytes(path, "let x = 1\n");  // 10 bytes
+    write_bytes(path, "const x=1\n");  // 10 bytes
 
     const nex::CheckRun json = run({"check", "--json", path}, 10);
 
@@ -651,9 +659,9 @@ TEST(CheckCommand, ReadOfAFileLargerThanOneChunkKeepsEveryByte) {
 
 TEST(CheckCommand, ValidStreamLargerThanOneChunkIsNothingInBothForms) {
     constexpr std::uintmax_t kSize = (2UZ * kReadChunk) + 1UZ;
-    VirtualText text_buffer{kSize};
+    VirtualText text_buffer{kSize, "//"};
     std::istream text_input{&text_buffer};
-    VirtualText json_buffer{kSize};
+    VirtualText json_buffer{kSize, "//"};
     std::istream json_input{&json_buffer};
 
     const nex::CheckRun text = nex::check_stream("big.nex", text_input, kSize, kSize, false);
@@ -668,7 +676,7 @@ TEST(CheckCommand, ValidStreamLargerThanOneChunkIsNothingInBothForms) {
 }
 
 TEST(CheckCommand, InvalidStreamIsNx0101AtTheLeadByteThroughCheckStream) {
-    const std::string bytes = "let \xE2( = 1\n";
+    const std::string bytes = "// \xE2( = 1\n";
     std::istringstream text_input{bytes};
     std::istringstream json_input{bytes};
 
@@ -680,7 +688,235 @@ TEST(CheckCommand, InvalidStreamIsNx0101AtTheLeadByteThroughCheckStream) {
     EXPECT_EQ(text.err, malformed_text("bad.nex"));
     EXPECT_EQ(json.status, 1);
     EXPECT_EQ(json.err, "");
-    EXPECT_EQ(json.out, malformed_document(json_string("bad.nex"), 4, 5));
+    EXPECT_EQ(json.out, malformed_document(json_string("bad.nex"), 3, 4));
+}
+
+// What one diagnostic of a document says about where it is: its code, its start offset and the line
+// and column of that start.
+struct Found {
+    std::string code;
+    std::size_t offset{};
+    std::size_t line{};
+    std::size_t column{};
+
+    friend bool operator==(const Found&, const Found&) = default;
+};
+
+// The diagnostics of a JSON document in the order the document lists them, or none when the text
+// is not a document. A test that expects diagnostics fails on the comparison, and a test that
+// expects none also compares the whole document.
+[[nodiscard]] std::vector<Found> found_in(std::string_view document_text) {
+    const nlohmann::json document = parse_document(document_text);
+    std::vector<Found> found;
+    if (document.is_discarded()) {
+        return found;
+    }
+    const nlohmann::json& diagnostics = document.at("diagnostics");
+    found.reserve(diagnostics.size());
+    for (const nlohmann::json& diagnostic : diagnostics) {
+        const nlohmann::json& start = diagnostic.at("location").at("range").at("start");
+        found.push_back(Found{.code = diagnostic.at("code").get<std::string>(),
+                              .offset = start.at("offset").get<std::size_t>(),
+                              .line = start.at("line").get<std::size_t>(),
+                              .column = start.at("column").get<std::size_t>()});
+    }
+    return found;
+}
+
+// Checks the source text as the file t.nex, through a stream, in the given form.
+[[nodiscard]] nex::CheckRun check_source(std::string_view source, bool json) {
+    std::istringstream input{std::string{source}};
+    return nex::check_stream("t.nex", input, source.size(), nex::kSourceSizeLimit, json);
+}
+
+TEST(CheckCommand, ValidProgramGivesNoDiagnosticInBothForms) {
+    constexpr std::string_view kSource{"const a = 1\nfn f() {\n    g()\n}\n"};
+
+    const nex::CheckRun text = check_source(kSource, false);
+    const nex::CheckRun json = check_source(kSource, true);
+
+    EXPECT_EQ(text.status, 0);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(text.err, "");
+    EXPECT_EQ(json.status, 0);
+    EXPECT_EQ(json.out, kEmptyDocument);
+    EXPECT_EQ(json.err, "");
+}
+
+TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheTextOnStandardError) {
+    const nex::CheckRun text = check_source("const = 1\n", false);
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(text.err, "error[NX0102]: expected a name, found `=`\n"
+                        " --> t.nex:1:7\n"
+                        "  |\n"
+                        "1 | const = 1\n"
+                        "  |       ^\n");
+}
+
+TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheDocumentOnStandardOutput) {
+    const nex::CheckRun json = check_source("const = 1\n", true);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 6, .line = 1, .column = 7}}));
+}
+
+TEST(CheckCommand, ExpressionStatementThatIsNotACallIsNx0103) {
+    const nex::CheckRun json = check_source("fn f() {\n    1 + 2\n}\n", true);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0103", .offset = 13, .line = 2, .column = 5}}));
+}
+
+TEST(CheckCommand, NestingBeyondTheLimitIsOneNx0104) {
+    const std::string source =
+        "const x = " + std::string(300, '(') + "1" + std::string(300, ')') + "\n";
+
+    const nex::CheckRun json = check_source(source, true);
+
+    EXPECT_EQ(json.status, 1);
+    const std::vector<Found> found = found_in(json.out);
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(found.front().code, "NX0104");
+    EXPECT_EQ(found.front().line, 1U);
+}
+
+TEST(CheckCommand, LexicalAndSyntaxDiagnosticsOfOneFileAreOrderedByOffset) {
+    // Syntax error, expression statement, ill-formed byte, syntax error again: the lexical NX0101
+    // sits between the two syntax diagnostics, not after them.
+    constexpr std::string_view kSource{
+        "const a = 1\nconst = 2\nfn f() {\n    1 + 2\n}\nconst c = \xFF\nconst = 4\n"};
+
+    const nex::CheckRun json = check_source(kSource, true);
+    const nex::CheckRun text = check_source(kSource, false);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 18, .line = 2, .column = 7},
+                                  {.code = "NX0103", .offset = 35, .line = 4, .column = 5},
+                                  {.code = "NX0101", .offset = 53, .line = 6, .column = 11},
+                                  {.code = "NX0102", .offset = 61, .line = 7, .column = 7}}));
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    const std::size_t first = text.err.find("NX0102");
+    const std::size_t second = text.err.find("NX0103");
+    const std::size_t third = text.err.find("NX0101");
+    const std::size_t fourth = text.err.rfind("NX0102");
+    EXPECT_LT(first, second);
+    EXPECT_LT(second, third);
+    EXPECT_LT(third, fourth);
+}
+
+// The number of times needle occurs in text, without overlaps.
+[[nodiscard]] std::size_t count_of(std::string_view text, std::string_view needle) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(needle); at != std::string_view::npos;
+         at = text.find(needle, at + needle.size())) {
+        ++count;
+    }
+    return count;
+}
+
+// The diagnostics that a source of lines of "const = 1" must give: one NX0102 on each line.
+[[nodiscard]] std::vector<Found> expected_for_each_line(std::size_t lines) {
+    std::vector<Found> expected;
+    expected.reserve(lines);
+    for (std::size_t index = 0; index < lines; ++index) {
+        expected.push_back(
+            Found{.code = "NX0102", .offset = (10 * index) + 6, .line = index + 1, .column = 7});
+    }
+    return expected;
+}
+
+TEST(CheckCommand, ManyDiagnosticsAreAllRenderedInOrderWithExitOne) {
+    constexpr std::size_t kLines = 1000;
+    std::string source;
+    for (std::size_t line = 0; line < kLines; ++line) {
+        source += "const = 1\n";
+    }
+
+    const nex::CheckRun json = check_source(source, true);
+    const nex::CheckRun text = check_source(source, false);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(found_in(json.out), expected_for_each_line(kLines));
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(count_of(text.err, "error[NX0102]"), kLines);
+}
+
+TEST(CheckCommand, ByteOrderMarkBeforeAValidProgramIsValid) {
+    const nex::CheckRun json = check_source("\xEF\xBB\xBF"
+                                            "const a = 1\n",
+                                            true);
+
+    EXPECT_EQ(json.status, 0);
+    EXPECT_EQ(json.out, kEmptyDocument);
+}
+
+TEST(CheckCommand, ByteOrderMarkCountsInTheOffsetOfASyntaxErrorButNotInItsColumn) {
+    const nex::CheckRun json = check_source("\xEF\xBB\xBF"
+                                            "const = 1\n",
+                                            true);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 9, .line = 1, .column = 7}}));
+}
+
+TEST(CheckCommand, CrLfProgramIsValidAndALineEndingIsNeverShownInASyntaxError) {
+    const nex::CheckRun valid = check_source("const a = 1\r\nconst b = 2\r\n", true);
+    const nex::CheckRun broken = check_source("const a = 1\r\nconst = 2\r\n", false);
+    const nex::CheckRun broken_json = check_source("const a = 1\r\nconst = 2\r\n", true);
+
+    EXPECT_EQ(valid.status, 0);
+    EXPECT_EQ(valid.out, kEmptyDocument);
+    EXPECT_EQ(broken.status, 1);
+    EXPECT_FALSE(broken.err.contains('\r')) << broken.err;
+    EXPECT_EQ(found_in(broken_json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 19, .line = 2, .column = 7}}));
+}
+
+TEST(CheckCommand, EmptyAndBlankTextsAreValid) {
+    for (const std::string_view source : {"", "\n", "   \n\n", "// only a comment\n"}) {
+        SCOPED_TRACE(source);
+
+        const nex::CheckRun json = check_source(source, true);
+
+        EXPECT_EQ(json.status, 0);
+        EXPECT_EQ(json.out, kEmptyDocument);
+    }
+}
+
+TEST(CheckCommand, TextOfExactlyTheLimitIsParsedAndOneByteMoreIsNx0002) {
+    constexpr std::string_view kAtTheLimit{"const x=1\n"};  // 10 bytes
+    const std::string beyond = std::string{kAtTheLimit} + "x";
+    std::istringstream at_input{std::string{kAtTheLimit}};
+    std::istringstream beyond_input{beyond};
+
+    const nex::CheckRun at = nex::check_stream("t.nex", at_input, kAtTheLimit.size(), 10, true);
+    const nex::CheckRun over =
+        nex::check_stream("t.nex", beyond_input, kAtTheLimit.size(), 10, true);
+
+    EXPECT_EQ(at.status, 0);
+    EXPECT_EQ(at.out, kEmptyDocument);
+    EXPECT_EQ(over.status, 1);
+    EXPECT_EQ(over.out, too_large_document("t.nex", 11, 10));
+}
+
+TEST(CheckCommand, TextOverTheLimitIsNeverParsedSoItsSyntaxErrorsAreNotReported) {
+    // The text holds a syntax error and an ill-formed byte, and is longer than the limit.
+    const std::string source = "const = 1\nconst c = \xFF\n";
+    std::istringstream input{source};
+
+    const nex::CheckRun json = nex::check_stream("t.nex", input, source.size(), 10, true);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.out, too_large_document("t.nex", source.size(), 10));
 }
 
 TEST(CheckCommand, ReadAcceptsTextExactlyAtTheLimit) {
@@ -694,7 +930,7 @@ TEST(CheckCommand, ReadAcceptsTextExactlyAtTheLimit) {
 }
 
 TEST(CheckCommand, ReadOfTheMeasuredSizeSucceedsInEveryForm) {
-    VirtualText buffer{10};
+    VirtualText buffer{10, "//"};
     std::istream input{&buffer};
 
     const nex::CheckRun json = nex::check_stream("ten.nex", input, 10, 100, true);
@@ -886,6 +1122,172 @@ TEST(CheckCommand, DeviceNameIsNx0001) {
     EXPECT_EQ(text.status, 1);
     EXPECT_EQ(text.out, "");
     EXPECT_TRUE(text.err.starts_with("error[NX0001]: cannot read NUL: ")) << text.err;
+}
+
+// ----- The limit on diagnostics -----
+
+// Five lines, each with one NX0102 at offset 6 of the line.
+constexpr std::string_view kFiveErrors{"const = 1\nconst = 2\nconst = 3\nconst = 4\nconst = 5\n"};
+
+// The errors of the checked-in schema against a document: zero when it conforms.
+class CountingErrors final : public nlohmann::json_schema::basic_error_handler {
+public:
+    // The base class fixes this signature, so the message is a const std::string&.
+    void error(const nlohmann::json::json_pointer& /*pointer*/, const nlohmann::json& /*instance*/,
+               const std::string& /*message*/) override {
+        ++count_;
+    }
+
+    [[nodiscard]] std::size_t count() const noexcept { return count_; }
+
+private:
+    std::size_t count_ = 0;
+};
+
+void expect_conforms(std::string_view document_text) {
+    const fs::path here{std::source_location::current().file_name()};
+    const std::ifstream input{here.parent_path().parent_path().parent_path() / "docs" /
+                              "contracts" / "diagnostics.schema.json"};
+    ASSERT_TRUE(input.is_open());
+    std::ostringstream text;
+    text << input.rdbuf();
+    nlohmann::json_schema::json_validator validator;
+    validator.set_root_schema(parse_document(text.view()));
+    const nlohmann::json document = parse_document(document_text);
+    ASSERT_FALSE(document.is_discarded());
+    CountingErrors handler;
+    static_cast<void>(validator.validate(document, handler));
+    EXPECT_EQ(handler.count(), 0U);
+}
+
+TEST(CheckCommand, MaxErrorsKeepsTheFirstAndAddsTheNoteInTheText) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    const nex::CheckRun text = run({"check", "--max-errors=2", path});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(count_of(text.err, "error[NX0102]"), 2U);
+    EXPECT_TRUE(text.err.ends_with(std::format("note[NX0105]: 3 further errors were not reported\n"
+                                               " --> {}:3:7\n"
+                                               "  |\n"
+                                               "3 | const = 3\n"
+                                               "  |       ^\n",
+                                               path)))
+        << text.err;
+}
+
+TEST(CheckCommand, MaxErrorsAddsTheNoteToAJsonDocumentThatConforms) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    const nex::CheckRun json = run({"check", "--json", "--max-errors=4", path});
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 6, .line = 1, .column = 7},
+                                  {.code = "NX0102", .offset = 16, .line = 2, .column = 7},
+                                  {.code = "NX0102", .offset = 26, .line = 3, .column = 7},
+                                  {.code = "NX0102", .offset = 36, .line = 4, .column = 7},
+                                  {.code = "NX0105", .offset = 46, .line = 5, .column = 7}}));
+    const nlohmann::json document = parse_document(json.out);
+    const nlohmann::json& note = document.at("diagnostics").at(4U);
+    EXPECT_EQ(note.at("severity"), "note");
+    EXPECT_EQ(note.at("message"), "1 further error was not reported");
+    expect_conforms(json.out);
+}
+
+TEST(CheckCommand, MaxErrorsOptionsMayComeInEitherOrderBeforeTheFile) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    const nex::CheckRun limit_first = run({"check", "--max-errors=2", "--json", path});
+    EXPECT_EQ(found_in(limit_first.out).size(), 3U);
+    EXPECT_EQ(limit_first.out, run({"check", "--json", "--max-errors=2", path}).out);
+}
+
+TEST(CheckCommand, TheDefaultLimitIsOneThousandAndZeroIsNone) {
+    const TempDirectory dir;
+    const std::string path = dir.file("many.nex");
+    std::string source;
+    for (std::size_t line = 0; line < 1001; ++line) {
+        source += "const = 1\n";
+    }
+    write_bytes(path, source);
+
+    const std::vector<Found> bounded = found_in(run({"check", "--json", path}).out);
+    ASSERT_EQ(bounded.size(), 1001U);
+    EXPECT_EQ(bounded.back(),
+              (Found{.code = "NX0105", .offset = 10006, .line = 1001, .column = 7}));
+    EXPECT_EQ(found_in(run({"check", "--json", "--max-errors=0", path}).out),
+              expected_for_each_line(1001));
+}
+
+TEST(CheckCommand, MaxErrorsAtTheNumberOfDiagnosticsOrTheLargestValueAddsNoNote) {
+    const TempDirectory dir;
+    const std::string path = dir.file("five.nex");
+    write_bytes(path, kFiveErrors);
+
+    for (const std::string_view option :
+         {"--max-errors=5", "--max-errors=007", "--max-errors=18446744073709551615"}) {
+        const nex::CheckRun json = run({"check", "--json", option, path});
+        EXPECT_EQ(found_in(json.out), expected_for_each_line(5)) << option;
+    }
+}
+
+TEST(CheckCommand, MaxErrorsDoesNotChangeAReadFailure) {
+    const TempDirectory dir;
+
+    const nex::CheckRun json = run({"check", "--json", "--max-errors=1", dir.file("missing.nex")});
+
+    EXPECT_EQ(json.status, 1);
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_EQ(document.at("diagnostics").size(), 1U);
+    EXPECT_EQ(document.at("diagnostics").at(0U).at("code"), "NX0001");
+}
+
+TEST(CheckCommand, ABadMaxErrorsIsAUsageError) {
+    struct UsageCase {
+        std::vector<std::string_view> arguments;
+        std::string_view reason;
+    };
+
+    const auto cases = std::to_array<UsageCase>({
+        {.arguments = {"check", "--max-errors=", "f.nex"},
+         .reason = "invalid value for --max-errors: ''"},
+        {.arguments = {"check", "--max-errors=ten", "f.nex"},
+         .reason = "invalid value for --max-errors: 'ten'"},
+        {.arguments = {"check", "--max-errors=1x", "f.nex"},
+         .reason = "invalid value for --max-errors: '1x'"},
+        {.arguments = {"check", "--max-errors=-1", "f.nex"},
+         .reason = "invalid value for --max-errors: '-1'"},
+        {.arguments = {"check", "--max-errors=+1", "f.nex"},
+         .reason = "invalid value for --max-errors: '+1'"},
+        {.arguments = {"check", "--max-errors= 1", "f.nex"},
+         .reason = "invalid value for --max-errors: ' 1'"},
+        {.arguments = {"check", "--max-errors=99999999999999999999999", "f.nex"},
+         .reason = "invalid value for --max-errors: '99999999999999999999999'"},
+        {.arguments = {"check", "--max-errors=1", "--max-errors=1", "f.nex"},
+         .reason = "--max-errors given more than once"},
+        {.arguments = {"check", "f.nex", "--max-errors=1"},
+         .reason = "--max-errors must come before the file"},
+        {.arguments = {"check", "--max-errors", "1", "f.nex"},
+         .reason = "unknown option '--max-errors'"},
+        {.arguments = {"check", "--max-errors=1"}, .reason = "missing file"},
+    });
+
+    for (const UsageCase& test_case : cases) {
+        const nex::CheckRun result = nex::run_check(test_case.arguments);
+
+        EXPECT_EQ(result.status, 2) << test_case.reason;
+        EXPECT_EQ(result.out, "") << test_case.reason;
+        EXPECT_EQ(result.err, std::format("nex: {}\n{}", test_case.reason, kUsageLine));
+    }
 }
 
 // The cases of native_path that hold on every platform. An accented path is covered by the end to

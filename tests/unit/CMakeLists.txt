@@ -2,7 +2,7 @@
 function(nex_add_unit_test name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE nex_support nex_options GTest::gtest_main)
-    gtest_discover_tests(${name})
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
 
 nex_add_unit_test(std_features_test std_features_test.cpp)
@@ -15,4 +15,230 @@ target_link_libraries(json_render_test PRIVATE nlohmann_json::nlohmann_json
     nlohmann_json_schema_validator::validator)
 
 nex_add_unit_test(check_command_test check_command_test.cpp)
-target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
+target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json
+    nlohmann_json_schema_validator::validator)
+
+# Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
+# parse_fixture.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
+# makes CMake write its discovery JSON into that directory, the source tree.
+# nex_frontend_test_labels, when set around a call, labels every test of that executable. The
+# slow ones (100,000-level and 100,000-term inputs, the oracle) carry `slow`: ctest -LE slow skips
+# them, and a plain ctest runs them.
+function(nex_add_frontend_test name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE nex_frontend nex_options GTest::gtest_main)
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
+endfunction()
+
+nex_add_frontend_test(lexer_test lexer_test.cpp)
+nex_add_frontend_test(parser_test parser_test.cpp)
+nex_add_frontend_test(syntax_codes_test syntax_codes_test.cpp)
+
+# The allocation test replaces the global allocation functions to count them, so it is its own
+# executable and no other test links alloc_counter.cpp. See alloc_count_test.cpp.
+nex_add_frontend_test(alloc_count_test alloc_count_test.cpp alloc_counter.cpp)
+
+# The test support of the syntax tree (slice 3, step 4b): the dump, the validators and the digest.
+# It is test-only and has no contract. The tests and nex_syntax_dump share this one library.
+add_library(nex_syntax_test_support STATIC syntax_check.cpp syntax_dump.cpp)
+target_link_libraries(nex_syntax_test_support PUBLIC nex_frontend nex_options)
+
+# nex_syntax_dump <file> prints the dump of a file's tree (a test-only tool, see syntax_dump_main.cpp).
+add_executable(nex_syntax_dump syntax_dump_main.cpp)
+target_link_libraries(nex_syntax_dump PRIVATE nex_syntax_test_support nex_options)
+
+nex_add_frontend_test(field_sensitivity_test field_sensitivity_test.cpp)
+nex_add_frontend_test(syntax_support_test syntax_support_test.cpp)
+target_link_libraries(field_sensitivity_test PRIVATE nex_syntax_test_support)
+target_link_libraries(syntax_support_test PRIVATE nex_syntax_test_support)
+target_link_libraries(parser_test PRIVATE nex_syntax_test_support)
+
+# Expressions and constants (slice 3, step 5). expression_tools.hpp is shared by these tests.
+nex_add_frontend_test(expression_test expression_test.cpp)
+target_link_libraries(expression_test PRIVATE nex_syntax_test_support)
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(expression_depth_test expression_depth_test.cpp)
+target_link_libraries(expression_depth_test PRIVATE nex_syntax_test_support)
+nex_add_frontend_test(expression_oracle_test expression_oracle_test.cpp)
+target_link_libraries(expression_oracle_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+target_link_libraries(alloc_count_test PRIVATE nex_syntax_test_support)
+
+# Functions, blocks, simple statements, tests and compile-time asserts (slice 3, step 6). The block
+# depth tests build 100,000-level inputs, so they are slow, as the expression depth tests are.
+nex_add_frontend_test(statement_test statement_test.cpp)
+target_link_libraries(statement_test PRIVATE nex_syntax_test_support)
+
+# If, for, match, patterns, the block of a catch and the head restriction (slice 3, step 7).
+nex_add_frontend_test(control_flow_test control_flow_test.cpp)
+target_link_libraries(control_flow_test PRIVATE nex_syntax_test_support)
+# The depth tests build 100,000-level inputs, so they are slow, as the other depth tests are.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(control_flow_depth_test control_flow_depth_test.cpp)
+target_link_libraries(control_flow_depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(statement_depth_test statement_depth_test.cpp)
+target_link_libraries(statement_depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+
+# nex_syntax_dump: a good file prints its tree and exits 0, a missing file exits 1, and no argument
+# exits 2. syntax_dump_check.cmake runs the tool and checks the exit code and the text. The good file
+# is written at configure time, in the build directory.
+set(nex_dump_good "${CMAKE_CURRENT_BINARY_DIR}/nex_syntax_dump_good.nex")
+file(WRITE "${nex_dump_good}" "type T = Option<a.b, [u8; 4]>\n")
+set(nex_dump_missing "${CMAKE_CURRENT_BINARY_DIR}/nex_syntax_dump_missing.nex")
+set(nex_dump_check "${CMAKE_CURRENT_SOURCE_DIR}/syntax_dump_check.cmake")
+add_test(NAME NexSyntaxDump.GoodFileExitsZeroAndPrintsItsTree
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>" "-DINPUT=${nex_dump_good}"
+        -DEXPECT_EXIT=0
+        "-DEXPECT_START=tree file=0:1 items=1 decls=1 stmts=0 exprs=1 types=4 patterns=0"
+        -P "${nex_dump_check}")
+add_test(NAME NexSyntaxDump.MissingFileExitsOne
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>" "-DINPUT=${nex_dump_missing}"
+        -DEXPECT_EXIT=1 "-DEXPECT_ERROR=cannot read"
+        -P "${nex_dump_check}")
+add_test(NAME NexSyntaxDump.NoArgumentExitsTwo
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
+        -DEXPECT_EXIT=2 "-DEXPECT_ERROR=usage: nex_syntax_dump"
+        -P "${nex_dump_check}")
+
+# The declaration nodes: structs, enums, interfaces, impls and attributes (slice 3, step 8). The
+# tree test builds every node by hand, and the parser test parses programs of them.
+nex_add_frontend_test(declaration_tree_test declaration_tree_test.cpp)
+target_link_libraries(declaration_tree_test PRIVATE nex_syntax_test_support)
+nex_add_frontend_test(declaration_test declaration_test.cpp)
+target_link_libraries(declaration_test PRIVATE nex_syntax_test_support)
+# The depth test builds 100,000-level inputs, so it is slow, as the other depth tests are.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(declaration_depth_test declaration_depth_test.cpp)
+target_link_libraries(declaration_depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+
+# The grammar and the conformance corpus, in process (slice 3, step 9). grammar_examples_test reads
+# docs/language/reference.md and holds an accepting example for each of its productions;
+# corpus_parse_test parses every program of tests/conformance.
+nex_add_frontend_test(grammar_examples_test grammar_examples_test.cpp)
+target_link_libraries(grammar_examples_test PRIVATE nex_syntax_test_support)
+nex_add_frontend_test(corpus_parse_test corpus_parse_test.cpp)
+target_link_libraries(corpus_parse_test PRIVATE nex_syntax_test_support)
+
+# Generated programs and their mutations (slice 3, step 9). The generator and the mutator are
+# test-only. The test makes thousands of programs and mutants, so it is slow in a Debug build.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(generated_program_test generated_program_test.cpp program_generator.cpp
+    program_mutator.cpp)
+target_link_libraries(generated_program_test PRIVATE nex_syntax_test_support
+    nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+unset(nex_frontend_test_labels)
+
+# Recovery rule R of the lexer (slice 3, step 10a): the token streams of every valid input with and
+# without the rule, the pinned cases and the seeded soups. It uses the program generator.
+nex_add_frontend_test(lexer_recovery_test lexer_recovery_test.cpp program_generator.cpp)
+target_link_libraries(lexer_recovery_test PRIVATE nex_syntax_test_support)
+
+# Recovery of the parser from syntax errors (slice 3, step 10b): item and statement recovery, the
+# unclosed body rule, the malformed token of the lexer, linear work and the depth counter.
+nex_add_frontend_test(recovery_test recovery_test.cpp)
+target_link_libraries(recovery_test PRIVATE nex_syntax_test_support)
+
+# A seeded fuzz of the recovery (slice 3, step 10c): 20,000 random and shuffled inputs. It makes
+# tens of thousands of parses, so it is slow in a Debug build.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(recovery_fuzz_test recovery_fuzz_test.cpp program_generator.cpp)
+target_link_libraries(recovery_fuzz_test PRIVATE nex_syntax_test_support
+    nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+unset(nex_frontend_test_labels)
+
+# Linear work of the recovery on error-dense input (slice 3, step 10c): families of errors, and the
+# nested-failure family with its multiplier per depth.
+# The flat families parse files of up to 270,000 tokens, so it is slow in a Debug build.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(recovery_scaling_test recovery_scaling_test.cpp)
+target_link_libraries(recovery_scaling_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+
+# The depth limit audit (slice 3, step 11): the depth tests for each site and for mixed sites, and
+# the inventory of the recursive functions of parser.cpp (a scan of the source). The depth test
+# builds 100,000-level inputs, so it is slow, as the other depth tests are.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(depth_test depth_test.cpp)
+target_link_libraries(depth_test PRIVATE nex_syntax_test_support)
+unset(nex_frontend_test_labels)
+nex_add_frontend_test(depth_inventory_test depth_inventory_test.cpp)
+target_link_libraries(depth_inventory_test PRIVATE nex_syntax_test_support)
+
+# The scaling gate (slice 3, step 14a): the generated families at 200, 2,000 and 20,000 units, the
+# work counters against the 1.5 ratio and the 5% slope, and the nested shapes beyond if/else.
+# parse_properties.hpp gives the shared bounds, and it needs the JSON schema validator to link.
+# The binary takes about 13 s in a Debug build (the linearity of the nested shapes at 288,000
+# tokens is the longest test), over the 10 s that the slow label is for, so the test is slow.
+set(nex_frontend_test_labels slow)
+nex_add_frontend_test(scaling_test scaling_test.cpp)
+target_link_libraries(scaling_test PRIVATE nex_syntax_test_support nlohmann_json::nlohmann_json
+    nlohmann_json_schema_validator::validator)
+unset(nex_frontend_test_labels)
+
+# The bounded diagnostics (slice 3, step 14c): the first ones by offset and the NX0105 note, and
+# the same tokens, tree and counts at every limit.
+nex_add_frontend_test(diagnostic_limit_test diagnostic_limit_test.cpp program_generator.cpp
+    program_mutator.cpp)
+target_link_libraries(diagnostic_limit_test PRIVATE nex_syntax_test_support)
+
+# The measurement harness (slice 3, step 14b): nex_frontend_measure lexes and parses one input many
+# times and prints times, counts and allocations. It is built with the tests and not registered in
+# CTest. The same source is built twice: with the counting allocator (the counts) and with it
+# switched off (the times and the peak working set: see measure_frontend.ps1). The test runs the
+# functions of measure_core.hpp, so that the harness cannot break unnoticed.
+add_executable(nex_frontend_measure measure_frontend.cpp program_generator.cpp alloc_counter.cpp)
+target_link_libraries(nex_frontend_measure PRIVATE nex_frontend nex_options)
+add_executable(nex_frontend_measure_timing measure_frontend.cpp program_generator.cpp
+    alloc_counter_off.cpp)
+target_link_libraries(nex_frontend_measure_timing PRIVATE nex_frontend nex_options)
+nex_add_frontend_test(measure_frontend_test measure_frontend_test.cpp program_generator.cpp
+    alloc_counter.cpp)
+target_link_libraries(measure_frontend_test PRIVATE nex_syntax_test_support)
+
+# The exit status of the harness: 0 when it measures, 2 for a usage error. No test times anything.
+add_test(NAME NexFrontendMeasure.OneRunExitsZeroAndPrintsItsConfig
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_frontend_measure>"
+        "-DINPUT=many-small-items;10;1" -DEXPECT_EXIT=0
+        "-DEXPECT_START=config input=many-small-items units=10 phase=both keep=0 counting=1"
+        -P "${nex_dump_check}")
+add_test(NAME NexFrontendMeasure.NoArgumentExitsTwo
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_frontend_measure>"
+        -DEXPECT_EXIT=2 "-DEXPECT_ERROR=usage: nex_frontend_measure"
+        -P "${nex_dump_check}")
+
+# The wrapper passes an argument that contains spaces on as one argument. The file is written at
+# configure time, in the build directory. The wrapper is for Windows only: it uses psapi.dll.
+find_program(nex_powershell NAMES powershell pwsh)
+if(WIN32 AND nex_powershell)
+    set(nex_measure_spaced "${CMAKE_CURRENT_BINARY_DIR}/nex measure spaced.nex")
+    file(WRITE "${nex_measure_spaced}" "type T = u8\n")
+    add_test(NAME NexFrontendMeasure.WrapperPassesAPathWithSpaces
+        COMMAND "${nex_powershell}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/measure_frontend.ps1"
+            "$<TARGET_FILE:nex_frontend_measure_timing>" --file "${nex_measure_spaced}" 1)
+endif()
+
+# The keyword lookup experiment (slice 3, step 14b): the linear search of the lexer against buckets
+# by length, generated from the same table. It is built with the tests. Its throughput run is not
+# in CTest; its --check mode is, against lexer.cpp and against a copy of it with one word more,
+# which the check must report.
+add_executable(nex_keyword_lookup_experiment keyword_lookup_experiment.cpp program_generator.cpp)
+target_link_libraries(nex_keyword_lookup_experiment PRIVATE nex_frontend nex_options)
+set(nex_lexer_source "${PROJECT_SOURCE_DIR}/compiler/frontend/lexer.cpp")
+set(nex_lexer_extra_word "${CMAKE_CURRENT_BINARY_DIR}/nex_lexer_with_an_extra_word.txt")
+file(READ "${nex_lexer_source}" nex_lexer_text)
+file(WRITE "${nex_lexer_extra_word}"
+    "${nex_lexer_text}word(\"zzz\", TokenKind::reserved_word),\n")
+add_test(NAME NexKeywordLookup.TheCopyIsTheTableOfTheLexer
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_keyword_lookup_experiment>"
+        "-DINPUT=--check;${nex_lexer_source}" -DEXPECT_EXIT=0 "-DEXPECT_START=correctness:"
+        -P "${nex_dump_check}")
+add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_keyword_lookup_experiment>"
+        "-DINPUT=--check;${nex_lexer_extra_word}" -DEXPECT_EXIT=1
+        "-DEXPECT_ERROR=lexer.cpp has a word that the copy lacks: zzz"
+        -P "${nex_dump_check}")
