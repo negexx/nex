@@ -1628,9 +1628,7 @@ public:
         return add_name(tree_, file_, span.begin, span.end);
     }
 
-    // The statements are a vector, not a span: the callers pass braced lists, which std::span does
-    // not take in C++23.
-    [[nodiscard]] nex::StmtId block(nex::LocalSpan span, const std::vector<nex::StmtId>& inner) {
+    [[nodiscard]] nex::StmtId block(nex::LocalSpan span, std::span<const nex::StmtId> inner) {
         return tree_.add(nex::StmtNode{
             .span = span,
             .data = nex::BlockStmt{.statements = tree_.add_list<nex::StmtListKind>(inner)}});
@@ -1690,7 +1688,8 @@ public:
                       nex::ExprId matched) {
         const nex::StmtId statement = tree_.add(nex::StmtNode{
             .span = at("match scr", 0, "{ }\n    }"), .data = nex::ExprStmt{.expr = matched}});
-        const nex::StmtId body = block(at("{\n", 0, "    }\n}"), {first, second, third, statement});
+        const nex::StmtId body =
+            block(at("{\n", 0, "    }\n}"), std::array{first, second, third, statement});
         const nex::FnId fn =
             tree_.add(nex::FnDecl{.pub = false,
                                   .signature = nex::FnSignature{.name = part("f()", 0, 1),
@@ -1715,21 +1714,23 @@ private:
         const nex::PatternId binding = pattern(q, nex::BindingPattern{.name = q});
         const std::vector<nex::PatternId> payload{binding};
         const nex::PatternId case_pattern = pattern(
-            at(".p(q)"), nex::CasePattern{.path = nex_test::path_of(tree_, {part(".p(q)", 1, 1)}),
-                                          .payload = tree_.add_list<nex::PatternListKind>(payload),
-                                          .leading_dot = true,
-                                          .has_payload = true});
+            at(".p(q)"),
+            nex::CasePattern{.path = nex_test::path_of(tree_, std::array{part(".p(q)", 1, 1)}),
+                             .payload = tree_.add_list<nex::PatternListKind>(payload),
+                             .leading_dot = true,
+                             .has_payload = true});
         const nex::ExprId seven = tree_.add(nex::ExprNode{.span = at("7"), .data = nex::Literal{}});
         return nex::Arm{.pattern = case_pattern, .body = seven};
     }
 
     [[nodiscard]] nex::Arm second_arm() {
         const nex::PatternId case_pattern = pattern(
-            at("L.r()"), nex::CasePattern{.path = nex_test::path_of(
-                                              tree_, {part("L.r()", 0, 1), part("L.r()", 2, 1)}),
-                                          .payload = {},
-                                          .leading_dot = false,
-                                          .has_payload = true});
+            at("L.r()"),
+            nex::CasePattern{.path = nex_test::path_of(
+                                 tree_, std::array{part("L.r()", 0, 1), part("L.r()", 2, 1)}),
+                             .payload = {},
+                             .leading_dot = false,
+                             .has_payload = true});
         const nex::StmtId inner = empty_block(5);
         const nex::ExprId body = tree_.add(
             nex::ExprNode{.span = tree_.stmt(inner).span, .data = nex::BlockExpr{.block = inner}});
@@ -1823,10 +1824,9 @@ struct PlantedBody {
 };
 
 // The test declaration of a text that begins `test "t" {` and ends `}`, whose block holds the
-// statements, validated. The statements are a vector, not a span: the callers pass braced lists,
-// which std::span does not take in C++23.
+// statements, validated.
 [[nodiscard]] PlantedBody plant_in_test(const nex_test::Fixture& fixture, nex::SyntaxTree tree,
-                                        const std::vector<nex::StmtId>& statements) {
+                                        std::span<const nex::StmtId> statements) {
     const auto end = static_cast<std::uint32_t>(fixture.map.text(fixture.id).value().size());
     const nex::StmtId body = tree.add(nex::StmtNode{
         .span = range_in(9, end),
@@ -1849,7 +1849,7 @@ TEST(SyntaxSupportControlFlow, AnIfWhoseThenIsNoBlockIsReported) {
         .span = range_in(11, 17),
         .data =
             nex::If{.condition = condition, .then_block = then_part, .else_branch = std::nullopt}});
-    const PlantedBody planted = plant_in_test(fixture, std::move(tree), {if_stmt});
+    const PlantedBody planted = plant_in_test(fixture, std::move(tree), std::array{if_stmt});
     EXPECT_TRUE(
         reported(planted.messages, "If #1 at offset 11: names a statement that is not a block"))
         << listing(planted.messages);
@@ -1870,7 +1870,7 @@ TEST(SyntaxSupportControlFlow, AnIfWhoseElseIsNeitherABlockNorAnIfIsReported) {
         .span = range_in(11, 21),
         .data =
             nex::If{.condition = condition, .then_block = then_block, .else_branch = else_part}});
-    const PlantedBody planted = plant_in_test(fixture, std::move(tree), {if_stmt});
+    const PlantedBody planted = plant_in_test(fixture, std::move(tree), std::array{if_stmt});
     EXPECT_TRUE(reported(planted.messages, "its else is neither a block nor an if"))
         << listing(planted.messages);
 }
@@ -1888,7 +1888,7 @@ TEST(SyntaxSupportControlFlow, AForWhoseBodyIsNoBlockIsReported) {
         .span = range_in(11, 26),
         .data = nex::For{
             .binding = range_in(15, 16), .wildcard = false, .from = from, .to = to, .body = body}});
-    const PlantedBody planted = plant_in_test(fixture, std::move(tree), {for_stmt});
+    const PlantedBody planted = plant_in_test(fixture, std::move(tree), std::array{for_stmt});
     EXPECT_TRUE(
         reported(planted.messages, "For #1 at offset 11: names a statement that is not a block"))
         << listing(planted.messages);
@@ -1911,7 +1911,7 @@ TEST(SyntaxSupportControlFlow, ABindingThatIsNotAnIdentifierIsReportedUnlessItIs
                                                     .from = from,
                                                     .to = to,
                                                     .body = body}});
-        const PlantedBody planted = plant_in_test(fixture, std::move(tree), {for_stmt});
+        const PlantedBody planted = plant_in_test(fixture, std::move(tree), std::array{for_stmt});
         EXPECT_EQ(reported(planted.messages,
                            "for binding at offset 15: is not exactly one identifier token"),
                   !wildcard)
@@ -1970,9 +1970,8 @@ TEST(SyntaxSupportControlFlow, ABlockExpressionOutsideACatchHandlerAndAnArmBodyI
     return messages_of(fixture, tree);
 }
 
-// A path of the given spans, as the segments of a case pattern. The spans are a vector, not a span:
-// the callers pass braced lists, which std::span does not take in C++23.
-[[nodiscard]] nex::Path path_in(nex::SyntaxTree& tree, const std::vector<nex::Span>& segments) {
+// A path of the given spans, as the segments of a case pattern.
+[[nodiscard]] nex::Path path_in(nex::SyntaxTree& tree, std::span<const nex::Span> segments) {
     return nex::Path{.segments = tree.add_list<nex::SegmentKind>(segments)};
 }
 
@@ -1982,11 +1981,11 @@ TEST(SyntaxSupportControlFlow, ALeadingDotWithTwoSegmentsIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::PatternId pattern = tree.add(nex::PatternNode{
         .span = range_in(20, 24),
-        .data = nex::CasePattern{
-            .path = path_in(tree, {span_in(fixture.id, 21, 22), span_in(fixture.id, 23, 24)}),
-            .payload = {},
-            .leading_dot = true,
-            .has_payload = false}});
+        .data = nex::CasePattern{.path = path_in(tree, std::array{span_in(fixture.id, 21, 22),
+                                                                  span_in(fixture.id, 23, 24)}),
+                                 .payload = {},
+                                 .leading_dot = true,
+                                 .has_payload = false}});
     const std::vector<std::string> messages = messages_of_arm(fixture, tree, pattern, 28, 31);
     EXPECT_TRUE(reported(
         messages, "CasePattern #0 at offset 20: has a leading dot and not exactly one segment"))
@@ -2002,7 +2001,7 @@ TEST(SyntaxSupportControlFlow, APayloadWithNoParenthesesIsReported) {
     const std::vector<nex::PatternId> payload{wildcard};
     const nex::PatternId pattern = tree.add(nex::PatternNode{
         .span = range_in(20, 25),
-        .data = nex::CasePattern{.path = path_in(tree, {span_in(fixture.id, 21, 22)}),
+        .data = nex::CasePattern{.path = path_in(tree, std::array{span_in(fixture.id, 21, 22)}),
                                  .payload = tree.add_list<nex::PatternListKind>(payload),
                                  .leading_dot = true,
                                  .has_payload = false}});
@@ -2019,7 +2018,7 @@ TEST(SyntaxSupportControlFlow, ABindingPatternThatIsNotOneIdentifierIsReported) 
     const std::vector<nex::PatternId> payload{binding};
     const nex::PatternId pattern = tree.add(nex::PatternNode{
         .span = range_in(20, 27),
-        .data = nex::CasePattern{.path = path_in(tree, {span_in(fixture.id, 21, 22)}),
+        .data = nex::CasePattern{.path = path_in(tree, std::array{span_in(fixture.id, 21, 22)}),
                                  .payload = tree.add_list<nex::PatternListKind>(payload),
                                  .leading_dot = true,
                                  .has_payload = true}});

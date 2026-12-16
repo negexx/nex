@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -261,6 +262,17 @@ TEST(MeasureCounter, TheTotalAndThePeakAreCountedAndThePeakCanBeReset) {
     EXPECT_EQ(nex_test::alloc_stats().peak_live_bytes, end.live_bytes);
 }
 
+// ----- The clock -----
+
+TEST(MeasureClock, TheMillisecondsBetweenTwoFixedTimePoints) {
+    const nex_test::Clock::time_point start{};
+    EXPECT_DOUBLE_EQ(nex_test::milliseconds_between(start, start), 0.0);
+    EXPECT_DOUBLE_EQ(nex_test::milliseconds_between(start, start + std::chrono::microseconds{1500}),
+                     1.5);
+    EXPECT_DOUBLE_EQ(nex_test::milliseconds_between(start, start + std::chrono::seconds{2}),
+                     2000.0);
+}
+
 // ----- One run -----
 
 TEST(MeasureRun, ThePhaseSaysWhichFieldsExist) {
@@ -291,7 +303,7 @@ TEST(MeasureRun, TheRenderingPhasesRenderEveryDiagnosticAndTheOthersDoNot) {
     EXPECT_GT(value_of(json, "render_bytes"), 50 * 100.0);
     EXPECT_NE(value_of(text, "render_bytes"), value_of(json, "render_bytes"));
     EXPECT_GE(value_of(text, "render_live_bytes"), value_of(text, "render_bytes"));
-    EXPECT_GT(value_of(json, "render_ms"), 0.0);
+    EXPECT_GE(value_of(json, "render_ms"), 0.0);
     EXPECT_EQ(value_of(text, "diagnostics"), 50);
     // A parse with nothing to report renders a document that is not empty (the JSON) or nothing.
     EXPECT_EQ(value_of(run_of("many-small-items", 50, Phase::text), "render_bytes"), 0);
@@ -321,8 +333,9 @@ TEST(MeasureRun, TheCountsOfALineAreThoseOfTheParse) {
     EXPECT_EQ(value_of(sample, "diagnostics"), 0);
     EXPECT_GT(value_of(sample, "nodes"), 50);
     EXPECT_LE(value_of(sample, "nodes"), value_of(sample, "nodes_created"));
-    EXPECT_GT(value_of(sample, "lex_ms"), 0.0);
-    EXPECT_GT(value_of(sample, "parse_ms"), 0.0);
+    // Recorded, and not negative: a short run may take less than a step of the clock.
+    EXPECT_GE(value_of(sample, "lex_ms"), 0.0);
+    EXPECT_GE(value_of(sample, "parse_ms"), 0.0);
 }
 
 // The counts that are the same on every run of one input.

@@ -1468,14 +1468,17 @@ private:
         if (ctx.tail == Tail::call_end) {
             suffix(out, ctx, 0);
         } else {
-            suffix(out, ctx, rng_.get().chance(60) ? 2U : 1U);
+            suffix(out, ctx, rng_.get().chance(60) ? 2U : 1U, ctx.tail == Tail::place);
         }
     }
 
-    // A suffix: 0 a call, 1 an index, 2 a member, 3 `?`.
-    void suffix(Out& out, Ctx ctx, std::size_t kind) {
+    // A suffix: 0 a call, 1 an index, 2 a member, 3 `?`. The last suffix of a place is no slice.
+    void suffix(Out& out, Ctx ctx, std::size_t kind, bool ends_place = false) {
         use(Prod::suffix);
-        const Ctx inner = nested(ctx);
+        Ctx inner = nested(ctx);
+        if (ends_place && kind == 1) {
+            inner.tail = Tail::place;
+        }
         switch (kind) {
             case 0:
                 out.glue("(");
@@ -1521,15 +1524,22 @@ private:
     void subscript(Out& out, Ctx ctx) {
         use(Prod::subscript);
         if (rng_.get().chance(50)) {
-            bound(out, ctx);
+            bound(out, operand(ctx));
             return;
         }
         if (rng_.get().chance(60)) {
-            bound(out, ctx);
+            bound(out, operand(ctx));
         }
         out.tok("..");
         if (rng_.get().chance(60)) {
-            bound(out, ctx);
+            bound(out, operand(ctx));
+        }
+        // A slice is no place: where it would end one, an index follows it. It takes no draw, so
+        // the rest of the program is the same.
+        if (ctx.tail == Tail::place) {
+            out.glue("]");
+            out.glue("[");
+            out.glue("0");
         }
     }
 

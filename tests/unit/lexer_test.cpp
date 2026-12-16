@@ -101,10 +101,9 @@ void expect_nl_placement(std::span<const Token> tokens) {
     return std::move(result.tokens);
 }
 
-// A vector, not a span: the callers pass braced lists, which std::span does not take in C++23.
-void expect_tokens(std::string_view text, const std::vector<Token>& expected) {
+void expect_tokens(std::string_view text, std::span<const Token> expected) {
     SCOPED_TRACE(std::string{text});
-    EXPECT_EQ(tokens_of(std::string{text}), expected);
+    EXPECT_EQ(tokens_of(std::string{text}), std::vector<Token>(expected.begin(), expected.end()));
 }
 
 [[nodiscard]] nex::Span span_of(const nex::Diagnostic& diagnostic) {
@@ -206,105 +205,114 @@ TEST(Lexer, EmptyFileHasOnlyEof) { expect_tokens("", {}); }
 TEST(Lexer, EachPunctuationTokenIsOneToken) {
     for (const auto& [text, kind] : kPunctuation) {
         const auto size = static_cast<std::uint32_t>(text.size());
-        expect_tokens(text, {tok(kind, 0, size)});
+        expect_tokens(text, std::array{tok(kind, 0, size)});
         // Surrounded by spaces and by names.
-        expect_tokens(std::string{" "} + std::string{text} + " ", {tok(kind, 1, 1 + size)});
+        expect_tokens(std::string{" "} + std::string{text} + " ",
+                      std::array{tok(kind, 1, 1 + size)});
         expect_tokens("a" + std::string{text} + "b",
-                      {tok(TokenKind::ident, 0, 1), tok(kind, 1, 1 + size),
-                       tok(TokenKind::ident, 1 + size, 2 + size)});
+                      std::array{tok(TokenKind::ident, 0, 1), tok(kind, 1, 1 + size),
+                                 tok(TokenKind::ident, 1 + size, 2 + size)});
     }
 }
 
 TEST(Lexer, LongestMatchWins) {
-    expect_tokens("..", {tok(TokenKind::dot_dot, 0, 2)});
+    expect_tokens("..", std::array{tok(TokenKind::dot_dot, 0, 2)});
     // "..." is not a token: it is ".." then ".".
-    expect_tokens("...", {tok(TokenKind::dot_dot, 0, 2), tok(TokenKind::dot, 2, 3)});
-    expect_tokens("....", {tok(TokenKind::dot_dot, 0, 2), tok(TokenKind::dot_dot, 2, 4)});
-    expect_tokens("a..b", {tok(TokenKind::ident, 0, 1), tok(TokenKind::dot_dot, 1, 3),
-                           tok(TokenKind::ident, 3, 4)});
+    expect_tokens("...", std::array{tok(TokenKind::dot_dot, 0, 2), tok(TokenKind::dot, 2, 3)});
+    expect_tokens("....", std::array{tok(TokenKind::dot_dot, 0, 2), tok(TokenKind::dot_dot, 2, 4)});
+    expect_tokens("a..b", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::dot_dot, 1, 3),
+                                     tok(TokenKind::ident, 3, 4)});
     // There is no shift or arrow-like token beyond the table.
-    expect_tokens(">>", {tok(TokenKind::greater, 0, 1), tok(TokenKind::greater, 1, 2)});
-    expect_tokens("<-", {tok(TokenKind::less, 0, 1), tok(TokenKind::minus, 1, 2)});
-    expect_tokens("-=>", {tok(TokenKind::minus_equal, 0, 2), tok(TokenKind::greater, 2, 3)});
-    expect_tokens("==>", {tok(TokenKind::equal_equal, 0, 2), tok(TokenKind::greater, 2, 3)});
-    expect_tokens("=>=", {tok(TokenKind::fat_arrow, 0, 2), tok(TokenKind::equal, 2, 3)});
-    expect_tokens("===", {tok(TokenKind::equal_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
-    expect_tokens("!==", {tok(TokenKind::bang_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
-    expect_tokens("<==", {tok(TokenKind::less_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
-    expect_tokens(">==", {tok(TokenKind::greater_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
-    expect_tokens("|||", {tok(TokenKind::pipe_pipe, 0, 2), tok(TokenKind::pipe, 2, 3)});
-    expect_tokens("&&&", {tok(TokenKind::amp_amp, 0, 2), tok(TokenKind::error, 2, 3)});
-    expect_tokens("->>", {tok(TokenKind::arrow, 0, 2), tok(TokenKind::greater, 2, 3)});
-    expect_tokens("=>>", {tok(TokenKind::fat_arrow, 0, 2), tok(TokenKind::greater, 2, 3)});
+    expect_tokens(">>", std::array{tok(TokenKind::greater, 0, 1), tok(TokenKind::greater, 1, 2)});
+    expect_tokens("<-", std::array{tok(TokenKind::less, 0, 1), tok(TokenKind::minus, 1, 2)});
+    expect_tokens("-=>",
+                  std::array{tok(TokenKind::minus_equal, 0, 2), tok(TokenKind::greater, 2, 3)});
+    expect_tokens("==>",
+                  std::array{tok(TokenKind::equal_equal, 0, 2), tok(TokenKind::greater, 2, 3)});
+    expect_tokens("=>=", std::array{tok(TokenKind::fat_arrow, 0, 2), tok(TokenKind::equal, 2, 3)});
+    expect_tokens("===",
+                  std::array{tok(TokenKind::equal_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
+    expect_tokens("!==", std::array{tok(TokenKind::bang_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
+    expect_tokens("<==", std::array{tok(TokenKind::less_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
+    expect_tokens(">==",
+                  std::array{tok(TokenKind::greater_equal, 0, 2), tok(TokenKind::equal, 2, 3)});
+    expect_tokens("|||", std::array{tok(TokenKind::pipe_pipe, 0, 2), tok(TokenKind::pipe, 2, 3)});
+    expect_tokens("&&&", std::array{tok(TokenKind::amp_amp, 0, 2), tok(TokenKind::error, 2, 3)});
+    expect_tokens("->>", std::array{tok(TokenKind::arrow, 0, 2), tok(TokenKind::greater, 2, 3)});
+    expect_tokens("=>>",
+                  std::array{tok(TokenKind::fat_arrow, 0, 2), tok(TokenKind::greater, 2, 3)});
 }
 
 TEST(Lexer, EveryKeywordIsItsOwnKind) {
     for (const auto& [text, kind] : kKeywords) {
         const auto size = static_cast<std::uint32_t>(text.size());
-        expect_tokens(text, {tok(kind, 0, size)});
+        expect_tokens(text, std::array{tok(kind, 0, size)});
         // A longer name is a name, and a different case is a name.
-        expect_tokens(std::string{text} + "x", {tok(TokenKind::ident, 0, size + 1)});
-        expect_tokens(std::string{text} + "_", {tok(TokenKind::ident, 0, size + 1)});
-        expect_tokens(std::string{text} + "1", {tok(TokenKind::ident, 0, size + 1)});
-        expect_tokens("x" + std::string{text}, {tok(TokenKind::ident, 0, size + 1)});
+        expect_tokens(std::string{text} + "x", std::array{tok(TokenKind::ident, 0, size + 1)});
+        expect_tokens(std::string{text} + "_", std::array{tok(TokenKind::ident, 0, size + 1)});
+        expect_tokens(std::string{text} + "1", std::array{tok(TokenKind::ident, 0, size + 1)});
+        expect_tokens("x" + std::string{text}, std::array{tok(TokenKind::ident, 0, size + 1)});
         std::string upper{text};
         upper.front() = static_cast<char>(upper.front() - 'a' + 'A');
-        expect_tokens(upper, {tok(TokenKind::ident, 0, size)});
+        expect_tokens(upper, std::array{tok(TokenKind::ident, 0, size)});
     }
 }
 
 TEST(Lexer, EveryReservedWordIsReserved) {
     for (const std::string_view text : kReservedWords) {
         const auto size = static_cast<std::uint32_t>(text.size());
-        expect_tokens(text, {tok(TokenKind::reserved_word, 0, size)});
-        expect_tokens(std::string{text} + "s", {tok(TokenKind::ident, 0, size + 1)});
-        expect_tokens("_" + std::string{text}, {tok(TokenKind::ident, 0, size + 1)});
+        expect_tokens(text, std::array{tok(TokenKind::reserved_word, 0, size)});
+        expect_tokens(std::string{text} + "s", std::array{tok(TokenKind::ident, 0, size + 1)});
+        expect_tokens("_" + std::string{text}, std::array{tok(TokenKind::ident, 0, size + 1)});
     }
 }
 
 TEST(Lexer, ContextualWordsAreOrdinaryNames) {
     expect_tokens("read edit take test assert",
-                  {tok(TokenKind::ident, 0, 4), tok(TokenKind::ident, 5, 9),
-                   tok(TokenKind::ident, 10, 14), tok(TokenKind::ident, 15, 19),
-                   tok(TokenKind::ident, 20, 26)});
+                  std::array{tok(TokenKind::ident, 0, 4), tok(TokenKind::ident, 5, 9),
+                             tok(TokenKind::ident, 10, 14), tok(TokenKind::ident, 15, 19),
+                             tok(TokenKind::ident, 20, 26)});
     // Words that no document defines as forms or types are names too.
     for (const std::string_view text :
          {"while", "loop", "break", "continue", "u8", "Option", "usize"}) {
-        expect_tokens(text, {tok(TokenKind::ident, 0, static_cast<std::uint32_t>(text.size()))});
+        expect_tokens(
+            text, std::array{tok(TokenKind::ident, 0, static_cast<std::uint32_t>(text.size()))});
     }
-    expect_tokens("option.take()", {tok(TokenKind::ident, 0, 6), tok(TokenKind::dot, 6, 7),
-                                    tok(TokenKind::ident, 7, 11), tok(TokenKind::l_paren, 11, 12),
-                                    tok(TokenKind::r_paren, 12, 13)});
+    expect_tokens("option.take()",
+                  std::array{tok(TokenKind::ident, 0, 6), tok(TokenKind::dot, 6, 7),
+                             tok(TokenKind::ident, 7, 11), tok(TokenKind::l_paren, 11, 12),
+                             tok(TokenKind::r_paren, 12, 13)});
 }
 
 TEST(Lexer, NamesAreAsciiLettersDigitsAndUnderscores) {
-    expect_tokens("a", {tok(TokenKind::ident, 0, 1)});
-    expect_tokens("user_id", {tok(TokenKind::ident, 0, 7)});
-    expect_tokens("Point2D", {tok(TokenKind::ident, 0, 7)});
-    expect_tokens("Z9_z", {tok(TokenKind::ident, 0, 4)});
-    expect_tokens("a b", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
-    expect_tokens("a\tb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
+    expect_tokens("a", std::array{tok(TokenKind::ident, 0, 1)});
+    expect_tokens("user_id", std::array{tok(TokenKind::ident, 0, 7)});
+    expect_tokens("Point2D", std::array{tok(TokenKind::ident, 0, 7)});
+    expect_tokens("Z9_z", std::array{tok(TokenKind::ident, 0, 4)});
+    expect_tokens("a b", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
+    expect_tokens("a\tb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
 }
 
 TEST(Lexer, LoneUnderscoreIsATokenAndOtherUnderscoreNamesAreNames) {
-    expect_tokens("_", {tok(TokenKind::underscore, 0, 1)});
-    expect_tokens("_x", {tok(TokenKind::ident, 0, 2)});
-    expect_tokens("__", {tok(TokenKind::ident, 0, 2)});
-    expect_tokens("___", {tok(TokenKind::ident, 0, 3)});
-    expect_tokens("_1", {tok(TokenKind::ident, 0, 2)});
-    expect_tokens("_ _", {tok(TokenKind::underscore, 0, 1), tok(TokenKind::underscore, 2, 3)});
-    expect_tokens("_,_", {tok(TokenKind::underscore, 0, 1), tok(TokenKind::comma, 1, 2),
-                          tok(TokenKind::underscore, 2, 3)});
+    expect_tokens("_", std::array{tok(TokenKind::underscore, 0, 1)});
+    expect_tokens("_x", std::array{tok(TokenKind::ident, 0, 2)});
+    expect_tokens("__", std::array{tok(TokenKind::ident, 0, 2)});
+    expect_tokens("___", std::array{tok(TokenKind::ident, 0, 3)});
+    expect_tokens("_1", std::array{tok(TokenKind::ident, 0, 2)});
+    expect_tokens("_ _",
+                  std::array{tok(TokenKind::underscore, 0, 1), tok(TokenKind::underscore, 2, 3)});
+    expect_tokens("_,_", std::array{tok(TokenKind::underscore, 0, 1), tok(TokenKind::comma, 1, 2),
+                                    tok(TokenKind::underscore, 2, 3)});
 }
 
 TEST(Lexer, ByteOrderMarkAtTheStartIsSkippedAndOffsetsCountIt) {
     expect_tokens("\xEF\xBB\xBF"
                   "ab",
-                  {tok(TokenKind::ident, 3, 5)});
+                  std::array{tok(TokenKind::ident, 3, 5)});
     expect_tokens("\xEF\xBB\xBF", {});
     expect_tokens("\xEF\xBB\xBF // c\n"
                   "x",
-                  {tok(TokenKind::ident, 9, 10)});
+                  std::array{tok(TokenKind::ident, 9, 10)});
     EXPECT_TRUE(lex_text("\xEF\xBB\xBF"
                          "a")
                     .diagnostics.empty());
@@ -324,46 +332,50 @@ TEST(Lexer, ByteOrderMarkAnywhereElseIsAnError) {
 
 TEST(Lexer, LineAndDocCommentsAreSkipped) {
     // The line break after a comment is the nl, and the comment is not part of it.
-    expect_tokens("a // note\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 10),
-                                   tok(TokenKind::ident, 10, 11)});
-    expect_tokens("a // note\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 11),
-                                     tok(TokenKind::ident, 11, 12)});
-    expect_tokens("a /// doc\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 10),
-                                   tok(TokenKind::ident, 10, 11)});
+    expect_tokens("a // note\nb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 10),
+                                             tok(TokenKind::ident, 10, 11)});
+    expect_tokens("a // note\r\nb",
+                  std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 11),
+                             tok(TokenKind::ident, 11, 12)});
+    expect_tokens("a /// doc\nb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 9, 10),
+                                             tok(TokenKind::ident, 10, 11)});
     // A //! line is an ordinary line comment.
-    expect_tokens("//! expect: pass\nx", {tok(TokenKind::ident, 17, 18)});
+    expect_tokens("//! expect: pass\nx", std::array{tok(TokenKind::ident, 17, 18)});
     // A comment at the end of the file with no line break.
-    expect_tokens("a // end", {tok(TokenKind::ident, 0, 1)});
+    expect_tokens("a // end", std::array{tok(TokenKind::ident, 0, 1)});
     expect_tokens("//", {});
     expect_tokens("///", {});
     // A comment hides punctuation, and strings are not lexed inside it.
     expect_tokens("// ( ) \" ' &", {});
     // A division is not a comment.
-    expect_tokens("a / b", {tok(TokenKind::ident, 0, 1), tok(TokenKind::slash, 2, 3),
-                            tok(TokenKind::ident, 4, 5)});
-    expect_tokens("a /= b", {tok(TokenKind::ident, 0, 1), tok(TokenKind::slash_equal, 2, 4),
+    expect_tokens("a / b", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::slash, 2, 3),
+                                      tok(TokenKind::ident, 4, 5)});
+    expect_tokens("a /= b",
+                  std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::slash_equal, 2, 4),
                              tok(TokenKind::ident, 5, 6)});
 }
 
 TEST(Lexer, BlockCommentsNest) {
-    expect_tokens("a /* x */ b", {tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 10, 11)});
-    expect_tokens("/* outer /* nested */ still a comment */x", {tok(TokenKind::ident, 40, 41)});
-    expect_tokens("/**/x", {tok(TokenKind::ident, 4, 5)});
-    expect_tokens("/***/x", {tok(TokenKind::ident, 5, 6)});
-    expect_tokens("/* a\nb\r\nc */x", {tok(TokenKind::ident, 12, 13)});
-    expect_tokens("/* // line */x", {tok(TokenKind::ident, 13, 14)});
-    expect_tokens("// /* not a block\nx", {tok(TokenKind::ident, 18, 19)});
+    expect_tokens("a /* x */ b",
+                  std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 10, 11)});
+    expect_tokens("/* outer /* nested */ still a comment */x",
+                  std::array{tok(TokenKind::ident, 40, 41)});
+    expect_tokens("/**/x", std::array{tok(TokenKind::ident, 4, 5)});
+    expect_tokens("/***/x", std::array{tok(TokenKind::ident, 5, 6)});
+    expect_tokens("/* a\nb\r\nc */x", std::array{tok(TokenKind::ident, 12, 13)});
+    expect_tokens("/* // line */x", std::array{tok(TokenKind::ident, 13, 14)});
+    expect_tokens("// /* not a block\nx", std::array{tok(TokenKind::ident, 18, 19)});
     expect_tokens("/* /* */ */ /* */", {});
     // "/*/" opens a comment, and the slash does not close it.
-    expect_tokens("/*/ x */y", {tok(TokenKind::ident, 8, 9)});
+    expect_tokens("/*/ x */y", std::array{tok(TokenKind::ident, 8, 9)});
     EXPECT_TRUE(lex_text("/* outer /* nested */ still a comment */").diagnostics.empty());
 }
 
 TEST(Lexer, ALineBreakBetweenTokensIsOneNlThatSpansTheBreak) {
-    expect_tokens("a\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 1, 2),
-                           tok(TokenKind::ident, 2, 3)});
-    expect_tokens("a\r\nb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 1, 3),
-                             tok(TokenKind::ident, 3, 4)});
+    expect_tokens("a\nb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 1, 2),
+                                     tok(TokenKind::ident, 2, 3)});
+    expect_tokens("a\r\nb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::nl, 1, 3),
+                                       tok(TokenKind::ident, 3, 4)});
     EXPECT_TRUE(lex_text("a\r\nb\n").diagnostics.empty());
 }
 
@@ -374,15 +386,15 @@ TEST(Lexer, ALoneCarriageReturnEndsALineComment) {
     EXPECT_EQ(result.diagnostics.front().code, nex::codes::kMalformedToken);
     EXPECT_EQ(span_of(result.diagnostics.front()).begin, 4U);
     EXPECT_EQ(span_of(result.diagnostics.front()).end, 5U);
-    expect_tokens("// a\rb", {tok(TokenKind::error, 4, 5), tok(TokenKind::ident, 5, 6)});
+    expect_tokens("// a\rb", std::array{tok(TokenKind::error, 4, 5), tok(TokenKind::ident, 5, 6)});
 }
 
 TEST(Lexer, ALoneCarriageReturnInABlockCommentIsCommentText) {
     // The reference's block_char is any scalar value that does not begin "/*" or "*/", and a CR
     // with no LF is not a line break. It is content: no diagnostic, no token.
     EXPECT_TRUE(lex_text("/* a\rb */x").diagnostics.empty());
-    expect_tokens("/* a\rb */x", {tok(TokenKind::ident, 9, 10)});
-    expect_tokens("/*\r*/x", {tok(TokenKind::ident, 5, 6)});
+    expect_tokens("/* a\rb */x", std::array{tok(TokenKind::ident, 9, 10)});
+    expect_tokens("/*\r*/x", std::array{tok(TokenKind::ident, 5, 6)});
 }
 
 // One malformed input, the range of its diagnostic, and the range of its one error token.
@@ -496,14 +508,14 @@ TEST(Lexer, EveryControlCharacterButTabLineFeedAndCarriageReturnIsAnError) {
 }
 
 TEST(Lexer, LexingContinuesAfterAnError) {
-    expect_tokens("a & b", {tok(TokenKind::ident, 0, 1), tok(TokenKind::error, 2, 3),
-                            tok(TokenKind::ident, 4, 5)});
-    expect_tokens("a\rb", {tok(TokenKind::ident, 0, 1), tok(TokenKind::error, 1, 2),
-                           tok(TokenKind::ident, 2, 3)});
-    expect_tokens(
-        "a\xC3\xA9"
-        "b",
-        {tok(TokenKind::ident, 0, 1), tok(TokenKind::error, 1, 3), tok(TokenKind::ident, 3, 4)});
+    expect_tokens("a & b", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::error, 2, 3),
+                                      tok(TokenKind::ident, 4, 5)});
+    expect_tokens("a\rb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::error, 1, 2),
+                                     tok(TokenKind::ident, 2, 3)});
+    expect_tokens("a\xC3\xA9"
+                  "b",
+                  std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::error, 1, 3),
+                             tok(TokenKind::ident, 3, 4)});
     // Every lexical error is reported, however many there are.
     const auto result = lex_text("& # $ ~ `");
     EXPECT_EQ(result.diagnostics.size(), 5U);
@@ -567,12 +579,12 @@ TEST(Lexer, AnIllFormedByteInACommentConsumesExactlyOneByte) {
     const auto line = lex_text("// \xE2\nx");
     ASSERT_EQ(line.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(line.diagnostics.front()).begin, 3U);
-    expect_tokens("// \xE2\nx", {tok(TokenKind::ident, 5, 6)});
+    expect_tokens("// \xE2\nx", std::array{tok(TokenKind::ident, 5, 6)});
     // The same before the "*/" that closes a block comment.
     const auto block = lex_text("/* \xE2*/x");
     ASSERT_EQ(block.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(block.diagnostics.front()).begin, 3U);
-    expect_tokens("/* \xE2*/x", {tok(TokenKind::ident, 6, 7)});
+    expect_tokens("/* \xE2*/x", std::array{tok(TokenKind::ident, 6, 7)});
 }
 
 TEST(Lexer, DiagnosticsAreInTheOrderTheLexerFoundThem) {
@@ -848,47 +860,49 @@ TEST(Lexer, SameInputGivesTheSameResult) {
 // pins a result states the rule.
 
 TEST(Lexer, IntegerLiteralsOfEachRadix) {
-    expect_tokens("4_096", {tok(TokenKind::int_lit, 0, 5)});
-    expect_tokens("0", {tok(TokenKind::int_lit, 0, 1)});
+    expect_tokens("4_096", std::array{tok(TokenKind::int_lit, 0, 5)});
+    expect_tokens("0", std::array{tok(TokenKind::int_lit, 0, 1)});
     // There is no octal prefix: a leading zero is an ordinary decimal digit.
-    expect_tokens("007", {tok(TokenKind::int_lit, 0, 3)});
-    expect_tokens("0b1010_0101", {tok(TokenKind::int_lit, 0, 11)});
-    expect_tokens("0b0", {tok(TokenKind::int_lit, 0, 3)});
-    expect_tokens("0xFF", {tok(TokenKind::int_lit, 0, 4)});
-    expect_tokens("0xdead_BEEF", {tok(TokenKind::int_lit, 0, 11)});
-    expect_tokens("0x0_1", {tok(TokenKind::int_lit, 0, 5)});
+    expect_tokens("007", std::array{tok(TokenKind::int_lit, 0, 3)});
+    expect_tokens("0b1010_0101", std::array{tok(TokenKind::int_lit, 0, 11)});
+    expect_tokens("0b0", std::array{tok(TokenKind::int_lit, 0, 3)});
+    expect_tokens("0xFF", std::array{tok(TokenKind::int_lit, 0, 4)});
+    expect_tokens("0xdead_BEEF", std::array{tok(TokenKind::int_lit, 0, 11)});
+    expect_tokens("0x0_1", std::array{tok(TokenKind::int_lit, 0, 5)});
 }
 
 TEST(Lexer, FloatLiterals) {
-    expect_tokens("1_000.5", {tok(TokenKind::float_lit, 0, 7)});
-    expect_tokens("2.5e-3", {tok(TokenKind::float_lit, 0, 6)});
-    expect_tokens("1e9", {tok(TokenKind::float_lit, 0, 3)});
-    expect_tokens("2.5E+3", {tok(TokenKind::float_lit, 0, 6)});
-    expect_tokens("1e1_0", {tok(TokenKind::float_lit, 0, 5)});
-    expect_tokens("1_0.0_1", {tok(TokenKind::float_lit, 0, 7)});
-    expect_tokens("0.5", {tok(TokenKind::float_lit, 0, 3)});
+    expect_tokens("1_000.5", std::array{tok(TokenKind::float_lit, 0, 7)});
+    expect_tokens("2.5e-3", std::array{tok(TokenKind::float_lit, 0, 6)});
+    expect_tokens("1e9", std::array{tok(TokenKind::float_lit, 0, 3)});
+    expect_tokens("2.5E+3", std::array{tok(TokenKind::float_lit, 0, 6)});
+    expect_tokens("1e1_0", std::array{tok(TokenKind::float_lit, 0, 5)});
+    expect_tokens("1_0.0_1", std::array{tok(TokenKind::float_lit, 0, 7)});
+    expect_tokens("0.5", std::array{tok(TokenKind::float_lit, 0, 3)});
 }
 
 // A point after a number belongs to it only when a digit follows the point: "1." is 1 and then
 // ".", and "0..n" is 0, "..", n.
 TEST(Lexer, APointJoinsANumberOnlyWhenADigitFollowsIt) {
-    expect_tokens("1.", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot, 1, 2)});
-    expect_tokens(".5", {tok(TokenKind::dot, 0, 1), tok(TokenKind::int_lit, 1, 2)});
-    expect_tokens("0..n", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot_dot, 1, 3),
-                           tok(TokenKind::ident, 3, 4)});
-    expect_tokens("1..2", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot_dot, 1, 3),
-                           tok(TokenKind::int_lit, 3, 4)});
-    expect_tokens("1+2,3", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::plus, 1, 2),
-                            tok(TokenKind::int_lit, 2, 3), tok(TokenKind::comma, 3, 4),
-                            tok(TokenKind::int_lit, 4, 5)});
+    expect_tokens("1.", std::array{tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot, 1, 2)});
+    expect_tokens(".5", std::array{tok(TokenKind::dot, 0, 1), tok(TokenKind::int_lit, 1, 2)});
+    expect_tokens("0..n", std::array{tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot_dot, 1, 3),
+                                     tok(TokenKind::ident, 3, 4)});
+    expect_tokens("1..2", std::array{tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot_dot, 1, 3),
+                                     tok(TokenKind::int_lit, 3, 4)});
+    expect_tokens("1+2,3", std::array{tok(TokenKind::int_lit, 0, 1), tok(TokenKind::plus, 1, 2),
+                                      tok(TokenKind::int_lit, 2, 3), tok(TokenKind::comma, 3, 4),
+                                      tok(TokenKind::int_lit, 4, 5)});
     // The reference's rejected lines, as the lexer sees them: the point of "1." is a dot, and the
     // parser rejects the line. ".5" is a dot and an integer.
-    expect_tokens("let x = 1.", {tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
-                                 tok(TokenKind::equal, 6, 7), tok(TokenKind::int_lit, 8, 9),
-                                 tok(TokenKind::dot, 9, 10)});
-    expect_tokens("let y = .5", {tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
-                                 tok(TokenKind::equal, 6, 7), tok(TokenKind::dot, 8, 9),
-                                 tok(TokenKind::int_lit, 9, 10)});
+    expect_tokens("let x = 1.",
+                  std::array{tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
+                             tok(TokenKind::equal, 6, 7), tok(TokenKind::int_lit, 8, 9),
+                             tok(TokenKind::dot, 9, 10)});
+    expect_tokens("let y = .5",
+                  std::array{tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
+                             tok(TokenKind::equal, 6, 7), tok(TokenKind::dot, 8, 9),
+                             tok(TokenKind::int_lit, 9, 10)});
 }
 
 // What ends a numeric run, when no letter, digit or "_" follows the token. The grammar's token is
@@ -897,18 +911,18 @@ TEST(Lexer, APointJoinsANumberOnlyWhenADigitFollowsIt) {
 // starts the next token.
 TEST(Lexer, WhatEndsANumericRun) {
     // 1.5.2 is the float 1.5, a dot (no digit joins it) and the integer 2.
-    expect_tokens("1.5.2", {tok(TokenKind::float_lit, 0, 3), tok(TokenKind::dot, 3, 4),
-                            tok(TokenKind::int_lit, 4, 5)});
+    expect_tokens("1.5.2", std::array{tok(TokenKind::float_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                                      tok(TokenKind::int_lit, 4, 5)});
     // 1.e3 has no digit after the point: the integer 1, a dot and the name e3.
-    expect_tokens("1.e3", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot, 1, 2),
-                           tok(TokenKind::ident, 2, 4)});
-    expect_tokens("0b1.0", {tok(TokenKind::int_lit, 0, 3), tok(TokenKind::dot, 3, 4),
-                            tok(TokenKind::int_lit, 4, 5)});
-    expect_tokens("0x1.8", {tok(TokenKind::int_lit, 0, 3), tok(TokenKind::dot, 3, 4),
-                            tok(TokenKind::int_lit, 4, 5)});
+    expect_tokens("1.e3", std::array{tok(TokenKind::int_lit, 0, 1), tok(TokenKind::dot, 1, 2),
+                                     tok(TokenKind::ident, 2, 4)});
+    expect_tokens("0b1.0", std::array{tok(TokenKind::int_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                                      tok(TokenKind::int_lit, 4, 5)});
+    expect_tokens("0x1.8", std::array{tok(TokenKind::int_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                                      tok(TokenKind::int_lit, 4, 5)});
     // 1e5.5: the exponent ends the float, and the point after it is a dot.
-    expect_tokens("1e5.5", {tok(TokenKind::float_lit, 0, 3), tok(TokenKind::dot, 3, 4),
-                            tok(TokenKind::int_lit, 4, 5)});
+    expect_tokens("1e5.5", std::array{tok(TokenKind::float_lit, 0, 3), tok(TokenKind::dot, 3, 4),
+                                      tok(TokenKind::int_lit, 4, 5)});
 }
 
 // A number followed directly by a letter, a digit or "_" is malformed: one error token over the
@@ -963,24 +977,25 @@ TEST(Lexer, EachMalformedNumberIsOneErrorTokenWithItsDiagnostic) {
 // The sign of an exponent joins a decimal run only. After a 0x or 0b prefix the sign is the token
 // after the run, and a decimal run joins a sign only after its e or E.
 TEST(Lexer, ASignJoinsADecimalRunOnlyAfterAnExponentLetter) {
-    expect_tokens("0x_e+1", {tok(TokenKind::error, 0, 4), tok(TokenKind::plus, 4, 5),
-                             tok(TokenKind::int_lit, 5, 6)});
-    expect_tokens("0x1ge+", {tok(TokenKind::error, 0, 5), tok(TokenKind::plus, 5, 6)});
-    expect_tokens("0b1e+", {tok(TokenKind::error, 0, 4), tok(TokenKind::plus, 4, 5)});
+    expect_tokens("0x_e+1", std::array{tok(TokenKind::error, 0, 4), tok(TokenKind::plus, 4, 5),
+                                       tok(TokenKind::int_lit, 5, 6)});
+    expect_tokens("0x1ge+", std::array{tok(TokenKind::error, 0, 5), tok(TokenKind::plus, 5, 6)});
+    expect_tokens("0b1e+", std::array{tok(TokenKind::error, 0, 4), tok(TokenKind::plus, 4, 5)});
     const auto binary = lex_text("0b1e+");
     ASSERT_EQ(binary.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(binary.diagnostics.front()).begin, 0U);
     // A hex e is a digit, so the 0xFFe is a whole literal, and the + after it is a token of its
     // own.
-    expect_tokens("0xFFe+1", {tok(TokenKind::int_lit, 0, 5), tok(TokenKind::plus, 5, 6),
-                              tok(TokenKind::int_lit, 6, 7)});
+    expect_tokens("0xFFe+1", std::array{tok(TokenKind::int_lit, 0, 5), tok(TokenKind::plus, 5, 6),
+                                        tok(TokenKind::int_lit, 6, 7)});
     // The underscores of a decimal exponent are between digits, so the float is one token.
-    expect_tokens("1_0e1_0", {tok(TokenKind::float_lit, 0, 7)});
+    expect_tokens("1_0e1_0", std::array{tok(TokenKind::float_lit, 0, 7)});
 }
 
 // A number followed by a non-ASCII character is a number token, then the character's error token.
 TEST(Lexer, ANonAsciiCharacterAfterANumberIsTheNextToken) {
-    expect_tokens("1\xC3\xA9", {tok(TokenKind::int_lit, 0, 1), tok(TokenKind::error, 1, 3)});
+    expect_tokens("1\xC3\xA9",
+                  std::array{tok(TokenKind::int_lit, 0, 1), tok(TokenKind::error, 1, 3)});
     const auto result = lex_text("1\xC3\xA9");
     ASSERT_EQ(result.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(result.diagnostics.front()).begin, 1U);
@@ -991,11 +1006,12 @@ TEST(Lexer, ANonAsciiCharacterAfterANumberIsTheNextToken) {
 // value except the quote, the backslash, LF and CR.
 
 TEST(Lexer, StringLiteralsSpanTheirQuotes) {
-    expect_tokens("\"\"", {tok(TokenKind::string_lit, 0, 2)});
-    expect_tokens("\"abc\"", {tok(TokenKind::string_lit, 0, 5)});
+    expect_tokens("\"\"", std::array{tok(TokenKind::string_lit, 0, 2)});
+    expect_tokens("\"abc\"", std::array{tok(TokenKind::string_lit, 0, 5)});
     expect_tokens(R"("a""b")",
-                  {tok(TokenKind::string_lit, 0, 3), tok(TokenKind::string_lit, 3, 6)});
-    expect_tokens("\"a\"b", {tok(TokenKind::string_lit, 0, 3), tok(TokenKind::ident, 3, 4)});
+                  std::array{tok(TokenKind::string_lit, 0, 3), tok(TokenKind::string_lit, 3, 6)});
+    expect_tokens("\"a\"b",
+                  std::array{tok(TokenKind::string_lit, 0, 3), tok(TokenKind::ident, 3, 4)});
 }
 
 TEST(Lexer, EveryEscapeIsPartOfOneString) {
@@ -1004,35 +1020,36 @@ TEST(Lexer, EveryEscapeIsPartOfOneString) {
     constexpr std::array kTexts{R"("\n")", R"("\r")", R"("\t")",        R"("\0")",
                                 R"("\\")", R"("\"")", R"("say \"hi\"")"};
     for (const std::string_view text : kTexts) {
-        expect_tokens(text,
-                      {tok(TokenKind::string_lit, 0, static_cast<std::uint32_t>(text.size()))});
+        expect_tokens(text, std::array{tok(TokenKind::string_lit, 0,
+                                           static_cast<std::uint32_t>(text.size()))});
     }
 }
 
 TEST(Lexer, StringsInCode) {
     expect_tokens("let s = \"x\"",
-                  {tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
-                   tok(TokenKind::equal, 6, 7), tok(TokenKind::string_lit, 8, 11)});
-    expect_tokens("f(\"x\", 1)", {tok(TokenKind::ident, 0, 1), tok(TokenKind::l_paren, 1, 2),
-                                  tok(TokenKind::string_lit, 2, 5), tok(TokenKind::comma, 5, 6),
-                                  tok(TokenKind::int_lit, 7, 8), tok(TokenKind::r_paren, 8, 9)});
+                  std::array{tok(TokenKind::kw_let, 0, 3), tok(TokenKind::ident, 4, 5),
+                             tok(TokenKind::equal, 6, 7), tok(TokenKind::string_lit, 8, 11)});
+    expect_tokens("f(\"x\", 1)",
+                  std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::l_paren, 1, 2),
+                             tok(TokenKind::string_lit, 2, 5), tok(TokenKind::comma, 5, 6),
+                             tok(TokenKind::int_lit, 7, 8), tok(TokenKind::r_paren, 8, 9)});
 }
 
 TEST(Lexer, StringContentIsAnyScalarValueExceptQuoteBackslashAndLineBreaks) {
     // Text that is a comment, a quote or a number outside a string is content inside one.
     for (const std::string_view text :
          {"\"// x\"", "\"/* x\"", "\"'\"", "\"1_ 0x\"", "\"&\"", "\"let x\""}) {
-        expect_tokens(text,
-                      {tok(TokenKind::string_lit, 0, static_cast<std::uint32_t>(text.size()))});
+        expect_tokens(text, std::array{tok(TokenKind::string_lit, 0,
+                                           static_cast<std::uint32_t>(text.size()))});
     }
     // A tab and another control character are content. The control-character error applies
     // outside comments and strings only.
-    expect_tokens("\"a\tb\"", {tok(TokenKind::string_lit, 0, 5)});
+    expect_tokens("\"a\tb\"", std::array{tok(TokenKind::string_lit, 0, 5)});
     expect_tokens("\"a\x01"
                   "b\"",
-                  {tok(TokenKind::string_lit, 0, 5)});
+                  std::array{tok(TokenKind::string_lit, 0, 5)});
     // The reference's example "caf\xC3\xA9\n" is one string of nine bytes.
-    expect_tokens("\"caf\xC3\xA9\\n\"", {tok(TokenKind::string_lit, 0, 9)});
+    expect_tokens("\"caf\xC3\xA9\\n\"", std::array{tok(TokenKind::string_lit, 0, 9)});
 }
 
 // Each malformed string is one error token over the string, with one diagnostic of its own: its
@@ -1069,10 +1086,10 @@ TEST(Lexer, ABackslashBeforeALineBreakIsNotAnEscape) {
         malformed_row("backslash before a line feed", "\"abc\\\nx", 0, 1, 0, 5));
     expect_one_malformed_token(
         malformed_row("backslash before a CR LF", "\"abc\\\r\nx", 0, 1, 0, 5));
-    expect_tokens("\"abc\\\nx", {tok(TokenKind::error, 0, 5), tok(TokenKind::nl, 5, 6),
-                                 tok(TokenKind::ident, 6, 7)});
-    expect_tokens("\"abc\\\r\nx", {tok(TokenKind::error, 0, 5), tok(TokenKind::nl, 5, 7),
-                                   tok(TokenKind::ident, 7, 8)});
+    expect_tokens("\"abc\\\nx", std::array{tok(TokenKind::error, 0, 5), tok(TokenKind::nl, 5, 6),
+                                           tok(TokenKind::ident, 6, 7)});
+    expect_tokens("\"abc\\\r\nx", std::array{tok(TokenKind::error, 0, 5), tok(TokenKind::nl, 5, 7),
+                                             tok(TokenKind::ident, 7, 8)});
     // A lone CR is an error of its own, and its diagnostic comes after the string's.
     const auto lone = lex_text("\"abc\\\rx");
     ASSERT_EQ(lone.diagnostics.size(), 2U);
@@ -1080,8 +1097,8 @@ TEST(Lexer, ABackslashBeforeALineBreakIsNotAnEscape) {
     EXPECT_EQ(span_of(lone.diagnostics[0]).begin, 0U);
     EXPECT_EQ(lone.diagnostics[1].message, "carriage return without line feed");
     EXPECT_EQ(span_of(lone.diagnostics[1]).begin, 5U);
-    expect_tokens("\"abc\\\rx", {tok(TokenKind::error, 0, 5), tok(TokenKind::error, 5, 6),
-                                 tok(TokenKind::ident, 6, 7)});
+    expect_tokens("\"abc\\\rx", std::array{tok(TokenKind::error, 0, 5), tok(TokenKind::error, 5, 6),
+                                           tok(TokenKind::ident, 6, 7)});
 }
 
 TEST(Lexer, AStringHasOneOwnDiagnosticAndItsFirstProblemWins) {
@@ -1090,8 +1107,8 @@ TEST(Lexer, AStringHasOneOwnDiagnosticAndItsFirstProblemWins) {
     const auto escape_then_break = lex_text("\"a\\q\nb");
     ASSERT_EQ(escape_then_break.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(escape_then_break.diagnostics.front()).begin, 2U);
-    expect_tokens("\"a\\q\nb", {tok(TokenKind::error, 0, 4), tok(TokenKind::nl, 4, 5),
-                                tok(TokenKind::ident, 5, 6)});
+    expect_tokens("\"a\\q\nb", std::array{tok(TokenKind::error, 0, 4), tok(TokenKind::nl, 4, 5),
+                                          tok(TokenKind::ident, 5, 6)});
     const auto escape_then_eof = lex_text("\"\\q");
     ASSERT_EQ(escape_then_eof.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(escape_then_eof.diagnostics.front()).begin, 1U);
@@ -1120,7 +1137,7 @@ TEST(Lexer, AnIllFormedByteInALiteralIsReportedAlongsideItsOwnProblem) {
     ASSERT_EQ(only_byte.diagnostics.size(), 1U);
     EXPECT_EQ(only_byte.diagnostics.front().message, kInvalidUtf8Message);
     EXPECT_EQ(span_of(only_byte.diagnostics.front()).begin, 1U);
-    expect_tokens("\"\x80\"", {tok(TokenKind::error, 0, 3)});
+    expect_tokens("\"\x80\"", std::array{tok(TokenKind::error, 0, 3)});
     // An unterminated string holding the byte: the byte's diagnostic is found first, and the
     // unterminated one, at the opening quote, comes at the end of the scan.
     const auto unterminated = lex_text("\"\x80");
@@ -1129,7 +1146,7 @@ TEST(Lexer, AnIllFormedByteInALiteralIsReportedAlongsideItsOwnProblem) {
     EXPECT_EQ(span_of(unterminated.diagnostics[0]).begin, 1U);
     EXPECT_EQ(unterminated.diagnostics[1].message, "unterminated string");
     EXPECT_EQ(span_of(unterminated.diagnostics[1]).begin, 0U);
-    expect_tokens("\"\x80", {tok(TokenKind::error, 0, 2)});
+    expect_tokens("\"\x80", std::array{tok(TokenKind::error, 0, 2)});
     // A character literal holding the byte: its own diagnostic at the opening quote, then the
     // byte's, which is the file's first.
     const auto quoted = lex_text("'\x80'");
@@ -1138,13 +1155,14 @@ TEST(Lexer, AnIllFormedByteInALiteralIsReportedAlongsideItsOwnProblem) {
     EXPECT_EQ(span_of(quoted.diagnostics[0]).begin, 0U);
     EXPECT_EQ(quoted.diagnostics[1].message, kInvalidUtf8Message);
     EXPECT_EQ(span_of(quoted.diagnostics[1]).begin, 1U);
-    expect_tokens("'\x80'", {tok(TokenKind::error, 0, 3)});
+    expect_tokens("'\x80'", std::array{tok(TokenKind::error, 0, 3)});
     // A later ill-formed byte, in a string after the character literal, has no diagnostic.
     const auto later = lex_text("'\x80'\"\x80\"");
     ASSERT_EQ(later.diagnostics.size(), 2U);
     EXPECT_EQ(span_of(later.diagnostics[0]).begin, 0U);
     EXPECT_EQ(span_of(later.diagnostics[1]).begin, 1U);
-    expect_tokens("'\x80'\"\x80\"", {tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 6)});
+    expect_tokens("'\x80'\"\x80\"",
+                  std::array{tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 6)});
 }
 
 TEST(Lexer, AStringWithALaterIllFormedByteIsAnErrorTokenWithNoDiagnostic) {
@@ -1153,7 +1171,7 @@ TEST(Lexer, AStringWithALaterIllFormedByteIsAnErrorTokenWithNoDiagnostic) {
     const auto result = lex_text("// \x80\n\"\x80\"");
     ASSERT_EQ(result.diagnostics.size(), 1U);
     EXPECT_EQ(span_of(result.diagnostics.front()).begin, 3U);
-    expect_tokens("// \x80\n\"\x80\"", {tok(TokenKind::error, 5, 8)});
+    expect_tokens("// \x80\n\"\x80\"", std::array{tok(TokenKind::error, 5, 8)});
 }
 
 TEST(Lexer, AnUnterminatedStringEndsAtALoneCarriageReturnWhichIsItsOwnError) {
@@ -1163,8 +1181,8 @@ TEST(Lexer, AnUnterminatedStringEndsAtALoneCarriageReturnWhichIsItsOwnError) {
     ASSERT_EQ(result.diagnostics.size(), 2U);
     EXPECT_EQ(span_of(result.diagnostics.front()).begin, 0U);
     EXPECT_EQ(span_of(result.diagnostics.back()).begin, 4U);
-    expect_tokens("\"abc\rx", {tok(TokenKind::error, 0, 4), tok(TokenKind::error, 4, 5),
-                               tok(TokenKind::ident, 5, 6)});
+    expect_tokens("\"abc\rx", std::array{tok(TokenKind::error, 0, 4), tok(TokenKind::error, 4, 5),
+                                         tok(TokenKind::ident, 5, 6)});
 }
 
 // A quote outside a string and comment: character literals are not in the grammar. The quote,
@@ -1197,26 +1215,26 @@ TEST(Lexer, ACharacterLiteralDoesNotCrossALineBreakAndHasNoEscapes) {
     ASSERT_EQ(across.diagnostics.size(), 2U);
     EXPECT_EQ(span_of(across.diagnostics.front()).begin, 0U);
     EXPECT_EQ(span_of(across.diagnostics.back()).begin, 3U);
-    expect_tokens("'x\n'", {tok(TokenKind::error, 0, 1), tok(TokenKind::ident, 1, 2),
-                            tok(TokenKind::nl, 2, 3), tok(TokenKind::error, 3, 4)});
+    expect_tokens("'x\n'", std::array{tok(TokenKind::error, 0, 1), tok(TokenKind::ident, 1, 2),
+                                      tok(TokenKind::nl, 2, 3), tok(TokenKind::error, 3, 4)});
     // "'\''": the first quote closes at the second, so the token is quote, backslash, quote. The
     // last quote has no closing quote, so it is a token of its own.
-    expect_tokens("'\\''", {tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 4)});
-    expect_tokens("'a'b", {tok(TokenKind::error, 0, 3), tok(TokenKind::ident, 3, 4)});
+    expect_tokens("'\\''", std::array{tok(TokenKind::error, 0, 3), tok(TokenKind::error, 3, 4)});
+    expect_tokens("'a'b", std::array{tok(TokenKind::error, 0, 3), tok(TokenKind::ident, 3, 4)});
 }
 
 TEST(Lexer, DigitsAndQuotesInCommentsAreNotTokens) {
-    expect_tokens("// 1_ 'x\n2", {tok(TokenKind::int_lit, 9, 10)});
-    expect_tokens("/* 0x 'a */ 3", {tok(TokenKind::int_lit, 12, 13)});
+    expect_tokens("// 1_ 'x\n2", std::array{tok(TokenKind::int_lit, 9, 10)});
+    expect_tokens("/* 0x 'a */ 3", std::array{tok(TokenKind::int_lit, 12, 13)});
 }
 
 TEST(Lexer, LiteralOffsetsCountTheByteOrderMark) {
     expect_tokens("\xEF\xBB\xBF"
                   "42",
-                  {tok(TokenKind::int_lit, 3, 5)});
+                  std::array{tok(TokenKind::int_lit, 3, 5)});
     expect_tokens("\xEF\xBB\xBF"
                   "\"x\"",
-                  {tok(TokenKind::string_lit, 3, 6)});
+                  std::array{tok(TokenKind::string_lit, 3, 6)});
     expect_one_malformed_token(malformed_row("quote after a byte order mark",
                                              "\xEF\xBB\xBF"
                                              "'",
@@ -1438,10 +1456,9 @@ void expect_nl_lines_in(std::string_view text, std::string_view line_break,
     EXPECT_EQ(actual, expected);
 }
 
-// expect_shape, and the line of each nl in both forms. A vector, not a span: the callers pass
-// braced lists, which std::span does not take in C++23.
+// expect_shape, and the line of each nl in both forms.
 void expect_lexed(std::string_view lf_text, std::string_view expected,
-                  const std::vector<std::uint64_t>& lines) {
+                  std::span<const std::uint64_t> lines) {
     expect_shape(lf_text, expected);
     expect_nl_lines_in(lf_text, "\n", lines);
     expect_nl_lines_in(crlf_form(lf_text), "\r\n", lines);
@@ -1452,11 +1469,11 @@ void expect_lexed(std::string_view lf_text, std::string_view expected,
 }
 
 TEST(LexerNewlines, ALineBreakBetweenTokensIsOneNlAndBlankLinesCollapse) {
-    expect_lexed("a\nb", "id NL id", {1});
-    expect_lexed("a\nb\nc", "id NL id NL id", {1, 2});
+    expect_lexed("a\nb", "id NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a\nb\nc", "id NL id NL id", std::to_array<std::uint64_t>({1, 2}));
     // The nl spans the first break, and its line is the line that the break ends.
-    expect_lexed("a\n\n\nb\nc", "id NL id NL id", {1, 4});
-    expect_lexed("a  \t \n  \t\n  b", "id NL id", {1});
+    expect_lexed("a\n\n\nb\nc", "id NL id NL id", std::to_array<std::uint64_t>({1, 4}));
+    expect_lexed("a  \t \n  \t\n  b", "id NL id", std::to_array<std::uint64_t>({1}));
 }
 
 // Rule 1: no nl before the first token or after the last token of a file.
@@ -1479,7 +1496,7 @@ TEST(LexerNewlines, Rule1NoNlAtTheStartOrTheEndOfTheFile) {
     expect_shape("\xEF\xBB\xBF\na", "id");
     expect_lexed("\xEF\xBB\xBF"
                  "a\nb",
-                 "id NL id", {1});
+                 "id NL id", std::to_array<std::uint64_t>({1}));
     // The last token of the file is not followed by an nl, whatever it is.
     expect_shape("a +\n", "id +");
     expect_shape("a &\n", "id err");
@@ -1505,7 +1522,7 @@ TEST(LexerNewlines, Rule2NoNlInsideParenthesesOrBrackets) {
     // After the bracket closes, breaks count again.
     expect_shape("(a\nb)\nc", "( id id ) NL id");
     expect_shape("[a\nb]\nc", "[ id id ] NL id");
-    expect_lexed("f(a\nb)\nc\nd", "id ( id id ) NL id NL id", {2, 3});
+    expect_lexed("f(a\nb)\nc\nd", "id ( id id ) NL id NL id", std::to_array<std::uint64_t>({2, 3}));
 }
 
 // Rule 3: no nl directly after { or directly before }.
@@ -1542,7 +1559,7 @@ TEST(LexerNewlines, Rule4NoNlAfterAContinuationToken) {
     }
     // The rule is about the token before the break, not the line after it.
     expect_shape("{ a =\n}", "{ id = }");
-    expect_lexed("a +\nb\nc +\nd", "id + id NL id + id", {2});
+    expect_lexed("a +\nb\nc +\nd", "id + id NL id + id", std::to_array<std::uint64_t>({2}));
 }
 
 struct Spelled {
@@ -1604,17 +1621,20 @@ TEST(LexerNewlines, Rule5NoNlBeforeALineThatStartsWithADot) {
     expect_shape("return\n.x", "return . id");
     expect_shape("throw\n.truncated", "throw . id");
     expect_shape("return\nx", "return NL id");
-    expect_lexed("a\n.b\nc\n.d", "id . id NL id . id", {2});
+    expect_lexed("a\n.b\nc\n.d", "id . id NL id . id", std::to_array<std::uint64_t>({2}));
 }
 
 // The exception to rule 5, in a match body: a line that starts with . begins an arm, unless rule 4
 // joined it.
 TEST(LexerNewlines, Rule5InAMatchBodyALeadingDotBeginsAnArmUnlessRule4JoinedIt) {
-    expect_lexed("match x {\n.a => 1\n.b => 2\n}", "match id { . id => int NL . id => int }", {2});
+    expect_lexed("match x {\n.a => 1\n.b => 2\n}", "match id { . id => int NL . id => int }",
+                 std::to_array<std::uint64_t>({2}));
     expect_lexed("return match r {\n.a =>\n.some(1)\n.b => .none\n}",
-                 "return match id { . id => . id ( int ) NL . id => . id }", {3});
+                 "return match id { . id => . id ( int ) NL . id => . id }",
+                 std::to_array<std::uint64_t>({3}));
     // A chain cannot continue on its own line directly in an arm: the line is an arm.
-    expect_lexed("match x {\n.a => foo\n.bar()\n}", "match id { . id => id NL . id ( ) }", {2});
+    expect_lexed("match x {\n.a => foo\n.bar()\n}", "match id { . id => id NL . id ( ) }",
+                 std::to_array<std::uint64_t>({2}));
     // Inside a paren in the body the break is suppressed by rule 2 before rule 5 is asked.
     expect_shape("match x {\n.a => f(\n.b\n.c)\n}", "match id { . id => id ( . id . id ) }");
 }
@@ -1626,7 +1646,8 @@ TEST(LexerNewlines, ABraceIsAMatchBodyOnlyWhenAMatchClaimedIt) {
 
 TEST(LexerNewlines, AMatchBodyInCallArgumentsAndAtOnceInDeeperBrackets) {
     expect_lexed("f(match x {\n.a => 1\n.b => 2\n}, 3)",
-                 "id ( match id { . id => int NL . id => int } , int )", {2});
+                 "id ( match id { . id => int NL . id => int } , int )",
+                 std::to_array<std::uint64_t>({2}));
     // After the match body closes, the paren is the innermost bracket again.
     expect_shape("f(match x {\n.a => 1\n.b => 2\n}\n, 3)",
                  "id ( match id { . id => int NL . id => int } , int )");
@@ -1642,7 +1663,8 @@ TEST(LexerNewlines, AMatchClaimsTheFirstBraceThatIsNotACatchBlock) {
     expect_lexed("match x catch { fallback() } {\n.a => 1\n}",
                  "match id catch { id ( ) } { . id => int }", {});
     expect_lexed("match x catch { fallback() } {\n.a => 1\n.b => 2\n}",
-                 "match id catch { id ( ) } { . id => int NL . id => int }", {2});
+                 "match id catch { id ( ) } { . id => int NL . id => int }",
+                 std::to_array<std::uint64_t>({2}));
     // The catch block is a plain brace: a line that starts with . in it joins, and the match body
     // after it breaks between arms.
     expect_shape("match x catch {\nf()\n.g()\n} {\n.a => 1\n.b => 2\n}",
@@ -1665,7 +1687,7 @@ TEST(LexerNewlines, AMatchClaimsTheFirstBraceThatIsNotACatchBlock) {
 TEST(LexerNewlines, TwoMatchHeadsInOneStatementClaimTheirOwnBraces) {
     expect_lexed("match match y {\n.a => 1\n.b => 2\n} {\n.c => 3\n.d => 4\n}",
                  "match match id { . id => int NL . id => int } { . id => int NL . id => int }",
-                 {2, 5});
+                 std::to_array<std::uint64_t>({2, 5}));
     // A third brace has no match left to claim it.
     expect_shape("match match y {\n.a => 1\n.b => 2\n} {\n.c => 3\n.d => 4\n}\n{\na\n.b\n}",
                  "match match id { . id => int NL . id => int } { . id => int NL . id => int }"
@@ -1674,12 +1696,12 @@ TEST(LexerNewlines, TwoMatchHeadsInOneStatementClaimTheirOwnBraces) {
     expect_lexed("match f(match y {\n.a => 1\n.b => 2\n}) {\n.c => 3\n.d => 4\n}",
                  "match id ( match id { . id => int NL . id => int } ) "
                  "{ . id => int NL . id => int }",
-                 {2, 5});
+                 std::to_array<std::uint64_t>({2, 5}));
     // Two statements, one match each.
     expect_lexed("match a {\n.x => 1\n.y => 2\n}\nmatch b {\n.x => 1\n.y => 2\n}",
                  "match id { . id => int NL . id => int } NL match id "
                  "{ . id => int NL . id => int }",
-                 {2, 4, 6});
+                 std::to_array<std::uint64_t>({2, 4, 6}));
     // A used match claims no second brace.
     expect_shape("match a {\n.x => 1\n.y => 2\n}\nb {\nc\n.d\n}",
                  "match id { . id => int NL . id => int } NL id { id . id }");
@@ -1687,16 +1709,18 @@ TEST(LexerNewlines, TwoMatchHeadsInOneStatementClaimTheirOwnBraces) {
 
 TEST(LexerNewlines, ABlockArmContinuesAChainWithALeadingDotAndTheNextArmStillBreaks) {
     expect_lexed("match x {\n.a => {\nfoo\n.bar()\n}\n.b => 1\n}",
-                 "match id { . id => { id . id ( ) } NL . id => int }", {5});
+                 "match id { . id => { id . id ( ) } NL . id => int }",
+                 std::to_array<std::uint64_t>({5}));
     // An if block in an arm is a plain brace as well.
     expect_lexed("match x {\n.a => if c {\nb\n.d\n}\n.z => 1\n}",
-                 "match id { . id => if id { id . id } NL . id => int }", {5});
+                 "match id { . id => if id { id . id } NL . id => int }",
+                 std::to_array<std::uint64_t>({5}));
 }
 
 TEST(LexerNewlines, AStatementThatEndsInGreaterThanEndsAtTheBreak) {
     expect_lexed("type Bytes = View<u8>\nconst x = 1", "type id = id < id > NL const id = int",
-                 {1});
-    expect_lexed("let ok = a >\nb", "let id = id > NL id", {1});
+                 std::to_array<std::uint64_t>({1}));
+    expect_lexed("let ok = a >\nb", "let id = id > NL id", std::to_array<std::uint64_t>({1}));
 }
 
 TEST(LexerNewlines, AClosingGreaterThanThatStartsALineIsJoinedOnlyInsideAParenOrBracket) {
@@ -1705,8 +1729,10 @@ TEST(LexerNewlines, AClosingGreaterThanThatStartsALineIsJoinedOnlyInsideAParenOr
     expect_shape("f(View<u8\n>)", "id ( id < id > )");
     expect_shape("[View<u8\n>; 2]", "[ id < id > ; int ]");
     // At the top level, and in a { block, the break is an nl before the >.
-    expect_lexed("type Bytes = View<u8\n>", "type id = id < id NL >", {1});
-    expect_lexed("{\nlet a: View<u8\n>\n}", "{ let id : id < id NL > }", {2});
+    expect_lexed("type Bytes = View<u8\n>", "type id = id < id NL >",
+                 std::to_array<std::uint64_t>({1}));
+    expect_lexed("{\nlet a: View<u8\n>\n}", "{ let id : id < id NL > }",
+                 std::to_array<std::uint64_t>({2}));
     // A type argument list can break after < and after a comma at the top level.
     expect_shape("type T = Pair<\nu8,\nu16\n>", "type id = id < id , id NL >");
     expect_shape("type T = Pair<\nu8,\nu16>", "type id = id < id , id >");
@@ -1714,15 +1740,18 @@ TEST(LexerNewlines, AClosingGreaterThanThatStartsALineIsJoinedOnlyInsideAParenOr
 
 TEST(LexerNewlines, ASignatureMayBreakBeforeArrowAndThrowsAndAfterThem) {
     expect_lexed("fn select_field(a: u8)\n-> u8\nthrows E {\nreturn 1\n}",
-                 "fn id ( id : id ) NL -> id NL throws id { return int }", {1, 2});
+                 "fn id ( id : id ) NL -> id NL throws id { return int }",
+                 std::to_array<std::uint64_t>({1, 2}));
     // throws is not a continuation token, so a break after it is an nl.
     expect_lexed("fn f(a: u8) ->\nu8 throws\nE {\n}", "fn id ( id : id ) -> id throws NL id { }",
-                 {2});
+                 std::to_array<std::uint64_t>({2}));
     // The nl is there for from, else, catch and { too: the parser, not the lexer, rejects them.
-    expect_lexed("fn f(a: u8) -> u8\nfrom E {\n}", "fn id ( id : id ) -> id NL from id { }", {1});
-    expect_lexed("if a {\n}\nelse {\n}", "if id { } NL else { }", {2});
-    expect_lexed("a\ncatch b", "id NL catch id", {1});
-    expect_lexed("fn f()\n{\n}", "fn id ( ) NL { }", {1});
+    expect_lexed("fn f(a: u8) -> u8\nfrom E {\n}", "fn id ( id : id ) -> id NL from id { }",
+                 std::to_array<std::uint64_t>({1}));
+    expect_lexed("if a {\n}\nelse {\n}", "if id { } NL else { }",
+                 std::to_array<std::uint64_t>({2}));
+    expect_lexed("a\ncatch b", "id NL catch id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("fn f()\n{\n}", "fn id ( ) NL { }", std::to_array<std::uint64_t>({1}));
 }
 
 TEST(LexerNewlines, ACatchBlockBeforeAnOperatorHasNoBreakInItsBraces) {
@@ -1733,15 +1762,17 @@ TEST(LexerNewlines, ACatchBlockBeforeAnOperatorHasNoBreakInItsBraces) {
 }
 
 TEST(LexerNewlines, BlankAndCommentOnlyLinesAndBlockCommentsCollapseIntoTheFirstBreak) {
-    expect_lexed("a\n\n// c\n/* d */\n/* e\nf */\nb", "id NL id", {1});
+    expect_lexed("a\n\n// c\n/* d */\n/* e\nf */\nb", "id NL id",
+                 std::to_array<std::uint64_t>({1}));
     // A block comment with a line break counts as a break at its position, and the nl spans the
     // first break in the comment.
-    expect_lexed("a /* x\ny */ b", "id NL id", {1});
-    expect_lexed("a /* x */\nb", "id NL id", {1});
-    expect_lexed("a\n/* x\ny */ b", "id NL id", {1});
-    expect_lexed("a /* \n\n */\n b", "id NL id", {1});
-    expect_lexed("a\nb /* x\ny */ c\nd", "id NL id NL id NL id", {1, 2, 3});
-    expect_lexed("a // c\n// d\nb", "id NL id", {1});
+    expect_lexed("a /* x\ny */ b", "id NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a /* x */\nb", "id NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a\n/* x\ny */ b", "id NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a /* \n\n */\n b", "id NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a\nb /* x\ny */ c\nd", "id NL id NL id NL id",
+                 std::to_array<std::uint64_t>({1, 2, 3}));
+    expect_lexed("a // c\n// d\nb", "id NL id", std::to_array<std::uint64_t>({1}));
     // A block comment with no break is whitespace.
     expect_shape("a /* x */ b", "id id");
     // A break in a block comment after a continuation token, or inside a paren, is suppressed.
@@ -1752,64 +1783,67 @@ TEST(LexerNewlines, BlankAndCommentOnlyLinesAndBlockCommentsCollapseIntoTheFirst
 }
 
 TEST(LexerNewlines, TheNlSpanIsTheFirstBreakOfTheRun) {
-    expect_tokens("a\nb", {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 2), tok(Kind::ident, 2, 3)});
-    expect_tokens("a\r\nb", {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 3), tok(Kind::ident, 3, 4)});
+    expect_tokens("a\nb",
+                  std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 2), tok(Kind::ident, 2, 3)});
+    expect_tokens("a\r\nb",
+                  std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 3), tok(Kind::ident, 3, 4)});
     expect_tokens("a\n\n\nb",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 2), tok(Kind::ident, 4, 5)});
+                  std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 2), tok(Kind::ident, 4, 5)});
     expect_tokens("a\r\n\r\nb",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 3), tok(Kind::ident, 5, 6)});
+                  std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 1, 3), tok(Kind::ident, 5, 6)});
     // The first break of the run may be inside a block comment, or after one.
-    expect_tokens("a /* x\ny */ b",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 12, 13)});
-    expect_tokens("a /* x\r\ny */ b",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 8), tok(Kind::ident, 13, 14)});
-    expect_tokens("a /* x */\n/* y\n*/ b",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 9, 10), tok(Kind::ident, 18, 19)});
+    expect_tokens("a /* x\ny */ b", std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7),
+                                               tok(Kind::ident, 12, 13)});
+    expect_tokens("a /* x\r\ny */ b", std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 8),
+                                                 tok(Kind::ident, 13, 14)});
+    expect_tokens("a /* x */\n/* y\n*/ b", std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 9, 10),
+                                                      tok(Kind::ident, 18, 19)});
     expect_tokens("a // c\nb",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 7, 8)});
+                  std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 7, 8)});
     // A byte order mark counts in the offsets.
     expect_tokens("\xEF\xBB\xBF"
                   "a\nb",
-                  {tok(Kind::ident, 3, 4), tok(Kind::nl, 4, 5), tok(Kind::ident, 5, 6)});
+                  std::array{tok(Kind::ident, 3, 4), tok(Kind::nl, 4, 5), tok(Kind::ident, 5, 6)});
 }
 
 TEST(LexerNewlines, ALoneCarriageReturnIsNotALineBreak) {
-    expect_tokens("a\rb", {tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2), tok(Kind::ident, 2, 3)});
-    expect_tokens("a /* x\ry */ b", {tok(Kind::ident, 0, 1), tok(Kind::ident, 12, 13)});
+    expect_tokens(
+        "a\rb", std::array{tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2), tok(Kind::ident, 2, 3)});
+    expect_tokens("a /* x\ry */ b", std::array{tok(Kind::ident, 0, 1), tok(Kind::ident, 12, 13)});
     // A CR before a CR LF is the lone one, and the CR LF after it is the break.
-    expect_tokens("a\r\r\nb", {tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2), tok(Kind::nl, 2, 4),
-                               tok(Kind::ident, 4, 5)});
+    expect_tokens("a\r\r\nb", std::array{tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2),
+                                         tok(Kind::nl, 2, 4), tok(Kind::ident, 4, 5)});
     // In a block comment a CR before the LF is part of the break, and one after it is not.
-    expect_tokens("a /* x\n\ry */ b",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7), tok(Kind::ident, 13, 14)});
-    expect_tokens("a /* \r\r\n */ b",
-                  {tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 8), tok(Kind::ident, 12, 13)});
+    expect_tokens("a /* x\n\ry */ b", std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 7),
+                                                 tok(Kind::ident, 13, 14)});
+    expect_tokens("a /* \r\r\n */ b", std::array{tok(Kind::ident, 0, 1), tok(Kind::nl, 6, 8),
+                                                 tok(Kind::ident, 12, 13)});
     // A CR at the very end is an error, and no nl follows it.
-    expect_tokens("a\r", {tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2)});
+    expect_tokens("a\r", std::array{tok(Kind::ident, 0, 1), tok(Kind::error, 1, 2)});
 }
 
 // The decisions where the reference is silent, each pinned.
 TEST(LexerNewlines, AnErrorTokenIsAnOrdinaryTokenForTheRules) {
     // An error token ends a line like any token: an nl follows it, and an nl precedes it.
-    expect_lexed("&\nb", "err NL id", {1});
-    expect_lexed("a\n&", "id NL err", {1});
-    expect_lexed("a\n&\nb", "id NL err NL id", {1, 2});
+    expect_lexed("&\nb", "err NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a\n&", "id NL err", std::to_array<std::uint64_t>({1}));
+    expect_lexed("a\n&\nb", "id NL err NL id", std::to_array<std::uint64_t>({1, 2}));
     // It is not a continuation token, and it is not a dot.
     expect_shape("a #\nb", "id err NL id");
     expect_shape("a\n#b", "id NL err id");
     // The first token of the file may be an error, and no nl precedes it.
     expect_shape("\n&", "err");
     // An unterminated string is an error token that stops before the break: the nl follows it.
-    expect_lexed("\"abc\nx", "err NL id", {1});
-    expect_lexed("\"abc\\\nx", "err NL id", {1});
-    expect_lexed("'x\ny", "err id NL id", {1});
+    expect_lexed("\"abc\nx", "err NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("\"abc\\\nx", "err NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("'x\ny", "err id NL id", std::to_array<std::uint64_t>({1}));
     // An unterminated block comment swallows its breaks: no nl is inside it or after it.
     expect_shape("a /* x\n y", "id err");
     expect_shape("a\n/* x\n y", "id NL err");
 }
 
 TEST(LexerNewlines, AKeywordLikeReturnEndsALineLikeAnyOtherToken) {
-    expect_lexed("return\nx", "return NL id", {1});
+    expect_lexed("return\nx", "return NL id", std::to_array<std::uint64_t>({1}));
     expect_shape("{ return\n}", "{ return }");
     expect_shape("{ return\nx\n}", "{ return NL id }");
 }
@@ -2099,24 +2133,26 @@ TEST(LexerNewlines, RandomSoupsGiveTheSameTokensInLfAndCrlfForm) {
 
 // An error token next to the rules: it is a token like any other.
 TEST(LexerNewlines, AnErrorTokenNextToOperatorsAndBrackets) {
-    expect_lexed("a + &\nb", "id + err NL id", {1});
-    expect_lexed("{ &\nb }", "{ err NL id }", {1});
+    expect_lexed("a + &\nb", "id + err NL id", std::to_array<std::uint64_t>({1}));
+    expect_lexed("{ &\nb }", "{ err NL id }", std::to_array<std::uint64_t>({1}));
     expect_shape("( & )\n", "( err )");
 }
 
 TEST(LexerNewlines, NestedMatchesAndTheTokensAroundALeadingDot) {
     // The inner match body closes, and the outer body is innermost again: .c is an arm.
     expect_lexed("match x {\n.a => match y {\n.b => 1\n}\n.c => 2\n}",
-                 "match id { . id => match id { . id => int } NL . id => int }", {4});
+                 "match id { . id => match id { . id => int } NL . id => int }",
+                 std::to_array<std::uint64_t>({4}));
     expect_lexed("f(match x catch { g() } {\n.a => 1\n.b => 2\n})",
-                 "id ( match id catch { id ( ) } { . id => int NL . id => int } )", {2});
+                 "id ( match id catch { id ( ) } { . id => int NL . id => int } )",
+                 std::to_array<std::uint64_t>({2}));
     // .5 is a dot and then an int: a float has its digits first, so rule 5 joins the line.
     expect_lexed("a\n.5", "id . int", {});
     // A comment directly before the leading dot does not hide it.
     expect_lexed("a // c\n.b", "id . id", {});
     // A CR in a block comment is content, so the comment holds no break, and the LF after it is the
     // nl.
-    expect_lexed("a /* x\r*/\nb", "id NL id", {1});
+    expect_lexed("a /* x\r*/\nb", "id NL id", std::to_array<std::uint64_t>({1}));
 }
 
 // The nl between the | that closes catch |e| and the { is kept, and the { is still a catch block:
@@ -2125,7 +2161,8 @@ TEST(LexerNewlines, NestedMatchesAndTheTokensAroundALeadingDot) {
 // plain, so the second arm joins the first.
 TEST(LexerNewlines, ABreakBetweenACatchCaptureAndItsBraceIsKeptAndTheBraceStaysACatchBlock) {
     expect_lexed("match x catch |e|\n{\n.a => 1\n.b => 2\n}",
-                 "match id catch | id | NL { . id => int . id => int }", {1});
+                 "match id catch | id | NL { . id => int . id => int }",
+                 std::to_array<std::uint64_t>({1}));
 }
 
 // An independent oracle for the nl tokens of balanced sources. A source is built piece by piece, so

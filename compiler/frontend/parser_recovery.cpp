@@ -42,6 +42,7 @@ Scan RegionScanner::scan(const RecoveryTokens& source, RegionKind kind, std::siz
                          std::size_t error) {
     stack().clear();
     braces_ = 0;
+    blocks_ = 0;
     std::uint64_t looks = 0;
     const std::size_t eof = source.eof_index();
     std::size_t index = first;
@@ -50,7 +51,7 @@ Scan RegionScanner::scan(const RecoveryTokens& source, RegionKind kind, std::siz
         if (index > first && index >= error && stops_at(source, kind, index, index > error)) {
             break;
         }
-        track(source.kind_at(index));
+        track(source.kind_at(index), index == 0 ? TokenKind::eof : source.kind_at(index - 1));
         ++index;
     }
     return Scan{.resume = index, .looks = looks};
@@ -67,7 +68,7 @@ std::vector<RegionScanner::Frame>& RegionScanner::stack() {
 // The brackets as the lexer's stack has them: a closer pops only the opener it matches, except that
 // a } pops the ( and [ above the brace it closes, and a line break with no brace open means that
 // the lexer dropped the ( and [ that were left open (recovery rule R, which only acts then).
-void RegionScanner::track(TokenKind kind) {
+void RegionScanner::track(TokenKind kind, TokenKind previous) {
     switch (kind) {
         case TokenKind::l_paren:
             stack().push_back(Frame::paren);
@@ -75,10 +76,14 @@ void RegionScanner::track(TokenKind kind) {
         case TokenKind::l_bracket:
             stack().push_back(Frame::bracket);
             break;
-        case TokenKind::l_brace:
-            stack().push_back(Frame::brace);
+        case TokenKind::l_brace: {
+            const bool block = previous == TokenKind::fat_arrow ||
+                               previous == TokenKind::kw_catch || previous == TokenKind::pipe;
+            stack().push_back(block ? Frame::block : Frame::brace);
             ++braces_;
+            blocks_ += block ? 1U : 0U;
             break;
+        }
         case TokenKind::r_paren:
             pop_if(Frame::paren);
             break;
@@ -108,9 +113,10 @@ void RegionScanner::close_brace() {
     if (braces_ == 0) {
         return;
     }
-    while (stack().back() != Frame::brace) {
+    while (stack().back() != Frame::brace && stack().back() != Frame::block) {
         stack().pop_back();
     }
+    blocks_ -= stack().back() == Frame::block ? 1U : 0U;
     stack().pop_back();
     --braces_;
 }
@@ -124,8 +130,8 @@ void RegionScanner::close_brace() {
 // where a name or an expression was wanted than the start of the next item. The token that the
 // parser failed at (past_error is false) ends a region only as a line break or a closing brace: a
 // keyword used as a name, as in `let type = 1`, does not cut the statement or the item in two. An
-// item with an unclosed brace of its expression (braced_item) also ends at the line break before a
-// token that ends a function body, whatever is open.
+// item that failed inside a brace of the module (braced_item) also ends at the line break before
+// an item start, whatever is open: inside a block, only before a token that ends a function body.
 bool RegionScanner::stops_at(const RecoveryTokens& source, RegionKind kind, std::size_t index,
                              bool past_error) const noexcept {
     const TokenKind token = source.kind_at(index);
@@ -138,7 +144,7 @@ bool RegionScanner::stops_at(const RecoveryTokens& source, RegionKind kind, std:
         return true;
     }
     if (kind == RegionKind::braced_item && token == TokenKind::nl &&
-        source.ends_function_body(index + 1)) {
+        (blocks_ == 0 ? source.starts_item(index + 1) : source.ends_function_body(index + 1))) {
         return true;
     }
     return token == TokenKind::nl && braces_ == 0 && source.starts_item(index + 1);

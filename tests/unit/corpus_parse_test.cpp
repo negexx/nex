@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -256,11 +257,10 @@ struct EntryFiles {
 
 // The problems of the diagnostics of the named file of a syntax program: exactly one diagnostic,
 // with the code, on the line. The three NX0101 programs give their lexical diagnostic alone: a
-// malformed token makes no syntax diagnostic of its own. The diagnostics are a vector, not a span:
-// the callers pass braced lists, which std::span does not take in C++23.
+// malformed token makes no syntax diagnostic of its own.
 [[nodiscard]] std::vector<std::string>
 named_file_problems(const CorpusCase& program, std::string_view text,
-                    const std::vector<nex::Diagnostic>& diagnostics) {
+                    std::span<const nex::Diagnostic> diagnostics) {
     const std::uint16_t code = program.expectation.code;
     const std::string shown = show(diagnostics);
     if (diagnostics.size() != 1U) {
@@ -280,11 +280,10 @@ named_file_problems(const CorpusCase& program, std::string_view text,
     return problems;
 }
 
-// The problems of one file of a case, given the diagnostics the parser gave for it. The diagnostics
-// are a vector, not a span: the callers pass braced lists, which std::span does not take in C++23.
-[[nodiscard]] std::vector<std::string>
-file_problems(const CorpusCase& program, const CorpusFile& file,
-              const std::vector<nex::Diagnostic>& diagnostics) {
+// The problems of one file of a case, given the diagnostics the parser gave for it.
+[[nodiscard]] std::vector<std::string> file_problems(const CorpusCase& program,
+                                                     const CorpusFile& file,
+                                                     std::span<const nex::Diagnostic> diagnostics) {
     if (is_named_file(program, file)) {
         return named_file_problems(program, file.text, diagnostics);
     }
@@ -427,20 +426,23 @@ TEST(CorpusChecker, ASyntaxProgramMustGiveItsCodeOnItsLine) {
     const CorpusCase program = syntax_case("fail/x.nex", nex::kUnexpectedToken, 2);
     const CorpusFile file{.path = "x.nex", .text = std::string{kThreeLines}};
     EXPECT_TRUE(
-        named_file_problems(program, file.text, {diagnostic_at(nex::kUnexpectedToken, 2)}).empty());
-    EXPECT_FALSE(
-        named_file_problems(program, file.text, {diagnostic_at(nex::kUnexpectedToken, 4)}).empty());
-    EXPECT_FALSE(
-        named_file_problems(program, file.text, {diagnostic_at(nex::kExpressionStatement, 2)})
+        named_file_problems(program, file.text, std::array{diagnostic_at(nex::kUnexpectedToken, 2)})
             .empty());
+    EXPECT_FALSE(
+        named_file_problems(program, file.text, std::array{diagnostic_at(nex::kUnexpectedToken, 4)})
+            .empty());
+    EXPECT_FALSE(named_file_problems(program, file.text,
+                                     std::array{diagnostic_at(nex::kExpressionStatement, 2)})
+                     .empty());
     EXPECT_FALSE(named_file_problems(program, file.text, {}).empty());
 }
 
 TEST(CorpusChecker, ASecondDiagnosticOfAnOrdinarySyntaxProgramIsReported) {
     const CorpusCase program = syntax_case("fail/x.nex", nex::kUnexpectedToken, 2);
-    const std::vector<std::string> problems = named_file_problems(
-        program, kThreeLines,
-        {diagnostic_at(nex::kUnexpectedToken, 2), diagnostic_at(nex::kUnexpectedToken, 2)});
+    const std::vector<std::string> problems =
+        named_file_problems(program, kThreeLines,
+                            std::array{diagnostic_at(nex::kUnexpectedToken, 2),
+                                       diagnostic_at(nex::kUnexpectedToken, 2)});
     ASSERT_EQ(problems.size(), 1U);
     EXPECT_TRUE(problems.front().contains("2 diagnostics, expected 1"));
 }
@@ -448,13 +450,14 @@ TEST(CorpusChecker, ASecondDiagnosticOfAnOrdinarySyntaxProgramIsReported) {
 TEST(CorpusChecker, AnNx0101ProgramMustGiveItsLexicalDiagnosticAlone) {
     const CorpusCase program =
         syntax_case("fail/bad_digit_separator.nex", nex::codes::kMalformedToken, 2);
-    EXPECT_TRUE(
-        named_file_problems(program, kThreeLines, {diagnostic_at(nex::codes::kMalformedToken, 2)})
-            .empty());
+    EXPECT_TRUE(named_file_problems(program, kThreeLines,
+                                    std::array{diagnostic_at(nex::codes::kMalformedToken, 2)})
+                    .empty());
     // A second diagnostic at the same offset, as before step 10b, is a problem.
-    const std::vector<std::string> problems = named_file_problems(
-        program, kThreeLines,
-        {diagnostic_at(nex::codes::kMalformedToken, 2), diagnostic_at(nex::kUnexpectedToken, 2)});
+    const std::vector<std::string> problems =
+        named_file_problems(program, kThreeLines,
+                            std::array{diagnostic_at(nex::codes::kMalformedToken, 2),
+                                       diagnostic_at(nex::kUnexpectedToken, 2)});
     ASSERT_EQ(problems.size(), 1U);
     EXPECT_TRUE(problems.front().contains("2 diagnostics, expected 1"));
 }
@@ -465,7 +468,8 @@ TEST(CorpusChecker, ADiagnosticOnAFileThatIsNotNamedIsReported) {
     const CorpusFile other{.path = "src/b.nex", .text = std::string{kThreeLines}};
     program.files = {other};
     EXPECT_TRUE(file_problems(program, other, {}).empty());
-    EXPECT_FALSE(file_problems(program, other, {diagnostic_at(nex::kUnexpectedToken, 2)}).empty());
+    EXPECT_FALSE(
+        file_problems(program, other, std::array{diagnostic_at(nex::kUnexpectedToken, 2)}).empty());
 }
 
 TEST(CorpusChecker, AHeaderPathThatIsNotAmongTheFilesIsReported) {
@@ -526,9 +530,11 @@ TEST(CorpusChecker, ASemanticOrPassProgramMustBeSilent) {
     const CorpusFile file{.path = "s.nex", .text = std::string{kThreeLines}};
     program.files = {file};
     EXPECT_TRUE(file_problems(program, file, {}).empty());
-    EXPECT_FALSE(file_problems(program, file, {diagnostic_at(nex::kUnexpectedToken, 1)}).empty());
+    EXPECT_FALSE(
+        file_problems(program, file, std::array{diagnostic_at(nex::kUnexpectedToken, 1)}).empty());
     program.pass = true;
-    EXPECT_FALSE(file_problems(program, file, {diagnostic_at(nex::kUnexpectedToken, 1)}).empty());
+    EXPECT_FALSE(
+        file_problems(program, file, std::array{diagnostic_at(nex::kUnexpectedToken, 1)}).empty());
 }
 
 TEST(CorpusChecker, TheHeaderFormsAreRead) {

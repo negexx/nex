@@ -13,8 +13,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 namespace {
@@ -342,6 +344,36 @@ TEST(StatementForms, AcceptedStatements) {
     expect_accepted(Accepted{.program = "fn f() {\n    return\n        .x\n}\n", .items = 1});
     expect_accepted(
         Accepted{.program = "fn f() {\n    throw\n        .truncated\n}\n", .items = 1});
+}
+
+// A slice is not an assignment target (reference, "Rules the productions do not state", rule 7: a
+// name, a member or an index). The last operation of the left side decides.
+TEST(StatementForms, ASliceIsNotAPlace) {
+    for (const std::string_view statement :
+         {"a[0] = b", "a[^1] += b", "a[..][0] = b", "a[1..2][0] += b", "a[..].len = b",
+          "a[..][0].x = b"}) {
+        SCOPED_TRACE(std::string{statement});
+        expect_accepted(Accepted{.program = in_body(statement), .items = 1});
+    }
+    const std::array<std::pair<std::string_view, std::string_view>, 7> rows{{
+        {"a[..] = b", "="},
+        {"a[1..2] += b", "+="},
+        {"a[1..] = b", "="},
+        {"a[..2] = b", "="},
+        {"a[^2..^1] -= b", "-="},
+        {"a[0][..] = b", "="},
+        {"a.x[..] = b", "="},
+    }};
+    for (const auto& [statement, op] : rows) {
+        SCOPED_TRACE(std::string{statement});
+        const std::string message = std::format("the left side of `{}` is not a place", op);
+        expect_rejected(Rejected{.program = in_body(statement),
+                                 .needle = op,
+                                 .occurrence = 0,
+                                 .items = 1,
+                                 .code = kNx0102,
+                                 .message = message});
+    }
 }
 
 TEST(StatementForms, RejectedStatements) {

@@ -55,13 +55,14 @@ constexpr std::string_view kExpectedPattern = "a pattern";
 // boundary (parser_recovery.hpp). A failure at the end of the file, or at a token that cannot
 // belong to the body that is open and starts an item, ends the body where it is: nothing is
 // skipped. It passes every statement loop and ends the item that holds the body (the unclosed body
-// rule).
+// rule). Such a token ends the body where an operand is wanted, and anywhere at the start of a
+// line.
 enum class FailureKind : std::uint8_t { skip, end_of_body };
 
 // What the parser is directly inside, for the unclosed body rule: the tokens that end a body depend
 // on it (parser_recovery.hpp). A block is a function body wherever it is. A module brace is the
-// `{` of a struct literal or a match that is not inside a block or a type body (that of a
-// constant): the tokens of a function body end it when it is not closed.
+// `{` of an import list, or of a struct literal or a match that is not inside a block or a type
+// body (that of a constant): every token that starts an item ends it when it is not closed.
 enum class Body : std::uint8_t { none, type_body, function_body, module_brace };
 
 // The result of a parsing function: what it parsed, or that an error was reported.
@@ -508,12 +509,14 @@ private:
     [[nodiscard]] bool ends_body_here() const noexcept {
         switch (body_) {
             case Body::function_body:
-            case Body::module_brace:
                 return tokens_.ends_function_body(cursor_.index());
+            case Body::module_brace:
+                return tokens_.starts_item(cursor_.index());
             case Body::type_body:
                 return tokens_.ends_type_body(cursor_.index());
             case Body::none:
-                return false;
+                // Recovery rule R gives a line break before every other item start, not this one.
+                return test_item_here();
         }
         std::unreachable();
     }
@@ -524,25 +527,37 @@ private:
         return body_ == Body::none ? Body::module_brace : body_;
     }
 
-    // The word `test` and a string, in an open body, where an operand is wanted: the item that
-    // starts there ends the body. `test` alone is a name, and `f(\n test)` is a call.
+    // The word `test` and a string where an operand is wanted: the item that starts there ends
+    // what is open. Outside every body only one that begins a line does. `test` alone is a name,
+    // and `f(\n test)` is a call.
     [[nodiscard]] bool test_item_here() const noexcept {
-        return body_ != Body::none && tokens_.starts_test(cursor_.index());
+        return tokens_.starts_test(cursor_.index()) && (body_ != Body::none || on_new_line());
+    }
+
+    // Whether a line break comes between the token at the cursor and the one before it. The lexer
+    // makes no nl inside ( and [ or after a continuation token, so the text says it.
+    [[nodiscard]] bool on_new_line() const noexcept {
+        const std::size_t index = cursor_.index();
+        if (index == 0) {
+            return false;
+        }
+        const std::uint32_t before = cursor_.token_at(index - 1).begin;
+        return text_.substr(before, cursor_.token_at(index).begin - before).contains('\n');
     }
 
     // The failure that a problem at the token at the cursor is: the end of the file, and a token
-    // that ends the open body where an operand is wanted (inside an open ( or [, the lexer emitted
-    // no line break before it), end the body. Everything else is recovered by skipping, so a
-    // keyword used as a name (`let fn = 3`) is a statement that is wrong, not a body that is not
-    // closed.
+    // that ends the open body, where an operand is wanted or at the start of a line (inside an
+    // open ( or [, the lexer emitted no line break before it), end the body. Everything else is
+    // recovered by skipping, so a keyword used as a name on its line (`let fn = 3`, `g(1 fn)`)
+    // is a statement that is wrong, not a body that is not closed.
     [[nodiscard]] FailureKind failure_of(Problem problem, const Token& token,
                                          std::string_view expected) const noexcept {
         if (token.kind == Kind::eof) {
             return FailureKind::end_of_body;
         }
-        const bool wanted_operand =
-            problem == Problem::unexpected_token && is_operand_text(expected);
-        return wanted_operand && ends_body_here() ? FailureKind::end_of_body : FailureKind::skip;
+        const bool unclosed = problem == Problem::unexpected_token && ends_body_here() &&
+                              (is_operand_text(expected) || on_new_line());
+        return unclosed ? FailureKind::end_of_body : FailureKind::skip;
     }
 
     // A failure with no diagnostic, for a region that a malformed token of the lexer started or
@@ -914,8 +929,13 @@ private:
         if (!expect(Kind::l_brace, "`{`")) {
             return stop();
         }
+        const BodyScope scope{body_, Body::module_brace};
         Gathered<ImportItem> items{scratch_items_};
         while (true) {
+            // `test` is a name, but not where it begins a line and a string follows: an item.
+            if (test_item_here() && on_new_line()) {
+                return report(Problem::unexpected_token, cursor_.peek(), "a name");
+            }
             const Parsed<Token> name = expect_name();
             if (!name) {
                 return stop();
@@ -2764,11 +2784,14 @@ private:
             StmtNode{.span = range_from(first.begin), .data = ExprStmt{.expr = *expression}});
     }
 
-    // A place is a name (a path), a member or an index.
+    // A place is a name (a path), a member or an index. A slice (a subscript with a range) is no
+    // index.
     [[nodiscard]] bool is_place(ExprId expression) const noexcept {
         const ExprData& data = tree_.expr(expression).data;
-        return std::holds_alternative<PathExpr>(data) || std::holds_alternative<Member>(data) ||
-               std::holds_alternative<Index>(data);
+        if (const auto* index = std::get_if<Index>(&data)) {
+            return !index->subscript.is_range;
+        }
+        return std::holds_alternative<PathExpr>(data) || std::holds_alternative<Member>(data);
     }
 
     // Whether an expression is a call, a call followed by "?" or "catch", or a match. The "?" and

@@ -31,8 +31,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -644,6 +646,259 @@ TEST(RecoveryLimits, ABrokenMatchArmMakesTheWholeConstantOneErrorDeclaration) {
                  .diagnostics = {"NX0102 3:6 expected `,`, a line break or `}`, found `=>`"}});
 }
 
+// ----- Items that an unclosed list, brace or call must not hide (slice 3, step 20) -----
+
+// The source, in LF and CR LF form: that one diagnostic, one error declaration, which is the first
+// item, and that many items in all.
+void expect_one_error_first(std::string_view lf, const std::string& diagnostic, std::size_t items) {
+    for (const std::string& source : {std::string{lf}, with_crlf(lf)}) {
+        SCOPED_TRACE(source);
+        const Parsed parsed = parse_checked(source);
+        EXPECT_EQ(diagnostics_of(parsed), std::vector<std::string>{diagnostic});
+        EXPECT_EQ(parsed.result.tree.items().size(), items);
+        EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 1U);
+        const std::vector<std::string> nodes = outline(parsed, false);
+        EXPECT_EQ(nodes.empty() ? std::string{} : nodes.front(), "ErrorDecl");
+    }
+}
+
+// No diagnostic, in LF and CR LF form.
+void expect_valid(std::string_view lf) {
+    for (const std::string& source : {std::string{lf}, with_crlf(lf)}) {
+        SCOPED_TRACE(source);
+        const Parsed parsed = parse_checked(source);
+        EXPECT_EQ(diagnostics_of(parsed), std::vector<std::string>{});
+        EXPECT_EQ(parsed.result.parse_stats.error_regions, 0U);
+    }
+}
+
+TEST(RecoveryImportList, AnUnclosedListBeforeTwoFunctions) {
+    expect_case({.name = "import list",
+                 .source = "import a.{x\nfn good() {}\nfn last() {}\n",
+                 .nodes = {"ErrorDecl 0..11", "FnDecl 12..24", "BlockStmt 22..24", "FnDecl 25..37",
+                           "BlockStmt 35..37"},
+                 .diagnostics = {"NX0102 1:12 expected `,` or `}`, found a line break"}});
+}
+
+// Every token that starts an item, after each place of an unclosed list. After a `,` or a `{` the
+// lexer makes no line break, so the item starts where a name is wanted.
+TEST(RecoveryImportList, EveryItemStartEndsAnUnclosedList) {
+    const std::array rows{
+        Ender{.source = "fn good() {}", .found = "`fn`"},
+        Ender{.source = "pub fn good() {}", .found = "`pub`"},
+        Ender{.source = "@inline fn good() {}", .found = "`@`"},
+        Ender{.source = "struct S { }", .found = "`struct`"},
+        Ender{.source = "enum E { A }", .found = "`enum`"},
+        Ender{.source = "interface I { }", .found = "`interface`"},
+        Ender{.source = "impl I for S { }", .found = "`impl`"},
+        Ender{.source = "import b", .found = "`import`"},
+        Ender{.source = "type T = u8", .found = "`type`"},
+        Ender{.source = "const k = 1", .found = "`const`"},
+        Ender{.source = "comptime assert(true)", .found = "`comptime`"},
+        Ender{.source = "test \"t\" { }", .found = "`test`"},
+    };
+    EXPECT_EQ(rows.size(), nex::kItemStartKinds.size() + 1U);
+    for (const Ender& row : rows) {
+        const std::string tail = std::string{row.source} + "\nfn last() {}\n";
+        expect_one_error_first("import a.{x\n" + tail,
+                               "NX0102 1:12 expected `,` or `}`, found a line break", 3);
+        expect_one_error_first("import a.{x,\n" + tail,
+                               std::format("NX0102 2:1 expected a name, found {}", row.found), 3);
+        expect_one_error_first("import a.{\n" + tail,
+                               std::format("NX0102 2:1 expected a name, found {}", row.found), 3);
+        // `as` is no continuation token: the lexer makes a line break after it.
+        expect_one_error_first("import a.{x as\n" + tail,
+                               "NX0102 1:15 expected a name, found a line break", 3);
+    }
+}
+
+TEST(RecoveryImportList, AKeywordOnTheLineOfTheListIsAWrongItem) {
+    expect_one_error_first("import a.{x, fn}\nfn ok() {}\n",
+                           "NX0102 1:14 expected a name, found `fn`", 2);
+}
+
+TEST(RecoveryImportList, MultiLineListsStayValid) {
+    for (const std::string_view source :
+         {"import a.{\n    x,\n    y as z,\n}\nfn f() {}\n", "import a.{\n    x,\n    test\n}\n",
+          "import a.{test,\n    test as u,\n}\n", "import a.{x, y}\nimport b.{\n    z\n}\n"}) {
+        expect_valid(source);
+    }
+}
+
+// The source, in LF and CR LF form: one diagnostic, two items, no error declaration and one error
+// statement.
+void expect_one_error_statement(std::string_view lf) {
+    for (const std::string& source : {std::string{lf}, with_crlf(lf)}) {
+        SCOPED_TRACE(source);
+        const Parsed parsed = parse_checked(source);
+        EXPECT_EQ(parsed.result.diagnostics.size(), 1U);
+        EXPECT_EQ(parsed.result.tree.items().size(), 2U);
+        EXPECT_EQ(count_nodes_of(parsed, "ErrorDecl"), 0U);
+        EXPECT_EQ(count_nodes_of(parsed, "ErrorStmt"), 1U);
+    }
+}
+
+// An unclosed brace of a constant: `const` and `comptime` start no field and no arm, so they end
+// the brace as the other item starts do.
+TEST(RecoveryUnclosedBrace, ConstAndComptimeEndTheBraceOfAConstant) {
+    expect_case({.name = "match",
+                 .source = "const x = match a {\n    .a => 1\nconst y = 2\ncomptime assert(true)\n"
+                           "fn f() {}\n",
+                 .nodes = {"ErrorDecl 0..31", "ConstDecl 32..43", "ComptimeAssert 44..65",
+                           "FnDecl 66..75", "BlockStmt 73..75"},
+                 .diagnostics = {"NX0102 3:1 expected `}`, found `const`"}});
+    expect_case({.name = "struct literal",
+                 .source = "const x = S {\n    a: 1\nconst y = 2\ncomptime assert(true)\n"
+                           "fn f() {}\n",
+                 .nodes = {"ErrorDecl 0..22", "ConstDecl 23..34", "ComptimeAssert 35..56",
+                           "FnDecl 57..66", "BlockStmt 64..66"},
+                 .diagnostics = {"NX0102 3:1 expected `}`, found `const`"}});
+    for (const std::string_view head :
+         {"const x = match a {\n    .a => 1\n", "const x = S {\n    a: 1\n"}) {
+        expect_one_error_first(std::string{head} + "comptime assert(true)\nfn f() {}\n",
+                               "NX0102 3:1 expected `}`, found `comptime`", 3);
+    }
+}
+
+// The same where the mistake is not the missing `}` itself: the scan of the region ends before the
+// line that starts with `const` or `comptime`, and where the lexer made no line break, the word on
+// a new line ends the brace.
+TEST(RecoveryUnclosedBrace, ConstAndComptimeEndARegionInTheBraceOfAConstant) {
+    for (const std::string_view next : {"const y = 2", "comptime assert(true)"}) {
+        const std::string tail = std::string{next} + "\nfn f() {}\n";
+        expect_one_error_first("const x = S {\n    a: )\n" + tail,
+                               "NX0102 2:8 expected an expression, found `)`", 3);
+        expect_one_error_first("const x = match a {\n    .a => )\n" + tail,
+                               "NX0102 2:11 expected an expression, found `)`", 3);
+        expect_one_error_first("const x = S {\n    a\n" + tail,
+                               "NX0102 2:6 expected `:`, found a line break", 3);
+    }
+    expect_one_error_first("const x = match a {\n    .a => g(1\nconst y = 2\nfn f() {}\n",
+                           "NX0102 3:1 expected `,` or `)`, found `const`", 3);
+    expect_one_error_first("const x = S {\n    a: g(1\ncomptime assert(true)\nfn f() {}\n",
+                           "NX0102 3:1 expected `,` or `)`, found `comptime`", 3);
+}
+
+// A block inside a match arm or a catch of a constant holds `const` and `comptime` statements, so
+// an error of the constant does not end at one of them.
+TEST(RecoveryUnclosedBrace, AnErrorBeforeABlockDoesNotSplitTheConstantAtAStatementOfIt) {
+    const std::string block = "{\n        const y = 1\n        comptime assert(true)\n"
+                              "        const z = 2\n    }\n}\nfn f() {}\n";
+    expect_one_error_first("const x = match a {\n    .a => ),\n    .b => " + block,
+                           "NX0102 2:11 expected an expression, found `)`", 2);
+    expect_one_error_first("const x = S {\n    a: ),\n    b: load() catch " + block,
+                           "NX0102 2:8 expected an expression, found `)`", 2);
+    expect_one_error_first("const x = S {\n    a: ),\n    b: load() catch |e| " + block,
+                           "NX0102 2:8 expected an expression, found `)`", 2);
+    // A brace inside the block is part of it.
+    expect_one_error_first("const x = match a {\n    .a => ),\n    .b => {\n        {\n"
+                           "        }\n        const y = 1\n    }\n}\nfn f() {}\n",
+                           "NX0102 2:11 expected an expression, found `)`", 2);
+    // After the block the constant ends at `const` again.
+    expect_one_error_first("const x = match a {\n    .a => ),\n    .b => {\n        const y = 1\n"
+                           "    }\nconst k = 2\nfn f() {}\n",
+                           "NX0102 2:11 expected an expression, found `)`", 3);
+}
+
+TEST(RecoveryUnclosedBrace, AnErrorInsideABlockOfAConstantIsOneErrorStatement) {
+    for (const std::string_view source :
+         {"const x = match a {\n    .a => {\n        let = 1\n        const y = 2\n"
+          "        comptime assert(true)\n    }\n}\nfn f() {}\n",
+          "const x = load() catch {\n    g(1 2)\n    const y = 2\n    comptime assert(true)\n}\n"
+          "fn f() {}\n"}) {
+        SCOPED_TRACE(std::string{source});
+        expect_one_error_statement(source);
+        // The statements after the error stay statements of the block.
+        const Parsed parsed = parse_checked(std::string{source});
+        EXPECT_EQ(count_nodes_of(parsed, "ConstStmt"), 1U);
+        EXPECT_EQ(count_nodes_of(parsed, "ComptimeAssert"), 1U);
+    }
+}
+
+TEST(RecoveryUnclosedBrace, ValidBlocksInAConstantKeepTheirStatements) {
+    expect_valid("const x = match a {\n    .a => {\n        const y = 1\n"
+                 "        comptime assert(true)\n    }\n    .b => load() catch {\n"
+                 "        const z = 2\n    }\n}\nfn f() {}\n");
+}
+
+// An unclosed `(` or `[` hides the line breaks, so the item on the next line is found where `)`,
+// `]` or `,` is wanted: the body ends there, as at an operand.
+TEST(RecoveryUnclosedBody, AnUnclosedCallBeforeTwoFunctions) {
+    expect_case({.name = "call",
+                 .source = "fn foo() {\n    g(1\nfn good() {}\nfn last() {}\n",
+                 .nodes = {"ErrorDecl 0..18", "FnDecl 19..31", "BlockStmt 29..31", "FnDecl 32..44",
+                           "BlockStmt 42..44"},
+                 .diagnostics = {"NX0102 3:1 expected `,` or `)`, found `fn`"}});
+}
+
+TEST(RecoveryUnclosedBody, EveryEnderOnANewLineEndsTheBodyWhereAClosingBracketIsWanted) {
+    const std::array rows{
+        Ender{.source = "struct S { }", .found = "`struct`"},
+        Ender{.source = "enum E { A }", .found = "`enum`"},
+        Ender{.source = "interface I { }", .found = "`interface`"},
+        Ender{.source = "impl I for S { }", .found = "`impl`"},
+        Ender{.source = "import a", .found = "`import`"},
+        Ender{.source = "type T = u8", .found = "`type`"},
+        Ender{.source = "fn good() { }", .found = "`fn`"},
+        Ender{.source = "pub fn good() { }", .found = "`pub`"},
+        Ender{.source = "@a fn good() { }", .found = "`@`"},
+        Ender{.source = "test \"t\" { }", .found = "`test`"},
+    };
+    EXPECT_EQ(rows.size(), nex::kFunctionBodyEnderKinds.size() + 1U);
+    const std::array<std::pair<std::string_view, std::string_view>, 6> open{{
+        {"g(1", "`,` or `)`"},
+        {"let v = a[1", "`]`"},
+        {"let v = a[1..2", "`]`"},
+        {"let v = [1, 2", "`,` or `]`"},
+        {"let v = (1", "`)`"},
+        {"a[0] = g(b[i", "`]`"},
+    }};
+    for (const Ender& row : rows) {
+        for (const auto& [statement, wanted] : open) {
+            expect_one_error_first(
+                std::format("fn foo() {{\n    {}\n{}\nfn last() {{}}\n", statement, row.source),
+                std::format("NX0102 3:1 expected {}, found {}", wanted, row.found), 3);
+        }
+    }
+}
+
+// A struct body ends in the same way at its own enders.
+TEST(RecoveryUnclosedBody, AnEnderOnANewLineEndsATypeBodyWhereAClosingBracketIsWanted) {
+    expect_one_error_first("struct S {\n    a: [u8; 4\nconst y = 2\nfn last() {}\n",
+                           "NX0102 3:1 expected `]`, found `const`", 3);
+}
+
+// A keyword used as a name on the line of the statement is a wrong statement, and `test` without a
+// string is a name wherever it is.
+TEST(RecoveryUnclosedBody, AKeywordOnTheLineOfTheStatementIsAWrongStatement) {
+    for (const std::string_view statement : {"g(1 fn)", "let v = a[1 struct]", "g(1 test \"t\")"}) {
+        expect_one_error_statement(
+            std::format("fn foo() {{\n    {}\n}}\nfn next() {{}}\n", statement));
+    }
+    expect_valid("fn foo() {\n    g(1,\n        test\n    )\n    let v = a[\n        1\n    ]\n"
+                 "    let w = [\n        1,\n        2\n    ]\n}\n");
+}
+
+// `test` before a string at the start of a line is the item, also outside every body, where the
+// lexer made no line break before it (recovery rule R does not know `test`).
+TEST(RecoveryItems, ATestItemAfterAnUnfinishedConstantStays) {
+    expect_case({.name = "const",
+                 .source = "const x =\ntest \"ok\" {}\nfn ok() {}\n",
+                 .nodes = {"ErrorDecl 0..9", "TestDecl 10..22", "BlockStmt 20..22", "FnDecl 23..33",
+                           "BlockStmt 31..33"},
+                 .diagnostics = {"NX0102 2:1 expected an expression, found `test`"}});
+    expect_one_error_first("type T =\ntest \"ok\" {}\nfn ok() {}\n",
+                           "NX0102 2:1 expected a type, found `test`", 3);
+}
+
+TEST(RecoveryItems, TestWithoutAStringStaysAName) {
+    for (const std::string_view source :
+         {"const x = test\n", "const x =\ntest\n", "const x =\n    test\nfn ok() {}\n",
+          "type T =\ntest\n"}) {
+        expect_valid(source);
+    }
+}
+
 // ----- What recovery leaves alone -----
 
 TEST(RecoveryUnchanged, MultiLineListsAndContextualWordsAreValid) {
@@ -662,45 +917,59 @@ TEST(RecoveryUnchanged, MultiLineListsAndContextualWordsAreValid) {
 
 // ----- A malformed token of the lexer -----
 
-// The NX0101 alone, and the node that stands for the token. The nodes are a vector, not a span: the
-// callers pass braced lists, which std::span does not take in C++23.
-void expect_lexical_alone(std::string_view source, const std::vector<std::string>& nodes,
+// The NX0101 alone, and the node that stands for the token.
+void expect_lexical_alone(std::string_view source, std::span<const std::string_view> nodes,
                           std::uint64_t regions) {
     SCOPED_TRACE(std::string{source});
     const Parsed parsed = parse_checked(std::string{source});
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     EXPECT_EQ(parsed.result.diagnostics.front().code, nex::codes::kMalformedToken);
-    EXPECT_EQ(outline(parsed, true), nodes);
+    EXPECT_EQ(outline(parsed, true), std::vector<std::string>(nodes.begin(), nodes.end()));
     EXPECT_EQ(parsed.result.parse_stats.error_regions, regions);
 }
 
 TEST(RecoveryMalformedToken, StandsForOneOperandOneTypeOrOnePattern) {
-    expect_lexical_alone("const c = $\n", {"ConstDecl 0..11", "ErrorExpr 10..11"}, 0);
-    expect_lexical_alone("type T = $\n", {"TypeAlias 0..10", "ErrorType 9..10"}, 0);
+    expect_lexical_alone("const c = $\n",
+                         std::to_array<std::string_view>({"ConstDecl 0..11", "ErrorExpr 10..11"}),
+                         0);
+    expect_lexical_alone(
+        "type T = $\n", std::to_array<std::string_view>({"TypeAlias 0..10", "ErrorType 9..10"}), 0);
     expect_lexical_alone(
         "fn f() {\n  match x { $ => 1 }\n}\n",
-        {"FnDecl 0..31", "BlockStmt 7..31", "ExprStmt 11..29", "ErrorPattern 21..22"}, 0);
-    expect_lexical_alone("const c = a + $\n", {"ConstDecl 0..15", "ErrorExpr 14..15"}, 0);
+        std::to_array<std::string_view>(
+            {"FnDecl 0..31", "BlockStmt 7..31", "ExprStmt 11..29", "ErrorPattern 21..22"}),
+        0);
+    expect_lexical_alone("const c = a + $\n",
+                         std::to_array<std::string_view>({"ConstDecl 0..15", "ErrorExpr 14..15"}),
+                         0);
 }
 
 TEST(RecoveryMalformedToken, StandsForANameAndMakesNoDiagnosticOfItsOwn) {
-    expect_lexical_alone("fn $() { }\n", {"FnDecl 0..10", "BlockStmt 7..10"}, 0);
-    expect_lexical_alone("struct $ { }\n", {"StructDecl 0..12"}, 0);
-    expect_lexical_alone("import $\n", {"ImportDecl 0..8"}, 0);
+    expect_lexical_alone("fn $() { }\n",
+                         std::to_array<std::string_view>({"FnDecl 0..10", "BlockStmt 7..10"}), 0);
+    expect_lexical_alone("struct $ { }\n", std::to_array<std::string_view>({"StructDecl 0..12"}),
+                         0);
+    expect_lexical_alone("import $\n", std::to_array<std::string_view>({"ImportDecl 0..8"}), 0);
 }
 
 TEST(RecoveryMalformedToken, WhereAKeywordOrAPunctuationIsRequiredItIsASilentSyntaxError) {
     // After a complete statement: the statement stays, and the token is a region with no
     // diagnostic.
     expect_lexical_alone("fn f() {\n  let a = 1 $\n}\n",
-                         {"FnDecl 0..24", "BlockStmt 7..24", "Binding 11..20", "ErrorStmt 21..22"},
+                         std::to_array<std::string_view>({"FnDecl 0..24", "BlockStmt 7..24",
+                                                          "Binding 11..20", "ErrorStmt 21..22"}),
                          1);
     // After a complete item.
-    expect_lexical_alone("const c = a & b\n", {"ConstDecl 0..11", "ErrorDecl 12..15"}, 1);
+    expect_lexical_alone("const c = a & b\n",
+                         std::to_array<std::string_view>({"ConstDecl 0..11", "ErrorDecl 12..15"}),
+                         1);
     // Where a `{` or a `=>` is required.
-    expect_lexical_alone("fn f() {\n  match x $\n}\n",
-                         {"FnDecl 0..22", "BlockStmt 7..22", "ErrorStmt 11..20"}, 1);
-    expect_lexical_alone("struct S { $ }\n", {"ErrorDecl 0..14"}, 1);
+    expect_lexical_alone(
+        "fn f() {\n  match x $\n}\n",
+        std::to_array<std::string_view>({"FnDecl 0..22", "BlockStmt 7..22", "ErrorStmt 11..20"}),
+        1);
+    expect_lexical_alone("struct S { $ }\n", std::to_array<std::string_view>({"ErrorDecl 0..14"}),
+                         1);
 }
 
 TEST(RecoveryMalformedToken, InASkippedRegionItsLexicalDiagnosticIsKeptAndHasNoSyntaxOne) {

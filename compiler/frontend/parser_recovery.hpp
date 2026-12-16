@@ -108,9 +108,11 @@ enum class RegionKind : std::uint8_t {
     // An item of the module: the region ends at the line break before an item start with no brace
     // open, or at a boundary token at any depth.
     item,
-    // An item whose expression is open at an unclosed brace (a struct literal or a match of a
-    // constant): as an item, and the region also ends at a line break before a token that ends a
-    // function body, inside any brace. No such token starts a line of a struct literal or a match.
+    // An item that failed inside a brace of the module (an import list, or a struct literal or a
+    // match of a constant): as an item, and the region also ends at a line break before an item
+    // start, inside any brace. No such token starts a line of a list, a literal or a match. A
+    // block of a match arm or of a catch holds `const` and `comptime` statements, so inside one
+    // only a token that ends a function body ends the region.
     braced_item,
     // A statement of a block: the region ends before the line break at the block's own depth, or
     // before the closing brace of the block, or at a token that ends a function body.
@@ -138,10 +140,13 @@ public:
                             std::size_t error);
 
 private:
-    enum class Frame : std::uint8_t { paren, bracket, brace };
+    // A block is a brace of its own kind: the `{` of a match arm after `=>`, or of a catch after
+    // `catch` or the `|` of its capture.
+    enum class Frame : std::uint8_t { paren, bracket, brace, block };
 
     [[nodiscard]] std::vector<Frame>& stack();
-    void track(TokenKind kind);
+    // previous is the kind of the token before the one of that kind.
+    void track(TokenKind kind, TokenKind previous);
     void pop_if(Frame frame);
     void close_brace();
     [[nodiscard]] bool stops_at(const RecoveryTokens& source, RegionKind kind, std::size_t index,
@@ -151,6 +156,8 @@ private:
     // MSVC library every container allocates a block for its iterator checks when it is made.
     std::optional<std::vector<Frame>> frames_;
     std::size_t braces_ = 0;
+    // The braces that are blocks.
+    std::size_t blocks_ = 0;
 };
 
 }  // namespace nex

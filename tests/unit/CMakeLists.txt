@@ -211,9 +211,9 @@ add_test(NAME NexFrontendMeasure.NoArgumentExitsTwo
         -P "${nex_dump_check}")
 
 # The wrapper passes an argument that contains spaces on as one argument. The file is written at
-# configure time, in the build directory.
+# configure time, in the build directory. The wrapper is for Windows only: it uses psapi.dll.
 find_program(nex_powershell NAMES powershell pwsh)
-if(nex_powershell)
+if(WIN32 AND nex_powershell)
     set(nex_measure_spaced "${CMAKE_CURRENT_BINARY_DIR}/nex measure spaced.nex")
     file(WRITE "${nex_measure_spaced}" "type T = u8\n")
     add_test(NAME NexFrontendMeasure.WrapperPassesAPathWithSpaces

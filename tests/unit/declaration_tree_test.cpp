@@ -102,9 +102,10 @@ public:
 
 private:
     [[nodiscard]] nex::TypeId named_type(nex::LocalSpan span) {
-        return tree_.add(nex::TypeNode{
-            .span = span,
-            .data = nex::NamedType{.path = nex_test::path_of(tree_, {span}), .type_args = {}}});
+        return tree_.add(
+            nex::TypeNode{.span = span,
+                          .data = nex::NamedType{.path = nex_test::path_of(tree_, std::array{span}),
+                                                 .type_args = {}}});
     }
 
     [[nodiscard]] nex::StmtId empty_block(std::size_t occurrence) {
@@ -129,13 +130,14 @@ private:
     [[nodiscard]] nex::AttributeListId first_attributes() {
         const nex::Span path_span = tree_.span(at("b.c"));
         const std::array<nex::AttrArg, 3> args{
-            nex::AttrArg{.form = nex::AttrArgForm::path,
-                         .span = path_span,
-                         .path = nex_test::path_of(tree_, {part("b.c", 0, 1), part("b.c", 2, 1)})},
+            nex::AttrArg{
+                .form = nex::AttrArgForm::path,
+                .span = path_span,
+                .path = nex_test::path_of(tree_, std::array{part("b.c", 0, 1), part("b.c", 2, 1)})},
             nex::AttrArg{.form = nex::AttrArgForm::integer,
                          .span = tree_.span(part("1,", 0, 1)),
                          .path = fault_ == Fault::integer_with_path
-                                     ? nex_test::path_of(tree_, {part("b.c", 0, 1)})
+                                     ? nex_test::path_of(tree_, std::array{part("b.c", 0, 1)})
                                      : nex::Path{}},
             nex::AttrArg{.form = nex::AttrArgForm::string,
                          .span = tree_.span(at("\"s\"")),
@@ -190,12 +192,12 @@ private:
         if (fault_ == Fault::member_listed_twice) {
             members.push_back(field);
         }
-        const nex::StructId id =
-            tree_.add(nex::StructDecl{.pub = false,
-                                      .name = part("struct S", 7, 1),
-                                      .generics = {},
-                                      .conformance = nex_test::path_of(tree_, {part(": I", 2, 1)}),
-                                      .members = tree_.add_list<nex::StructMemberKind>(members)});
+        const nex::StructId id = tree_.add(
+            nex::StructDecl{.pub = false,
+                            .name = part("struct S", 7, 1),
+                            .generics = {},
+                            .conformance = nex_test::path_of(tree_, std::array{part(": I", 2, 1)}),
+                            .members = tree_.add_list<nex::StructMemberKind>(members)});
         const nex::DeclId inner =
             tree_.add(nex::DeclNode{.span = at("struct S", 0, "\n}"), .data = id});
         const nex::AttributeListId attributes =
@@ -273,10 +275,10 @@ private:
                 .attributes = {},
                 .data = nex::MethodDecl{.receiver = nex::Receiver::none, .fn = fn}}));
         }
-        const nex::ImplId id =
-            tree_.add(nex::ImplDecl{.path = nex_test::path_of(tree_, {part("impl J", 5, 1)}),
-                                    .type = type,
-                                    .methods = tree_.add_list<nex::ImplMethodKind>(methods)});
+        const nex::ImplId id = tree_.add(
+            nex::ImplDecl{.path = nex_test::path_of(tree_, std::array{part("impl J", 5, 1)}),
+                          .type = type,
+                          .methods = tree_.add_list<nex::ImplMethodKind>(methods)});
         return tree_.add(nex::DeclNode{.span = at("impl J", 0, "{ } }"), .data = id});
     }
 
