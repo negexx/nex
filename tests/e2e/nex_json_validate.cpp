@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <exception>
@@ -58,14 +59,23 @@ private:
     return std::optional<nlohmann::json>{std::in_place, std::move(document)};
 }
 
+// True for the --expect-invalid option.
+constexpr bool is_expect_invalid(std::string_view argument) noexcept {
+    return argument == "--expect-invalid";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
         const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
-        const bool expect_invalid =
-            arguments.size() == 4U && std::string_view{arguments[1]} == "--expect-invalid";
-        if (arguments.size() != 3U && !expect_invalid) {
+        const bool expect_invalid = arguments.size() == 4U && is_expect_invalid(arguments[1]);
+        // The arguments are "<schema> <document>", or the same after --expect-invalid. The files
+        // are the last two, so the option is a usage error anywhere else, even as a file name.
+        const bool form_ok = arguments.size() == 3U || expect_invalid;
+        const bool option_as_file =
+            form_ok && std::ranges::any_of(arguments.last(2U), is_expect_invalid);
+        if (!form_ok || option_as_file) {
             std::println(
                 stderr,
                 "usage: nex_json_validate [--expect-invalid] <schema.json> <document.json>");

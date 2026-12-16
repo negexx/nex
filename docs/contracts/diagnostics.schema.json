@@ -48,7 +48,9 @@
         "range": {
           "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/range" }]
         }
-      }
+      },
+      "if": { "properties": { "path": { "type": "null" } }, "required": ["path"] },
+      "then": { "properties": { "range": { "type": "null" } } }
     },
     "range": {
       "type": "object",

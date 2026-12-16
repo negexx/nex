@@ -1,6 +1,6 @@
 # C++ coding standard
 
-Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository from slice 3 on, and the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test already follow it. No compiler exists yet, so no compiler code has been written against it.
+Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support` library and the `nex` driver, and their tests. No language checker exists yet.
 
 The compiler is C++23 ([ADR 0002](../decisions/0002-cpp23-compiler.md)) and most of its code will be written by agents. This file says which C++ is acceptable, so that code is modern, uniform and checked by tools instead of by memory. Readers who write C++ for this repository read it first. Reviewers use the [checklist](#review-checklist).
 
@@ -11,7 +11,7 @@ All C++ the project owns: compiler libraries, the driver, tools (`corpus_lint`),
 ## Language level
 
 - C++23, and nothing newer. No C++26 language or library feature, and no use of a feature-test macro above the C++23 value.
-- No compiler extensions. CMake sets `CXX_STANDARD 23`, `CXX_STANDARD_REQUIRED ON` and `CMAKE_CXX_EXTENSIONS OFF` (`-std=c++23`, never `-std=gnu++23`). No `__attribute__`, `__declspec`, `__builtin_*`, `__int128`, statement expressions or other vendor syntax in project code. `#pragma once` is the one non-standard directive, because `cl`, `clang-cl`, GCC and Clang all accept it.
+- No compiler extensions. CMake sets `CXX_STANDARD 23`, `CXX_STANDARD_REQUIRED ON` and `CMAKE_CXX_EXTENSIONS OFF` (`-std=c++23`, never `-std=gnu++23`). No `__attribute__`, `__declspec`, `__builtin_*`, `__int128`, statement expressions or other vendor syntax in project code. `#pragma once` is the one non-standard directive that needs no reason, because `cl`, `clang-cl`, GCC and Clang all accept it. A `#pragma warning` that silences a warning follows the suppression rule below.
 - Each compiler gets the switch that means C++23, checked on 13 December 2026:
 
   | Compiler | Switch | `__cplusplus` seen |
@@ -57,7 +57,7 @@ Write the "use" form. The "not" form is what older code does. Each row has a rea
 | Absence and failure | `std::optional`, `std::expected<T, E>` (with `transform`, `and_then`, `value_or`) and `std::variant` | A sentinel value (`-1`, `npos`, a `Kind::invalid` enumerator), a `bool` plus an out-parameter, a null pointer meaning "none" | The type makes the caller handle the failure case |
 | Enumerations | `enum class`, `using enum` where a function names many cases, `std::to_underlying` for the number | Unscoped `enum`, `static_cast<int>(e)` | No implicit conversion to int and no names leaking into the enclosing scope |
 | Decomposition | Structured bindings: `const auto& [name, path]`, `const auto [it, inserted] = map.emplace(...)` | `.first`, `.second`, `std::get<0>` | The names say what the parts are |
-| Results | `[[nodiscard]]` on every function whose result is its purpose or that returns an error (`optional`, `expected`, a status, a resource). Exempt: a `bool` predicate local to one `.cpp`, and a function called for its effect that also hands back a convenience value (the test's `check_run`) | A result that can be dropped silently | An ignored error is a bug the compiler can report. A const member function that returns a value always has it (`modernize-use-nodiscard`) |
+| Results | `[[nodiscard]]` on every function whose result is its purpose or that returns an error (`optional`, `expected`, a status, a resource). Exempt: a `bool` predicate local to one `.cpp`, and a function called for its effect that also hands back a convenience value (the test's `Suite::check_problems` in `corpus_lint_test.cpp`, which has no `[[nodiscard]]`) | A result that can be dropped silently | An ignored error is a bug the compiler can report. A const member function that returns a value always has it (`modernize-use-nodiscard`) |
 | Aggregates | Designated initializers: `Entry{.id = id, .line = n, .programs = 0}`. Name every member, or give each a default member initializer | Positional braces for an aggregate with two or more members | The argument order cannot be wrong, and `-Wmissing-field-initializers` stays quiet |
 | Comparison | A defaulted `operator==` and `operator<=>` | A hand-written set of `==`, `!=`, `<`, `<=`, `>`, `>=` | The compiler writes them and keeps them in step with the members |
 | Text output | `std::format`, `std::print`, `std::println`, also to an `std::ostream&` | `operator<<` chains, `printf`, `sprintf`, string `+` with `std::to_string` | Checked at compile time, one format string per message. A stream stays fine as a sink and for `getline` |
@@ -220,7 +220,7 @@ Third-party and LLVM headers are included as system or external headers, so thei
 
 ### What CMake provides
 
-Slice 2 applies this section through one `INTERFACE` library that every target links, tests included, so no target can leave the set out. It sets `CXX_STANDARD 23` and `CMAKE_CXX_EXTENSIONS OFF`, chooses the flag set by compiler id, adds `-Werror` or `/WX` in every configuration, defines the hardening macros in test builds, and exports `compile_commands.json`. It also provides two targets: `format-check` (`clang-format --dry-run --Werror` over every project source) and `tidy` (`clang-tidy` over every project source with the checked-in `.clang-tidy`). Both must pass. Until slice 2 lands, the commands in [`tests/conformance/README.md`](../../tests/conformance/README.md) apply the same sets by hand.
+Slice 2 applies this section through one `INTERFACE` library that every target links, tests included, so no target can leave the set out. It sets `CXX_STANDARD 23` and `CMAKE_CXX_EXTENSIONS OFF`, chooses the flag set by compiler id, adds `-Werror` or `/WX` in every configuration, defines the hardening macros in test builds, and exports `compile_commands.json`. It also provides two targets: `format-check` (`clang-format --dry-run --Werror` over every project source) and `tidy` (`clang-tidy` over this platform's project sources with the checked-in `.clang-tidy`, less the deliberate exclusions in item 3 of the [Tooling gate](#tooling-gate)). Both must pass. The commands in [`tests/conformance/README.md`](../../tests/conformance/README.md) apply the same sets by hand, without CMake.
 
 ## Tooling gate
 
@@ -228,7 +228,7 @@ A C++ step is not done until all of these pass, and the step reports their outpu
 
 1. The change builds with the strict sets above under `cl` and `clang-cl`, and under `g++` for code that must stay portable, with warnings as errors.
 2. `clang-format --dry-run --Werror` reports nothing on every C++ file in the change.
-3. `clang-tidy` reports nothing on every C++ file in the change. `.clang-tidy` makes every diagnostic an error.
+3. `clang-tidy` reports nothing on every C++ file in the change. `.clang-tidy` makes every diagnostic an error. Three behaviours of the `tidy` target are deliberate: with `NEX_BUILD_TESTS=OFF` it skips the test sources; it skips the other platform's `stdio_mode_*` and `native_path_*` file, because each host checks its own; and it is registered only for `cl` and `clang-cl` builds, because it reads their compile database, so any other preset gets a `tidy` target that says so and fails.
 4. The tests pass.
 
 The commands, including the Windows environment that clang-tidy needs, are in [`tests/conformance/README.md`](../../tests/conformance/README.md#format-and-tidy-gate). clang-format and clang-tidy are pinned to 23.1.7 (the LLVM release in the [verified toolchain](../architecture.md#verified-local-toolchain)), because both change their output between releases.
@@ -261,6 +261,7 @@ Form: `// NOLINTNEXTLINE(check-name): reason` on the line directly above the cod
 |---|---|---|
 | `stdio_mode_windows.cpp`, on `#include <io.h>` and on the `_setmode` line | `misc-include-cleaner` | The UCRT declares `_setmode` in `corecrt_io.h` and `_fileno` in `stdio.h`, MinGW has only `io.h`, and `<stdio.h>` is itself rejected by `modernize-deprecated-headers`, so no one portable header satisfies the check for both toolchains |
 | `compiler/frontend/parser.cpp`, on each recursive-descent function (one line directly above the function's name line) | `misc-no-recursion` | Bounded by the parser depth guard: every cycle of recursive functions contains a function that takes a `DepthGuard` (the convention is written once in `compiler/frontend/parser_depth.hpp`), and the architecture mandates recursive descent ([syntax tree and recovery](../architecture.md#syntax-tree-and-recovery)). The check reports each function of a recursive cycle at its definition |
+| `native_path_windows.cpp`, on `#include <windows.h>` | `misc-include-cleaner` | `stringapiset.h`, `errhandlingapi.h` and `winnls.h` are included for what the file uses, but none of them compiles alone: the target architecture macros come from `windows.h` (`No Target Architecture` otherwise under `cl` and `clang-cl`), so it is included first and the check sees it as unused. The same include is wrapped in `#pragma warning(push)`, `#pragma warning(disable : 4668)` and `pop`, because the SDK headers use undefined macros in `#if`, which `/w14668` makes an error under `cl`. The pragmas sit under `#ifdef _MSC_VER`, because `g++` reports them as unknown |
 
 A suppression that a rewrite avoids is rewritten instead. For example, with the MSVC standard library `misc-include-cleaner` reports `operator""sv` as having no header, however the literal namespace is brought in, so a string-view literal is written `std::string_view("_.-")` and needs no `NOLINT`.
 
@@ -295,5 +296,5 @@ Windows 11 x86-64 with the [local toolchain](../architecture.md#verified-local-t
 
 - `corpus_lint_test` built with no warning and passed under `cl` (also at `/O2` with `/D_MSVC_STL_HARDENING=1`, and as a Debug build with `/MDd /Od`), `clang-cl` (also at `/O2`), `g++` (`-O0`, `-O2`, `-O3`, and `-O2 -D_GLIBCXX_ASSERTIONS`) and `clang++` (`-O2`), each with the sets above.
 - The `corpus_lint` command line gave the same output and exit code as the version before this change on all 30 fixture directories, with each of the three registries (90 runs), and on the real corpus as it stood at the time. With stdout and stderr redirected to files, the new tool's output was byte-identical to the previous version's on those runs and on the usage and unreadable-input cases, under `cl`, `clang-cl` and `g++`. Console output of non-UTF-8 paths on Windows was not tested: `std::println` transcodes when stdout is a console, so only piped output is claimed to be identical.
-- Both C++ files are clang-format clean and clang-tidy clean.
+- On 13 December 2026, `corpus_lint.cpp` and `corpus_lint_test.cpp`, the checker's two C++ files at that date, were clang-format clean and clang-tidy clean. Later C++ is checked by the [Tooling gate](#tooling-gate), not by this record.
 - No measurement is claimed: build times and run times were not recorded or compared.

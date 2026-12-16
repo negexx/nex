@@ -79,6 +79,14 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID 
     else()
         list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_windows\\.cpp$")
     endif()
+    # With tests off the test sources are not compiled, so their headers (gtest, json-schema) are
+    # missing and tidy cannot parse them. format-check still covers them. The project path is
+    # escaped because a checkout path can contain regex characters such as `.` and `+`.
+    if(NOT NEX_BUILD_TESTS)
+        string(REGEX REPLACE "([][+.*()^$?{}|\\\\])" "\\\\\\1" tests_root_pattern
+            "${PROJECT_SOURCE_DIR}")
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "^${tests_root_pattern}/tests/")
+    endif()
     if(NEX_CLANG_TIDY)
         # One target per file, so that the build tool runs the files side by side: clang-tidy
         # checks each file on its own, so the findings are those of one run over all of them.

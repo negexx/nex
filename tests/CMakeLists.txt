@@ -8,7 +8,7 @@ add_subdirectory(unit)
 add_subdirectory(e2e)
 
 # The slice 1 corpus checker, built from its own directory. corpus_lint_test includes
-# corpus_lint.cpp and has its own main, so it does not link GoogleTest.
+# corpus_lint.hpp and has its own main, so it does not link GoogleTest.
 add_executable(corpus_lint conformance/tools/corpus_lint.cpp)
 target_link_libraries(corpus_lint PRIVATE nex_options)
 

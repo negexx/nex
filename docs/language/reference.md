@@ -38,7 +38,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Access modes, mutable places, `Copy` types | [Access modes and call sites](#access-modes-and-call-sites) · [Copy types](#copy-types) |
 | Moves and use after move | [Implicit transfer sites](#implicit-transfer-sites) · [Use after move](#use-after-move) · [Moves across branches](#moves-across-branches) · [Moves in loops](#moves-in-loops) |
 | Exclusive access, `close`, cleanup | [Edit exclusivity](#edit-exclusivity) · [Consuming methods and close](#consuming-methods-and-close) · [Take arguments of failing calls](#take-arguments-of-failing-calls) · [Cleanup order](#cleanup-order) · [Unused values](#unused-values) · [Partial moves](#partial-moves) |
-| Views, last use and conflicts | [Forming a view](#forming-a-view) · [Forming a ViewMut](#forming-a-viewmut) · [Uses of a view](#uses-of-a-view) · [Borrow lifetime and last use](#borrow-lifetime-and-last-use) · [Whole-owner conflicts](#whole-owner-conflicts) (`NX0201`) · [A view must not outlive its owner](#a-view-must-not-outlive-its-owner) (`NX0202`) · [Temporary owners](#temporary-owners) |
+| Views, last use and conflicts | [Forming a view](#forming-a-view) · [Forming a ViewMut](#forming-a-viewmut) · [Returning a ViewMut](#returning-a-viewmut) · [Uses of a view](#uses-of-a-view) · [Borrow lifetime and last use](#borrow-lifetime-and-last-use) · [Whole-owner conflicts](#whole-owner-conflicts) (`NX0201`) · [A view must not outlive its owner](#a-view-must-not-outlive-its-owner) (`NX0202`) · [Temporary owners](#temporary-owners) |
 | Returned views and static data | [Inferred origin](#inferred-origin) · [Two eligible parameters need from](#two-eligible-parameters-need-from) · [The from clause names one eligible parameter](#the-from-clause-names-one-eligible-parameter) · [ViewMut results need an edit origin](#viewmut-results-need-an-edit-origin) · [Error types hold no views](#error-types-hold-no-views) · [Every return must match the origin](#every-return-must-match-the-origin) · [No eligible parameter](#no-eligible-parameter) · [Static data](#static-data) · [Views through results, options and match](#views-through-results-options-and-match) |
 | Stored views | [Views stored in structs](#views-stored-in-structs) · [View holders stay local](#view-holders-stay-local) · [Edit parameters that hold views](#edit-parameters-that-hold-views) |
 | Errors and results | [The propagation operator](#the-propagation-operator) · [throw and return forms](#throw-and-return-forms) · [Discarded results](#discarded-results) · [Handling a result with match](#handling-a-result-with-match) · [catch with a fallback value](#catch-with-a-fallback-value) |
@@ -92,7 +92,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 
 ## Punctuation
 
-**Draft.** Prefer the longest valid token. Treat the closing angle brackets of nested generic types contextually. A newline ends a complete statement outside continuation contexts. Continue inside call arguments and array literals, after an unfinished operator other than `>`, before a chained dot and before `->` or `throws` in a declaration header. A closing brace or end of file may finish a statement. Use one statement per line. The exact rules are in [newlines and statement continuation](#newlines-and-statement-continuation) and [ADR 0005](../decisions/0005-statement-continuation.md).
+**Draft.** Prefer the longest valid token. Treat the closing angle brackets of nested generic types contextually. A newline ends a complete statement outside continuation contexts. Continue inside call arguments and array literals, after an unfinished operator other than `>` or `!`, and before a chained dot. A function header may also break before `->` or `throws`. A closing brace or end of file may finish a statement. Use one statement per line. The exact rules are in [newlines and statement continuation](#newlines-and-statement-continuation) and [ADR 0005](../decisions/0005-statement-continuation.md).
 
 | Form | Meaning |
 |---|---|
@@ -739,7 +739,7 @@ fn pass(take buffer: Buffer<u8>) -> Buffer<u8> {
 
 A method receiver follows the same table. A plain method reads it, `edit fn` edits it and `take fn` takes it. A `static fn` has no receiver.
 
-**Draft.** An `edit` argument, an `edit fn` receiver and the left side of an assignment must be a *mutable place*. A mutable place is a `var` binding, an `edit` or `take` parameter, `self` inside an `edit fn` or `take fn`, or a field or element of a mutable place. An element reached through a `ViewMut<T>` is mutable when the `ViewMut` is a binding that holds its own exclusive view: an `edit` or `take` parameter, or a local `let` or `var` binding of type `ViewMut<T>`. A `ViewMut<T>` parameter in the default `read` mode is read-only. Writing through it, as in `a[0] = 1`, and passing it, or an element or subview of it, for an `edit` parameter are rejected (NX0207). Only an `edit` or `take` parameter or a local `let` or `var` binding of type `ViewMut<T>` may be passed on for an `edit` parameter of type `ViewMut<T>`, which reborrows it for the call. The edit exclusivity table then applies to the root of that argument, which is that parameter or local binding (see [edit exclusivity](#edit-exclusivity)). A `let` or `const` binding that is not a `ViewMut`, a `read` parameter, the `self` of a plain method and a call result are not mutable places. An `edit dst: ViewMut<T>` parameter lets the callee write elements, as in `dst[i] = x`, but the parameter itself cannot be assigned. Passing a place that is not mutable for an `edit` parameter, or assigning to one, is rejected (NX0207), reported at that argument or assignment. A `let` binding can still be consumed by a `take` use.
+**Draft.** An `edit` argument, an `edit fn` receiver and the left side of an assignment must be a *mutable place*. A mutable place is a `var` binding, an `edit` or `take` parameter, `self` inside an `edit fn` or `take fn`, or a field or element of a mutable place. An element reached through a `View<T>` or a `str` is never a mutable place, even when the view is held by a `var` binding, because a view is a shared borrow and a mutable binding never grants permission to mutate it. A `var` view binding may be reassigned, which rebinds it to another view, but its elements cannot be written, and no `ViewMut<T>` can be formed from a `View<T>` or `str` binding itself, nor from an element or subview of one. Writing such an element, or forming a `ViewMut<T>` from the binding or from one of those, is rejected (NX0207), reported at the assignment or at the argument, `return` or initializer that forms it. An element reached through a `ViewMut<T>` is mutable when the `ViewMut` is a binding that holds its own exclusive view: an `edit` or `take` parameter, or a local `let` or `var` binding of type `ViewMut<T>`. A `ViewMut<T>` parameter in the default `read` mode is read-only. Writing through it, as in `a[0] = 1`, and passing it, or an element or subview of it, for an `edit` parameter are rejected (NX0207). Only an `edit` or `take` parameter or a local `let` or `var` binding of type `ViewMut<T>` may be passed on for an `edit` parameter of type `ViewMut<T>`, which reborrows it for the call. The edit exclusivity table then applies to the root of that argument, which is that parameter or local binding (see [edit exclusivity](#edit-exclusivity)). A `let` or `const` binding that is not a `ViewMut`, a `read` parameter, the `self` of a plain method and a call result are not mutable places. An `edit dst: ViewMut<T>` parameter lets the callee write elements, as in `dst[i] = x`, but the parameter itself cannot be assigned. Passing a place that is not mutable for an `edit` parameter, or assigning to one, is rejected (NX0207), reported at that argument or assignment. A `let` binding can still be consumed by a `take` use.
 
 ```nex
 fn tidy(edit scratch: Buffer<u8>, take spare: Buffer<u8>) {
@@ -769,6 +769,29 @@ fn relay(a: ViewMut<u8>, b: ViewMut<u8>) {
 
 fn write_in_read_mode(a: ViewMut<u8>) {
     a[0] = 1                      // rejected (NX0207): a ViewMut parameter in read mode is read-only
+}
+
+fn write_shared(input: View<u8>) {
+    var view: View<u8> = input
+    view[0] = 1                   // rejected (NX0207): an element reached through a shared view is never a mutable place, even for a var binding
+}
+
+fn widen_shared(input: View<u8>) {
+    var view: View<u8> = input
+    zero_first(view[1..])         // rejected (NX0207): a ViewMut cannot be formed from a subview of a shared view, and zero_first takes edit dst: ViewMut<u8>
+}
+
+fn whole_shared(input: View<u8>) {
+    var view: View<u8> = input
+    let w: ViewMut<u8> = view     // rejected (NX0207): a ViewMut cannot be formed from a shared view binding itself
+}
+```
+
+```nex
+fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
+    var view: View<u8> = input
+    view = other                  // accepted: a var view binding may be rebound, which writes no element
+    return view.len
 }
 ```
 
@@ -828,6 +851,8 @@ Any other mention of a binding is a use that does not move it. Passing it to a `
 
 Only a binding that holds its value can be moved: a `let` or `var` binding, a `take` parameter, or `self` inside a `take fn`. A `read` or `edit` parameter lends the caller's value, so moving a non-`Copy` value out of one is rejected (NX0211), reported at the transfer site. That includes the operand of `?`, `catch` and `_ =`, as in `r?` with a `read` or `edit` parameter `r`. A `ViewMut<T>` binding is not `Copy`, so `let w2 = w` moves it. Passing a `ViewMut` binding that holds its own exclusive view (an `edit` or `take` parameter, or a local binding) for an `edit` parameter of type `ViewMut<T>` is not a transfer. It reborrows the view for the call, and the binding stays usable.
 
+**Draft.** Returning a bare binding that is an `edit` parameter of type `ViewMut<T>` is a move of a value the caller lent, so it is rejected (NX0211), reported at the `return`. It is not the conversion that forms a `ViewMut` from an owner at a `return`, which stays accepted where rule 4 allows the result type (see [forming a view](#forming-a-view) and [returning a ViewMut](#returning-a-viewmut)).
+
 A pattern that binds a `Copy` payload, such as `.ok(data)` over a `View<u8>`, copies it. **Draft.** A pattern that binds a payload that is not `Copy` would move it out of the scrutinee. The first version rejects it (NX0210), reported at the pattern. Use `?` to take a `File` out of a `Result<File, IoError>`.
 
 ```nex
@@ -878,6 +903,10 @@ fn discard_then_unwrap(take r: Result<File, IoError>) throws(IoError) {
 fn unwrap_read(r: Result<File, IoError>) throws(IoError) {
     let file = r?                 // rejected (NX0211): r is a read parameter, so ? cannot move it out
     file.close()?
+}
+
+fn hand_back(edit w: ViewMut<u8>) -> ViewMut<u8> {
+    return w                      // rejected (NX0211): w is an edit parameter, so the exclusive view the caller lent cannot be moved out
 }
 
 fn example(take file: File, flag: Option<u8>) {
@@ -1221,11 +1250,11 @@ fn split(take pair: Pair) -> Buffer<u8> {
 | `owner[a..b]`, `owner[a..]`, `owner[..b]`, `owner[..]` on an array or a `Buffer<T>` (Prototype) | A subview | The owner |
 | `view[a..b]` and the other range forms on a view (Prototype) | A subview | The origin of `view` |
 | `let w = view`, or passing a view along | Another view | The origin of `view` |
-| A mutable place passed for an `edit` parameter of type `ViewMut<T>`, returned where the result type is `ViewMut<T>`, or bound with `let w: ViewMut<T> = owner` | An exclusive `ViewMut<T>` | The owner, exclusively. See [forming a ViewMut](#forming-a-viewmut) |
+| An owning mutable place passed for an `edit` parameter of type `ViewMut<T>`, returned where the result type is `ViewMut<T>`, or bound with `let w: ViewMut<T> = owner`. An owning mutable place is an owner such as a `var` binding, an `edit` or `take` parameter that is not itself of a view type (`ViewMut<T>`, `View<T>` or `str`), or a field or element of one | An exclusive `ViewMut<T>` | The owner, exclusively. See [forming a ViewMut](#forming-a-viewmut) |
 | A call whose result is view-bearing | The view the callee returns | See [origin of a returned view](#origin-of-a-returned-view) |
 | A string literal, or an array literal whose elements are all literals | A view of [static data](#static-data) | None |
 
-These conversions are the only implicit conversions between an owning type and a view type. Bounds are `usize`. A subview of a subview has the origin of the first view, not the intermediate view, so a subview keeps the owner borrowed after the view it was cut from is dead. The range forms check `a <= b <= len` when they run (see [traps](#traps-and-runtime-failure)). A view formed through a field or element path, as in `pair.first[..2]` or `let v: View<u8> = pair.first`, has the root binding `pair` as its owner. **Draft.** Range slicing of a `ViewMut<T>` is not specified in the first version, and the corpus does not use it.
+These conversions are the only implicit conversions between an owning type and a view type. A binding of type `ViewMut<T>` is not an owner here. Passing it for an `edit` parameter of type `ViewMut<T>` is the reborrow described in [implicit transfer sites](#implicit-transfer-sites), and returning an `edit` parameter of type `ViewMut<T>` is NX0211 (see [returning a ViewMut](#returning-a-viewmut)). Bounds are `usize`. A subview of a subview has the origin of the first view, not the intermediate view, so a subview keeps the owner borrowed after the view it was cut from is dead. The range forms check `a <= b <= len` when they run (see [traps](#traps-and-runtime-failure)). A view formed through a field or element path, as in `pair.first[..2]` or `let v: View<u8> = pair.first`, has the root binding `pair` as its owner. **Draft.** Range slicing of a `ViewMut<T>` is not specified in the first version, and the corpus does not use it.
 
 ```nex
 fn demo(input: View<u8>, edit packet: Buffer<u8>) -> usize {
@@ -1238,7 +1267,9 @@ fn demo(input: View<u8>, edit packet: Buffer<u8>) -> usize {
 
 ### Forming a ViewMut
 
-**Core.** A `ViewMut<T>` grants exclusive access, so it can be formed only from a mutable place (see [access modes and call sites](#access-modes-and-call-sites)): a `var` binding, an `edit` or `take` parameter, or a field or element of one. Forming one from a `let` or `const` binding, a `read` parameter or a call result is rejected (NX0207), reported at the argument, `return` or initializer that forms it. While the `ViewMut` is live, the exclusivity rules of [edit exclusivity](#edit-exclusivity) apply to its owner.
+**Core.** A `ViewMut<T>` grants exclusive access, so it can be formed only from a mutable place (see [access modes and call sites](#access-modes-and-call-sites)): a `var` binding, an `edit` or `take` parameter, or a field or element of one. Forming one from a `let` or `const` binding, a `read` parameter, or a call result is rejected (NX0207), reported at the argument, `return` or initializer that forms it. While the `ViewMut` is live, the exclusivity rules of [edit exclusivity](#edit-exclusivity) apply to its owner.
+
+**Draft.** A `View<T>` or `str` binding is a shared borrow, so it is never such a place, even when it is a `var` binding. A `ViewMut<T>` cannot be formed from the binding itself, as in `let w: ViewMut<u8> = view` for a `var view: View<u8>`, nor from an element or subview of one. That is rejected (NX0207), reported where the `ViewMut` is formed.
 
 ```nex
 fn demo(edit packet: Buffer<u8>) {
@@ -1250,6 +1281,29 @@ fn demo(edit packet: Buffer<u8>) {
 ```text
 fn demo(packet: Buffer<u8>) {
     let w: ViewMut<u8> = packet      // rejected (NX0207): a ViewMut needs a mutable place, and packet is a read parameter
+}
+```
+
+#### Returning a ViewMut
+
+**Draft.** A `ViewMut<T>` result needs an `edit` origin (see [ViewMut results need an edit origin](#viewmut-results-need-an-edit-origin)). Three kinds of `return` of a `ViewMut` differ.
+
+- Forming a `ViewMut` from an owner at the `return`, as in `return packet` where `packet` is an `edit` parameter of type `Buffer<u8>`, is the conversion in [forming a view](#forming-a-view). It is accepted where rule 4 allows the result type.
+- A local `let` or `var` binding of type `ViewMut<T>` that was formed from an owner, such as `let w: ViewMut<u8> = packet`, holds its own exclusive view. Returning it moves that view, and it is accepted where rule 4 allows the result type.
+- A bare binding that is an `edit` parameter of type `ViewMut<T>` holds the view that the caller lent. Returning it is NX0211, reported at the transfer site, which for this form is the `return` (see [implicit transfer sites](#implicit-transfer-sites)). The other transfer sites of that table reject it by the same move rule: `=> w`, `(w)`, `.some(w)`, a `let` and an assignment. So `let w2: ViewMut<u8> = w` from an `edit` `ViewMut` parameter `w` is NX0211 at the `let`, which closes the route round the `return` rule.
+
+A `take` parameter of type `ViewMut<T>` is not an edit origin, so returning it as the result is NX0206 at the header when no `edit` parameter is eligible (rule 4 and [ADR 0006](../decisions/0006-origin-clause.md)). When another `edit` parameter is eligible, the header passes with that origin, and `return w` is NX0202 at the `return`, because the origin of `w` is a local. A returned reborrow of a `ViewMut` parameter is not defined in this version. So a caller never holds two usable exclusive views of one owner. A subview of a `ViewMut`, as in `return w[1..]`, is outside this ruling, because [range slicing of a `ViewMut<T>` is not specified](#forming-a-view) in the first version.
+
+```nex
+fn leading(edit packet: Buffer<u8>) -> ViewMut<u8> {
+    let w: ViewMut<u8> = packet      // accepted: w holds its own exclusive view of packet
+    return w                         // accepted: the origin is packet, an edit parameter
+}
+```
+
+```text
+fn again(edit w: ViewMut<u8>) -> ViewMut<u8> {
+    return w                         // rejected (NX0211): w is an edit parameter, so the view the caller lent cannot be returned
 }
 ```
 
@@ -1540,7 +1594,7 @@ fn make() -> ViewMut<u8> {                               // rejected (NX0206): n
 
 #### Error types hold no views
 
-**Prototype.** Rule 5. The type `E` in `throws(E)`, and every type inside it, holds no view, so an origin never has to name a view on the error side. The same holds for the `E` of every explicit `Result<T, E>`, wherever the type is written: in a signature, a local annotation, a field, a payload or an element. `E` and the payloads inside `E` hold no view, recursively. A violation is rejected (NX0208), reported at the type: at the line that holds `throws` for a `throws` clause, and at the line that writes the `Result` type in any other place. So the origin rules track only the success side of a `Result`, and the `.err` arm never holds a view. This is the return-type case of [view holders stay local](#view-holders-stay-local).
+**Prototype.** Rule 5. The type `E` in `throws(E)`, and every type inside it, holds no view, so an origin never has to name a view on the error side. The same holds for the `E` of every explicit `Result<T, E>`, wherever the type is written: in a signature, a local annotation, a field, a payload or an element. `E` and the payloads inside `E` hold no view, recursively. A struct that [contains a view](#views-stored-in-structs), even through an `Option` or `Result` field, is a view holder and so holds one. A violation is rejected (NX0208), reported at the type: at the line that holds `throws` for a `throws` clause, and at the line that writes the `Result` type in any other place. So the origin rules track only the success side of a `Result`, and the `.err` arm never holds a view. This is the return-type case of [view holders stay local](#view-holders-stay-local).
 
 ```text
 struct Rest {
@@ -1670,7 +1724,7 @@ fn size_or_zero(edit packet: Buffer<u8>) -> usize {
 
 ### Views stored in structs
 
-**Prototype.** `Nex.md` leaves arbitrary stored borrows outside the first safe subset. This section is an **extension beyond `Nex.md`**: the narrowest form of a stored view that a checker could verify, kept as a hypothesis to test. A struct that is not `pub` may declare a field of a view type (`View<T>`, `ViewMut<T>` or `str`). A value of such a struct, or of a struct that contains one, is a *view holder*. A view holder may exist only as a local binding that a struct literal creates in the same function. Its fields may be read, and it is dropped at the end of its scope. It keeps the origin of every view in it borrowed until the last use of the holder or of a view read from it. A `pub` struct with a view-typed field is rejected (NX0208), reported at the field. Every other place a holder or a stored view can appear is covered by [view holders stay local](#view-holders-stay-local).
+**Prototype.** `Nex.md` leaves arbitrary stored borrows outside the first safe subset. This section is an **extension beyond `Nex.md`**: the narrowest form of a stored view that a checker could verify, kept as a hypothesis to test. A type *contains a view* when it is a view type (`View<T>`, `ViewMut<T>` or `str`), a view holder, or an `Option`, a `Result` or a fixed array whose type argument or element type contains a view. A struct is a *view holder* when the type of any of its fields contains a view, directly or through `Option`, `Result`, an array or another view holder, to any depth. The field may be a view type, as in `head: View<u8>`, or wrap one, as in `first: Option<View<u8>>` or `found: Result<View<u8>, E>`. Wrapping a view does not exempt the struct. The holder rules apply to it whether or not it is `pub`. A view holder may exist only as a local binding that a struct literal creates in the same function. Its fields may be read, and it is dropped at the end of its scope. It keeps the origin of every view in it borrowed until the last use of the holder or of a view read from it. A `pub` struct that has a field whose type contains a view is rejected (NX0208), reported at the field. A field that reaches a view only through an array or through another view holder is rejected at that field by the element and nested-holder rules of [view holders stay local](#view-holders-stay-local). The `E` of a `Result` field holds no view (see [error types hold no views](#error-types-hold-no-views)). Every other place a holder or a stored view can appear is covered by [view holders stay local](#view-holders-stay-local).
 
 ```nex
 struct Parts {
@@ -1684,9 +1738,27 @@ fn split_len(input: View<u8>) -> usize {
 }
 ```
 
+```nex
+struct Window {
+    first: Option<View<u8>>,
+}
+
+fn window_len(input: View<u8>) -> usize {
+    let w = Window { first: .some(input[..1]) }    // accepted: Window is a view holder, and this local binding is its only form
+    return match w.first {
+        .some(v) => v.len,
+        .none    => 0,
+    }
+}
+```
+
 ```text
 pub struct Open {
     head: View<u8>,                  // rejected (NX0208): a pub struct cannot hold a view
+}
+
+pub struct OpenMaybe {
+    first: Option<View<u8>>,         // rejected (NX0208): a pub struct cannot hold a view, wrapped in Option or not
 }
 ```
 
@@ -1694,10 +1766,10 @@ pub struct Open {
 
 **Prototype.** A view holder cannot leave the function that creates it. Each of these is rejected (NX0208), reported at the offending parameter, return type, field, payload, element or use line.
 
-- A parameter of a view holder type, including the receiver of a method of a holder.
+- A parameter whose type is or contains a view holder, including the receiver of a method of a holder. A holder is any struct that [contains a view](#views-stored-in-structs), directly or through `Option`, `Result`, an array or another holder.
 - A return type that is, or contains, a view holder, including the error type of `throws`.
 - An enum payload, an array element or a `Buffer` element of a view type or of a view holder type. The one exception is `Option` and `Result`, whose success side is tracked structurally. The `E` of a `Result` holds no view (see [error types hold no views](#error-types-hold-no-views)).
-- A field of another struct that has a view holder type. A struct field of a view type is the view-holder extension itself: it is allowed in a struct that is not `pub` and rejected in a `pub` struct (see [views stored in structs](#views-stored-in-structs)).
+- A field of another struct whose type is or contains a view holder. A struct field whose type contains a view is the view-holder extension itself: it is allowed in a struct that is not `pub` and rejected in a `pub` struct, whether the view is written directly or inside `Option` or `Result` (see [views stored in structs](#views-stored-in-structs)).
 - A value that is moved to another binding, assigned to a place, or passed as an argument in any mode.
 
 ```text
@@ -1710,6 +1782,20 @@ fn take_parts(p: Parts) { }                       // rejected (NX0208): a holder
 
 fn make_parts(input: View<u8>) -> Parts {         // rejected (NX0208): a holder cannot be returned
     return Parts { head: input[..1], rest: input[1..] }
+}
+
+struct Window {
+    first: Option<View<u8>>,                      // accepted: this makes Window a view holder, so the rules below apply to it
+}
+
+fn take_window(w: Window) { }                     // rejected (NX0208): a holder through an Option field cannot be a parameter
+
+fn make_window(input: View<u8>) -> Window {       // rejected (NX0208): a holder through an Option field cannot be returned
+    return Window { first: .some(input[..1]) }
+}
+
+fn maybe_window(input: View<u8>) -> Option<Window> {   // rejected (NX0208): a return type that contains a holder
+    return .none
 }
 
 struct Outer {
@@ -1732,7 +1818,7 @@ fn moved(input: View<u8>) {
 
 ### Edit parameters that hold views
 
-**Draft.** An `edit` parameter whose type is a view type other than `ViewMut<T>`, or holds a view, is rejected (NX0208), reported at the parameter. That covers `View<T>`, `str`, `Option<View<T>>`, a `Result` of one and a view holder. An assignment through such a parameter, such as `slot = other[1..]`, would change which storage the caller's view reads, behind the caller's back. `edit dst: ViewMut<T>` stays legal. The callee may write elements through it, and the parameter itself cannot be assigned (see [access modes and call sites](#access-modes-and-call-sites)). Pass a view for a `read` parameter, return a new view, or use a `ViewMut`.
+**Draft.** An `edit` parameter whose type is a view type other than `ViewMut<T>`, or holds a view, is rejected (NX0208), reported at the parameter. A type holds a view when it [contains a view](#views-stored-in-structs). That covers `View<T>`, `str`, `Option<View<T>>`, a `Result` of one, an array of one and a view holder. **Prototype.** A view holder includes a struct that holds its view through an `Option` or `Result` field, so passing one for an `edit` parameter is NX0208 too. An assignment through such a parameter, such as `slot = other[1..]`, would change which storage the caller's view reads, behind the caller's back. `edit dst: ViewMut<T>` stays legal. The callee may write elements through it, and the parameter itself cannot be assigned (see [access modes and call sites](#access-modes-and-call-sites)). Pass a view for a `read` parameter, return a new view, or use a `ViewMut`.
 
 ```nex
 fn zero_first(edit dst: ViewMut<u8>) {
@@ -1750,6 +1836,12 @@ fn use_set(source: View<u8>) {
     var s: View<u8> = source
     set(s, tmp[..])
 }
+
+struct Window {
+    first: Option<View<u8>>,
+}
+
+fn reset_window(edit w: Window) { }                      // rejected (NX0208): Window holds a view through an Option field
 ```
 
 ## Errors, results and discarded values
@@ -2448,7 +2540,7 @@ fn at_fixed() -> u8 {
 
 ## Grammar
 
-**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need, except raw multiline strings, which the feature catalogue labels Core and which this grammar leaves out (ADR 0007). **Later** forms keep a reserved word and have no production.
+**Draft.** This is the complete grammar of the first Nex syntax, in two parts. The lexical part turns UTF-8 source into tokens. The syntactic part turns tokens into modules, declarations, statements and expressions. It covers **Core** forms and the **Prototype** forms that the first slices need, except raw multiline strings, which the feature catalogue labels Core and which this grammar leaves out (ADR 0007). **Later** forms have no production. Some keep a reserved word, and the rest need no new word.
 
 The grammar is hand-written and not machine-checked in slice 1. No parser, grammar tool or compiler has run it on a program, and nothing has tested it for ambiguity, so it can contain mistakes. The slice 3 parser and the conformance corpus are the executable check. The accept and reject lines below are predictions made from the productions by hand, not tool output. A `nex` block in this part shows syntax, so it need not satisfy the semantic rules of the earlier sections.
 
@@ -2617,17 +2709,23 @@ break_item        = line_break | multiline_comment
 multiline_comment = ? a block_comment that contains a line_break ?
 ```
 
-`NL` is a token only where none of the rules below suppresses it. Where a rule suppresses it, the same text is whitespace. A block comment that contains a line break counts as a line break at its position, and blank lines and comment-only lines collapse into the one `NL`.
+`NL` is a token only where no rule below suppresses it. A suppressed break is whitespace. A block comment that contains a line break counts as a line break at its position, and blank lines and comment-only lines collapse into one `NL`.
 
-The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. A `{` pushes a *match body* when a `match` keyword has claimed it, and a plain brace otherwise. Each `match` keyword claims the first later `{` at its own bracket depth that no earlier `match` has claimed and that does not open a `catch` block. A `{` opens a catch block when the token before it is `catch` or the `|` that closes `catch |name|`. So in `match x catch { fallback() } {` the first `{` is the catch block and the second is the match body. The head restriction in the statements section guarantees that no struct literal can sit between a `match` and its body brace at the same depth. A closing bracket pops. A line break between two tokens yields one `NL` unless one of these rules applies. Rule 4 is checked before rule 5.
+A line break between two tokens yields one `NL` unless a rule below suppresses it, and rule 4 is checked before rule 5. The lexer keeps a stack of open brackets. `(` and `[` push a bracket of their own kind. A `{` pushes a *match body* when a `match` keyword has claimed it, and a plain brace otherwise. Each `match` keyword claims the first later `{` at its own bracket depth that no earlier `match` has claimed and that does not open a `catch` block. A `{` opens a catch block when the token before it is `catch` or the `|` that closes `catch |name|`. So in `match x catch { fallback() } {` the first `{` is the catch block and the second is the match body. The head restriction in the statements section guarantees that no struct literal can sit between a `match` and its body brace at the same depth. A closing bracket pops.
 
 1. There is no `NL` before the first token or after the last token of a file.
 2. There is no `NL` while the innermost open bracket is `(` or `[`.
 3. There is no `NL` directly after `{` or directly before `}`.
-4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list, because it also closes type argument lists. See [ADR 0005](../decisions/0005-statement-continuation.md).
+4. There is no `NL` after a continuation token. The continuation tokens are `,` `.` `->` `=>` `=` `:` `from` `catch` `..`, the arithmetic operators `+ - * / %`, the comparisons `== != < <= >=`, `&&`, `||`, and `+= -= *= /= %=`. The comparison `>` is not on the list, because it also closes type argument lists. `!` is not on it either, because it is only a prefix operator, so a line that ends in `!` ends with an `NL`. See [ADR 0005](../decisions/0005-statement-continuation.md).
 5. There is no `NL` before a line whose first token is `.` (not `..`), unless the innermost open bracket is a match body. A line that starts with `.` inside a match body begins an arm, unless rule 4 already joined it to the line before.
 
-Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and before `->` or `throws` in a function header. A line break anywhere else is a syntax error. The continuation list is closed. In particular `else`, `catch`, `from` and `{` cannot start a continuation line. `>` is not a continuation token, so rule 4 never joins a line to the line before it when that line starts with `>`. Where the innermost open bracket is `(` or `[`, rule 2 suppresses every break, so a type argument list inside a parameter list, a call or an array type may put its closing `>` at the start of a line. Everywhere else, including the top level of a module and inside a `{` block, a break before `>` yields an `NL`, and no production accepts an `NL` there. That is a syntax error (NX0102), reported at the line that the `NL` ends, which is the line of the last argument. A type argument list can always break after `<` or after a comma, because both are continuation tokens.
+Every other line break yields an `NL`, and the syntactic part decides where an `NL` is allowed: between statements in a `block`, between items in a `source_file`, in `list_sep`, after an attribute, and in a function header before `->` or `throws`. Anywhere else an `NL` is a syntax error. `else`, `catch` and `from` cannot start a continuation line. After `=>` in a match arm, or after `catch`, the next line may start with `{`, because an arm body and a `catch` fallback can be blocks. Elsewhere a `{` that starts a line begins a block statement, where a statement may start, and is otherwise a syntax error, as in `fn f()` followed by `{`.
+
+A line that starts with `>` joins the line before only inside `(` or `[`, where rule 2 suppresses every break, or after any rule 4 continuation token, such as a `,`. Only the trailing comma of a `generics` list makes the join parse, since `type_args` has no trailing comma (see [type syntax](#type-syntax)). After a rule 4 token the join happens and the `>` is then a syntax error (NX0102), reported at the `>` line. Everywhere else, including the top level of a module and inside a `{` block, the break before `>` yields an `NL`, which no production accepts. That is a syntax error (NX0102), reported at the line that the `NL` ends. A type argument list can always break after `<` or after a comma, because both are continuation tokens.
+
+A line that ends in `>` ends the statement, unless the next line starts with `.` outside a match body. Rule 5 then joins the lines, so a leading `.` suppresses the break after `>`.
+
+In a function header an `NL` is accepted only before `->` and before `throws`, and only when the lexer emitted it. Rules 2 and 4 suppress the breaks inside the parentheses and after `,`, `->` and `from`. A break before `from` or before `{` is a syntax error.
 
 ```nex
 fn f(x: View<u8
@@ -2668,6 +2766,32 @@ match x {
     .a => foo
         .bar()                 // error: in a match body this line begins an arm, and it has no =>
 }
+```
+
+The boundary cases of the rules above are these.
+
+```nex
+let ok = a >
+    .b                         // accepted: rule 5 joins the line, so this is a > .b
+load() catch
+{
+    return
+}
+match x {
+    .a =>
+    {
+        foo()
+    }
+}
+```
+
+```text
+let ok = a >
+b                              // error: the break after > yields an NL
+let x = !
+    y                          // error: ! is not a continuation token, so the break after it yields an NL
+load() catch |err|
+{ return }                     // error: | is not a continuation token, so the break before { yields an NL
 ```
 
 Two accepted cases surprise. A `return` or `throw` followed by a line that starts with `.` takes that line as its operand, because rule 5 joins the lines. A bare `return` followed by such a line is therefore not a bare return.
@@ -2760,7 +2884,7 @@ impl_decl      = "impl" path "for" type
 list_sep       = "," | NL
 ```
 
-A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax and no methods. A payload case lists the payload types in parentheses. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype.
+A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax and no methods. A payload case lists the payload types in parentheses. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype, and their `generics` list takes the trailing comma that `type_args` lacks (see [type syntax](#type-syntax)).
 
 The `nex` block below shows syntax only. Its examples need not satisfy the semantic rules of the earlier sections. Here `File` is not the library `File`, `Handle` and `max_retries` are not declared, and `struct File: Closable` together with `impl Closable for File { }` shows two ways to state conformance that one program would not combine.
 
@@ -2830,8 +2954,8 @@ result        = "->" type [ from_clause ]
 from_clause   = "from" ( IDENT | "self" )                      (* Prototype *)
 throws_clause = "throws" "(" type ")"
 generics      = "<" generic_param { "," generic_param } [ "," ] ">"     (* Prototype *)
-generic_param = IDENT [ ":" constraint { "+" constraint } ]
-constraint    = path
+generic_param = IDENT [ ":" constraint { "+" constraint } ]     (* Prototype *)
+constraint    = path                                             (* Prototype *)
 ```
 
 A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule, decided in [ADR 0005](../decisions/0005-statement-continuation.md#resolved-cases). A line cannot start with `from` or `{`. The `from` clause names one parameter or `self`. Its semantic rules are in [ADR 0006](../decisions/0006-origin-clause.md).
@@ -2905,11 +3029,11 @@ static fn t() -> View<u8> from self { }                        // origin error i
 ```ebnf
 type       = named_type | array_type
 named_type = path [ type_args ]
-type_args  = "<" type { "," type } ">"
+type_args  = "<" type { "," type } ">"                          (* no trailing comma, unlike generics *)
 array_type = "[" type ";" expr "]"
 ```
 
-`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar. A type argument list may put its closing `>` at the start of a line only where newline rule 2 suppresses the break, which is inside `(` or `[` (see [newlines and statement continuation](#newlines-and-statement-continuation)).
+`View<T>`, `ViewMut<T>`, `Buffer<T>`, `Option<T>`, `Result<T, E>` and `void` are library or built-in names, not syntax. `[T; n]` is an inline array whose length is a constant expression. Tuple types have no syntax in any document, so they are not in the first grammar. A type argument list may put its closing `>` at the start of a line only inside `(` or `[`, where newline rule 2 suppresses the break (see [newlines and statement continuation](#newlines-and-statement-continuation)). `type_args` has no trailing comma, unlike `generics`. So `fn f<T,` followed by a line `>() { }` parses, and `Option<View<u8>,` followed by a line `>` is a syntax error, reported at that `>`.
 
 ```nex
 View<u8>
@@ -2926,6 +3050,8 @@ View<>                           // error: empty argument list
 [u8]                             // error: a fixed array needs a length. A slice is a View
 [u8; ]                           // error: missing length
 View<u8                          // error: unclosed
+Option<View<u8>,
+>                                // error: type_args has no trailing comma
 (u8, u8)                         // error: tuples are not in the first grammar
 ```
 
@@ -3116,7 +3242,7 @@ _
 
 ```ebnf
 attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]     (* Prototype *)
-attr_arg  = path | INT_LIT | STRING_LIT
+attr_arg  = path | INT_LIT | STRING_LIT                       (* Prototype *)
 ```
 
 An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first version knows two attributes: `@repr(C)` on a struct or an enum, and `@export(C)` on a function. An attribute with any other name is rejected (NX0301), reported at the attribute. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later. The first version does not know them either, so each is NX0301 there, and the `@derive(Copy)` row of [copy types](#copy-types) describes a planned spelling. **Prototype.** Checking where a known attribute may appear, and what its argument may be, is not specified here. The corpus has one attribute program, an unknown attribute name (NX0301), and none for where a known attribute may appear.
@@ -3153,14 +3279,14 @@ struct Header { length: u8 }
 
 - Tuples and destructuring, `if let`, list patterns, literal, or and guard patterns. The catalogue lists destructuring, `if let` and list patterns as Prototype and spells only the list pattern `[first, ..rest]`. The first grammar leaves all of them out because the first slices need only enum case patterns, which is a Draft cut.
 - Explicit generic arguments in calls, value parameters in generic declarations such as `FixedBuffer<T, n>`, and `where` clauses.
-- Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe`, `comptime for` and `comptime fn`. These are Later and appear only in the reserved-word list. `comptime if` is Prototype in the catalogue, and the first grammar leaves it out because the first slices need only `comptime assert`.
+- Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe`, `comptime for` and `comptime fn`. These are Later and have no production. `async`, `dyn`, reflection (`meta`) and `unsafe` have reserved words. Closures and lazy iterators need no new word, and `comptime for` and `comptime fn` use the keyword `comptime`. `comptime if` is Prototype in the catalogue, and the first grammar leaves it out because the first slices need only `comptime assert`.
 - Named call arguments, declared `init`, default parameters and the `struct Point(x: f32, y: f32)` shorthand.
 - Loops other than `for` over a range, and bitwise or shift operators.
 - String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
 
 ### Lexical and syntax errors
 
-**Draft.** A malformed token is rejected (NX0101). Any other violation of the productions, such as a line break the grammar does not allow, a keyword or reserved word used as a name, or `from` with more than one name, is a syntax error (NX0102). An expression statement that is not a call is NX0103 (see [statements](#statements)). In the text blocks of this Grammar part, a line marked `// error` with no code is NX0102.
+**Draft.** A malformed token is rejected (NX0101). Any other violation of the productions, such as a line break the grammar does not allow, a keyword or reserved word used as a name, or `from` with more than one name, is a syntax error (NX0102). An expression statement must be a call, a call followed by `?` or `catch`, or a `match`, and any other one is NX0103 (see [statements](#statements)). In the text blocks of this Grammar part, a line marked `// error` with no code is NX0102.
 
 An NX0102 diagnostic is reported at the line of the first token that cannot continue the parse. A line break counts as a token on the line it ends, and the end of the file counts as a token on the last line. A multi-line construct reports the line of that token, not the line where the construct starts. For the head restriction (see [statements](#statements)), the first such token is the first one that makes the head ill-formed. In `if p == Point { x: 1 } {` the head is `p == Point`, the first `{` opens the body, `x` starts a statement, and the `:` after it cannot continue that statement, so the diagnostic is reported at the `:`.
 
@@ -3222,14 +3348,14 @@ Rules that exist because an example needed them. Each was found while deriving t
 
 ### Left recursion and precedence
 
-No production is left-recursive. Each binary level is written as a loop, `lower { op lower }`, and `postfix_expr` is `primary { suffix }`, so no production begins with itself. The only cycles run from `expr` down to `primary` and back through `"(" expr ")"`, `array_literal` or `match_expr`, and each of those starts with a terminal before it re-enters `expr`. `block`, `type`, `pattern` and `statement` recurse the same way, through `{`, `[`, `<` or `(`. Prefix `unary_expr` and `if_stmt` recurse after a terminal, so they are right recursion. Precedence comes from the nesting of the levels. A Pratt parser in slice 3 can implement the same levels with the binding powers in the table. The loops become left-associative infix operators. `cmp_expr` takes one optional operator, so a second comparison is a syntax error.
+No production is left-recursive. The binary levels are loops, `lower { op lower }`, and `postfix_expr` is `primary { suffix }`, so no production reaches itself without consuming a token. Precedence comes from the nesting of the levels. A Pratt parser in slice 3 can implement the same levels with the binding powers in the table, with the loops as left-associative infix operators. `cmp_expr` takes one optional operator, so a second comparison is a syntax error.
 
 ### Labels at a glance
 
 | Label | Productions |
 |---|---|
 | Core | Everything not listed below, including bindings, functions, structs, enums, `type`, `match`, `?`, `throws`, `_ =`, tests, interfaces with declared conformance, array types and literals |
-| Prototype | `from_clause`, `generics` and `constraint`, the `subscript` range form, `bound` with `^`, the spread `element`, `fn_body` with `=>`, `impl_decl`, `attribute` |
+| Prototype | `from_clause`, `generics`, `generic_param` and `constraint`, the `subscript` range form, `bound` with `^`, the spread `element`, `fn_body` with `=>`, `impl_decl`, `attribute` and `attr_arg` |
 | Draft | Choices this grammar makes where no document fixes the spelling. They include digit-separator placement, the whitespace and escape sets, comparison non-associativity, `catch` and its capture, imports, the head restriction, the `for _` binding and the restriction of expression statements |
 
 ## Appendix: Stub declarations the corpus assumes

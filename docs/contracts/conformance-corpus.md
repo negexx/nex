@@ -4,7 +4,7 @@ Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cp
 
 The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/language/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No Nex compiler exists yet, so no program in the corpus has been compiled or run.
 
-Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
+Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A CR counts as a line ending only before an LF, so a lone CR at the end of a line stays in the text. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
 
 ## Layout
 
@@ -32,7 +32,7 @@ Layout rules, each breach is `bad-layout`:
 - An entry directly in `pass/` or `fail/` is a `.nex` file or a directory. A symbolic link, or any other entry, is `bad-layout`.
 - A directory case mixes no layouts: either every file is under `src/`, or every file is under `rev1/src/` or `rev2/src/` and both revisions have a `.nex` file.
 - Every file in a directory case is a `.nex` file. Subdirectories are allowed. A symbolic link, or any entry that is neither a file nor a directory, is `bad-layout`.
-- `pass/`, `fail/` and `coverage.txt` must exist.
+- `pass/` and `fail/` must exist. `coverage.txt` must exist as a regular file: a directory, a symbolic link or any other entry in its place is `bad-layout`. The registry path must also be a regular file, and a symbolic link in its place cannot be read.
 - Every file and directory name below `pass/` and `fail/`, at any depth, matches `[A-Za-z0-9_.-]+`: ASCII letters, digits, underscore, dot and hyphen. A space, any other punctuation and any non-ASCII character make the name `bad-layout`, and the message gives the name. So a path in an `expect:` value is plain ASCII with no space, and it sorts the same on every system.
 
 ## Header
@@ -101,7 +101,7 @@ corpus_lint: ok (<p> pass, <f> fail, <m> manifest entries)
 
 | Id | Reported when |
 |---|---|
-| `bad-layout` | an entry in `pass/` or `fail/` is not a `.nex` file or a directory; a directory case breaks the layout rules; a file or directory name is outside `[A-Za-z0-9_.-]+`; `pass/`, `fail/` or `coverage.txt` is missing; a manifest line has no valid id or no description |
+| `bad-layout` | an entry in `pass/` or `fail/` is not a `.nex` file or a directory; a directory case breaks the layout rules; a file or directory name is outside `[A-Za-z0-9_.-]+`; `pass/` or `fail/` is missing; `coverage.txt` is missing or is not a regular file; a manifest line has no valid id or no description |
 | `bad-header` | a header line has no `key:` or an unknown key; `covers:` is empty or has an empty id; `expect:` or `runs:` is repeated |
 | `late-header` | a `//! ` line is outside the header block |
 | `missing-expect` | the header has no `expect:` line |

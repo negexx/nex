@@ -6,6 +6,8 @@
 #   EXPECT_CODE    optional, with "json" only: the document must hold exactly one diagnostic and its
 #                  code must be this text exactly. Without it the document must hold none.
 #   EXPECT_LINE    optional, with EXPECT_CODE: the line of the start of that diagnostic's range
+#   COPY_FROM      optional, with COPY_TO: a file that is copied to COPY_TO before nex runs, so that a
+#   COPY_TO        test can use a path that is not in the source tree (for example one with an accent)
 # NEX and VALIDATOR are the built executables, SCHEMA is the checked-in schema, and OUT_PREFIX
 # names the two files that hold the captured streams. CTest runs it with cmake -P, see CMakeLists.
 # A script run with cmake -P has no policy version of its own, so the minimum is set here: without
@@ -17,6 +19,17 @@ foreach(name NEX VALIDATOR SCHEMA NEX_ARGS EXPECT_STATUS EXPECT_STDOUT EXPECT_ST
         message(FATAL_ERROR "run_nex_check.cmake: ${name} is not defined")
     endif()
 endforeach()
+
+if(DEFINED COPY_FROM AND NOT "${COPY_FROM}" STREQUAL "")
+    if(NOT DEFINED COPY_TO OR "${COPY_TO}" STREQUAL "")
+        message(FATAL_ERROR "run_nex_check.cmake: COPY_FROM needs COPY_TO")
+    endif()
+    file(COPY_FILE "${COPY_FROM}" "${COPY_TO}" RESULT copy_result)
+    if(NOT copy_result STREQUAL "0")
+        message(FATAL_ERROR "run_nex_check.cmake: cannot copy ${COPY_FROM} to ${COPY_TO}: "
+            "${copy_result}")
+    endif()
+endif()
 
 string(REPLACE "|" ";" nex_arguments "${NEX_ARGS}")
 set(stdout_file "${OUT_PREFIX}.stdout")

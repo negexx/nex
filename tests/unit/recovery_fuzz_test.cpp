@@ -10,7 +10,8 @@
 //     literals, malformed tokens, comments) in random order, joined by spaces and line breaks;
 //   - shuffled programs: the tokens of a generated valid program (program_generator.hpp), shuffled,
 //     so that valid-shaped fragments come in the wrong order;
-//   - shuffled corpus: the files of tests/conformance cut into pieces of a few tokens, shuffled;
+//   - shuffled corpus: the files of the conformance corpus (tests/conformance/pass and fail) cut
+//     into pieces of a few tokens, shuffled;
 //   - shuffled lines: whole lines of a generated program or a corpus file, shuffled, dropped and
 //     copied, so that every line is valid-shaped and the line breaks are as in a program.
 // A last step, for every family, sometimes turns the line breaks into CR LF and puts a byte order
@@ -343,17 +344,20 @@ template <typename Element> void fisher_yates(std::vector<Element>& elements, Rn
 
 // ----- The sources of the shuffles -----
 
-// The files of tests/conformance, sorted by path (the order of a directory is not specified). The
-// shuffled-corpus family, and the shuffled lines that draw from a corpus file, depend on these
-// files: a new file or a changed one re-rolls those inputs (and the digest of the first inputs,
-// below), so the digest is re-recorded on purpose then.
+// The files of the conformance corpus, tests/conformance/pass and fail, sorted by path (the order
+// of a directory is not specified). The fixtures of corpus_lint under tools/ are that tool's test
+// data and not the corpus, so they are left out. The shuffled-corpus family, and the shuffled lines
+// that draw from a corpus file, depend on these files: a new file or a changed one re-rolls those
+// inputs (and the digest of the first inputs, below), so the digest is re-recorded on purpose then.
 [[nodiscard]] const std::vector<std::string>& corpus_texts() {
     static const std::vector<std::string> texts = [] {
         std::vector<std::filesystem::path> paths;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator{
-                 nex_test::repo_root() / "tests" / "conformance"}) {
-            if (entry.is_regular_file() && entry.path().extension() == ".nex") {
-                paths.push_back(entry.path());
+        for (const std::string_view part : {"pass", "fail"}) {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator{
+                     nex_test::repo_root() / "tests" / "conformance" / part}) {
+                if (entry.is_regular_file() && entry.path().extension() == ".nex") {
+                    paths.push_back(entry.path());
+                }
             }
         }
         std::ranges::sort(paths);
@@ -735,8 +739,8 @@ TEST(RecoveryFuzzInputs, TheSameSeedGivesTheSameInputs) {
 // generator in generated_program_test.cpp. The inputs use only std::mt19937_64, std::seed_seq and
 // remainders, so the same number is expected from every compiler and standard library; a difference
 // between the presets is a portability bug of the fuzz, and an edit of the families, the pieces or
-// the plan, of the generated programs (they are the source of the shuffles) or of the files of
-// tests/conformance changes it on purpose.
+// the plan, of the generated programs (they are the source of the shuffles) or of the files of the
+// conformance corpus changes it on purpose.
 TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
     ASSERT_FALSE(corpus_texts().empty());
     Rng rng = make_rng(0);
@@ -744,7 +748,7 @@ TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
     for (std::size_t index = 0; index < 20; ++index) {
         hash = nex_test::fnv1a_of(input_at(index, rng).text, hash);
     }
-    EXPECT_EQ(hash, 0xc6268568cadeddddULL) << std::format("{:#x}", hash);
+    EXPECT_EQ(hash, 0x62d115e0de95110cULL) << std::format("{:#x}", hash);
 }
 
 // The pieces cover every kind of token of the lexer (the line break and the end of the file are
