@@ -24,9 +24,11 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <ios>
 #include <optional>
+#include <random>
 #include <span>
 #include <sstream>
 #include <string>
@@ -615,13 +617,16 @@ TEST(SyntaxSupport, DumpFileWritesTheDumpOfTheFileAndReturnsZero) {
 }
 
 TEST(SyntaxSupport, DumpFileReturnsOneAndNamesAMissingFile) {
+    std::random_device random;
+    const std::uint64_t token = (std::uint64_t{random()} << 32U) | random();
     const std::filesystem::path file =
-        std::filesystem::temp_directory_path() / "nex_syntax_support_no_such_file.nex";
+        std::filesystem::temp_directory_path() /
+        std::format("nex_syntax_support_no_such_file_{:016x}.nex", token);
     std::ostringstream out;
     std::ostringstream err;
     EXPECT_EQ(nex_test::dump_file(file, out, err), 1);
     EXPECT_TRUE(out.str().empty());
-    EXPECT_TRUE(err.str().contains("nex_syntax_support_no_such_file.nex")) << err.str();
+    EXPECT_TRUE(err.str().contains(file.filename().string())) << err.str();
 }
 
 // ----- Review: the edges of node spans (M1) -----

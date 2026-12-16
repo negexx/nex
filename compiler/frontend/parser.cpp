@@ -575,7 +575,7 @@ private:
             return stop();
         }
         eof_reported_ = eof_reported_ || token.kind == Kind::eof;
-        // Built only when the list keeps it: a diagnostic past the limit allocates nothing.
+        // Built only when the list admits it: a diagnostic past the limit allocates nothing.
         if (diagnostics_.get().admit(token_span(token))) {
             diagnostics_.get().add(syntax_diagnostic(problem, token, expected, ends_body));
         }

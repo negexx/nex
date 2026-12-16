@@ -17,6 +17,10 @@
 
 #include <gtest/gtest.h>
 
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -1190,6 +1194,71 @@ TEST(SyntaxTree, ContainsIsFalseForAnOutOfRangeIdOfEachCategory) {
     EXPECT_FALSE(tree.contains(StmtId{.index = kMax}));
     EXPECT_FALSE(tree.contains(PatternId{.index = 0}));
     EXPECT_FALSE(tree.contains(PatternId{.index = kMax}));
+}
+
+// The accessors of the tree index a std::vector, so an ID past its end is caught only by the bounds
+// check of the library. The test builds turn that check on: _MSVC_STL_HARDENING for the MSVC
+// library and _GLIBCXX_ASSERTIONS for libstdc++ (cmake/NexOptions.cmake). In a Debug build of the
+// MSVC library a failed check reports through the CRT assertion report, which opens a dialog unless
+// its mode sends it elsewhere, so each death statement sends that report to stderr first.
+void send_crt_assertions_to_stderr() {
+#ifdef _MSC_VER
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+}
+
+// A death statement runs in a child process, and that process must end. The message is not
+// matched, because the MSVC library reports its check only in a Debug build and libstdc++ has its
+// own text. The last ID of each category is read in this process, in range: a check that fired on
+// an in-range ID would end this process, and the test with it.
+TEST(SyntaxTreeDeathTest, AnIdPastTheEndOfEachCategoryEndsTheProcess) {
+    const Parsed parsed =
+        parse_checked("import a.b\ntype T = [Option<u8>; 4]\nfn f(v: Option<u8>) {\n    let x = 1\n"
+                      "    match v {\n        .some(y) => y\n        .none => x\n    }\n}\n");
+    const nex::SyntaxTree& tree = tree_of(parsed);
+    ASSERT_GT(tree.decl_count(), 0U);
+    ASSERT_GT(tree.stmt_count(), 0U);
+    ASSERT_GT(tree.expr_count(), 0U);
+    ASSERT_GT(tree.type_count(), 0U);
+    ASSERT_GT(tree.pattern_count(), 0U);
+
+    static_cast<void>(tree.decl(DeclId{.index = tree.decl_count() - 1}));
+    static_cast<void>(tree.stmt(StmtId{.index = tree.stmt_count() - 1}));
+    static_cast<void>(tree.expr(ExprId{.index = tree.expr_count() - 1}));
+    static_cast<void>(tree.type(TypeId{.index = tree.type_count() - 1}));
+    static_cast<void>(tree.pattern(PatternId{.index = tree.pattern_count() - 1}));
+
+    EXPECT_DEATH(
+        {
+            send_crt_assertions_to_stderr();
+            static_cast<void>(tree.decl(DeclId{.index = tree.decl_count()}));
+        },
+        "");
+    EXPECT_DEATH(
+        {
+            send_crt_assertions_to_stderr();
+            static_cast<void>(tree.stmt(StmtId{.index = tree.stmt_count()}));
+        },
+        "");
+    EXPECT_DEATH(
+        {
+            send_crt_assertions_to_stderr();
+            static_cast<void>(tree.expr(ExprId{.index = tree.expr_count()}));
+        },
+        "");
+    EXPECT_DEATH(
+        {
+            send_crt_assertions_to_stderr();
+            static_cast<void>(tree.type(TypeId{.index = tree.type_count()}));
+        },
+        "");
+    EXPECT_DEATH(
+        {
+            send_crt_assertions_to_stderr();
+            static_cast<void>(tree.pattern(PatternId{.index = tree.pattern_count()}));
+        },
+        "");
 }
 
 TEST(SyntaxTree, EachCategoryHasItsOwnIndexSpace) {

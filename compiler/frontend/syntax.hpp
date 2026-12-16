@@ -29,8 +29,11 @@
 // makes a child's ID lower than its parent's. Across arenas there is no such order, because each
 // category numbers its own nodes (a declaration's type has an index in the type arena). items()
 // lists the top-level declarations in source order. Children are listed in source order inside a
-// node. Names are the LocalSpan of the identifier token. Only the parser adds nodes to a tree in
-// the product; the add functions are public so that a test can build a tree with a planted fault.
+// node. Names are the LocalSpan of the identifier token, or of the malformed (`error`) token that
+// stands for the name: a binding, a parameter, a `for` binding, a `from` name and any other name
+// can be either, and nothing in the node says which. A consumer must refuse a tree whose file has a
+// diagnostic, or re-check the spelling of the name. Only the parser adds nodes to a tree in the
+// product; the add functions are public so that a test can build a tree with a planted fault.
 //
 // Post-order also makes a failed region easy to undo: every node that a failed item made comes
 // after every node that an earlier item made, so mark() before the item and rollback() after it
@@ -1246,7 +1249,7 @@ public:
     // not added an item for the removed region. A mark that names more nodes or list elements than
     // an arena or a pool holds (a stale mark, or one from another tree) removes nothing from that
     // one: each field is clamped to its size. Returns how many nodes were removed, not counting
-    // lists.
+    // lists. Only the parser and the tests that plant a tree call this; a consumer reads the tree.
     std::uint64_t rollback(const Mark& to) {
         const std::uint64_t before = node_count();
         tree_storage::truncate(decls_, to.decls);
@@ -1270,7 +1273,8 @@ public:
         return before - node_count();
     }
 
-    // Adds a node and returns its ID. The parser's functions. A tree holds fewer than 2^32 nodes
+    // Adds a node and returns its ID. Only the parser and the tests that plant a tree call this; a
+    // consumer reads the tree. A tree holds fewer than 2^32 nodes
     // of a category: every node covers a token, and a file under 4 GiB has fewer tokens. Every
     // node is trivially copyable (it holds spans, IDs and handles, never a container), so there is
     // nothing to move.
@@ -1305,13 +1309,15 @@ public:
     // everything that it names. A Span element is stored without its file, which the codec drops,
     // so the file of a Span that is added is NOT checked: it is taken to be this tree's, and a
     // Span of another file reads back as this tree's. The empty list takes no storage and is the
-    // default handle. The parser's functions.
+    // default handle. Only the parser and the tests that plant a tree call this; a consumer reads
+    // the tree.
     template <typename Kind>
     [[nodiscard]] ListId<Kind> add_list(std::span<const typename Kind::Codec::Value> elements) {
         return pool<Kind>().append(elements);
     }
 
-    // Adds id to the top-level declarations, after the ones before it.
+    // Adds id to the top-level declarations, after the ones before it. Only the parser and the
+    // tests that plant a tree call this; a consumer reads the tree.
     void add_item(DeclId id) {
         tree_storage::make_room(items_, 1);
         items_.push_back(id);

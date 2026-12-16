@@ -49,7 +49,7 @@ Evidence (ledger, step 10a; `tests/unit/lexer_recovery_test.cpp`): with the rule
 
 **Context.** Spec revision 4 (D2) asked for one counter. Per-site counters allow sites times 256 live frames, and the stack bound must cover the total. The default main-thread stack of MSVC Debug is 1 MiB.
 
-**Decision.** `DepthGuard` (`compiler/frontend/parser_depth.hpp`) counts the live guards of every site. The five `DepthSite` names (type, expression, prefix, block, pattern) are for the tests and the inventory only. `kMaxDepth` is 256 live guards. The leaf counts as a level, so 256 pass and the 257th reports NX0104 once, at its first token. NX0104 is the compiler's limit, not a rule of the language. Thirty-nine functions of `parser.cpp` carry a `misc-no-recursion` suppression; each cycle holds a guarded function, which `depth_inventory_test.cpp` checks.
+**Decision.** `DepthGuard` (`compiler/frontend/parser_depth.hpp`) counts the live guards of every site. The five `DepthSite` names (type, expression, prefix, block, pattern) are for the tests and the inventory only. `kMaxDepth` is 256 live guards. The leaf counts as a level, so 256 pass and the 257th reports NX0104 once, at its first token. One exception: when the token that would start the 257th level is a malformed (`error`) token, no NX0104 is reported. Its NX0101 is the only diagnostic, and a later ill-formed UTF-8 byte has none, since the lexer reports only the first ill-formed sequence of a file (checked with `nex check` on a nest of 255 parentheses). NX0104 is the compiler's limit, not a rule of the language. Thirty-nine functions of `parser.cpp` carry a `misc-no-recursion` suppression; each cycle holds a guarded function, which `depth_inventory_test.cpp` checks.
 
 Stack at 256 levels, worst construct (struct-literal field), step 11 (ledger; probe not committed; method: a Debug build of the nest of each site, the test thread's stack cut by a linker `/STACK` reservation, bisected to the smallest size that does not crash):
 
@@ -104,9 +104,23 @@ The worst mixed nest of 120 levels used 55.1% on msvc-debug and 39.1% on clang-c
 
 **Consequences.** Recovery is tested for termination, forward progress, at most one diagnostic per region, and an inverse check: every error node holds a malformed token, has a syntax diagnostic, or is a counted silent region (`validate_recovery`, ledger, step 10b). A fuzz of 20,000 inputs runs in four parts of 5,000 (ledger, step 10c). Recorded costs (ledger, step 10b): a `fn` after a method with a missing `}` ends the impl, so one missing brace gives two diagnostics (probe c); a valid item on the same line after a broken item can be swallowed into a silent region (probes d and o); a valid member of a broken declaration is lost. The limits are pinned by tests. The `error`-token rule (no NX0102 at an `error` token, and a silent error where a keyword is required) is not stated by the reference; a note was added to the reference (ruling 7).
 
+A `match` whose head fails inside a brace keeps its claim on the lexer. Rule R clears the claims of the module level only, so the claim takes the next `{` at that depth, which becomes a match body, where rule 5 is off, and one mistake can give several diagnostics. `nex check` on this file gives NX0102 at the line break after `match`, NX0103 at `total` and NX0102 at `+=`:
+
+```
+fn f() {
+    let x = match
+    if a {
+        total
+            .count += 1
+    }
+}
+```
+
+With an identifier in place of `match`, the same file gives no diagnostic.
+
 ### 9. Unbounded tree height
 
-**Context.** Binary, postfix and `catch` chains are loops, so they build left-deep trees of any height. The depth guard bounds recursion, not height (review, row 29).
+**Context.** Binary, postfix and `catch` chains are loops, so they build left-deep trees of any height. So does a chain of `else if`: `parse_if` reads the chain in a loop and makes each If the else branch of the one before it, so the tree is as high as the chain is long. The depth guard bounds recursion, not height (review, row 29).
 
 **Decision.** Accepted. Every walker (the dump, the validator and the digest) is iterative with an explicit stack. The tree's copy and destruction are flat vector operations. Chains and lists of 100,000 elements are parsed, validated and digested (ledger, steps 5 and 11). The indented dump is not run on them: `parse_checked` compares the indented dump only for trees of up to 2,000 nodes and always compares the digest (ledger, step 4b; `tests/unit/parse_fixture.hpp`).
 

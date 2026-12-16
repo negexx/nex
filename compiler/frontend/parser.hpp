@@ -36,7 +36,9 @@ namespace nex {
 // What the parser did, in plain counts that are the same on every machine and every run.
 struct ParseStats {
     // Calls of the token cursor: each peek, advance and split of a >= counts one. Linear in the
-    // number of tokens: a token is looked at a small, fixed number of times.
+    // number of tokens at a fixed depth: a token is looked at a few times, and a region that fails
+    // inside another failing region is scanned again by each enclosing one, up to about 249 steps
+    // per token at the depth cap (docs/decisions/0010-syntax-tree-and-recovery.md, topic 11).
     std::uint64_t cursor_steps{};
     // Nodes created, of every category: the work done, not what the tree holds. A failed item's
     // nodes are rolled back out of the tree and stay counted. Equal to the number of nodes in the
