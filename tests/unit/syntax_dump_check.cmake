@@ -1,11 +1,12 @@
-# Runs nex_syntax_dump and checks its exit code, the start of its stdout and a part of its stderr.
+# Runs a test-only tool (nex_syntax_dump and the tools of step 14b) and checks its exit code, the
+# start of its stdout and a part of its stderr.
 # Run as: cmake -DDUMP=<tool> [-DINPUT=<file>] -DEXPECT_EXIT=<code> [-DEXPECT_START=<text>]
 #               [-DEXPECT_ERROR=<text>] -P syntax_dump_check.cmake
-# INPUT is left out for the no-argument case. EXPECT_START must be the start of stdout and
+# INPUT is the tool's arguments, a list; it is left out for the no-argument case. EXPECT_START must be the start of stdout and
 # EXPECT_ERROR a part of stderr. Any mismatch stops with FATAL_ERROR and prints both streams.
 
 if(DEFINED INPUT)
-    execute_process(COMMAND "${DUMP}" "${INPUT}"
+    execute_process(COMMAND "${DUMP}" ${INPUT}
         RESULT_VARIABLE status
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err)

@@ -191,7 +191,46 @@ target_link_libraries(nex_frontend_measure_timing PRIVATE nex_frontend nex_optio
 nex_add_frontend_test(measure_frontend_test measure_frontend_test.cpp program_generator.cpp
     alloc_counter.cpp)
 
+# The exit status of the harness: 0 when it measures, 2 for a usage error. No test times anything.
+add_test(NAME NexFrontendMeasure.OneRunExitsZeroAndPrintsItsConfig
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_frontend_measure>"
+        "-DINPUT=many-small-items;10;1" -DEXPECT_EXIT=0
+        "-DEXPECT_START=config input=many-small-items units=10 phase=both keep=0 counting=1"
+        -P "${nex_dump_check}")
+add_test(NAME NexFrontendMeasure.NoArgumentExitsTwo
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_frontend_measure>"
+        -DEXPECT_EXIT=2 "-DEXPECT_ERROR=usage: nex_frontend_measure"
+        -P "${nex_dump_check}")
+
+# The wrapper passes an argument that contains spaces on as one argument. The file is written at
+# configure time, in the build directory.
+find_program(nex_powershell NAMES powershell pwsh)
+if(nex_powershell)
+    set(nex_measure_spaced "${CMAKE_CURRENT_BINARY_DIR}/nex measure spaced.nex")
+    file(WRITE "${nex_measure_spaced}" "type T = u8\n")
+    add_test(NAME NexFrontendMeasure.WrapperPassesAPathWithSpaces
+        COMMAND "${nex_powershell}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/measure_frontend.ps1"
+            "$<TARGET_FILE:nex_frontend_measure_timing>" --file "${nex_measure_spaced}" 1)
+endif()
+
 # The keyword lookup experiment (slice 3, step 14b): the linear search of the lexer against buckets
-# by length, generated from the same table. It is built with the tests and not registered in CTest.
+# by length, generated from the same table. It is built with the tests. Its throughput run is not
+# in CTest; its --check mode is, against lexer.cpp and against a copy of it with one word more,
+# which the check must report.
 add_executable(nex_keyword_lookup_experiment keyword_lookup_experiment.cpp program_generator.cpp)
 target_link_libraries(nex_keyword_lookup_experiment PRIVATE nex_frontend nex_options)
+set(nex_lexer_source "${PROJECT_SOURCE_DIR}/compiler/frontend/lexer.cpp")
+set(nex_lexer_extra_word "${CMAKE_CURRENT_BINARY_DIR}/nex_lexer_with_an_extra_word.txt")
+file(READ "${nex_lexer_source}" nex_lexer_text)
+file(WRITE "${nex_lexer_extra_word}"
+    "${nex_lexer_text}word(\"zzz\", TokenKind::reserved_word),\n")
+add_test(NAME NexKeywordLookup.TheCopyIsTheTableOfTheLexer
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_keyword_lookup_experiment>"
+        "-DINPUT=--check;${nex_lexer_source}" -DEXPECT_EXIT=0 "-DEXPECT_START=correctness:"
+        -P "${nex_dump_check}")
+add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
+    COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_keyword_lookup_experiment>"
+        "-DINPUT=--check;${nex_lexer_extra_word}" -DEXPECT_EXIT=1
+        "-DEXPECT_ERROR=lexer.cpp has a word that the copy lacks: zzz"
+        -P "${nex_dump_check}")

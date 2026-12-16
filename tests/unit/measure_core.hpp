@@ -34,6 +34,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>

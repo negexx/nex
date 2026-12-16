@@ -5,10 +5,15 @@
 // ident at once, and any other is compared with the few words of its length.
 //
 // The experiment does not change the lexer. It has a copy of the table (the one in lexer.cpp is in
-// an anonymous namespace), and it proves that the copy is the lexer's: the correctness check
-// feeds every word and every near miss to both lookups and also to the real lexer, and all three
-// must agree. A near miss is a word with one character changed, one appended, one removed, and
-// every prefix and every suffix.
+// an anonymous namespace). What is checked:
+//   - every copied word and every near miss of it gets the same kind from the current lookup, from
+//     the buckets and from the real lexer. A near miss is a word with one character changed, one
+//     appended, one removed, and every prefix and every suffix;
+//   - every keyword kind of TokenKind belongs to some word of the copy;
+//   - with --check, the words of the copy are exactly the `word("...")` entries in the source of
+//     lexer.cpp, so a word added to that table and not here is reported.
+// Not proven: that the lexer classifies no name outside that table, for example by a new
+// comparison in classify_word that returns a kind that a copied word already has.
 //
 // Then the throughput on four texts, as megabytes of text a second over one scan that splits names
 // exactly as the lexer does: identifiers, keywords, near misses of keywords and the names of
@@ -17,10 +22,12 @@
 // median of the repetitions; the three lookups run in turn in each repetition, so that a change of
 // the machine's load falls on all of them.
 //
-// Not a test: CTest does not run it. Exit status 0 when the lookups agree, 1 when they do not, 2
-// for a usage error.
+// The throughput run is not a test. CTest runs --check, which times nothing. Exit status 0 when
+// every check passes (and the lookups give the same sums), 1 when one fails, 2 for a usage error.
 //
 //   nex_keyword_lookup_experiment [megabytes [repetitions]]
+//   nex_keyword_lookup_experiment --check <path of lexer.cpp>
+#include "file_text.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
 #include "measure_core.hpp"
@@ -32,6 +39,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <print>
@@ -156,7 +164,9 @@ constexpr std::array<Bucket, kLongest + 1> kBuckets = [] {
     if (name.size() > kLongest) {
         return TokenKind::ident;
     }
-    const Bucket& bucket = kBuckets.at(name.size());
+    // A span, whose operator[] throws nothing; the size is checked above.
+    const std::span<const Bucket> buckets{kBuckets};
+    const Bucket& bucket = buckets[name.size()];
     for (const Word& entry : std::span{bucket.words}.first(bucket.count)) {
         if (entry.spelling == name) {
             return entry.kind;
@@ -168,6 +178,12 @@ constexpr std::array<Bucket, kLongest + 1> kBuckets = [] {
 [[nodiscard]] constexpr TokenKind floor_kind(std::string_view /*name*/) noexcept {
     return TokenKind::ident;
 }
+
+// Each lookup as a closure type of its own, so that scan_names is instantiated once for each and
+// calls it directly: through function pointers of one type the three would share one instantiation.
+constexpr auto kFloorLookup = [](std::string_view name) noexcept { return floor_kind(name); };
+constexpr auto kCurrentLookup = [](std::string_view name) noexcept { return current_kind(name); };
+constexpr auto kBucketLookup = [](std::string_view name) noexcept { return bucket_kind(name); };
 
 // ----- Correctness -----
 
@@ -237,7 +253,7 @@ struct Verdict {
 
 [[nodiscard]] Verdict check_agreement() {
     const std::vector<std::string> names = names_to_check();
-    std::vector<TokenKind> real = lexer_kinds(names);
+    const std::vector<TokenKind> real = lexer_kinds(names);
     Verdict verdict{.names = names.size()};
     // One token per name, then the end of file.
     if (real.size() != names.size() + 1) {
@@ -259,7 +275,7 @@ struct Verdict {
     return verdict;
 }
 
-// ----- Throughput -----
+// ----- The words of the lexer's source -----
 
 [[nodiscard]] constexpr bool is_digit(char character) noexcept {
     return character >= '0' && character <= '9';
@@ -273,6 +289,80 @@ struct Verdict {
 [[nodiscard]] constexpr bool is_name_part(char character) noexcept {
     return is_name_start(character) || is_digit(character);
 }
+
+// The keyword kinds (the first of TokenKind, up to the punctuation) that no word of the copy has.
+[[nodiscard]] std::size_t uncovered_keyword_kinds() {
+    std::size_t uncovered = 0;
+    for (int value = 0; value < std::to_underlying(TokenKind::l_paren); ++value) {
+        if (!std::ranges::contains(kWords, static_cast<TokenKind>(value), &Word::kind)) {
+            ++uncovered;
+            std::println(stderr, "no word of the copy has the keyword kind {}", value);
+        }
+    }
+    return uncovered;
+}
+
+// The spellings of the `word("...")` entries in a source text.
+[[nodiscard]] std::vector<std::string_view> words_of_source(std::string_view source) {
+    constexpr std::string_view kEntry = "word(\"";
+    std::vector<std::string_view> words;
+    for (std::size_t at = source.find(kEntry); at != std::string_view::npos;
+         at = source.find(kEntry, at + 1)) {
+        const std::size_t begin = at + kEntry.size();
+        const std::size_t end = source.find('"', begin);
+        const bool part_of_a_longer_name = at > 0 && is_name_part(source[at - 1]);
+        if (!part_of_a_longer_name && end != std::string_view::npos) {
+            words.push_back(source.substr(begin, end - begin));
+        }
+    }
+    return words;
+}
+
+// Whether the words of the copy are those of the table in the source of lexer.cpp. Each word that
+// one of the two lacks is reported.
+[[nodiscard]] bool same_table(std::string_view source) {
+    const std::vector<std::string_view> words = words_of_source(source);
+    bool same = true;
+    for (const std::string_view spelling : words) {
+        if (!std::ranges::contains(kWords, spelling, &Word::spelling)) {
+            std::println(stderr, "lexer.cpp has a word that the copy lacks: {}", spelling);
+            same = false;
+        }
+    }
+    for (const Word& entry : kWords) {
+        if (!std::ranges::contains(words, entry.spelling)) {
+            std::println(stderr, "the copy has a word that lexer.cpp lacks: {}", entry.spelling);
+            same = false;
+        }
+    }
+    return same;
+}
+
+// The agreement of the lookups and the lexer on the copied words and their near misses, and the
+// coverage of the keyword kinds.
+[[nodiscard]] bool check_copy() {
+    const Verdict verdict = check_agreement();
+    std::println("correctness: {} names ({} of them words), {} disagreements; buckets: {} lengths, "
+                 "at most {} words of one length",
+                 verdict.names, verdict.keywords, verdict.disagreements, kBuckets.size(),
+                 kMostPerLength);
+    const std::size_t uncovered = uncovered_keyword_kinds();
+    return verdict.disagreements == 0 && uncovered == 0;
+}
+
+// The --check mode: the checks of the copy and the comparison of its words with lexer.cpp.
+[[nodiscard]] int run_check(const std::filesystem::path& lexer_source) {
+    const std::optional<std::string> source = nex_test::read_file_text(lexer_source);
+    if (!source) {
+        std::println(stderr, "cannot read {}", lexer_source.string());
+        return 1;
+    }
+    const bool copy_agrees = check_copy();
+    const bool table_is_the_same = same_table(*source);
+    return copy_agrees && table_is_the_same ? 0 : 1;
+}
+
+// ----- Throughput -----
 
 // Splits the names of the text as the lexer's scan_word does (a name starts at a letter or `_` and
 // runs over letters, digits and `_`; a digit or anything else is skipped) and adds the kind of each
@@ -348,8 +438,8 @@ struct Timed {
     nex_test::Spread floor;
     nex_test::Spread current;
     nex_test::Spread buckets;
-    // The median of the per-repetition ratios current / buckets, which pairs each repetition's
-    // figures, so that a slow repetition cancels.
+    // The median of the per-repetition ratios of the throughputs, buckets / current, which pairs
+    // each repetition's figures, so that a slow repetition cancels.
     double paired_speedup = 0;
 };
 
@@ -379,13 +469,13 @@ template <typename Classify>
         for (std::size_t turn = 0; turn < 3; ++turn) {
             switch ((repetition + turn) % 3) {
                 case 0:
-                    floor.push_back(megabytes_per_second(text, floor_kind, checksums[0]));
+                    floor.push_back(megabytes_per_second(text, kFloorLookup, checksums[0]));
                     break;
                 case 1:
-                    current.push_back(megabytes_per_second(text, current_kind, checksums[1]));
+                    current.push_back(megabytes_per_second(text, kCurrentLookup, checksums[1]));
                     break;
                 default:
-                    buckets.push_back(megabytes_per_second(text, bucket_kind, checksums[2]));
+                    buckets.push_back(megabytes_per_second(text, kBucketLookup, checksums[2]));
                     break;
             }
         }
@@ -430,20 +520,19 @@ void report(std::string_view label, std::string_view text, std::size_t repetitio
 
 int main(int argc, char** argv) {
     const std::span<char*> raw{argv, static_cast<std::size_t>(argc)};
+    if (raw.size() == 3 && std::string_view{raw[1]} == "--check") {
+        return run_check(raw[2]);
+    }
     const std::optional<std::size_t> megabytes =
         raw.size() > 1 ? nex_test::count_of(raw[1], 1) : std::optional<std::size_t>{std::size_t{8}};
     const std::optional<std::size_t> repetitions =
         raw.size() > 2 ? nex_test::count_of(raw[2], 1) : std::optional<std::size_t>{std::size_t{7}};
     if (raw.size() > 3 || !megabytes || !repetitions) {
-        std::println(stderr, "usage: nex_keyword_lookup_experiment [megabytes [repetitions]]");
+        std::println(stderr, "usage: nex_keyword_lookup_experiment [megabytes [repetitions]]\n"
+                             "       nex_keyword_lookup_experiment --check <path of lexer.cpp>");
         return 2;
     }
-    const Verdict verdict = check_agreement();
-    std::println("correctness: {} names ({} of them words), {} disagreements; buckets: {} lengths, "
-                 "at most {} words of one length",
-                 verdict.names, verdict.keywords, verdict.disagreements, kBuckets.size(),
-                 kMostPerLength);
-    if (verdict.disagreements != 0) {
+    if (!check_copy()) {
         return 1;
     }
     const std::size_t bytes = *megabytes * 1024 * 1024;

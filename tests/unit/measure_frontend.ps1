@@ -52,11 +52,21 @@ public static class ProcessMemory {
 }
 '@
 
+# One argument as a Windows command line takes it: quoted when it is empty or holds white space or a
+# quote, with the backslashes before a quote doubled. Windows PowerShell 5.1 has no argument list on
+# ProcessStartInfo, only the one string.
+function ConvertTo-CommandLineArgument([string]$Argument) {
+    if ($Argument -ne '' -and $Argument -notmatch '[\s"]') { return $Argument }
+    $escaped = $Argument -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
 $status = 0
 for ($index = 1; $index -le $Processes; $index++) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = (Resolve-Path $Exe).Path
-    $info.Arguments = $Arguments -join ' '
+    $info.Arguments = ($Arguments | ForEach-Object { ConvertTo-CommandLineArgument $_ }) -join ' '
     $info.RedirectStandardOutput = $true
     $info.UseShellExecute = $false
     $clock = [System.Diagnostics.Stopwatch]::StartNew()

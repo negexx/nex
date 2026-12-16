@@ -17,10 +17,12 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <ios>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -351,6 +353,27 @@ TEST(MeasureRun, TheDiagnosticsAndTheTreeAreTheWholeResultAndThePeakIsAboveIt) {
     EXPECT_GE(value_of(sample, "parse_alloc_bytes"), value_of(sample, "lex_alloc_bytes"));
 }
 
+TEST(MeasureRun, ThePeakFiguresAreThoseOfTheCallAndNotOfEarlierWork) {
+    // A block far larger than anything these runs need, freed before the run: a peak that was not
+    // reset at the start of a call would still show it.
+    constexpr std::size_t kBlock = std::size_t{64} * 1024 * 1024;
+    const auto after_a_large_block = [](std::string_view input, std::size_t units, Phase phase) {
+        {
+            const std::vector<char> block(kBlock);
+            keep(block.data());
+        }
+        return run_of(input, units, phase);
+    };
+    const nex_test::Sample lex = after_a_large_block("many-small-items", 2000, Phase::lex);
+    EXPECT_LT(value_of(lex, "lex_peak_bytes"), kBlock / 2);
+    const nex_test::Sample parse = after_a_large_block("many-small-items", 2000, Phase::parse);
+    EXPECT_LT(value_of(parse, "parse_peak_bytes"), kBlock / 2);
+    // The rendering comes after the parse, whose peak holds the tokens, 12 bytes each. With no
+    // diagnostic the rendering itself needs next to nothing.
+    const nex_test::Sample text = after_a_large_block("many-small-items", 2000, Phase::text);
+    EXPECT_LT(value_of(text, "render_peak_bytes"), value_of(text, "tokens") * 12);
+}
+
 TEST(MeasureRun, AnUnknownFileIdIsAnError) {
     const nex::SourceMap map;
     EXPECT_FALSE(nex_test::measure_run(map, nex::FileId{}, Phase::both).has_value());
@@ -359,9 +382,19 @@ TEST(MeasureRun, AnUnknownFileIdIsAnError) {
 
 // ----- The text of an input -----
 
+// A path in the temporary directory that no other run of this test uses.
+[[nodiscard]] std::filesystem::path temporary_input_path() {
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           std::format("nex_measure_frontend_test_{:08x}{:08x}.nex", random(), random());
+}
+
+TEST(MeasureText, TwoRunsDoNotShareTheTemporaryFile) {
+    EXPECT_NE(temporary_input_path(), temporary_input_path());
+}
+
 TEST(MeasureText, AFileIsReadAsItIsAndAMissingFileIsAnError) {
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "nex_measure_frontend_test_input.nex";
+    const std::filesystem::path path = temporary_input_path();
     {
         std::ofstream stream{path, std::ios::binary};
         stream << "const a = 1\r\n";
