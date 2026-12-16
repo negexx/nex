@@ -83,13 +83,13 @@ Blocked by: 1.
 
 ### 3. Lexer and parser
 Blocked by: 2.
-- [ ] Distinguish member access `.`, ranges `..`, contextual variants, `?`, `_ =`, `const`, `throws`, implicit receivers and named `test` blocks. Check digit separators, binary literals and multiline declaration boundaries.
-- [ ] Implement a handwritten lexer, recursive descent for declarations and statements, and Pratt parsing for expressions. Test precedence, associativity and recovery.
-- [ ] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
-- [ ] Syntax errors recover and report more than one error per file where independent.
-- [ ] Source ranges are retained on every node.
-- [ ] All C++ in this slice follows [the C++ standard](../contracts/cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
-- [ ] `nex check` reports syntax diagnostics. A second parse of the same input gives identical output.
+- [x] Distinguish member access `.`, ranges `..`, contextual variants, `?`, `_ =`, `const`, `throws`, implicit receivers and named `test` blocks. Check digit separators, binary literals and multiline declaration boundaries.
+- [x] Implement a handwritten lexer, recursive descent for declarations and statements, and Pratt parsing for expressions. Test precedence, associativity and recovery.
+- [x] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
+- [x] Syntax errors recover and report more than one error per file where independent.
+- [x] Source ranges are retained on every node.
+- [x] All C++ in this slice follows [the C++ standard](../contracts/cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
+- [x] `nex check` reports syntax diagnostics. A second parse of the same input gives identical output.
 
 ### 4. Names and modules
 Blocked by: 3.
