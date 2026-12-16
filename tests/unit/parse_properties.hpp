@@ -63,11 +63,14 @@ constexpr std::uint64_t kStepsPerToken = 6;
 constexpr std::uint64_t kNodesPerToken = 1;
 constexpr std::uint64_t kWorkSlack = 64;
 // The lexer's counts: scan steps at most this many times the bytes, and bracket operations at most
-// the tokens, each plus the slack. A valid program or a mutant of one costs at most 2 for a byte (a
-// non-ASCII byte is read twice). Bytes that are not UTF-8 cost more: a malformed byte is read, then
-// read by the UTF-8 adapter, then given an error token, up to 3.7 a byte in the fuzz of step 10c.
-// So the fuzz, which feeds any bytes, may spend up to 4 for each byte inside a malformed (`error`)
-// token and 2 for every other byte: still linear, and a quadratic lexer is far above it.
+// the tokens, each plus the slack. The 2 for a byte is what the generated programs and their
+// mutants of this file meet (a non-ASCII byte is read twice). It is not a bound on every valid
+// text: step 14a measured 3.5 (binary chains) to 4.0 (call arguments) scan steps a byte on valid
+// families, which scaling_test.cpp gates for growth only. Bytes that are not UTF-8 cost more: a
+// malformed byte is read, then read by the UTF-8 adapter, then given an error token, up to 3.7 a
+// byte in the fuzz of step 10c. So the fuzz, which feeds any bytes, may spend up to 4 for each byte
+// inside a malformed (`error`) token and 2 for every other byte: still linear, and a quadratic
+// lexer is far above it.
 constexpr std::uint64_t kScanStepsPerByte = 2;
 constexpr std::uint64_t kScanStepsPerMalformedByte = 4;
 
