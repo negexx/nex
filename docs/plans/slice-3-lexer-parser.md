@@ -196,6 +196,13 @@ Amendment to the 4a' pass rule (maintainer, 15 December 2026, after the 4a' resu
    Blocked by: 15.   Complexity: high.
    Check: the UTF-8 oracle covers every one and two byte input, line breaks included; each rejected line of the reference's Grammar section named by the audit has a parser test with code and line; `>` at the start of a line inside parentheses is tested in the parser and the outside case asserts both ends of its range; `throw`, discard, `const` and `comptime` nests run at 255, 256, 257 and 100,000; a recursive parser function without a suppression fails a test; every count of `LexStats` and `ParseStats` is gated at 1, 10 and 100 times, with a call chain family; every unit-test tree is validated; three debug presets, `format-check`, `tidy` on the changed files.
 
+17. **Fix the findings of the cpp-style review checklist.**
+   Files: Modify the files the checklist review names in `compiler/frontend/`, `bench/` and `tests/unit/`.
+   Interface: none. No behaviour change.
+   Reuse: the idiom table of `docs/contracts/cpp-style.md`.
+   Blocked by: 16.   Complexity: medium.
+   Check: every named site uses the listed form or says why it cannot; three debug presets, `format-check`, `tidy` on the changed files; the six-preset gate runs again afterwards.
+
 ## Criteria map
 
 Every spec criterion has a step: lexer tokens, malformed tokens, UTF-8 oracle, newline rules (1 to 3); 115 productions and rejected lines (4a to 9); precedence (5); backlog cases (3, 7); NX0103 (6); corpus in process (9); whole corpus end to end (13); recovery (10); depth (4a to 8 per site, 11 for all); scaling gate (14a) and measurements (14b); range validator and in-process determinism (4b, every parser test through `parse_checked`); dump field test (4b, 5 to 8); two-process determinism (13); ID locality (4a); driver and slice 2 tests (12); NX0104 row and registry test (4a); quality gates (every step, 15); ADR, docs, ticks, ledger (15).
