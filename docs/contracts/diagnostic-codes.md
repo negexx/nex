@@ -1,6 +1,6 @@
 # Diagnostic codes
 
-Status: registry for slices 1 and 2. The group 00 rows were added in slice 2. Each rejection rule in the language reference has a row.
+Status: registry for slices 1 to 3. The group 00 rows were added in slice 2. Each rejection rule in the language reference has a row.
 
 ## Scheme
 

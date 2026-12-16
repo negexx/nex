@@ -1070,3 +1070,5 @@ Criterion: ADR, architecture, JSON contract, master plan and measurement records
 Criterion: The 1,000-diagnostic cap and NX0105 — ctest --preset clang-cl-release -R "^DiagnosticLimit|^DiagnosticStorage" (12 tests) — pass
 
 Finished: 2026-12-16
+Merge of origin/main (review-triage, PR #7) into the branch, before the PR: 6ebd9bd (implementer sonnet). Seven files conflicted; every line either side added to a test file is in the result, except the two argument lists of tests/e2e/CMakeLists.txt, combined into one. clang-cl-debug, msvc-debug and gcc-debug: 1146 tests, 0 failed (implementer's run). Review skipped: the conflicts keep both sides; the full run below checks them.
+Ruling 28: the fuzz of recovery_fuzz_test.cpp takes its corpus texts from tests/conformance/pass and fail only, and its input digest is re-recorded — main added corpus_lint fixtures that moved the inputs until one part no longer reached NX0103; the fixtures are another tool's test data — cost if wrong: the fuzz draws from 121 files instead of all 231, so shapes found only in a fixture are no longer shuffled. NX0103 is still reached by only 4, 4, 2 and 1 inputs of the four parts.
