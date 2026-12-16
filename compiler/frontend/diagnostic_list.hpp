@@ -83,8 +83,11 @@ public:
     // follows them, at the first one left out; otherwise they are as offered, or as sorted.
     [[nodiscard]] std::vector<Diagnostic> take() && {
         if (left_out_ == 0) {
-            // The result outlives the run, so it keeps none of the room that growth left.
-            kept_.shrink_to_fit();
+            // The result outlives the run, so a short list keeps none of the room that growth
+            // left. A long one keeps it: the copy that trims it would hold the list twice.
+            if (kept_.size() <= kLongestTrimmedList) {
+                kept_.shrink_to_fit();
+            }
             return std::move(kept_);
         }
         std::ranges::sort(places_);
@@ -107,6 +110,9 @@ public:
     }
 
 private:
+    // The longest list that take() copies to trim it. The copy is about 9 MiB at most.
+    static constexpr std::size_t kLongestTrimmedList = 65536;
+
     // Where a kept diagnostic stands in the order: its begin offset, then the number of its offer.
     // slot is where it is in kept_.
     struct Place {
@@ -129,12 +135,13 @@ private:
     }
 
     // Every diagnostic of the lexer and of the parser has a span.
-    [[nodiscard]] static Span span_of(const Diagnostic& diagnostic) noexcept {
+    [[nodiscard]] static constexpr Span span_of(const Diagnostic& diagnostic) noexcept {
         const Span* span = std::get_if<Span>(&diagnostic.primary);
         return span != nullptr ? *span : Span{};
     }
 
-    [[nodiscard]] static std::uint32_t begin_offset(const Diagnostic& diagnostic) noexcept {
+    [[nodiscard]] static constexpr std::uint32_t
+    begin_offset(const Diagnostic& diagnostic) noexcept {
         return span_of(diagnostic).begin;
     }
 

@@ -27,6 +27,7 @@
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
+#include "frontend/token.hpp"
 #include "source_fixture.hpp"
 #include "storage_workloads.hpp"
 #include "support/diagnostic.hpp"
@@ -149,6 +150,34 @@ TEST(DiagnosticStorage, ASuppressedSyntaxDiagnosticAllocatesNothing) {
     EXPECT_LT(cost(kManyErrors, 10), cost(kFewErrors, 10) + kGrowth);
     EXPECT_GE(cost(kManyErrors, nex::kNoDiagnosticLimit),
               cost(kFewErrors, nex::kNoDiagnosticLimit) + (kManyErrors - kFewErrors));
+}
+
+// With no limit, a long list is not copied to trim the room that growth left: the peak of a parse
+// of nothing but `$` is that of its diagnostics and its tokens, one of each for each `$`, grown one
+// at a time, which is what the lexer does. 200,000 is well past a growth of those vectors on both
+// standard libraries, so that a second copy of the list would stand out.
+TEST(DiagnosticStorage, ALongListIsNotHeldTwice) {
+    constexpr std::size_t kErrors = 200'000;
+    // What else a parse holds here: the tree of a file with no item, and a few small things.
+    constexpr std::int64_t kSlack = 1'048'576;
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string(kErrors, '$'));
+    nex_test::reset_peak();
+    const std::int64_t before = nex_test::alloc_stats().live_bytes;
+    const nex::ParseResult parsed =
+        nex::parse(fixture.map, fixture.id, nex::kNoDiagnosticLimit).value();
+    const std::int64_t parsing = nex_test::alloc_stats().peak_live_bytes - before;
+    ASSERT_EQ(parsed.diagnostics.size(), kErrors);
+
+    nex_test::reset_peak();
+    const std::int64_t held = nex_test::alloc_stats().live_bytes;
+    std::vector<nex::Diagnostic> diagnostics;
+    std::vector<nex::Token> tokens;
+    std::ranges::for_each(parsed.diagnostics, [&](const nex::Diagnostic& diagnostic) {
+        tokens.push_back(nex::Token{});
+        diagnostics.push_back(diagnostic);
+    });
+    const std::int64_t growing = nex_test::alloc_stats().peak_live_bytes - held;
+    EXPECT_LT(parsing, growing + kSlack);
 }
 
 // ----- The structural digest -----

@@ -288,6 +288,30 @@ TEST(DiagnosticLimit, AnEarlierSyntaxDiagnosticFoundLaterTakesThePlaceOfALaterOn
     EXPECT_GT(begin_of(parsed.diagnostics[1]), 13U);
 }
 
+// Two at one begin offset, offered to a list of one: the earlier offer stays, and the note is at
+// the other.
+TEST(DiagnosticLimit, AtOneBeginOffsetTheEarlierOfferIsKept) {
+    const auto at = [](nex::Span span) {
+        return nex::Diagnostic{.code = nex::codes::kMalformedToken,
+                               .severity = nex::Severity::error,
+                               .message = "one",
+                               .primary = span,
+                               .related = {},
+                               .help = std::nullopt};
+    };
+    const nex::Span first{.file = {}, .begin = 4, .end = 5};
+    const nex::Span second{.file = {}, .begin = 4, .end = 9};
+    nex::DiagnosticList list{1};
+    ASSERT_TRUE(list.admit(first));
+    list.add(at(first));
+    EXPECT_FALSE(list.admit(second));
+    const std::vector<nex::Diagnostic> kept = std::move(list).take();
+    ASSERT_EQ(kept.size(), 2U);
+    EXPECT_EQ(std::get<nex::Span>(kept[0].primary).end, 5U);
+    EXPECT_EQ(kept[1].code, nex::kErrorsNotReported);
+    EXPECT_EQ(std::get<nex::Span>(kept[1].primary).end, 9U);
+}
+
 TEST(DiagnosticLimit, TheTreeAndTheCountsAreThoseOfEveryLimitOnErrorDenseInput) {
     std::vector<std::string> texts{
         nex_test::generate(nex_test::Family::error_in_every_item, 1500),
