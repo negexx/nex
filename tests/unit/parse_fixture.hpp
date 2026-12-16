@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <source_location>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -92,7 +93,7 @@ inline void expect_same_parse(const nex::ParseResult& first, const nex::ParseRes
 }
 
 // One failure for a list of problems, with each problem on its own line.
-inline void expect_no_problems(const std::vector<std::string>& problems) {
+inline void expect_no_problems(std::span<const std::string> problems) {
     if (problems.empty()) {
         return;
     }

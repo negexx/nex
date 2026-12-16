@@ -99,13 +99,13 @@ diagnostic_messages_of(const nex_test::Fixture& fixture,
 }
 
 // True when one message contains the part.
-[[nodiscard]] bool reported(const std::vector<std::string>& messages, std::string_view part) {
-    return std::ranges::any_of(
-        messages, [part](const std::string& message) { return message.contains(part); });
+[[nodiscard]] bool reported(std::span<const std::string> messages, std::string_view part) {
+    return std::ranges::any_of(messages,
+                               [part](std::string_view message) { return message.contains(part); });
 }
 
 // Every message, one per line, for a failure.
-[[nodiscard]] std::string listing(const std::vector<std::string>& messages) {
+[[nodiscard]] std::string listing(std::span<const std::string> messages) {
     std::string out;
     for (const std::string& message : messages) {
         out += message;

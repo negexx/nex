@@ -443,8 +443,9 @@ TEST(MeasureRun, TheLimitReachesTheLexerAndTheParser) {
         return std::pair{value_of(sample, "lex_diagnostics"), value_of(sample, "diagnostics")};
     };
     EXPECT_EQ(diagnostics_of(10), (std::pair{11.0, 11.0}));
-    EXPECT_EQ(diagnostics_of(nex::kNoDiagnosticLimit).first, 30.0);
-    EXPECT_GT(diagnostics_of(nex::kNoDiagnosticLimit).second, 50.0);
+    const auto [lex_diagnostics, diagnostics] = diagnostics_of(nex::kNoDiagnosticLimit);
+    EXPECT_EQ(lex_diagnostics, 30.0);
+    EXPECT_GT(diagnostics, 50.0);
 }
 
 }  // namespace

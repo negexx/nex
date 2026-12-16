@@ -17,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -300,12 +301,12 @@ struct Planted {
         .fixture = std::move(fixture), .tree = std::move(tree), .messages = std::move(messages)};
 }
 
-[[nodiscard]] bool reported(const std::vector<std::string>& messages, std::string_view part) {
-    return std::ranges::any_of(
-        messages, [part](const std::string& message) { return message.contains(part); });
+[[nodiscard]] bool reported(std::span<const std::string> messages, std::string_view part) {
+    return std::ranges::any_of(messages,
+                               [part](std::string_view message) { return message.contains(part); });
 }
 
-[[nodiscard]] std::string listing(const std::vector<std::string>& messages) {
+[[nodiscard]] std::string listing(std::span<const std::string> messages) {
     std::string out;
     for (const std::string& message : messages) {
         out += message + '\n';
@@ -428,7 +429,7 @@ TEST(DeclarationTree, TheDigestChangesWithEachPlantedChange) {
                                   Fault::wrapper_ends_early,  Fault::method_function_listed_twice};
     for (const Fault change : kChanges) {
         EXPECT_NE(base, nex_test::digest(plant(change).tree))
-            << "fault " << static_cast<int>(change);
+            << std::format("fault {}", std::to_underlying(change));
     }
 }
 

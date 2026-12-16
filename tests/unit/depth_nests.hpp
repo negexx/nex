@@ -63,7 +63,7 @@ struct Nest {
     std::size_t live = 0;
     std::size_t peak = 0;
     // The offset of the token whose guard is the 257th live one, and the site of that guard.
-    std::size_t over_at = std::string::npos;
+    std::optional<std::size_t> over_at = std::nullopt;
     std::optional<nex::DepthSite> over_site;
     // The guards opened, for each site, leaves included.
     std::array<std::size_t, kSiteCount> opened{};
@@ -79,7 +79,7 @@ inline void open_guard(Nest& nest, nex::DepthSite site) {
     ++nest.live;
     ++nest.opened.at(site_index(site));
     nest.peak = std::max(nest.peak, nest.live);
-    if (nest.live == kNestLimit + 1 && nest.over_at == std::string::npos) {
+    if (nest.live == kNestLimit + 1 && !nest.over_at) {
         nest.over_at = nest.source.size();
         nest.over_site = site;
     }

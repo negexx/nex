@@ -85,7 +85,7 @@ inline constexpr std::size_t kNestedRepeats = 50;
     workloads.push_back(
         {.name = "distinct-names", .text = repeat_each(kWorkloadItems, [](std::size_t i) {
                                        const std::string name =
-                                           "n" + std::string(i % 40, 'x') + std::to_string(i);
+                                           std::format("n{}{}", std::string(i % 40, 'x'), i);
                                        return std::format("type N{} = {}\n", i, name);
                                    })});
     workloads.push_back(

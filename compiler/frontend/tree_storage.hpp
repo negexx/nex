@@ -45,7 +45,7 @@ namespace tree_storage {
 
 // The number of elements, as a count that a handle or a mark holds. The tree has fewer than 2^32.
 template <typename Element>
-[[nodiscard]] constexpr std::uint32_t count_of(const std::vector<Element>& elements) noexcept {
+[[nodiscard]] constexpr std::uint32_t count_of(std::span<const Element> elements) noexcept {
     return static_cast<std::uint32_t>(elements.size());
 }
 
@@ -112,7 +112,7 @@ public:
 
     // The number of stored elements, the mark of the pool.
     [[nodiscard]] constexpr std::uint32_t size() const noexcept {
-        return tree_storage::count_of(elements_);
+        return tree_storage::count_of(std::span{elements_});
     }
 
     // True when the list lies inside the pool.
@@ -138,7 +138,7 @@ public:
 
     // The elements of a list: a std::span when they are stored as they are read, and the view of
     // list_view.hpp, which builds each with the file, when they are not.
-    [[nodiscard]] auto view(Handle handle, [[maybe_unused]] FileId file) const {
+    [[nodiscard]] auto view(Handle handle, [[maybe_unused]] FileId file) const noexcept {
         const std::span<const Local> stored =
             std::span<const Local>{elements_}.subspan(handle.first, handle.count);
         if constexpr (std::same_as<Local, Value>) {

@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -36,12 +37,12 @@ using nex_test::Parsed;
 
 constexpr std::size_t kLimit = nex::kMaxDepth;
 
-// A program being built, with the offset of the token that opens the 257th level (npos when no
+// A program being built, with the offset of the token that opens the 257th level (no value when no
 // level is that deep). A level opens at the next token: call level before the token is written.
 struct Program {
     std::string source;
     std::size_t levels = 0;
-    std::size_t level_257 = std::string::npos;
+    std::optional<std::size_t> level_257 = std::nullopt;
 };
 
 void level(Program& program) {
@@ -99,7 +100,7 @@ struct Shape {
 };
 
 [[nodiscard]] Program build(const Shape& shape, std::size_t depth) {
-    Program program{.source = std::string{shape.head}, .levels = 0, .level_257 = std::string::npos};
+    Program program{.source = std::string{shape.head}, .levels = 0, .level_257 = std::nullopt};
     shape.add(program, depth);
     program.source += shape.tail;
     return program;
@@ -193,8 +194,8 @@ TEST(DeclarationDepth, EveryPlaceAcceptsTheLimitAndRejectsOneMore) {
         expect_fits(parse_checked(build(shape, kLimit - 1).source));
         expect_fits(parse_checked(build(shape, kLimit).source));
         const Program deep = build(shape, kLimit + 1);
-        ASSERT_NE(deep.level_257, std::string::npos);
-        expect_stops_at(parse_checked(deep.source), deep.level_257, shape.in_body);
+        ASSERT_TRUE(deep.level_257.has_value());
+        expect_stops_at(parse_checked(deep.source), *deep.level_257, shape.in_body);
     }
 }
 
@@ -204,7 +205,8 @@ TEST(DeclarationDepth, AChainOf100000LevelsIsOneNestingErrorAndNoCrash) {
     for (const Shape& shape : kShapes) {
         SCOPED_TRACE(std::string{shape.name});
         const Program deep = build(shape, 100000);
-        expect_stops_at(parse_checked(deep.source), deep.level_257, shape.in_body);
+        ASSERT_TRUE(deep.level_257.has_value());
+        expect_stops_at(parse_checked(deep.source), *deep.level_257, shape.in_body);
     }
 }
 

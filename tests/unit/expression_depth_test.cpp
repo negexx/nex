@@ -27,6 +27,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <span>
 #include <string>
 #include <string_view>
@@ -102,7 +103,7 @@ constexpr std::string_view kPrefixText = "const c = ";
 }
 
 void expect_no_diagnostic(const Nest& text, std::string_view what, std::size_t depth) {
-    SCOPED_TRACE(std::string{what} + " at " + std::to_string(depth));
+    SCOPED_TRACE(std::format("{} at {}", what, depth));
     const Parsed parsed = parse_checked(text.source);
     EXPECT_TRUE(parsed.result.diagnostics.empty());
     ASSERT_EQ(tree_of(parsed).items().size(), 1U);
@@ -113,7 +114,7 @@ void expect_no_diagnostic(const Nest& text, std::string_view what, std::size_t d
 // The 257th guard reports at its own first token, the offset that nest() recorded, and the parse
 // stops there: the levels beyond it are never read.
 void expect_nesting_error_at_the_guard(const Nest& text, std::string_view what, std::size_t depth) {
-    SCOPED_TRACE(std::string{what} + " at " + std::to_string(depth));
+    SCOPED_TRACE(std::format("{} at {}", what, depth));
     const Parsed parsed = parse_checked(text.source);
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
     const nex::Diagnostic& diagnostic = parsed.result.diagnostics.front();
@@ -180,7 +181,7 @@ TEST(ExpressionDepth, EveryRotationOfTheInterleavedSitesHasTheSameLimit) {
         for (std::size_t index = 0; index < kMixed.size(); ++index) {
             order.at(index) = kMixed.at((index + rotation) % kMixed.size());
         }
-        const std::string label = "rotation " + std::to_string(rotation);
+        const std::string label = std::format("rotation {}", rotation);
         expect_no_diagnostic(nest(order, 255), label, 255);
         expect_no_diagnostic(nest(order, 256), label, 256);
         expect_nesting_error_at_the_guard(nest(order, 257), label, 257);

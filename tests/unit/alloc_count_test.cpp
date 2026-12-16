@@ -48,6 +48,7 @@
 #include <new>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -307,7 +308,7 @@ struct Measurement {
     return measured;
 }
 
-[[nodiscard]] std::vector<Measurement> measure_all(const std::vector<nex_test::Workload>& all) {
+[[nodiscard]] std::vector<Measurement> measure_all(std::span<const nex_test::Workload> all) {
     std::vector<Measurement> measured;
     measured.reserve(all.size());
     for (const nex_test::Workload& workload : all) {

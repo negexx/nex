@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace nex_test {
 
@@ -47,7 +48,7 @@ inline constexpr std::array kMutationKinds{
         case MutationKind::inject_byte:
             return "inject a byte";
     }
-    return "";
+    std::unreachable();
 }
 
 // The text after one mutation of the given kind, chosen by the seed. A text with no token is

@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -44,7 +45,7 @@ struct Nest {
     std::string source;
     std::size_t live = 0;
     std::size_t peak = 0;
-    std::size_t over_at = std::string::npos;
+    std::optional<std::size_t> over_at = std::nullopt;
     // What closes each open construct, innermost last: written in reverse at the end.
     std::vector<std::string_view> closers;
 };
@@ -53,7 +54,7 @@ struct Nest {
 void open_guard(Nest& nest) {
     ++nest.live;
     nest.peak = std::max(nest.peak, nest.live);
-    if (nest.live == kLimit + 1 && nest.over_at == std::string::npos) {
+    if (nest.live == kLimit + 1 && !nest.over_at) {
         nest.over_at = nest.source.size();
     }
 }
@@ -312,15 +313,15 @@ void expect_fits(const Parsed& parsed, bool constant) {
 
 // One shape at one number of levels: the nest has that peak, and it fits up to 256.
 void expect_shape_at(const Shape& shape, std::size_t levels) {
-    SCOPED_TRACE(std::string{shape.name} + " at " + std::to_string(levels));
+    SCOPED_TRACE(std::format("{} at {}", shape.name, levels));
     const Nest nest = shape.build(levels);
     ASSERT_EQ(nest.peak, levels);
     const Parsed parsed = parse_checked(nest.source);
     if (levels <= kLimit) {
-        EXPECT_EQ(nest.over_at, std::string::npos);
+        EXPECT_EQ(nest.over_at, std::nullopt);
         expect_fits(parsed, shape.constant);
     } else {
-        ASSERT_NE(nest.over_at, std::string::npos);
+        ASSERT_TRUE(nest.over_at.has_value());
         expect_too_deep(parsed, nest, shape.constant);
     }
 }

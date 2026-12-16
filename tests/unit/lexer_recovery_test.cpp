@@ -27,10 +27,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -81,7 +83,7 @@ struct Lexed {
 }
 
 // The shape of the tokens of text, without the eof.
-[[nodiscard]] std::string shape_of(std::string_view text, const std::vector<Token>& tokens) {
+[[nodiscard]] std::string shape_of(std::string_view text, std::span<const Token> tokens) {
     std::string shape;
     for (const Token& token : tokens) {
         if (token.kind == Kind::eof) {
@@ -110,7 +112,7 @@ struct Lexed {
 // The tokens of the LF form as the tokens of its CR LF form: every offset moves by the CRs before
 // it.
 [[nodiscard]] std::vector<Token> crlf_tokens(std::string_view lf_text,
-                                             const std::vector<Token>& lf_tokens) {
+                                             std::span<const Token> lf_tokens) {
     const auto moved = [lf_text](std::uint32_t offset) {
         const auto breaks = std::ranges::count(lf_text.substr(0, offset), '\n');
         return offset + static_cast<std::uint32_t>(breaks);
@@ -127,9 +129,9 @@ struct Lexed {
 
 // One valid text in one form: the tokens with the rule on and off are the same, none of the
 // counters differs, and the rule did not act.
-void expect_rule_never_acts_in(std::string_view label, const std::string& text) {
-    const Lexed on = lex_with(text, true);
-    const Lexed off = lex_with(text, false);
+void expect_rule_never_acts_in(std::string_view label, std::string_view text) {
+    const Lexed on = lex_with(std::string{text}, true);
+    const Lexed off = lex_with(std::string{text}, false);
     EXPECT_EQ(on.tokens, off.tokens) << label;
     EXPECT_EQ(on.stats.recovery_breaks, 0U) << label;
     EXPECT_EQ(off.stats.recovery_breaks, 0U) << label;
@@ -139,7 +141,7 @@ void expect_rule_never_acts_in(std::string_view label, const std::string& text) 
 
 // The same, for the LF form of the text and for its CR LF form.
 void expect_rule_never_acts(std::string_view label, std::string_view lf_text) {
-    expect_rule_never_acts_in(label, std::string{lf_text});
+    expect_rule_never_acts_in(label, lf_text);
     expect_rule_never_acts_in(label, crlf_form(lf_text));
 }
 
@@ -181,7 +183,7 @@ TEST(LexerRecoveryValid, EveryGeneratedProgramLexesTheSameWithAndWithoutTheRule)
     nex_test::Coverage coverage;
     for (std::uint64_t seed = 1; seed <= kGeneratedPrograms; ++seed) {
         const nex_test::GeneratedProgram program = nex_test::generate_program(seed, coverage);
-        expect_rule_never_acts("seed " + std::to_string(seed), program.text);
+        expect_rule_never_acts(std::format("seed {}", seed), program.text);
     }
 }
 
@@ -508,14 +510,15 @@ constexpr std::array kSoupPieces{
 }
 
 // An item starter after ( or a continuation token: the break is made, and counted once.
-void expect_starter_recovers(const std::string& word) {
-    EXPECT_EQ(lex_with("f(\n" + word + " x", true).stats.recovery_breaks, 1U);
-    EXPECT_EQ(lex_with("a +\n" + word + " x", true).stats.recovery_breaks, 1U);
+void expect_starter_recovers(std::string_view word) {
+    EXPECT_EQ(lex_with(std::format("f(\n{} x", word), true).stats.recovery_breaks, 1U);
+    EXPECT_EQ(lex_with(std::format("a +\n{} x", word), true).stats.recovery_breaks, 1U);
 }
 
 // Any other kind there: no nl, no counted break.
-void expect_non_starter_leaves_the_break(const std::string& word) {
-    for (const std::string& text : {"f(\n" + word + " x", "a +\n" + word + " x"}) {
+void expect_non_starter_leaves_the_break(std::string_view word) {
+    for (const std::string& text :
+         {std::format("f(\n{} x", word), std::format("a +\n{} x", word)}) {
         const Lexed lexed = lex_with(text, true);
         EXPECT_EQ(lexed.stats.recovery_breaks, 0U) << text;
         EXPECT_EQ(std::ranges::count(lexed.tokens, Kind::nl, &Token::kind), 0) << text;
@@ -530,7 +533,7 @@ TEST(LexerRecovery, EveryKindOfTokenThatIsNotAnItemStarterLeavesTheBreakAlone) {
     const std::map<Kind, std::string> spellings = spelling_of_each_kind();
     std::size_t checked = 0;
     std::size_t starters = 0;
-    for (int value = 0; value <= static_cast<int>(Kind::eof); ++value) {
+    for (int value = 0; value <= std::to_underlying(Kind::eof); ++value) {
         const auto kind = static_cast<Kind>(value);
         if (kind == Kind::nl || kind == Kind::eof) {
             continue;
@@ -564,7 +567,7 @@ constexpr std::array kSoupSeparators{" ",  " ",    " ",       "\n",         "\n"
 }
 
 // Tokens are in ascending order, do not overlap, and lie inside the text, and the last is the eof.
-void expect_ordered(std::string_view text, const std::vector<Token>& tokens) {
+void expect_ordered(std::string_view text, std::span<const Token> tokens) {
     ASSERT_FALSE(tokens.empty());
     EXPECT_EQ(tokens.back().kind, Kind::eof);
     std::uint32_t previous_end = 0;
@@ -578,7 +581,7 @@ void expect_ordered(std::string_view text, const std::vector<Token>& tokens) {
 
 // The nl at index is a real line break, its own bytes, with a line break between the token before
 // it and the token after it, and it is next to no other nl.
-void expect_one_nl_is_a_real_break(std::string_view text, const std::vector<Token>& tokens,
+void expect_one_nl_is_a_real_break(std::string_view text, std::span<const Token> tokens,
                                    std::size_t index) {
     const Token& nl = tokens[index];
     const std::string_view own = text.substr(nl.begin, nl.end - nl.begin);
@@ -591,7 +594,7 @@ void expect_one_nl_is_a_real_break(std::string_view text, const std::vector<Toke
 }
 
 // Every nl is a real line break, and none is first or directly before the eof.
-void expect_nl_is_a_real_break(std::string_view text, const std::vector<Token>& tokens) {
+void expect_nl_is_a_real_break(std::string_view text, std::span<const Token> tokens) {
     for (std::size_t index = 1; index + 1 < tokens.size(); ++index) {
         if (tokens[index].kind == Kind::nl) {
             expect_one_nl_is_a_real_break(text, tokens, index);
@@ -603,7 +606,7 @@ void expect_nl_is_a_real_break(std::string_view text, const std::vector<Token>& 
     }
 }
 
-[[nodiscard]] std::vector<Token> without_nl(const std::vector<Token>& tokens) {
+[[nodiscard]] std::vector<Token> without_nl(std::span<const Token> tokens) {
     std::vector<Token> kept;
     std::ranges::copy_if(tokens, std::back_inserter(kept),
                          [](const Token& token) { return token.kind != Kind::nl; });
@@ -612,8 +615,8 @@ void expect_nl_is_a_real_break(std::string_view text, const std::vector<Token>& 
 
 // True when every token of the rule-off lex is, in order, a token of the rule-on lex, and every
 // other token of the rule-on lex is an nl.
-[[nodiscard]] bool only_nl_tokens_were_added(const std::vector<Token>& off,
-                                             const std::vector<Token>& on) {
+[[nodiscard]] bool only_nl_tokens_were_added(std::span<const Token> off,
+                                             std::span<const Token> on) {
     std::size_t next = 0;
     for (const Token& token : on) {
         if (next < off.size() && token == off[next]) {
@@ -626,7 +629,7 @@ void expect_nl_is_a_real_break(std::string_view text, const std::vector<Token>& 
 }
 
 // True when the tokens hold a match keyword.
-[[nodiscard]] bool has_match(const std::vector<Token>& tokens) {
+[[nodiscard]] bool has_match(std::span<const Token> tokens) {
     return std::ranges::any_of(tokens,
                                [](const Token& token) { return token.kind == Kind::kw_match; });
 }
@@ -665,9 +668,9 @@ struct SoupCounts {
     std::size_t idle = 0;
 };
 
-void check_soup(const std::string& text, SoupCounts& counts) {
-    const Lexed on = lex_with(text, true);
-    const Lexed off = lex_with(text, false);
+void check_soup(std::string_view text, SoupCounts& counts) {
+    const Lexed on = lex_with(std::string{text}, true);
+    const Lexed off = lex_with(std::string{text}, false);
     expect_ordered(text, on.tokens);
     expect_ordered(text, off.tokens);
     expect_nl_is_a_real_break(text, on.tokens);

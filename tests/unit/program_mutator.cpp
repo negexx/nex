@@ -11,6 +11,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nex_test {
@@ -104,7 +105,7 @@ std::string mutate(std::string_view program, MutationKind kind, std::uint64_t se
             return replaced(program, at, at, kBytes.at(rng.below(kBytes.size())));
         }
     }
-    return std::string{program};
+    std::unreachable();
 }
 
 }  // namespace nex_test

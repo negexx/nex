@@ -278,7 +278,7 @@ template <typename Element>
             all.begin() + static_cast<std::ptrdiff_t>(first + length)};
 }
 
-[[nodiscard]] std::string joined_words(const std::vector<std::string>& words, Rng& rng) {
+[[nodiscard]] std::string joined_words(std::span<const std::string> words, Rng& rng) {
     std::string text;
     for (const std::string& word : words) {
         text += word;
@@ -440,7 +440,7 @@ constexpr std::array kPlan{
             return shuffled_lines(below(rng, 2) == 0 ? any_program(rng) : any_corpus_file(rng),
                                   rng);
     }
-    return {};
+    std::unreachable();
 }
 
 // The last step for every family: CR LF line breaks, a byte order mark or a NUL in the middle.
@@ -756,7 +756,7 @@ TEST(RecoveryFuzzInputs, ThePiecesHoldEveryKindOfTokenAndThePlanEveryFamily) {
         const nex_test::Fixture fixture = nex_test::make_fixture(std::string{piece});
         ++kinds[nex::lex(fixture.map, fixture.id).value().tokens.front().kind];
     }
-    for (int value = 0; value <= static_cast<int>(nex::TokenKind::eof); ++value) {
+    for (int value = 0; value <= std::to_underlying(nex::TokenKind::eof); ++value) {
         const auto kind = static_cast<nex::TokenKind>(value);
         if (kind != nex::TokenKind::nl && kind != nex::TokenKind::eof) {
             EXPECT_GT(kinds[kind], 0U) << "no piece of token kind " << value;

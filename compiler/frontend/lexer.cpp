@@ -232,19 +232,19 @@ public:
 private:
     // The byte at index, which must be inside the text. Every look at the source goes through here
     // or through utf8_sequence_at, so the count of examined bytes is complete.
-    [[nodiscard]] char byte_at(std::size_t index) {
+    [[nodiscard]] char byte_at(std::size_t index) noexcept {
         ++stats_.bytes_examined;
         return text_[index];
     }
 
     // True when the byte after the one at the scan position is expected.
-    [[nodiscard]] bool next_is(char expected) {
+    [[nodiscard]] bool next_is(char expected) noexcept {
         return position_ + 1 < text_.size() && byte_at(position_ + 1) == expected;
     }
 
     // The one adapter to support/utf8.hpp: the length of the well-formed sequence that starts at
     // index, or nullopt when the bytes there are ill-formed. Counts the bytes it looked at.
-    [[nodiscard]] std::optional<std::size_t> utf8_sequence_at(std::size_t index) {
+    [[nodiscard]] std::optional<std::size_t> utf8_sequence_at(std::size_t index) noexcept {
         const std::optional<std::size_t> length = utf8_sequence_size(text_, index);
         stats_.bytes_examined += length.value_or(1);
         return length;
@@ -305,7 +305,7 @@ private:
     // or match body open. No valid program has an open ( or [ there, or a match keyword that waits
     // for its brace, or a continuation token before an item. Tokens are never added, only the nl
     // of a real line break, so the spans stay real source ranges.
-    [[nodiscard]] bool recovery_applies(TokenKind next) const {
+    [[nodiscard]] bool recovery_applies(TokenKind next) const noexcept {
         return recovery_ && braces_open_ == 0 && starts_item(next);
     }
 
@@ -324,7 +324,7 @@ private:
     }
 
     // Rule 1, no nl before the first token, is the seen_token_ test of the caller.
-    [[nodiscard]] bool breaks_are_suppressed(TokenKind next) const {
+    [[nodiscard]] bool breaks_are_suppressed(TokenKind next) const noexcept {
         const std::optional<Bracket> innermost = innermost_bracket();
         // Rule 2: the innermost open bracket is ( or [.
         if (innermost == Bracket::paren || innermost == Bracket::bracket) {
@@ -343,7 +343,7 @@ private:
         return next == TokenKind::dot && innermost != Bracket::match_body;
     }
 
-    [[nodiscard]] std::optional<Bracket> innermost_bracket() const {
+    [[nodiscard]] std::optional<Bracket> innermost_bracket() const noexcept {
         return stack_.empty() ? std::nullopt : std::optional{stack_.back().bracket};
     }
 
@@ -407,7 +407,7 @@ private:
     }
 
     // The token before the { is catch, or it is the | that ends catch |name|.
-    [[nodiscard]] bool opens_catch_block() const {
+    [[nodiscard]] bool opens_catch_block() const noexcept {
         return recent_.back() == TokenKind::kw_catch || recent_ == kCatchCapture;
     }
 
@@ -601,7 +601,7 @@ private:
     }
 
     // The token of one character, or of two when the next character is second.
-    [[nodiscard]] Punctuation one_or_two(TokenKind single, char second, TokenKind pair) {
+    [[nodiscard]] Punctuation one_or_two(TokenKind single, char second, TokenKind pair) noexcept {
         if (next_is(second)) {
             return Punctuation{.kind = pair, .length = 2};
         }
@@ -609,24 +609,24 @@ private:
     }
 
     // True when the byte at index exists and is expected. Counts the look.
-    [[nodiscard]] bool byte_is(std::size_t index, char expected) {
+    [[nodiscard]] bool byte_is(std::size_t index, char expected) noexcept {
         return index < text_.size() && byte_at(index) == expected;
     }
 
     // True when the byte at index exists and is a digit of radix. Counts the look.
-    [[nodiscard]] bool digit_at(std::size_t index, Radix radix) {
+    [[nodiscard]] bool digit_at(std::size_t index, Radix radix) noexcept {
         return index < text_.size() && is_digit_of(byte_at(index), radix);
     }
 
     // True when the byte at index exists and is a letter, a digit or "_": the bytes a number may
     // not run into. Counts the look.
-    [[nodiscard]] bool name_part_at(std::size_t index) {
+    [[nodiscard]] bool name_part_at(std::size_t index) noexcept {
         return index < text_.size() && is_name_part(byte_at(index));
     }
 
     // The end of the digits of radix that start at index. An underscore is allowed only between
     // two digits. Returns index when no digit starts there.
-    [[nodiscard]] std::size_t digits_end(std::size_t index, Radix radix) {
+    [[nodiscard]] std::size_t digits_end(std::size_t index, Radix radix) noexcept {
         if (!digit_at(index, radix)) {
             return index;
         }
@@ -644,7 +644,7 @@ private:
 
     // The end of an exponent at index: e or E, an optional sign, then decimal digits. Returns index
     // when no exponent starts there.
-    [[nodiscard]] std::size_t exponent_end(std::size_t index) {
+    [[nodiscard]] std::size_t exponent_end(std::size_t index) noexcept {
         if (!byte_is(index, 'e') && !byte_is(index, 'E')) {
             return index;
         }
@@ -723,7 +723,7 @@ private:
     // The end of a malformed number's run, from the index from. It takes every letter, digit and
     // "_", and for a decimal number a sign right after an e or E of the run. A radix number has no
     // exponent, so its sign is not taken.
-    [[nodiscard]] std::size_t malformed_number_end(std::size_t from, bool decimal) {
+    [[nodiscard]] std::size_t malformed_number_end(std::size_t from, bool decimal) noexcept {
         std::size_t end = from;
         while (name_part_at(end) ||
                (decimal && end > from && (byte_is(end, '+') || byte_is(end, '-')) &&

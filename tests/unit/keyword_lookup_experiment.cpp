@@ -187,7 +187,7 @@ constexpr auto kBucketLookup = [](std::string_view name) noexcept { return bucke
 
 // ----- Correctness -----
 
-[[nodiscard]] bool starts_with_digit(std::string_view name) noexcept {
+[[nodiscard]] constexpr bool starts_with_digit(std::string_view name) noexcept {
     return !name.empty() && name.front() >= '0' && name.front() <= '9';
 }
 
@@ -219,7 +219,7 @@ constexpr auto kBucketLookup = [](std::string_view name) noexcept { return bucke
     names.emplace_back("_");
     names.emplace_back("__");
     std::erase_if(names,
-                  [](const std::string& name) { return name.empty() || starts_with_digit(name); });
+                  [](std::string_view name) { return name.empty() || starts_with_digit(name); });
     return names;
 }
 

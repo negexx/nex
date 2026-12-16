@@ -231,9 +231,9 @@ enum class Suppress { none, same_line, next_line, block };
     return std::string{code.substr(begin, end - begin)};
 }
 
-// The position of the word in the code at or after from, or npos: not part of a longer name.
-[[nodiscard]] std::size_t find_word(std::string_view code, std::string_view word,
-                                    std::size_t from) noexcept {
+// The position of the word in the code at or after from, or no value: not part of a longer name.
+[[nodiscard]] std::optional<std::size_t> find_word(std::string_view code, std::string_view word,
+                                                   std::size_t from) noexcept {
     for (std::size_t at = code.find(word, from); at != std::string_view::npos;
          at = code.find(word, at + 1)) {
         const bool starts = at == 0 || !is_identifier_char(code[at - 1]);
@@ -242,7 +242,7 @@ enum class Suppress { none, same_line, next_line, block };
             return at;
         }
     }
-    return std::string_view::npos;
+    return std::nullopt;
 }
 
 // Whether what follows the word DepthGuard (from, the index after it) is a construction: an
@@ -328,7 +328,7 @@ struct Scan {
     std::vector<std::string> problems;
 };
 
-void find_suppressed_functions(const std::vector<Parts>& lines, Scan& scan) {
+void find_suppressed_functions(std::span<const Parts> lines, Scan& scan) {
     for (std::size_t index = 0; index < lines.size(); ++index) {
         const Suppress kind = suppression_in(lines[index].comment);
         if (kind == Suppress::none) {
@@ -359,7 +359,7 @@ void find_suppressed_functions(const std::vector<Parts>& lines, Scan& scan) {
 }
 
 // Sets the last line of the body of the function: where the braces that it opened are closed.
-void find_body_end(const std::vector<Parts>& lines, Function& function,
+void find_body_end(std::span<const Parts> lines, Function& function,
                    std::vector<std::string>& problems) {
     std::ptrdiff_t depth = 0;
     bool opened = false;
@@ -390,12 +390,12 @@ void find_body_end(const std::vector<Parts>& lines, Function& function,
     return found;
 }
 
-void find_guards(const std::vector<Parts>& lines, Scan& scan) {
+void find_guards(std::span<const Parts> lines, Scan& scan) {
     for (std::size_t index = 0; index < lines.size(); ++index) {
         const std::string_view code = lines[index].code;
-        for (std::size_t at = find_word(code, kGuardWord, 0); at != std::string_view::npos;
-             at = find_word(code, kGuardWord, at + 1)) {
-            const std::size_t after = at + kGuardWord.size();
+        for (std::optional<std::size_t> found = find_word(code, kGuardWord, 0); found;
+             found = find_word(code, kGuardWord, *found + 1)) {
+            const std::size_t after = *found + kGuardWord.size();
             if (!is_construction(code, after)) {
                 continue;
             }
@@ -461,7 +461,7 @@ void find_callees(const std::vector<Parts>& lines, Scan& scan) {
         remains.at(index) = scan.functions.at(index).guards == 0;
     }
     const auto calls_a_remaining = [&](const Function& function) {
-        return std::ranges::any_of(function.callees, [&](const std::string& callee) {
+        return std::ranges::any_of(function.callees, [&](std::string_view callee) {
             const auto found = std::ranges::find(scan.functions, callee, &Function::name);
             return found != scan.functions.end() &&
                    remains.at(static_cast<std::size_t>(found - scan.functions.begin()));
@@ -706,7 +706,7 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
     return names;
 }
 
-[[nodiscard]] std::string listing(const std::vector<std::string>& problems) {
+[[nodiscard]] std::string listing(std::span<const std::string> problems) {
     std::string text;
     for (const std::string& problem : problems) {
         text += problem;
@@ -715,9 +715,9 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
     return text;
 }
 
-[[nodiscard]] bool mentions(const std::vector<std::string>& problems, std::string_view needle) {
-    return std::ranges::any_of(
-        problems, [&](const std::string& problem) { return problem.contains(needle); });
+[[nodiscard]] bool mentions(std::span<const std::string> problems, std::string_view needle) {
+    return std::ranges::any_of(problems,
+                               [&](std::string_view problem) { return problem.contains(needle); });
 }
 
 // A synthetic source with its suppression words put in place: SUPPRESS_NEXT, SUPPRESS_BEGIN and
@@ -1331,9 +1331,9 @@ using CallGraph = std::map<std::string, std::set<std::string>>;
     return graph;
 }
 
-[[nodiscard]] bool reaches_itself(const CallGraph& graph, const std::string& start) {
+[[nodiscard]] bool reaches_itself(const CallGraph& graph, std::string_view start) {
     std::set<std::string> seen;
-    std::vector<std::string> waiting{start};
+    std::vector<std::string> waiting{std::string{start}};
     while (!waiting.empty()) {
         const std::string name = std::move(waiting.back());
         waiting.pop_back();

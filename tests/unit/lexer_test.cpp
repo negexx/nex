@@ -23,6 +23,8 @@
 #include <filesystem>
 #include <optional>
 #include <random>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,7 +44,7 @@ constexpr std::string_view kInvalidUtf8Message = "invalid UTF-8 byte sequence";
 
 // Every token but the last is non-empty, ends no later than the next one begins, and lies inside
 // the text. The last token is eof, which lex_text checks.
-void expect_token_extents(const std::vector<Token>& tokens, std::size_t size) {
+void expect_token_extents(std::span<const Token> tokens, std::size_t size) {
     const auto text_end = static_cast<std::uint32_t>(size);
     for (std::size_t index = 0; index + 1 < tokens.size(); ++index) {
         const Token& token = tokens[index];
@@ -54,14 +56,14 @@ void expect_token_extents(const std::vector<Token>& tokens, std::size_t size) {
 
 // What holds for every nl token of every file: none is first, none is followed by another nl, and
 // none is directly before eof. A rule of the reference, not of one input.
-void expect_nl_neighbours(const std::vector<Token>& tokens, std::size_t index) {
+void expect_nl_neighbours(std::span<const Token> tokens, std::size_t index) {
     EXPECT_GT(index, 0U) << "an nl is the first token";
     ASSERT_LT(index + 1, tokens.size());
     EXPECT_NE(tokens[index + 1].kind, TokenKind::nl) << "an nl follows an nl";
     EXPECT_NE(tokens[index + 1].kind, TokenKind::eof) << "an nl is directly before eof";
 }
 
-void expect_nl_placement(const std::vector<Token>& tokens) {
+void expect_nl_placement(std::span<const Token> tokens) {
     for (std::size_t index = 0; index < tokens.size(); ++index) {
         if (tokens[index].kind == TokenKind::nl) {
             expect_nl_neighbours(tokens, index);
@@ -833,10 +835,10 @@ TEST(Lexer, SameInputGivesTheSameResult) {
     const nex::LexResult second = lex_text(text);
     EXPECT_EQ(first.tokens, second.tokens);
     ASSERT_EQ(first.diagnostics.size(), second.diagnostics.size());
-    for (std::size_t index = 0; index < first.diagnostics.size(); ++index) {
-        EXPECT_EQ(first.diagnostics[index].message, second.diagnostics[index].message);
-        EXPECT_EQ(span_of(first.diagnostics[index]).begin,
-                  span_of(second.diagnostics[index]).begin);
+    for (const auto [first_diagnostic, second_diagnostic] :
+         std::views::zip(first.diagnostics, second.diagnostics)) {
+        EXPECT_EQ(first_diagnostic.message, second_diagnostic.message);
+        EXPECT_EQ(span_of(first_diagnostic).begin, span_of(second_diagnostic).begin);
     }
     EXPECT_EQ(first.stats.bytes_examined, second.stats.bytes_examined);
 }
@@ -1349,7 +1351,7 @@ TEST(Lexer, RandomSourcesReportTheFirstIllFormedByteAtItsOffset) {
     }
 }
 
-[[nodiscard]] std::string shape_of(std::string_view text, const std::vector<Token>& tokens) {
+[[nodiscard]] std::string shape_of(std::string_view text, std::span<const Token> tokens) {
     std::string shape;
     for (const Token& token : tokens) {
         if (!shape.empty()) {
@@ -1381,7 +1383,7 @@ TEST(Lexer, RandomSourcesReportTheFirstIllFormedByteAtItsOffset) {
 // The tokens of the LF form of a text as the tokens of its CR LF form: the same kinds, and every
 // offset moved by the CRs before it.
 [[nodiscard]] std::vector<Token> crlf_tokens(std::string_view lf_text,
-                                             const std::vector<Token>& lf_tokens) {
+                                             std::span<const Token> lf_tokens) {
     std::vector<Token> moved(lf_tokens.size());
     std::ranges::transform(lf_tokens, moved.begin(), [lf_text](const Token& token) {
         return tok(token.kind, crlf_offset(lf_text, token.begin), crlf_offset(lf_text, token.end));
@@ -1418,10 +1420,10 @@ void expect_shape(std::string_view lf_text, std::string_view expected) {
 
 // The lines of the nl tokens of one form of a text. An nl spans its first line break: an LF, or a
 // CR LF in the CR LF form.
-void expect_nl_lines_in(const std::string& text, std::string_view line_break,
+void expect_nl_lines_in(std::string_view text, std::string_view line_break,
                         const std::vector<std::uint64_t>& lines) {
     SCOPED_TRACE(text);
-    const auto fixture = nex_test::make_fixture(text);
+    const auto fixture = nex_test::make_fixture(std::string{text});
     const nex::LexResult result = nex::lex(fixture.map, fixture.id).value();
     std::vector<std::uint64_t> actual;
     std::uint32_t previous_end = 0;
@@ -1438,7 +1440,7 @@ void expect_nl_lines_in(const std::string& text, std::string_view line_break,
 void expect_lexed(std::string_view lf_text, std::string_view expected,
                   const std::vector<std::uint64_t>& lines) {
     expect_shape(lf_text, expected);
-    expect_nl_lines_in(std::string{lf_text}, "\n", lines);
+    expect_nl_lines_in(lf_text, "\n", lines);
     expect_nl_lines_in(crlf_form(lf_text), "\r\n", lines);
 }
 
@@ -2014,7 +2016,7 @@ void expect_nl_spans_first_break(std::string_view text, const Token& before, con
     EXPECT_FALSE(text.substr(before.end, nl.begin - before.end).contains('\n')) << hex(text);
 }
 
-void expect_nl_token_properties(std::string_view text, const std::vector<Token>& tokens,
+void expect_nl_token_properties(std::string_view text, std::span<const Token> tokens,
                                 std::size_t index) {
     ASSERT_GT(index, 0U);
     ASSERT_LT(index + 1, tokens.size());
@@ -2190,7 +2192,7 @@ void add_separator(std::mt19937_64& rng, std::vector<Piece>& pieces) {
     return pieces;
 }
 
-[[nodiscard]] std::string text_of(const std::vector<Piece>& pieces) {
+[[nodiscard]] std::string text_of(std::span<const Piece> pieces) {
     std::string text;
     for (const Piece& piece : pieces) {
         text += piece.text;
@@ -2199,7 +2201,7 @@ void add_separator(std::mt19937_64& rng, std::vector<Piece>& pieces) {
 }
 
 // Whether a break before next, after previous, in a bracket stack of open characters, is an nl.
-[[nodiscard]] bool oracle_keeps_break(const std::vector<char>& open, std::string_view previous,
+[[nodiscard]] bool oracle_keeps_break(std::span<const char> open, std::string_view previous,
                                       std::string_view next) {
     if (previous.empty()) {
         return false;  // rule 1
@@ -2217,7 +2219,7 @@ void add_separator(std::mt19937_64& rng, std::vector<Piece>& pieces) {
 }
 
 // For each token piece, whether an nl comes directly before it.
-[[nodiscard]] std::vector<bool> oracle_nl_flags(const std::vector<Piece>& pieces) {
+[[nodiscard]] std::vector<bool> oracle_nl_flags(std::span<const Piece> pieces) {
     std::vector<bool> flags;
     std::vector<char> open;
     std::string_view previous;
@@ -2244,11 +2246,11 @@ void add_separator(std::mt19937_64& rng, std::vector<Piece>& pieces) {
 // the atoms include ("@"), so the flags are those of the stream with the rule off. What holds for
 // every file (the file, the one eof, the token extents, the placement of the nl tokens) is checked
 // on the stream with the rule on, which lex_text lexes, and on the stream with the rule off.
-[[nodiscard]] std::vector<bool> lexed_nl_flags(const std::string& text) {
+[[nodiscard]] std::vector<bool> lexed_nl_flags(std::string_view text) {
     std::vector<bool> flags;
     bool after_nl = false;
-    static_cast<void>(lex_text(text));
-    const auto fixture = nex_test::make_fixture(text);
+    static_cast<void>(lex_text(std::string{text}));
+    const auto fixture = nex_test::make_fixture(std::string{text});
     const nex::LexResult result =
         nex::lex(fixture.map, fixture.id, nex::LexOptions{.recovery = false}).value();
     EXPECT_EQ(std::ranges::count(result.tokens, Kind::eof, &Token::kind), 1) << hex(text);

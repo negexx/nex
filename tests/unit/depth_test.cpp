@@ -202,7 +202,7 @@ void expect_none(const Problems& problems, std::string_view label) {
 // the one item is the one that the root writes.
 [[nodiscard]] Problems fit_problems(const Nest& nest, Root root) {
     Problems problems;
-    require(problems, nest.over_at == std::string::npos, "the nest has a 257th guard");
+    require(problems, !nest.over_at, "the nest has a 257th guard");
     const Parsed parsed = parse_checked(nest.source);
     require(problems, parsed.result.diagnostics.empty(), "there is a diagnostic");
     require(problems, parsed.result.parse_stats.error_regions == 0, "there is an error region");
@@ -235,11 +235,11 @@ void expect_none(const Problems& problems, std::string_view label) {
 // A nest of more than 256 levels, alone in its file: the diagnostic is on line 1, and the one item
 // is still there.
 [[nodiscard]] Problems alone_too_deep_problems(const Nest& nest) {
-    if (nest.over_at == std::string::npos) {
+    if (!nest.over_at) {
         return {"the nest has no 257th guard"};
     }
     const Parsed parsed = parse_checked(nest.source);
-    Problems problems = too_deep_problems(parsed, nest.over_at);
+    Problems problems = too_deep_problems(parsed, *nest.over_at);
     require(problems, parsed.result.tree.items().size() == 1, "the items are not one");
     if (!parsed.result.diagnostics.empty()) {
         const nex::Span span = std::get<nex::Span>(parsed.result.diagnostics.front().primary);
@@ -269,7 +269,7 @@ TEST(Depth, TheLimitIsTheOneOfTheGuard) { EXPECT_EQ(nex::kMaxDepth, 256U); }
     for (const std::size_t levels : {kLimit - 1, kLimit}) {
         const Nest nest = generator.build(levels);
         require(problems, nest.peak == levels, "the peak is not the levels");
-        require(problems, nest.over_at == std::string::npos, "a 257th guard below the limit");
+        require(problems, !nest.over_at, "a 257th guard below the limit");
         require(problems, nest.opened.at(nex_test::site_index(generator.site)) > 0,
                 "the nest opens no guard of its site");
     }
@@ -308,6 +308,9 @@ TEST(Depth, EverySiteAlone100000LevelsDeepIsOneNestingErrorAndNoCrash) {
 // error is reported once, at its own place. The three items are in the tree.
 [[nodiscard]] Problems counter_problems(const SiteGenerator& generator) {
     const Nest over = generator.build(kLimit + 1);
+    if (!over.over_at) {
+        return {"the nest has no 257th guard"};
+    }
     const Nest fits = generator.build(kLimit);
     const std::string first = over.source + "\n";
     const std::string second = fits.source + "\n";
@@ -325,8 +328,8 @@ TEST(Depth, EverySiteAlone100000LevelsDeepIsOneNestingErrorAndNoCrash) {
     };
     require(problems, std::ranges::all_of(parsed.result.diagnostics, is_nesting),
             "a diagnostic is not NX0104");
-    require(problems, begin_of(0) == over.over_at, "the first error is misplaced");
-    require(problems, begin_of(1) == first.size() + second.size() + over.over_at,
+    require(problems, begin_of(0) == *over.over_at, "the first error is misplaced");
+    require(problems, begin_of(1) == first.size() + second.size() + *over.over_at,
             "the second error is misplaced");
     require(problems, parsed.result.parse_stats.error_regions == 2, "the regions are not two");
     require(problems, parsed.result.tree.items().size() == 3, "the items are not three");
@@ -466,7 +469,7 @@ TEST(DepthMixed, EveryFrameOpensTheGuardsItSays) {
     for (const std::size_t levels : {kLimit - 1, kLimit, kLimit + 1}) {
         const Nest nest = nex_test::mixed_nest(levels, seed);
         require(problems, nest.peak == levels, "the peak is not the levels");
-        require(problems, (nest.over_at == std::string::npos) == (levels <= kLimit),
+        require(problems, (!nest.over_at) == (levels <= kLimit),
                 "the 257th guard is where it should not be");
     }
     return problems;
@@ -534,9 +537,12 @@ TEST(DepthMixed, MixedSites100000LevelsDeepAreOneNestingErrorAndNoCrash) {
 // After the error, the next item is as deep as the limit.
 [[nodiscard]] Problems mix_counter_problems(std::uint64_t seed) {
     const Nest over = nex_test::mixed_nest(kLimit + 1, seed);
+    if (!over.over_at) {
+        return {"the nest has no 257th guard"};
+    }
     const Nest fits = nex_test::mixed_nest(kLimit, seed + 1000);
     const Parsed parsed = parse_checked(over.source + "\n" + fits.source);
-    Problems problems = too_deep_problems(parsed, over.over_at);
+    Problems problems = too_deep_problems(parsed, *over.over_at);
     require(problems, parsed.result.tree.items().size() == 2, "the items are not two");
     return problems;
 }

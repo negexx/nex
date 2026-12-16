@@ -25,6 +25,7 @@
 #include <format>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -46,7 +47,7 @@ namespace {
                        diagnostic.message);
 }
 
-[[nodiscard]] std::vector<std::string> lines_of(const std::vector<nex::Diagnostic>& diagnostics) {
+[[nodiscard]] std::vector<std::string> lines_of(std::span<const nex::Diagnostic> diagnostics) {
     std::vector<std::string> lines;
     lines.reserve(diagnostics.size());
     for (const nex::Diagnostic& diagnostic : diagnostics) {
@@ -128,8 +129,8 @@ void expect_parse_capped(const nex_test::Fixture& fixture, const nex::ParseResul
 }
 
 // lex and parse of the text at every limit of limits_for, against the unlimited run.
-void expect_capped_at_every_limit(const std::string& text) {
-    const nex_test::Fixture fixture = nex_test::make_fixture(text);
+void expect_capped_at_every_limit(std::string_view text) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{text});
     const nex::LexResult lexed =
         nex::lex(fixture.map, fixture.id,
                  nex::LexOptions{.max_diagnostics = nex::kNoDiagnosticLimit})
@@ -146,8 +147,8 @@ void expect_capped_at_every_limit(const std::string& text) {
 }
 
 // lex and parse of the text at a few small limits, for the inputs of which there are many.
-void expect_capped_at_small_limits(const std::string& text) {
-    const nex_test::Fixture fixture = nex_test::make_fixture(text);
+void expect_capped_at_small_limits(std::string_view text) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{text});
     const nex::LexResult lexed =
         nex::lex(fixture.map, fixture.id,
                  nex::LexOptions{.max_diagnostics = nex::kNoDiagnosticLimit})

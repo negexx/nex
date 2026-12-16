@@ -448,7 +448,7 @@ template <typename ParseOnce>
         Renderers{}, scan_bound);
 }
 
-[[nodiscard]] inline std::string joined(const std::vector<std::string>& problems) {
+[[nodiscard]] inline std::string joined(std::span<const std::string> problems) {
     std::string text;
     for (const std::string& problem : problems) {
         text += problem + "\n";
@@ -457,8 +457,8 @@ template <typename ParseOnce>
 }
 
 [[nodiscard]] inline bool reports(const Analysis& analysis, std::string_view part) {
-    return std::ranges::any_of(
-        analysis.problems, [part](const std::string& problem) { return problem.contains(part); });
+    return std::ranges::any_of(analysis.problems,
+                               [part](std::string_view problem) { return problem.contains(part); });
 }
 
 }  // namespace nex_test

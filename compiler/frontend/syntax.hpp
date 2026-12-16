@@ -1099,97 +1099,115 @@ public:
         return pool<Kind>().contains(id);
     }
 
-    [[nodiscard]] const DeclNode& decl(DeclId id) const { return decls_[id.index]; }
+    [[nodiscard]] const DeclNode& decl(DeclId id) const noexcept { return decls_[id.index]; }
 
-    [[nodiscard]] const FnDecl& fn(FnId id) const { return fns_[id.index]; }
+    [[nodiscard]] const FnDecl& fn(FnId id) const noexcept { return fns_[id.index]; }
 
-    [[nodiscard]] const StructDecl& struct_decl(StructId id) const { return structs_[id.index]; }
+    [[nodiscard]] const StructDecl& struct_decl(StructId id) const noexcept {
+        return structs_[id.index];
+    }
 
-    [[nodiscard]] const EnumDecl& enum_decl(EnumId id) const { return enums_[id.index]; }
+    [[nodiscard]] const EnumDecl& enum_decl(EnumId id) const noexcept { return enums_[id.index]; }
 
-    [[nodiscard]] const InterfaceDecl& interface_decl(InterfaceId id) const {
+    [[nodiscard]] const InterfaceDecl& interface_decl(InterfaceId id) const noexcept {
         return interfaces_[id.index];
     }
 
-    [[nodiscard]] const ImplDecl& impl_decl(ImplId id) const { return impls_[id.index]; }
+    [[nodiscard]] const ImplDecl& impl_decl(ImplId id) const noexcept { return impls_[id.index]; }
 
-    [[nodiscard]] const MemberNode& member(MemberId id) const { return members_[id.index]; }
+    [[nodiscard]] const MemberNode& member(MemberId id) const noexcept {
+        return members_[id.index];
+    }
 
-    [[nodiscard]] const SigNode& sig(SigId id) const { return sigs_[id.index]; }
+    [[nodiscard]] const SigNode& sig(SigId id) const noexcept { return sigs_[id.index]; }
 
-    [[nodiscard]] const StmtNode& stmt(StmtId id) const { return stmts_[id.index]; }
+    [[nodiscard]] const StmtNode& stmt(StmtId id) const noexcept { return stmts_[id.index]; }
 
-    [[nodiscard]] const ExprNode& expr(ExprId id) const { return exprs_[id.index]; }
+    [[nodiscard]] const ExprNode& expr(ExprId id) const noexcept { return exprs_[id.index]; }
 
-    [[nodiscard]] const TypeNode& type(TypeId id) const { return types_[id.index]; }
+    [[nodiscard]] const TypeNode& type(TypeId id) const noexcept { return types_[id.index]; }
 
-    [[nodiscard]] const PatternNode& pattern(PatternId id) const { return patterns_[id.index]; }
+    [[nodiscard]] const PatternNode& pattern(PatternId id) const noexcept {
+        return patterns_[id.index];
+    }
 
+private:
+    // The pool of the lists of one kind, const when the tree is. It comes before list() and
+    // attributes_of(), whose deduced return types need this definition.
+    template <typename Kind> [[nodiscard]] auto& pool(this auto&& self) noexcept {
+        return std::get<ListPool<Kind>>(self.pools_);
+    }
+
+public:
     // The elements of a list, in source order. The handle must be one of this tree (contains).
     // The view is valid until the tree is changed: an add or a rollback may move or remove the
     // storage that it looks at. Segments and import items are rebuilt, with this tree's file, as
     // they are read.
-    template <typename Kind> [[nodiscard]] auto list(ListId<Kind> id) const {
+    template <typename Kind> [[nodiscard]] auto list(ListId<Kind> id) const noexcept {
         return pool<Kind>().view(id, file_);
     }
 
     // The declaration of an item under its attributes: the inner declaration of an AttributedDecl,
     // and the declaration itself when it has no attribute, so that a consumer need not know that an
     // item with attributes is wrapped.
-    [[nodiscard]] DeclId declaration_of(DeclId id) const {
+    [[nodiscard]] DeclId declaration_of(DeclId id) const noexcept {
         const auto* wrapper = std::get_if<AttributedDecl>(&decl(id).data);
         return wrapper != nullptr ? wrapper->inner : id;
     }
 
     // The attributes of an item, in order: the empty list for a declaration with none.
-    [[nodiscard]] auto attributes_of(DeclId id) const {
+    [[nodiscard]] auto attributes_of(DeclId id) const noexcept {
         const auto* wrapper = std::get_if<AttributedDecl>(&decl(id).data);
         return list(wrapper != nullptr ? wrapper->attributes : AttributeListId{});
     }
 
     // The number of nodes of each category: the IDs of a category are 0 up to its count.
     [[nodiscard]] std::uint32_t decl_count() const noexcept {
-        return tree_storage::count_of(decls_);
+        return tree_storage::count_of(std::span{decls_});
     }
 
-    [[nodiscard]] std::uint32_t fn_count() const noexcept { return tree_storage::count_of(fns_); }
+    [[nodiscard]] std::uint32_t fn_count() const noexcept {
+        return tree_storage::count_of(std::span{fns_});
+    }
 
     [[nodiscard]] std::uint32_t struct_count() const noexcept {
-        return tree_storage::count_of(structs_);
+        return tree_storage::count_of(std::span{structs_});
     }
 
     [[nodiscard]] std::uint32_t enum_count() const noexcept {
-        return tree_storage::count_of(enums_);
+        return tree_storage::count_of(std::span{enums_});
     }
 
     [[nodiscard]] std::uint32_t interface_count() const noexcept {
-        return tree_storage::count_of(interfaces_);
+        return tree_storage::count_of(std::span{interfaces_});
     }
 
     [[nodiscard]] std::uint32_t impl_count() const noexcept {
-        return tree_storage::count_of(impls_);
+        return tree_storage::count_of(std::span{impls_});
     }
 
     [[nodiscard]] std::uint32_t member_count() const noexcept {
-        return tree_storage::count_of(members_);
+        return tree_storage::count_of(std::span{members_});
     }
 
-    [[nodiscard]] std::uint32_t sig_count() const noexcept { return tree_storage::count_of(sigs_); }
+    [[nodiscard]] std::uint32_t sig_count() const noexcept {
+        return tree_storage::count_of(std::span{sigs_});
+    }
 
     [[nodiscard]] std::uint32_t stmt_count() const noexcept {
-        return tree_storage::count_of(stmts_);
+        return tree_storage::count_of(std::span{stmts_});
     }
 
     [[nodiscard]] std::uint32_t expr_count() const noexcept {
-        return tree_storage::count_of(exprs_);
+        return tree_storage::count_of(std::span{exprs_});
     }
 
     [[nodiscard]] std::uint32_t type_count() const noexcept {
-        return tree_storage::count_of(types_);
+        return tree_storage::count_of(std::span{types_});
     }
 
     [[nodiscard]] std::uint32_t pattern_count() const noexcept {
-        return tree_storage::count_of(patterns_);
+        return tree_storage::count_of(std::span{patterns_});
     }
 
     // The number of nodes in all twelve arenas (a function is a node of the function arena, and a
@@ -1326,19 +1344,10 @@ public:
 private:
     template <typename Id, typename Node>
     [[nodiscard]] static Id append(std::vector<Node>& nodes, Node node) {
-        const Id id{.index = tree_storage::count_of(nodes)};
+        const Id id{.index = tree_storage::count_of(std::span<const Node>{nodes})};
         tree_storage::make_room(nodes, 1);
         nodes.push_back(node);
         return id;
-    }
-
-    // The pool of the lists of one kind.
-    template <typename Kind> [[nodiscard]] ListPool<Kind>& pool() noexcept {
-        return std::get<ListPool<Kind>>(pools_);
-    }
-
-    template <typename Kind> [[nodiscard]] const ListPool<Kind>& pool() const noexcept {
-        return std::get<ListPool<Kind>>(pools_);
     }
 
     FileId file_;

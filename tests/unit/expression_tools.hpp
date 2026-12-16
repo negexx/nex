@@ -24,6 +24,7 @@
 #include "parse_fixture.hpp"
 
 #include <cstddef>
+#include <format>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -295,7 +296,7 @@ private:
         const auto* block = std::get_if<nex::BlockStmt>(&tree_.get().stmt(block_expr.block).data);
         const std::size_t count =
             block != nullptr ? tree_.get().list(block->statements).size() : 0U;
-        out.emplace_back("(block " + std::to_string(count) + ")");
+        out.emplace_back(std::format("(block {})", count));
     }
 
     static void pieces_of(const nex::ErrorPattern& /*error_pattern*/, nex::LocalSpan /*span*/,

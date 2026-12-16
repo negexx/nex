@@ -37,6 +37,7 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,7 +48,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-[[nodiscard]] double seconds_between(Clock::time_point start, Clock::time_point stop) {
+[[nodiscard]] constexpr double seconds_between(Clock::time_point start,
+                                               Clock::time_point stop) noexcept {
     return std::chrono::duration<double>(stop - start).count();
 }
 
@@ -131,9 +133,10 @@ struct Spread {
     double max{};
 };
 
-[[nodiscard]] Spread spread_of(const std::vector<double>& seconds) {
+[[nodiscard]] Spread spread_of(std::span<const double> seconds) {
     const auto [low, high] = std::ranges::minmax(seconds);
-    return Spread{.median = median_of(seconds) * 1e6, .min = low * 1e6, .max = high * 1e6};
+    const double median = median_of(std::vector<double>(seconds.begin(), seconds.end()));
+    return Spread{.median = median * 1e6, .min = low * 1e6, .max = high * 1e6};
 }
 
 // What one parse of a workload gives, which does not depend on how the tree is stored: the tokens
@@ -218,10 +221,9 @@ int main(int argc, char** argv) {
     // One row for each workload, the same for every build and every run. The script that compares
     // two builds refuses to compare them when these rows differ.
     std::println("\nWhat a parse of each workload gives (the same for any layout)");
-    for (std::size_t index = 0; index < workloads.size(); ++index) {
-        const Check check = check_of(fixtures[index]);
-        std::println("check {:<22} tokens {} nodes {}", workloads[index].name, check.tokens,
-                     check.nodes);
+    for (const auto [workload, fixture] : std::views::zip(workloads, fixtures)) {
+        const Check check = check_of(fixture);
+        std::println("check {:<22} tokens {} nodes {}", workload.name, check.tokens, check.nodes);
     }
     // The sum depends on how many repetitions the clock chose, so it differs from run to run: it is
     // printed only so that the work is read and cannot be dropped.

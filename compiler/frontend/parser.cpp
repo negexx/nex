@@ -2765,7 +2765,7 @@ private:
     }
 
     // A place is a name (a path), a member or an index.
-    [[nodiscard]] bool is_place(ExprId expression) const {
+    [[nodiscard]] bool is_place(ExprId expression) const noexcept {
         const ExprData& data = tree_.expr(expression).data;
         return std::holds_alternative<PathExpr>(data) || std::holds_alternative<Member>(data) ||
                std::holds_alternative<Index>(data);
@@ -2775,7 +2775,7 @@ private:
     // the "catch" are peeled one at a time down to the call, in a loop, so a long chain takes no
     // more stack than one link. A match stands alone only: the reference lists the forms of an
     // expression statement, and a match followed by "?" or "catch" is not one.
-    [[nodiscard]] bool is_call_statement(ExprId expression) const {
+    [[nodiscard]] bool is_call_statement(ExprId expression) const noexcept {
         if (std::holds_alternative<Match>(tree_.expr(expression).data)) {
             return true;
         }

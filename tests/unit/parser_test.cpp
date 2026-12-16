@@ -1192,15 +1192,15 @@ void expect_nesting_diagnostic(const Parsed& parsed, std::size_t offset) {
     EXPECT_EQ(line_of(parsed, span_of(diagnostic).begin), 1U);
 }
 
-void expect_depth_limit(std::string_view name, const std::string& at_limit,
-                        const std::string& over_limit, std::size_t over_offset) {
+void expect_depth_limit(std::string_view name, std::string_view at_limit,
+                        std::string_view over_limit, std::size_t over_offset) {
     SCOPED_TRACE(std::string{name});
-    const Parsed fine = parse_checked(at_limit);
+    const Parsed fine = parse_checked(std::string{at_limit});
     EXPECT_TRUE(fine.result.diagnostics.empty());
     ASSERT_EQ(tree_of(fine).items().size(), 1U);
     EXPECT_TRUE(std::holds_alternative<nex::TypeAlias>(item_at(fine, 0).data));
 
-    const Parsed deep = parse_checked(over_limit);
+    const Parsed deep = parse_checked(std::string{over_limit});
     expect_nesting_diagnostic(deep, over_offset);
     ASSERT_EQ(tree_of(deep).items().size(), 1U);
     EXPECT_TRUE(is_error_decl(item_at(deep, 0)));
@@ -2093,7 +2093,7 @@ TEST(ParseStats, CursorStepsAreAtLeastTheNumberOfTokens) {
 
 // The tokens, the eof not counted, that overlap an error declaration among the items.
 [[nodiscard]] std::uint64_t tokens_in_error_decls(const Parsed& parsed,
-                                                  const std::vector<nex::Token>& tokens) {
+                                                  std::span<const nex::Token> tokens) {
     std::uint64_t covered = 0;
     for (const DeclId item : tree_of(parsed).items()) {
         const nex::DeclNode& node = tree_of(parsed).decl(item);
@@ -2264,9 +2264,9 @@ template <std::size_t Count>
 
 void expect_same_diagnostics(const Parsed& left, const Parsed& right) {
     ASSERT_EQ(left.result.diagnostics.size(), right.result.diagnostics.size());
-    for (std::size_t index = 0; index < left.result.diagnostics.size(); ++index) {
-        EXPECT_TRUE(
-            same_diagnostic(left.result.diagnostics[index], right.result.diagnostics[index]));
+    for (const auto [left_diagnostic, right_diagnostic] :
+         std::views::zip(left.result.diagnostics, right.result.diagnostics)) {
+        EXPECT_TRUE(same_diagnostic(left_diagnostic, right_diagnostic));
     }
 }
 
@@ -2390,10 +2390,10 @@ void expect_skipped_accounting(const Parsed& parsed) {
 // diagnostics ascend by offset and name this file, there are no more syntax diagnostics than error
 // regions, every span of the tree is inside the file, the items are ordered and disjoint, and the
 // counts add up.
-void expect_parse_invariants(const std::string& text) {
+void expect_parse_invariants(std::string_view text) {
     SCOPED_TRACE(text);
-    const Parsed parsed = parse_checked(text);
-    const Parsed again = parse_checked(text);
+    const Parsed parsed = parse_checked(std::string{text});
+    const Parsed again = parse_checked(std::string{text});
     expect_same_diagnostics(parsed, again);
     expect_same_stats(parsed.result.parse_stats, again.result.parse_stats);
     EXPECT_EQ(fingerprint(tree_of(parsed)), fingerprint(tree_of(again)));

@@ -313,9 +313,11 @@ TEST(GrammarGenerated, EveryProductionOfTheGrammarAppearsInTheGeneratedPrograms)
     }
     std::ranges::sort(used);
     ASSERT_GE(used.size(), 3U);
+    const auto& [least_uses, least] = used[0];
+    const auto& [next_uses, next] = used[1];
+    const auto& [third_uses, third] = used[2];
     std::println("generator: {} productions used; the least used are {} ({}), {} ({}), {} ({})",
-                 used.size(), used[0].second, used[0].first, used[1].second, used[1].first,
-                 used[2].second, used[2].first);
+                 used.size(), least, least_uses, next, next_uses, third, third_uses);
 }
 
 // The same floors on what the lexer and the parser see: the generator's count of a production does
@@ -461,7 +463,7 @@ scaling_problems(const Analysis& whole, std::span<const Analysis> parts, bool va
     return problems;
 }
 
-[[nodiscard]] std::string joined_texts(const std::vector<std::string>& texts) {
+[[nodiscard]] std::string joined_texts(std::span<const std::string> texts) {
     // Only the first text may begin with the byte order mark: one inside a file is an error.
     constexpr std::string_view kMark = "\xEF\xBB\xBF";
     std::string whole;
@@ -474,7 +476,7 @@ scaling_problems(const Analysis& whole, std::span<const Analysis> parts, bool va
 
 // Analyses the texts one by one and as one text, requires the properties of the whole and its
 // scaling, and returns the steps of the whole over the steps of the parts, in hundredths.
-[[nodiscard]] std::uint64_t scaling_of(const std::vector<std::string>& texts, bool valid) {
+[[nodiscard]] std::uint64_t scaling_of(std::span<const std::string> texts, bool valid) {
     std::vector<Analysis> parts;
     parts.reserve(texts.size());
     for (const std::string& text : texts) {

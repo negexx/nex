@@ -125,7 +125,7 @@ using Tree = std::vector<Node>;
         case Form::binary:
             return kOps.at(node.op).level;
     }
-    return 0;
+    std::unreachable();
 }
 
 // ----- The generator -----
@@ -253,18 +253,18 @@ private:
         switch (form) {
             case Form::binary:
                 tree.at(slot.node).op = rng_.below(kOps.size());
-                (void)child(tree, slot.node, slot.height, work);
-                (void)child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
                 break;
             case Form::unary:
                 tree.at(slot.node).op = rng_.below(2);
-                (void)child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
                 break;
             case Form::catch_expr:
                 tree.at(slot.node).capture =
                     rng_.below(2) == 0 ? std::string{} : std::string{kCaptures.at(rng_.below(3))};
-                (void)child(tree, slot.node, slot.height, work);
-                (void)child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
                 break;
             case Form::call:
                 fill_call(tree, slot, work);
@@ -274,11 +274,11 @@ private:
                 break;
             case Form::member:
                 tree.at(slot.node).text = kMembers.at(rng_.below(kMembers.size()));
-                (void)child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
                 break;
             case Form::propagate:
             case Form::paren:
-                (void)child(tree, slot.node, slot.height, work);
+                child(tree, slot.node, slot.height, work);
                 break;
             case Form::array:
                 fill_array(tree, slot, work);
@@ -296,10 +296,10 @@ private:
     }
 
     void fill_call(Tree& tree, const Slot slot, std::vector<Slot>& work) {
-        (void)child(tree, slot.node, slot.height, work);
+        child(tree, slot.node, slot.height, work);
         const std::size_t arguments = rng_.below(4);
         for (std::size_t index = 0; index < arguments; ++index) {
-            (void)child(tree, slot.node, slot.height, work);
+            child(tree, slot.node, slot.height, work);
         }
     }
 
@@ -312,12 +312,12 @@ private:
         node.upper_from_end = node.has_upper && rng_.below(4) == 0;
         const bool lower = node.has_lower;
         const bool upper = node.has_upper;
-        (void)child(tree, slot.node, slot.height, work);
+        child(tree, slot.node, slot.height, work);
         if (lower) {
-            (void)child(tree, slot.node, slot.height, work);
+            child(tree, slot.node, slot.height, work);
         }
         if (upper) {
-            (void)child(tree, slot.node, slot.height, work);
+            child(tree, slot.node, slot.height, work);
         }
     }
 
@@ -325,7 +325,7 @@ private:
         const std::size_t elements = rng_.below(4);
         for (std::size_t index = 0; index < elements; ++index) {
             tree.at(slot.node).spreads.push_back(rng_.below(4) == 0);
-            (void)child(tree, slot.node, slot.height, work);
+            child(tree, slot.node, slot.height, work);
         }
     }
 
@@ -334,7 +334,7 @@ private:
         const std::size_t fields = rng_.below(4);
         for (std::size_t index = 0; index < fields; ++index) {
             tree.at(slot.node).names.emplace_back(kFields.at(index));
-            (void)child(tree, slot.node, slot.height, work);
+            child(tree, slot.node, slot.height, work);
         }
     }
 
@@ -549,7 +549,7 @@ private:
             case Form::structure:
                 return structure_body(node);
         }
-        return {};
+        std::unreachable();
     }
 
     std::reference_wrapper<const Tree> tree_;
@@ -688,7 +688,7 @@ private:
             case Form::propagate:
                 return operator_parts(node);
         }
-        return {};
+        std::unreachable();
     }
 
     std::reference_wrapper<const Tree> tree_;
@@ -702,29 +702,37 @@ constexpr std::uint64_t kSeed = 0x4E45582D50524543ULL;  // "NEX-PREC"
 constexpr std::size_t kCases = 2500;
 constexpr std::size_t kMaxReported = 5;
 
+// The canonical text of a parse, with the Paren nodes taken out, and whether the parse is clean:
+// one item and no diagnostic.
+struct Reparse {
+    std::string canonical;
+    bool clean = false;
+};
+
 // The text parsed by parse_checked, and its canonical text with the Paren nodes taken out.
-[[nodiscard]] std::string parsed_canonical(const std::string& text, bool& clean) {
+[[nodiscard]] Reparse parsed_canonical(std::string_view text) {
     const nex_test::ParsedExpression parsed = nex_test::parse_expression_text(text);
-    clean =
+    const bool clean =
         parsed.parsed.result.diagnostics.empty() && parsed.parsed.result.tree.items().size() == 1;
-    return nex_test::ExpressionText{
-        parsed.parsed.result.tree, parsed.parsed.fixture.map.text(parsed.parsed.fixture.id).value(),
-        false}
-        .write(parsed.root);
+    return Reparse{.canonical =
+                       nex_test::ExpressionText{
+                           parsed.parsed.result.tree,
+                           parsed.parsed.fixture.map.text(parsed.parsed.fixture.id).value(), false}
+                           .write(parsed.root),
+                   .clean = clean};
 }
 
 // Prints the tree, parses the text, and compares. True when the parse is the tree.
 [[nodiscard]] bool round_trips(const Tree& tree, Mode mode, PrintStats& stats, std::size_t number) {
     const std::string text = Printer{tree, mode}.print(stats);
-    bool clean = false;
-    const std::string parsed = parsed_canonical(text, clean);
+    const Reparse parsed = parsed_canonical(text);
     const std::string expected = canonical(tree);
-    if (clean && parsed == expected) {
+    if (parsed.clean && parsed.canonical == expected) {
         return true;
     }
     ADD_FAILURE() << (mode == Mode::minimal ? "minimal" : "maximal") << " case " << number
-                  << (clean ? "" : " (a diagnostic)") << "\n  text:     " << text
-                  << "\n  expected: " << expected << "\n  parsed:   " << parsed;
+                  << (parsed.clean ? "" : " (a diagnostic)") << "\n  text:     " << text
+                  << "\n  expected: " << expected << "\n  parsed:   " << parsed.canonical;
     return false;
 }
 

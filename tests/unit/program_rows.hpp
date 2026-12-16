@@ -168,8 +168,8 @@ inline void expect_begins_at(const nex::Diagnostic& diagnostic, std::size_t offs
 // A malformed token (the "$" of the text) gives the lexer's diagnostic, NX0101, and nothing else:
 // the syntax makes no diagnostic at a malformed token, whether it stands for an operand, a name, a
 // type or a pattern, or stops the item or the statement that holds it.
-inline void expect_malformed_token_alone(const std::string& text) {
-    const Parsed parsed = parse_checked(text);
+inline void expect_malformed_token_alone(std::string_view text) {
+    const Parsed parsed = parse_checked(std::string{text});
     ASSERT_EQ(parsed.result.diagnostics.size(), 1U) << text;
     expect_lexical_malformed_token(parsed.result.diagnostics.front());
     const std::size_t at = text.find('$');

@@ -26,6 +26,7 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -245,7 +246,7 @@ struct EntryFiles {
     return span == nullptr ? 0U : span->begin;
 }
 
-[[nodiscard]] std::string show(const std::vector<nex::Diagnostic>& diagnostics) {
+[[nodiscard]] std::string show(std::span<const nex::Diagnostic> diagnostics) {
     std::string text;
     for (const nex::Diagnostic& diagnostic : diagnostics) {
         text += std::format(" [{} at {}]", diagnostic.code.text(), begin_of(diagnostic));
@@ -324,7 +325,7 @@ file_problems(const CorpusCase& program, const CorpusFile& file,
     return problems;
 }
 
-[[nodiscard]] std::string joined(const std::vector<std::string>& problems) {
+[[nodiscard]] std::string joined(std::span<const std::string> problems) {
     std::string text;
     for (const std::string& problem : problems) {
         text += problem + "\n";
@@ -362,7 +363,7 @@ TEST(Corpus, EveryCaseHasAHeaderFileAndAReadableExpectation) {
 }
 
 // How many fail/ programs expect the code, and how many expect a code that is not a syntax code.
-[[nodiscard]] std::size_t programs_expecting(const std::vector<CorpusCase>& corpus,
+[[nodiscard]] std::size_t programs_expecting(std::span<const CorpusCase> corpus,
                                              std::uint16_t number) {
     return static_cast<std::size_t>(std::ranges::count_if(corpus, [number](const CorpusCase& c) {
         return is_syntax_program(c) && c.expectation.code == number;

@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstddef>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -955,10 +956,10 @@ void expect_struct_receivers(const nex::SyntaxTree& tree, nex::DeclId item,
     ASSERT_NE(declared, nullptr);
     const auto members = tree.list(tree.struct_decl(*declared).members);
     ASSERT_EQ(members.size(), expected.size());
-    for (std::size_t index = 0; index < members.size(); ++index) {
-        const auto* method = std::get_if<nex::MethodDecl>(&tree.member(members[index]).data);
+    for (const auto [member, receiver] : std::views::zip(members, expected)) {
+        const auto* method = std::get_if<nex::MethodDecl>(&tree.member(member).data);
         ASSERT_NE(method, nullptr);
-        EXPECT_EQ(method->receiver, expected[index]);
+        EXPECT_EQ(method->receiver, receiver);
     }
 }
 
@@ -969,8 +970,8 @@ void expect_interface_receivers(const nex::SyntaxTree& tree, nex::DeclId item,
     ASSERT_NE(declared, nullptr);
     const auto sigs = tree.list(tree.interface_decl(*declared).sigs);
     ASSERT_EQ(sigs.size(), expected.size());
-    for (std::size_t index = 0; index < sigs.size(); ++index) {
-        EXPECT_EQ(tree.sig(sigs[index]).data.receiver, expected[index]);
+    for (const auto [sig, receiver] : std::views::zip(sigs, expected)) {
+        EXPECT_EQ(tree.sig(sig).data.receiver, receiver);
     }
 }
 
@@ -1049,7 +1050,7 @@ TEST(DeclarationTree, DeclarationOfAndAttributesOfHideTheWrapper) {
 void expect_alone(const std::array<std::string_view, 4>& programs) {
     for (const std::string_view program : programs) {
         SCOPED_TRACE(std::string{program});
-        expect_malformed_token_alone(std::string{program});
+        expect_malformed_token_alone(program);
     }
 }
 

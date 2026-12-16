@@ -188,7 +188,7 @@ void sort_unique(std::vector<std::uint32_t>& values) {
     values.erase(duplicates.begin(), values.end());
 }
 
-[[nodiscard]] bool is_break_or_end(nex::TokenKind kind) noexcept {
+[[nodiscard]] constexpr bool is_break_or_end(nex::TokenKind kind) noexcept {
     return kind == nex::TokenKind::nl || kind == nex::TokenKind::eof;
 }
 
@@ -212,7 +212,7 @@ void sort_unique(std::vector<std::uint32_t>& values) {
     return offsets;
 }
 
-[[nodiscard]] bool has_offset(const std::vector<std::uint32_t>& sorted, std::uint32_t offset) {
+[[nodiscard]] bool has_offset(std::span<const std::uint32_t> sorted, std::uint32_t offset) {
     return std::ranges::binary_search(sorted, offset);
 }
 

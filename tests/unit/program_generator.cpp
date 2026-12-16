@@ -108,7 +108,7 @@ constexpr auto kContinuation = std::to_array<std::string_view>(
     return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
 }
 
-[[nodiscard]] bool is_continuation(std::string_view token) {
+[[nodiscard]] constexpr bool is_continuation(std::string_view token) noexcept {
     return std::ranges::contains(kContinuation, token);
 }
 
@@ -188,7 +188,7 @@ public:
         count_token(counter_, text);
         // A dot after a number would join it, as in 1.5, so it keeps its white space.
         const bool dot_after_digit =
-            text.front() == '.' && !previous_.empty() && is_digit(previous_.front());
+            text.starts_with('.') && !previous_.empty() && is_digit(previous_.front());
         if (at_line_start_) {
             indent();
         } else if (!out_.empty() && (!glued || dot_after_digit)) {

@@ -29,6 +29,7 @@
 #include <iterator>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -126,8 +127,8 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
 }
 
 // The names in one list and not in the other, as a message. Empty when the lists are equal.
-[[nodiscard]] std::string difference_of(const std::vector<ReferenceProduction>& reference,
-                                        const std::vector<ReferenceProduction>& table) {
+[[nodiscard]] std::string difference_of(std::span<const ReferenceProduction> reference,
+                                        std::span<const ReferenceProduction> table) {
     std::string message;
     for (const ReferenceProduction& production : reference) {
         if (!std::ranges::contains(table, production)) {
@@ -157,11 +158,11 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
 
 // The kinds as a list of their numbers in the enumeration (token.hpp has no names), for a failure
 // message.
-[[nodiscard]] std::string kinds_text(const std::vector<nex::TokenKind>& kinds) {
+[[nodiscard]] std::string kinds_text(std::span<const nex::TokenKind> kinds) {
     std::string text = "[";
     for (const nex::TokenKind kind : kinds) {
         text += text.size() > 1 ? ", " : "";
-        text += std::to_string(std::to_underlying(kind));
+        text += std::format("{}", std::to_underlying(kind));
     }
     return text + "]";
 }
@@ -254,7 +255,7 @@ constexpr std::string_view kSyntacticHeading = "### Syntactic grammar";
     return {};
 }
 
-[[nodiscard]] std::string joined(const std::vector<std::string>& problems) {
+[[nodiscard]] std::string joined(std::span<const std::string> problems) {
     std::string text;
     for (const std::string& problem : problems) {
         text += problem + "\n";
@@ -280,8 +281,8 @@ TEST(GrammarExamples, TheProductionsAreTheOnesTheReferenceDefines) {
     EXPECT_EQ(difference_of(defined, table_productions()), "");
     std::set<std::string> distinct;
     for (const ReferenceProduction& production : defined) {
-        EXPECT_TRUE(distinct.insert(production.name).second)
-            << production.name << " is defined twice";
+        const auto [position, inserted] = distinct.insert(production.name);
+        EXPECT_TRUE(inserted) << production.name << " is defined twice";
     }
 }
 
@@ -394,11 +395,11 @@ TEST(GrammarHarness, ATokenListThatDiffersIsNamedInBothLists) {
         Production::ident, "a b", {nex::TokenKind::ident, nex::TokenKind::int_lit});
     const std::vector<std::string> problems = example_problems(wrong, nex_test::kForms[0]);
     ASSERT_EQ(problems.size(), 1U);
-    const auto ident = std::to_string(std::to_underlying(nex::TokenKind::ident));
-    const auto int_lit = std::to_string(std::to_underlying(nex::TokenKind::int_lit));
-    EXPECT_NE(problems.front().find("got [" + ident + ", " + ident + "]"), std::string::npos)
+    const auto ident = std::to_underlying(nex::TokenKind::ident);
+    const auto int_lit = std::to_underlying(nex::TokenKind::int_lit);
+    EXPECT_TRUE(problems.front().contains(std::format("got [{}, {}]", ident, ident)))
         << problems.front();
-    EXPECT_NE(problems.front().find("expected [" + ident + ", " + int_lit + "]"), std::string::npos)
+    EXPECT_TRUE(problems.front().contains(std::format("expected [{}, {}]", ident, int_lit)))
         << problems.front();
 }
 
