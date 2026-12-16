@@ -85,7 +85,7 @@ Slice 3 built the tree and the parser (`compiler/frontend/syntax.hpp`, `parser.h
 
 **`misc-no-recursion`.** `.clang-tidy` enables `misc-*`, which includes `misc-no-recursion`. Recursive descent is the architecture, so each recursive function of `parser.cpp` carries `// NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard` on the line before it, and the row is listed in [cpp-style](contracts/cpp-style.md#nolint-in-use). The check reports every function of a recursive cycle at its definition, and nowhere else, so every function of a cycle needs the comment, whether or not it takes a guard itself. The test walkers are iterative.
 
-The decisions behind this section (the tree storage and its numbers, the 8-byte spans, rule R, the shared depth counter and the stack margin, the recovery rules, the rescan costs and the diagnostic limit) are recorded in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md), which is proposed and awaits the maintainer.
+The decisions behind this section (the tree storage and its numbers, the 8-byte spans, rule R, the shared depth counter and the stack margin, the recovery rules, the rescan costs and the diagnostic limit) are recorded in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md), which the maintainer accepted on 16 December 2026.
 
 ## Toolchain
 

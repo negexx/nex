@@ -1,6 +1,6 @@
 # 0010 · Syntax tree, recovery and bounded diagnostics
 
-**Proposed** · 16 December 2026 · Slice 3, lexer and parser
+**Accepted** · 16 December 2026 · Slice 3, lexer and parser
 
 This record fixes the decisions that slice 3 took inside the approved [spec, revision 5](../specs/2026-12-14-slice-3-lexer-parser.md) and the [architecture review](../plans/slice-3-architecture-review.md): the tree, the recovery rules, the depth limit and the diagnostic limit. It amends [ADR 0005](0005-statement-continuation.md) for invalid input (rule R). Every number comes from the slice 3 ledger, [docs/plans/slice-3-lexer-parser.progress.md](../plans/slice-3-lexer-parser.progress.md), and names its preset or library build where the ledger does. The frontend is a syntax checker: there is no name resolution, no semantic check and no compiler, and no number here is a compiler benchmark.
 
