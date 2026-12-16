@@ -12,8 +12,10 @@
 #include "frontend/token.hpp"
 #include "frontend/tree_storage.hpp"
 #include "parse_fixture.hpp"
+#include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
+#include "syntax_check.hpp"
 
 #include <gtest/gtest.h>
 
@@ -1412,6 +1414,29 @@ TEST(SyntaxTree, EachCategoryHasItsOwnIndexSpace) {
     EXPECT_FALSE(tree.contains(DeclId{.index = 1}));
 }
 
+// The problems that validate_syntax finds in a tree built by hand, over the text of the fixture and
+// for the file that the tree is for. Empty means the tree is valid. A hand-built tree gets the same
+// check as a parse (parse_checked), so that no tree built here goes unchecked.
+[[nodiscard]] std::vector<std::string> hand_built_problems(const nex_test::Fixture& fixture,
+                                                           nex::FileId file,
+                                                           const nex::SyntaxTree& tree) {
+    const std::string_view text = fixture.map.text(fixture.id).value();
+    const std::vector<nex::Token> tokens = nex::lex(fixture.map, fixture.id).value().tokens;
+    return nex_test::validate_syntax(tree, text, tokens, file);
+}
+
+// A hand-built tree that is valid for the fixture's file: the validator finds no problem.
+void expect_hand_built_valid(const nex_test::Fixture& fixture, const nex::SyntaxTree& tree) {
+    nex_test::expect_no_problems(hand_built_problems(fixture, fixture.id, tree));
+}
+
+// A hand-built tree that is invalid on purpose: the validator finds at least one problem. The test
+// beside each call says why the tree is invalid.
+void expect_hand_built_refused(const nex_test::Fixture& fixture, const nex::SyntaxTree& tree) {
+    EXPECT_FALSE(hand_built_problems(fixture, fixture.id, tree).empty())
+        << "the validator accepts a tree that is built to be invalid";
+}
+
 TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
     const Parsed parsed = parse_checked("");
     nex::SyntaxTree tree{parsed.fixture.id};
@@ -1428,6 +1453,10 @@ TEST(SyntaxTree, ATreeCanBeBuiltByHandAndCopied) {
     ASSERT_EQ(tree.items().size(), 1U);
     EXPECT_EQ(tree.items()[0], error);
     EXPECT_EQ(copy.items().size(), 0U);
+    // Invalid on purpose: the literal is not reached from items(), and the error declaration covers
+    // no byte, which an error node must. The copy holds the literal alone, which is not reached.
+    expect_hand_built_refused(parsed.fixture, tree);
+    expect_hand_built_refused(parsed.fixture, copy);
 }
 
 // Adds count nodes of every category to a tree, each category a different count, so that a rollback
@@ -1511,6 +1540,8 @@ TEST(SyntaxTree, RollbackTruncatesEveryArenaToItsMark) {
     EXPECT_EQ(tree.add(nex::FnDecl{}), nex::FnId{.index = 2});
     // A rollback to the present is nothing.
     EXPECT_EQ(tree.rollback(tree.mark()), 0U);
+    // Invalid on purpose: the nodes have made-up spans, and no node is reached from items().
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 TEST(SyntaxTree, ARollbackToAMarkAheadOfAnArenaLeavesThatArenaAlone) {
@@ -1537,6 +1568,8 @@ TEST(SyntaxTree, ARollbackToAMarkAheadOfAnArenaLeavesThatArenaAlone) {
               3U);
     expect_counts(tree,
                   Counts{.decls = 2, .fns = 2, .stmts = 1, .exprs = 2, .types = 0, .patterns = 2});
+    // Invalid on purpose: the nodes have made-up spans, and no node is reached from items().
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItStale) {
@@ -1612,6 +1645,14 @@ TEST(SyntaxTree, AHandBuiltTreeReadsBackTheSpansItStoresWithItsOwnFileId) {
     // The file is the tree's, so a copy of the tree reads the same spans.
     const nex::SyntaxTree copy = tree;
     EXPECT_EQ(copy.span(copy.expr(member).span).file, file);
+    // Invalid on purpose: the spans are made up (no span lies in the empty text), and no node is
+    // reached from items(). The tree names a file that no map holds, so the validator is given that
+    // file with the smallest source, the empty text, and it refuses both the tree and its copy.
+    const nex_test::Fixture no_text = nex_test::make_fixture("");
+    EXPECT_FALSE(hand_built_problems(no_text, file, tree).empty())
+        << "the validator accepts a tree that is built to be invalid";
+    EXPECT_FALSE(hand_built_problems(no_text, file, copy).empty())
+        << "the validator accepts a tree that is built to be invalid";
 }
 
 TEST(SyntaxTree, ParseOfAStaleOrUnknownIdIsTheSourceError) {
@@ -1756,6 +1797,9 @@ TEST(SyntaxTreeLists, AListCanBePlantedByHandAndKeepsItsOrder) {
     EXPECT_TRUE(reads_as(tree, planted, material));
     // The lists are not nodes.
     EXPECT_EQ(tree.node_count(), 0U);
+    // Invalid on purpose: no node names the lists, and their spans and types lie outside the text
+    // and the tree, so each element is named by no node.
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 // Two kinds of list that hold the same element type with the same codec are two handle types, each
@@ -1814,6 +1858,8 @@ TEST(SyntaxTreeLists, EveryPoolOfTheTreeRollsBack) {
     EXPECT_EQ(tree.rollback(before), 0U);
     EXPECT_EQ(tree.mark(), before);
     EXPECT_TRUE(Every::none_contained(tree, handles));
+    // The rollback leaves the empty tree, the one that a parse of the empty text gives: valid.
+    expect_hand_built_valid(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, AnEmptyListIsAListThatNeedsNoStorage) {
@@ -1826,6 +1872,8 @@ TEST(SyntaxTreeLists, AnEmptyListIsAListThatNeedsNoStorage) {
     EXPECT_EQ(tree.mark(), empty);
     // The empty list is the default handle, and every node that has none holds it.
     EXPECT_EQ(none, nex::TypeListId{});
+    // The tree holds no node and no list storage: the empty tree, which is valid.
+    expect_hand_built_valid(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, TheOffsetsOfAListSurviveItsLocalForm) {
@@ -1845,6 +1893,8 @@ TEST(SyntaxTreeLists, TheOffsetsOfAListSurviveItsLocalForm) {
     const nex::ImportItemListId item_list = tree.add_list<nex::ImportItemKind>(items);
     EXPECT_TRUE(std::ranges::equal(tree.list(segment_list), names, same_span));
     EXPECT_TRUE(std::ranges::equal(tree.list(item_list), items, same_item));
+    // Invalid on purpose: no node names the lists, and their offsets lie past the empty text.
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, TheViewOfSegmentsIsARandomAccessRangeOfSpans) {
@@ -1942,6 +1992,10 @@ TEST(SyntaxTreeLists, ANodePlantedWithHandlesReadsThemBackThroughTheTree) {
     // A copy of the tree keeps its own lists.
     const nex::SyntaxTree copy = tree;
     EXPECT_TRUE(reads_as(copy, planted, material_of(copy)));
+    // Invalid on purpose: the type is not reached from items(), so no reached node names its
+    // lists, and its spans lie past the empty text. The copy is refused for the same reasons.
+    expect_hand_built_refused(parsed.fixture, tree);
+    expect_hand_built_refused(parsed.fixture, copy);
 }
 
 TEST(SyntaxTreeLists, RollbackRemovesTheListsOfTheRolledBackRegion) {
@@ -1961,6 +2015,8 @@ TEST(SyntaxTreeLists, RollbackRemovesTheListsOfTheRolledBackRegion) {
     EXPECT_TRUE(contains_all(tree, kept));
     EXPECT_TRUE(reads_as(tree, kept, material));
     EXPECT_EQ(tree.mark(), mark);
+    // Invalid on purpose: the kept lists are named by no node, and their spans lie past the text.
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, TheHandlesAboveTheMarkAreMadeAgainAfterARollback) {
@@ -1978,6 +2034,8 @@ TEST(SyntaxTreeLists, TheHandlesAboveTheMarkAreMadeAgainAfterARollback) {
     // A rollback to the present removes nothing, not even a list.
     EXPECT_EQ(tree.rollback(tree.mark()), 0U);
     EXPECT_TRUE(contains_all(tree, again));
+    // Invalid on purpose: no node names the lists, so each element is named by no node.
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, ARollbackOfListsAloneRemovesNoNode) {
@@ -1988,6 +2046,8 @@ TEST(SyntaxTreeLists, ARollbackOfListsAloneRemovesNoNode) {
     ASSERT_TRUE(contains_all(tree, lone));
     EXPECT_EQ(tree.rollback(before), 0U);
     EXPECT_TRUE(contains_none(tree, lone));
+    // The rollback took the lists back, so the tree is the empty tree again: valid.
+    expect_hand_built_valid(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, ARollbackToAMarkAheadOfAListStorageLeavesThatStorageAlone) {
@@ -2003,6 +2063,8 @@ TEST(SyntaxTreeLists, ARollbackToAMarkAheadOfAListStorageLeavesThatStorageAlone)
     EXPECT_EQ(tree.rollback(stale), 0U);
     EXPECT_TRUE(contains_none(tree, first));
     EXPECT_EQ(tree.mark(), nex::SyntaxTree::Mark{});
+    // Every list storage is back to empty: the empty tree, which is valid.
+    expect_hand_built_valid(parsed.fixture, tree);
 }
 
 TEST(SyntaxTreeLists, ARollbackGoesBackInOneListStorageWhileAnotherIsClamped) {
@@ -2016,6 +2078,8 @@ TEST(SyntaxTreeLists, ARollbackGoesBackInOneListStorageWhileAnotherIsClamped) {
     EXPECT_FALSE(tree.contains(planted.segments));
     EXPECT_TRUE(tree.contains(planted.types));
     EXPECT_TRUE(tree.contains(planted.items));
+    // Invalid on purpose: the types and the items are lists that no node names.
+    expect_hand_built_refused(parsed.fixture, tree);
 }
 
 TEST(Parser, TheListsOfAFailedItemAreRolledBackWithItsNodes) {
