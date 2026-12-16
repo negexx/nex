@@ -27,8 +27,6 @@
 
 namespace {
 
-using nex_test::range_in;
-
 // One text with every declaration node: an attributed struct (a conformance, a field with a
 // default, an attributed method), an enum, an interface and an impl.
 constexpr std::string_view kText = "@a(b.c, 1, \"s\")\n"
@@ -72,8 +70,8 @@ public:
 
     // The span of a needle, from its occurrence to the end of the first end needle after it (or of
     // the needle itself).
-    [[nodiscard]] nex::LocalSpan at(std::string_view begin, std::size_t occurrence = 0,
-                                    std::string_view end = {}) const {
+    [[nodiscard]] static nex::LocalSpan at(std::string_view begin, std::size_t occurrence = 0,
+                                           std::string_view end = {}) {
         const std::uint32_t first = offset_of_needle(begin, occurrence);
         const std::string_view last = end.empty() ? begin : end;
         const std::size_t stop = kText.find(last, first) + last.size();
@@ -81,8 +79,8 @@ public:
     }
 
     // The span of `length` bytes that start `shift` bytes into an occurrence of a needle.
-    [[nodiscard]] nex::LocalSpan part(std::string_view needle, std::uint32_t shift,
-                                      std::uint32_t length, std::size_t occurrence = 0) const {
+    [[nodiscard]] static nex::LocalSpan part(std::string_view needle, std::uint32_t shift,
+                                             std::uint32_t length, std::size_t occurrence = 0) {
         const std::uint32_t first = offset_of_needle(needle, occurrence) + shift;
         return nex::LocalSpan{.begin = first, .end = first + length};
     }

@@ -1349,6 +1349,14 @@ TEST(SyntaxTree, ATreeFromAReplacedRevisionReportsTheOldFileIdAndTheMapCallsItSt
     EXPECT_EQ(again.tree.file(), second);
 }
 
+// A Span with the FileId and the offsets that a test expects.
+void expect_span_is(const nex::Span& span, nex::FileId file, std::uint32_t begin,
+                    std::uint32_t end) {
+    EXPECT_EQ(span.file, file);
+    EXPECT_EQ(span.begin, begin);
+    EXPECT_EQ(span.end, end);
+}
+
 // A node, a name in a payload and a segment of a path read back as Spans that carry the FileId of
 // the tree: its index and its revision, which is not 1 here.
 TEST(SyntaxTree, TheSpansOfATreeOfALaterRevisionCarryItsFileIdAndItsRevision) {
@@ -1360,16 +1368,10 @@ TEST(SyntaxTree, TheSpansOfATreeOfALaterRevisionCarryItsFileIdAndItsRevision) {
     const nex::SyntaxTree& tree = result.tree;
     ASSERT_EQ(tree.file(), second);
     const nex::DeclNode& node = tree.decl(tree.items()[0]);
-    const nex::Span whole = tree.span(node.span);
-    EXPECT_EQ(whole.file, second);
-    EXPECT_EQ(whole.begin, 0U);
-    EXPECT_EQ(whole.end, 15U);
+    expect_span_is(tree.span(node.span), second, 0U, 15U);
     const auto& import = std::get<nex::ImportDecl>(node.data);
     const auto& alias = std::get<nex::ImportAlias>(import.tail);
-    const nex::Span name = tree.span(alias.name);
-    EXPECT_EQ(name.file, second);
-    EXPECT_EQ(name.begin, 14U);
-    EXPECT_EQ(name.end, 15U);
+    expect_span_is(tree.span(alias.name), second, 14U, 15U);
     for (const nex::Span segment : tree.list(import.path.segments)) {
         EXPECT_EQ(segment.file, second);
     }
