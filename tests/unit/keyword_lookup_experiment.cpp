@@ -357,8 +357,13 @@ template <typename Classify>
 [[nodiscard]] double megabytes_per_second(std::string_view text, Classify classify,
                                           std::uint64_t& checksum) {
     const nex_test::Clock::time_point start = nex_test::Clock::now();
-    checksum += scan_names(text, classify);
+    const std::uint64_t sum = scan_names(text, classify);
+    // The sum is written to a volatile before the clock stops: a compiler may otherwise move a pure
+    // scan past the second reading of the clock (g++ did, and timed the floor at zero).
+    const volatile std::uint64_t observed = sum;
+    static_cast<void>(observed);
     const nex_test::Clock::time_point stop = nex_test::Clock::now();
+    checksum += sum;
     const double seconds = nex_test::milliseconds_between(start, stop) / 1000.0;
     return static_cast<double>(text.size()) / (1024.0 * 1024.0) / seconds;
 }
