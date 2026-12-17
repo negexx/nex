@@ -222,7 +222,7 @@ Importing or re-exporting an item creates another binding to the same declaratio
 
 - A module, for its functions, types, constants, aliases, interfaces and imports. An import and a declaration of the same name conflict, and so do two imports that bind the same name.
 - A block, for its `let`, `var` and `const` bindings. The outermost block of a function body also holds the function's parameters, so a body-level `let`, `var` or `const` that reuses a parameter's name is a conflict, reported at the later declaration, which is the binding. A nested block may shadow an outer name, a parameter included, and that is not a conflict.
-- One declaration, for the parameters of a function (two parameters with one name), its generic parameters and the bindings of one pattern.
+- One declaration, for the parameters of a function (two parameters with one name), the generic parameters of a function, a struct or an enum, and the bindings of one pattern.
 - One type, for its members: fields, enum cases, the methods of its body and the methods of every `impl` for it in the package, in one namespace. So a field and a method cannot share a name, and two files cannot both add `show` to one type. Across files the second is the later one by module path. An `impl` whose target has type arguments, such as `Box<u8>`, or is an array type, stays outside this namespace, because two instantiations may each have a `show`. The signatures of an interface form its own member namespace.
 
 Functions are not overloaded, so a second `parse` with other parameters is a duplicate. The same name in two modules is not.
@@ -2039,7 +2039,7 @@ fn keep(input: View<u8>, take packet: Buffer<u8>) -> usize {
 
 ### Unresolved names
 
-**Core.** Every name must resolve to a declaration before it is used: a variable, a parameter, a function, a type, an enum case, a field, a module member, an import and an attribute. A name that does not resolve is rejected (NX0301), reported at the line of its first mention. A `static fn` called through a value, as in `file.open(path)`, is the same error. See [name lookup](#name-lookup) and [names usable without an import](#names-usable-without-an-import).
+**Core.** Every name must resolve to a declaration before it is used: a variable, a parameter, a function, a type, an enum case, a field, a module member, an import and an attribute. A name that does not resolve is rejected (NX0301), reported at the line of its first mention. A checker reports a name that is missing from one place once in each module: the bare-name lookup is one place, and so is each module or type whose member is missing. A `static fn` called through a value, as in `file.open(path)`, is the same error. See [name lookup](#name-lookup) and [names usable without an import](#names-usable-without-an-import).
 
 ```text
 fn size(input: View<u8>) -> usize {

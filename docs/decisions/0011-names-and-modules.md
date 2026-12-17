@@ -4,6 +4,14 @@
 
 This record fixes the decisions that slice 4 took inside the approved [spec](../specs/2026-12-17-slice-4-names-modules.md) and [plan](../plans/2026-12-17-slice-4-names-modules.md), and the behaviour found while building it. It describes the code of the slice. `nex check` now checks syntax and names. There is no type checker, no ownership checker and no code generation, and nothing here is a benchmark.
 
+The code departs from the spec in these places, and accepting this record accepts them:
+
+- The table of built-in names has no receiver or parameter modes and no parameter types, although the spec says that the declared modes are those of the appendix (Consequences).
+- Some inferred constants stay without a known type, although the spec's list gives them one (decision 8).
+- A member of a value of interface type is deferred, although the type is known, and so is a generic parameter used as a value, which the spec's order of lookup would leave unresolved (D7 and D3).
+- An `impl` for an array type stays outside the member namespace, as one with type arguments does (decision 5).
+- The separators at the end of the path argument are not repeated in the path of a diagnostic (decision 10).
+
 ## Context
 
 The [language reference](../language/reference.md) says what names mean, but it is silent on several points: module file names, what a bare name finds in a method, who owns a member name, where an import cycle with several rings is reported, and what a checker does when it cannot yet know a type. Slice 4 had to answer all of them without giving a diagnostic on a valid program.
@@ -28,7 +36,7 @@ IDs are dense indices, never pointers into storage that grows. The output does n
 
 **Context.** A package needs an identity and a source root. A full TOML reader would be a third-party dependency.
 
-**Decision.** `nex.toml` accepts blank lines, comments, the `[package]` table and the keys `name` and `source` with a quoted string and no backslash. A comment may follow `[package]`. Everything else is NX0003. The grammar and every error are in the [package manifest contract](../contracts/package-manifest.md). A directory without `nex.toml` but with `src/` is an unnamed package, which is the shape of the corpus cases. A `nex.toml` counts only when it is a regular file (or a link to one). A directory with that name is ignored.
+**Decision.** `nex.toml` accepts blank lines, comments, the `[package]` table and the keys `name` and `source` with a quoted string and no backslash. A comment may follow `[package]`. Everything else is NX0003. The grammar and every error are in the [package manifest contract](../contracts/package-manifest.md). A directory without `nex.toml` but with `src/` is an unnamed package, which is the shape of the corpus cases. A `nex.toml` that exists and is not a regular file (or a link to one), such as a directory with that name, is NX0003 at its path: the directory is meant as a package with a manifest, so it is not read as one without.
 
 **Consequences.** `name` is required and checked, but nothing uses it yet. Dependencies and `nex.lock` belong to slice 14.
 
@@ -65,7 +73,9 @@ In a method with a receiver of an `impl` whose target does not resolve, the fiel
 
 An `impl` whose target has type arguments, such as `Box<u8>`, or is an array type, stays outside the namespace. Its methods are not checked for duplicates. A member that only such an `impl` supplies is deferred (slice 6). "Only" is meant strictly: a private field or a `static fn` of the type wins over a method of the same name from a generic `impl`. So `b.show()` is NX0302 when `show` is a private field of another file, and NX0301 when `show` is a `static fn`.
 
-**Consequences.** Two files cannot both add `show` to one concrete type. One limit is left: type arguments written on an intermediate alias (`type A = Box`, `type B = A<u8>`, `type C = B`, then `impl I for C`) are not seen, so those methods join the namespace of `Box`.
+The target is read through its aliases: type arguments written on any link of the chain count (`type A = Box`, `type B = A<u8>`, `type C = B`, then `impl I for C`).
+
+**Consequences.** Two files cannot both add `show` to one concrete type.
 
 ### 6. Imports, re-exports and failed bindings
 
@@ -127,7 +137,11 @@ An unknown member of a built-in **value** is NX0301. An attribute other than `re
 
 **Decision.** The check reads the package, parses every module, collects declarations, resolves imports and cycles, then signatures, then bodies. A read or manifest error stops before parsing. A lexical or syntax error in any file stops before names. An error in a function header or in a field or payload type stops before the bodies (the reference's [rejected signature](../language/reference.md#one-diagnostic-per-program)).
 
-`--max-errors` limits lexical and syntax diagnostics for each file, and semantic diagnostics once for the package. The diagnostics of reading the package are not limited.
+**One NX0301 for each missing name.** A module reports each spelling that is missing from one place once, at its first mention in source order. A place is the bare-name lookup, which expression and type positions share; one module or type whose member is missing; the attributes; or the module paths of the package. So one member missing from two types is two diagnostics, and two modules that miss one name give one each. Every later mention still has the outcome failed, and a later mention in a signature still stops the check before the bodies. NX0302 and a name of the wrong kind ("is not a type") are reported at each use.
+
+`--max-errors` limits lexical and syntax diagnostics for each file, and semantic diagnostics once for the package, counted after the repeats of a missing name are dropped. The diagnostics of reading the package are not limited.
+
+The path of a diagnostic in a package is the argument without the `/` and `\` at its end, `/`, and the path inside the package. A root (`/`, `C:\`) keeps its one separator.
 
 `--emit=interface` and `--emit=deps` print only when there is no error. Neither is a stable format. In the interface, attributes are not printed, and an array length is printed as written, so a length on several lines keeps its line breaks. An `impl` for a public type written through a private alias prints the alias name.
 

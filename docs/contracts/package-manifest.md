@@ -11,7 +11,7 @@ Status: stable interface, added with slice 4. It fixes what `nex check` accepts 
 | A directory without `nex.toml` but with a directory `src/` | An unnamed package with source root `src` |
 | Any other directory | NX0003 |
 
-`nex.toml` counts only when it is a regular file or a link to one. Anything else with that name is ignored.
+`nex.toml` must be a regular file or a link to one. Anything else with that name, such as a directory, is NX0003.
 
 ## `nex.toml`
 
@@ -54,6 +54,7 @@ One NX0003 ends the check: nothing else is read or parsed. A wrong line is repor
 | A `name` that is not an identifier | That line |
 | A `source` that breaks the rule above | That line |
 | No `name`, for example an empty file or no `[package]` | `<path>/nex.toml`, no range |
+| `nex.toml` exists and is not a regular file, for example a directory | `<path>/nex.toml`, no range |
 | A directory with neither `nex.toml` nor `src/` | `<path>`, no range |
 | A source root that does not exist or is not a directory | `<path>/<source>`, no range |
 | A source root with no `.nex` file under it | `<path>/<source>`, no range |
@@ -66,4 +67,4 @@ Every file under the source root whose name ends in `.nex` (lower case) is a sou
 
 The module path is the file's path from the source root without `.nex`, with `.` for `/`: `network/http.nex` is module `network.http`. Every segment must be an ASCII identifier that is not a keyword or a reserved word, and not `_`. A file whose path breaks this is NX0306, located at `<path>/<source>/<file>` with no range. Every such file is reported, together with the files that cannot be read, in byte order of their paths, and then the check stops before parsing.
 
-A diagnostic in a package file has the path `<path>/<source>/<file>`, with `/`.
+A diagnostic in a package file has the path `<path>/<source>/<file>`, with `/`. In every path of this contract that begins with `<path>/`, the `/` and `\` at the end of the argument are not repeated: `pkg/` gives `pkg/nex.toml`. A root such as `/` or `C:\` keeps its one separator.

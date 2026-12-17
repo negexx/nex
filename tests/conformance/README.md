@@ -1,6 +1,6 @@
 # Conformance corpus
 
-Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker validates the corpus format only. No Nex compiler exists, so no compiler has checked any program in this corpus.
+Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker `corpus_lint` validates the corpus format only. Since slice 4, `nex check` also runs on every case (the `nex_corpus_*` tests) and checks its syntax and its names, not its types: a case that expects a type, ownership or other later code is only shown to be clean of syntax and name errors. There is no type checker and no working Nex compiler.
 
 - Format: [conformance-corpus.md](../../docs/contracts/conformance-corpus.md)
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
