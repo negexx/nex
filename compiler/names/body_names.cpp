@@ -175,8 +175,10 @@ Outcome BodyWalker::next_name(std::optional<SymbolId> before, Span name, Role ro
     }
     if (const std::optional<SymbolId> type = unaliased(context, *before)) {
         const SymbolKind kind = symbol(context.result, *type).kind;
+        // An interface named as a type has its signatures as members, like any other type. Only a
+        // value of interface type defers its members (lookup_value_member).
         if (kind == SymbolKind::struct_type || kind == SymbolKind::enum_type ||
-            kind == SymbolKind::builtin_type) {
+            kind == SymbolKind::interface || kind == SymbolKind::builtin_type) {
             return type_member(*type, name, role);
         }
     }

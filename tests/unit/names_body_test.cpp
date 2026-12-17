@@ -441,6 +441,133 @@ TEST(NamesBodies, TypeMembers) {
     EXPECT_EQ(deferred_reason(checked, "main", "max"), DeferReason::library_member);
 }
 
+// ----- An interface used as a type receiver -----
+
+namespace {
+
+[[nodiscard]] bool failed(const Checked& checked, std::string_view module, std::string_view needle,
+                          std::size_t occurrence = 0) {
+    return std::holds_alternative<nex::names::Failed>(
+        use_of(checked, module, needle, occurrence).outcome);
+}
+
+}  // namespace
+
+TEST(NamesBodies, MissingMemberOnAnInterfaceTypeIsNx0301) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    I.nope()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 5)});
+    EXPECT_TRUE(failed(checked, "main", "nope"));
+    // The interface itself is the type that the path names.
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "I", 1)).kind, SymbolKind::interface);
+}
+
+TEST(NamesBodies, InstanceSignatureThroughAnInterfaceTypeNeedsAValue) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    I.run()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 5)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    EXPECT_NE(checked.resolution.diagnostics.front().message.find("needs a value of type"),
+              std::string::npos);
+    EXPECT_TRUE(failed(checked, "main", "run", 1));
+}
+
+TEST(NamesBodies, StaticSignatureOfAnInterfaceTypeResolves) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "    static fn make() -> u8\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    I.make()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    const Symbol& made = resolved(checked, use_of(checked, "main", "make", 1));
+    EXPECT_EQ(made.kind, SymbolKind::method);
+    EXPECT_TRUE(made.is_static);
+    EXPECT_EQ(line_of(checked, made), 3U);
+}
+
+TEST(NamesBodies, InterfaceTypeThroughAnAliasGetsTypeMemberLookup) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "    static fn make() -> u8\n"
+                                      "}\n"
+                                      "type Alias = I\n"
+                                      "type Loop = Back\n"
+                                      "type Back = Loop\n"
+                                      "fn f() {\n"
+                                      "    Alias.make()\n"
+                                      "    Alias.nope()\n"
+                                      "    Alias.run()\n"
+                                      "    Loop.anything()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 10), unresolved("main", 11)}));
+    EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make", 1)).is_static);
+    EXPECT_TRUE(failed(checked, "main", "nope"));
+    EXPECT_TRUE(failed(checked, "main", "run", 1));
+    // An alias cycle is not an interface: the retained deferral.
+    EXPECT_EQ(deferred_reason(checked, "main", "anything"), DeferReason::unknown_receiver);
+}
+
+TEST(NamesBodies, ImportedInterfaceTypeGetsTypeMemberLookup) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import api.{I}\n"
+                                            "fn f() {\n"
+                                            "    I.make()\n"
+                                            "    I.nope()\n"
+                                            "    I.run()\n"
+                                            "    I.hidden()\n"
+                                            "}\n"},
+                                   {.path = "api",
+                                    .text = "pub interface I {\n"
+                                            "    fn run()\n"
+                                            "    static fn make() -> u8\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("main", 4), unresolved("main", 5), unresolved("main", 6)}));
+    EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make")).is_static);
+    EXPECT_TRUE(failed(checked, "main", "nope"));
+    EXPECT_TRUE(failed(checked, "main", "run"));
+    EXPECT_TRUE(failed(checked, "main", "hidden"));
+}
+
+TEST(NamesBodies, InterfaceTypeThroughAModulePathGetsTypeMemberLookup) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import api\n"
+                                            "fn f() {\n"
+                                            "    api.I.make()\n"
+                                            "    api.I.nope()\n"
+                                            "}\n"},
+                                   {.path = "api",
+                                    .text = "pub interface I {\n"
+                                            "    static fn make() -> u8\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 4)});
+    EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make")).is_static);
+}
+
+TEST(NamesBodies, InterfaceValueMembersStayDeferred) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "    static fn make() -> u8\n"
+                                      "}\n"
+                                      "fn f(x: I) {\n"
+                                      "    x.run()\n"
+                                      "    x.nope()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "run", 1), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "nope"), DeferReason::unknown_receiver);
+}
+
 TEST(NamesBodies, PrivateStaticMethodOfAnotherModuleIsNx0302) {
     const Checked checked = check({{.path = "main",
                                     .text = "import s.{S}\n"

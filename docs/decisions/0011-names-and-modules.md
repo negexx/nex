@@ -8,7 +8,7 @@ The code departs from the spec in these places, and accepting this record accept
 
 - The table of built-in names has no receiver or parameter modes and no parameter types, although the spec says that the declared modes are those of the appendix (Consequences).
 - Some inferred constants stay without a known type, although the spec's list gives them one (decision 8).
-- A member of a value of interface type is deferred, although the type is known, and so is a generic parameter used as a value, which the spec's order of lookup would leave unresolved (D7 and D3).
+- A member of a value of interface type (not an interface named as a type) is deferred, although the type is known, and so is a generic parameter used as a value, which the spec's order of lookup would leave unresolved (D7 and D3).
 - An `impl` for an array type stays outside the member namespace, as one with type arguments does (decision 5).
 - The separators at the end of the path argument are not repeated in the path of a diagnostic (decision 10).
 
@@ -155,7 +155,7 @@ The path of a diagnostic in a package is the argument without the `/` and `\` at
 | D4 | A constraint, a conformance or the interface of an `impl` must name an interface or a built-in constraint. Another kind is deferred (`wrong_kind`), an absent name is NX0301 |
 | D5 | Struct literal paths and case-pattern paths are type positions. A generic parameter there is deferred (`generic_type`). A literal path that is no struct is deferred (`wrong_kind`) |
 | D6 | On a built-in type name, a static member and a case resolve, a described instance member (`str.len`) is NX0301, and an undescribed member is deferred (`library_member`) |
-| D7 | A repeated signature name in an interface is NX0303. A value of interface type defers its members |
+| D7 | A repeated signature name in an interface is NX0303. A value of interface type defers its members; an interface named as a type receiver (`I.name`) has its signatures as members like any other type: a `static fn` resolves, any other name is NX0301 |
 | D8 | A duplicate binding stays out of its namespace and is not resolved further. A duplicate import still adds its edge |
 | D9 | A diagnostic is a signature diagnostic when it is in a parameter, result or `throws` type of a function, method or interface signature, in the name or type of a struct field, or in a payload type of an enum case. Names of functions, generic parameters, constraints, attributes and field defaults are not |
 | D10 | Order: the diagnostics of reading first (the manifest, then source files in byte order of their path in the package), then modules by module path, then by start offset, ties in the order found |
