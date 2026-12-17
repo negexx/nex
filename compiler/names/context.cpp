@@ -159,7 +159,7 @@ void order_diagnostics(Context& context, std::size_t max_diagnostics) {
 }  // namespace
 
 Context make_context(const SourceMap& map, const Package& package) {
-    Context context{.map = map, .package = package, .reports = {}};
+    Context context{.map = map, .package = package, .reports = {}, .symbol_types = {}};
     add_modules(context);
     add_built_ins(context);
     return context;
@@ -193,6 +193,7 @@ SymbolId add_symbol(Context& context, Symbol symbol) {
                                                 id);
     }
     context.result.symbols.push_back(std::move(symbol));
+    context.symbol_types.emplace_back();
     return id;
 }
 
@@ -268,6 +269,19 @@ void defer(Context& context, ModuleId module, UseKind kind, DeferredNode node, S
                                                      .name = name,
                                                      .member = std::string{spelling(context, name)},
                                                      .reason = reason});
+}
+
+bool holds_name(const Context& context, ModuleId module, SymbolId symbol_id) {
+    return module_binding(context, module, symbol(context.result, symbol_id).name) == symbol_id;
+}
+
+std::optional<SymbolId> live_member(const Context& context, SymbolId type, ModuleId module,
+                                    SymbolKind kind, SymbolSite site, std::uint32_t index) {
+    const std::optional<SymbolId> own = declared_symbol(context, module, kind, site, index);
+    if (!own || member_of(context, type, symbol(context.result, *own).name) != own) {
+        return std::nullopt;
+    }
+    return own;
 }
 
 std::optional<SymbolId> module_binding(const Context& context, ModuleId module,

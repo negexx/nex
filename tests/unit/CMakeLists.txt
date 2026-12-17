@@ -270,3 +270,9 @@ add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
         "-DINPUT=--check;${nex_lexer_extra_word}" -DEXPECT_EXIT=1
         "-DEXPECT_ERROR=lexer.cpp has a word that the copy lacks: zzz"
         -P "${nex_dump_check}")
+# Bodies: scopes, lookup and deferred lookups (slice 4, task 5). The depth test builds bodies of
+# 100,000 elements, so it is slow.
+nex_add_names_test(names_body_test names_body_test.cpp)
+set(nex_frontend_test_labels slow)
+nex_add_names_test(names_body_depth_test names_body_depth_test.cpp)
+unset(nex_frontend_test_labels)

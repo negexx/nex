@@ -1,0 +1,848 @@
+// Bodies (slice 4 spec, Check stage 7): the scopes of locals, the lookup of a name in an expression
+// and in a pattern, dot lookup through modules and types, and what is left deferred. No test here
+// relies on the outcome of a member of a value.
+#include "names/bodies.hpp"
+#include "names/collect.hpp"
+#include "names/context.hpp"
+#include "names/imports.hpp"
+#include "names/name_codes.hpp"
+#include "names/resolution.hpp"
+#include "names/signatures.hpp"
+#include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using names_fixture::check;
+using names_fixture::check_one;
+using names_fixture::Checked;
+using names_fixture::deferred_reason;
+using names_fixture::Reported;
+using names_fixture::reported;
+using names_fixture::resolved;
+using names_fixture::use_of;
+using names_fixture::whole_word;
+using nex::names::DeferReason;
+using nex::names::Symbol;
+using nex::names::SymbolKind;
+using nex::names::UseKind;
+using Diagnostics = std::vector<Reported>;
+
+namespace detail = nex::names::detail;
+
+// The context of the package after stage 7, run even when a signature is rejected.
+[[nodiscard]] detail::Context through_bodies(const Checked& checked) {
+    detail::Context context = detail::make_context(checked.map, checked.package);
+    detail::collect_declarations(context);
+    detail::resolve_imports(context);
+    detail::resolve_signatures(context);
+    detail::resolve_signature_lengths(context);
+    detail::resolve_bodies(context);
+    return context;
+}
+
+[[nodiscard]] Reported unresolved(std::string module, std::uint64_t line) {
+    return Reported{
+        .code = nex::names::kUnresolvedName.text(), .module = std::move(module), .line = line};
+}
+
+[[nodiscard]] Reported private_item(std::string module, std::uint64_t line) {
+    return Reported{
+        .code = nex::names::kPrivateItem.text(), .module = std::move(module), .line = line};
+}
+
+[[nodiscard]] Reported duplicate(std::string module, std::uint64_t line) {
+    return Reported{.code = nex::names::kDuplicateDeclaration.text(),
+                    .module = std::move(module),
+                    .line = line};
+}
+
+// The line of the symbol's name in the module that declares it, 0 when it has no name span.
+[[nodiscard]] std::uint64_t line_of(const Checked& checked, const Symbol& symbol) {
+    if (!symbol.name_span) {
+        return 0;
+    }
+    return checked.map.locate(symbol.name_span->file, symbol.name_span->begin)
+        .value_or(nex::LineColumn{})
+        .line;
+}
+
+// Whether a use was recorded at the n-th whole-word match of needle in the first module.
+[[nodiscard]] bool has_use(const Checked& checked, std::string_view needle,
+                           std::size_t occurrence = 0) {
+    const std::string_view text =
+        checked.map.text(checked.package.modules.front().tree.file()).value_or(std::string_view{});
+    const std::optional<std::size_t> at = whole_word(text, needle, occurrence);
+    if (!at) {
+        ADD_FAILURE() << "no match " << occurrence << " of " << needle;
+        return false;
+    }
+    return nex::names::use_at(checked.resolution.modules.front(), static_cast<std::uint32_t>(*at))
+        .has_value();
+}
+
+// The reference's Counter.
+constexpr std::string_view kCounter{"struct Counter {\n"
+                                    "    count: usize,\n"
+                                    "\n"
+                                    "    fn is_empty() -> bool {\n"
+                                    "        return count == 0\n"
+                                    "    }\n"
+                                    "\n"
+                                    "    edit fn set(count: usize) {\n"
+                                    "        self.count = count\n"
+                                    "    }\n"
+                                    "}\n"};
+
+constexpr std::string_view kLookup{"enum Lookup {\n"
+                                   "    found(u8),\n"
+                                   "    missing,\n"
+                                   "}\n"};
+
+}  // namespace
+
+TEST(NamesBodies, UnresolvedNameIsNx0301) {
+    const Checked checked = check_one("fn size(input: View<u8>) -> usize {\n"
+                                      "    return input.len + extra\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 2)});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "input", 1)).kind, SymbolKind::param);
+}
+
+TEST(NamesBodies, ReferenceScopeExamples) {
+    const Checked shadow = check_one("fn shadow() {\n"
+                                     "    let n: usize = 1\n"
+                                     "    {\n"
+                                     "        let n: usize = 2\n"
+                                     "        print(n)\n"
+                                     "    }\n"
+                                     "    print(n)\n"
+                                     "}\n");
+    EXPECT_EQ(reported(shadow), Diagnostics{});
+    EXPECT_EQ(line_of(shadow, resolved(shadow, use_of(shadow, "main", "n", 2))), 4U);
+    EXPECT_EQ(line_of(shadow, resolved(shadow, use_of(shadow, "main", "n", 3))), 2U);
+    const Checked parameter = check_one("fn shadow_param(n: usize) {\n"
+                                        "    {\n"
+                                        "        let n: usize = 2\n"
+                                        "        print(n)\n"
+                                        "    }\n"
+                                        "    print(n)\n"
+                                        "}\n");
+    EXPECT_EQ(reported(parameter), Diagnostics{});
+    EXPECT_EQ(resolved(parameter, use_of(parameter, "main", "n", 2)).kind, SymbolKind::local);
+    EXPECT_EQ(resolved(parameter, use_of(parameter, "main", "n", 3)).kind, SymbolKind::param);
+    const Checked twice = check_one("fn twice() {\n"
+                                    "    let n: usize = 1\n"
+                                    "    let n: usize = 2\n"
+                                    "}\n");
+    EXPECT_EQ(reported(twice), Diagnostics{duplicate("main", 3)});
+    const Checked reuse = check_one("fn reuse(n: usize) {\n"
+                                    "    let n: usize = 1\n"
+                                    "}\n");
+    EXPECT_EQ(reported(reuse), Diagnostics{duplicate("main", 2)});
+}
+
+TEST(NamesBodies, DuplicateBindingIsRelatedToTheFirstAndStaysOutOfScope) {
+    const Checked checked = check_one("fn f() {\n"
+                                      "    let n = 1\n"
+                                      "    var n = 2\n"
+                                      "    const n = 3\n"
+                                      "    print(n)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 3), duplicate("main", 4)}));
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 2U);
+    for (const nex::Diagnostic& diagnostic : checked.resolution.diagnostics) {
+        ASSERT_EQ(diagnostic.related.size(), 1U);
+        EXPECT_EQ(
+            checked.map
+                .locate(diagnostic.related.front().span.file, diagnostic.related.front().span.begin)
+                .value_or(nex::LineColumn{})
+                .line,
+            2U);
+    }
+    EXPECT_EQ(line_of(checked, resolved(checked, use_of(checked, "main", "n", 3))), 2U);
+}
+
+TEST(NamesBodies, LocalIsInScopeAfterItsInitializer) {
+    EXPECT_EQ(reported(check_one("fn f() {\n    let x = x\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+    EXPECT_EQ(reported(check_one("fn f() {\n    const x = x\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+}
+
+TEST(NamesBodies, BlockEndsTheScopeOfItsLocals) {
+    const Checked checked = check_one("fn f(c: bool) {\n"
+                                      "    if c {\n"
+                                      "        let a = 1\n"
+                                      "    } else {\n"
+                                      "        print(a)\n"
+                                      "    }\n"
+                                      "    for i in 0..3 {\n"
+                                      "    }\n"
+                                      "    print(i)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 5), unresolved("main", 9)}));
+}
+
+TEST(NamesBodies, ForCaptureAndArmBindingsMayBeShadowedInTheirBlock) {
+    const Checked loop = check_one("fn f() {\n"
+                                   "    for i in 0..3 {\n"
+                                   "        let i: usize = 1\n"
+                                   "        print(i)\n"
+                                   "    }\n"
+                                   "}\n");
+    EXPECT_EQ(reported(loop), Diagnostics{});
+    EXPECT_EQ(line_of(loop, resolved(loop, use_of(loop, "main", "i", 2))), 3U);
+    const Checked capture = check_one("fn g() -> u8 {\n"
+                                      "    return 1\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    g() catch |e| {\n"
+                                      "        print(e)\n"
+                                      "        let e: u8 = 1\n"
+                                      "        print(e)\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(capture), Diagnostics{});
+    EXPECT_EQ(line_of(capture, resolved(capture, use_of(capture, "main", "e", 1))), 5U);
+    EXPECT_EQ(line_of(capture, resolved(capture, use_of(capture, "main", "e", 3))), 7U);
+    const Checked arm = check_one("fn f(p: u8) {\n"
+                                  "    match p {\n"
+                                  "        a => {\n"
+                                  "            let a: u8 = 1\n"
+                                  "            print(a)\n"
+                                  "        },\n"
+                                  "        b => print(b),\n"
+                                  "    }\n"
+                                  "}\n");
+    EXPECT_EQ(reported(arm), Diagnostics{});
+    EXPECT_EQ(line_of(arm, resolved(arm, use_of(arm, "main", "a", 2))), 4U);
+    EXPECT_EQ(line_of(arm, resolved(arm, use_of(arm, "main", "b", 1))), 7U);
+}
+
+TEST(NamesBodies, ArmAndCaptureBindingsEndWithTheirArm) {
+    const Checked checked = check_one("fn f(p: u8) {\n"
+                                      "    match p {\n"
+                                      "        a => 0,\n"
+                                      "        _ => a,\n"
+                                      "    }\n"
+                                      "    let x = p catch |e| e\n"
+                                      "    print(e)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 4), unresolved("main", 7)}));
+}
+
+TEST(NamesBodies, RepeatedBindingInOnePatternIsNx0303) {
+    const Checked checked = check_one("fn f(p: u8) {\n"
+                                      "    let r = match p {\n"
+                                      "        .pair(a, a) => 0,\n"
+                                      "        _ => 1,\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{duplicate("main", 3)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    EXPECT_EQ(checked.resolution.diagnostics.front().related.size(), 1U);
+}
+
+TEST(NamesBodies, BareFieldParameterAndExplicitSelf) {
+    const Checked checked = check_one(std::string{kCounter});
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    const Symbol& bare = resolved(checked, use_of(checked, "main", "count", 1));
+    EXPECT_EQ(bare.kind, SymbolKind::field);
+    EXPECT_EQ(line_of(checked, bare), 2U);
+    const Symbol& parameter = resolved(checked, use_of(checked, "main", "count", 4));
+    EXPECT_EQ(parameter.kind, SymbolKind::param);
+    EXPECT_EQ(line_of(checked, parameter), 8U);
+    const nex::names::NameUse self = use_of(checked, "main", "self", 0);
+    EXPECT_EQ(self.kind, UseKind::self_value);
+    EXPECT_EQ(resolved(checked, self).kind, SymbolKind::self_value);
+}
+
+TEST(NamesBodies, PrivateFieldByBareNameInAnotherModuleIsNx0302) {
+    const Checked checked = check({{.path = "m",
+                                    .text = "import s.{S, I}\n"
+                                            "\n"
+                                            "impl I for S {\n"
+                                            "    pub fn f() -> u8 {\n"
+                                            "        return n\n"
+                                            "    }\n"
+                                            "}\n"},
+                                   {.path = "s",
+                                    .text = "pub struct S {\n"
+                                            "    n: u8,\n"
+                                            "}\n"
+                                            "pub interface I {\n"
+                                            "    fn f() -> u8\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{private_item("m", 5)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    const auto& related = checked.resolution.diagnostics.front().related;
+    ASSERT_EQ(related.size(), 1U);
+    EXPECT_EQ(related.front().span.file, checked.package.modules.back().tree.file());
+    EXPECT_EQ(checked.map.locate(related.front().span.file, related.front().span.begin)
+                  .value_or(nex::LineColumn{})
+                  .line,
+              2U);
+}
+
+TEST(NamesBodies, StaticMemberOnlyAGenericImplSuppliesIsDeferred) {
+    const Checked checked = check_one("struct Box<T> {\n"
+                                      "    value: T,\n"
+                                      "}\n"
+                                      "interface Factory {\n"
+                                      "    static fn make() -> u8\n"
+                                      "}\n"
+                                      "impl Factory for Box<u8> {\n"
+                                      "    static fn make() -> u8 {\n"
+                                      "        return 1\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    Box.make()\n"
+                                      "    Box.nothing()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 14)});
+    EXPECT_EQ(deferred_reason(checked, "main", "make", 2), DeferReason::generic_type);
+}
+
+TEST(NamesBodies, StaticFnHasNoFieldsAndNoSelf) {
+    EXPECT_EQ(reported(check_one("struct C {\n"
+                                 "    count: usize,\n"
+                                 "    static fn make() -> usize {\n"
+                                 "        return count\n"
+                                 "    }\n"
+                                 "}\n")),
+              Diagnostics{unresolved("main", 4)});
+    EXPECT_EQ(reported(check_one("struct C {\n"
+                                 "    static fn make() {\n"
+                                 "        print(self)\n"
+                                 "    }\n"
+                                 "}\n")),
+              Diagnostics{unresolved("main", 3)});
+}
+
+TEST(NamesBodies, SelfOutsideAMethodIsNx0301) {
+    EXPECT_EQ(reported(check_one("fn f() {\n    print(self)\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+}
+
+TEST(NamesBodies, MethodByBareNameIsNx0301WithHelp) {
+    const Checked checked = check_one("struct C {\n"
+                                      "    fn a() -> u8 {\n"
+                                      "        return 1\n"
+                                      "    }\n"
+                                      "    fn b() -> u8 {\n"
+                                      "        return a()\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 6)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    const std::optional<std::string>& help = checked.resolution.diagnostics.front().help;
+    ASSERT_TRUE(help.has_value());
+    EXPECT_NE(help.value_or("").find("self.a()"), std::string::npos);
+}
+
+TEST(NamesBodies, NoHelpToCallAMethodWhereThereIsNoReceiver) {
+    const Checked checked = check_one("struct C {\n"
+                                      "    fn a() -> u8 {\n"
+                                      "        return 1\n"
+                                      "    }\n"
+                                      "    static fn b() -> u8 {\n"
+                                      "        return a()\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 6)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    EXPECT_FALSE(checked.resolution.diagnostics.front().help.has_value());
+}
+
+TEST(NamesBodies, BareNameInAMethodOfAnUnresolvedImplTargetIsDeferred) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn f() -> u8\n"
+                                      "}\n"
+                                      "impl I for Missing {\n"
+                                      "    fn f() -> u8 {\n"
+                                      "        return n\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 4)});
+    EXPECT_EQ(deferred_reason(checked, "main", "n"), DeferReason::unknown_receiver);
+}
+
+TEST(NamesBodies, ModuleMemberResolvesAndPrivateIsNx0302) {
+    const std::string records{"fn helper() -> u32 {\n"
+                              "    return 1\n"
+                              "}\n"
+                              "\n"
+                              "pub fn version() -> u32 {\n"
+                              "    return 2\n"
+                              "}\n"};
+    const Checked checked = check({{.path = "main",
+                                    .text = "import records\n"
+                                            "\n"
+                                            "fn main() {\n"
+                                            "    print(records.helper())\n"
+                                            "}\n"},
+                                   {.path = "records", .text = records}});
+    EXPECT_EQ(reported(checked), Diagnostics{private_item("main", 4)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    EXPECT_EQ(checked.resolution.diagnostics.front().related.size(), 1U);
+    const Checked visible = check({{.path = "main",
+                                    .text = "import records\n"
+                                            "\n"
+                                            "fn main() {\n"
+                                            "    print(records.version())\n"
+                                            "    print(records.nothing())\n"
+                                            "}\n"},
+                                   {.path = "records", .text = records}});
+    EXPECT_EQ(reported(visible), Diagnostics{unresolved("main", 5)});
+    EXPECT_EQ(resolved(visible, use_of(visible, "main", "version")).kind, SymbolKind::function);
+}
+
+TEST(NamesBodies, TypeMembers) {
+    const Checked checked = check_one("import std.fs.{File}\n" + std::string{kLookup} +
+                                      "struct Counter {\n"
+                                      "    count: usize,\n"
+                                      "    static fn make() -> usize {\n"
+                                      "        return 1\n"
+                                      "    }\n"
+                                      "    edit fn reset() {\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    print(Lookup.found(1))\n"
+                                      "    print(Lookup.nothing)\n"
+                                      "    Counter.reset()\n"
+                                      "    print(Counter.make())\n"
+                                      "    print(Counter.count)\n"
+                                      "    let a = File.open(\"records.bin\")\n"
+                                      "    print(u32.max)\n"
+                                      "    print(str.len)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 16), unresolved("main", 17),
+                                              unresolved("main", 19), unresolved("main", 22)}));
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "found", 1)).kind, SymbolKind::enum_case);
+    EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make", 1)).is_static);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "open")).kind, SymbolKind::method);
+    EXPECT_EQ(deferred_reason(checked, "main", "max"), DeferReason::library_member);
+}
+
+TEST(NamesBodies, PrivateStaticMethodOfAnotherModuleIsNx0302) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import s.{S}\n"
+                                            "fn f() {\n"
+                                            "    S.make()\n"
+                                            "}\n"},
+                                   {.path = "s",
+                                    .text = "pub struct S {\n"
+                                            "    static fn make() {\n"
+                                            "    }\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{private_item("main", 3)});
+}
+
+TEST(NamesBodies, TypeMembersAreFoundThroughAnAlias) {
+    const Checked checked = check_one("type Found = Lookup\n" + std::string{kLookup} +
+                                      "type A = B\n"
+                                      "type B = A\n"
+                                      "fn f() {\n"
+                                      "    print(Found.missing)\n"
+                                      "    print(A.anything)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "missing", 1)).kind, SymbolKind::enum_case);
+    EXPECT_EQ(deferred_reason(checked, "main", "anything"), DeferReason::unknown_receiver);
+}
+
+TEST(NamesBodies, PreludeAndTestContext) {
+    const Checked checked = check_one("fn f() {\n"
+                                      "    print(1)\n"
+                                      "    assert(true)\n"
+                                      "}\n"
+                                      "test \"context\" {\n"
+                                      "    expect.equal(1, 1)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "print")).kind, SymbolKind::function);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "assert")).kind, SymbolKind::function);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "expect")).kind, SymbolKind::test_context);
+    EXPECT_EQ(reported(check_one("fn g() {\n    expect.equal(1, 1)\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+}
+
+TEST(NamesBodies, LeadingDotCasesAreDeferred) {
+    const Checked checked = check_one("fn f() {\n"
+                                      "    throw .missing_length\n"
+                                      "}\n"
+                                      "fn g(p: u8) {\n"
+                                      "    match p {\n"
+                                      "        .some(x) => print(x),\n"
+                                      "        _ => print(p),\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "missing_length"), DeferReason::leading_dot_case);
+    EXPECT_EQ(deferred_reason(checked, "main", "some"), DeferReason::leading_dot_case);
+}
+
+TEST(NamesBodies, WrongKindIsDeferred) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import records\n"
+                                            "struct Counter {\n"
+                                            "    n: u8,\n"
+                                            "}\n"
+                                            "fn f() {\n"
+                                            "    let x = Counter\n"
+                                            "    let m = records\n"
+                                            "    let c = Counter()\n"
+                                            "    let t = usize\n"
+                                            "    let b = bool(1)\n"
+                                            "}\n"},
+                                   {.path = "records", .text = ""}});
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "Counter", 1), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "records", 1), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "Counter", 2), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "usize"), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "bool"), DeferReason::wrong_kind);
+}
+
+TEST(NamesBodies, NumericConversionResolvesTheType) {
+    const Checked checked = check_one("type Index = u32\n"
+                                      "fn f(x: u8) {\n"
+                                      "    print(usize(x))\n"
+                                      "    print(Index(x))\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    const Symbol& type = resolved(checked, use_of(checked, "main", "usize"));
+    EXPECT_EQ(type.kind, SymbolKind::builtin_type);
+    EXPECT_EQ(type.name, "usize");
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "Index", 1)).kind, SymbolKind::type_alias);
+}
+
+TEST(NamesBodies, StructLiteralFields) {
+    const std::string config{"struct Config {\n"
+                             "    port: u16,\n"
+                             "    retries: u8 = 3,\n"
+                             "}\n"
+                             "fn config() -> Config {\n"};
+    const Checked accepted = check_one(config + "    return Config { port: 8080 }\n}\n");
+    EXPECT_EQ(reported(accepted), Diagnostics{});
+    const nex::names::NameUse port = use_of(accepted, "main", "port", 1);
+    EXPECT_EQ(port.kind, UseKind::literal_field);
+    EXPECT_EQ(resolved(accepted, port).kind, SymbolKind::field);
+    EXPECT_EQ(resolved(accepted, use_of(accepted, "main", "Config", 2)).kind,
+              SymbolKind::struct_type);
+    const Checked unknown = check_one(config + "    return Config { port: 1, speed: 3 }\n}\n");
+    EXPECT_EQ(reported(unknown), Diagnostics{});
+    EXPECT_EQ(deferred_reason(unknown, "main", "speed"), DeferReason::later_rule);
+    const Checked hidden = check({{.path = "config",
+                                   .text = "pub struct Config {\n"
+                                           "    pub port: u16,\n"
+                                           "    secret: u8 = 0,\n"
+                                           "}\n"},
+                                  {.path = "main",
+                                   .text = "import config.{Config}\n"
+                                           "\n"
+                                           "fn main() {\n"
+                                           "    let c = Config { port: 1, secret: 2 }\n"
+                                           "}\n"}});
+    EXPECT_EQ(reported(hidden), Diagnostics{private_item("main", 4)});
+}
+
+TEST(NamesBodies, StructLiteralPathIsATypePosition) {
+    const Checked checked = check_one("struct Config {\n"
+                                      "    port: u16,\n"
+                                      "}\n"
+                                      "enum E {\n"
+                                      "    a,\n"
+                                      "}\n"
+                                      "fn f<T>() {\n"
+                                      "    let Config = 1\n"
+                                      "    let c = Config { port: 1 }\n"
+                                      "    let t = T { left: Config }\n"
+                                      "    let e = E { right: 1 }\n"
+                                      "    let m = Missing { gone: nothing }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 12), unresolved("main", 12)}));
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "Config", 2)).kind,
+              SymbolKind::struct_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 1), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "left"), DeferReason::unknown_receiver);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "Config", 3)).kind, SymbolKind::local);
+    EXPECT_EQ(deferred_reason(checked, "main", "E", 1), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "right"), DeferReason::unknown_receiver);
+    EXPECT_FALSE(has_use(checked, "gone"));
+}
+
+TEST(NamesBodies, UnknownCaseUnderThrowIsDeferred) {
+    const std::string errors{"enum DecodeError {\n"
+                             "    truncated,\n"
+                             "}\n"
+                             "fn f() {\n"};
+    const Checked checked = check_one(errors + "    throw DecodeError.nothing\n"
+                                               "    throw DecodeError.bad(1)\n"
+                                               "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "nothing"), DeferReason::later_rule);
+    EXPECT_EQ(deferred_reason(checked, "main", "bad"), DeferReason::later_rule);
+    EXPECT_EQ(reported(check_one("fn f() {\n    throw Nothing.x\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+    EXPECT_EQ(reported(check_one(errors + "    print(DecodeError.nothing)\n}\n")),
+              Diagnostics{unresolved("main", 5)});
+}
+
+TEST(NamesBodies, ThrowOfAStaticFnResolvesIt) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    a,\n"
+                                      "}\n"
+                                      "interface Make {\n"
+                                      "    static fn make() -> E\n"
+                                      "}\n"
+                                      "impl Make for E {\n"
+                                      "    static fn make() -> E {\n"
+                                      "        return E.a\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    throw E.make()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "make", 2)).kind, SymbolKind::method);
+}
+
+TEST(NamesBodies, CasePatterns) {
+    const Checked checked = check_one(std::string{kLookup} + "fn f(l: Lookup) -> u8 {\n"
+                                                             "    return match l {\n"
+                                                             "        Lookup.found(x) => x,\n"
+                                                             "        Lookup.gone => 0,\n"
+                                                             "    }\n"
+                                                             "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 8)});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "found", 1)).kind, SymbolKind::enum_case);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "Lookup", 2)).kind, SymbolKind::enum_type);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "x", 1)).kind, SymbolKind::local);
+}
+
+TEST(NamesBodies, CasePatternPathIsATypePosition) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "fn g() {\n"
+                                      "}\n"
+                                      "fn f<T>(p: u8) {\n"
+                                      "    match p {\n"
+                                      "        S.n(a) => print(a),\n"
+                                      "        g.x(b) => print(b),\n"
+                                      "        T.y(c) => print(c),\n"
+                                      "        Option.some(d) => print(d),\n"
+                                      "        Option.most => print(p),\n"
+                                      "        AllocError.other(f) => print(f),\n"
+                                      "        str.len => print(p),\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("main", 8), unresolved("main", 9), unresolved("main", 14)}));
+    // The library defines the other members of a built-in type.
+    EXPECT_EQ(deferred_reason(checked, "main", "most"), DeferReason::library_member);
+    EXPECT_EQ(deferred_reason(checked, "main", "other"), DeferReason::library_member);
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 1), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "y"), DeferReason::unknown_receiver);
+    EXPECT_FALSE(has_use(checked, "x"));
+}
+
+TEST(NamesBodies, PoisonedBindingIsSilent) {
+    const Checked checked = check_one("import missing.{x}\n"
+                                      "fn f() {\n"
+                                      "    x()\n"
+                                      "    x.y()\n"
+                                      "    let a = x { z: 1 }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 1)});
+}
+
+TEST(NamesBodies, FailedSegmentStopsThePath) {
+    const Checked checked = check_one("fn f() {\n    print(nothing.a.b)\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 2)});
+    EXPECT_FALSE(has_use(checked, "a"));
+    EXPECT_FALSE(has_use(checked, "b"));
+}
+
+TEST(NamesBodies, GenericParameterInAnExpressionIsDeferred) {
+    const Checked checked = check_one("fn f<T>() {\n    T.make()\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 1), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "make"), DeferReason::unknown_receiver);
+}
+
+TEST(NamesBodies, GenericParameterInASignatureLengthOrADefaultIsDeferred) {
+    const Checked checked = check_one("fn f<T>(a: [u8; T.size]) {\n"
+                                      "}\n"
+                                      "struct S<U> {\n"
+                                      "    n: u8 = U.zero(),\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 1), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "U", 1), DeferReason::generic_type);
+}
+
+TEST(NamesBodies, ArrayLengthsInSignaturesUseModuleScope) {
+    const Checked checked = check_one("fn f(a: [u8; n]) { }\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 1)});
+    EXPECT_TRUE(checked.resolution.signatures_rejected);
+    const Checked constant = check_one("const n: usize = 4\nfn f(a: [u8; n]) { }\n");
+    EXPECT_EQ(reported(constant), Diagnostics{});
+    EXPECT_FALSE(constant.resolution.signatures_rejected);
+    // A parameter is not in scope there, and the bodies are not resolved after that.
+    const Checked parameter = check_one("fn f(n: usize, a: [u8; n]) {\n    nope()\n}\n");
+    EXPECT_EQ(reported(parameter), Diagnostics{unresolved("main", 1)});
+}
+
+TEST(NamesBodies, ArrayLengthsInABodyUseTheCurrentScope) {
+    const Checked checked = check_one("fn f() {\n"
+                                      "    const n: usize = 4\n"
+                                      "    let a: [u8; n] = [0]\n"
+                                      "    let b: [u8; m] = [0]\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 4)});
+    EXPECT_FALSE(checked.resolution.signatures_rejected);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "n", 1)).kind, SymbolKind::local);
+}
+
+TEST(NamesBodies, DefaultsConstantsAndComptimeAsserts) {
+    EXPECT_EQ(reported(check_one("struct C {\n    port: u16 = missing,\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+    EXPECT_EQ(reported(check_one("const a = missing\n")), Diagnostics{unresolved("main", 1)});
+    EXPECT_EQ(reported(check_one("comptime assert(missing > 0)\n")),
+              Diagnostics{unresolved("main", 1)});
+    EXPECT_EQ(reported(check_one("fn f() {\n    comptime assert(missing > 0)\n}\n")),
+              Diagnostics{unresolved("main", 2)});
+    // A default sees the module, not the fields.
+    EXPECT_EQ(reported(check_one("const max_retries: u8 = 3\n"
+                                 "struct Config {\n"
+                                 "    retries: u8 = max_retries,\n"
+                                 "}\n")),
+              Diagnostics{});
+    EXPECT_EQ(reported(check_one("struct C {\n    a: u8,\n    b: u8 = a,\n}\n")),
+              Diagnostics{unresolved("main", 3)});
+}
+
+TEST(NamesBodies, DuplicateDeclarationsAreNotResolvedFurther) {
+    const Checked checked = check_one("fn f() {\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    nope()\n"
+                                      "}\n"
+                                      "const c = 1\n"
+                                      "const c = nope\n"
+                                      "struct S {\n"
+                                      "    fn m() {\n"
+                                      "    }\n"
+                                      "    fn m() {\n"
+                                      "        nope()\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    n: u8 = nope,\n"
+                                      "    fn m() {\n"
+                                      "        nope()\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 3), duplicate("main", 7),
+                                              duplicate("main", 11), duplicate("main", 15)}));
+}
+
+TEST(NamesBodies, ParameterMayShareANameWithAFunctionOrAType) {
+    const Checked checked = check_one("fn count(count: usize) -> usize {\n"
+                                      "    return count\n"
+                                      "}\n"
+                                      "fn g(u8: u8) -> u8 {\n"
+                                      "    return u8\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "count", 2)).kind, SymbolKind::param);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "u8", 3)).kind, SymbolKind::param);
+}
+
+TEST(NamesBodies, EveryUseIsRecordedOnceInOrder) {
+    const Checked checked =
+        check_one("import std.fs.{File}\n" + std::string{kCounter} + std::string{kLookup} +
+                  "const n: usize = 4\n"
+                  "fn g(a: [u8; n], f: File) -> u8 {\n"
+                  "    var total: [u8; n] = [0, ..a]\n"
+                  "    let l = Lookup.found(a[0])\n"
+                  "    let c = Counter { count: usize(n) }\n"
+                  "    total[^1] += -c.count\n"
+                  "    for i in 0..n {\n"
+                  "        _ = !(i == n)\n"
+                  "    }\n"
+                  "    match l {\n"
+                  "        Lookup.found(x) => print(x),\n"
+                  "        .missing => print(self.a.b),\n"
+                  "    }\n"
+                  "    f.close()?\n"
+                  "    return g(total, f) catch |e| e\n"
+                  "}\n");
+    // The one mistake: g is a function, so it has no self.
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 28)});
+    for (const nex::names::ModuleResolution& module : checked.resolution.modules) {
+        for (std::size_t at = 1; at < module.uses.size(); ++at) {
+            EXPECT_LT(module.uses[at - 1].name.begin, module.uses[at].name.begin);
+        }
+    }
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "total", 1)).kind, SymbolKind::local);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "e", 1)).kind, SymbolKind::local);
+}
+
+TEST(NamesBodies, RepeatedParameterIsNotBoundInTheBody) {
+    // A repeated parameter rejects the signature, so only the stages show what a body would see.
+    const Checked checked = check_one("fn f(a: u8, a: u16) {\n    print(a)\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{duplicate("main", 1)});
+    const detail::Context context = through_bodies(checked);
+    EXPECT_EQ(context.reports.size(), 1U);
+    const auto& uses = context.result.modules.front().uses;
+    const auto use = std::ranges::find_if(uses, [&checked](const nex::names::NameUse& each) {
+        return checked.map.text(each.name.file)
+                   .value_or("")
+                   .substr(each.name.begin, each.name.end - each.name.begin) == "a";
+    });
+    ASSERT_NE(use, uses.end());
+    const auto* outcome = std::get_if<nex::names::Resolved>(&use->outcome);
+    ASSERT_NE(outcome, nullptr);
+    EXPECT_EQ(nex::names::symbol(context.result, outcome->symbol).index, 0U);
+}
+
+TEST(NamesBodies, KnownTypesThatNoWalkFindsAreSet) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    fn m() {\n"
+                                      "    }\n"
+                                      "}\n");
+    const detail::Context context = through_bodies(checked);
+    ASSERT_EQ(context.symbol_types.size(), context.result.symbols.size());
+    const auto type_name = [&context](SymbolKind kind, std::string_view name) -> std::string {
+        for (std::size_t index = 0; index < context.result.symbols.size(); ++index) {
+            const Symbol& symbol = context.result.symbols[index];
+            const std::optional<detail::KnownType>& known = context.symbol_types[index];
+            if (symbol.kind == kind && symbol.name == name && known) {
+                return nex::names::symbol(context.result, known->type).name;
+            }
+        }
+        return {};
+    };
+    EXPECT_EQ(type_name(SymbolKind::self_value, "self"), "S");
+    EXPECT_EQ(type_name(SymbolKind::test_context, "expect"), "expect");
+    EXPECT_EQ(type_name(SymbolKind::field, "len"), "usize");
+}

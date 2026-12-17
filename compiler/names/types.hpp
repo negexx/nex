@@ -5,8 +5,12 @@
 
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -22,6 +26,28 @@ inline constexpr std::string_view kArrayTypeName{"[T; n]"};
 struct TypeScope {
     std::vector<SymbolId> generics;  // searched last to first
 };
+
+// What one segment of a path names. The error is the diagnostic to report, and there is none for a
+// poisoned binding.
+using Step = std::expected<SymbolId, std::optional<Diagnostic>>;
+
+// A further segment of a path: a member of the module that the segment before it names.
+[[nodiscard]] Step module_step(const Context& context, ModuleId module, SymbolId before, Span name);
+
+// What the last segment looked up names, and that segment.
+struct PathEnd {
+    SymbolId symbol;
+    Span name;
+};
+
+// Looks the first length segments of a path up from left to right, the first one in a type position
+// and the others as members of modules. Each one before the last is a path use. A segment that
+// fails is reported and recorded, the last one with last_kind, and ends the lookup. The use of the
+// last one is the caller's.
+[[nodiscard]] std::optional<PathEnd> look_up_path(Context& context, ModuleId module,
+                                                  const Path& path, std::size_t length,
+                                                  const TypeScope& scope, UseKind last_kind,
+                                                  Placement placement);
 
 // Resolves every named type under root, with an explicit stack. Each segment of its path is a use;
 // NX0301 and NX0302 are reported with the placement. Returns the length expressions of the array

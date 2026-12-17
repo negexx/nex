@@ -31,10 +31,6 @@ namespace {
            kind == builtin_type || kind == generic_param;
 }
 
-// What one segment of a path names. The error is the diagnostic to report, and there is none for a
-// poisoned binding.
-using Step = std::expected<SymbolId, std::optional<Diagnostic>>;
-
 // The first segment: a generic parameter, the last one first, then the module namespace, then the
 // prelude.
 [[nodiscard]] Step first_step(const Context& context, ModuleId module, Span name,
@@ -63,77 +59,11 @@ using Step = std::expected<SymbolId, std::optional<Diagnostic>>;
               std::format("`{}` is not {}", text, wants_type ? "a type" : "declared"), name)};
 }
 
-// A further segment: a member of the module that the segment before it names.
-[[nodiscard]] Step member_step(const Context& context, ModuleId module, SymbolId before,
-                               Span name) {
-    const std::string_view text = spelling(context, name);
-    const Symbol& owner = symbol(context.result, before);
-    if (owner.kind != SymbolKind::module) {
-        return std::unexpected{
-            error(kUnresolvedName,
-                  std::format("`{}` is not a module, so it has no `{}`", owner.name, text), name)};
-    }
-    const ModuleMember member = module_member(context, before, text, module);
-    if (!member.binding) {
-        return std::unexpected{error(
-            kUnresolvedName, std::format("module `{}` has no item `{}`", owner.name, text), name)};
-    }
-    if (!member.target) {
-        return std::unexpected{std::nullopt};
-    }
-    if (member.access == Access::private_item) {
-        std::vector<RelatedLocation> related;
-        if (const std::optional<Span> declared =
-                symbol(context.result, *member.binding).name_span) {
-            related.push_back(
-                RelatedLocation{.span = *declared, .message = "declared here without pub"});
-        }
-        return std::unexpected{
-            error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner.name),
-                  name, std::move(related))};
-    }
-    return *member.target;
-}
-
-// What the last segment of a path names, and that segment.
-struct PathEnd {
-    SymbolId symbol;
-    Span name;
-};
-
-// Looks the segments of a path up from left to right. Each one before the last is a path use. A
-// segment that fails is reported and recorded, the last one with last_kind, and ends the lookup.
-[[nodiscard]] std::optional<PathEnd> look_up_path(Context& context, ModuleId module,
-                                                  const Path& path, const TypeScope& scope,
-                                                  UseKind last_kind, Placement placement) {
-    const auto segments = tree(context, module).list(path.segments);
-    std::optional<SymbolId> before;
-    std::size_t left = segments.size();
-    for (const Span name : segments) {
-        const bool last = --left == 0;
-        const Step step =
-            before ? member_step(context, module, *before, name)
-                   : first_step(context, module, name, scope, last && last_kind == UseKind::path);
-        if (!step) {
-            if (step.error()) {
-                report(context, module, *step.error(), placement);
-            }
-            record_use(context, module, last ? last_kind : UseKind::path, name, Failed{});
-            return std::nullopt;
-        }
-        if (last) {
-            return PathEnd{.symbol = *step, .name = name};
-        }
-        record_use(context, module, UseKind::path, name, Resolved{*step});
-        before = *step;
-    }
-    return std::nullopt;
-}
-
 void resolve_named_type(Context& context, ModuleId module, TypeId node, const NamedType& named,
                         const TypeScope& scope, Placement placement) {
-    const std::optional<PathEnd> end =
-        look_up_path(context, module, named.path, scope, UseKind::path, placement);
+    const std::optional<PathEnd> end = look_up_path(
+        context, module, named.path, tree(context, module).list(named.path.segments).size(), scope,
+        UseKind::path, placement);
     if (!end) {
         return;
     }
@@ -189,6 +119,63 @@ struct ChainStep {
 
 }  // namespace
 
+Step module_step(const Context& context, ModuleId module, SymbolId before, Span name) {
+    const std::string_view text = spelling(context, name);
+    const Symbol& owner = symbol(context.result, before);
+    if (owner.kind != SymbolKind::module) {
+        return std::unexpected{
+            error(kUnresolvedName,
+                  std::format("`{}` is not a module, so it has no `{}`", owner.name, text), name)};
+    }
+    const ModuleMember member = module_member(context, before, text, module);
+    if (!member.binding) {
+        return std::unexpected{error(
+            kUnresolvedName, std::format("module `{}` has no item `{}`", owner.name, text), name)};
+    }
+    if (!member.target) {
+        return std::unexpected{std::nullopt};
+    }
+    if (member.access == Access::private_item) {
+        std::vector<RelatedLocation> related;
+        if (const std::optional<Span> declared =
+                symbol(context.result, *member.binding).name_span) {
+            related.push_back(
+                RelatedLocation{.span = *declared, .message = "declared here without pub"});
+        }
+        return std::unexpected{
+            error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner.name),
+                  name, std::move(related))};
+    }
+    return *member.target;
+}
+
+std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Path& path,
+                                    std::size_t length, const TypeScope& scope, UseKind last_kind,
+                                    Placement placement) {
+    const auto segments = tree(context, module).list(path.segments);
+    std::optional<SymbolId> before;
+    std::size_t left = length;
+    for (const Span name : segments | std::views::take(length)) {
+        const bool last = --left == 0;
+        const Step step =
+            before ? module_step(context, module, *before, name)
+                   : first_step(context, module, name, scope, last && last_kind == UseKind::path);
+        if (!step) {
+            if (step.error()) {
+                report(context, module, *step.error(), placement);
+            }
+            record_use(context, module, last ? last_kind : UseKind::path, name, Failed{});
+            return std::nullopt;
+        }
+        if (last) {
+            return PathEnd{.symbol = *step, .name = name};
+        }
+        record_use(context, module, UseKind::path, name, Resolved{*step});
+        before = *step;
+    }
+    return std::nullopt;
+}
+
 std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
                                  const TypeScope& scope, Placement placement) {
     const SyntaxTree& syntax = tree(context, module);
@@ -221,7 +208,8 @@ std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
 Outcome resolve_constraint(Context& context, ModuleId module, const Path& path,
                            const TypeScope& scope) {
     const std::optional<PathEnd> end =
-        look_up_path(context, module, path, scope, UseKind::constraint, Placement::other);
+        look_up_path(context, module, path, tree(context, module).list(path.segments).size(), scope,
+                     UseKind::constraint, Placement::other);
     if (!end) {
         return Failed{};
     }

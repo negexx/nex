@@ -2,12 +2,17 @@
 # It depends on the front end, nex_support and nex_options only, and it never touches the file
 # system. Headers are included as "names/<name>.hpp" from the include root compiler/.
 add_library(nex_names STATIC
+    bodies.cpp
+    body_names.cpp
+    body_walker.cpp
     builtins.cpp
     collect.cpp
     context.cpp
     cycles.cpp
+    declared_types.cpp
     identifier.cpp
     imports.cpp
+    local_scopes.cpp
     lookup.cpp
     manifest.cpp
     package.cpp

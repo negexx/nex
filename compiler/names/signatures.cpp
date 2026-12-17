@@ -21,12 +21,30 @@ namespace nex::names::detail {
 
 namespace {
 
+// Where the scope of the pending lengths of a declaration is kept. Every generic parameter belongs
+// to one declaration, so a scope is told apart by its size and its last parameter.
+[[nodiscard]] std::uint32_t keep_scope(std::vector<TypeScope>& kept, const TypeScope& scope) {
+    const auto same = [&scope](const TypeScope& last) noexcept {
+        return last.generics.size() == scope.generics.size() &&
+               (scope.generics.empty() || last.generics.back() == scope.generics.back());
+    };
+    if (kept.empty() || !same(kept.back())) {
+        kept.push_back(scope);
+    }
+    return static_cast<std::uint32_t>(kept.size() - 1);
+}
+
 // A written type, with its array lengths kept for the bodies.
 void resolve_written(Context& context, ModuleId module, TypeId type, const TypeScope& scope,
                      Placement placement) {
-    for (const ExprId length : resolve_type(context, module, type, scope, placement)) {
-        context.tables->pending_lengths.push_back(
-            PendingLength{.module = module, .length = length, .placement = placement});
+    const std::vector<ExprId> lengths = resolve_type(context, module, type, scope, placement);
+    if (lengths.empty()) {
+        return;
+    }
+    const std::uint32_t kept = keep_scope(context.tables->length_scopes, scope);
+    for (const ExprId length : lengths) {
+        context.tables->pending_lengths.push_back(PendingLength{
+            .module = module, .length = length, .placement = placement, .scope = kept});
     }
 }
 
@@ -155,18 +173,6 @@ void resolve_method(Context& context, ModuleId module, MemberId member, const Me
     const std::optional<MemberId> receiver =
         method.receiver == Receiver::static_fn ? std::nullopt : std::optional{member};
     resolve_function(context, module, method.fn, std::move(info), receiver);
-}
-
-// The symbol of a member that its type declares, when it holds its name there. A duplicate does
-// not, and it is not resolved further.
-[[nodiscard]] std::optional<SymbolId> live_member(const Context& context, SymbolId type,
-                                                  ModuleId module, SymbolKind kind, SymbolSite site,
-                                                  std::uint32_t index = 0) {
-    const std::optional<SymbolId> own = declared_symbol(context, module, kind, site, index);
-    if (!own || member_of(context, type, symbol(context.result, *own).name) != own) {
-        return std::nullopt;
-    }
-    return own;
 }
 
 void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId id) {
@@ -353,7 +359,7 @@ void resolve_impl(Context& context, ModuleId module, ImplId id) {
 // Whether the item is resolved: a duplicate is not in its module's namespace, and it is not.
 [[nodiscard]] bool is_resolved_item(const Context& context, ModuleId module,
                                     std::optional<SymbolId> own) {
-    return !own || module_binding(context, module, symbol(context.result, *own).name) == own;
+    return !own || holds_name(context, module, *own);
 }
 
 // What a module's own item holds. An alias has nothing left: its target is done first.
@@ -428,6 +434,10 @@ const FnInfo* fn_info(const Context& context, ModuleId module, FnId fn) noexcept
 
 std::span<const PendingLength> pending_lengths(const Context& context) noexcept {
     return context.tables->pending_lengths;
+}
+
+const TypeScope& length_scope(const Context& context, const PendingLength& pending) noexcept {
+    return context.tables->length_scopes[pending.scope];
 }
 
 std::optional<SymbolId> impl_target(const Context& context, ModuleId module, ImplId impl) noexcept {

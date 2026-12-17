@@ -1,5 +1,6 @@
 #include "names/resolve.hpp"
 
+#include "names/bodies.hpp"
 #include "names/collect.hpp"
 #include "names/context.hpp"
 #include "names/cycles.hpp"
@@ -36,8 +37,13 @@ Resolution resolve(const SourceMap& map, const Package& package, std::size_t max
     detail::resolve_imports(context);
     detail::report_cycles(context);
     detail::resolve_signatures(context);
+    // The array lengths of the signatures, which may reject one.
+    detail::resolve_signature_lengths(context);
     // Stage 6 (rejected signature): the bodies are not resolved after an error in a signature.
     context.result.signatures_rejected = detail::has_signature_error(context);
+    if (!context.result.signatures_rejected) {
+        detail::resolve_bodies(context);
+    }
     detail::finish(context, max_diagnostics);
     return std::move(context.result);
 }

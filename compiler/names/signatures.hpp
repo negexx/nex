@@ -32,6 +32,7 @@ struct PendingLength {
     ModuleId module;
     ExprId length;
     Placement placement{};
+    std::uint32_t scope{};  // read it with length_scope
 };
 
 void resolve_signatures(Context& context);
@@ -40,6 +41,10 @@ void resolve_signatures(Context& context);
 [[nodiscard]] const FnInfo* fn_info(const Context& context, ModuleId module, FnId fn) noexcept;
 
 [[nodiscard]] std::span<const PendingLength> pending_lengths(const Context& context) noexcept;
+
+// The generic parameters in scope where a pending length is written.
+[[nodiscard]] const TypeScope& length_scope(const Context& context,
+                                            const PendingLength& pending) noexcept;
 
 // The base type of the target of an impl, aliases followed; nullopt when it does not resolve.
 [[nodiscard]] std::optional<SymbolId> impl_target(const Context& context, ModuleId module,

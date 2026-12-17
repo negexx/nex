@@ -49,6 +49,19 @@ struct DeclarationKey {
 // One namespace.
 using NameTable = std::map<std::string, SymbolId, std::less<>>;
 
+// A written type of a module.
+struct WrittenType {
+    ModuleId module;
+    TypeId node;
+};
+
+// The type of a value, as far as the declarations say it.
+struct KnownType {
+    SymbolId type;                       // struct, enum, interface, built-in type or generic_param,
+                                         // aliases followed
+    std::optional<WrittenType> written;  // the type as written, to read T of Result<T, E>
+};
+
 // The namespaces, the index of the declarations and what stage 5 leaves for the later ones. No map
 // or set here is iterated for output.
 struct Tables {
@@ -67,6 +80,7 @@ struct Tables {
     std::map<SymbolId, std::optional<AliasEnd>> alias_ends;          // of every type alias
     std::map<SymbolId, std::set<std::string, std::less<>>> generic_impl_names;
     std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
+    std::vector<TypeScope> length_scopes;        // the generics of the pending lengths
 };
 
 struct Context {
@@ -74,6 +88,7 @@ struct Context {
     std::reference_wrapper<const Package> package;
     Resolution result{};
     std::vector<Report> reports;
+    std::vector<std::optional<KnownType>> symbol_types;  // by SymbolId::index
     // Behind a pointer, so that a Context moves without allocating: MSVC's std::map allocates
     // when it is moved.
     std::unique_ptr<Tables> tables = std::make_unique<Tables>();
@@ -113,6 +128,14 @@ void record_use(Context& context, ModuleId module, UseKind kind, Span name, Outc
 // A use and its DeferredLookup.
 void defer(Context& context, ModuleId module, UseKind kind, DeferredNode node, Span name,
            DeferReason reason);
+
+// Whether the module's namespace holds the symbol by its name: a duplicate declaration is not held.
+[[nodiscard]] bool holds_name(const Context& context, ModuleId module, SymbolId symbol);
+// The symbol of a member that its type declares, when it holds its name there. A duplicate does
+// not, and it is not resolved further.
+[[nodiscard]] std::optional<SymbolId> live_member(const Context& context, SymbolId type,
+                                                  ModuleId module, SymbolKind kind, SymbolSite site,
+                                                  std::uint32_t index = 0);
 
 // The module namespace.
 [[nodiscard]] std::optional<SymbolId> module_binding(const Context& context, ModuleId module,
