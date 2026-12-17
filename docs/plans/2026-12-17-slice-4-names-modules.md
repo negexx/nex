@@ -69,7 +69,7 @@ These are binding for every task. Task 10 records them in ADR 0011.
 | D8 | A duplicate binding (NX0303) stays out of its namespace and is not resolved further. A duplicate import still adds its dependency edge. |
 | D9 | Stage 6 placement: a diagnostic is a signature diagnostic when its primary span lies in a parameter (name or type), the result type or the `throws` type of a function, method or interface signature, or in the name or type of a struct field, or in a payload type of an enum case. Names of functions, generic parameters, constraints, attributes and field defaults are not. |
 | D10 | Diagnostic order: stage 1 diagnostics first (the manifest's, then per source file in byte order of its path inside the package); then per module in module-path order, by primary begin offset, ties in the order found. |
-| D11 | Manifest: a UTF-8 byte order mark, a CR not followed by LF, and a `source` that is empty, starts or ends with `/`, has an empty segment, or holds `\` or `:` are NX0003 at their line. |
+| D11 | Manifest: bytes that are not valid UTF-8, a control character (0x00 to 0x1F other than tab, LF and the CR of a CR LF, or 0x7F) anywhere, comments included, a UTF-8 byte order mark, a CR not followed by LF, and a `source` that is empty, starts or ends with `/`, has an empty segment, or holds `\` or `:` are NX0003 at their line. |
 | D12 | `--emit=interface`: members inside a listed item appear only with `pub` (fields, struct methods, impl methods); enum cases and interface signatures always appear. Receiver words `edit`, `take` and `static` are written; no word and `read` are not. |
 | D13 | Usage reasons keep their slice 3 words ("missing file", "more than one file given", "must come before the file"). Only the usage line changes. |
 | D14 | An import's module path is one name use, at the span of its last segment. A plain `import a.b` always names the module `a.b`. `import std` alone names no module (NX0301). |
@@ -122,7 +122,7 @@ struct Manifest {
 }
 ```
 
-`is_identifier` lexes the text in a private `SourceMap` with `nex::lex` and accepts exactly `[ident covering the whole text, eof]` with no diagnostic, and only ASCII bytes; this keeps the keyword table in the lexer. The manifest grammar (spec, Package and manifest, plus D11): lines are blank (spaces and tabs), a comment (`#` after optional blanks), `[package]` with optional blanks around it, or `key = "value"` with optional blanks around `=`, optional blanks and an optional `# comment` after the value. Keys are `name` and `source`, each at most once, only after `[package]`; `[package]` appears once. The value is a basic string with no `\`, no `"` inside and no byte below 0x20.
+`is_identifier` lexes the text in a private `SourceMap` with `nex::lex` and accepts exactly `[ident covering the whole text, eof]` with no diagnostic, and only ASCII bytes; this keeps the keyword table in the lexer. The manifest grammar (spec, Package and manifest, plus D11): lines are blank (spaces and tabs), a comment (`#` after optional blanks), `[package]` with optional blanks around it, or `key = "value"` with optional blanks around `=`, optional blanks and an optional `# comment` after the value. Keys are `name` and `source`, each at most once, only after `[package]`; `[package]` appears once. The value is a basic string with no `\`, no `"` inside and no byte below 0x20. The whole file must be valid UTF-8 (`first_invalid_utf8` of `support/utf8.hpp`) and hold no control character, comments included (D11): TOML forbids both, so accepting them would break "whatever it accepts means the same in TOML". Each is NX0003 at its line, in the same line order as the other problems.
 
 `compiler/names/CMakeLists.txt`: `add_library(nex_names STATIC ...)`, `target_include_directories(nex_names PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")`, `target_link_libraries(nex_names PUBLIC nex_frontend nex_support nex_options)`. In `tests/unit/CMakeLists.txt`, `nex_add_names_test(name ...)` is `nex_add_frontend_test` linking `nex_names` in place of `nex_frontend`, honouring `nex_frontend_test_labels`.
 
@@ -153,6 +153,10 @@ TEST(Manifest, EachRejectedLineIsNx0003AtThatLine)
 // `name = "a" x` (2), "\xEF\xBB\xBF[package]\nname = \"a\"\n" (1), "[package]\rname = \"a\"\n" (1)
 TEST(Manifest, RejectedLineSpanIsTheLineWithoutItsEnding)
 // "[package]\nname = \"a\"\nversion = \"1\"\r\n" -> span begin 21, end 34
+TEST(Manifest, InvalidUtf8AndControlCharactersAreNx0003AtTheirLine)
+// {text, line}: "# \x01\n[package]\nname = \"a\"\n" (1), the same with "# \x7f" (1) and "# \xff" (1),
+// "name = \"a\" # \x0c" (2), source = "a\x7fb" (3), source = "\xc3\x28" (3), source = "a<tab>b" (3)
+TEST(Manifest, NonAsciiAndTabInACommentAreAccepted)    // "# caf\xc3\xa9\tx\n[package]\nname = \"a\"\n" -> {a, src}
 ```
 
 - [ ] **Step 2: Run them to see them fail**
@@ -326,8 +330,12 @@ struct Context {
 [[nodiscard]] Span span_in(const Context& context, ModuleId module, LocalSpan local) noexcept;
 [[nodiscard]] std::string_view spelling(const Context& context, ModuleId module, LocalSpan local);
 [[nodiscard]] std::string_view spelling(const Context& context, Span span);
-SymbolId add_symbol(Context& context, Symbol symbol);   // also indexes (module, site) when both are set
-[[nodiscard]] std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module, SymbolSite site);
+// add_symbol also indexes (module, kind, site, index) when module and site are set. The site alone is not
+// a key: a function and its parameters share an FnId, an enum and its cases an EnumId, a method and its
+// self a MemberId, and the items of one import a DeclId.
+SymbolId add_symbol(Context& context, Symbol symbol);
+[[nodiscard]] std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module, SymbolKind kind,
+                                                      SymbolSite site, std::uint32_t index = 0);
 [[nodiscard]] Diagnostic error(DiagnosticCode code, std::string message, Span primary,
                                std::vector<RelatedLocation> related = {}, std::optional<std::string> help = std::nullopt);
 void report(Context& context, ModuleId module, Diagnostic diagnostic, Placement placement = Placement::other);
@@ -402,6 +410,10 @@ TEST(NamesCollect, FieldAndMethodShareTheMemberNamespace)
 // "struct S {\n    a: u8,\n    fn a() -> u8 {\n        return 1\n    }\n}\n" -> {NX0303, main, 3}
 TEST(NamesCollect, RepeatedCaseAndRepeatedSignatureAreNx0303)        // "enum E { x, x }" -> line 1; interface with two "fn f()" lines -> second line
 TEST(NamesCollect, ScopeListsTheModuleNamespaceInSourceOrder)       // scope names {"records","Header","limit"} for an import, a struct and a const
+TEST(NamesCollect, SymbolsSharingASiteAreFoundByKindAndIndex)
+// make_context + collect_declarations on "import records.{x, y}\nenum E { a, b }\n":
+// declared_symbol(enum_type, EnumId) is E, (enum_case, EnumId, 0) is a, (enum_case, EnumId, 1) is b,
+// (import_binding, DeclId, 0) is x, (import_binding, DeclId, 1) is y
 TEST(NamesCollect, DiagnosticsAreOrderedByModulePathThenOffset)
 // modules "b" and "a", each "fn x() { }\nfn x() { }\n" -> {NX0303,a,2},{NX0303,b,2}
 TEST(NamesCollect, PackageLimitKeepsTheFirstAndEndsWithOneNote)
@@ -549,10 +561,10 @@ void resolve_signatures(Context& context);
 
 `fn_info` returns a pointer because "not a function of the package" is the normal case for interface signatures; callers treat `nullptr` as absent (an `std::optional<std::reference_wrapper<const FnInfo>>` is also acceptable).
 
-`resolve_signatures`, per module and item in source order (attributes unwrapped with `declaration_of` and `attributes_of`):
+`resolve_signatures` runs in two passes over every module (attributes unwrapped with `declaration_of` and `attributes_of`). Pass 1 resolves the target of every type alias in the package. Pass 2 does everything else, per module and item in source order. Without pass 1, an `impl I for A` written before `type A = S`, or in a module that sorts before the alias, would not reach `S`. Pass 2:
 - attributes of items and struct members: `repr` and `export` resolve to their `attribute` symbols (`attribute` use); any other name is NX0301 "unknown attribute `@<name>`" at the name. Arguments are not resolved.
 - functions, struct and impl methods, interface signatures: generic parameters (`generic_param` symbols, NX0303 for a repeat, `Placement::other`), their constraints, parameters (`param` symbols, NX0303 for a repeat, `Placement::signature`), parameter, result and `throws` types with `Placement::signature`. The `from` name is not looked up. A method with a receiver gets a `self_value` symbol.
-- structs: generics, conformance, field types (`signature`); enums: generics, conformance, payload types (`signature`); aliases: the target; constants: the annotation (`other`).
+- structs: generics, conformance, field types (`signature`); enums: generics, conformance, payload types (`signature`); aliases: nothing more (pass 1 did the target); constants: the annotation (`other`).
 - impls: the interface path, the target type (`other`); then each method gets a `method` symbol (module = the impl's module, parent = `impl_target`). A target with type arguments, an array or a generic parameter adds nothing to a member namespace and records each method name for `generic_impl_supplies` (spec, Declarations and scopes). Otherwise `add_member`; on a clash the later of the two in D10 order is NX0303, the earlier stays (`replace_member` when the new one is earlier); a clash with a built-in member has no related location.
 - array lengths of every type resolved here go to `pending_lengths` with the placement of the type.
 
@@ -577,6 +589,12 @@ TEST(NamesSignatures, ConstraintOfTheWrongKindIsDeferred)        // "fn f<T: u8>
 TEST(NamesSignatures, ImplMethodClashesWithABodyMethod)          // struct S with "fn show() -> u8", impl Show for S with "fn show() -> u8" -> NX0303 at the impl method line
 TEST(NamesSignatures, ClashAcrossFilesIsReportedAtTheLaterInDiagnosticOrder) // impl in module "a" (imports b.{S, Show}), struct S with method show in "b" -> NX0303 in b at the method line
 TEST(NamesSignatures, ImplsOfTypeArgumentTargetsDoNotClash)      // impl Show for Box<u8> and for Box<u16>, each "fn show() -> u8" -> none
+TEST(NamesSignatures, ImplMayPrecedeTheAliasItUses)
+// struct S with method f, then "impl I for A { fn f() ... }", then "type A = S" -> NX0303 at the impl method
+TEST(NamesSignatures, ImplReachesAnAliasOfAModuleThatSortsLater)
+// a: "import b.{A, I}\n\nimpl I for A {\n    pub fn f() -> u8 {\n        return 1\n    }\n}\n"
+// b: "pub struct S {\n    pub fn f() -> u8 {\n        return 1\n    }\n}\npub type A = S\npub interface I {\n    fn f() -> u8\n}\n"
+// -> {NX0303,b,2}, related a line 4
 TEST(NamesSignatures, ImplForABuiltinTypeAddsAndClashes)         // impl Show for u8 { fn show ... } -> none; impl Measure for str { fn len() -> usize ... } -> NX0303 at len, no related
 TEST(NamesSignatures, UnknownAttributeIsNx0301AtItsName)         // the unknown_attribute corpus file without header -> {NX0301,main,1}; "struct S {\n    @bogus\n    a: u8,\n}\n" -> {NX0301,main,2}
 TEST(NamesSignatures, KnownAttributesAndTheirArgumentsAreAccepted) // "@repr(C)\nstruct H { a: u8 }\n@export(C)\nfn f() { }\n" -> none
@@ -633,18 +651,18 @@ struct BodyFacts {
 // The member of a value (spec, Dot lookup, value rows). Reports NX0301 or NX0302 itself; the caller
 // records the use (or the deferral) from the outcome. Stub: Deferred{unknown_receiver}.
 [[nodiscard]] Outcome lookup_value_member(Context& context, ModuleId module, const std::optional<KnownType>& receiver,
-                                          std::string_view name, Span name_span);
+                                          std::string_view name, Span name_span, Placement placement);
 // Module constants in an order where a constant comes after the one its initializer's type depends
 // on. Stub: module order, then source order.
 [[nodiscard]] std::vector<std::pair<ModuleId, DeclId>> constant_order(const Context& context);
 }
 ```
 
-The walker (in `bodies.cpp`): an explicit work stack of frames (enter node, leave node, open scope, close scope, bind after initializer), never recursion. What it resolves, in this order: module constant initializers in `constant_order`, then per module in source order function bodies, struct and impl method bodies, `test` bodies (where `expect` is in the prelude), field defaults and `comptime assert` conditions (module scope only). Rules, all from the spec (Declarations and scopes, Name lookup, Dot lookup) plus D3, D5, D6:
+The walker (in `bodies.cpp`): an explicit work stack of frames (enter node, leave node, open scope, close scope, bind after initializer), never recursion. What it resolves, in this order: module constant initializers in `constant_order`, then per module in source order function bodies, struct and impl method bodies, `test` bodies (where `expect` is in the prelude), field defaults and `comptime assert` conditions (module scope only). The walker carries a `Placement` and passes it to every `report` it causes, those of `resolve_type` and `lookup_value_member` included: it is `signature` while walking an array length of a signature, `other` elsewhere. A diagnostic that loses it would let stage 7 run after a rejected signature. Rules, all from the spec (Declarations and scopes, Name lookup, Dot lookup) plus D3, D5, D6:
 
 - Scopes: parameters and the body block share the outermost scope; a `let`, `var` or `const` binds after its initializer; a repeat in one block is NX0303 at the later name, related at the earlier (a parameter included); nested blocks shadow. A `for` variable, a `catch` capture and the bindings of a match arm sit in a scope of their own around the body. Two bindings of one name in one pattern are NX0303. Each binding is a `local` symbol; its `symbol_types` entry is `type_of_written` of the annotation, else the initializer's `expr_types` entry (rule 8); parameters get `type_of_written` of their type when the function is entered; the self symbol gets the self type when it is not generic.
-- Expression names (`path` uses): locals innermost first; fields of the self type in a method with a receiver; module namespace (import bindings give their target; a poisoned binding gives `Failed` silently); prelude. Else NX0301 "`<name>` is not declared", with the help "write self.<name>() to call the method" when the self type has a method of that name, or deferred `generic_type` for a generic parameter in scope (D3). `self` is a `self_value` use, NX0301 where there is no receiver.
-- A path is looked up left to right; a failed segment stops the path; after a deferred segment every following segment is deferred `unknown_receiver`. Module: `module_member` (absent NX0301 "module `<m>` has no item `<name>`", private NX0302 with related). Type (struct, enum, alias followed, built-in): `static` methods and cases resolve; a private static method of another module is NX0302; anything else on a package type is NX0301; on a built-in type name D6. Value (any other symbol): `lookup_value_member` with the value's known type.
+- Expression names (`path` uses): locals innermost first; fields of the self type in a method with a receiver (a field not visible from this module, as in an `impl` written outside the struct's file, is NX0302 with related at the field, exactly as `self.field` is, and the lookup stops there); module namespace (import bindings give their target; a poisoned binding gives `Failed` silently); prelude. Else NX0301 "`<name>` is not declared", with the help "write self.<name>() to call the method" when the self type has a method of that name, or deferred `generic_type` for a generic parameter in scope (D3). `self` is a `self_value` use, NX0301 where there is no receiver.
+- A path is looked up left to right; a failed segment stops the path; after a deferred segment every following segment is deferred `unknown_receiver`. Module: `module_member` (absent NX0301 "module `<m>` has no item `<name>`", private NX0302 with related). Type (struct, enum, alias followed, built-in): `static` methods and cases resolve; a private static method of another module is NX0302; a name that is absent and that `generic_impl_supplies` is deferred `generic_type`; anything else on a package type is NX0301; on a built-in type name D6. Value (any other symbol): `lookup_value_member` with the value's known type.
 - A module or a type used as a value, and a call of a type that is not numeric, are deferred `wrong_kind`. A call of a numeric built-in type is a conversion: its name resolves.
 - `Member` nodes: `lookup_value_member` with the base's `expr_types` entry. `ContextCase` and leading-dot case patterns: deferred `leading_dot_case`.
 - Struct literal (D5): the path as a type position; fields of the struct resolve as `literal_field` uses (private of another module NX0302); an unknown field is deferred `later_rule`; the literal's value is walked like any expression.
@@ -664,6 +682,13 @@ TEST(NamesBodies, ForCaptureAndArmBindingsMayBeShadowedInTheirBlock)
 TEST(NamesBodies, RepeatedBindingInOnePatternIsNx0303) // "match p {\n        .pair(a, a) => 0,\n        _ => 1,\n    }" -> NX0303 at the second a
 TEST(NamesBodies, BareFieldParameterAndExplicitSelf)
 // the reference Counter: none; in "edit fn set(count: usize) {\n        self.count = count\n    }" the bare count is the param
+TEST(NamesBodies, PrivateFieldByBareNameInAnotherModuleIsNx0302)
+// s: "pub struct S {\n    n: u8,\n}\npub interface I {\n    fn f() -> u8\n}\n"
+// m: "import s.{S, I}\n\nimpl I for S {\n    pub fn f() -> u8 {\n        return n\n    }\n}\n" -> {NX0302,m,5}, related s line 2
+TEST(NamesBodies, StaticMemberOnlyAGenericImplSuppliesIsDeferred)
+// "struct Box<T> {\n    value: T,\n}\ninterface Factory {\n    static fn make() -> u8\n}\nimpl Factory for Box<u8> {\n"
+// "    static fn make() -> u8 {\n        return 1\n    }\n}\nfn f() {\n    Box.make()\n    Box.nothing()\n}\n"
+// -> only NX0301 at nothing; make deferred generic_type
 TEST(NamesBodies, StaticFnHasNoFieldsAndNoSelf)      // "struct C {\n    count: usize,\n    static fn make() -> usize {\n        return count\n    }\n}\n" -> {NX0301,main,4}; "print(self)" there -> NX0301
 TEST(NamesBodies, SelfOutsideAMethodIsNx0301)        // "fn f() {\n    print(self)\n}\n" -> {NX0301,main,2}
 TEST(NamesBodies, MethodByBareNameIsNx0301WithHelp) // method b calls a() -> {NX0301,main,6}; help contains "self.a()"
@@ -671,7 +696,7 @@ TEST(NamesBodies, ModuleMemberResolvesAndPrivateIsNx0302) // private_function_ot
 TEST(NamesBodies, TypeMembers)
 // Lookup.found resolves to the case; Lookup.nothing NX0301; Counter.reset (instance) NX0301; Counter.make (static) resolves;
 // File.open resolves after "import std.fs.{File}"; u32.max deferred library_member; str.len NX0301
-TEST(NamesBodies, PreludeAndTestContext)             // print, assert resolve; expect.error resolves in a test; expect outside a test NX0301
+TEST(NamesBodies, PreludeAndTestContext)             // print, assert resolve; the use "expect" resolves in a test; expect outside a test NX0301
 TEST(NamesBodies, LeadingDotCasesAreDeferred)        // "throw .missing_length" -> none, deferred leading_dot_case
 TEST(NamesBodies, WrongKindIsDeferred)               // "let x = Counter" and "let m = records" -> none, deferred wrong_kind
 TEST(NamesBodies, NumericConversionResolvesTheType)  // "usize(x)": use "usize" Resolved to the built-in type
@@ -718,7 +743,7 @@ Rules (spec, Declared types, Deferred lookups, Built-in names):
 - `type_of_written`: a NamedType's symbol with aliases followed (keeping the last written node); an ArrayType is the hidden `[T; n]` type; a cycle or an unresolved path is nullopt.
 - `type_of_expression`: `PathExpr` and `Member` read `expr_symbols` (a param, local, constant or field gives its `symbol_types` entry, a field's from its written type in the struct's module); `SelfExpr` the self type; `StructLiteral` its struct; `Call` of a resolved function or method its declared result (none is `void`; a built-in's from the table), and when that function has `throws` the value is the built-in `Result` with no written node; `Propagate` of a call of a `throws` function its declared result, of a value of written type `Result<T, E>` the type `T`; `Call` of a numeric built-in type that type; `Paren` its inner. Everything else nullopt.
 - `lookup_value_member`: nullopt receiver: `unknown_receiver`; `Result`: `result_value`; generic parameter: `generic_type`; interface: `unknown_receiver` (D7). Else the member namespace: a field or instance method resolves (NX0302 for a private one of another module, relative to the struct's module or the impl's); a static method or a case is NX0301 "`<name>` is a static fn and takes no receiver" or "`<name>` is a case and needs its type"; absent: `generic_type` when `generic_impl_supplies`, else NX0301 "`<type>` has no member `<name>`" (built-in values included).
-- `constant_order`: for each module constant without annotation, the spine of its initializer (through `Paren`, `Member` bases and `Propagate` operands, down to a path) names at most one other constant (first segment through module namespaces and import targets). Follow those links with a loop and a visited state; a cycle leaves its constants unknown. The result lists every module constant once.
+- `constant_order`: for each module constant without annotation, the spine of its initializer (through `Paren`, `Member` bases, `Propagate` operands and `Call` callees, down to a path; a method call `b.make()` depends on `b`) names at most one other constant (first segment through module namespaces and import targets). Follow those links with a loop and a visited state; a cycle leaves its constants unknown. The result lists every module constant once.
 
 - [ ] **Step 1: Write the failing tests**, suite `NamesDeclaredTypes`:
 
@@ -742,6 +767,14 @@ TEST(NamesDeclaredTypes, HeaderResultNeedsNoImport)
 TEST(NamesDeclaredTypes, MemberOnlyAGenericImplSuppliesIsDeferred) // b: Box<u8>, impl Show for Box<u8>: b.show() deferred generic_type; b.nothing NX0301
 TEST(NamesDeclaredTypes, InterfaceValueMemberIsDeferred)    // x: Show; x.show() -> none, unknown_receiver
 TEST(NamesDeclaredTypes, CyclicConstantsAreQuiet)           // "const a = b\nconst b = a\nfn f() {\n    print(a.x)\n}\n" -> none, unknown_receiver
+TEST(NamesDeclaredTypes, ConstantFromAMethodCallOfALaterConstant)
+// "struct S {\n    n: u8,\n    fn make() -> S {\n        return self\n    }\n}\nconst a = b.make()\nconst b = S { n: 1 }\n"
+// "fn f() {\n    print(a.n)\n}\n" -> none; "n" in a.n resolves to the field
+TEST(NamesDeclaredTypes, PrivateFieldThroughSelfInAnotherModuleIsNx0302)
+// the modules of NamesBodies.PrivateFieldByBareNameInAnotherModuleIsNx0302 with "return self.n" -> {NX0302,m,5}
+TEST(NamesDeclaredTypes, UnknownMemberInASignatureLengthRejectsTheSignature)
+// "fn f(a: [u8; usize(1).oops]) {\n    nope()\n}\n" -> only {NX0301,main,1}; signatures_rejected
+TEST(NamesDeclaredTypes, TestContextMemberResolves)          // "test \"a\" {\n    expect.error(1)\n}\n" -> none; "error" resolves
 ```
 
 `names_declared_type_depth_test.cpp`, suite `NamesDeclaredTypeDepth` (slow):
