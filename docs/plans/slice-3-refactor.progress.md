@@ -44,3 +44,16 @@ Each entry names the hypothesis, the accepted revision it is compared with, and 
 - **Rejected.** The sparse peak rises on both libraries. The other sparse shapes, the timings and the working set were not run: one failing shape is enough.
 - The rule cannot be met by any estimator of this kind, so no second candidate was tried. Fewer growth allocations needs a reservation above the library's next step somewhere. An input that is the same up to that point and then holds only a comment gets the larger buffer for one more token, and without a prescan the lexer cannot tell the two apart.
 - `lexer.cpp` is back to `6662994`.
+
+## Step 3: profile (compiler sources equal to `6662994`)
+
+- Builds: each Release preset into `profile\build-<preset>` with debug information added (`/Z7` and `/DEBUG /OPT:REF /OPT:ICF`, or `-g`). The measured binaries are untouched.
+- CPU tool: `profile\sampler.cpp`, which suspends the main thread about once a millisecond and reads the instruction pointer; names by `llvm-symbolizer`. Self time only. Logs: `logs\profile-cpu.txt`. 10,400 to 26,800 samples per input and preset; median phase times with and without the sampler are within each other's spread.
+- Missing attribution: samples in runtime DLLs and `ntdll` (20 to 32% of all samples) are not charged to a caller, and the shares include the generation of the input.
+- CPU, `valid100`: the lexer dominates, also inside `parse`. clang-cl and GCC inline most of it into `lex_into` and `Lexer::emit` (together 43 to 61% of all samples when lexing, 26 to 33% when parsing); MSVC shows `scan_one`, `scan_word`, `emit` and `scan_punctuation`. In the parser the largest function is `parse_unary` (6 to 7%, clang-cl and GCC). Uncapped errors: diagnostic construction and moves, `std::format` and `SyntaxTree::mark` appear; recovery was not tuned.
+- Memory tool: `profile\memprobe.cpp`, its own `operator new`, keeping the call stack of each block of 32 KiB or more and the set held at the peak. Its peaks and live bytes equal the counting allocator's. Logs: `logs\profile-memory.txt`.
+- Lexing `valid100` peaks in token vector growth: on MSVC's library the old buffer (322,883,763 B) and the new one (484,325,619 B) together.
+- Parsing peaks while an arena doubles, with the whole token vector held. `valid100`: the `ExprNode` arena (old 301,989,888 B, new 603,979,776 B). `arguments`: `ExprNode`; `nest`: `TypeNode`. Uncapped errors: the diagnostic vector grows while about 8 MiB of tokens are held.
+- Parser scratch stacks hold little at the peak: 73 KB of 2.33 MB on `arguments`, nothing above 32 KiB elsewhere.
+- For step 7: the peaks fall during parsing, before the last use of the tokens, on `valid100` and on uncapped errors, so M3 is expected to be skipped.
+- Outside the listed trials: `Lexer::remember` rotates its four-token history with `std::ranges::rotate` for every token, and `__std_rotate` is 4 to 6% of all samples on clang-cl and MSVC. Not tried; a follow-up with its own hypothesis and pass rule.
