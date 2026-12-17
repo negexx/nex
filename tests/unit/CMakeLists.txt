@@ -30,6 +30,17 @@ function(nex_add_frontend_test name)
     gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
 
+# Names tests link nex_names, which brings in the front end. Labels as for the front end tests.
+function(nex_add_names_test name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE nex_names nex_options GTest::gtest_main)
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
+endfunction()
+
+# Identifiers, module paths and the manifest (slice 4, task 1).
+nex_add_names_test(manifest_test manifest_test.cpp)
+nex_add_names_test(module_path_test module_path_test.cpp)
+
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)
 nex_add_frontend_test(syntax_codes_test syntax_codes_test.cpp)
