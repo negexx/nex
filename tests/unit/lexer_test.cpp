@@ -293,6 +293,26 @@ TEST(Lexer, NamesAreAsciiLettersDigitsAndUnderscores) {
     expect_tokens("a\tb", std::array{tok(TokenKind::ident, 0, 1), tok(TokenKind::ident, 2, 3)});
 }
 
+TEST(Lexer, ANameOfAnyLengthThatIsNoWordIsAName) {
+    // Shorter than, as long as and longer than every word (the longest has nine bytes), and names
+    // that differ from a word only in the last byte.
+    for (std::uint32_t length = 1; length <= 64; ++length) {
+        expect_tokens(std::string(length, 'q'), std::array{tok(TokenKind::ident, 0, length)});
+    }
+    for (const auto& [text, kind] : kKeywords) {
+        std::string changed{text};
+        changed.back() = 'q';
+        const auto size = static_cast<std::uint32_t>(changed.size());
+        expect_tokens(changed, std::array{tok(TokenKind::ident, 0, size)});
+    }
+    for (const std::string_view text : kReservedWords) {
+        std::string changed{text};
+        changed.back() = 'q';
+        const auto size = static_cast<std::uint32_t>(changed.size());
+        expect_tokens(changed, std::array{tok(TokenKind::ident, 0, size)});
+    }
+}
+
 TEST(Lexer, LoneUnderscoreIsATokenAndOtherUnderscoreNamesAreNames) {
     expect_tokens("_", std::array{tok(TokenKind::underscore, 0, 1)});
     expect_tokens("_x", std::array{tok(TokenKind::ident, 0, 2)});
