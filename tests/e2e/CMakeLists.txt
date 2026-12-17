@@ -131,6 +131,20 @@ add_test(NAME nex_corpus_count COMMAND ${CMAKE_COMMAND}
     "-DCORPUS=${nex_corpus_root}" "-DEXPECT_CASES=106" "-DEXPECT_FILES=121"
     -P "${nex_corpus_script}")
 
+# Golden output of both --emit forms (slice 4, task 9), on two programs of the corpus. The golden
+# files hold exactly the strings of the NamesRender tests.
+foreach(nex_emit_case IN ITEMS multi_module_decoder pub_import_reexport)
+    foreach(nex_emit_form IN ITEMS interface deps)
+        set(nex_emit_name nex_emit_${nex_emit_case}_${nex_emit_form})
+        add_test(NAME ${nex_emit_name} COMMAND ${CMAKE_COMMAND}
+            "-DNEX=$<TARGET_FILE:nex>"
+            "-DNEX_ARGS=check|--emit=${nex_emit_form}|${nex_corpus_root}/pass/${nex_emit_case}"
+            "-DEXPECT_FILE=${nex_e2e_fixtures}/emit/${nex_emit_case}.${nex_emit_form}.txt"
+            "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/${nex_emit_name}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/run_nex_emit.cmake")
+    endforeach()
+endforeach()
+
 # A null path with a range breaks the location rule, so the schema must reject it.
 add_test(NAME nex_json_validate_rejects_null_path_with_range COMMAND
     $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"

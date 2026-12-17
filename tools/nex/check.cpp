@@ -2,6 +2,10 @@
 
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
+#include "names/package.hpp"
+#include "names/render.hpp"
+#include "names/resolution.hpp"
+#include "names/resolve.hpp"
 #include "nex/native_path.hpp"
 #include "nex/package_load.hpp"
 #include "support/diagnostic.hpp"
@@ -24,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace nex {
@@ -37,18 +42,28 @@ constexpr int kDiagnosticStatus = 1;
 constexpr int kUsageStatus = 2;
 
 // The last line of every usage error.
-constexpr std::string_view kUsageLine{"usage: nex check [--json] [--max-errors=<n>] <file>\n"};
+constexpr std::string_view kUsageLine{
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>\n"};
 
-// The option that sets the most diagnostics to report, up to its value.
+// The options. The two that take a value are written up to it.
+constexpr std::string_view kJsonOption{"--json"};
 constexpr std::string_view kMaxErrorsOption{"--max-errors="};
+constexpr std::string_view kEmitOption{"--emit="};
 
-// The arguments of one check: the file, whether the JSON document is wanted, and the most
-// diagnostics to report. The path is a view of an argument, so a Request is valid only while the
-// arguments it was parsed from are.
+// The printed form that --emit asks for.
+enum class Emit : std::uint8_t {
+    interface,
+    deps,
+};
+
+// The arguments of one check: the path, whether the JSON document is wanted, the most diagnostics
+// to report, and the form to print. The path is a view of an argument, so a Request is valid only
+// while the arguments it was parsed from are.
 struct Request {
     std::string_view path;
     bool json = false;
-    std::size_t max_errors = kDefaultMaxDiagnostics;
+    std::optional<std::size_t> max_errors;
+    std::optional<Emit> emit;
 };
 
 // The value of --max-errors: decimal digits only, of a number that std::size_t holds.
@@ -62,9 +77,67 @@ struct Request {
     return value;
 }
 
-// Parses the arguments after the program name: check, then the options --json and
-// --max-errors=<n> in either order, each at most once, then the file. Any other arrangement fails
-// with the reason, as one sentence.
+// The value of --emit: the name of a printed form.
+[[nodiscard]] constexpr std::optional<Emit> emit_of(std::string_view text) noexcept {
+    if (text == "interface") {
+        return Emit::interface;
+    }
+    if (text == "deps") {
+        return Emit::deps;
+    }
+    return std::nullopt;
+}
+
+// Why the option cannot be taken where it stands: it was given before, or the file was. option is
+// the argument up to its '=', if it has one.
+[[nodiscard]] std::optional<std::string> misplaced(std::string_view option, bool given,
+                                                   bool after_file) {
+    const std::string_view name = option.substr(0, option.find('='));
+    if (given) {
+        return std::format("{} given more than once", name);
+    }
+    if (after_file) {
+        return std::format("{} must come before the file", name);
+    }
+    return std::nullopt;
+}
+
+// Takes one option, an argument that starts with '-', into the request, or gives the reason it
+// cannot, as one sentence.
+[[nodiscard]] std::expected<void, std::string> take_option(std::string_view argument,
+                                                           bool after_file, Request& request) {
+    if (argument == kJsonOption) {
+        if (auto reason = misplaced(kJsonOption, request.json, after_file)) {
+            return std::unexpected(std::move(*reason));
+        }
+        request.json = true;
+    } else if (argument.starts_with(kMaxErrorsOption)) {
+        if (auto reason = misplaced(kMaxErrorsOption, request.max_errors.has_value(), after_file)) {
+            return std::unexpected(std::move(*reason));
+        }
+        const std::string_view value = argument.substr(kMaxErrorsOption.size());
+        request.max_errors = count_of(value);
+        if (!request.max_errors) {
+            return std::unexpected(std::format("invalid value for --max-errors: '{}'", value));
+        }
+    } else if (argument.starts_with(kEmitOption)) {
+        if (auto reason = misplaced(kEmitOption, request.emit.has_value(), after_file)) {
+            return std::unexpected(std::move(*reason));
+        }
+        const std::string_view value = argument.substr(kEmitOption.size());
+        request.emit = emit_of(value);
+        if (!request.emit) {
+            return std::unexpected(std::format("invalid value for --emit: '{}'", value));
+        }
+    } else {
+        return std::unexpected(std::format("unknown option '{}'", argument));
+    }
+    return {};
+}
+
+// Parses the arguments after the program name: check, then the options --json,
+// --max-errors=<n> and --emit=<form> in any order, each at most once, then the file. --emit and
+// --json exclude each other. Any other arrangement fails with the reason, as one sentence.
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     if (args.empty()) {
@@ -75,41 +148,24 @@ parse_request(std::span<const std::string_view> args) {
     }
     Request request;
     std::optional<std::string_view> path;
-    std::optional<std::size_t> max_errors;
     for (const std::string_view argument : args.subspan(1)) {
-        if (argument == "--json") {
-            if (request.json) {
-                return std::unexpected("--json given more than once");
+        if (argument.starts_with('-')) {
+            if (auto taken = take_option(argument, path.has_value(), request); !taken) {
+                return std::unexpected(std::move(taken.error()));
             }
-            if (path) {
-                return std::unexpected("--json must come before the file");
-            }
-            request.json = true;
-        } else if (argument.starts_with(kMaxErrorsOption)) {
-            if (max_errors) {
-                return std::unexpected("--max-errors given more than once");
-            }
-            if (path) {
-                return std::unexpected("--max-errors must come before the file");
-            }
-            const std::string_view value = argument.substr(kMaxErrorsOption.size());
-            max_errors = count_of(value);
-            if (!max_errors) {
-                return std::unexpected(std::format("invalid value for --max-errors: '{}'", value));
-            }
-        } else if (argument.starts_with('-')) {
-            return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
             return std::unexpected("more than one file given");
         } else {
             path = argument;
         }
     }
+    if (request.emit && request.json) {
+        return std::unexpected("--emit cannot be used with --json");
+    }
     if (!path) {
         return std::unexpected("missing file");
     }
     request.path = *path;
-    request.max_errors = max_errors.value_or(kDefaultMaxDiagnostics);
     return request;
 }
 
@@ -125,23 +181,32 @@ parse_request(std::span<const std::string_view> args) {
     return load_file(path, limit);
 }
 
-// The lexical and syntax diagnostics of every module, in module order: at most max_errors of each
-// file and then the parser's note, each file in ascending order of offset.
-[[nodiscard]] std::vector<Diagnostic> parse_modules(const LoadedPackage& package,
-                                                    std::size_t max_errors) {
+// What parsing every module of a package gave: the trees, and the lexical and syntax diagnostics in
+// module order.
+struct ParsedPackage {
+    std::vector<names::ParsedModule> modules;
     std::vector<Diagnostic> diagnostics;
+};
+
+// Parses every module: at most max_errors diagnostics of each file and then the parser's note, each
+// file in ascending order of offset.
+[[nodiscard]] ParsedPackage parse_modules(const LoadedPackage& package, std::size_t max_errors) {
+    ParsedPackage all;
+    all.modules.reserve(package.modules.size());
     for (const LoadedModule& loaded : package.modules) {
         std::expected<ParseResult, SourceError> parsed =
             parse(package.map, loaded.file, max_errors);
         // Cannot happen: parse fails only for a stale or invalid FileId, and the map holds this
         // one.
         if (!parsed) {
-            diagnostics.push_back(cannot_read(loaded.path, to_string(parsed.error())));
+            all.diagnostics.push_back(cannot_read(loaded.path, to_string(parsed.error())));
             continue;
         }
-        std::ranges::move(parsed->diagnostics, std::back_inserter(diagnostics));
+        std::ranges::move(parsed->diagnostics, std::back_inserter(all.diagnostics));
+        all.modules.push_back(
+            names::ParsedModule{.path = loaded.path, .tree = std::move(parsed->tree)});
     }
-    return diagnostics;
+    return all;
 }
 
 [[nodiscard]] constexpr bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
@@ -163,13 +228,46 @@ parse_request(std::span<const std::string_view> args) {
     return run;
 }
 
-// Stages 1 and 2: what reading the package reported, or else what parsing its modules did.
-[[nodiscard]] CheckRun check_package(const LoadedPackage& package, bool json,
-                                     std::size_t max_errors) {
-    if (!package.diagnostics.empty()) {
-        return finish(package.map, package.diagnostics, json);
+// The text of the printed form that --emit asks for, of a resolution with no error.
+[[nodiscard]] std::string render_form(Emit form, const SourceMap& map,
+                                      const names::Package& package,
+                                      const names::Resolution& resolution) {
+    switch (form) {
+        case Emit::interface:
+            return names::render_interface(map, package, resolution);
+        case Emit::deps:
+            return names::render_dependencies(package, resolution);
     }
-    return finish(package.map, parse_modules(package, max_errors), json);
+    std::unreachable();
+}
+
+// Stages 3 to 7: the names of a package whose files all parsed. The limit on diagnostics is one for
+// the package. A printed form replaces the diagnostics only when there is no error.
+[[nodiscard]] CheckRun check_names(const LoadedPackage& loaded,
+                                   std::vector<names::ParsedModule> modules, const Request& request,
+                                   std::size_t max_errors) {
+    const names::Package package = names::make_package(std::move(modules), loaded.standalone);
+    const names::Resolution resolution = names::resolve(loaded.map, package, max_errors);
+    if (request.emit && !has_error(resolution.diagnostics)) {
+        return CheckRun{.status = 0,
+                        .out = render_form(*request.emit, loaded.map, package, resolution),
+                        .err = {}};
+    }
+    return finish(loaded.map, resolution.diagnostics, request.json);
+}
+
+// Every stage: what reading the package reported, or else what parsing its modules did, or else
+// what resolving its names did.
+[[nodiscard]] CheckRun check_package(const LoadedPackage& package, const Request& request) {
+    if (!package.diagnostics.empty()) {
+        return finish(package.map, package.diagnostics, request.json);
+    }
+    const std::size_t max_errors = request.max_errors.value_or(kDefaultMaxDiagnostics);
+    ParsedPackage parsed = parse_modules(package, max_errors);
+    if (!parsed.diagnostics.empty()) {
+        return finish(package.map, parsed.diagnostics, request.json);
+    }
+    return check_names(package, std::move(parsed.modules), request, max_errors);
 }
 
 }  // namespace
@@ -181,13 +279,13 @@ CheckRun run_check(std::span<const std::string_view> args, std::uintmax_t limit)
                         .out = {},
                         .err = std::format("nex: {}\n{}", request.error(), kUsageLine)};
     }
-    return check_package(load_path(request->path, limit), request->json, request->max_errors);
+    return check_package(load_path(request->path, limit), *request);
 }
 
 CheckRun check_stream(std::string_view path, std::istream& input, std::uintmax_t measured_size,
                       std::uintmax_t limit, bool json) {
-    return check_package(load_stream(path, input, measured_size, limit), json,
-                         kDefaultMaxDiagnostics);
+    return check_package(load_stream(path, input, measured_size, limit),
+                         Request{.path = path, .json = json, .max_errors = {}, .emit = {}});
 }
 
 }  // namespace nex

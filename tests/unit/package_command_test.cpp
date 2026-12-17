@@ -292,6 +292,170 @@ TEST(PackageCommand, TextFormShowsTheSourceLineOfThePackageFile) {
                                       package.at("src/a.nex")));
 }
 
+// ----- Name resolution and the printed forms -----
+
+// nex check with the options before the path.
+[[nodiscard]] nex::CheckRun check_with(std::initializer_list<std::string_view> options,
+                                       std::string_view path) {
+    std::vector<std::string_view> arguments{"check"};
+    arguments.insert(arguments.end(), options);
+    arguments.push_back(path);
+    return nex::run_check(arguments);
+}
+
+// The package of tests/conformance/pass/multi_module_decoder, without its header.
+void put_decoder(const Package& package) {
+    package.put("src/decode.nex", "import records\n"
+                                  "\n"
+                                  "fn first_len(input: View<u8>) -> usize "
+                                  "throws(records.DecodeError) {\n"
+                                  "    let data = records.payload(input)?\n"
+                                  "    return data.len\n"
+                                  "}\n"
+                                  "\n"
+                                  "fn describe(input: View<u8>) -> usize {\n"
+                                  "    let r = records.payload(input)\n"
+                                  "    return match r {\n"
+                                  "        .ok(data) => data.len,\n"
+                                  "        .err(_)   => 0,\n"
+                                  "    }\n"
+                                  "}\n");
+    package.put("src/records.nex", "pub enum DecodeError {\n"
+                                   "    missing_length,\n"
+                                   "    truncated,\n"
+                                   "}\n"
+                                   "\n"
+                                   "pub fn payload(input: View<u8>) -> View<u8> "
+                                   "throws(DecodeError) {\n"
+                                   "    if input.len == 0 {\n"
+                                   "        throw .missing_length\n"
+                                   "    }\n"
+                                   "\n"
+                                   "    let count = usize(input[0])\n"
+                                   "    let body = input[1..]\n"
+                                   "\n"
+                                   "    if count > body.len {\n"
+                                   "        throw .truncated\n"
+                                   "    }\n"
+                                   "\n"
+                                   "    return body[..count]\n"
+                                   "}\n");
+}
+
+// The corpus case private_function_other_module, without its header.
+TEST(PackageCommand, PrivateFunctionAcrossFilesIsNx0302) {
+    const Package package;
+    package.put("src/main.nex", "import records\n"
+                                "\n"
+                                "fn main() {\n"
+                                "    print(records.helper())\n"
+                                "}\n");
+    package.put("src/records.nex", "fn helper() -> u32 {\n"
+                                   "    return 1\n"
+                                   "}\n"
+                                   "\n"
+                                   "pub fn version() -> u32 {\n"
+                                   "    return 2\n"
+                                   "}\n");
+
+    expect_found(check(package),
+                 {{.code = "NX0302", .path = package.at("src/main.nex"), .line = 4}});
+}
+
+// --max-errors is one limit for the semantic diagnostics of the whole package, not one per file.
+TEST(PackageCommand, SemanticLimitIsOneForThePackage) {
+    const Package package;
+    package.put("src/a.nex", "fn f() {\n    x()\n    y()\n}\n");
+    package.put("src/b.nex", "fn g() {\n    z()\n    w()\n}\n");
+
+    const nex::CheckRun result = check_with({"--json", "--max-errors=3"}, package.root());
+
+    const std::string first = package.at("src/a.nex");
+    const std::string second = package.at("src/b.nex");
+    expect_found(result, {{.code = "NX0301", .path = first, .line = 2},
+                          {.code = "NX0301", .path = first, .line = 3},
+                          {.code = "NX0301", .path = second, .line = 2},
+                          {.code = "NX0105", .path = second, .line = 3}});
+}
+
+TEST(PackageCommand, SyntaxErrorStopsNameResolution) {
+    const Package package;
+    package.put("src/a.nex", kSyntaxError);
+    package.put("src/b.nex", "fn f() {\n    g()\n}\n");
+
+    expect_found(check(package), {{.code = "NX0102", .path = package.at("src/a.nex"), .line = 1}});
+}
+
+TEST(PackageCommand, EmitInterfaceAndDepsPrintToStandardOutput) {
+    const Package package;
+    put_decoder(package);
+    const std::string root = package.root();
+
+    const nex::CheckRun interface = check_with({"--emit=interface"}, root);
+    const nex::CheckRun deps = check_with({"--emit=deps"}, root);
+
+    EXPECT_EQ(interface.status, 0);
+    EXPECT_EQ(interface.err, "");
+    EXPECT_EQ(interface.out,
+              "module decode\n"
+              "module records\n"
+              "  pub enum DecodeError\n"
+              "    missing_length\n"
+              "    truncated\n"
+              "  pub fn payload(input: View<u8>) -> View<u8> throws(records.DecodeError)\n");
+    EXPECT_EQ(deps.status, 0);
+    EXPECT_EQ(deps.err, "");
+    EXPECT_EQ(deps.out, "decode -> records\nrecords\n");
+}
+
+TEST(PackageCommand, EmitWithErrorsPrintsOnlyDiagnostics) {
+    const Package package;
+    package.put("src/a.nex", "fn f() {\n    g()\n}\n");
+
+    const nex::CheckRun result = check_with({"--emit=deps"}, package.root());
+
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with("error[NX0301]")) << result.err;
+}
+
+TEST(PackageCommand, EmitOnAFile) {
+    const TempDirectory dir;
+    const std::string path = dir.file("ok.nex");
+    write_bytes(path, "const answer = 42\n");
+
+    const nex::CheckRun interface = check_with({"--emit=interface"}, path);
+    const nex::CheckRun deps = check_with({"--emit=deps"}, path);
+
+    EXPECT_EQ(interface.status, 0);
+    EXPECT_EQ(interface.err, "");
+    EXPECT_EQ(interface.out, "module ok\n");
+    EXPECT_EQ(deps.status, 0);
+    EXPECT_EQ(deps.err, "");
+    EXPECT_EQ(deps.out, "ok\n");
+}
+
+// Review Focus 3: the same files give the same bytes whatever order they were created in.
+TEST(PackageCommand, OutputDoesNotDependOnCreationOrder) {
+    const Package forward;
+    const Package backward;
+    for (const std::string_view name : {"src/z.nex", "src/m.nex", "src/a.nex"}) {
+        forward.put(name, "const one = 1\n");
+    }
+    for (const std::string_view name : {"src/a.nex", "src/m.nex", "src/z.nex"}) {
+        backward.put(name, "const one = 1\n");
+    }
+
+    const nex::CheckRun first = check_with({"--emit=deps"}, forward.root());
+    const nex::CheckRun again = check_with({"--emit=deps"}, forward.root());
+    const nex::CheckRun reversed = check_with({"--emit=deps"}, backward.root());
+
+    EXPECT_EQ(first.status, 0);
+    EXPECT_EQ(first.out, "a\nm\nz\n");
+    EXPECT_EQ(again.out, first.out);
+    EXPECT_EQ(reversed.out, first.out);
+}
+
 // The module of one file checked on its own is named by the file, whatever its name is.
 TEST(PackageCommand, StandaloneModulePathIsTheFileStem) {
     EXPECT_EQ(nex::standalone_module_path("dir/t.nex"), "t");

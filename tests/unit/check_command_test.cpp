@@ -44,7 +44,8 @@ namespace {
 namespace fs = std::filesystem;
 
 // The line that every usage error ends with.
-constexpr std::string_view kUsageLine{"usage: nex check [--json] [--max-errors=<n>] <file>\n"};
+constexpr std::string_view kUsageLine{
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>\n"};
 
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
@@ -497,6 +498,20 @@ TEST(CheckCommand, UsageErrorsWriteOnlyTheReasonAndTheUsageLine) {
         {.arguments = {"check", "--json", "--json", "f.nex"},
          .reason = "--json given more than once"},
         {.arguments = {"check", "f.nex", "--json"}, .reason = "--json must come before the file"},
+        {.arguments = {"check", "--json", "--emit=deps", "f.nex"},
+         .reason = "--emit cannot be used with --json"},
+        {.arguments = {"check", "--emit=interface", "--json", "f.nex"},
+         .reason = "--emit cannot be used with --json"},
+        {.arguments = {"check", "--emit=ast", "f.nex"},
+         .reason = "invalid value for --emit: 'ast'"},
+        {.arguments = {"check", "--emit=", "f.nex"}, .reason = "invalid value for --emit: ''"},
+        {.arguments = {"check", "--emit=deps", "--emit=deps", "f.nex"},
+         .reason = "--emit given more than once"},
+        {.arguments = {"check", "--emit=deps", "--emit=interface", "f.nex"},
+         .reason = "--emit given more than once"},
+        {.arguments = {"check", "f.nex", "--emit=deps"},
+         .reason = "--emit must come before the file"},
+        {.arguments = {"check", "--emit", "deps", "f.nex"}, .reason = "unknown option '--emit'"},
     });
 
     for (const UsageCase& test_case : cases) {
@@ -697,7 +712,7 @@ struct Found {
 }
 
 TEST(CheckCommand, ValidProgramGivesNoDiagnosticInBothForms) {
-    constexpr std::string_view kSource{"const a = 1\nfn f() {\n    g()\n}\n"};
+    constexpr std::string_view kSource{"const a = 1\nfn g() { }\nfn f() {\n    g()\n}\n"};
 
     const nex::CheckRun text = check_source(kSource, false);
     const nex::CheckRun json = check_source(kSource, true);
@@ -708,6 +723,29 @@ TEST(CheckCommand, ValidProgramGivesNoDiagnosticInBothForms) {
     EXPECT_EQ(json.status, 0);
     EXPECT_EQ(json.out, kEmptyDocument);
     EXPECT_EQ(json.err, "");
+}
+
+TEST(CheckCommand, UnresolvedNameInAFileIsNx0301) {
+    const nex::CheckRun json = check_source("fn f() {\n    g()\n}\n", true);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    EXPECT_EQ(found_in(json.out),
+              (std::vector<Found>{{.code = "NX0301", .offset = 13, .line = 2, .column = 5}}));
+}
+
+// A file on its own is a package of one module (D2): it can import std.fs and nothing else.
+TEST(CheckCommand, StandaloneFileImportsOnlyStd) {
+    const nex::CheckRun other = check_source("import other\n", true);
+    const nex::CheckRun library = check_source("import std.fs.{File}\n", true);
+
+    EXPECT_EQ(other.status, 1);
+    const std::vector<Found> found = found_in(other.out);
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(found.front().code, "NX0301");
+    EXPECT_EQ(found.front().line, 1U);
+    EXPECT_EQ(library.status, 0);
+    EXPECT_EQ(library.out, kEmptyDocument);
 }
 
 TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheTextOnStandardError) {

@@ -1,0 +1,5 @@
+module api
+  pub import version.{version}
+module main
+module version
+  pub fn version() -> u32
