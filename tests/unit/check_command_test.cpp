@@ -7,6 +7,7 @@
 #include "parse_document.hpp"
 #include "support/diagnostic.hpp"
 #include "support/utf8.hpp"
+#include "temp_directory.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json-schema.hpp>
@@ -17,8 +18,6 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -29,7 +28,6 @@
 #include <iterator>
 #include <limits>
 #include <optional>
-#include <random>
 #include <source_location>
 #include <sstream>
 #include <stdexcept>
@@ -55,47 +53,8 @@ constexpr std::string_view kEmptyDocument{
 // The length of the one-line files that test a very long line.
 constexpr std::size_t kVeryLongLineLength = 1'048'576;
 
-// A directory that exists for one test. It and everything in it are removed when the test ends.
-class TempDirectory {
-public:
-    TempDirectory() : path_{make_path()} { fs::create_directories(path_); }
-
-    ~TempDirectory() {
-        try {
-            fs::remove_all(path_);
-        } catch (const std::exception&) {
-            // A destructor must not throw, and a directory left in the temporary directory is
-            // harmless, so the failure is only reported, in a way that cannot throw.
-            std::fputs("check_command_test: could not remove a temporary directory\n", stderr);
-        }
-    }
-
-    TempDirectory(const TempDirectory&) = delete;
-    TempDirectory& operator=(const TempDirectory&) = delete;
-    TempDirectory(TempDirectory&&) = delete;
-    TempDirectory& operator=(TempDirectory&&) = delete;
-
-    // A path in this directory, joined with a forward slash as a user would type it.
-    [[nodiscard]] std::string file(std::string_view name) const {
-        return std::format("{}/{}", path_.string(), name);
-    }
-
-private:
-    [[nodiscard]] static fs::path make_path() {
-        std::random_device random;
-        const std::uint64_t token = (std::uint64_t{random()} << 32U) | random();
-        return fs::temp_directory_path() / std::format("nex-check-test-{:016x}", token);
-    }
-
-    fs::path path_;
-};
-
-// Writes bytes to a file exactly as they are, with no line-ending or text translation.
-void write_bytes(std::string_view file, std::string_view bytes) {
-    std::ofstream out{fs::path{file}, std::ios::binary};
-    ASSERT_TRUE(out.is_open()) << file;
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-}
+using nex_test::TempDirectory;
+using nex_test::write_bytes;
 
 // Runs nex check on the arguments after the program name, so the first one is "check". A test that
 // needs a file of a few bytes to pass the size limit gives a small limit.
@@ -362,17 +321,25 @@ TEST(CheckCommand, MissingFileIsNx0001WithItsPathAsGiven) {
     EXPECT_TRUE(diagnostic.at("help").is_null());
 }
 
-TEST(CheckCommand, DirectoryIsNx0001) {
+TEST(CheckCommand, DirectoryWithoutManifestOrSrcIsNx0003) {
     const TempDirectory dir;
     const std::string folder = dir.file("folder");
     ASSERT_TRUE(fs::create_directory(folder));
 
-    const nex::CheckRun result = run({"check", folder});
+    const nex::CheckRun text = run({"check", folder});
+    const nex::CheckRun json = run({"check", "--json", folder});
 
-    EXPECT_EQ(result.status, 1);
-    EXPECT_EQ(result.out, "");
-    EXPECT_TRUE(result.err.starts_with(std::format("error[NX0001]: cannot read {}: ", folder)))
-        << result.err;
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with("error[NX0003]: ")) << text.err;
+    EXPECT_EQ(json.status, 1);
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    ASSERT_EQ(document.at("diagnostics").size(), 1U);
+    const nlohmann::json& diagnostic = document.at("diagnostics").at(0);
+    EXPECT_EQ(diagnostic.at("code").get<std::string>(), "NX0003");
+    EXPECT_EQ(diagnostic.at("location").at("path").get<std::string>(), folder);
+    EXPECT_TRUE(diagnostic.at("location").at("range").is_null());
 }
 
 TEST(CheckCommand, PathUnderARegularFileIsNx0001) {

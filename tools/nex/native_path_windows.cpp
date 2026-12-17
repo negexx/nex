@@ -16,6 +16,7 @@
 #include <stringapiset.h>
 #include <winnls.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -60,6 +61,26 @@ std::expected<std::filesystem::path, std::error_code> native_path(std::string_vi
         return std::unexpected(last_windows_error());
     }
     return std::filesystem::path{std::move(wide)};
+}
+
+std::string utf8_path_text(const std::filesystem::path& path) {
+    const std::wstring& wide = path.native();
+    // A path is at most 32,767 units, so the int that the API takes holds its length.
+    if (wide.empty() || !std::in_range<int>(wide.size())) {
+        return {};
+    }
+    const int length = static_cast<int>(wide.size());
+    // With no flag, a surrogate with no pair becomes U+FFFD instead of failing the call. The first
+    // call measures the UTF-8 text, the second fills it.
+    const int size =
+        WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, nullptr, 0, nullptr, nullptr);
+    std::string text(static_cast<std::size_t>(size), '\0');
+    if (WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, text.data(), size, nullptr, nullptr) ==
+        0) {
+        return {};
+    }
+    std::ranges::replace(text, '\\', '/');
+    return text;
 }
 
 }  // namespace nex

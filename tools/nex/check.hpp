@@ -1,6 +1,6 @@
-// The nex check command: its arguments, reading one file, parsing its text and choosing what goes
-// to standard output and standard error. It returns the bytes and the exit status and writes
-// nothing itself, so the unit tests call it without a process.
+// The nex check command: its arguments, reading a file or a package (package_load.hpp), parsing and
+// choosing what goes to standard output and standard error. It returns the bytes and the exit
+// status and writes nothing itself, so the unit tests call it without a process.
 #pragma once
 
 #include "support/diagnostic.hpp"
@@ -29,9 +29,10 @@ struct CheckRun {
     std::string err;
 };
 
-// Runs nex check on the arguments after the program name, so args[0] is "check". Returns 0 when no
-// diagnostic has severity error, 1 when one does, and 2 for a usage error. A file larger than limit
-// bytes gets NX0002 and is not read. run_check uses kSourceSizeLimit; tests pass a small limit.
+// Runs nex check on the arguments after the program name, so args[0] is "check". The path is a
+// file or a package directory. Returns 0 when no diagnostic has severity error, 1 when one does,
+// and 2 for a usage error. A file larger than limit bytes gets NX0002 and is not read. run_check
+// uses kSourceSizeLimit; tests pass a small limit.
 // --max-errors=<n> is the most lexical and syntax diagnostics to report (0: all), in place of
 // kDefaultMaxDiagnostics.
 [[nodiscard]] CheckRun run_check(std::span<const std::string_view> args,
