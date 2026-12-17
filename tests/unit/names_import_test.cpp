@@ -310,7 +310,9 @@ TEST(NamesImports, PackageModuleStdMakesStdImportsNx0305) {
     const Checked checked = check({{.path = "std", .text = "pub fn f() { }\n"},
                                    {.path = "main", .text = "import std.fs.{File}\n"}});
     EXPECT_EQ(reported(checked), (Diagnostics{ambiguous("main", 1)}));
-    EXPECT_EQ(explained(checked).front().substr(0, 12), "main:1:1+20:");
+    const Strings lines = explained(checked);
+    ASSERT_FALSE(lines.empty());
+    EXPECT_EQ(lines.front().substr(0, 12), "main:1:1+20:");
     EXPECT_EQ(target_of(checked, "main", "File"), "poisoned");
     EXPECT_EQ(use_of(checked, "main", "File").outcome, nex::names::Outcome{nex::names::Failed{}});
     EXPECT_EQ(edges_of(checked), Strings{});

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/missing_name.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
@@ -34,6 +35,7 @@ struct Report {
     std::uint64_t sequence{};
     Placement placement{};
     Diagnostic diagnostic;
+    std::optional<Missing> missing;  // of an NX0301 about a name that does not exist
 };
 
 // What tells one declared symbol of a module from every other.
@@ -118,7 +120,7 @@ SymbolId add_symbol(Context& context, Symbol symbol);
                                std::vector<RelatedLocation> related = {},
                                std::optional<std::string> help = std::nullopt);
 void report(Context& context, ModuleId module, Diagnostic diagnostic,
-            Placement placement = Placement::other);
+            Placement placement = Placement::other, std::optional<Missing> missing = std::nullopt);
 // NX0303 at the name of second, related at the name of first when first has one (a built-in has
 // none). second must have a name span.
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,
@@ -166,8 +168,9 @@ void replace_member(Context& context, SymbolId type, SymbolId member);
 [[nodiscard]] bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept;
 [[nodiscard]] bool has_signature_error(const Context& context) noexcept;
 
-// Moves the reports into the result, ordered by module, begin offset and the order found, and
-// limited as resolve says. Puts the uses and the deferred lookups in order.
+// Moves the reports into the result, ordered by module, begin offset and the order found, each
+// missing name of a module once, and limited as resolve says. Puts the uses and the deferred
+// lookups in order.
 void finish(Context& context, std::size_t max_diagnostics);
 
 }  // namespace nex::names::detail

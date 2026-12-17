@@ -2,6 +2,7 @@
 
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
+#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
 #include "names/resolution.hpp"
 #include "names/types.hpp"
@@ -57,7 +58,8 @@ void resolve_attributes(Context& context, ModuleId module, AttributeList attribu
             continue;
         }
         report(context, module,
-               error(kUnresolvedName, std::format("unknown attribute `@{}`", name), written.name));
+               error(kUnresolvedName, std::format("unknown attribute `@{}`", name), written.name),
+               Placement::other, Missing{.place = NameSpace::attribute, .name = std::string{name}});
         record_use(context, module, UseKind::attribute, written.name, Failed{});
     }
 }
@@ -239,12 +241,6 @@ struct ImplHead {
     return std::holds_alternative<ArrayType>(tree(context, module).type(node).data);
 }
 
-[[nodiscard]] bool has_type_arguments(const Context& context, ModuleId module, TypeId node) {
-    const SyntaxTree& syntax = tree(context, module);
-    const auto* named = std::get_if<NamedType>(&syntax.type(node).data);
-    return named != nullptr && !syntax.list(named->type_args).empty();
-}
-
 // What the written target of an impl comes to: nullopt for an unresolved path or an alias cycle.
 [[nodiscard]] std::optional<AliasEnd> target_end(const Context& context, ModuleId module,
                                                  TypeId written) {
@@ -268,8 +264,8 @@ struct ImplHead {
     if (!end) {
         return ImplHead{};
     }
-    const bool arguments = has_type_arguments(context, module, written) ||
-                           has_type_arguments(context, end->module, end->node);
+    // Of an alias, the end knows the arguments of every link.
+    const bool arguments = has_type_arguments(context, module, written) || end->takes_arguments;
     return ImplHead{.target = end->type,
                     .takes_arguments = arguments,
                     .generic = arguments || is_array(context, end->module, end->node)};

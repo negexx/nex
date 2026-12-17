@@ -7,6 +7,7 @@
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
+#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
@@ -162,9 +163,11 @@ struct Callable {
     return value ? success_type(context, *value) : std::nullopt;
 }
 
+// NX0301 for a member that a value of the type does not have.
 [[nodiscard]] Outcome no_value_member(Context& context, ModuleId module, Span name_span,
-                                      std::string message, Placement placement) {
-    report(context, module, error(kUnresolvedName, std::move(message), name_span), placement);
+                                      Missing missing, std::string message, Placement placement) {
+    report(context, module, error(kUnresolvedName, std::move(message), name_span), placement,
+           std::move(missing));
     return Failed{};
 }
 
@@ -318,22 +321,23 @@ Outcome lookup_value_member(Context& context, ModuleId module,
         return Deferred{DeferReason::result_value};
     }
     const std::optional<SymbolId> member = member_of(context, receiver->type, name);
+    Missing missing{.place = receiver->type, .name = std::string{name}};
     if (!member) {
         if (generic_impl_supplies(context, receiver->type, name)) {
             return Deferred{DeferReason::generic_type};
         }
-        return no_value_member(context, module, name_span,
+        return no_value_member(context, module, name_span, std::move(missing),
                                std::format("`{}` has no member `{}`",
                                            symbol(context.result, receiver->type).name, name),
                                placement);
     }
     const Symbol& found = symbol(context.result, *member);
     if (found.kind == SymbolKind::enum_case) {
-        return no_value_member(context, module, name_span,
+        return no_value_member(context, module, name_span, std::move(missing),
                                std::format("`{}` is a case and needs its type", name), placement);
     }
     if (found.is_static) {
-        return no_value_member(context, module, name_span,
+        return no_value_member(context, module, name_span, std::move(missing),
                                std::format("`{}` is a static fn and takes no receiver", name),
                                placement);
     }

@@ -76,3 +76,10 @@ TEST(ModulePath, NotAModulePathIsNx0306AtThePathWithNoRange) {
     ASSERT_NE(primary, nullptr);
     EXPECT_EQ(primary->path, "pkg/src/my-file.nex");
 }
+
+// A keyword is the likely reason for a name that looks like an identifier, so the message says so.
+TEST(ModulePath, TheMessageOfNx0306MentionsKeywords) {
+    const nex::Diagnostic diagnostic = nex::names::not_a_module_path("pkg/src/type.nex");
+
+    EXPECT_NE(diagnostic.message.find("keyword"), std::string::npos) << diagnostic.message;
+}

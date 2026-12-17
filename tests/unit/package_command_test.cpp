@@ -467,3 +467,39 @@ TEST(PackageCommand, StandaloneModulePathIsTheFileStem) {
 }
 
 }  // namespace
+
+// A separator at the end of the argument, as tab completion adds one, is not doubled.
+TEST(PackageCommand, TrailingSeparatorsOfTheArgumentAreNotKeptInPaths) {
+    const Package package;
+    package.put("src/a.nex", kSyntaxError);
+    std::vector<std::string_view> endings{"/", "//"};
+    if constexpr (fs::path::preferred_separator == '\\') {
+        endings.insert(endings.end(), {"\\", "\\/"});
+    }
+
+    for (const std::string_view ending : endings) {
+        const std::string argument = package.root() + std::string{ending};
+        expect_found(check_with({"--json"}, argument),
+                     {{.code = "NX0102", .path = package.at("src/a.nex"), .line = 1U}});
+    }
+}
+
+TEST(PackageCommand, APathInsideAFolderKeepsItsRoot) {
+    EXPECT_EQ(nex::path_inside("pkg", "nex.toml"), "pkg/nex.toml");
+    EXPECT_EQ(nex::path_inside("pkg/", "src"), "pkg/src");
+    EXPECT_EQ(nex::path_inside("pkg\\/", "src"), "pkg/src");
+    EXPECT_EQ(nex::path_inside("/", "src"), "/src");
+    EXPECT_EQ(nex::path_inside("//", "src"), "/src");
+    EXPECT_EQ(nex::path_inside("C:\\", "src"), "C:\\src");
+    EXPECT_EQ(nex::path_inside("C:/", "src"), "C:/src");
+    EXPECT_EQ(nex::path_inside(".", "src"), "./src");
+}
+
+TEST(PackageCommand, ManifestThatIsNotAFileIsNx0003AtItsPath) {
+    const Package package;
+    package.put("src/a.nex", "const a = 1\n");
+    ASSERT_TRUE(fs::create_directory(fs::path{package.at("nex.toml")}));
+
+    expect_found(check(package),
+                 {{.code = "NX0003", .path = package.at("nex.toml"), .line = std::nullopt}});
+}

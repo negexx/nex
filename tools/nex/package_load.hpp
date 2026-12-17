@@ -32,8 +32,9 @@ struct LoadedPackage {
 };
 
 // Reads the package in directory, which the argument names. The path of a diagnostic is the
-// argument, "/" and the path inside the package with "/". A directory with neither nex.toml nor
-// src/ is NX0003 at the argument. Directory symbolic links under the source root are not followed.
+// path_inside the argument of the path inside the package with "/". A directory with neither
+// nex.toml nor src/ is NX0003 at the argument, and so is a nex.toml that is no file, at its path.
+// Directory symbolic links under the source root are not followed.
 [[nodiscard]] LoadedPackage load_directory(std::string_view argument,
                                            const std::filesystem::path& directory,
                                            std::uintmax_t limit);
@@ -50,6 +51,10 @@ struct LoadedPackage {
 // The module path of a file on its own: the text after the last '/' or '\', without its last
 // ".ext" unless the dot is first. "dir/t.nex" gives "t".
 [[nodiscard]] std::string standalone_module_path(std::string_view path);
+
+// The path of relative inside folder, as a diagnostic shows it: folder without the '/' and '\' at
+// its end, "/" and relative. A root ("/", "C:\") keeps its one separator.
+[[nodiscard]] std::string path_inside(std::string_view folder, std::string_view relative);
 
 // The NX0001 diagnostic for a file that cannot be read, with the reason: the system's, or a fixed
 // text of nex.

@@ -170,7 +170,11 @@ std::expected<Manifest, Diagnostic> read_manifest(const SourceMap& map, FileId f
         if (next <= text.size() && line.ends_with('\r')) {
             line.remove_suffix(1);
         }
-        if (const Problem problem = read_line(line, draft)) {
+        const Problem problem =
+            begin == 0 && line.starts_with(kByteOrderMark)
+                ? Problem{"the manifest starts with a byte order mark: save it without one"}
+                : read_line(line, draft);
+        if (problem) {
             // The map holds no text that 32-bit offsets cannot address.
             const Span span{.file = file,
                             .begin = static_cast<std::uint32_t>(begin),

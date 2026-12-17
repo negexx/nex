@@ -579,3 +579,43 @@ TEST(NamesSignatures, AliasChainsThatMeetComeToTheSameEnd) {
     // A declaration that is no alias has no end.
     EXPECT_EQ(followed("S"), std::nullopt);
 }
+
+// The type arguments may sit on any link of an alias chain, not only on the written target or on
+// its end: each instantiation has its own `show`.
+TEST(NamesSignatures, TypeArgumentsOnAMiddleLinkOfAnAliasChainKeepTheImplsApart) {
+    EXPECT_EQ(reported(check_one("interface Show {\n    fn show() -> usize\n}\n"
+                                 "type Vw = View\n"
+                                 "type I16 = Vw<i16>\n"
+                                 "type I32 = Vw<i32>\n"
+                                 "type I32b = I32\n"
+                                 "impl Show for I16 {\n    fn show() -> usize {\n"
+                                 "        return 5\n    }\n}\n"
+                                 "impl Show for I32b {\n    fn show() -> usize {\n"
+                                 "        return 6\n    }\n}\n")),
+              Diagnostics{});
+}
+
+TEST(NamesSignatures, TypeArgumentsOfAChainAcrossModulesKeepTheImplsApart) {
+    const Checked checked = check(
+        {{.path = "main",
+          .text = "import other.{Mid, Vw}\n"
+                  "interface Show {\n    fn show() -> usize\n}\n"
+                  "type Near = Mid\n"
+                  "type Half = Vw<i16>\n"
+                  "type Plain = Half\n"
+                  "impl Show for Near {\n    fn show() -> usize {\n        return 5\n    }\n}\n"
+                  "impl Show for Plain {\n    fn show() -> usize {\n        return 6\n    }\n}\n"},
+         {.path = "other",
+          .text = "pub type Vw = View\npub type Far = Vw<i32>\n"
+                  "pub type Mid = Far\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{});
+}
+
+// A link with no type arguments below one with them changes nothing: the chain is still generic.
+TEST(NamesSignatures, AChainWithoutTypeArgumentsStaysInTheMemberNamespace) {
+    const Checked checked =
+        check_one(std::string{kInterfaceAndStruct} +
+                  "type A = S\ntype B = A\nimpl I for B {\n    fn f() -> u8 {\n        return 1\n"
+                  "    }\n}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 12)}));
+}

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/missing_name.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -27,9 +28,9 @@ struct TypeScope {
     std::vector<SymbolId> generics;  // searched last to first
 };
 
-// What one segment of a path names. The error is the diagnostic to report, and there is none for a
+// What one segment of a path names. The error is what to report, and there is nothing for a
 // poisoned binding.
-using Step = std::expected<SymbolId, std::optional<Diagnostic>>;
+using Step = std::expected<SymbolId, std::optional<Rejection>>;
 
 // A further segment of a path: a member of the module that the segment before it names.
 [[nodiscard]] Step module_step(const Context& context, ModuleId module, SymbolId before, Span name);
@@ -66,11 +67,16 @@ struct PathEnd {
 [[nodiscard]] std::optional<SymbolId> named_type_symbol(const Context& context, ModuleId module,
                                                         TypeId type) noexcept;
 
-// What a chain of aliases comes to: the type, and the last written type of the chain.
+// Whether the written type is a named type with type arguments.
+[[nodiscard]] bool has_type_arguments(const Context& context, ModuleId module, TypeId type);
+
+// What a chain of aliases comes to: the type, the last written type of the chain, and whether any
+// written type of the chain has type arguments.
 struct AliasEnd {
     SymbolId type;
     ModuleId module;
     TypeId node;
+    bool takes_arguments{};
 };
 
 // Follows the chain of every type alias of the package once, with a loop, and keeps each end. It

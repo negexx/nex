@@ -846,3 +846,131 @@ TEST(NamesBodies, KnownTypesThatNoWalkFindsAreSet) {
     EXPECT_EQ(type_name(SymbolKind::test_context, "expect"), "expect");
     EXPECT_EQ(type_name(SymbolKind::field, "len"), "usize");
 }
+
+// ----- One NX0301 for each missing name -----
+
+TEST(NamesBodies, RepeatedUnresolvedNameIsReportedOnceAtItsFirstMention) {
+    const Checked checked = check_one("fn f() {\n    x()\n}\nfn g() {\n    x()\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 2)});
+    for (std::size_t occurrence = 0; occurrence < 2; ++occurrence) {
+        EXPECT_EQ(use_of(checked, "main", "x", occurrence).outcome,
+                  nex::names::Outcome{nex::names::Failed{}})
+            << occurrence;
+    }
+}
+
+TEST(NamesBodies, RepeatedUnresolvedTypeInTwoSignaturesIsReportedOnce) {
+    const Checked checked = check_one("fn f(a: Nope) { }\nfn g(b: Nope) { }\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 1)});
+    EXPECT_TRUE(checked.resolution.signatures_rejected);
+    EXPECT_EQ(use_of(checked, "main", "Nope", 1).outcome,
+              nex::names::Outcome{nex::names::Failed{}});
+}
+
+TEST(NamesBodies, ExpressionAndTypePositionsShareOneMissingName) {
+    const Checked checked = check_one("fn f() {\n    let a: Nope = 1\n    Nope()\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 2)});
+}
+
+TEST(NamesBodies, SameMemberMissingFromTwoTypesIsReportedForEach) {
+    const Checked checked = check_one("struct A {\n    p: u8,\n}\n"
+                                      "struct B {\n    p: u8,\n}\n"
+                                      "fn f(a: A, b: B) {\n"
+                                      "    print(a.x)\n"
+                                      "    print(b.x)\n"
+                                      "    print(a.x)\n"
+                                      "    A.x()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 8), unresolved("main", 9)}));
+}
+
+TEST(NamesBodies, RepeatedMemberOfAModuleIsReportedOnce) {
+    const Checked checked = check({{.path = "a", .text = "pub fn f() { }\n"},
+                                   {.path = "main",
+                                    .text = "import a\n"
+                                            "import a.{nothing}\n"
+                                            "fn g() {\n"
+                                            "    a.nothing()\n"
+                                            "    let v: a.nothing = 1\n"
+                                            "    a.other()\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 2), unresolved("main", 6)}));
+}
+
+TEST(NamesBodies, TwoModulesThatMissOneNameGetOneEach) {
+    const Checked checked = check({{.path = "a", .text = "fn f() {\n    x()\n    x()\n}\n"},
+                                   {.path = "b", .text = "fn g() {\n    x()\n    x()\n}\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("a", 2), unresolved("b", 2)}));
+}
+
+// The dropped mention in the signature still stops the check before the bodies.
+TEST(NamesBodies, ConstAnnotationBeforeASignatureMentionStillRejectsTheSignature) {
+    const Checked checked = check_one("const c: Nope = 1\nfn f(a: Nope) {\n    missing()\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 1)});
+    EXPECT_TRUE(checked.resolution.signatures_rejected);
+}
+
+TEST(NamesBodies, RepeatedAttributeSelfAndModulePathAreReportedOnce) {
+    const Checked attributes = check_one("@nope\nfn f() { }\n@nope\nfn g() { }\n");
+    EXPECT_EQ(reported(attributes), Diagnostics{unresolved("main", 1)});
+
+    const Checked self = check_one("fn f() {\n    self.a()\n}\nfn g() {\n    self.b()\n}\n");
+    EXPECT_EQ(reported(self), Diagnostics{unresolved("main", 2)});
+
+    const Checked paths = check_one("import none.{a}\nimport none.{b}\n");
+    EXPECT_EQ(reported(paths), Diagnostics{unresolved("main", 1)});
+}
+
+// An attribute is not looked up where a bare name is, so the two are two mistakes.
+TEST(NamesBodies, AttributeAndBareNameOfOneSpellingAreTwoMissingNames) {
+    const Checked checked = check_one("@nope\nfn f() {\n    nope()\n}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 1), unresolved("main", 3)}));
+}
+
+TEST(NamesBodies, TheLimitCountsAfterRepeatsAreDropped) {
+    const std::string text{"fn f() {\n    x()\n    x()\n    x()\n    y()\n}\n"};
+    const Checked both = check({{.path = "main", .text = text}}, false, 2);
+    EXPECT_EQ(reported(both), (Diagnostics{unresolved("main", 2), unresolved("main", 5)}));
+
+    const Checked one = check({{.path = "main", .text = text}}, false, 1);
+    ASSERT_EQ(one.resolution.diagnostics.size(), 2U);
+    EXPECT_EQ(one.resolution.diagnostics.back().message, "1 further error was not reported");
+    EXPECT_EQ(reported(one).back().line, 5U);
+}
+
+// ----- Messages -----
+
+// The message of the only diagnostic.
+[[nodiscard]] std::string only_message(const Checked& checked) {
+    if (checked.resolution.diagnostics.size() != 1) {
+        ADD_FAILURE() << "expected one diagnostic";
+        return {};
+    }
+    return checked.resolution.diagnostics.front().message;
+}
+
+TEST(NamesMessages, ATypeThatIsNotDeclaredSaysSo) {
+    EXPECT_EQ(only_message(check_one("fn f(a: Nope) { }\n")), "`Nope` is not declared");
+    EXPECT_EQ(only_message(check_one("fn f(a: u8) {\n    match a {\n"
+                                     "        Nope.one => 1,\n        _ => 2,\n    }\n}\n")),
+              "`Nope` is not declared");
+    EXPECT_EQ(only_message(check_one("fn g() { }\nfn f(a: g) { }\n")), "`g` is not a type");
+    EXPECT_EQ(only_message(check_one("fn g() { }\nfn f(a: u8) {\n    match a {\n"
+                                     "        g.one => 1,\n        _ => 2,\n    }\n}\n")),
+              "`g` is not a type");
+}
+
+TEST(NamesMessages, ASecondMemberNamesItsType) {
+    EXPECT_EQ(only_message(check_one("struct S {\n    a: u8,\n    a: u8,\n}\n")),
+              "`a` is already a member of `S`");
+    EXPECT_EQ(only_message(check_one("enum E {\n    a,\n    a,\n}\n")),
+              "`a` is already a member of `E`");
+    EXPECT_EQ(only_message(check_one("interface I {\n    fn f()\n    fn f()\n}\n")),
+              "`f` is already a member of `I`");
+    EXPECT_EQ(only_message(check_one("interface I {\n    fn len() -> usize\n}\n"
+                                     "impl I for str {\n    fn len() -> usize {\n"
+                                     "        return 1\n    }\n}\n")),
+              "`len` is already a member of `str`");
+    EXPECT_EQ(only_message(check_one("fn f(a: u8, a: u8) { }\n")),
+              "`a` is already declared in this scope");
+}

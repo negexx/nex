@@ -65,7 +65,8 @@ Diagnostic not_a_module_path(std::string_view display_path) {
     return Diagnostic{
         .code = kNotAModulePath,
         .severity = Severity::error,
-        .message = "not a module path: each folder and the file name must be an identifier",
+        .message = "not a module path: each folder and the file name must be an identifier that "
+                   "is not a keyword or a reserved word",
         .primary = PathOnly{std::string{display_path}},
         .related = {},
         .help = std::nullopt,

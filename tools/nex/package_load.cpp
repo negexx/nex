@@ -167,11 +167,6 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
     return read_text(path, input, *size, limit, map);
 }
 
-// The path of relative inside the folder that a diagnostic shows as folder.
-[[nodiscard]] std::string inside(std::string_view folder, std::string_view relative) {
-    return std::format("{}/{}", folder, relative);
-}
-
 // The path that UTF-8 text names, on every platform without the active code page. The text must be
 // well-formed UTF-8, as a manifest's is.
 [[nodiscard]] fs::path utf8_path(std::string_view text) {
@@ -198,13 +193,17 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
                                                                     std::uintmax_t limit,
                                                                     SourceMap& map) {
     const fs::path manifest_file = directory / kManifestName;
-    const std::string manifest_path = inside(argument, kManifestName);
+    const std::string manifest_path = path_inside(argument, kManifestName);
     std::error_code error;
     const fs::file_status status = fs::status(manifest_file, error);
     if (error && status.type() != fs::file_type::not_found) {
         return std::unexpected(cannot_read(manifest_path, error.message()));
     }
-    if (status.type() == fs::file_type::regular) {
+    if (status.type() != fs::file_type::not_found) {
+        if (status.type() != fs::file_type::regular) {
+            return std::unexpected(
+                bad_package(manifest_path, std::format("{} is not a file", manifest_path)));
+        }
         std::expected<FileId, Diagnostic> file =
             read_source(manifest_path, manifest_file, limit, map);
         if (!file) {
@@ -218,7 +217,7 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
         is_directory_at(directory / kDefaultSourceRoot);
     if (!has_source) {
         return std::unexpected(
-            cannot_read(inside(argument, kDefaultSourceRoot), has_source.error().message()));
+            cannot_read(path_inside(argument, kDefaultSourceRoot), has_source.error().message()));
     }
     if (!*has_source) {
         return std::unexpected(bad_package(
@@ -284,7 +283,7 @@ void load_sources(LoadedPackage& package, std::string_view root_path, const fs::
         return;
     }
     for (const auto& [relative, file] : *sources) {
-        const std::string path = inside(root_path, relative);
+        const std::string path = path_inside(root_path, relative);
         std::optional<std::string> module_path = names::module_path_of(relative);
         if (!module_path) {
             package.diagnostics.push_back(names::not_a_module_path(path));
@@ -324,7 +323,7 @@ LoadedPackage load_directory(std::string_view argument, const fs::path& director
         return package;
     }
     const fs::path root = directory / utf8_path(*source);
-    const std::string root_path = inside(argument, *source);
+    const std::string root_path = path_inside(argument, *source);
     const std::expected<bool, std::error_code> exists = is_directory_at(root);
     if (!exists) {
         package.diagnostics.push_back(cannot_read(root_path, exists.error().message()));
@@ -353,6 +352,20 @@ LoadedPackage load_stream(std::string_view path, std::istream& input, std::uintm
     LoadedPackage package;
     add_standalone_module(package, path, read_text(path, input, measured_size, limit, package.map));
     return package;
+}
+
+std::string path_inside(std::string_view folder, std::string_view relative) {
+    // With nothing but separators, npos + 1 is 0.
+    const std::size_t end = folder.find_last_not_of("/\\") + 1;
+    if (end == folder.size()) {
+        return std::format("{}/{}", folder, relative);
+    }
+    const std::string_view name = folder.substr(0, end);
+    // A root is its separator: "/" and "C:\" keep their first one and get no other.
+    if (name.empty() || name.ends_with(':')) {
+        return std::format("{}{}", folder.substr(0, end + 1), relative);
+    }
+    return std::format("{}/{}", name, relative);
 }
 
 std::string standalone_module_path(std::string_view path) {

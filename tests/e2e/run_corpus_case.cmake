@@ -215,6 +215,12 @@ foreach(run IN LISTS runs)
             "${validation_output}${validation_errors}")
     endif()
 
+    # With --json the diagnostics are in the document, and standard error is for usage errors and
+    # internal failures alone.
+    if(NOT check_errors STREQUAL "")
+        message(FATAL_ERROR "${run}: nex check --json writes to standard error:\n${check_errors}")
+    endif()
+
     string(JSON diagnostic_count LENGTH "${document}" diagnostics)
     if(must_report)
         if(NOT diagnostic_count EQUAL 1)

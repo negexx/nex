@@ -3,6 +3,7 @@
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
+#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
@@ -95,7 +96,8 @@ struct Import {
     Span whole = segments.front();
     whole.end = segments.back().end;
     report(context, module,
-           error(kUnresolvedName, std::format("module `{}` does not exist", name), whole));
+           error(kUnresolvedName, std::format("module `{}` does not exist", name), whole),
+           Placement::other, Missing{.place = NameSpace::module_path, .name = name});
     return std::nullopt;
 }
 
@@ -124,7 +126,8 @@ void link_item(Context& context, Imports& imports, const Import& import, SymbolI
     if (!member.binding) {
         report(context, import.module,
                error(kUnresolvedName,
-                     std::format("module `{}` has no item `{}`", module_path, name), item));
+                     std::format("module `{}` has no item `{}`", module_path, name), item),
+               Placement::other, Missing{.place = from, .name = std::string{name}});
         return;
     }
     std::vector<RelatedLocation> related;

@@ -4,6 +4,7 @@
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
 #include "names/builtins.hpp"
+#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
@@ -15,7 +16,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
-#include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -142,16 +143,28 @@ void order_diagnostics(Context& context, std::size_t max_diagnostics) {
     std::ranges::sort(context.reports, {}, [](const Report& report) noexcept {
         return std::tuple{report.module, begin_offset(report.diagnostic), report.sequence};
     });
-    const std::size_t total = context.reports.size();
-    const std::size_t kept =
-        max_diagnostics == kNoDiagnosticLimit ? total : std::min(total, max_diagnostics);
+    // A missing name is reported at its first mention in its module. The later ones are dropped
+    // here, and not where they are found, because the order of finding is not the source order and
+    // the gate of rejected signatures reads every report.
+    std::set<std::pair<ModuleId, Missing>> seen;
     std::vector<Diagnostic>& diagnostics = context.result.diagnostics;
-    for (Report& report : std::span{context.reports}.first(kept)) {
-        diagnostics.push_back(std::move(report.diagnostic));
+    std::size_t left_out = 0;
+    std::optional<Location> first_left_out;
+    for (Report& report : context.reports) {
+        if (report.missing && !seen.emplace(report.module, std::move(*report.missing)).second) {
+            continue;
+        }
+        if (max_diagnostics == kNoDiagnosticLimit || diagnostics.size() < max_diagnostics) {
+            diagnostics.push_back(std::move(report.diagnostic));
+            continue;
+        }
+        if (!first_left_out) {
+            first_left_out = std::move(report.diagnostic.primary);
+        }
+        ++left_out;
     }
-    if (kept < total) {
-        diagnostics.push_back(
-            not_reported_note(total - kept, context.reports[kept].diagnostic.primary));
+    if (first_left_out) {
+        diagnostics.push_back(not_reported_note(left_out, *first_left_out));
     }
     context.reports.clear();
 }
@@ -233,11 +246,13 @@ Diagnostic error(DiagnosticCode code, std::string message, Span primary,
     };
 }
 
-void report(Context& context, ModuleId module, Diagnostic diagnostic, Placement placement) {
+void report(Context& context, ModuleId module, Diagnostic diagnostic, Placement placement,
+            std::optional<Missing> missing) {
     context.reports.push_back(Report{.module = module,
                                      .sequence = context.reports.size(),
                                      .placement = placement,
-                                     .diagnostic = std::move(diagnostic)});
+                                     .diagnostic = std::move(diagnostic),
+                                     .missing = std::move(missing)});
 }
 
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,
@@ -249,10 +264,18 @@ void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolI
         related.push_back(
             RelatedLocation{.span = *kept.name_span, .message = "first declared here"});
     }
+    // A member belongs to its type and not to a scope.
+    const bool is_member = repeated.kind == SymbolKind::field ||
+                           repeated.kind == SymbolKind::method ||
+                           repeated.kind == SymbolKind::enum_case;
+    std::string message =
+        is_member && repeated.parent
+            ? std::format("`{}` is already a member of `{}`", repeated.name,
+                          symbol(context.result, *repeated.parent).name)
+            : std::format("`{}` is already declared in this scope", repeated.name);
     report(context, module,
-           error(kDuplicateDeclaration,
-                 std::format("`{}` is already declared in this scope", repeated.name),
-                 repeated.name_span.value_or(Span{}), std::move(related)),
+           error(kDuplicateDeclaration, std::move(message), repeated.name_span.value_or(Span{}),
+                 std::move(related)),
            placement);
 }
 

@@ -4,6 +4,7 @@
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
+#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
@@ -17,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -36,7 +38,7 @@ namespace {
 // The first segment: a generic parameter, the last one first, then the module namespace, then the
 // prelude.
 [[nodiscard]] Step first_step(const Context& context, ModuleId module, Span name,
-                              const TypeScope& scope, bool wants_type) {
+                              const TypeScope& scope) {
     const std::string_view text = spelling(context, name);
     for (const SymbolId generic : scope.generics | std::views::reverse) {
         if (symbol(context.result, generic).name == text) {
@@ -56,9 +58,9 @@ namespace {
     if (const std::optional<SymbolId> built_in = prelude(context, text, false)) {
         return *built_in;
     }
-    return std::unexpected{
-        error(kUnresolvedName,
-              std::format("`{}` is not {}", text, wants_type ? "a type" : "declared"), name)};
+    return std::unexpected{Rejection{
+        .diagnostic = error(kUnresolvedName, std::format("`{}` is not declared", text), name),
+        .missing = Missing{.place = NameSpace::bare, .name = std::string{text}}}};
 }
 
 void resolve_named_type(Context& context, ModuleId module, TypeId node, const NamedType& named,
@@ -86,6 +88,7 @@ void resolve_named_type(Context& context, ModuleId module, TypeId node, const Na
 struct ChainStep {
     std::optional<SymbolId> next;
     std::optional<AliasEnd> end;
+    bool takes_arguments{};  // the target of this alias has type arguments
 };
 
 [[nodiscard]] ChainStep alias_step(const Context& context, SymbolId alias) {
@@ -112,11 +115,13 @@ struct ChainStep {
     if (!target) {
         return {};
     }
+    const bool arguments = has_type_arguments(context, module, node);
     if (symbol(context.result, *target).kind == SymbolKind::type_alias) {
-        return ChainStep{.next = target, .end = std::nullopt};
+        return ChainStep{.next = target, .end = std::nullopt, .takes_arguments = arguments};
     }
     return ChainStep{.next = std::nullopt,
-                     .end = AliasEnd{.type = *target, .module = module, .node = node}};
+                     .end = AliasEnd{.type = *target, .module = module, .node = node},
+                     .takes_arguments = arguments};
 }
 
 }  // namespace
@@ -124,15 +129,17 @@ struct ChainStep {
 Step module_step(const Context& context, ModuleId module, SymbolId before, Span name) {
     const std::string_view text = spelling(context, name);
     const Symbol& owner = symbol(context.result, before);
-    if (owner.kind != SymbolKind::module) {
+    const auto missing = [before, text, name](std::string message) {
         return std::unexpected{
-            error(kUnresolvedName,
-                  std::format("`{}` is not a module, so it has no `{}`", owner.name, text), name)};
+            Rejection{.diagnostic = error(kUnresolvedName, std::move(message), name),
+                      .missing = Missing{.place = before, .name = std::string{text}}}};
+    };
+    if (owner.kind != SymbolKind::module) {
+        return missing(std::format("`{}` is not a module, so it has no `{}`", owner.name, text));
     }
     const ModuleMember member = module_member(context, before, text, module);
     if (!member.binding) {
-        return std::unexpected{error(
-            kUnresolvedName, std::format("module `{}` has no item `{}`", owner.name, text), name)};
+        return missing(std::format("module `{}` has no item `{}`", owner.name, text));
     }
     if (!member.target) {
         return std::unexpected{std::nullopt};
@@ -144,9 +151,11 @@ Step module_step(const Context& context, ModuleId module, SymbolId before, Span 
             related.push_back(
                 RelatedLocation{.span = *declared, .message = "declared here without pub"});
         }
-        return std::unexpected{
-            error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner.name),
-                  name, std::move(related))};
+        return std::unexpected{Rejection{
+            .diagnostic =
+                error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner.name),
+                      name, std::move(related)),
+            .missing = std::nullopt}};
     }
     return *member.target;
 }
@@ -160,12 +169,11 @@ std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Pat
     const auto count = static_cast<std::ranges::range_difference_t<decltype(segments)>>(length);
     for (const Span name : segments | std::views::take(count)) {
         const bool last = --left == 0;
-        const Step step =
-            before ? module_step(context, module, *before, name)
-                   : first_step(context, module, name, scope, last && last_kind == UseKind::path);
+        const Step step = before ? module_step(context, module, *before, name)
+                                 : first_step(context, module, name, scope);
         if (!step) {
-            if (step.error()) {
-                report(context, module, *step.error(), placement);
+            if (const std::optional<Rejection>& rejection = step.error()) {
+                report(context, module, rejection->diagnostic, placement, rejection->missing);
             }
             record_use(context, module, last ? last_kind : UseKind::path, name, Failed{});
             return std::nullopt;
@@ -231,9 +239,16 @@ std::optional<SymbolId> named_type_symbol(const Context& context, ModuleId modul
     return context.tables->type_symbols[module.index][type.index];
 }
 
+bool has_type_arguments(const Context& context, ModuleId module, TypeId type) {
+    const SyntaxTree& syntax = tree(context, module);
+    const auto* named = std::get_if<NamedType>(&syntax.type(type).data);
+    return named != nullptr && !syntax.list(named->type_args).empty();
+}
+
 void cache_alias_ends(Context& context) {
     std::map<SymbolId, std::optional<AliasEnd>>& ends = context.tables->alias_ends;
-    std::vector<SymbolId> chain;
+    // The aliases followed, each with whether its own target has type arguments.
+    std::vector<std::pair<SymbolId, bool>> chain;
     const auto count = static_cast<std::uint32_t>(context.result.symbols.size());
     for (std::uint32_t index = 0; index < count; ++index) {
         if (context.result.symbols[index].kind != SymbolKind::type_alias) {
@@ -249,12 +264,17 @@ void cache_alias_ends(Context& context) {
                 end = entry->second;
                 break;
             }
-            chain.push_back(*at);
             const ChainStep step = alias_step(context, *at);
+            chain.emplace_back(*at, step.takes_arguments);
             end = step.end;
             at = step.next;
         }
-        for (const SymbolId followed : chain) {
+        // From the end of the chain back: an alias has the arguments of its own target and of
+        // every link after it.
+        for (const auto& [followed, arguments] : chain | std::views::reverse) {
+            if (end) {
+                end->takes_arguments = end->takes_arguments || arguments;
+            }
             ends.insert_or_assign(followed, end);
         }
     }

@@ -168,3 +168,11 @@ TEST(Manifest, InvalidUtf8AndControlCharactersAreNx0003AtTheirLine) {
 TEST(Manifest, NonAsciiAndTabInACommentAreAccepted) {
     expect_manifest("# caf\xc3\xa9\tx\n[package]\nname = \"a\"\n", "a", "src");
 }
+
+TEST(Manifest, AByteOrderMarkHasItsOwnMessage) {
+    const Read outcome = read("\xEF\xBB\xBF[package]\nname = \"a\"\n");
+
+    ASSERT_FALSE(outcome.result.has_value());
+    EXPECT_NE(outcome.result.error().message.find("byte order mark"), std::string::npos)
+        << outcome.result.error().message;
+}
