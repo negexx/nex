@@ -157,9 +157,10 @@ whole_word(std::string_view text, std::string_view needle, std::size_t occurrenc
     return use.value_or(none);
 }
 
-// The symbol that the use resolved to (ADD_FAILURE unless it is Resolved).
+// The symbol that the use resolved to (ADD_FAILURE unless it is Resolved). The use is taken by
+// value: with a reference, g++ 15 reports a dangling reference where the caller passes a temporary.
 [[nodiscard]] inline const nex::names::Symbol& resolved(const Checked& checked,
-                                                        const nex::names::NameUse& use) {
+                                                        const nex::names::NameUse use) {
     if (const auto* outcome = std::get_if<nex::names::Resolved>(&use.outcome)) {
         return nex::names::symbol(checked.resolution, outcome->symbol);
     }
