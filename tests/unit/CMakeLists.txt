@@ -49,6 +49,12 @@ nex_add_names_test(names_import_test names_import_test.cpp)
 set(nex_frontend_test_labels slow)
 nex_add_names_test(names_import_depth_test names_import_depth_test.cpp)
 unset(nex_frontend_test_labels)
+# Signatures, types, impls, attributes and the rejected-signature gate (slice 4, task 4). The depth
+# test follows chains of 100,000 aliases, so it is slow.
+nex_add_names_test(names_signature_test names_signature_test.cpp)
+set(nex_frontend_test_labels slow)
+nex_add_names_test(names_signature_depth_test names_signature_depth_test.cpp)
+unset(nex_frontend_test_labels)
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)

@@ -8,28 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 
 namespace nex::names::detail {
 
 namespace {
-
-// A symbol that the source declares, with the name at that span.
-[[nodiscard]] Symbol declared(const Context& context, ModuleId module, SymbolKind kind, Span name,
-                              SymbolSite site, bool is_pub) {
-    return Symbol{.kind = kind,
-                  .name = std::string{spelling(context, name)},
-                  .module = module,
-                  .name_span = name,
-                  .is_pub = is_pub,
-                  .is_static = false,
-                  .parent = std::nullopt,
-                  .site = site,
-                  .index = 0,
-                  .target = std::nullopt};
-}
 
 SymbolId declare_item(Context& context, ModuleId module, Symbol item) {
     const SymbolId id = add_symbol(context, std::move(item));
@@ -51,7 +35,7 @@ void declare_member(Context& context, ModuleId module, SymbolId type, Symbol mem
 // The name that an import binds at position index of its items: the alias, or the name itself.
 void declare_binding(Context& context, ModuleId module, DeclId id, Span name, bool is_pub,
                      std::uint32_t index) {
-    Symbol binding = declared(context, module, SymbolKind::import_binding, name, id, is_pub);
+    Symbol binding = source_symbol(context, module, SymbolKind::import_binding, name, id, is_pub);
     binding.index = index;
     declare_item(context, module, std::move(binding));
 }
@@ -76,19 +60,20 @@ void collect_struct(Context& context, ModuleId module, StructId id) {
     const StructDecl& declaration = syntax.struct_decl(id);
     const SymbolId type =
         declare_item(context, module,
-                     declared(context, module, SymbolKind::struct_type,
-                              syntax.span(declaration.name), id, declaration.pub));
+                     source_symbol(context, module, SymbolKind::struct_type,
+                                   syntax.span(declaration.name), id, declaration.pub));
     for (const MemberId member : syntax.list(declaration.members)) {
         const MemberData& data = syntax.member(member).data;
         if (const auto* field = std::get_if<Field>(&data)) {
             declare_member(context, module, type,
-                           declared(context, module, SymbolKind::field, syntax.span(field->name),
-                                    member, field->pub),
+                           source_symbol(context, module, SymbolKind::field,
+                                         syntax.span(field->name), member, field->pub),
                            Placement::signature);
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
             const FnDecl& function = syntax.fn(method->fn);
-            Symbol symbol = declared(context, module, SymbolKind::method,
-                                     syntax.span(function.signature.name), member, function.pub);
+            Symbol symbol =
+                source_symbol(context, module, SymbolKind::method,
+                              syntax.span(function.signature.name), member, function.pub);
             symbol.is_static = method->receiver == Receiver::static_fn;
             declare_member(context, module, type, std::move(symbol));
         }
@@ -100,12 +85,12 @@ void collect_enum(Context& context, ModuleId module, EnumId id) {
     const EnumDecl& declaration = syntax.enum_decl(id);
     const SymbolId type =
         declare_item(context, module,
-                     declared(context, module, SymbolKind::enum_type, syntax.span(declaration.name),
-                              id, declaration.pub));
+                     source_symbol(context, module, SymbolKind::enum_type,
+                                   syntax.span(declaration.name), id, declaration.pub));
     std::uint32_t index = 0;
     for (const EnumCase enum_case : syntax.list(declaration.cases)) {
-        Symbol symbol =
-            declared(context, module, SymbolKind::enum_case, enum_case.name, id, declaration.pub);
+        Symbol symbol = source_symbol(context, module, SymbolKind::enum_case, enum_case.name, id,
+                                      declaration.pub);
         symbol.index = index++;
         declare_member(context, module, type, std::move(symbol));
     }
@@ -116,12 +101,12 @@ void collect_interface(Context& context, ModuleId module, InterfaceId id) {
     const InterfaceDecl& declaration = syntax.interface_decl(id);
     const SymbolId type =
         declare_item(context, module,
-                     declared(context, module, SymbolKind::interface, syntax.span(declaration.name),
-                              id, declaration.pub));
+                     source_symbol(context, module, SymbolKind::interface,
+                                   syntax.span(declaration.name), id, declaration.pub));
     for (const SigId sig : syntax.list(declaration.sigs)) {
         const MethodSig& method = syntax.sig(sig).data;
-        Symbol symbol = declared(context, module, SymbolKind::method,
-                                 syntax.span(method.signature.name), sig, declaration.pub);
+        Symbol symbol = source_symbol(context, module, SymbolKind::method,
+                                      syntax.span(method.signature.name), sig, declaration.pub);
         symbol.is_static = method.receiver == Receiver::static_fn;
         declare_member(context, module, type, std::move(symbol));
     }
@@ -137,17 +122,17 @@ void collect_item(Context& context, ModuleId module, DeclId item) {
         collect_import(context, module, id, *import);
     } else if (const auto* alias = std::get_if<TypeAlias>(&data)) {
         declare_item(context, module,
-                     declared(context, module, SymbolKind::type_alias, syntax.span(alias->name), id,
-                              alias->pub));
+                     source_symbol(context, module, SymbolKind::type_alias,
+                                   syntax.span(alias->name), id, alias->pub));
     } else if (const auto* constant = std::get_if<ConstDecl>(&data)) {
         declare_item(context, module,
-                     declared(context, module, SymbolKind::constant, syntax.span(constant->name),
-                              id, constant->pub));
+                     source_symbol(context, module, SymbolKind::constant,
+                                   syntax.span(constant->name), id, constant->pub));
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         const FnDecl& function = syntax.fn(*fn);
         declare_item(context, module,
-                     declared(context, module, SymbolKind::function,
-                              syntax.span(function.signature.name), *fn, function.pub));
+                     source_symbol(context, module, SymbolKind::function,
+                                   syntax.span(function.signature.name), *fn, function.pub));
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         collect_struct(context, module, *structure);
     } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {

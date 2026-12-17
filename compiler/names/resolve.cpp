@@ -6,6 +6,7 @@
 #include "names/imports.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
+#include "names/signatures.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -34,6 +35,9 @@ Resolution resolve(const SourceMap& map, const Package& package, std::size_t max
     detail::collect_declarations(context);
     detail::resolve_imports(context);
     detail::report_cycles(context);
+    detail::resolve_signatures(context);
+    // Stage 6 (rejected signature): the bodies are not resolved after an error in a signature.
+    context.result.signatures_rejected = detail::has_signature_error(context);
     detail::finish(context, max_diagnostics);
     return std::move(context.result);
 }

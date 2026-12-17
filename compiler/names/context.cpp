@@ -70,6 +70,9 @@ void add_modules(Context& context) {
         context.result.modules.push_back(
             ModuleResolution{.path = parsed.path, .symbol = symbol, .scope = {}, .uses = {}});
         tables_of(context).module_names.emplace_back();
+        tables_of(context).type_symbols.emplace_back(parsed.tree.type_count());
+        tables_of(context).functions.emplace_back(parsed.tree.fn_count());
+        tables_of(context).impl_targets.emplace_back(parsed.tree.impl_count());
     }
 }
 
@@ -110,7 +113,8 @@ void add_built_ins(Context& context) {
     }
     // An attribute is not a name of the prelude: only "@" reaches it.
     for (const std::string_view name : builtin_attributes()) {
-        add_symbol(context, built_in(SymbolKind::attribute, name));
+        tables_of(context).attribute_names.emplace(
+            name, add_symbol(context, built_in(SymbolKind::attribute, name)));
     }
     tables_of(context).test_context =
         add_symbol(context, built_in(SymbolKind::test_context, kTestContext));
@@ -190,6 +194,20 @@ SymbolId add_symbol(Context& context, Symbol symbol) {
     }
     context.result.symbols.push_back(std::move(symbol));
     return id;
+}
+
+Symbol source_symbol(const Context& context, ModuleId module, SymbolKind kind, Span name,
+                     SymbolSite site, bool is_pub) {
+    return Symbol{.kind = kind,
+                  .name = std::string{spelling(context, name)},
+                  .module = module,
+                  .name_span = name,
+                  .is_pub = is_pub,
+                  .is_static = false,
+                  .parent = std::nullopt,
+                  .site = site,
+                  .index = 0,
+                  .target = std::nullopt};
 }
 
 std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module, SymbolKind kind,
@@ -298,6 +316,10 @@ std::optional<SymbolId> prelude(const Context& context, std::string_view name, b
 
 std::optional<SymbolId> builtin(const Context& context, std::string_view type_name) {
     return find_name(tables_of(context).builtin_names, type_name);
+}
+
+std::optional<SymbolId> attribute(const Context& context, std::string_view name) {
+    return find_name(tables_of(context).attribute_names, name);
 }
 
 std::optional<SymbolId> std_module(const Context& context, std::string_view path) {

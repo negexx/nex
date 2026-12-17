@@ -1,0 +1,237 @@
+#include "names/types.hpp"
+
+#include "frontend/syntax.hpp"
+#include "names/context.hpp"
+#include "names/lookup.hpp"
+#include "names/name_codes.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <cstddef>
+#include <expected>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::names::detail {
+
+namespace {
+
+// The kinds of symbol that a type position may name.
+[[nodiscard]] constexpr bool is_type(SymbolKind kind) noexcept {
+    using enum SymbolKind;
+    return kind == struct_type || kind == enum_type || kind == type_alias || kind == interface ||
+           kind == builtin_type || kind == generic_param;
+}
+
+// What one segment of a path names. The error is the diagnostic to report, and there is none for a
+// poisoned binding.
+using Step = std::expected<SymbolId, std::optional<Diagnostic>>;
+
+// The first segment: a generic parameter, the last one first, then the module namespace, then the
+// prelude.
+[[nodiscard]] Step first_step(const Context& context, ModuleId module, Span name,
+                              const TypeScope& scope, bool wants_type) {
+    const std::string_view text = spelling(context, name);
+    for (const SymbolId generic : scope.generics | std::views::reverse) {
+        if (symbol(context.result, generic).name == text) {
+            return generic;
+        }
+    }
+    if (const std::optional<SymbolId> binding = module_binding(context, module, text)) {
+        const Symbol& bound = symbol(context.result, *binding);
+        if (bound.kind != SymbolKind::import_binding) {
+            return *binding;
+        }
+        if (!bound.target) {
+            return std::unexpected{std::nullopt};
+        }
+        return *bound.target;
+    }
+    if (const std::optional<SymbolId> built_in = prelude(context, text, false)) {
+        return *built_in;
+    }
+    return std::unexpected{
+        error(kUnresolvedName,
+              std::format("`{}` is not {}", text, wants_type ? "a type" : "declared"), name)};
+}
+
+// A further segment: a member of the module that the segment before it names.
+[[nodiscard]] Step member_step(const Context& context, ModuleId module, SymbolId before,
+                               Span name) {
+    const std::string_view text = spelling(context, name);
+    const Symbol& owner = symbol(context.result, before);
+    if (owner.kind != SymbolKind::module) {
+        return std::unexpected{
+            error(kUnresolvedName,
+                  std::format("`{}` is not a module, so it has no `{}`", owner.name, text), name)};
+    }
+    const ModuleMember member = module_member(context, before, text, module);
+    if (!member.binding) {
+        return std::unexpected{error(
+            kUnresolvedName, std::format("module `{}` has no item `{}`", owner.name, text), name)};
+    }
+    if (!member.target) {
+        return std::unexpected{std::nullopt};
+    }
+    if (member.access == Access::private_item) {
+        std::vector<RelatedLocation> related;
+        if (const std::optional<Span> declared =
+                symbol(context.result, *member.binding).name_span) {
+            related.push_back(
+                RelatedLocation{.span = *declared, .message = "declared here without pub"});
+        }
+        return std::unexpected{
+            error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner.name),
+                  name, std::move(related))};
+    }
+    return *member.target;
+}
+
+// What the last segment of a path names, and that segment.
+struct PathEnd {
+    SymbolId symbol;
+    Span name;
+};
+
+// Looks the segments of a path up from left to right. Each one before the last is a path use. A
+// segment that fails is reported and recorded, the last one with last_kind, and ends the lookup.
+[[nodiscard]] std::optional<PathEnd> look_up_path(Context& context, ModuleId module,
+                                                  const Path& path, const TypeScope& scope,
+                                                  UseKind last_kind, Placement placement) {
+    const auto segments = tree(context, module).list(path.segments);
+    std::optional<SymbolId> before;
+    std::size_t left = segments.size();
+    for (const Span name : segments) {
+        const bool last = --left == 0;
+        const Step step =
+            before ? member_step(context, module, *before, name)
+                   : first_step(context, module, name, scope, last && last_kind == UseKind::path);
+        if (!step) {
+            if (step.error()) {
+                report(context, module, *step.error(), placement);
+            }
+            record_use(context, module, last ? last_kind : UseKind::path, name, Failed{});
+            return std::nullopt;
+        }
+        if (last) {
+            return PathEnd{.symbol = *step, .name = name};
+        }
+        record_use(context, module, UseKind::path, name, Resolved{*step});
+        before = *step;
+    }
+    return std::nullopt;
+}
+
+void resolve_named_type(Context& context, ModuleId module, TypeId node, const NamedType& named,
+                        const TypeScope& scope, Placement placement) {
+    const std::optional<PathEnd> end =
+        look_up_path(context, module, named.path, scope, UseKind::path, placement);
+    if (!end) {
+        return;
+    }
+    if (!is_type(symbol(context.result, end->symbol).kind)) {
+        report(context, module,
+               error(kUnresolvedName,
+                     std::format("`{}` is not a type", spelling(context, end->name)), end->name),
+               placement);
+        record_use(context, module, UseKind::path, end->name, Failed{});
+        return;
+    }
+    record_use(context, module, UseKind::path, end->name, Resolved{end->symbol});
+    context.tables->type_symbols[module.index][node.index] = end->symbol;
+}
+
+}  // namespace
+
+std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
+                                 const TypeScope& scope, Placement placement) {
+    const SyntaxTree& syntax = tree(context, module);
+    std::vector<ExprId> lengths;
+    // A type to resolve, or the length of an array whose element is done. What is pushed last is
+    // taken first, so the source order is pushed in reverse.
+    std::vector<std::variant<TypeId, ExprId>> work{root};
+    while (!work.empty()) {
+        const std::variant<TypeId, ExprId> next = work.back();
+        work.pop_back();
+        if (const auto* length = std::get_if<ExprId>(&next)) {
+            lengths.push_back(*length);
+            continue;
+        }
+        const TypeId node = *std::get_if<TypeId>(&next);
+        const TypeData& data = syntax.type(node).data;
+        if (const auto* named = std::get_if<NamedType>(&data)) {
+            resolve_named_type(context, module, node, *named, scope, placement);
+            for (const TypeId argument : syntax.list(named->type_args) | std::views::reverse) {
+                work.emplace_back(argument);
+            }
+        } else if (const auto* array = std::get_if<ArrayType>(&data)) {
+            work.emplace_back(array->length);
+            work.emplace_back(array->element);
+        }
+    }
+    return lengths;
+}
+
+Outcome resolve_constraint(Context& context, ModuleId module, const Path& path,
+                           const TypeScope& scope) {
+    const std::optional<PathEnd> end =
+        look_up_path(context, module, path, scope, UseKind::constraint, Placement::other);
+    if (!end) {
+        return Failed{};
+    }
+    const SymbolKind kind = symbol(context.result, end->symbol).kind;
+    if (kind != SymbolKind::interface && kind != SymbolKind::constraint) {
+        defer(context, module, UseKind::constraint, DeferredNode{}, end->name,
+              DeferReason::wrong_kind);
+        return Deferred{DeferReason::wrong_kind};
+    }
+    record_use(context, module, UseKind::constraint, end->name, Resolved{end->symbol});
+    return Resolved{end->symbol};
+}
+
+std::optional<SymbolId> named_type_symbol(const Context& context, ModuleId module,
+                                          TypeId type) noexcept {
+    return context.tables->type_symbols[module.index][type.index];
+}
+
+std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias) {
+    std::set<SymbolId> visited;
+    SymbolId at = alias;
+    while (visited.insert(at).second) {
+        const Symbol& named = symbol(context.result, at);
+        const auto* declaration = std::get_if<DeclId>(&named.site);
+        if (!named.module || declaration == nullptr) {
+            return std::nullopt;
+        }
+        const ModuleId module = *named.module;
+        const SyntaxTree& syntax = tree(context, module);
+        const auto* written = std::get_if<TypeAlias>(&syntax.decl(*declaration).data);
+        if (written == nullptr) {
+            return std::nullopt;
+        }
+        const TypeId node = written->type;
+        if (std::holds_alternative<ArrayType>(syntax.type(node).data)) {
+            return builtin(context, kArrayTypeName).transform([module, node](SymbolId array) {
+                return AliasEnd{.type = array, .module = module, .node = node};
+            });
+        }
+        const std::optional<SymbolId> next = named_type_symbol(context, module, node);
+        if (!next) {
+            return std::nullopt;
+        }
+        if (symbol(context.result, *next).kind != SymbolKind::type_alias) {
+            return AliasEnd{.type = *next, .module = module, .node = node};
+        }
+        at = *next;
+    }
+    return std::nullopt;
+}
+
+}  // namespace nex::names::detail

@@ -11,6 +11,8 @@ add_library(nex_names STATIC
     lookup.cpp
     manifest.cpp
     package.cpp
-    resolve.cpp)
+    resolve.cpp
+    signatures.cpp
+    types.cpp)
 target_include_directories(nex_names PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_names PUBLIC nex_frontend nex_support nex_options)

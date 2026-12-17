@@ -5,6 +5,7 @@
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
+#include "names/signatures.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -15,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,7 +48,8 @@ struct DeclarationKey {
 // One namespace.
 using NameTable = std::map<std::string, SymbolId, std::less<>>;
 
-// The namespaces and the index of the declarations. Never iterated for output.
+// The namespaces, the index of the declarations and what stage 5 leaves for the later ones. No map
+// or set here is iterated for output.
 struct Tables {
     std::map<DeclarationKey, SymbolId> declarations;
     std::vector<NameTable> module_names;  // by ModuleId::index
@@ -55,6 +58,13 @@ struct Tables {
     NameTable builtin_names;  // every built-in type, hidden ones included
     SymbolId std_fs;          // the module std.fs
     SymbolId test_context;    // expect
+    NameTable attribute_names;
+    // Stage 5. Each outer vector is by ModuleId::index, each inner one by the index of the ID.
+    std::vector<std::vector<std::optional<SymbolId>>> type_symbols;  // by TypeId
+    std::vector<std::vector<std::optional<FnInfo>>> functions;       // by FnId
+    std::vector<std::vector<std::optional<SymbolId>>> impl_targets;  // by ImplId
+    std::map<SymbolId, std::set<std::string, std::less<>>> generic_impl_names;
+    std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
 };
 
 struct Context {
@@ -80,6 +90,9 @@ struct Context {
 // is not a key: a function and its parameters share an FnId, an enum and its cases an EnumId, a
 // method and its self a MemberId, and the items of one import a DeclId.
 SymbolId add_symbol(Context& context, Symbol symbol);
+// A symbol that the source of a module declares, with its name at that span, which is its spelling.
+[[nodiscard]] Symbol source_symbol(const Context& context, ModuleId module, SymbolKind kind,
+                                   Span name, SymbolSite site, bool is_pub);
 [[nodiscard]] std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module,
                                                       SymbolKind kind, SymbolSite site,
                                                       std::uint32_t index = 0);
@@ -118,6 +131,8 @@ void replace_member(Context& context, SymbolId type, SymbolId member);
                                               bool in_test);
 // Any built-in type, hidden ones included.
 [[nodiscard]] std::optional<SymbolId> builtin(const Context& context, std::string_view type_name);
+// An attribute that the first version knows, by its name without "@".
+[[nodiscard]] std::optional<SymbolId> attribute(const Context& context, std::string_view name);
 // "std.fs" only.
 [[nodiscard]] std::optional<SymbolId> std_module(const Context& context, std::string_view path);
 [[nodiscard]] std::optional<ModuleId> find_module(const Context& context, std::string_view path);

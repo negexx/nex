@@ -63,7 +63,7 @@ struct Symbol {
     SymbolKind kind{SymbolKind::module};
     std::string name;                // the spelling; a module's dotted path
     std::optional<ModuleId> module;  // the declaring module; nullopt for built-ins and std.fs
-    std::optional<Span> name_span;   // nullopt for built-ins and package modules
+    std::optional<Span> name_span;   // nullopt for built-ins, package modules and self
     bool is_pub{};                   // built-ins: true
     bool is_static{};                // a method with no receiver
     // The type of a field, method or case; the function, method, struct or enum of a parameter or a
