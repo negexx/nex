@@ -4,6 +4,7 @@
 #include "names/name_codes.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -424,6 +426,120 @@ TEST(NamesDeclaredTypes, PrivateFieldThroughSelfInAnotherModuleIsNx0302) {
                                             "    fn f() -> u8\n"
                                             "}\n"}});
     EXPECT_EQ(reported(checked), Diagnostics{private_item(5, "m")});
+}
+
+// ----- A generic impl keeps the base declaration of its self -----
+
+namespace {
+
+// Module "a" declares the generic struct and its interface; module "b" holds the impl, which is in
+// another file, so a private field is not visible there. `body` is the text of the method body,
+// which starts on line 7 of "b".
+[[nodiscard]] Checked generic_impl(std::string_view target, std::string_view body) {
+    return check({{.path = "a",
+                   .text = "pub struct Box<T> {\n"
+                           "    n: u8,\n"
+                           "    pub p: u8,\n"
+                           "    pub value: T,\n"
+                           "}\n"
+                           "pub type Small = Box<u8>\n"},
+                  {.path = "b",
+                   .text = "import a.{Box, Small}\n"
+                           "interface I {\n"
+                           "    fn get() -> u8\n"
+                           "}\n"
+                           "impl I for " +
+                           std::string{target} +
+                           " {\n"
+                           "    pub fn get() -> u8 {\n" +
+                           std::string{body} +
+                           "    }\n"
+                           "}\n"}});
+}
+
+// The line of the primary location of the only diagnostic's related location, in module "a".
+[[nodiscard]] std::uint64_t related_line(const Checked& checked) {
+    if (checked.resolution.diagnostics.size() != 1U ||
+        checked.resolution.diagnostics.front().related.size() != 1U) {
+        ADD_FAILURE() << "expected one diagnostic with one related location";
+        return 0;
+    }
+    const nex::Span span = checked.resolution.diagnostics.front().related.front().span;
+    return checked.map.locate(span.file, span.begin).value_or(nex::LineColumn{}).line;
+}
+
+}  // namespace
+
+TEST(NamesDeclaredTypes, PrivateFieldThroughSelfOfAGenericImplIsNx0302) {
+    const Checked checked = generic_impl("Box<u8>", "        return self.n\n");
+    EXPECT_EQ(reported(checked), Diagnostics{private_item(7, "b")});
+    EXPECT_EQ(related_line(checked), 2U);
+    const nex::names::NameUse use = use_of(checked, "b", "n");
+    EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use.outcome));
+}
+
+TEST(NamesDeclaredTypes, PrivateFieldByBareNameOfAGenericImplIsTheSame) {
+    const Checked checked = generic_impl("Box<u8>", "        return n\n");
+    EXPECT_EQ(reported(checked), Diagnostics{private_item(7, "b")});
+    EXPECT_EQ(related_line(checked), 2U);
+    EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use_of(checked, "b", "n").outcome));
+}
+
+TEST(NamesDeclaredTypes, PublicFieldOfAGenericImplResolvesBothWays) {
+    const Checked checked = generic_impl("Box<u8>", "        return self.p + p\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    for (const std::size_t occurrence : {std::size_t{0}, std::size_t{1}}) {
+        const Symbol& field = resolved(checked, use_of(checked, "b", "p", occurrence));
+        EXPECT_EQ(field.kind, SymbolKind::field);
+        EXPECT_EQ(nex::names::symbol(checked.resolution, field.parent.value()).name, "Box");
+    }
+}
+
+TEST(NamesDeclaredTypes, UnknownMemberThroughSelfOfAGenericImplIsNx0301) {
+    const Checked checked = generic_impl("Box<u8>", "        return self.typox\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved(7, "b")});
+    EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use_of(checked, "b", "typox").outcome));
+    // The bare spelling already said so.
+    EXPECT_EQ(reported(generic_impl("Box<u8>", "        return typox\n")),
+              Diagnostics{unresolved(7, "b")});
+}
+
+TEST(NamesDeclaredTypes, FieldOfGenericTypeThroughSelfOfAGenericImplIsDeferred) {
+    const Checked checked = generic_impl("Box<u8>", "        return self.value.anything\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "b", "value")).kind, SymbolKind::field);
+    EXPECT_EQ(deferred_reason(checked, "b", "anything"), DeferReason::generic_type);
+}
+
+TEST(NamesDeclaredTypes, MemberOnlyAGenericImplSuppliesIsDeferredThroughSelf) {
+    const Checked checked = generic_impl("Box<u8>", "        return self.get() + self.nothing\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved(7, "b")});
+    EXPECT_EQ(deferred_reason(checked, "b", "get", 2), DeferReason::generic_type);
+    EXPECT_TRUE(
+        std::holds_alternative<nex::names::Failed>(use_of(checked, "b", "nothing").outcome));
+}
+
+TEST(NamesDeclaredTypes, GenericTargetThroughAnAliasKeepsItsBase) {
+    const Checked missing = generic_impl("Small", "        return self.n + self.typox\n");
+    EXPECT_EQ(reported(missing), (Diagnostics{private_item(7, "b"), unresolved(7, "b")}));
+    EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use_of(missing, "b", "n").outcome));
+    EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use_of(missing, "b", "typox").outcome));
+    const Checked fine = generic_impl("Small", "        return self.p\n");
+    EXPECT_EQ(reported(fine), Diagnostics{});
+    EXPECT_EQ(resolved(fine, use_of(fine, "b", "p")).kind, SymbolKind::field);
+}
+
+TEST(NamesDeclaredTypes, UnresolvedTargetOfAnImplKeepsItsDeferral) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn get() -> u8\n"
+                                      "}\n"
+                                      "impl I for Missing<u8> {\n"
+                                      "    fn get() -> u8 {\n"
+                                      "        return self.n\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved(4)});
+    EXPECT_EQ(deferred_reason(checked, "main", "n"), DeferReason::unknown_receiver);
 }
 
 TEST(NamesDeclaredTypes, UnknownMemberInASignatureLengthRejectsTheSignature) {

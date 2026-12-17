@@ -122,9 +122,11 @@ void walk_constant(Context& context, std::vector<BodyFacts>& facts, ModuleId mod
     }
 }
 
-// The types of self and of the parameters of a function, which its body reads.
+// The types of self and of the parameters of a function, which its body reads. The self of an impl
+// whose target has type arguments is the base declaration of the target: its fields and their
+// visibility need no substitution, and what only a generic impl supplies is deferred by name.
 void set_function_types(Context& context, ModuleId module, FnId fn, const FnInfo& info) {
-    if (info.self_value && info.self_type && !info.self_generic) {
+    if (info.self_value && info.self_type) {
         context.symbol_types[info.self_value->index] =
             KnownType{.type = *info.self_type, .written = std::nullopt};
     }
