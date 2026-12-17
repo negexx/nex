@@ -3,6 +3,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/generic_scope.hpp"
 #include "names/missing_name.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
@@ -83,6 +84,7 @@ struct Tables {
     std::map<SymbolId, std::set<std::string, std::less<>>> generic_impl_names;
     std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
     std::vector<TypeScope> length_scopes;        // the generics of the pending lengths
+    GenericScopes generic_scopes;                // the frames that every TypeScope names
 };
 
 struct Context {

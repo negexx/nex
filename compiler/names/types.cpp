@@ -48,15 +48,13 @@ namespace {
     return member && symbol(context.result, *member).kind == SymbolKind::field;
 }
 
-// The first segment: a generic parameter, the last one first, then the module namespace, then the
-// prelude.
+// The first segment: the innermost generic parameter of that name, then the module namespace, then
+// the prelude.
 [[nodiscard]] Step first_step(const Context& context, ModuleId module, Span name,
                               const TypeScope& scope, const std::optional<ValueScope>& values) {
     const std::string_view text = spelling(context, name);
-    for (const SymbolId generic : scope.generics | std::views::reverse) {
-        if (symbol(context.result, generic).name == text) {
-            return generic;
-        }
+    if (const std::optional<SymbolId> generic = context.tables->generic_scopes.find(scope, text)) {
+        return *generic;
     }
     if (const std::optional<SymbolId> binding = module_binding(context, module, text)) {
         const Symbol& bound = symbol(context.result, *binding);

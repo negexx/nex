@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -32,7 +33,7 @@ namespace {
 }
 
 // A place of module scope: no local and no self.
-[[nodiscard]] BodyContext module_scope(ModuleId module, const TypeScope& types,
+[[nodiscard]] BodyContext module_scope(ModuleId module, TypeScope types,
                                        Placement placement = Placement::other) {
     return BodyContext{.module = module,
                        .types = types,
@@ -160,18 +161,20 @@ void walk_function(Context& context, BodyFacts& facts, ModuleId module, FnId fn)
     }
 }
 
-// The generic parameters of a struct, which stage 5 declared.
-[[nodiscard]] TypeScope generics_of(const Context& context, ModuleId module, StructId id) {
-    TypeScope scope;
+// The generic parameters of a struct, which stage 5 declared, in one frame that the field defaults
+// share.
+[[nodiscard]] TypeScope generics_of(Context& context, ModuleId module, StructId id) {
+    std::vector<GenericName> declared;
     const SyntaxTree& syntax = tree(context, module);
     const auto written = syntax.list(syntax.struct_decl(id).generics);
     for (std::uint32_t index = 0; index < written.size(); ++index) {
         if (const auto generic =
                 declared_symbol(context, module, SymbolKind::generic_param, id, index)) {
-            scope.generics.push_back(*generic);
+            declared.push_back(
+                GenericName{.name = symbol(context.result, *generic).name, .symbol = *generic});
         }
     }
-    return scope;
+    return context.tables->generic_scopes.open(TypeScope{}, std::move(declared));
 }
 
 // The method bodies, and the field defaults, which are in module scope.

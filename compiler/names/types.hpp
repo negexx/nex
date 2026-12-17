@@ -4,6 +4,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/generic_scope.hpp"
 #include "names/local_scopes.hpp"
 #include "names/missing_name.hpp"
 #include "names/resolution.hpp"
@@ -25,10 +26,6 @@ enum class Placement : std::uint8_t;
 
 // The built-in type of every "[T; n]".
 inline constexpr std::string_view kArrayTypeName{"[T; n]"};
-
-struct TypeScope {
-    std::vector<SymbolId> generics;  // searched last to first
-};
 
 // The values that a body has in scope where it writes a type: its locals and parameters, and the
 // fields of its type in a method with a receiver. A value is no type, but its name is declared.

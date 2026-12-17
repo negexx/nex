@@ -15,10 +15,8 @@
 
 #include <cstddef>
 #include <format>
-#include <functional>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,15 +60,9 @@ void BodyWalker::report_here(Diagnostic diagnostic, std::optional<Missing> missi
     report(context, body_.module, std::move(diagnostic), body_.placement, std::move(missing));
 }
 
-bool BodyWalker::is_generic(std::string_view name) {
-    if (!generics_) {
-        const Context& context = context_;
-        std::set<std::string, std::less<>>& names = generics_.emplace();
-        for (const SymbolId generic : body_.types.get().generics) {
-            names.insert(symbol(context.result, generic).name);
-        }
-    }
-    return generics_->contains(name);
+bool BodyWalker::is_generic(std::string_view name) const {
+    const Context& context = context_;
+    return context.tables->generic_scopes.find(body_.types, name).has_value();
 }
 
 ValueScope BodyWalker::value_scope() const {

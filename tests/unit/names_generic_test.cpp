@@ -2,8 +2,11 @@
 // generic parameter declares is deferred as generic_type, whatever else the resolver has declared
 // by then. The first tests grow the symbols of the package between two uses of one generic name,
 // which once left a view of the name dangling.
+#include "names/generic_scope.hpp"
 #include "names/name_codes.hpp"
+#include "names/resolution.hpp"
 #include "names_fixture.hpp"
+#include "names_generic_work.hpp"
 
 #include <gtest/gtest.h>
 
@@ -11,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -237,4 +241,250 @@ TEST(NamesGenerics, UndeclaredNamesAreStillReported) {
         EXPECT_EQ(deferred_reason(checked, "main", "T", 4), DeferReason::generic_type) << label;
         EXPECT_EQ(deferred_reason(checked, "main", "T", 5), DeferReason::generic_type) << label;
     }
+}
+
+// ----- Scope of the generic parameters of a type position -----
+
+namespace {
+
+using names_fixture::resolved;
+using names_fixture::use_of;
+using names_fixture::whole_word;
+using nex::names::SymbolKind;
+
+// The offset at which the resolved generic parameter is declared in the module "main".
+[[nodiscard]] std::uint32_t declared_at(const Checked& checked, std::string_view needle,
+                                        std::size_t occurrence) {
+    const auto& symbol = resolved(checked, use_of(checked, "main", needle, occurrence));
+    EXPECT_EQ(symbol.kind, SymbolKind::generic_param);
+    return symbol.name_span ? symbol.name_span->begin : 0;
+}
+
+[[nodiscard]] std::uint32_t offset_of(std::string_view text, std::string_view needle,
+                                      std::size_t occurrence) {
+    return static_cast<std::uint32_t>(whole_word(text, needle, occurrence).value_or(0));
+}
+
+}  // namespace
+
+TEST(NamesGenericScope, InnermostGenericShadowsAnEnclosingOne) {
+    const std::string text{"struct Box<T> {\n"
+                           "    fn m<T>(a: T) { }\n"
+                           "    fn n(a: T) { }\n"
+                           "}\n"};
+    const Checked checked = check_one(text);
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(declared_at(checked, "T", 2), offset_of(text, "T", 1));  // the T of m
+    EXPECT_EQ(declared_at(checked, "T", 3), offset_of(text, "T", 0));  // the T of Box
+}
+
+TEST(NamesGenericScope, EnclosingGenericsAreVisibleToMethods) {
+    const std::string text{"struct Box<T, U> {\n"
+                           "    fn m<V>(a: T, b: U, c: V) -> T { }\n"
+                           "}\n"};
+    const Checked checked = check_one(text);
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(declared_at(checked, "T", 1), offset_of(text, "T", 0));
+    EXPECT_EQ(declared_at(checked, "U", 1), offset_of(text, "U", 0));
+    EXPECT_EQ(declared_at(checked, "V", 1), offset_of(text, "V", 0));
+    EXPECT_EQ(declared_at(checked, "T", 2), offset_of(text, "T", 0));
+}
+
+TEST(NamesGenericScope, RepeatedGenericIsReportedAndTheFirstOneIsUsed) {
+    const std::string text{"fn f<T, T>(a: T) { }\n"};
+    const Checked checked = check_one(text);
+    EXPECT_EQ(reported(checked), (Diagnostics{{.code = nex::names::kDuplicateDeclaration.text(),
+                                               .module = "main",
+                                               .line = 1}}));
+    EXPECT_EQ(declared_at(checked, "T", 2), offset_of(text, "T", 0));
+}
+
+TEST(NamesGenericScope, GenericComesBeforeTheModuleNamespaceAndThePrelude) {
+    const std::string text{"struct T { }\n"
+                           "struct u8 { }\n"
+                           "fn f<T, u8>(a: T, b: u8) { }\n"
+                           "fn g(a: T, b: u8) { }\n"};
+    const Checked checked = check_one(text);
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(declared_at(checked, "T", 2), offset_of(text, "T", 1));
+    EXPECT_EQ(declared_at(checked, "u8", 2), offset_of(text, "u8", 1));
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "T", 3)).kind, SymbolKind::struct_type);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "u8", 3)).kind, SymbolKind::struct_type);
+}
+
+TEST(NamesGenericScope, GenericsOfOneDeclarationAreNotVisibleToAnother) {
+    const Checked checked = check_one("fn f<T>(a: T) { }\n"
+                                      "fn g(a: T) { }\n"
+                                      "struct S<U> { n: U }\n"
+                                      "struct R { n: U }\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 2), unresolved("main", 4)}));
+}
+
+TEST(NamesGenericScope, ArrayLengthsOfSignaturesSeeTheirOwnGenerics) {
+    const Checked checked = check_one("struct S<T> {\n"
+                                      "    fn m<U>(a: [u8; T.size], b: [u8; U.size]) { }\n"
+                                      "    fn n(a: [T; 4], b: [u8; V.size]) { }\n"
+                                      "}\n"
+                                      "fn f<W>(a: [u8; W.size], b: [u8; T.size]) { }\n");
+    // V is declared by nothing, and the T of S is not in scope in f.
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 3), unresolved("main", 5)}));
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 1), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "U", 1), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "W", 1), DeferReason::generic_type);
+}
+
+// ----- The work of the lookup of generic parameters -----
+//
+// The counters of GenericScopes measure what the lookups did, so these tests bound the work and
+// not the time (names_generic_work.hpp).
+
+namespace {
+
+using names_generic_work::bisection;
+using names_generic_work::earliest_generic;
+using names_generic_work::Measured;
+using names_generic_work::wide_body;
+using names_generic_work::wide_function;
+using names_generic_work::wide_lengths;
+using names_generic_work::wide_struct;
+
+}  // namespace
+
+TEST(NamesGenericWork, OrdinaryTypeLookupsOfAWideFunctionDoNotScanTheGenerics) {
+    for (const std::size_t count : {1U, 2U, 5U, 100U, 1000U, 4000U}) {
+        const Measured measured = wide_function(count);
+        const std::string label = std::format("{} generic parameters", count);
+        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
+        EXPECT_EQ(measured.work.frames, 1U) << label;
+        EXPECT_EQ(measured.work.entries, count) << label;
+        EXPECT_EQ(measured.work.lookups, count) << label;
+        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+    }
+}
+
+TEST(NamesGenericWork, WorkGrowsLinearlyWithTheNumberOfGenerics) {
+    const Measured small = wide_function(1000);
+    const Measured large = wide_function(8000);
+    // Eight times the names, and a bisection of one or two more steps: a scan would be 64 times.
+    EXPECT_LE(large.work.probes, small.work.probes * 12);
+    EXPECT_EQ(large.work.entries, small.work.entries * 8);
+}
+
+TEST(NamesGenericWork, ReferencesToTheEarliestGenericDoNotScanEither) {
+    for (const std::size_t count : {2U, 100U, 3000U}) {
+        const Measured measured = earliest_generic(count);
+        const std::string label = std::format("{} generic parameters", count);
+        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
+        // The type Option and the argument T1 of each parameter.
+        EXPECT_EQ(measured.work.lookups, 2 * count) << label;
+        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+    }
+}
+
+TEST(NamesGenericWork, ArrayLengthsOfASignatureShareOneIndex) {
+    for (const std::size_t count : {1U, 50U, 2000U}) {
+        const Measured measured = wide_lengths(count);
+        const std::string label = std::format("{} lengths", count);
+        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
+        // The index is made once for the signature, and not for each length.
+        EXPECT_EQ(measured.work.frames, 1U) << label;
+        EXPECT_EQ(measured.work.entries, count) << label;
+        EXPECT_EQ(measured.length_scopes, 1U) << label;
+        // The element type u8 and the T1 of the length of each parameter.
+        EXPECT_EQ(measured.work.lookups, 2 * count) << label;
+        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+    }
+}
+
+TEST(NamesGenericWork, BodyUsesOfGenericsAreLookedUpByTheirNames) {
+    const Measured measured = wide_body(2000);
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    EXPECT_EQ(measured.work.frames, 1U);
+    EXPECT_EQ(measured.work.lookups, 2000U);
+    EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(2000));
+}
+
+TEST(NamesGenericWork, MethodsShareTheFrameOfTheirType) {
+    const Measured few = wide_struct(500, 10, 0);
+    const Measured many = wide_struct(500, 2000, 0);
+    EXPECT_EQ(few.diagnostics, Diagnostics{});
+    EXPECT_EQ(many.diagnostics, Diagnostics{});
+    // The frame of the signatures of the struct, and the one of its bodies: not one for a method.
+    EXPECT_EQ(few.work.frames, 2U);
+    EXPECT_EQ(many.work.frames, 2U);
+    EXPECT_EQ(few.work.entries, 1000U);
+    EXPECT_EQ(many.work.entries, 1000U);
+    EXPECT_EQ(few.length_scopes, 1U);
+    EXPECT_EQ(many.length_scopes, 1U);
+    EXPECT_EQ(many.work.lookups, 2 * 2000U);
+    EXPECT_LE(many.work.probes, many.work.lookups * bisection(500));
+}
+
+TEST(NamesGenericWork, MethodsWithTheirOwnGenericsAddOnlyThose) {
+    const std::size_t methods = 300;
+    const std::size_t own = 7;
+    const Measured measured = wide_struct(400, methods, own);
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    EXPECT_EQ(measured.work.frames, 2 + methods);
+    EXPECT_EQ(measured.work.entries, (2 * 400) + (methods * own));
+    EXPECT_EQ(measured.length_scopes, methods);
+    // A name of the struct is looked up in the frame of the method and then in the frame around it.
+    EXPECT_LE(measured.work.probes, measured.work.lookups * (bisection(400) + bisection(own)));
+}
+
+// ----- The index of one scope, on its own -----
+
+namespace {
+
+namespace detail = nex::names::detail;
+
+[[nodiscard]] detail::GenericName generic(std::string name, std::uint32_t symbol) {
+    return detail::GenericName{.name = std::move(name), .symbol = {.index = symbol}};
+}
+
+[[nodiscard]] std::vector<std::uint32_t> indexes(const std::vector<nex::names::SymbolId>& ids) {
+    std::vector<std::uint32_t> all;
+    for (const nex::names::SymbolId id : ids) {
+        all.push_back(id.index);
+    }
+    return all;
+}
+
+}  // namespace
+
+TEST(NamesGenericScopes, LaterOfTwoEqualNamesWinsAndTheOrderIsKept) {
+    detail::GenericScopes scopes;
+    const detail::TypeScope scope =
+        scopes.open({}, {generic("T", 10), generic("U", 11), generic("T", 12), generic("A", 13)});
+    EXPECT_EQ(scopes.find(scope, "T"), nex::names::SymbolId{.index = 12});
+    EXPECT_EQ(scopes.find(scope, "U"), nex::names::SymbolId{.index = 11});
+    EXPECT_EQ(scopes.find(scope, "A"), nex::names::SymbolId{.index = 13});
+    EXPECT_EQ(scopes.find(scope, "V"), std::nullopt);
+    EXPECT_EQ(scopes.find(scope, ""), std::nullopt);
+    EXPECT_EQ(scopes.find(scope, "TT"), std::nullopt);
+    EXPECT_EQ(indexes(scopes.declared(scope)), (std::vector<std::uint32_t>{10, 11, 12, 13}));
+}
+
+TEST(NamesGenericScopes, InnerFrameShadowsTheOnesAroundIt) {
+    detail::GenericScopes scopes;
+    const detail::TypeScope outer = scopes.open({}, {generic("T", 1), generic("U", 2)});
+    const detail::TypeScope inner = scopes.open(outer, {generic("T", 3), generic("V", 4)});
+    EXPECT_EQ(scopes.find(inner, "T"), nex::names::SymbolId{.index = 3});
+    EXPECT_EQ(scopes.find(inner, "U"), nex::names::SymbolId{.index = 2});
+    EXPECT_EQ(scopes.find(inner, "V"), nex::names::SymbolId{.index = 4});
+    EXPECT_EQ(scopes.find(outer, "T"), nex::names::SymbolId{.index = 1});
+    EXPECT_EQ(scopes.find(outer, "V"), std::nullopt);
+    EXPECT_EQ(indexes(scopes.declared(inner)), (std::vector<std::uint32_t>{1, 2, 3, 4}));
+}
+
+TEST(NamesGenericScopes, NothingDeclaredIsTheScopeAroundAndNoFrameFindsNothing) {
+    detail::GenericScopes scopes;
+    const detail::TypeScope none;
+    EXPECT_EQ(scopes.find(none, "T"), std::nullopt);
+    EXPECT_EQ(scopes.open(none, {}), none);
+    const detail::TypeScope outer = scopes.open(none, {generic("T", 1)});
+    EXPECT_EQ(scopes.open(outer, {}), outer);
+    EXPECT_EQ(scopes.work().frames, 1U);
+    EXPECT_EQ(scopes.work().entries, 1U);
+    EXPECT_TRUE(scopes.declared(none).empty());
 }

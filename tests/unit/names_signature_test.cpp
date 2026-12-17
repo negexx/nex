@@ -143,7 +143,8 @@ using Related = std::vector<std::pair<std::string, std::uint64_t>>;
         return all;
     };
     return std::format("{}({})<{}> type={} self={}{}", name_of(context, info->symbol),
-                       names(info->params), names(info->types.generics),
+                       names(info->params),
+                       names(context.tables->generic_scopes.declared(info->types)),
                        name_of(context, info->self_type), name_of(context, info->self_value),
                        info->self_generic ? " generic" : "");
 }

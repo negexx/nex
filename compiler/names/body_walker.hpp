@@ -17,9 +17,7 @@
 #include <functional>
 #include <initializer_list>
 #include <optional>
-#include <set>
 #include <span>
-#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -29,9 +27,9 @@ namespace nex::names::detail {
 // What a walk is inside: a function, a method, a test or a place of module scope.
 struct BodyContext {
     ModuleId module;
-    std::reference_wrapper<const TypeScope> types;  // the generic parameters in scope
-    std::optional<SymbolId> self_type;              // of a method, when it is known
-    std::optional<SymbolId> self_value;             // set in a method with a receiver
+    TypeScope types;                     // the generic parameters in scope
+    std::optional<SymbolId> self_type;   // of a method, when it is known
+    std::optional<SymbolId> self_value;  // set in a method with a receiver
     bool in_test{};
     Placement placement{};  // of every diagnostic of the walk
 };
@@ -154,7 +152,7 @@ private:
     [[nodiscard]] Outcome type_member(SymbolId type, Span name, Role role);
     // A member that the lookup found: NX0302 when this module may not see it.
     [[nodiscard]] Outcome visible_member(SymbolId member, Span name);
-    [[nodiscard]] bool is_generic(std::string_view name);
+    [[nodiscard]] bool is_generic(std::string_view name) const;
     // What a type written here has in scope beside types.
     [[nodiscard]] ValueScope value_scope() const;
     // Records the use, or the deferral with node.
@@ -166,9 +164,6 @@ private:
     std::reference_wrapper<BodyFacts> facts_;
     LocalScopes scopes_;
     std::vector<Frame> work_;  // what is left, the next one last
-    // The names of the generic parameters, made when first asked for. They are copies: a view of
-    // the name of a symbol would dangle when the symbols grow.
-    std::optional<std::set<std::string, std::less<>>> generics_;
 };
 
 }  // namespace nex::names::detail

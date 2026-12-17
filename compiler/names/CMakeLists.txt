@@ -10,6 +10,7 @@ add_library(nex_names STATIC
     context.cpp
     cycles.cpp
     declared_types.cpp
+    generic_scope.cpp
     identifier.cpp
     imports.cpp
     local_scopes.cpp

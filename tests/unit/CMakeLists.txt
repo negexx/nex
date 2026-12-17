@@ -279,6 +279,11 @@ add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
 nex_add_names_test(names_body_test names_body_test.cpp)
 # Generic parameters in bodies, under growth of the symbols (slice 4 corrective work).
 nex_add_names_test(names_generic_test names_generic_test.cpp)
+# The same with 100,000 generic parameters, so it is slow, and it has a time limit: a scan for each
+# name or a copy of the scope for each method would take far longer.
+add_executable(names_generic_depth_test names_generic_depth_test.cpp)
+target_link_libraries(names_generic_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_generic_depth_test PROPERTIES LABELS slow TIMEOUT 300)
 set(nex_frontend_test_labels slow)
 nex_add_names_test(names_body_depth_test names_body_depth_test.cpp)
 unset(nex_frontend_test_labels)

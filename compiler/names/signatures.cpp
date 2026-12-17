@@ -22,14 +22,10 @@ namespace nex::names::detail {
 
 namespace {
 
-// Where the scope of the pending lengths of a declaration is kept. Every generic parameter belongs
-// to one declaration, so a scope is told apart by its size and its last parameter.
+// Where the scope of the pending lengths of a declaration is kept. A scope is the frame of one
+// declaration, shared by everything written inside it, so the same scope is the same frame.
 [[nodiscard]] std::uint32_t keep_scope(std::vector<TypeScope>& kept, const TypeScope& scope) {
-    const auto same = [&scope](const TypeScope& last) noexcept {
-        return last.generics.size() == scope.generics.size() &&
-               (scope.generics.empty() || last.generics.back() == scope.generics.back());
-    };
-    if (kept.empty() || !same(kept.back())) {
+    if (kept.empty() || kept.back() != scope) {
         kept.push_back(scope);
     }
     return static_cast<std::uint32_t>(kept.size() - 1);
@@ -64,13 +60,15 @@ void resolve_attributes(Context& context, ModuleId module, AttributeList attribu
     }
 }
 
-// Makes the generic parameters of a function or a type, adds them to the scope, and resolves their
-// constraints with all of them in it. A repeated one stays out and is not resolved further.
+// Makes the generic parameters of a function or a type, opens a frame of them in the scope, and
+// resolves their constraints with all of them in it. A repeated one stays out and is not resolved
+// further.
 void declare_generics(Context& context, ModuleId module, GenericListId generics, SymbolId owner,
                       SymbolSite site, TypeScope& scope) {
     const SyntaxTree& syntax = tree(context, module);
     NameTable seen;
     std::vector<ConstraintListId> constraints;  // of the parameters that are in the scope
+    std::vector<GenericName> declared;          // the same ones, as the frame is made of them
     std::uint32_t index = 0;
     for (const GenericParam written : syntax.list(generics)) {
         Symbol own =
@@ -81,12 +79,14 @@ void declare_generics(Context& context, ModuleId module, GenericListId generics,
         const auto [first, added] =
             seen.try_emplace(std::string{spelling(context, written.name)}, id);
         if (added) {
-            scope.generics.push_back(id);
+            declared.push_back(
+                GenericName{.name = std::string{spelling(context, written.name)}, .symbol = id});
             constraints.push_back(written.constraints);
         } else {
             report_duplicate(context, module, first->second, id);
         }
     }
+    scope = context.tables->generic_scopes.open(scope, std::move(declared));
     for (const ConstraintListId list : constraints) {
         for (const Path& constraint : syntax.list(list)) {
             static_cast<void>(resolve_constraint(context, module, constraint, scope));
