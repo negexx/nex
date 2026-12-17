@@ -940,6 +940,8 @@ TEST(NamesBodies, TheLimitCountsAfterRepeatsAreDropped) {
 
 // ----- Messages -----
 
+namespace {
+
 // The message of the only diagnostic.
 [[nodiscard]] std::string only_message(const Checked& checked) {
     if (checked.resolution.diagnostics.size() != 1) {
@@ -948,6 +950,8 @@ TEST(NamesBodies, TheLimitCountsAfterRepeatsAreDropped) {
     }
     return checked.resolution.diagnostics.front().message;
 }
+
+}  // namespace
 
 TEST(NamesMessages, ATypeThatIsNotDeclaredSaysSo) {
     EXPECT_EQ(only_message(check_one("fn f(a: Nope) { }\n")), "`Nope` is not declared");
