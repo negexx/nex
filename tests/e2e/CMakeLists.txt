@@ -91,6 +91,24 @@ else()
     message(STATUS "nex_check_accented_* skipped: Windows only")
 endif()
 
+# A dangling link in a package is reported, not skipped. A directory junction needs no privilege,
+# so this runs where the symbolic link tests of package_command_test skip. It is for the MSVC library
+# only: MinGW's libstdc++ sees a junction as a directory, not as a link.
+if(MSVC)
+    foreach(nex_dangling_case IN ITEMS "manifest|nex.toml|NX0003" "source|src/gone.nex|NX0001")
+        string(REPLACE "|" ";" nex_dangling_case "${nex_dangling_case}")
+        list(GET nex_dangling_case 0 nex_dangling_name)
+        list(GET nex_dangling_case 1 nex_dangling_link)
+        list(GET nex_dangling_case 2 nex_dangling_code)
+        add_test(NAME nex_dangling_${nex_dangling_name} COMMAND ${CMAKE_COMMAND}
+            "-DNEX=$<TARGET_FILE:nex>"
+            "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_dangling_${nex_dangling_name}"
+            "-DLINK=${nex_dangling_link}"
+            "-DEXPECT_CODE=${nex_dangling_code}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/run_dangling_link.cmake")
+    endforeach()
+endif()
+
 # Negative controls: with --expect-invalid the validator returns 0 only when it read and parsed both
 # files and the schema reports an error, so a validator that accepts everything, a document that is
 # valid, and a path that cannot be read (a missing fixture) all fail these tests.

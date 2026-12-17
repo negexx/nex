@@ -251,7 +251,7 @@ void BodyWalker::enter_binding(StmtId id, std::optional<TypeId> type, ExprId ini
     if (type) {
         Context& context = context_;
         const std::vector<ExprId> lengths =
-            resolve_type(context, body_.module, *type, body_.types, body_.placement);
+            resolve_type(context, body_.module, *type, body_.types, body_.placement, value_scope());
         for (const ExprId length : lengths | std::views::reverse) {
             work_.emplace_back(EnterExpr{.expr = length, .role = {}});
         }

@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -962,6 +963,55 @@ TEST(NamesMessages, ATypeThatIsNotDeclaredSaysSo) {
     EXPECT_EQ(only_message(check_one("fn g() { }\nfn f(a: u8) {\n    match a {\n"
                                      "        g.one => 1,\n        _ => 2,\n    }\n}\n")),
               "`g` is not a type");
+}
+
+// A visible value is declared, so in a type position it is a name of the wrong kind.
+TEST(NamesMessages, AValueUsedAsATypeSaysItIsNotAType) {
+    struct Use {
+        std::string_view text;
+        std::uint64_t line{};
+    };
+
+    constexpr std::array uses{
+        Use{.text = "fn f() {\n    let n = 1\n    let x: n = 2\n}\n", .line = 3},
+        Use{.text = "fn f(n: u8) {\n    let x: n = 2\n}\n", .line = 2},
+        Use{.text = "struct S {\n    n: u8,\n    fn f() {\n        let x: n = 2\n    }\n}\n",
+            .line = 4},
+        Use{.text =
+                "fn f(n: u8) {\n    match n {\n        n.one => 1,\n        _ => 2,\n    }\n}\n",
+            .line = 3},
+        Use{.text = "fn f(n: u8) {\n    let x = n { }\n}\n", .line = 2},
+        Use{.text = "fn f(n: u8) {\n    let x: View<n> = 2\n}\n", .line = 2},
+        Use{.text = "fn f(n: u8) {\n    let x: n.other = 2\n}\n", .line = 2},
+    };
+    for (const auto& [text, line] : uses) {
+        const Checked checked = check_one(std::string{text});
+        EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", line)}) << text;
+        EXPECT_EQ(only_message(checked), "`n` is not a type") << text;
+    }
+}
+
+// A local of another function or of a closed block is not visible, nor is a name in its own
+// annotation, a field in a static fn or a parameter in a signature.
+TEST(NamesMessages, AValueThatIsNotVisibleIsNotDeclared) {
+    constexpr std::array<std::string_view, 5> texts{
+        "fn g() {\n    let n = 1\n}\nfn f() {\n    let x: n = 2\n}\n",
+        "fn f() {\n    {\n        let n = 1\n    }\n    let x: n = 2\n}\n",
+        "fn f() {\n    let n: n = 1\n}\n",
+        "struct S {\n    n: u8,\n    static fn f() {\n        let x: n = 2\n    }\n}\n",
+        "fn f(n: u8, x: n) { }\n",
+    };
+    for (const std::string_view text : texts) {
+        EXPECT_EQ(only_message(check_one(std::string{text})), "`n` is not declared") << text;
+    }
+}
+
+// A name of the wrong kind is reported at each use and is no missing name.
+TEST(NamesMessages, AValueUsedAsATypeDoesNotHideAMissingName) {
+    const Checked checked = check_one("fn f(n: u8) {\n    let a: n = 1\n    let b: n = 2\n}\n"
+                                      "fn g() {\n    n()\n}\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("main", 2), unresolved("main", 3), unresolved("main", 6)}));
 }
 
 TEST(NamesMessages, ASecondMemberNamesItsType) {

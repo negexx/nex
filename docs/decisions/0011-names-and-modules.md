@@ -36,7 +36,7 @@ IDs are dense indices, never pointers into storage that grows. The output does n
 
 **Context.** A package needs an identity and a source root. A full TOML reader would be a third-party dependency.
 
-**Decision.** `nex.toml` accepts blank lines, comments, the `[package]` table and the keys `name` and `source` with a quoted string and no backslash. A comment may follow `[package]`. Everything else is NX0003. The grammar and every error are in the [package manifest contract](../contracts/package-manifest.md). A directory without `nex.toml` but with `src/` is an unnamed package, which is the shape of the corpus cases. A `nex.toml` that exists and is not a regular file (or a link to one), such as a directory with that name, is NX0003 at its path: the directory is meant as a package with a manifest, so it is not read as one without.
+**Decision.** `nex.toml` accepts blank lines, comments, the `[package]` table and the keys `name` and `source` with a quoted string and no backslash. A comment may follow `[package]`. Everything else is NX0003. The grammar and every error are in the [package manifest contract](../contracts/package-manifest.md). A directory without `nex.toml` but with `src/` is an unnamed package, which is the shape of the corpus cases. A `nex.toml` that exists and is not a regular file (or a link to one), such as a directory with that name or a link whose target does not exist, is NX0003 at its path: the directory is meant as a package with a manifest, so it is not read as one without.
 
 **Consequences.** `name` is required and checked, but nothing uses it yet. Dependencies and `nex.lock` belong to slice 14.
 
@@ -44,7 +44,7 @@ IDs are dense indices, never pointers into storage that grows. The output does n
 
 **Context.** `src/network/http.nex` is module `network.http`. The reference did not say which file names are allowed.
 
-**Decision.** Every `*.nex` file under the source root is a module. Each folder name and the file stem must be an identifier that is not a keyword or a reserved word, else NX0306 at the file. NX0306 is found before parsing and stops the check. A file checked on its own is a standalone package of one module, named by its file stem. Any name is accepted there, only `std.fs` can be imported (any other import is NX0301), and it never gets NX0305.
+**Decision.** Every `*.nex` file under the source root is a module. Each folder name and the file stem must be an identifier that is not a keyword or a reserved word, else NX0306 at the file. NX0306 is found before parsing and stops the check. A `*.nex` link with no target is a source file that cannot be read (NX0001). A file checked on its own is a standalone package of one module, named by its file stem. Any name is accepted there, only `std.fs` can be imported (any other import is NX0301), and it never gets NX0305.
 
 **Consequences.** A file that cannot be imported is an error and not a silent skip.
 
@@ -137,7 +137,7 @@ An unknown member of a built-in **value** is NX0301. An attribute other than `re
 
 **Decision.** The check reads the package, parses every module, collects declarations, resolves imports and cycles, then signatures, then bodies. A read or manifest error stops before parsing. A lexical or syntax error in any file stops before names. An error in a function header or in a field or payload type stops before the bodies (the reference's [rejected signature](../language/reference.md#one-diagnostic-per-program)).
 
-**One NX0301 for each missing name.** A module reports each spelling that is missing from one place once, at its first mention in source order. A place is the bare-name lookup, which expression and type positions share; one module or type whose member is missing; the attributes; or the module paths of the package. So one member missing from two types is two diagnostics, and two modules that miss one name give one each. Every later mention still has the outcome failed, and a later mention in a signature still stops the check before the bodies. NX0302 and a name of the wrong kind ("is not a type") are reported at each use.
+**One NX0301 for each missing name.** A module reports each spelling that is missing from one place once, at its first mention in source order. A place is the bare-name lookup, which expression and type positions share; one module or type whose member is missing; the attributes; or the module paths of the package. So one member missing from two types is two diagnostics, and two modules that miss one name give one each. Every later mention still has the outcome failed, and a later mention in a signature still stops the check before the bodies. NX0302 and a name of the wrong kind ("is not a type") are reported at each use. A visible local, parameter or field that is used as a type or as a pattern head is a name of the wrong kind, not a missing one.
 
 `--max-errors` limits lexical and syntax diagnostics for each file, and semantic diagnostics once for the package, counted after the repeats of a missing name are dropped. The diagnostics of reading the package are not limited.
 

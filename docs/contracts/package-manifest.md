@@ -11,7 +11,7 @@ Status: stable interface, added with slice 4. It fixes what `nex check` accepts 
 | A directory without `nex.toml` but with a directory `src/` | An unnamed package with source root `src` |
 | Any other directory | NX0003 |
 
-`nex.toml` must be a regular file or a link to one. Anything else with that name, such as a directory, is NX0003.
+`nex.toml` must be a regular file or a link to one. Anything else with that name, such as a directory or a link whose target does not exist, is NX0003.
 
 ## `nex.toml`
 
@@ -54,7 +54,7 @@ One NX0003 ends the check: nothing else is read or parsed. A wrong line is repor
 | A `name` that is not an identifier | That line |
 | A `source` that breaks the rule above | That line |
 | No `name`, for example an empty file or no `[package]` | `<path>/nex.toml`, no range |
-| `nex.toml` exists and is not a regular file, for example a directory | `<path>/nex.toml`, no range |
+| `nex.toml` exists and is not a regular file, for example a directory or a link whose target does not exist | `<path>/nex.toml`, no range |
 | A directory with neither `nex.toml` nor `src/` | `<path>`, no range |
 | A source root that does not exist or is not a directory | `<path>/<source>`, no range |
 | A source root with no `.nex` file under it | `<path>/<source>`, no range |
@@ -63,7 +63,7 @@ A manifest, a source root or a source file that exists and cannot be read is NX0
 
 ## Module paths
 
-Every file under the source root whose name ends in `.nex` (lower case) is a source file of the package. Other files are ignored, and so is a directory whose name ends in `.nex` (the files inside it are still found). Directory symbolic links are not followed.
+Every file under the source root whose name ends in `.nex` (lower case) is a source file of the package. Other files are ignored, and so is a directory whose name ends in `.nex` (the files inside it are still found). Directory symbolic links are not followed. A link whose name ends in `.nex` and whose target does not exist is not ignored: it is NX0001 at its path.
 
 The module path is the file's path from the source root without `.nex`, with `.` for `/`: `network/http.nex` is module `network.http`. Every segment must be an ASCII identifier that is not a keyword or a reserved word, and not `_`. A file whose path breaks this is NX0306, located at `<path>/<source>/<file>` with no range. Every such file is reported, together with the files that cannot be read, in byte order of their paths, and then the check stops before parsing.
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/local_scopes.hpp"
 #include "names/missing_name.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
@@ -12,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -26,6 +28,13 @@ inline constexpr std::string_view kArrayTypeName{"[T; n]"};
 
 struct TypeScope {
     std::vector<SymbolId> generics;  // searched last to first
+};
+
+// The values that a body has in scope where it writes a type: its locals and parameters, and the
+// fields of its type in a method with a receiver. A value is no type, but its name is declared.
+struct ValueScope {
+    std::reference_wrapper<const LocalScopes> locals;
+    std::optional<SymbolId> self_type;  // of a method with a receiver, when it is known
 };
 
 // What one segment of a path names. The error is what to report, and there is nothing for a
@@ -44,17 +53,19 @@ struct PathEnd {
 // Looks the first length segments of a path up from left to right, the first one in a type position
 // and the others as members of modules. Each one before the last is a path use. A segment that
 // fails is reported and recorded, the last one with last_kind, and ends the lookup. The use of the
-// last one is the caller's.
-[[nodiscard]] std::optional<PathEnd> look_up_path(Context& context, ModuleId module,
-                                                  const Path& path, std::size_t length,
-                                                  const TypeScope& scope, UseKind last_kind,
-                                                  Placement placement);
+// last one is the caller's. A first segment that names one of the values, and no type or module, is
+// not a type.
+[[nodiscard]] std::optional<PathEnd>
+look_up_path(Context& context, ModuleId module, const Path& path, std::size_t length,
+             const TypeScope& scope, UseKind last_kind, Placement placement,
+             const std::optional<ValueScope>& values = std::nullopt);
 
 // Resolves every named type under root, with an explicit stack. Each segment of its path is a use;
 // NX0301 and NX0302 are reported with the placement. Returns the length expressions of the array
 // types, in source order, unresolved.
-[[nodiscard]] std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
-                                               const TypeScope& scope, Placement placement);
+[[nodiscard]] std::vector<ExprId>
+resolve_type(Context& context, ModuleId module, TypeId root, const TypeScope& scope,
+             Placement placement, const std::optional<ValueScope>& values = std::nullopt);
 
 // The path of a constraint, a conformance or the interface of an impl. An interface or a built-in
 // constraint resolves, another kind of name is deferred as wrong_kind, and a name that does not

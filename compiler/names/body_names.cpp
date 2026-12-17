@@ -72,6 +72,11 @@ bool BodyWalker::is_generic(std::string_view name) {
     return generics_->contains(name);
 }
 
+ValueScope BodyWalker::value_scope() const {
+    return ValueScope{.locals = scopes_,
+                      .self_type = body_.self_value ? body_.self_type : std::nullopt};
+}
+
 Outcome BodyWalker::visible_member(SymbolId member, Span name) {
     Context& context = context_;
     return detail::visible_member(context, body_.module, member, name, body_.placement);
@@ -244,7 +249,7 @@ void BodyWalker::struct_literal(ExprId id, const StructLiteral& node) {
     }
     const std::optional<PathEnd> end =
         look_up_path(context, body_.module, node.path, syntax.list(node.path.segments).size(),
-                     body_.types, UseKind::path, body_.placement);
+                     body_.types, UseKind::path, body_.placement, value_scope());
     if (!end) {
         return;
     }
@@ -289,7 +294,7 @@ void BodyWalker::case_pattern(PatternId id, const CasePattern& node) {
     }
     const std::optional<PathEnd> end =
         look_up_path(context, body_.module, node.path, segments.size() - 1, body_.types,
-                     UseKind::path, body_.placement);
+                     UseKind::path, body_.placement, value_scope());
     if (!end) {
         return;
     }

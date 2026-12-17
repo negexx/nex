@@ -177,8 +177,19 @@ TEST(PackageCommand, MissingSourceRootIsNx0003AtItsPath) {
     const Package package;
     package.put("nex.toml", "[package]\nname = \"records\"\nsource = \"code\"\n");
 
-    expect_found(check(package),
-                 {{.code = "NX0003", .path = package.at("code"), .line = std::nullopt}});
+    const nex::CheckRun result = check(package);
+    expect_found(result, {{.code = "NX0003", .path = package.at("code"), .line = std::nullopt}});
+    EXPECT_TRUE(result.out.contains("source root does not exist")) << result.out;
+}
+
+TEST(PackageCommand, SourceRootThatIsAFileSaysItIsNotADirectory) {
+    const Package package;
+    package.put("nex.toml", "[package]\nname = \"records\"\nsource = \"code\"\n");
+    package.put("code", "const a = 1\n");
+
+    const nex::CheckRun result = check(package);
+    expect_found(result, {{.code = "NX0003", .path = package.at("code"), .line = std::nullopt}});
+    EXPECT_TRUE(result.out.contains("source root is not a directory")) << result.out;
 }
 
 TEST(PackageCommand, SourceRootWithoutNexFilesIsNx0003) {
@@ -252,6 +263,35 @@ TEST(PackageCommand, DirectorySymlinkIsNotFollowed) {
     }
 
     expect_clean(check(package));
+}
+
+// The e2e tests nex_dangling_* check the same two with a directory junction, which needs no
+// privilege on Windows. They are registered for the MSVC library only.
+TEST(PackageCommand, DanglingManifestLinkIsNx0003AtItsPath) {
+    const Package package;
+    package.put("src/a.nex", "const a = 1\n");
+    std::error_code error;
+    fs::create_symlink(fs::path{package.beside("gone")}, fs::path{package.at("nex.toml")}, error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0003", .path = package.at("nex.toml"), .line = std::nullopt}});
+}
+
+TEST(PackageCommand, DanglingSourceLinkIsNx0001AtItsPath) {
+    const Package package;
+    package.put("src/a.nex", "import gone\n");
+    std::error_code error;
+    fs::create_symlink(fs::path{package.beside("gone")}, fs::path{package.at("src/gone.nex")},
+                       error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0001", .path = package.at("src/gone.nex"), .line = std::nullopt}});
 }
 
 TEST(PackageCommand, AFileOverTheLimitIsNx0002AndNothingIsParsed) {

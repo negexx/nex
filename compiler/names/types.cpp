@@ -35,10 +35,23 @@ namespace {
            kind == builtin_type || kind == generic_param;
 }
 
+// Whether the name is a local, a parameter or a field that is visible by its bare name.
+[[nodiscard]] bool is_value(const Context& context, const ValueScope& values,
+                            std::string_view name) {
+    if (values.locals.get().find(name)) {
+        return true;
+    }
+    if (!values.self_type) {
+        return false;
+    }
+    const std::optional<SymbolId> member = member_of(context, *values.self_type, name);
+    return member && symbol(context.result, *member).kind == SymbolKind::field;
+}
+
 // The first segment: a generic parameter, the last one first, then the module namespace, then the
 // prelude.
 [[nodiscard]] Step first_step(const Context& context, ModuleId module, Span name,
-                              const TypeScope& scope) {
+                              const TypeScope& scope, const std::optional<ValueScope>& values) {
     const std::string_view text = spelling(context, name);
     for (const SymbolId generic : scope.generics | std::views::reverse) {
         if (symbol(context.result, generic).name == text) {
@@ -58,16 +71,24 @@ namespace {
     if (const std::optional<SymbolId> built_in = prelude(context, text, false)) {
         return *built_in;
     }
+    // The name is declared, so it is not missing: as for every name of the wrong kind, each use is
+    // reported.
+    if (values && is_value(context, *values, text)) {
+        return std::unexpected{Rejection{
+            .diagnostic = error(kUnresolvedName, std::format("`{}` is not a type", text), name),
+            .missing = std::nullopt}};
+    }
     return std::unexpected{Rejection{
         .diagnostic = error(kUnresolvedName, std::format("`{}` is not declared", text), name),
         .missing = Missing{.place = NameSpace::bare, .name = std::string{text}}}};
 }
 
 void resolve_named_type(Context& context, ModuleId module, TypeId node, const NamedType& named,
-                        const TypeScope& scope, Placement placement) {
+                        const TypeScope& scope, Placement placement,
+                        const std::optional<ValueScope>& values) {
     const std::optional<PathEnd> end = look_up_path(
         context, module, named.path, tree(context, module).list(named.path.segments).size(), scope,
-        UseKind::path, placement);
+        UseKind::path, placement, values);
     if (!end) {
         return;
     }
@@ -162,7 +183,7 @@ Step module_step(const Context& context, ModuleId module, SymbolId before, Span 
 
 std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Path& path,
                                     std::size_t length, const TypeScope& scope, UseKind last_kind,
-                                    Placement placement) {
+                                    Placement placement, const std::optional<ValueScope>& values) {
     const auto segments = tree(context, module).list(path.segments);
     std::optional<SymbolId> before;
     std::size_t left = length;
@@ -170,7 +191,7 @@ std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Pat
     for (const Span name : segments | std::views::take(count)) {
         const bool last = --left == 0;
         const Step step = before ? module_step(context, module, *before, name)
-                                 : first_step(context, module, name, scope);
+                                 : first_step(context, module, name, scope, values);
         if (!step) {
             if (const std::optional<Rejection>& rejection = step.error()) {
                 report(context, module, rejection->diagnostic, placement, rejection->missing);
@@ -188,7 +209,8 @@ std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Pat
 }
 
 std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
-                                 const TypeScope& scope, Placement placement) {
+                                 const TypeScope& scope, Placement placement,
+                                 const std::optional<ValueScope>& values) {
     const SyntaxTree& syntax = tree(context, module);
     std::vector<ExprId> lengths;
     // A type to resolve, or the length of an array whose element is done. What is pushed last is
@@ -204,7 +226,7 @@ std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
         const TypeId node = *std::get_if<TypeId>(&next);
         const TypeData& data = syntax.type(node).data;
         if (const auto* named = std::get_if<NamedType>(&data)) {
-            resolve_named_type(context, module, node, *named, scope, placement);
+            resolve_named_type(context, module, node, *named, scope, placement, values);
             for (const TypeId argument : syntax.list(named->type_args) | std::views::reverse) {
                 work.emplace_back(argument);
             }

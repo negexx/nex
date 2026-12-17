@@ -154,6 +154,8 @@ private:
     // A member that the lookup found: NX0302 when this module may not see it.
     [[nodiscard]] Outcome visible_member(SymbolId member, Span name);
     [[nodiscard]] bool is_generic(std::string_view name);
+    // What a type written here has in scope beside types.
+    [[nodiscard]] ValueScope value_scope() const;
     // Records the use, or the deferral with node.
     void record(UseKind kind, DeferredNode node, Span name, Outcome outcome);
     void report_here(Diagnostic diagnostic, std::optional<Missing> missing = std::nullopt);

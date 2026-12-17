@@ -175,15 +175,21 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
                     std::ranges::to<std::u8string>()};
 }
 
-// Whether the path is a directory, or the reason that cannot be told. A path that does not exist is
-// not one.
-[[nodiscard]] std::expected<bool, std::error_code> is_directory_at(const fs::path& path) {
+// What the path names, links followed, or the reason that cannot be told. A path that names nothing
+// is file_type::not_found.
+[[nodiscard]] std::expected<fs::file_type, std::error_code> type_at(const fs::path& path) {
     std::error_code error;
     const fs::file_status status = fs::status(path, error);
     if (error && status.type() != fs::file_type::not_found) {
         return std::unexpected(error);
     }
-    return status.type() == fs::file_type::directory;
+    return status.type();
+}
+
+// Whether the path names an entry of its directory, a link whose target is gone included.
+[[nodiscard]] bool has_entry(const fs::path& path) {
+    std::error_code error;
+    return fs::exists(fs::symlink_status(path, error));
 }
 
 // The source root of the package, relative to its directory: what nex.toml says, which is read into
@@ -199,7 +205,8 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
     if (error && status.type() != fs::file_type::not_found) {
         return std::unexpected(cannot_read(manifest_path, error.message()));
     }
-    if (status.type() != fs::file_type::not_found) {
+    // status does not find a link whose target is gone, but that is a nex.toml all the same.
+    if (status.type() != fs::file_type::not_found || has_entry(manifest_file)) {
         if (status.type() != fs::file_type::regular) {
             return std::unexpected(
                 bad_package(manifest_path, std::format("{} is not a file", manifest_path)));
@@ -213,13 +220,13 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
             return std::move(manifest.source);
         });
     }
-    const std::expected<bool, std::error_code> has_source =
-        is_directory_at(directory / kDefaultSourceRoot);
-    if (!has_source) {
+    const std::expected<fs::file_type, std::error_code> source_type =
+        type_at(directory / kDefaultSourceRoot);
+    if (!source_type) {
         return std::unexpected(
-            cannot_read(path_inside(argument, kDefaultSourceRoot), has_source.error().message()));
+            cannot_read(path_inside(argument, kDefaultSourceRoot), source_type.error().message()));
     }
-    if (!*has_source) {
+    if (*source_type != fs::file_type::directory) {
         return std::unexpected(bad_package(
             argument,
             std::format("{} is not a package: it has neither nex.toml nor src/", argument)));
@@ -234,7 +241,8 @@ struct SourceEntry {
 };
 
 // Whether an entry with this name is read as a source file: the name ends in ".nex" and the entry
-// is a regular file, or what it is cannot be told, so that reading it reports why.
+// is a regular file, or a link whose target is gone, or what it is cannot be told. Reading either
+// of the last two reports why.
 [[nodiscard]] bool is_source_entry(const fs::directory_entry& entry, std::string_view relative) {
     if (!relative.ends_with(kSourceExtension)) {
         return false;
@@ -242,7 +250,7 @@ struct SourceEntry {
     std::error_code error;
     const fs::file_status status = entry.status(error);
     if (status.type() == fs::file_type::not_found) {
-        return false;
+        return fs::exists(entry.symlink_status(error));
     }
     return error || status.type() == fs::file_type::regular;
 }
@@ -324,11 +332,13 @@ LoadedPackage load_directory(std::string_view argument, const fs::path& director
     }
     const fs::path root = directory / utf8_path(*source);
     const std::string root_path = path_inside(argument, *source);
-    const std::expected<bool, std::error_code> exists = is_directory_at(root);
-    if (!exists) {
-        package.diagnostics.push_back(cannot_read(root_path, exists.error().message()));
-    } else if (!*exists) {
+    const std::expected<fs::file_type, std::error_code> type = type_at(root);
+    if (!type) {
+        package.diagnostics.push_back(cannot_read(root_path, type.error().message()));
+    } else if (*type == fs::file_type::not_found) {
         package.diagnostics.push_back(bad_package(root_path, "source root does not exist"));
+    } else if (*type != fs::file_type::directory) {
+        package.diagnostics.push_back(bad_package(root_path, "source root is not a directory"));
     } else {
         load_sources(package, root_path, root, limit);
     }
