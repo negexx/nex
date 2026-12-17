@@ -42,17 +42,17 @@ cmake --build --preset clang-cl-debug --target tidy
 
 ## Model routing
 
-Source: the ultraflow plugin's config/models.json.
+Set by the project owner on 17 December 2026; where it differs from the ultraflow plugin's config/models.json, this table wins.
 
 | Role | Model | Effort |
 |---|---|---|
 | orchestrator | this session | high |
-| implementer | claude-haiku-5-5 | xhigh |
+| implementer | claude-sonnet-5-5 | high |
 | reviewer | claude-sonnet-5-5 | high |
 | planner | claude-opus-5-5 | medium |
-| researcher | opencode: commandcode/deepseek/deepseek-v4.1-flash | max |
-| explorer | opencode: commandcode/deepseek/deepseek-v4.1-flash | max |
-| branch-reviewer | codex: gpt-6.2-sol | high |
+| researcher | claude-haiku-5-5 | xhigh |
+| explorer | claude-haiku-5-5 | xhigh |
+| branch-reviewer | claude-opus-5-5 | medium |
 
 ## Issue tracker
 
