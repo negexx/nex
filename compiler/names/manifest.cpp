@@ -135,7 +135,8 @@ constexpr std::string_view kBadString =
     if (!content.starts_with('[')) {
         return read_key(content, draft);
     }
-    if (trim_end(content) != "[package]") {
+    constexpr std::string_view kHeader{"[package]"};
+    if (!content.starts_with(kHeader) || !is_blank_or_comment(content.substr(kHeader.size()))) {
         return kExpectedLine;
     }
     if (draft.has_package) {

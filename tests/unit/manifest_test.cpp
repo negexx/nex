@@ -86,6 +86,13 @@ TEST(Manifest, AcceptsCrLfTabsAndTrailingComments) {
                     "records", "lib/src");
 }
 
+TEST(Manifest, AcceptsACommentAfterTheTableHeader) {
+    for (const std::string_view text : {"[package] # the package\nname = \"a\"\n",
+                                        "\t[package]# the package\r\nname = \"a\"\r\n"}) {
+        expect_manifest(text, "a", "src");
+    }
+}
+
 TEST(Manifest, MissingNameIsNx0003AtThePath) {
     for (const std::string_view text : {"[package]\nsource = \"src\"\n", ""}) {
         const Read outcome = read(text);
@@ -104,6 +111,7 @@ TEST(Manifest, EachRejectedLineIsNx0003AtThatLine) {
         Rejected{.text = "[package]\nsource = \"a\"\nsource = \"a\"\n", .line = 3},
         Rejected{.text = "[package]\n[package]\n", .line = 2},
         Rejected{.text = "[dependencies]\n", .line = 1},
+        Rejected{.text = "[package] x\n", .line = 1},
         Rejected{.text = "name = \"a\"\n", .line = 1},
         Rejected{.text = "[package]\nname = 'a'\n", .line = 2},
         Rejected{.text = "[package]\nname = a\n", .line = 2},
@@ -143,6 +151,8 @@ TEST(Manifest, InvalidUtf8AndControlCharactersAreNx0003AtTheirLine) {
         Rejected{.text = "# \x01\n[package]\nname = \"a\"\n", .line = 1},
         Rejected{.text = "# \x7f\n[package]\nname = \"a\"\n", .line = 1},
         Rejected{.text = "# \xff\n[package]\nname = \"a\"\n", .line = 1},
+        Rejected{.text = "[package] # \x01\nname = \"a\"\n", .line = 1},
+        Rejected{.text = "[package] # \xff\nname = \"a\"\n", .line = 1},
         Rejected{.text = "[package]\nname = \"a\" # \x0c\n", .line = 2},
         Rejected{.text = "[package]\nname = \"a\"\nsource = \"a\x7f"
                          "b\"\n",
