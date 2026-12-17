@@ -47,8 +47,13 @@ struct AliasEnd {
     TypeId node;
 };
 
-// Follows type aliases with a loop and a visited set; nullopt for a cycle or an unresolved target.
-// An array type ends a chain at the built-in array type.
+// Follows the chain of every type alias of the package once, with a loop, and keeps each end. It
+// comes after the alias targets are resolved.
+void cache_alias_ends(Context& context);
+
+// The end of the chain of a type alias, as cache_alias_ends found it; nullopt for a cycle, an
+// unresolved target or a symbol that is no alias. An array type ends a chain at the built-in array
+// type.
 [[nodiscard]] std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias);
 
 }  // namespace nex::names::detail

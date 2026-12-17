@@ -6,6 +6,7 @@
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
+#include "names/types.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -63,6 +64,7 @@ struct Tables {
     std::vector<std::vector<std::optional<SymbolId>>> type_symbols;  // by TypeId
     std::vector<std::vector<std::optional<FnInfo>>> functions;       // by FnId
     std::vector<std::vector<std::optional<SymbolId>>> impl_targets;  // by ImplId
+    std::map<SymbolId, std::optional<AliasEnd>> alias_ends;          // of every type alias
     std::map<SymbolId, std::set<std::string, std::less<>>> generic_impl_names;
     std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
 };

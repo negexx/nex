@@ -291,6 +291,21 @@ TEST(NamesSignatures, RepeatedParameterIsASignatureError) {
               (std::pair<Diagnostics, bool>{{duplicate("main", 1)}, true}));
 }
 
+TEST(NamesSignatures, RepeatedGenericParameterIsNotResolved) {
+    EXPECT_EQ(checked_signature("fn f<T, T: Missing>() { }\n"),
+              (std::pair<Diagnostics, bool>{{duplicate("main", 1)}, false}));
+    EXPECT_EQ(checked_signature("struct S<T, T: Missing> { }\n"),
+              (std::pair<Diagnostics, bool>{{duplicate("main", 1)}, false}));
+}
+
+TEST(NamesSignatures, RepeatedParameterIsNotResolved) {
+    EXPECT_EQ(checked_signature("fn f(a: u8, a: Missing) { }\n"),
+              (std::pair<Diagnostics, bool>{{duplicate("main", 1)}, true}));
+    // Nor does its array length wait for the bodies.
+    const Checked checked = check_one("fn f(a: u8, a: [u8; 4]) { }\n");
+    EXPECT_TRUE(detail::pending_lengths(through_signatures(checked)).empty());
+}
+
 TEST(NamesSignatures, ConstraintOfTheWrongKindIsDeferred) {
     const Checked checked = check_one("fn f<T: u8>() { }\n");
     EXPECT_EQ(reported(checked), Diagnostics{});
@@ -545,4 +560,22 @@ TEST(NamesSignatures, AliasChainsEndAtAnArrayACycleOrAnUnknownName) {
     EXPECT_EQ(followed("C"), "[T; n]");
     EXPECT_EQ(followed("D"), std::nullopt);
     EXPECT_EQ(followed("F"), std::nullopt);
+}
+
+TEST(NamesSignatures, AliasChainsThatMeetComeToTheSameEnd) {
+    const Checked checked = check_one("struct S { }\ntype A = C\ntype B = C\ntype C = S\n"
+                                      "type T = D\ntype D = E\ntype E = D\n");
+    const detail::Context context = through_signatures(checked);
+    const auto followed = [&context](std::string_view name) {
+        return detail::follow_aliases(context, declared_in_main(context, name))
+            .transform(
+                [&context](const detail::AliasEnd& end) { return name_of(context, end.type); });
+    };
+    EXPECT_EQ(followed("A"), "S");
+    EXPECT_EQ(followed("B"), "S");
+    EXPECT_EQ(followed("C"), "S");
+    EXPECT_EQ(followed("T"), std::nullopt);
+    EXPECT_EQ(followed("E"), std::nullopt);
+    // A declaration that is no alias has no end.
+    EXPECT_EQ(followed("S"), std::nullopt);
 }

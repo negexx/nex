@@ -18,6 +18,8 @@ namespace nex::names::detail {
 // What the body of a function or method is resolved with.
 struct FnInfo {
     SymbolId symbol;  // the function or method
+    // In the order written, so a parameter's index is its position. A later parameter with the name
+    // of an earlier one is listed too, but it is not resolved: stage 7 must not bind it.
     std::vector<SymbolId> params;
     TypeScope types;  // the generics of the enclosing type, then those of the function
     std::optional<SymbolId> self_type;   // the struct of the body, or the target base of the impl

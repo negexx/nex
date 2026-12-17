@@ -9,11 +9,12 @@
 #include "support/source_map.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
+#include <map>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -148,6 +149,44 @@ void resolve_named_type(Context& context, ModuleId module, TypeId node, const Na
     context.tables->type_symbols[module.index][node.index] = end->symbol;
 }
 
+// One step along the chain of an alias: the next alias, or the end of the chain. Neither is there
+// when the target does not resolve.
+struct ChainStep {
+    std::optional<SymbolId> next;
+    std::optional<AliasEnd> end;
+};
+
+[[nodiscard]] ChainStep alias_step(const Context& context, SymbolId alias) {
+    const Symbol& named = symbol(context.result, alias);
+    const auto* declaration = std::get_if<DeclId>(&named.site);
+    if (!named.module || declaration == nullptr) {
+        return {};
+    }
+    const ModuleId module = *named.module;
+    const SyntaxTree& syntax = tree(context, module);
+    const auto* written = std::get_if<TypeAlias>(&syntax.decl(*declaration).data);
+    if (written == nullptr) {
+        return {};
+    }
+    const TypeId node = written->type;
+    if (std::holds_alternative<ArrayType>(syntax.type(node).data)) {
+        return ChainStep{
+            .next = std::nullopt,
+            .end = builtin(context, kArrayTypeName).transform([module, node](SymbolId array) {
+                return AliasEnd{.type = array, .module = module, .node = node};
+            })};
+    }
+    const std::optional<SymbolId> target = named_type_symbol(context, module, node);
+    if (!target) {
+        return {};
+    }
+    if (symbol(context.result, *target).kind == SymbolKind::type_alias) {
+        return ChainStep{.next = target, .end = std::nullopt};
+    }
+    return ChainStep{.next = std::nullopt,
+                     .end = AliasEnd{.type = *target, .module = module, .node = node}};
+}
+
 }  // namespace
 
 std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
@@ -201,37 +240,38 @@ std::optional<SymbolId> named_type_symbol(const Context& context, ModuleId modul
     return context.tables->type_symbols[module.index][type.index];
 }
 
-std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias) {
-    std::set<SymbolId> visited;
-    SymbolId at = alias;
-    while (visited.insert(at).second) {
-        const Symbol& named = symbol(context.result, at);
-        const auto* declaration = std::get_if<DeclId>(&named.site);
-        if (!named.module || declaration == nullptr) {
-            return std::nullopt;
+void cache_alias_ends(Context& context) {
+    std::map<SymbolId, std::optional<AliasEnd>>& ends = context.tables->alias_ends;
+    std::vector<SymbolId> chain;
+    const auto count = static_cast<std::uint32_t>(context.result.symbols.size());
+    for (std::uint32_t index = 0; index < count; ++index) {
+        if (context.result.symbols[index].kind != SymbolKind::type_alias) {
+            continue;
         }
-        const ModuleId module = *named.module;
-        const SyntaxTree& syntax = tree(context, module);
-        const auto* written = std::get_if<TypeAlias>(&syntax.decl(*declaration).data);
-        if (written == nullptr) {
-            return std::nullopt;
+        chain.clear();
+        std::optional<AliasEnd> end;
+        std::optional<SymbolId> at = SymbolId{.index = index};
+        while (at) {
+            const auto [entry, added] = ends.try_emplace(*at);
+            if (!added) {
+                // Followed before, or on this chain: a cycle, whose entry is still nullopt.
+                end = entry->second;
+                break;
+            }
+            chain.push_back(*at);
+            const ChainStep step = alias_step(context, *at);
+            end = step.end;
+            at = step.next;
         }
-        const TypeId node = written->type;
-        if (std::holds_alternative<ArrayType>(syntax.type(node).data)) {
-            return builtin(context, kArrayTypeName).transform([module, node](SymbolId array) {
-                return AliasEnd{.type = array, .module = module, .node = node};
-            });
+        for (const SymbolId followed : chain) {
+            ends.insert_or_assign(followed, end);
         }
-        const std::optional<SymbolId> next = named_type_symbol(context, module, node);
-        if (!next) {
-            return std::nullopt;
-        }
-        if (symbol(context.result, *next).kind != SymbolKind::type_alias) {
-            return AliasEnd{.type = *next, .module = module, .node = node};
-        }
-        at = *next;
     }
-    return std::nullopt;
+}
+
+std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias) {
+    const auto found = context.tables->alias_ends.find(alias);
+    return found == context.tables->alias_ends.end() ? std::nullopt : found->second;
 }
 
 }  // namespace nex::names::detail

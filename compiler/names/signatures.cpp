@@ -45,11 +45,12 @@ void resolve_attributes(Context& context, ModuleId module, AttributeList attribu
 }
 
 // Makes the generic parameters of a function or a type, adds them to the scope, and resolves their
-// constraints with all of them in it.
+// constraints with all of them in it. A repeated one stays out and is not resolved further.
 void declare_generics(Context& context, ModuleId module, GenericListId generics, SymbolId owner,
                       SymbolSite site, TypeScope& scope) {
     const SyntaxTree& syntax = tree(context, module);
     NameTable seen;
+    std::vector<ConstraintListId> constraints;  // of the parameters that are in the scope
     std::uint32_t index = 0;
     for (const GenericParam written : syntax.list(generics)) {
         Symbol own =
@@ -61,17 +62,20 @@ void declare_generics(Context& context, ModuleId module, GenericListId generics,
             seen.try_emplace(std::string{spelling(context, written.name)}, id);
         if (added) {
             scope.generics.push_back(id);
+            constraints.push_back(written.constraints);
         } else {
             report_duplicate(context, module, first->second, id);
         }
     }
-    for (const GenericParam written : syntax.list(generics)) {
-        for (const Path& constraint : syntax.list(written.constraints)) {
+    for (const ConstraintListId list : constraints) {
+        for (const Path& constraint : syntax.list(list)) {
             static_cast<void>(resolve_constraint(context, module, constraint, scope));
         }
     }
 }
 
+// Makes the parameters of a signature and resolves their types. A repeated one is not resolved
+// further.
 [[nodiscard]] std::vector<SymbolId> declare_params(Context& context, ModuleId module,
                                                    ParamListId params, SymbolId owner,
                                                    SymbolSite site, const TypeScope& scope) {
@@ -85,10 +89,11 @@ void declare_generics(Context& context, ModuleId module, GenericListId generics,
         const SymbolId id = add_symbol(context, std::move(own));
         const auto [first, added] =
             seen.try_emplace(std::string{spelling(context, written.name)}, id);
-        if (!added) {
+        if (added) {
+            resolve_written(context, module, written.type, scope, Placement::signature);
+        } else {
             report_duplicate(context, module, first->second, id, Placement::signature);
         }
-        resolve_written(context, module, written.type, scope, Placement::signature);
         all.push_back(id);
     }
     return all;
@@ -410,6 +415,7 @@ void resolve_signatures(Context& context) {
     for (std::uint32_t index = 0; index < count; ++index) {
         resolve_alias_targets(context, ModuleId{.index = index});
     }
+    cache_alias_ends(context);
     for (std::uint32_t index = 0; index < count; ++index) {
         resolve_module(context, ModuleId{.index = index});
     }

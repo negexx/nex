@@ -52,9 +52,11 @@ unset(nex_frontend_test_labels)
 # Signatures, types, impls, attributes and the rejected-signature gate (slice 4, task 4). The depth
 # test follows chains of 100,000 aliases, so it is slow.
 nex_add_names_test(names_signature_test names_signature_test.cpp)
-set(nex_frontend_test_labels slow)
-nex_add_names_test(names_signature_depth_test names_signature_depth_test.cpp)
-unset(nex_frontend_test_labels)
+# It is registered by hand to have a time limit: following each chain again for every impl would take
+# far longer.
+add_executable(names_signature_depth_test names_signature_depth_test.cpp)
+target_link_libraries(names_signature_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_signature_depth_test PROPERTIES LABELS slow TIMEOUT 300)
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)
