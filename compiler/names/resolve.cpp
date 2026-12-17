@@ -2,6 +2,8 @@
 
 #include "names/collect.hpp"
 #include "names/context.hpp"
+#include "names/cycles.hpp"
+#include "names/imports.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
@@ -30,6 +32,8 @@ const Symbol& symbol(const Resolution& resolution, SymbolId id) noexcept {
 Resolution resolve(const SourceMap& map, const Package& package, std::size_t max_diagnostics) {
     detail::Context context = detail::make_context(map, package);
     detail::collect_declarations(context);
+    detail::resolve_imports(context);
+    detail::report_cycles(context);
     detail::finish(context, max_diagnostics);
     return std::move(context.result);
 }

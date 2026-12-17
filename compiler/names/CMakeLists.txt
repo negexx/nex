@@ -5,7 +5,10 @@ add_library(nex_names STATIC
     builtins.cpp
     collect.cpp
     context.cpp
+    cycles.cpp
     identifier.cpp
+    imports.cpp
+    lookup.cpp
     manifest.cpp
     package.cpp
     resolve.cpp)

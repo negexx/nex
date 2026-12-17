@@ -43,6 +43,12 @@ nex_add_names_test(module_path_test module_path_test.cpp)
 # The built-in table and declaration collection (slice 4, task 2). They share names_fixture.hpp.
 nex_add_names_test(names_builtins_test names_builtins_test.cpp)
 nex_add_names_test(names_collect_test names_collect_test.cpp)
+# Imports, re-exports and import cycles (slice 4, task 3). The depth tests build 100,000 modules, so
+# they are slow.
+nex_add_names_test(names_import_test names_import_test.cpp)
+set(nex_frontend_test_labels slow)
+nex_add_names_test(names_import_depth_test names_import_depth_test.cpp)
+unset(nex_frontend_test_labels)
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)
