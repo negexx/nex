@@ -54,7 +54,7 @@ build/conformance/corpus_lint_test
 
 ## Format and tidy gate
 
-Both checks are part of every C++ step. `.clang-format` and `.clang-tidy` are at the repository root. The tools are clang-format and clang-tidy 23.1.7 from the LLVM `bin` directory. Both must report nothing.
+`clang-format` is part of every C++ step; `clang-tidy` runs once, at the end of a change (the final task of a plan). `.clang-format` and `.clang-tidy` are at the repository root. The tools are clang-format and clang-tidy 23.1.7 from the LLVM `bin` directory. Both must report nothing.
 
 ```sh
 clang-format --dry-run --Werror tests/conformance/tools/corpus_lint.cpp tests/conformance/tools/corpus_lint.hpp tests/conformance/tools/corpus_lint_test.cpp
