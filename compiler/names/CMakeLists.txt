@@ -16,6 +16,7 @@ add_library(nex_names STATIC
     lookup.cpp
     manifest.cpp
     package.cpp
+    render.cpp
     resolve.cpp
     signatures.cpp
     types.cpp)
