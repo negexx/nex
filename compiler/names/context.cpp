@@ -1,0 +1,343 @@
+#include "names/context.hpp"
+
+#include "frontend/diagnostic_list.hpp"
+#include "frontend/syntax.hpp"
+#include "frontend/syntax_codes.hpp"
+#include "names/builtins.hpp"
+#include "names/name_codes.hpp"
+#include "names/package.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::names::detail {
+
+namespace {
+
+constexpr std::string_view kStdFs{"std.fs"};
+constexpr std::string_view kTestContext{"expect"};
+
+// The tables of a context, const when the context is: unique_ptr does not carry const through.
+[[nodiscard]] auto& tables_of(auto& context) noexcept {
+    using Target = std::remove_reference_t<decltype(context)>;
+    std::conditional_t<std::is_const_v<Target>, const Tables, Tables>& tables = *context.tables;
+    return tables;
+}
+
+[[nodiscard]] std::optional<SymbolId> find_name(const NameTable& table, std::string_view name) {
+    const auto found = table.find(name);
+    if (found == table.end()) {
+        return std::nullopt;
+    }
+    return found->second;
+}
+
+// A built-in symbol: public, with no module, name span or site.
+[[nodiscard]] Symbol built_in(SymbolKind kind, std::string_view name,
+                              std::optional<SymbolId> parent = std::nullopt) {
+    return Symbol{.kind = kind,
+                  .name = std::string{name},
+                  .module = std::nullopt,
+                  .name_span = std::nullopt,
+                  .is_pub = true,
+                  .is_static = false,
+                  .parent = parent,
+                  .site = std::monostate{},
+                  .index = 0,
+                  .target = std::nullopt};
+}
+
+void add_modules(Context& context) {
+    for (const ParsedModule& parsed : context.package.get().modules) {
+        const ModuleId id{.index = static_cast<std::uint32_t>(context.result.modules.size())};
+        Symbol own = built_in(SymbolKind::module, parsed.path);
+        own.module = id;
+        const SymbolId symbol = add_symbol(context, std::move(own));
+        context.result.modules.push_back(
+            ModuleResolution{.path = parsed.path, .symbol = symbol, .scope = {}, .uses = {}});
+        tables_of(context).module_names.emplace_back();
+    }
+}
+
+void add_built_in_type(Context& context, const BuiltinType& type) {
+    const std::optional<SymbolId> home =
+        type.home == BuiltinHome::std_fs ? std::optional{tables_of(context).std_fs} : std::nullopt;
+    const SymbolId id = add_symbol(context, built_in(SymbolKind::builtin_type, type.name, home));
+    tables_of(context).builtin_names.emplace(type.name, id);
+    if (type.home == BuiltinHome::prelude) {
+        tables_of(context).prelude_names.emplace(type.name, id);
+    }
+    // The names of the table are unique, so no member clashes.
+    for (const BuiltinMember& member : type.members) {
+        const SymbolKind kind = member.method ? SymbolKind::method : SymbolKind::field;
+        Symbol symbol = built_in(kind, member.name, id);
+        symbol.is_static = member.is_static;
+        tables_of(context).member_names[id].emplace(member.name,
+                                                    add_symbol(context, std::move(symbol)));
+    }
+    for (const std::string_view name : type.cases) {
+        tables_of(context).member_names[id].emplace(
+            name, add_symbol(context, built_in(SymbolKind::enum_case, name, id)));
+    }
+}
+
+void add_built_ins(Context& context) {
+    tables_of(context).std_fs = add_symbol(context, built_in(SymbolKind::module, kStdFs));
+    for (const BuiltinType& type : builtin_types()) {
+        add_built_in_type(context, type);
+    }
+    for (const BuiltinFunction& function : builtin_functions()) {
+        tables_of(context).prelude_names.emplace(
+            function.name, add_symbol(context, built_in(SymbolKind::function, function.name)));
+    }
+    for (const std::string_view name : builtin_constraints()) {
+        tables_of(context).prelude_names.emplace(
+            name, add_symbol(context, built_in(SymbolKind::constraint, name)));
+    }
+    // An attribute is not a name of the prelude: only "@" reaches it.
+    for (const std::string_view name : builtin_attributes()) {
+        add_symbol(context, built_in(SymbolKind::attribute, name));
+    }
+    tables_of(context).test_context =
+        add_symbol(context, built_in(SymbolKind::test_context, kTestContext));
+}
+
+// Every diagnostic of the resolver has a span.
+[[nodiscard]] std::uint32_t begin_offset(const Diagnostic& diagnostic) noexcept {
+    const Span* span = std::get_if<Span>(&diagnostic.primary);
+    return span != nullptr ? span->begin : 0;
+}
+
+[[nodiscard]] Diagnostic not_reported_note(std::size_t left_out, const Location& first_left_out) {
+    return Diagnostic{
+        .code = kErrorsNotReported,
+        .severity = Severity::note,
+        .message = left_out == 1 ? std::string{"1 further error was not reported"}
+                                 : std::format("{} further errors were not reported", left_out),
+        .primary = first_left_out,
+        .related = {},
+        .help = std::nullopt,
+    };
+}
+
+void order_diagnostics(Context& context, std::size_t max_diagnostics) {
+    std::ranges::sort(context.reports, {}, [](const Report& report) noexcept {
+        return std::tuple{report.module, begin_offset(report.diagnostic), report.sequence};
+    });
+    const std::size_t total = context.reports.size();
+    const std::size_t kept =
+        max_diagnostics == kNoDiagnosticLimit ? total : std::min(total, max_diagnostics);
+    std::vector<Diagnostic>& diagnostics = context.result.diagnostics;
+    for (Report& report : std::span{context.reports}.first(kept)) {
+        diagnostics.push_back(std::move(report.diagnostic));
+    }
+    if (kept < total) {
+        diagnostics.push_back(
+            not_reported_note(total - kept, context.reports[kept].diagnostic.primary));
+    }
+    context.reports.clear();
+}
+
+}  // namespace
+
+Context make_context(const SourceMap& map, const Package& package) {
+    Context context{.map = map, .package = package, .reports = {}};
+    add_modules(context);
+    add_built_ins(context);
+    return context;
+}
+
+const SyntaxTree& tree(const Context& context, ModuleId module) noexcept {
+    return context.package.get().modules[module.index].tree;
+}
+
+Span span_in(const Context& context, ModuleId module, LocalSpan local) noexcept {
+    return tree(context, module).span(local);
+}
+
+std::string_view spelling(const Context& context, ModuleId module, LocalSpan local) {
+    return spelling(context, span_in(context, module, local));
+}
+
+std::string_view spelling(const Context& context, Span span) {
+    // The trees of a package are parses of files of the map.
+    const std::string_view text = context.map.get().text(span.file).value_or(std::string_view{});
+    return text.substr(span.begin, span.end - span.begin);
+}
+
+SymbolId add_symbol(Context& context, Symbol symbol) {
+    const SymbolId id{.index = static_cast<std::uint32_t>(context.result.symbols.size())};
+    if (symbol.module && !std::holds_alternative<std::monostate>(symbol.site)) {
+        tables_of(context).declarations.emplace(DeclarationKey{.module = *symbol.module,
+                                                               .kind = symbol.kind,
+                                                               .site = symbol.site,
+                                                               .index = symbol.index},
+                                                id);
+    }
+    context.result.symbols.push_back(std::move(symbol));
+    return id;
+}
+
+std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module, SymbolKind kind,
+                                        SymbolSite site, std::uint32_t index) {
+    const auto found = tables_of(context).declarations.find(
+        DeclarationKey{.module = module, .kind = kind, .site = site, .index = index});
+    if (found == tables_of(context).declarations.end()) {
+        return std::nullopt;
+    }
+    return found->second;
+}
+
+Diagnostic error(DiagnosticCode code, std::string message, Span primary,
+                 std::vector<RelatedLocation> related, std::optional<std::string> help) {
+    return Diagnostic{
+        .code = code,
+        .severity = Severity::error,
+        .message = std::move(message),
+        .primary = primary,
+        .related = std::move(related),
+        .help = std::move(help),
+    };
+}
+
+void report(Context& context, ModuleId module, Diagnostic diagnostic, Placement placement) {
+    context.reports.push_back(Report{.module = module,
+                                     .sequence = context.reports.size(),
+                                     .placement = placement,
+                                     .diagnostic = std::move(diagnostic)});
+}
+
+void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,
+                      Placement placement) {
+    const Symbol& kept = symbol(context.result, first);
+    const Symbol& repeated = symbol(context.result, second);
+    std::vector<RelatedLocation> related;
+    if (kept.name_span) {
+        related.push_back(
+            RelatedLocation{.span = *kept.name_span, .message = "first declared here"});
+    }
+    report(context, module,
+           error(kDuplicateDeclaration,
+                 std::format("`{}` is already declared in this scope", repeated.name),
+                 repeated.name_span.value_or(Span{}), std::move(related)),
+           placement);
+}
+
+void record_use(Context& context, ModuleId module, UseKind kind, Span name, Outcome outcome) {
+    context.result.modules[module.index].uses.push_back(
+        NameUse{.kind = kind, .name = name, .outcome = outcome});
+}
+
+void defer(Context& context, ModuleId module, UseKind kind, DeferredNode node, Span name,
+           DeferReason reason) {
+    record_use(context, module, kind, name, Deferred{reason});
+    context.result.deferred.push_back(DeferredLookup{.module = module,
+                                                     .node = node,
+                                                     .name = name,
+                                                     .member = std::string{spelling(context, name)},
+                                                     .reason = reason});
+}
+
+std::optional<SymbolId> module_binding(const Context& context, ModuleId module,
+                                       std::string_view name) {
+    return find_name(tables_of(context).module_names[module.index], name);
+}
+
+std::optional<SymbolId> bind_module_name(Context& context, ModuleId module, SymbolId symbol_id) {
+    const auto [at, added] = tables_of(context).module_names[module.index].try_emplace(
+        symbol(context.result, symbol_id).name, symbol_id);
+    if (!added) {
+        return at->second;
+    }
+    context.result.modules[module.index].scope.push_back(symbol_id);
+    return std::nullopt;
+}
+
+std::optional<SymbolId> member_of(const Context& context, SymbolId type, std::string_view name) {
+    const auto found = tables_of(context).member_names.find(type);
+    if (found == tables_of(context).member_names.end()) {
+        return std::nullopt;
+    }
+    return find_name(found->second, name);
+}
+
+std::optional<SymbolId> add_member(Context& context, SymbolId type, SymbolId member) {
+    const auto [at, added] = tables_of(context).member_names[type].try_emplace(
+        symbol(context.result, member).name, member);
+    if (!added) {
+        return at->second;
+    }
+    return std::nullopt;
+}
+
+void replace_member(Context& context, SymbolId type, SymbolId member) {
+    tables_of(context).member_names[type].insert_or_assign(symbol(context.result, member).name,
+                                                           member);
+}
+
+std::optional<SymbolId> prelude(const Context& context, std::string_view name, bool in_test) {
+    if (in_test && name == kTestContext) {
+        return tables_of(context).test_context;
+    }
+    return find_name(tables_of(context).prelude_names, name);
+}
+
+std::optional<SymbolId> builtin(const Context& context, std::string_view type_name) {
+    return find_name(tables_of(context).builtin_names, type_name);
+}
+
+std::optional<SymbolId> std_module(const Context& context, std::string_view path) {
+    if (path != kStdFs) {
+        return std::nullopt;
+    }
+    return tables_of(context).std_fs;
+}
+
+std::optional<ModuleId> find_module(const Context& context, std::string_view path) {
+    const std::vector<ParsedModule>& modules = context.package.get().modules;
+    const auto found = std::ranges::lower_bound(modules, path, {}, &ParsedModule::path);
+    if (found == modules.end() || found->path != path) {
+        return std::nullopt;
+    }
+    return ModuleId{.index = static_cast<std::uint32_t>(found - modules.begin())};
+}
+
+bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept {
+    // Built-ins have no module, so they come before the first module.
+    const auto place = [&context](SymbolId id) noexcept {
+        const Symbol& named = symbol(context.result, id);
+        return std::pair{named.module, named.name_span ? named.name_span->begin : 0U};
+    };
+    return place(first) < place(second);
+}
+
+bool has_signature_error(const Context& context) noexcept {
+    return std::ranges::contains(context.reports, Placement::signature, &Report::placement);
+}
+
+void finish(Context& context, std::size_t max_diagnostics) {
+    order_diagnostics(context, max_diagnostics);
+    for (ModuleResolution& resolution : context.result.modules) {
+        std::ranges::sort(resolution.uses, {},
+                          [](const NameUse& use) noexcept { return use.name.begin; });
+    }
+    std::ranges::sort(context.result.deferred, {}, [](const DeferredLookup& lookup) noexcept {
+        return std::pair{lookup.module, lookup.name.begin};
+    });
+}
+
+}  // namespace nex::names::detail

@@ -1,0 +1,133 @@
+// The working state of one resolution, which the stages share: the result being built, the
+// diagnostics before they are ordered, and the tables of the namespaces. Internal to nex_names.
+#pragma once
+
+#include "frontend/syntax.hpp"
+#include "names/package.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nex::names::detail {
+
+// Where a diagnostic sits: at a place whose failure rejects a signature (a parameter, a result or
+// throws type, a field or a payload), or anywhere else.
+enum class Placement : std::uint8_t { other, signature };
+
+// A diagnostic as it was found. finish orders them.
+struct Report {
+    ModuleId module;
+    std::uint64_t sequence{};
+    Placement placement{};
+    Diagnostic diagnostic;
+};
+
+// What tells one declared symbol of a module from every other.
+struct DeclarationKey {
+    ModuleId module;
+    SymbolKind kind{};
+    SymbolSite site;
+    std::uint32_t index{};
+
+    friend auto operator<=>(const DeclarationKey&, const DeclarationKey&) = default;
+};
+
+// One namespace.
+using NameTable = std::map<std::string, SymbolId, std::less<>>;
+
+// The namespaces and the index of the declarations. Never iterated for output.
+struct Tables {
+    std::map<DeclarationKey, SymbolId> declarations;
+    std::vector<NameTable> module_names;  // by ModuleId::index
+    std::map<SymbolId, NameTable> member_names;
+    NameTable prelude_names;  // prelude types, constraints and functions
+    NameTable builtin_names;  // every built-in type, hidden ones included
+    SymbolId std_fs;          // the module std.fs
+    SymbolId test_context;    // expect
+};
+
+struct Context {
+    std::reference_wrapper<const SourceMap> map;
+    std::reference_wrapper<const Package> package;
+    Resolution result{};
+    std::vector<Report> reports;
+    // Behind a pointer, so that a Context moves without allocating: MSVC's std::map allocates
+    // when it is moved.
+    std::unique_ptr<Tables> tables = std::make_unique<Tables>();
+};
+
+// A context with the module symbols, one ModuleResolution for each module, and the built-ins.
+[[nodiscard]] Context make_context(const SourceMap& map, const Package& package);
+
+[[nodiscard]] const SyntaxTree& tree(const Context& context, ModuleId module) noexcept;
+[[nodiscard]] Span span_in(const Context& context, ModuleId module, LocalSpan local) noexcept;
+// The text of a span. It views the source map, so it stays valid for as long as the map.
+[[nodiscard]] std::string_view spelling(const Context& context, ModuleId module, LocalSpan local);
+[[nodiscard]] std::string_view spelling(const Context& context, Span span);
+
+// add_symbol also indexes (module, kind, site, index) when module and site are set. The site alone
+// is not a key: a function and its parameters share an FnId, an enum and its cases an EnumId, a
+// method and its self a MemberId, and the items of one import a DeclId.
+SymbolId add_symbol(Context& context, Symbol symbol);
+[[nodiscard]] std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module,
+                                                      SymbolKind kind, SymbolSite site,
+                                                      std::uint32_t index = 0);
+
+[[nodiscard]] Diagnostic error(DiagnosticCode code, std::string message, Span primary,
+                               std::vector<RelatedLocation> related = {},
+                               std::optional<std::string> help = std::nullopt);
+void report(Context& context, ModuleId module, Diagnostic diagnostic,
+            Placement placement = Placement::other);
+// NX0303 at the name of second, related at the name of first when first has one (a built-in has
+// none). second must have a name span.
+void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,
+                      Placement placement = Placement::other);
+
+void record_use(Context& context, ModuleId module, UseKind kind, Span name, Outcome outcome);
+// A use and its DeferredLookup.
+void defer(Context& context, ModuleId module, UseKind kind, DeferredNode node, Span name,
+           DeferReason reason);
+
+// The module namespace.
+[[nodiscard]] std::optional<SymbolId> module_binding(const Context& context, ModuleId module,
+                                                     std::string_view name);
+// Binds the name of symbol. On a clash it gives the symbol that has the name and changes nothing.
+[[nodiscard]] std::optional<SymbolId> bind_module_name(Context& context, ModuleId module,
+                                                       SymbolId symbol);
+
+// The member namespace of a type.
+[[nodiscard]] std::optional<SymbolId> member_of(const Context& context, SymbolId type,
+                                                std::string_view name);
+// On a clash it gives the member that has the name and keeps it.
+[[nodiscard]] std::optional<SymbolId> add_member(Context& context, SymbolId type, SymbolId member);
+void replace_member(Context& context, SymbolId type, SymbolId member);
+
+// A name of the prelude; "expect" is one of them in a test block only.
+[[nodiscard]] std::optional<SymbolId> prelude(const Context& context, std::string_view name,
+                                              bool in_test);
+// Any built-in type, hidden ones included.
+[[nodiscard]] std::optional<SymbolId> builtin(const Context& context, std::string_view type_name);
+// "std.fs" only.
+[[nodiscard]] std::optional<SymbolId> std_module(const Context& context, std::string_view path);
+[[nodiscard]] std::optional<ModuleId> find_module(const Context& context, std::string_view path);
+
+// Whether the name of first comes before the name of second in diagnostic order; built-ins first.
+[[nodiscard]] bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept;
+[[nodiscard]] bool has_signature_error(const Context& context) noexcept;
+
+// Moves the reports into the result, ordered by module, begin offset and the order found, and
+// limited as resolve says. Puts the uses and the deferred lookups in order.
+void finish(Context& context, std::size_t max_diagnostics);
+
+}  // namespace nex::names::detail

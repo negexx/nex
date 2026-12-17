@@ -40,6 +40,9 @@ endfunction()
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)
 nex_add_names_test(module_path_test module_path_test.cpp)
+# The built-in table and declaration collection (slice 4, task 2). They share names_fixture.hpp.
+nex_add_names_test(names_builtins_test names_builtins_test.cpp)
+nex_add_names_test(names_collect_test names_collect_test.cpp)
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)
