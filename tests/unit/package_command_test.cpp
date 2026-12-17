@@ -218,7 +218,8 @@ TEST(PackageCommand, FileNameWithALoneSurrogateIsNx0306) {
     }
     const Package package;
     package.put("src/ok.nex", "const a = 1\n");
-    const std::u16string name{u'a', static_cast<char16_t>(0xD800), u'.', u'n', u'e', u'x'};
+    // Native code units: libstdc++ throws on a lone surrogate that it has to convert.
+    const std::wstring name{L'a', static_cast<wchar_t>(0xD800), L'.', L'n', L'e', L'x'};
     write_bytes_at(fs::path{package.at("src")} / fs::path{name}, "const a = 1\n");
 
     expect_found(
