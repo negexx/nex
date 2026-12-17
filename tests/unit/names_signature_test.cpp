@@ -218,7 +218,7 @@ TEST(NamesSignatures, PrivateImportedTypeThroughItsModuleIsNx0302) {
                {.path = "main",
                 .text = "import api\n\nfn show(h: api.Header) {\n    print(h.length)\n}\n"}});
     EXPECT_EQ(reported(checked), (Diagnostics{private_item("main", 3)}));
-    EXPECT_EQ(related(checked), (Related{{"api", 1}}));
+    EXPECT_EQ(related(checked), (Related{{"api", 1U}}));
     EXPECT_TRUE(checked.resolution.signatures_rejected);
 }
 
@@ -332,7 +332,7 @@ TEST(NamesSignatures, ImplMethodClashesWithABodyMethod) {
                                       "impl I for S {\n    fn f() -> u8 {\n        return 2\n"
                                       "    }\n}\n");
     EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 10)}));
-    EXPECT_EQ(related(checked), (Related{{"main", 5}}));
+    EXPECT_EQ(related(checked), (Related{{"main", 5U}}));
     EXPECT_FALSE(checked.resolution.signatures_rejected);
 }
 
@@ -345,14 +345,14 @@ TEST(NamesSignatures, ClashAcrossFilesIsReportedAtTheLaterInDiagnosticOrder) {
                 .text = "pub interface Show {\n    fn show() -> u8\n}\npub struct S {\n"
                         "    fn show() -> u8 {\n        return 2\n    }\n}\n"}});
     EXPECT_EQ(reported(checked), (Diagnostics{duplicate("b", 5)}));
-    EXPECT_EQ(related(checked), (Related{{"a", 4}}));
+    EXPECT_EQ(related(checked), (Related{{"a", 4U}}));
 }
 
 TEST(NamesSignatures, ImplBeforeTheStructMakesTheBodyMethodTheDuplicate) {
     const Checked checked = check_one("interface I { }\nimpl I for S {\n    fn f() { }\n}\n"
                                       "struct S {\n    fn f(x: Missing) { }\n}\n");
     EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 6)}));
-    EXPECT_EQ(related(checked), (Related{{"main", 3}}));
+    EXPECT_EQ(related(checked), (Related{{"main", 3U}}));
 }
 
 TEST(NamesSignatures, FieldThatAnEarlierImplReplacesRejectsTheSignature) {
@@ -397,7 +397,7 @@ TEST(NamesSignatures, ImplReachesAnAliasOfAModuleThatSortsLater) {
           .text = "pub struct S {\n    pub fn f() -> u8 {\n        return 1\n    }\n}\n"
                   "pub type A = S\npub interface I {\n    fn f() -> u8\n}\n"}});
     EXPECT_EQ(reported(checked), (Diagnostics{duplicate("b", 2)}));
-    EXPECT_EQ(related(checked), (Related{{"a", 4}}));
+    EXPECT_EQ(related(checked), (Related{{"a", 4U}}));
 }
 
 TEST(NamesSignatures, ImplForABuiltinTypeAddsAndClashes) {

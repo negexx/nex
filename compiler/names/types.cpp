@@ -157,7 +157,8 @@ std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Pat
     const auto segments = tree(context, module).list(path.segments);
     std::optional<SymbolId> before;
     std::size_t left = length;
-    for (const Span name : segments | std::views::take(length)) {
+    const auto count = static_cast<std::ranges::range_difference_t<decltype(segments)>>(length);
+    for (const Span name : segments | std::views::take(count)) {
         const bool last = --left == 0;
         const Step step =
             before ? module_step(context, module, *before, name)

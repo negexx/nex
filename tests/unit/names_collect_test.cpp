@@ -114,7 +114,7 @@ TEST(NamesCollect, SecondFunctionOfOneNameIsNx0303) {
                                       "}\n");
     EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 5)}));
     EXPECT_EQ(first_related(checked),
-              (std::pair<std::uint64_t, std::string>{1, "first declared here"}));
+              (std::pair<std::uint64_t, std::string>{1U, "first declared here"}));
     ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
     EXPECT_EQ(checked.resolution.diagnostics.front().severity, nex::Severity::error);
     EXPECT_EQ(checked.resolution.diagnostics.front().message,
@@ -180,12 +180,12 @@ TEST(NamesCollect, OnlyARepeatedFieldIsASignatureError) {
     using Found = std::pair<std::size_t, bool>;
     EXPECT_EQ(found_by_stage_three("struct S {\n    fn a() -> u8 {\n        return 1\n    }\n"
                                    "    a: u8,\n}\n"),
-              (Found{1, true}));
+              (Found{1U, true}));
     EXPECT_EQ(found_by_stage_three("struct S {\n    a: u8,\n    fn a() -> u8 {\n"
                                    "        return 1\n    }\n}\n"),
-              (Found{1, false}));
-    EXPECT_EQ(found_by_stage_three("enum E { x, x }\n"), (Found{1, false}));
-    EXPECT_EQ(found_by_stage_three("fn f() { }\nfn f() { }\n"), (Found{1, false}));
+              (Found{1U, false}));
+    EXPECT_EQ(found_by_stage_three("enum E { x, x }\n"), (Found{1U, false}));
+    EXPECT_EQ(found_by_stage_three("fn f() { }\nfn f() { }\n"), (Found{1U, false}));
 }
 
 TEST(NamesCollect, ScopeListsTheModuleNamespaceInSourceOrder) {

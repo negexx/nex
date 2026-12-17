@@ -136,7 +136,7 @@ TEST(PackageCommand, DiagnosticPathIsTheArgumentAndThePathInsideThePackage) {
     package.put("src/net/http.nex", kSyntaxError);
 
     expect_found(check(package),
-                 {{.code = "NX0102", .path = package.at("src/net/http.nex"), .line = 1}});
+                 {{.code = "NX0102", .path = package.at("src/net/http.nex"), .line = 1U}});
 }
 
 TEST(PackageCommand, SyntaxErrorsAreOrderedByModulePathWithAPerFileLimit) {
@@ -150,10 +150,10 @@ TEST(PackageCommand, SyntaxErrorsAreOrderedByModulePathWithAPerFileLimit) {
 
     const std::string first = package.at("src/a/z.nex");
     const std::string second = package.at("src/b.nex");
-    expect_found(result, {{.code = "NX0102", .path = first, .line = 1},
-                          {.code = "NX0105", .path = first, .line = 2},
-                          {.code = "NX0102", .path = second, .line = 1},
-                          {.code = "NX0105", .path = second, .line = 2}});
+    expect_found(result, {{.code = "NX0102", .path = first, .line = 1U},
+                          {.code = "NX0105", .path = first, .line = 2U},
+                          {.code = "NX0102", .path = second, .line = 1U},
+                          {.code = "NX0105", .path = second, .line = 2U}});
 }
 
 TEST(PackageCommand, ManifestNamesTheSourceRoot) {
@@ -169,7 +169,7 @@ TEST(PackageCommand, BadManifestIsNx0003AtItsLineAndNothingIsParsed) {
     package.put("nex.toml", "[package]\nname = \"records\"\nversion = \"1\"\n");
     package.put("src/a.nex", kSyntaxError);
 
-    expect_found(check(package), {{.code = "NX0003", .path = package.at("nex.toml"), .line = 3}});
+    expect_found(check(package), {{.code = "NX0003", .path = package.at("nex.toml"), .line = 3U}});
 }
 
 TEST(PackageCommand, MissingSourceRootIsNx0003AtItsPath) {
@@ -359,7 +359,7 @@ TEST(PackageCommand, PrivateFunctionAcrossFilesIsNx0302) {
                                    "}\n");
 
     expect_found(check(package),
-                 {{.code = "NX0302", .path = package.at("src/main.nex"), .line = 4}});
+                 {{.code = "NX0302", .path = package.at("src/main.nex"), .line = 4U}});
 }
 
 // --max-errors is one limit for the semantic diagnostics of the whole package, not one per file.
@@ -372,10 +372,10 @@ TEST(PackageCommand, SemanticLimitIsOneForThePackage) {
 
     const std::string first = package.at("src/a.nex");
     const std::string second = package.at("src/b.nex");
-    expect_found(result, {{.code = "NX0301", .path = first, .line = 2},
-                          {.code = "NX0301", .path = first, .line = 3},
-                          {.code = "NX0301", .path = second, .line = 2},
-                          {.code = "NX0105", .path = second, .line = 3}});
+    expect_found(result, {{.code = "NX0301", .path = first, .line = 2U},
+                          {.code = "NX0301", .path = first, .line = 3U},
+                          {.code = "NX0301", .path = second, .line = 2U},
+                          {.code = "NX0105", .path = second, .line = 3U}});
 }
 
 TEST(PackageCommand, SyntaxErrorStopsNameResolution) {
@@ -383,7 +383,7 @@ TEST(PackageCommand, SyntaxErrorStopsNameResolution) {
     package.put("src/a.nex", kSyntaxError);
     package.put("src/b.nex", "fn f() {\n    g()\n}\n");
 
-    expect_found(check(package), {{.code = "NX0102", .path = package.at("src/a.nex"), .line = 1}});
+    expect_found(check(package), {{.code = "NX0102", .path = package.at("src/a.nex"), .line = 1U}});
 }
 
 TEST(PackageCommand, EmitInterfaceAndDepsPrintToStandardOutput) {
