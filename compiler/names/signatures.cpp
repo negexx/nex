@@ -2,14 +2,12 @@
 
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
-#include "names/missing_name.hpp"
-#include "names/name_codes.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/types.hpp"
 #include "support/source_map.hpp"
 
 #include <cstdint>
-#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -54,8 +52,11 @@ void resolve_attributes(Context& context, ModuleId module, AttributeList attribu
             continue;
         }
         report(context, module,
-               error(kUnresolvedName, std::format("unknown attribute `@{}`", name), written.name),
-               Placement::other, Missing{.place = NameSpace::attribute, .name = std::string{name}});
+               Pending{.kind = PendingKind::unknown_attribute,
+                       .primary = written.name,
+                       .owner = {},
+                       .subject = {},
+                       .text = name});
         record_use(context, module, UseKind::attribute, written.name, Failed{});
     }
 }

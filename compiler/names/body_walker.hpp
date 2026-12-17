@@ -8,7 +8,7 @@
 #include "names/context.hpp"
 #include "names/declared_types.hpp"
 #include "names/local_scopes.hpp"
-#include "names/missing_name.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/types.hpp"
 #include "support/diagnostic.hpp"
@@ -157,7 +157,8 @@ private:
     [[nodiscard]] ValueScope value_scope() const;
     // Records the use, or the deferral with node.
     void record(UseKind kind, DeferredNode node, Span name, Outcome outcome);
-    void report_here(Diagnostic diagnostic, std::optional<Missing> missing = std::nullopt);
+    void report_here(Diagnostic diagnostic);
+    void report_here(const Pending& pending);
 
     std::reference_wrapper<Context> context_;
     BodyContext body_;

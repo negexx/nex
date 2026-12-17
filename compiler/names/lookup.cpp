@@ -1,16 +1,12 @@
 #include "names/lookup.hpp"
 
 #include "names/context.hpp"
-#include "names/name_codes.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
-#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
-#include <format>
 #include <optional>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace nex::names::detail {
 
@@ -38,15 +34,12 @@ Outcome visible_member(Context& context, ModuleId module, SymbolId member, Span 
     if (is_visible(context, member, module)) {
         return Resolved{member};
     }
-    const Symbol& hidden = symbol(context.result, member);
-    std::vector<RelatedLocation> related;
-    if (hidden.name_span) {
-        related.push_back(
-            RelatedLocation{.span = *hidden.name_span, .message = "declared here without pub"});
-    }
     report(context, module,
-           error(kPrivateItem, std::format("`{}` is private to its module", hidden.name), name,
-                 std::move(related)),
+           Pending{.kind = PendingKind::private_member,
+                   .primary = name,
+                   .owner = member,
+                   .subject = {},
+                   .text = {}},
            placement);
     return Failed{};
 }

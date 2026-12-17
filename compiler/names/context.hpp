@@ -6,6 +6,7 @@
 #include "names/generic_scope.hpp"
 #include "names/missing_name.hpp"
 #include "names/package.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
 #include "names/types.hpp"
@@ -22,6 +23,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace nex::names::detail {
@@ -30,13 +33,12 @@ namespace nex::names::detail {
 // throws type, a field or a payload), or anywhere else.
 enum class Placement : std::uint8_t { other, signature };
 
-// A diagnostic as it was found. finish orders them.
+// A diagnostic as it was found, formatted or not. finish orders them and formats the ones that it
+// keeps.
 struct Report {
     ModuleId module;
-    std::uint64_t sequence{};
-    Placement placement{};
-    Diagnostic diagnostic;
-    std::optional<Missing> missing;  // of an NX0301 about a name that does not exist
+    std::uint64_t sequence{};  // the order of finding, which breaks a tie in the source order
+    std::variant<Diagnostic, Pending> what;
 };
 
 // What tells one declared symbol of a module from every other.
@@ -85,6 +87,10 @@ struct Tables {
     std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
     std::vector<TypeScope> length_scopes;        // the generics of the pending lengths
     GenericScopes generic_scopes;                // the frames that every TypeScope names
+    // The report that holds each missing name of a module, by its index in Context::reports.
+    std::map<std::pair<ModuleId, Missing>, std::size_t> missing_reports;
+    // The module paths that the missing names view: a path is joined from its segments.
+    std::set<std::string, std::less<>> module_paths;
 };
 
 struct Context {
@@ -96,6 +102,8 @@ struct Context {
     // Behind a pointer, so that a Context moves without allocating: MSVC's std::map allocates
     // when it is moved.
     std::unique_ptr<Tables> tables = std::make_unique<Tables>();
+    std::uint64_t reports_made{};  // the reports that were made, retained or not
+    bool signature_rejected{};     // some report was about a place that rejects a signature
 };
 
 // A context with the module symbols, one ModuleResolution for each module, and the built-ins.
@@ -121,8 +129,16 @@ SymbolId add_symbol(Context& context, Symbol symbol);
 [[nodiscard]] Diagnostic error(DiagnosticCode code, std::string message, Span primary,
                                std::vector<RelatedLocation> related = {},
                                std::optional<std::string> help = std::nullopt);
+// A diagnostic that is already a message, and one that is formatted when it is kept (pending.hpp).
+// The placement says whether it rejects the signatures. Of the pending ones about a missing name,
+// only the first in diagnostic order is retained for each module and name, so a repeat costs the
+// comparison with that one and no allocation.
 void report(Context& context, ModuleId module, Diagnostic diagnostic,
-            Placement placement = Placement::other, std::optional<Missing> missing = std::nullopt);
+            Placement placement = Placement::other);
+void report(Context& context, ModuleId module, const Pending& pending,
+            Placement placement = Placement::other);
+// The path of a module as a stable view: the context keeps one copy of each path that it is given.
+[[nodiscard]] std::string_view keep_module_path(Context& context, std::string path);
 // NX0303 at the name of second, related at the name of first when first has one (a built-in has
 // none). second must have a name span.
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,

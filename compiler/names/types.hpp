@@ -6,7 +6,7 @@
 #include "frontend/syntax.hpp"
 #include "names/generic_scope.hpp"
 #include "names/local_scopes.hpp"
-#include "names/missing_name.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -36,7 +36,7 @@ struct ValueScope {
 
 // What one segment of a path names. The error is what to report, and there is nothing for a
 // poisoned binding.
-using Step = std::expected<SymbolId, std::optional<Rejection>>;
+using Step = std::expected<SymbolId, std::optional<Pending>>;
 
 // A further segment of a path: a member of the module that the segment before it names.
 [[nodiscard]] Step module_step(const Context& context, ModuleId module, SymbolId before, Span name);

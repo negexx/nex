@@ -4,8 +4,8 @@
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
-#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -18,7 +18,6 @@
 #include <map>
 #include <optional>
 #include <ranges>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -69,16 +68,12 @@ namespace {
     if (const std::optional<SymbolId> built_in = prelude(context, text, false)) {
         return *built_in;
     }
-    // The name is declared, so it is not missing: as for every name of the wrong kind, each use is
-    // reported.
-    if (values && is_value(context, *values, text)) {
-        return std::unexpected{Rejection{
-            .diagnostic = error(kUnresolvedName, std::format("`{}` is not a type", text), name),
-            .missing = std::nullopt}};
-    }
-    return std::unexpected{Rejection{
-        .diagnostic = error(kUnresolvedName, std::format("`{}` is not declared", text), name),
-        .missing = Missing{.place = NameSpace::bare, .name = std::string{text}}}};
+    // A value of that name is declared, so the name is not missing: as for every name of the wrong
+    // kind, each use is reported.
+    const PendingKind kind = values && is_value(context, *values, text) ? PendingKind::not_a_type
+                                                                        : PendingKind::not_declared;
+    return std::unexpected{
+        Pending{.kind = kind, .primary = name, .owner = {}, .subject = {}, .text = text}};
 }
 
 void resolve_named_type(Context& context, ModuleId module, TypeId node, const NamedType& named,
@@ -148,33 +143,26 @@ struct ChainStep {
 Step module_step(const Context& context, ModuleId module, SymbolId before, Span name) {
     const std::string_view text = spelling(context, name);
     const Symbol& owner = symbol(context.result, before);
-    const auto missing = [before, text, name](std::string message) {
+    const auto missing = [before, text, name](PendingKind kind) {
         return std::unexpected{
-            Rejection{.diagnostic = error(kUnresolvedName, std::move(message), name),
-                      .missing = Missing{.place = before, .name = std::string{text}}}};
+            Pending{.kind = kind, .primary = name, .owner = before, .subject = {}, .text = text}};
     };
     if (owner.kind != SymbolKind::module) {
-        return missing(std::format("`{}` is not a module, so it has no `{}`", owner.name, text));
+        return missing(PendingKind::not_a_module);
     }
     const ModuleMember member = module_member(context, before, text, module);
     if (!member.binding) {
-        return missing(std::format("module `{}` has no item `{}`", owner.name, text));
+        return missing(PendingKind::no_module_item);
     }
     if (!member.target) {
         return std::unexpected{std::nullopt};
     }
     if (member.access == Access::private_item) {
-        std::vector<RelatedLocation> related;
-        if (const std::optional<Span> declared =
-                symbol(context.result, *member.binding).name_span) {
-            related.push_back(
-                RelatedLocation{.span = *declared, .message = "declared here without pub"});
-        }
-        return std::unexpected{Rejection{
-            .diagnostic =
-                error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner.name),
-                      name, std::move(related)),
-            .missing = std::nullopt}};
+        return std::unexpected{Pending{.kind = PendingKind::private_module_item,
+                                       .primary = name,
+                                       .owner = before,
+                                       .subject = *member.binding,
+                                       .text = text}};
     }
     return *member.target;
 }
@@ -191,8 +179,8 @@ std::optional<PathEnd> look_up_path(Context& context, ModuleId module, const Pat
         const Step step = before ? module_step(context, module, *before, name)
                                  : first_step(context, module, name, scope, values);
         if (!step) {
-            if (const std::optional<Rejection>& rejection = step.error()) {
-                report(context, module, rejection->diagnostic, placement, rejection->missing);
+            if (const std::optional<Pending>& rejection = step.error()) {
+                report(context, module, *rejection, placement);
             }
             record_use(context, module, last ? last_kind : UseKind::path, name, Failed{});
             return std::nullopt;

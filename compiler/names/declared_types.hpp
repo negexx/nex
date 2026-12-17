@@ -31,7 +31,8 @@ struct BodyFacts {
                                                           const BodyFacts& facts, ExprId expr);
 
 // The member of a value (spec, Dot lookup, value rows). Reports NX0301 or NX0302 itself; the caller
-// records the use (or the deferral) from the outcome.
+// records the use (or the deferral) from the outcome. The name is the text of name_span, and a
+// diagnostic keeps a view of it.
 [[nodiscard]] Outcome lookup_value_member(Context& context, ModuleId module,
                                           const std::optional<KnownType>& receiver,
                                           std::string_view name, Span name_span,

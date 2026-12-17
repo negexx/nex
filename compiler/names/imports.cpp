@@ -3,9 +3,9 @@
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
-#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
 #include "names/package.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -96,8 +96,11 @@ struct Import {
     Span whole = segments.front();
     whole.end = segments.back().end;
     report(context, module,
-           error(kUnresolvedName, std::format("module `{}` does not exist", name), whole),
-           Placement::other, Missing{.place = NameSpace::module_path, .name = name});
+           Pending{.kind = PendingKind::no_module_path,
+                   .primary = whole,
+                   .owner = {},
+                   .subject = {},
+                   .text = keep_module_path(context, name)});
     return std::nullopt;
 }
 
@@ -122,22 +125,13 @@ void link_item(Context& context, Imports& imports, const Import& import, SymbolI
         return;
     }
     set_target(context, imports, binding, std::nullopt);
-    const std::string& module_path = symbol(context.result, from).name;
-    if (!member.binding) {
-        report(context, import.module,
-               error(kUnresolvedName,
-                     std::format("module `{}` has no item `{}`", module_path, name), item),
-               Placement::other, Missing{.place = from, .name = std::string{name}});
-        return;
-    }
-    std::vector<RelatedLocation> related;
-    if (const std::optional<Span> declared = symbol(context.result, *member.binding).name_span) {
-        related.push_back(
-            RelatedLocation{.span = *declared, .message = "declared here without pub"});
-    }
     report(context, import.module,
-           error(kPrivateItem, std::format("`{}` is private to module `{}`", name, module_path),
-                 item, std::move(related)));
+           Pending{.kind = member.binding ? PendingKind::private_module_item
+                                          : PendingKind::no_module_item,
+                   .primary = item,
+                   .owner = from,
+                   .subject = member.binding.value_or(SymbolId{}),
+                   .text = name});
 }
 
 // The symbol of the binding at that position of an import, and whether its module's namespace holds

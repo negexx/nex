@@ -5,8 +5,8 @@
 #include "names/context.hpp"
 #include "names/declared_types.hpp"
 #include "names/lookup.hpp"
-#include "names/missing_name.hpp"
 #include "names/name_codes.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
 #include "names/types.hpp"
@@ -17,7 +17,6 @@
 #include <format>
 #include <optional>
 #include <ranges>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -26,6 +25,8 @@
 namespace nex::names::detail {
 
 namespace {
+
+constexpr std::string_view kSelf{"self"};
 
 // A symbol that a type position may hold.
 [[nodiscard]] constexpr bool is_type(SymbolKind kind) noexcept {
@@ -55,9 +56,14 @@ void BodyWalker::record(UseKind kind, DeferredNode node, Span name, Outcome outc
     }
 }
 
-void BodyWalker::report_here(Diagnostic diagnostic, std::optional<Missing> missing) {
+void BodyWalker::report_here(Diagnostic diagnostic) {
     Context& context = context_;
-    report(context, body_.module, std::move(diagnostic), body_.placement, std::move(missing));
+    report(context, body_.module, std::move(diagnostic), body_.placement);
+}
+
+void BodyWalker::report_here(const Pending& pending) {
+    Context& context = context_;
+    report(context, body_.module, pending, body_.placement);
 }
 
 bool BodyWalker::is_generic(std::string_view name) const {
@@ -110,13 +116,14 @@ Outcome BodyWalker::first_name(Span name) {
     if (body_.self_value && !body_.self_type) {
         return Deferred{DeferReason::unknown_receiver};
     }
-    Diagnostic diagnostic = error(kUnresolvedName, std::format("`{}` is not declared", text), name);
-    if (member && symbol(context.result, *member).kind == SymbolKind::method &&
-        !symbol(context.result, *member).is_static) {
-        diagnostic.help = std::format("write self.{}() to call the method", text);
-    }
-    report_here(std::move(diagnostic),
-                Missing{.place = NameSpace::bare, .name = std::string{text}});
+    const bool is_method = member && symbol(context.result, *member).kind == SymbolKind::method &&
+                           !symbol(context.result, *member).is_static;
+    report_here(
+        Pending{.kind = is_method ? PendingKind::not_declared_method : PendingKind::not_declared,
+                .primary = name,
+                .owner = {},
+                .subject = {},
+                .text = text});
     return Failed{};
 }
 
@@ -142,11 +149,12 @@ Outcome BodyWalker::type_member(SymbolId type, Span name, Role role) {
     if (role.thrown && owner.kind == SymbolKind::enum_type) {
         return Deferred{DeferReason::later_rule};
     }
-    report_here(error(kUnresolvedName,
-                      member ? std::format("`{}` needs a value of type `{}`", text, owner.name)
-                             : std::format("`{}` has no static fn or case `{}`", owner.name, text),
-                      name),
-                Missing{.place = type, .name = std::string{text}});
+    report_here(
+        Pending{.kind = member ? PendingKind::needs_value_of_type : PendingKind::no_static_or_case,
+                .primary = name,
+                .owner = type,
+                .subject = {},
+                .text = text});
     return Failed{};
 }
 
@@ -160,8 +168,8 @@ Outcome BodyWalker::next_name(std::optional<SymbolId> before, Span name, Role ro
         if (step) {
             return Resolved{*step};
         }
-        if (const std::optional<Rejection>& rejection = step.error()) {
-            report_here(rejection->diagnostic, rejection->missing);
+        if (const std::optional<Pending>& rejection = step.error()) {
+            report_here(*rejection);
         }
         return Failed{};
     }
@@ -222,9 +230,11 @@ void BodyWalker::self_expression(ExprId id) {
     const SyntaxTree& syntax = tree(context, body_.module);
     const Span name = syntax.span(syntax.expr(id).span);
     if (!body_.self_value) {
-        report_here(
-            error(kUnresolvedName, "`self` is declared only in a method with a receiver", name),
-            Missing{.place = NameSpace::bare, .name = "self"});
+        report_here(Pending{.kind = PendingKind::self_outside_method,
+                            .primary = name,
+                            .owner = {},
+                            .subject = {},
+                            .text = kSelf});
         record(UseKind::self_value, id, name, Failed{});
         return;
     }
@@ -319,11 +329,11 @@ void BodyWalker::case_pattern(PatternId id, const CasePattern& node) {
         record(UseKind::path, id, name, Deferred{DeferReason::library_member});
         return;
     }
-    report_here(error(kUnresolvedName,
-                      std::format("`{}` has no case `{}`", symbol(context.result, *type).name,
-                                  spelling(context, name)),
-                      name),
-                Missing{.place = *type, .name = std::string{spelling(context, name)}});
+    report_here(Pending{.kind = PendingKind::no_case,
+                        .primary = name,
+                        .owner = *type,
+                        .subject = {},
+                        .text = spelling(context, name)});
     record(UseKind::path, id, name, Failed{});
 }
 

@@ -7,8 +7,7 @@
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
-#include "names/missing_name.hpp"
-#include "names/name_codes.hpp"
+#include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
 #include "names/types.hpp"
@@ -17,10 +16,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <optional>
 #include <ranges>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -163,11 +160,13 @@ struct Callable {
     return value ? success_type(context, *value) : std::nullopt;
 }
 
-// NX0301 for a member that a value of the type does not have.
-[[nodiscard]] Outcome no_value_member(Context& context, ModuleId module, Span name_span,
-                                      Missing missing, std::string message, Placement placement) {
-    report(context, module, error(kUnresolvedName, std::move(message), name_span), placement,
-           std::move(missing));
+// NX0301 for a member that a value of the type does not have, or one that cannot be used so.
+[[nodiscard]] Outcome no_value_member(Context& context, ModuleId module, PendingKind kind,
+                                      SymbolId type, Span name_span, std::string_view name,
+                                      Placement placement) {
+    report(context, module,
+           Pending{.kind = kind, .primary = name_span, .owner = type, .subject = {}, .text = name},
+           placement);
     return Failed{};
 }
 
@@ -321,25 +320,21 @@ Outcome lookup_value_member(Context& context, ModuleId module,
         return Deferred{DeferReason::result_value};
     }
     const std::optional<SymbolId> member = member_of(context, receiver->type, name);
-    Missing missing{.place = receiver->type, .name = std::string{name}};
     if (!member) {
         if (generic_impl_supplies(context, receiver->type, name)) {
             return Deferred{DeferReason::generic_type};
         }
-        return no_value_member(context, module, name_span, std::move(missing),
-                               std::format("`{}` has no member `{}`",
-                                           symbol(context.result, receiver->type).name, name),
-                               placement);
+        return no_value_member(context, module, PendingKind::no_member, receiver->type, name_span,
+                               name, placement);
     }
     const Symbol& found = symbol(context.result, *member);
     if (found.kind == SymbolKind::enum_case) {
-        return no_value_member(context, module, name_span, std::move(missing),
-                               std::format("`{}` is a case and needs its type", name), placement);
+        return no_value_member(context, module, PendingKind::is_a_case, receiver->type, name_span,
+                               name, placement);
     }
     if (found.is_static) {
-        return no_value_member(context, module, name_span, std::move(missing),
-                               std::format("`{}` is a static fn and takes no receiver", name),
-                               placement);
+        return no_value_member(context, module, PendingKind::is_static_fn, receiver->type,
+                               name_span, name, placement);
     }
     return visible_member(context, module, *member, name_span, placement);
 }
