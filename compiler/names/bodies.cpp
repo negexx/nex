@@ -11,7 +11,6 @@
 #include "names/signatures.hpp"
 #include "names/types.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <variant>
@@ -49,13 +48,9 @@ namespace {
     if (!field.parent) {
         return std::nullopt;
     }
-    const auto type = std::ranges::find(builtin_types(), symbol(context.result, *field.parent).name,
-                                        &BuiltinType::name);
-    if (type == builtin_types().end()) {
-        return std::nullopt;
-    }
-    const auto member = std::ranges::find(type->members, field.name, &BuiltinMember::name);
-    if (member == type->members.end()) {
+    const BuiltinMember* member =
+        find_builtin_member(symbol(context.result, *field.parent).name, field.name);
+    if (member == nullptr) {
         return std::nullopt;
     }
     return builtin(context, member->result).transform([](SymbolId result) {

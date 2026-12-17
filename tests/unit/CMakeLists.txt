@@ -276,3 +276,10 @@ nex_add_names_test(names_body_test names_body_test.cpp)
 set(nex_frontend_test_labels slow)
 nex_add_names_test(names_body_depth_test names_body_depth_test.cpp)
 unset(nex_frontend_test_labels)
+# Declared types and member lookup on values (slice 4, task 6). The depth test carries a type
+# through 100,000 elements, so it is slow, and it has a time limit: ordering the constants or
+# reading a chain again for every element would take far longer.
+nex_add_names_test(names_declared_type_test names_declared_type_test.cpp)
+add_executable(names_declared_type_depth_test names_declared_type_depth_test.cpp)
+target_link_libraries(names_declared_type_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_declared_type_depth_test PROPERTIES LABELS slow TIMEOUT 300)

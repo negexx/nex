@@ -82,4 +82,10 @@ void cache_alias_ends(Context& context);
 // type.
 [[nodiscard]] std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias);
 
+// The symbol itself, or the end of its chain for a type alias; nullopt for a chain with no end.
+[[nodiscard]] std::optional<SymbolId> unaliased(const Context& context, SymbolId type);
+
+// The numeric built-in type that the symbol names, aliases followed: a call of it is a conversion.
+[[nodiscard]] std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type);
+
 }  // namespace nex::names::detail

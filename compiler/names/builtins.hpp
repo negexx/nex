@@ -41,5 +41,8 @@ struct BuiltinFunction {
 [[nodiscard]] std::span<const std::string_view> builtin_constraints() noexcept;
 // The attributes that the first version knows.
 [[nodiscard]] std::span<const std::string_view> builtin_attributes() noexcept;
+// The field or method of a built-in type, both by name; nullptr when the table has none.
+[[nodiscard]] const BuiltinMember* find_builtin_member(std::string_view type,
+                                                       std::string_view member) noexcept;
 
 }  // namespace nex::names

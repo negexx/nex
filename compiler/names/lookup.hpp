@@ -1,9 +1,10 @@
-// Visibility and the lookup of a name in a module (slice 4 spec, Visibility and Dot lookup).
-// Internal to nex_names.
+// Visibility, the lookup of a name in a module, and the use of a member that has been found (slice
+// 4 spec, Visibility and Dot lookup). Internal to nex_names.
 #pragma once
 
 #include "names/context.hpp"
 #include "names/resolution.hpp"
+#include "support/source_map.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -13,6 +14,11 @@ namespace nex::names::detail {
 
 // A symbol seen from a module: built-ins, the same module, or pub.
 [[nodiscard]] bool is_visible(const Context& context, SymbolId symbol, ModuleId from) noexcept;
+
+// The member as a use of it at name, from a module: resolved, or NX0302, which this reports with
+// the placement, when the module may not see it.
+[[nodiscard]] Outcome visible_member(Context& context, ModuleId module, SymbolId member, Span name,
+                                     Placement placement);
 
 enum class Access : std::uint8_t { found, private_item, absent };
 

@@ -1,5 +1,6 @@
 #include "names/builtins.hpp"
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <string_view>
@@ -113,5 +114,14 @@ std::span<const BuiltinFunction> builtin_functions() noexcept { return kFunction
 std::span<const std::string_view> builtin_constraints() noexcept { return kConstraints; }
 
 std::span<const std::string_view> builtin_attributes() noexcept { return kAttributes; }
+
+const BuiltinMember* find_builtin_member(std::string_view type, std::string_view member) noexcept {
+    const auto found = std::ranges::find(kTypes, type, &BuiltinType::name);
+    if (found == kTypes.end()) {
+        return nullptr;
+    }
+    const auto at = std::ranges::find(found->members, member, &BuiltinMember::name);
+    return at == found->members.end() ? nullptr : &*at;
+}
 
 }  // namespace nex::names

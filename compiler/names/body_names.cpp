@@ -2,7 +2,6 @@
 // (spec, Name lookup, Dot lookup and Deferred lookups).
 #include "frontend/syntax.hpp"
 #include "names/body_walker.hpp"
-#include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/declared_types.hpp"
 #include "names/lookup.hpp"
@@ -13,7 +12,6 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <optional>
@@ -39,25 +37,6 @@ namespace {
 // A symbol that is no value by itself: a type, a module or a constraint.
 [[nodiscard]] constexpr bool is_no_value(SymbolKind kind) noexcept {
     return is_type(kind) || kind == SymbolKind::module || kind == SymbolKind::constraint;
-}
-
-// The symbol itself, or the end of its chain for a type alias; nullopt for a chain with no end.
-[[nodiscard]] std::optional<SymbolId> unaliased(const Context& context, SymbolId type) {
-    if (symbol(context.result, type).kind != SymbolKind::type_alias) {
-        return type;
-    }
-    return follow_aliases(context, type).transform([](const AliasEnd& end) { return end.type; });
-}
-
-// Whether a call of the symbol converts to a number.
-[[nodiscard]] bool is_numeric_type(const Context& context, SymbolId type) {
-    const std::optional<SymbolId> end = unaliased(context, type);
-    if (!end || symbol(context.result, *end).kind != SymbolKind::builtin_type) {
-        return false;
-    }
-    const auto found =
-        std::ranges::find(builtin_types(), symbol(context.result, *end).name, &BuiltinType::name);
-    return found != builtin_types().end() && found->numeric;
 }
 
 [[nodiscard]] std::optional<SymbolId> resolved_symbol(const Outcome& outcome) noexcept {
@@ -93,19 +72,8 @@ bool BodyWalker::is_generic(std::string_view name) {
 }
 
 Outcome BodyWalker::visible_member(SymbolId member, Span name) {
-    const Context& context = context_;
-    if (is_visible(context, member, body_.module)) {
-        return Resolved{member};
-    }
-    const Symbol& hidden = symbol(context.result, member);
-    std::vector<RelatedLocation> related;
-    if (hidden.name_span) {
-        related.push_back(
-            RelatedLocation{.span = *hidden.name_span, .message = "declared here without pub"});
-    }
-    report_here(error(kPrivateItem, std::format("`{}` is private to its module", hidden.name), name,
-                      std::move(related)));
-    return Failed{};
+    Context& context = context_;
+    return detail::visible_member(context, body_.module, member, name, body_.placement);
 }
 
 // Locals, then the fields of the self type, the module namespace and the prelude. A generic
@@ -224,7 +192,7 @@ void BodyWalker::path_expression(ExprId id, const PathExpr& node, Role role) {
         ++index;
         before = resolved_symbol(outcome);
         if (last && before && is_no_value(symbol(context.result, *before).kind) &&
-            !(role.callee && is_numeric_type(context, *before))) {
+            !(role.callee && numeric_type_of(context, *before))) {
             outcome = Deferred{DeferReason::wrong_kind};
             before.reset();
         }

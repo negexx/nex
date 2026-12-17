@@ -1,6 +1,7 @@
 #include "names/types.hpp"
 
 #include "frontend/syntax.hpp"
+#include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/lookup.hpp"
 #include "names/name_codes.hpp"
@@ -8,6 +9,7 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -260,6 +262,26 @@ void cache_alias_ends(Context& context) {
 std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias) {
     const auto found = context.tables->alias_ends.find(alias);
     return found == context.tables->alias_ends.end() ? std::nullopt : found->second;
+}
+
+std::optional<SymbolId> unaliased(const Context& context, SymbolId type) {
+    if (symbol(context.result, type).kind != SymbolKind::type_alias) {
+        return type;
+    }
+    return follow_aliases(context, type).transform([](const AliasEnd& end) { return end.type; });
+}
+
+std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type) {
+    const std::optional<SymbolId> end = unaliased(context, type);
+    if (!end || symbol(context.result, *end).kind != SymbolKind::builtin_type) {
+        return std::nullopt;
+    }
+    const auto found =
+        std::ranges::find(builtin_types(), symbol(context.result, *end).name, &BuiltinType::name);
+    if (found == builtin_types().end() || !found->numeric) {
+        return std::nullopt;
+    }
+    return end;
 }
 
 }  // namespace nex::names::detail
