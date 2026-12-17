@@ -1,6 +1,6 @@
 # Nex compiler architecture
 
-**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Slice 2 has implemented the build, the source map, diagnostics and the `nex check` driver shell. Slice 3 has implemented the lexer and the parser, which `nex check` runs, so it reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). There is no semantic checker or compiler yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
+**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Slice 2 has implemented the build, the source map, diagnostics and the `nex check` driver shell. Slice 3 has implemented the lexer and the parser, which `nex check` runs, so it reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). Slice 4 has implemented name resolution in `nex_names`: `nex check` takes a file or a package directory, resolves its names (NX0301 to NX0306) and can print its interface and dependency graph ([ADR 0011](decisions/0011-names-and-modules.md), proposed). There is no type checker, ownership checker or compiler yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
@@ -39,7 +39,8 @@ Each library exposes a small C++ interface. Directory names below are proposed s
 | Target and location | Direct project dependencies | Input and output |
 |---|---|---|
 | `nex_support` in `compiler/support/` | None | Own UTF-8 snapshots, file IDs, byte ranges, line maps and diagnostics. Render text or versioned JSON |
-| `nex_frontend` in `compiler/frontend/` | `nex_support` | Tokenize one file and parse it into a syntax tree of typed IDs, source ranges and syntax diagnostics (slice 3). Name resolution, symbol tables and the import graph are later slices |
+| `nex_frontend` in `compiler/frontend/` | `nex_support` | Tokenize one file and parse it into a syntax tree of typed IDs, source ranges and syntax diagnostics (slice 3) |
+| `nex_names` in `compiler/names/` | `nex_frontend`, `nex_support` | Read a manifest from text. Resolve the parsed modules of a package into symbols, the outcome of each name use, deferred lookups, dependency edges and diagnostics (slice 4). Print the interface and the dependency graph. No file system access: the driver finds and reads the files |
 | `nex_analysis` in `compiler/analysis/` | `nex_frontend`, `nex_support` | Check types, constraints and patterns. Build control-flow graphs, track moves and borrows, validate every return and export checked origin summaries |
 | `nex_ir` in `compiler/ir/` | `nex_support` | Define typed instructions, blocks, target facts and source spans. Verify and print the representation |
 | `nex_lower` in `compiler/lower/` | `nex_analysis`, `nex_ir` | Convert checked bodies into Nex IR with cleanup edges, traps and concrete operations. Later emit reachable generic instances |
@@ -110,7 +111,7 @@ cmake --build --preset clang-cl-debug
 ctest --preset clang-cl-debug
 ```
 
-The presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support`, `nex_frontend` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
+The presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support`, `nex_frontend`, `nex_names` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
 
 On Windows, verify that the active compiler, standard library headers and x64 libraries come from the same MSVC toolset version. If the debug database service fails with C1902, try `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` in a fresh configuration using CMake 3.25 or newer with policy CMP0141 set to NEW.
 

@@ -93,10 +93,10 @@ Blocked by: 2.
 
 ### 4. Names and modules
 Blocked by: 3.
-- [ ] Resolve file modules, selective and aliased imports, `pub` declarations and re-exports. Test collisions, cycles, implicit field lookup, `self` shadowing and dot lookup on types, values and modules (`File.open`, `file.close`, `records.payload`).
-- [ ] Unresolved names, duplicate declarations and private-item use produce diagnostics with codes and locations.
-- [ ] A module interface (public items with explicit parameter and return types) and a dependency graph can be printed.
-- [ ] A minimal `nex.toml` identifies the package and its source files.
+- [x] Resolve file modules, selective and aliased imports, `pub` declarations and re-exports. Test collisions, cycles, implicit field lookup, `self` shadowing and dot lookup on types, values and modules (`File.open`, `file.close`, `records.payload`). Tests: `NamesImports.*`, `NamesCollect.*`, `NamesCycles.*`, `NamesBodies.BareFieldParameterAndExplicitSelf`, `NamesBodies.TypeMembers`, `NamesDeclaredTypes.FileCloseAfterOpenWithQuestionMark`, `nex_corpus_pass_multi_module_decoder`.
+- [x] Unresolved names, duplicate declarations and private-item use produce diagnostics with codes and locations. Tests: `NamesBodies.UnresolvedNameIsNx0301`, `NamesCollect.SecondFunctionOfOneNameIsNx0303`, `NamesImports.PrivateDeclarationIsNx0302`, `PackageCommand.PrivateFunctionAcrossFilesIsNx0302`, the `nex_corpus_*` cases.
+- [x] A module interface (public items with explicit parameter and return types) and a dependency graph can be printed. Tests: `NamesRender.*`, `PackageCommand.EmitInterfaceAndDepsPrintToStandardOutput`, `nex_emit_*`.
+- [x] A minimal `nex.toml` identifies the package and its source files. Tests: `Manifest.*`, `PackageCommand.ManifestNamesTheSourceRoot`, `PackageCommand.BadManifestIsNx0003AtItsLineAndNothingIsParsed`.
 
 ### 5. Type checking
 Blocked by: 4.
