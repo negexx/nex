@@ -28,3 +28,19 @@ Each entry names the hypothesis, the accepted revision it is compared with, and 
 - Series 2 (`logs\L1-timing2-<preset>.txt`), `valid100`: clang-cl -8.3% (overlap), MSVC -10.8% (apart), GCC -8.2% (overlap). `string` on clang-cl: +19.8% with ranges apart, after +19.7% in series 1. Faster with ranges apart: `capped` and `unlimited` on all three; `valid1`, `valid100` and `comment` on MSVC.
 - Counts (`logs\L1-count-<preset>.txt`): tokens, allocations, bytes, peaks, nodes, cursor steps and diagnostics equal on all nine rows and three presets.
 - **Rejected.** `valid100` is outside the spread on one preset, not two, and `string` lexes slower on clang-cl. `string` holds no word, so the likely cause is code placement, which was not checked. The change is in `logs\L1-rejected.patch`; `lexer.cpp` is back to `6662994`. The equivalence test stays.
+
+### L2: reserve the token vector from the observed density
+
+- Candidate (`logs\L2-rejected.patch`, compared with `6662994`): at a growth point with 4,096 tokens or more, `reserve(min(estimate × 17/16, 4 × size))`, the estimate from the bytes consumed so far.
+- Counts (`logs\L2-count.txt`, lexing only, baseline → candidate):
+
+| Input | Library | Allocations | Peak bytes |
+|---|---|---|---|
+| `valid100` | MSVC | 50 → 35 | 807,209,526 → 664,160,118 |
+| `valid100` | libstdc++ | 30 → 24 | 603,979,904 → 600,295,556 |
+| 22,000 dense tokens, then a 10 MiB comment | MSVC | 26 → 24 | 546,282 → 1,294,878 |
+| 22,000 dense tokens, then a 10 MiB comment | libstdc++ | 16 → 15 | 589,824 → 983,040 |
+
+- **Rejected.** The sparse peak rises on both libraries. The other sparse shapes, the timings and the working set were not run: one failing shape is enough.
+- The rule cannot be met by any estimator of this kind, so no second candidate was tried. Fewer growth allocations needs a reservation above the library's next step somewhere. An input that is the same up to that point and then holds only a comment gets the larger buffer for one more token, and without a prescan the lexer cannot tell the two apart.
+- `lexer.cpp` is back to `6662994`.
