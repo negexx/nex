@@ -18,7 +18,7 @@
 - No recursion anywhere in `compiler/names/` (clang-tidy `misc-no-recursion` must stay silent with no NOLINT). Every walk over expressions, statements, types and patterns uses an explicit stack; every chain of imports, aliases, constants or bindings is a loop with a visited state. Inputs of 100,000 elements must not overflow the default 1 MiB stack.
 - IDs are dense indices (`ModuleId`, `SymbolId`, the frontend's IDs paired with a `ModuleId`), never pointers into growing storage.
 - Output is deterministic: no output, diagnostic order or symbol numbering may depend on the iteration order of an unordered container or of the file system.
-- C++ follows [cpp-style](../contracts/cpp-style.md). Every C++ task ends with the gate below, on `clang-cl-debug`.
+- C++ follows [cpp-style](../contracts/cpp-style.md). Every C++ task ends with the gate below, on `clang-cl-debug`. `tidy` runs once, in Task 11, not in the other tasks (owner, 17 December 2026).
 - No new third-party dependency. `cmake -S . -B build/lib -G Ninja -DNEX_BUILD_TESTS=OFF` keeps building the libraries and the driver.
 - Test first: each behaviour below has a test that fails before its code exists.
 - A test written in an early task states the final behaviour of the slice, never a transitional one. Where a later task completes a rule (value members in Task 6), earlier tests avoid inputs whose outcome that task changes.
@@ -38,10 +38,9 @@ cmake --build --preset clang-cl-debug
 ctest --preset quick-clang-cl-debug
 ctest --preset clang-cl-debug -R "<this task's slow suites>"
 cmake --build --preset clang-cl-debug --target format-check
-cmake --build --preset clang-cl-debug --target tidy -- -k 0
 ```
 
-Expected: no warning, every test passes, `format-check` and `tidy` print no finding. Report the output with the task.
+Expected: no warning, every test passes, `format-check` prints no finding. Report the output with the task.
 
 ## Review Focus
 
