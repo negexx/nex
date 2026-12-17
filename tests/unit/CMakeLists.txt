@@ -277,6 +277,8 @@ add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
 # Bodies: scopes, lookup and deferred lookups (slice 4, task 5). The depth test builds bodies of
 # 100,000 elements, so it is slow.
 nex_add_names_test(names_body_test names_body_test.cpp)
+# Generic parameters in bodies, under growth of the symbols (slice 4 corrective work).
+nex_add_names_test(names_generic_test names_generic_test.cpp)
 set(nex_frontend_test_labels slow)
 nex_add_names_test(names_body_depth_test names_body_depth_test.cpp)
 unset(nex_frontend_test_labels)

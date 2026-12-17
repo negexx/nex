@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -64,7 +65,7 @@ void BodyWalker::report_here(Diagnostic diagnostic, std::optional<Missing> missi
 bool BodyWalker::is_generic(std::string_view name) {
     if (!generics_) {
         const Context& context = context_;
-        std::set<std::string_view>& names = generics_.emplace();
+        std::set<std::string, std::less<>>& names = generics_.emplace();
         for (const SymbolId generic : body_.types.get().generics) {
             names.insert(symbol(context.result, generic).name);
         }

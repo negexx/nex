@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -164,8 +165,10 @@ private:
     BodyContext body_;
     std::reference_wrapper<BodyFacts> facts_;
     LocalScopes scopes_;
-    std::vector<Frame> work_;                             // what is left, the next one last
-    std::optional<std::set<std::string_view>> generics_;  // the names, made when first asked for
+    std::vector<Frame> work_;  // what is left, the next one last
+    // The names of the generic parameters, made when first asked for. They are copies: a view of
+    // the name of a symbol would dangle when the symbols grow.
+    std::optional<std::set<std::string, std::less<>>> generics_;
 };
 
 }  // namespace nex::names::detail
