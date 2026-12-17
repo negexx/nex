@@ -1,6 +1,6 @@
 # Slice 4: names and modules
 
-**Status** · Draft for approval, 17 December 2026. Slice 4 of the [master plan](2026-12-12-nex-master-plan.md), backlog item #5, mode standard.
+**Status** · Approved by the project owner, 17 December 2026. Slice 4 of the [master plan](2026-12-12-nex-master-plan.md), backlog item #5, mode standard.
 
 ## Intent
 
