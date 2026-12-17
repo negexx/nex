@@ -1,0 +1,30 @@
+# Ledger: plan docs/plans/slice-3-refactor.md
+
+Base: `6662994` (branch `refactor/slice-3`). Plan approved by the user on 17 December 2026, committed as `db3c4fe`.
+
+Evidence outside the repository, in `%USERPROFILE%\nex-slice3-refactor\`: `compare\` (input generator, probe, CLI runner, `run-compare.ps1`), `logs\`, and `baseline\` (a copy of the baseline logs and probes). The baseline checkout is `%USERPROFILE%\.codex\worktrees\slice-3-baseline\nex`; its MinGW toolchain is still under `%LOCALAPPDATA%\Temp\nex-6662994-slice3\toolchain`.
+
+## Step 1: freeze the comparison
+
+- Inputs: 5,484 files (231 corpus files, then generated: valid programs in LF and CRLF form, mutants, byte and token soups for seeds 1 to 1,000; edge cases; nesting at 255, 256 and 257; diagnostic counts around the limit; nested failures; families at three sizes).
+- Compared, per input: every token, `LexStats`, `ParseStats`, every diagnostic field and order at the default limit and at 0, the full tree dump (in process); and the output and exit status of `nex_syntax_dump`, `nex check`, `--json` and `--max-errors=0` (by process).
+- Controls on a 300-input subset, baseline against itself: identical. A changed token, diagnostic message, statistic, dump byte, stdout byte and exit status were each reported as a difference. No production code was changed for them.
+- Full run, baseline against itself, `clang-cl-release`: identical (probe output 514,043,741 bytes, equal SHA-256; 27,420 command pairs, 0 differences).
+- Slice 4's session builds in its own worktree at the same time. Timings are taken only when no other build process is running.
+
+- Ruling: the full `tidy` target runs only in the closing gates; each step runs `clang-format` but no `clang-tidy`, not even on changed files — the user's instruction on 17 December 2026 — a finding that only the full run sees shows up at the end instead of in the step that caused it.
+
+## Trials
+
+Each entry names the hypothesis, the accepted revision it is compared with, and the outcome.
+
+### L1: keyword lookup by length
+
+- Hypothesis: comparing a name only with the words of its length lexes `valid100` faster than a linear search of 39 words. Compared with `6662994` (no compiler change before it).
+- Equivalence case added first: `Lexer.ANameOfAnyLengthThatIsNoWordIsAName` (`39e326b`), passing against the linear search.
+- Series 1 (lexing, ten alternating pairs; `logs\L1-timing-<preset>.txt`), median change of `valid100`: clang-cl -9.1% (ranges overlap, 4 pairs thrown away), MSVC -10.7% (apart), GCC -4.5% (overlap, 5 thrown away). Only one preset shows it outside the spread, so series 1 does not pass the rule. Worst other row: clang-cl `string` +19.7% (overlap).
+- Ruling: run one independent series 2 of all nine rows on all three presets — the busy check missed `ctest`, so another session's tests may have run during series 1; it is fixed now — a repeat gives a second chance to pass, so both series are reported.
+- Rule fixed before series 2 started: L1 passes only if series 2 by itself shows `valid100` lexing lower with ranges apart on at least two presets, and no row is higher with ranges apart in series 2. A row whose median is higher by more than 5% in both series counts as slower lexing as well.
+- Series 2 (`logs\L1-timing2-<preset>.txt`), `valid100`: clang-cl -8.3% (overlap), MSVC -10.8% (apart), GCC -8.2% (overlap). `string` on clang-cl: +19.8% with ranges apart, after +19.7% in series 1. Faster with ranges apart: `capped` and `unlimited` on all three; `valid1`, `valid100` and `comment` on MSVC.
+- Counts (`logs\L1-count-<preset>.txt`): tokens, allocations, bytes, peaks, nodes, cursor steps and diagnostics equal on all nine rows and three presets.
+- **Rejected.** `valid100` is outside the spread on one preset, not two, and `string` lexes slower on clang-cl. `string` holds no word, so the likely cause is code placement, which was not checked. The change is in `logs\L1-rejected.patch`; `lexer.cpp` is back to `6662994`. The equivalence test stays.
