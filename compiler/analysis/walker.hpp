@@ -330,8 +330,10 @@ private:
     // A generic struct or enum that is not the one of its own declaration.
     [[nodiscard]] bool substitutes(TypeRef type) const;
     [[nodiscard]] bool mentions_generic(TypeRef type);
-    // Whether a parameter or the result mentions a generic parameter.
-    [[nodiscard]] bool depends(const Callee& callee);
+    // Whether one of the types that a method or a case declares, or the result of the method,
+    // mentions a generic parameter. Found once for each symbol.
+    [[nodiscard]] bool depends(names::SymbolId declared, std::span<const TypeRef> types,
+                               std::optional<TypeRef> result = std::nullopt);
     // The type as it is declared, or handed_off where it needs a substitution.
     [[nodiscard]] TypeRef seen(TypeRef declared, bool substituted);
     [[nodiscard]] const BuiltinSignature& builtin_signature(TypeRef receiver,
@@ -345,6 +347,9 @@ private:
     [[nodiscard]] std::expected<CaseUse, TypeRef>
     path_case(std::optional<TypeRef> expected, const SegmentList& segments, names::SymbolId name);
     [[nodiscard]] CaseUse case_of(TypeRef type, names::SymbolId name);
+    // A case that is declared with no payload. some, ok and err are declared with one, so .ok()
+    // stays the success of Result<void, E>.
+    [[nodiscard]] bool declares_no_payload(names::SymbolId name) const;
     // Records the handoff of a case whose payload depends on generic parameters.
     void note_generic_case(const CaseUse& use, Span at);
     // A case that is not called.
@@ -387,6 +392,7 @@ private:
     std::vector<bool> open_constants_;               // by SymbolId: being typed on demand
     std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
     std::vector<std::optional<bool>> generic_mentions_;  // by TypeRef
+    std::map<names::SymbolId, bool> dependent_;          // of a method or a case
     std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
     // The report of each missing member, by module, type and name.

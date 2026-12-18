@@ -154,6 +154,12 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
             }
             return;
         case SymbolKind::enum_case:
+            // A case with no payload is a value, so a call of it calls no function.
+            if (declares_no_payload(*symbol)) {
+                set_callee_type(call.callee, of(TypeKind::error));
+                not_a_function(work, call);
+                return;
+            }
             begin_case_call(work, call, path_case(work.expected, segments, *symbol));
             return;
         case SymbolKind::builtin_type:
@@ -218,7 +224,7 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
         set_type(work.expr, of(TypeKind::error));  // a generic method, which needs inference
         return;
     }
-    if (substitutes(receiver) && depends(*callee)) {
+    if (substitutes(receiver) && depends(*method.target.symbol, callee->params, callee->result)) {
         callee->substituted = true;
         callee->result = of(TypeKind::handed_off);
     }
@@ -270,7 +276,8 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         return;
     }
     const std::optional<TypeRef> own = declared_type(context, *owner);
-    if (own && !data_of(*own).arguments.empty() && depends(*callee)) {
+    if (own && !data_of(*own).arguments.empty() &&
+        depends(method, callee->params, callee->result)) {
         hand_off(segments.back(), HandoffReason::generic_member);
         callee->substituted = true;
         callee->result = of(TypeKind::handed_off);
@@ -283,6 +290,10 @@ void Walker::begin_case_call(const ExprWork& work, const Call& call,
     if (!use) {
         set_callee_type(call.callee, use.error());
         skip_call(work, call, use.error());
+        return;
+    }
+    if (declares_no_payload(use->symbol)) {
+        not_a_function(work, call);  // only .name() reaches here: the path form is checked first
         return;
     }
     const Context& context = context_;

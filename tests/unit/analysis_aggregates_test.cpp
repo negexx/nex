@@ -120,6 +120,28 @@ TEST(AnalysisAggregates, CasesTakeTheirPayload) {
         with_light());
 }
 
+// A case with no payload is a value, so empty parentheses after it call no function. The success
+// of a void result is the exception, which is spelled .ok().
+TEST(AnalysisAggregates, ACaseWithNoPayloadIsNotCalled) {
+    expect_rows(
+        {
+            {.statements = "_ = E.bad()", .code = "NX0401"},
+            {.statements = "_ = (E.bad)()", .code = "NX0401"},
+            {.statements = "let e: E = .bad()", .code = "NX0401"},
+            {.statements = "let x: u8 = E.bad()", .code = "NX0401"},
+            {.statements = "let o: Option<u8> = .none()", .code = "NX0401"},
+            {.statements = "let o: Option<u8> = Option.none()", .code = "NX0401"},
+            {.statements = "_ = Option.none()", .code = "NX0401"},
+            {.statements = "let a: u8 = Option.none()", .code = "NX0401"},
+            {.statements = "let r: Result<void, E> = .ok()\nlet s: Result<void, E> = .ok",
+             .code = ""},
+            {.statements = "let r: Result<void, E> = Result.ok()\n"
+                           "let s: Result<void, E> = Result.ok",
+             .code = ""},
+        },
+        kDecls);
+}
+
 TEST(AnalysisAggregates, OptionAndResultCases) {
     expect_rows(
         {

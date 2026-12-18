@@ -91,4 +91,33 @@ TEST(AnalysisScaling, ManyUsesOfAnEnumWithManyCases) {
               std::vector<Reported>{});
 }
 
+// Whether a method or a case depends on the type parameters is found once for each, not at every
+// use.
+TEST(AnalysisScaling, ManyUsesOfAMethodOfAGenericStructWithManyParameters) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("struct P<T> {{\n"
+                                         "    fn m({}) {{}}\n"
+                                         "    static fn s({}) {{}}\n"
+                                         "}}\n"
+                                         "fn g(p: P<u8>) {{\n{}}}\n",
+                                         numbered("a", ": u8"), numbered("b", ": u8"),
+                                         repeated("    _ = p.m\n    p.m()\n    P.s()\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+TEST(AnalysisScaling, ManyUsesOfAGenericCaseWithManyPayloadTypes) {
+    std::string payload{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        payload += ", u8";
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("enum B<T> {{ full({}), empty }}\n"
+                                         "fn take(b: B<u8>) {{}}\n"
+                                         "fn g() {{\n{}}}\n",
+                                         payload, repeated("    take(.full())\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
 }  // namespace

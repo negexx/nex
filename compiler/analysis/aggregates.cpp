@@ -79,6 +79,9 @@ bool Walker::mentions_generic(TypeRef type) {
         }
         return generic_mentions_[at.index];
     };
+    if (const std::optional<bool> mentions = known(type)) {
+        return *mentions;  // before the stack, which allocates
+    }
     std::vector<TypeRef> stack{type};
     while (!stack.empty()) {
         const TypeRef at = stack.back();
@@ -105,10 +108,15 @@ bool Walker::mentions_generic(TypeRef type) {
     return known(type).value_or(false);
 }
 
-bool Walker::depends(const Callee& callee) {
-    return mentions_generic(callee.result) ||
-           std::ranges::any_of(callee.params,
-                               [this](TypeRef param) { return mentions_generic(param); });
+bool Walker::depends(SymbolId declared, std::span<const TypeRef> types,
+                     std::optional<TypeRef> result) {
+    const auto [at, added] = dependent_.try_emplace(declared);
+    if (added) {
+        at->second =
+            (result && mentions_generic(*result)) ||
+            std::ranges::any_of(types, [this](TypeRef type) { return mentions_generic(type); });
+    }
+    return at->second;
 }
 
 TypeRef Walker::seen(TypeRef declared, bool substituted) {
@@ -183,7 +191,7 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
         dependent = substitutes(receiver) && mentions_generic(type);
     } else if (const std::optional<Callee> callee = callee_of(*found)) {
         type = callee->result;
-        dependent = substitutes(receiver) && depends(*callee);
+        dependent = substitutes(receiver) && depends(*found, callee->params, callee->result);
     }
     return FoundMember{.target = Target{.kind = method ? TargetKind::method : TargetKind::field,
                                         .symbol = found,
@@ -291,10 +299,14 @@ CaseUse Walker::case_of(TypeRef type, SymbolId name) {
     return use;
 }
 
+bool Walker::declares_no_payload(SymbolId name) const {
+    const Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, name);
+    return named.module ? payload_types(context_, name).empty() : named.name == "none";
+}
+
 void Walker::note_generic_case(const CaseUse& use, Span at) {
-    if (use.substituted && std::ranges::any_of(use.payload, [this](TypeRef payload) {
-            return mentions_generic(payload);
-        })) {
+    if (use.substituted && depends(use.symbol, use.payload)) {
         hand_off(at, HandoffReason::generic_literal);
     }
 }
