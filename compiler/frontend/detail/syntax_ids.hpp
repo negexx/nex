@@ -5,102 +5,80 @@
 #include "support/source_map.hpp"
 
 #include <compare>
+#include <concepts>
 #include <cstdint>
+#include <type_traits>
 
 namespace nex {
 
-// A typed index into one arena of one tree. The six types are distinct and do not convert.
-struct DeclId {
+// A typed index into one arena of one tree: an aggregate of one 32-bit index. Each Tag makes a type
+// of its own, so two IDs of different kinds do not convert and do not compare.
+template <typename Tag> struct Id {
     std::uint32_t index{};
 
-    friend bool operator==(const DeclId&, const DeclId&) = default;
-    friend std::strong_ordering operator<=>(const DeclId&, const DeclId&) = default;
+    friend bool operator==(const Id&, const Id&) = default;
+    friend std::strong_ordering operator<=>(const Id&, const Id&) = default;
 };
+
+using DeclId = Id<struct DeclTag>;
 
 // The index of a function declaration in the function arena (FnDecl). A declaration of a function
 // holds one, so that DeclNode stays at 36 bytes: its span (8) and the largest alternative of its
 // variant, with the tag. An alternative larger than that goes out of line.
-struct FnId {
-    std::uint32_t index{};
-
-    friend bool operator==(const FnId&, const FnId&) = default;
-    friend std::strong_ordering operator<=>(const FnId&, const FnId&) = default;
-};
+using FnId = Id<struct FnTag>;
 
 // The indexes of the declaration payloads that live out of line, as FnId does, so that DeclNode
 // stays at 36 bytes (the rule: no alternative of DeclData is larger than an ImportDecl or a
 // ConstDecl, 24 bytes each): a struct, an enum, an interface and an impl each have an arena of
 // their own. The members of a struct or an impl and the method signatures of an interface are nodes
 // of two more.
-struct StructId {
-    std::uint32_t index{};
+using StructId = Id<struct StructTag>;
+using EnumId = Id<struct EnumTag>;
+using InterfaceId = Id<struct InterfaceTag>;
+using ImplId = Id<struct ImplTag>;
+using MemberId = Id<struct MemberTag>;
+using SigId = Id<struct SigTag>;
 
-    friend bool operator==(const StructId&, const StructId&) = default;
-    friend std::strong_ordering operator<=>(const StructId&, const StructId&) = default;
-};
+using StmtId = Id<struct StmtTag>;
+using ExprId = Id<struct ExprTag>;
+using TypeId = Id<struct TypeTag>;
+using PatternId = Id<struct PatternTag>;
 
-struct EnumId {
-    std::uint32_t index{};
+// What the twelve IDs must be, checked once for all: an index and nothing else, made by writing the
+// index (never by a conversion), and never mixed with another kind or with a bare number.
+namespace id_checks {
 
-    friend bool operator==(const EnumId&, const EnumId&) = default;
-    friend std::strong_ordering operator<=>(const EnumId&, const EnumId&) = default;
-};
+template <typename First, typename Second>
+concept Separate =
+    !std::convertible_to<First, Second> && !std::constructible_from<First, Second> &&
+    !std::equality_comparable_with<First, Second> && !std::three_way_comparable_with<First, Second>;
 
-struct InterfaceId {
-    std::uint32_t index{};
+template <typename Id>
+concept Plain =
+    sizeof(Id) == sizeof(std::uint32_t) && std::is_aggregate_v<Id> &&
+    std::is_trivially_copyable_v<Id> && std::is_standard_layout_v<Id> &&
+    !std::convertible_to<std::uint32_t, Id> && !std::convertible_to<Id, std::uint32_t> &&
+    std::same_as<decltype(Id{.index = 3}), Id> && std::totally_ordered<Id> &&
+    std::three_way_comparable<Id, std::strong_ordering>;
 
-    friend bool operator==(const InterfaceId&, const InterfaceId&) = default;
-    friend std::strong_ordering operator<=>(const InterfaceId&, const InterfaceId&) = default;
-};
+template <typename... Ids> inline constexpr bool kAllDistinct = true;
 
-struct ImplId {
-    std::uint32_t index{};
+template <typename First, typename... Rest>
+inline constexpr bool kAllDistinct<First, Rest...> =
+    (... && (Separate<First, Rest> && Separate<Rest, First>)) && kAllDistinct<Rest...>;
 
-    friend bool operator==(const ImplId&, const ImplId&) = default;
-    friend std::strong_ordering operator<=>(const ImplId&, const ImplId&) = default;
-};
+}  // namespace id_checks
 
-struct MemberId {
-    std::uint32_t index{};
+static_assert((id_checks::Plain<DeclId> && id_checks::Plain<FnId> && id_checks::Plain<StructId> &&
+               id_checks::Plain<EnumId> && id_checks::Plain<InterfaceId> &&
+               id_checks::Plain<ImplId> && id_checks::Plain<MemberId> && id_checks::Plain<SigId> &&
+               id_checks::Plain<StmtId> && id_checks::Plain<ExprId> && id_checks::Plain<TypeId> &&
+               id_checks::Plain<PatternId>),
+              "an ID is one 32-bit index, written by name and never converted");
 
-    friend bool operator==(const MemberId&, const MemberId&) = default;
-    friend std::strong_ordering operator<=>(const MemberId&, const MemberId&) = default;
-};
-
-struct SigId {
-    std::uint32_t index{};
-
-    friend bool operator==(const SigId&, const SigId&) = default;
-    friend std::strong_ordering operator<=>(const SigId&, const SigId&) = default;
-};
-
-struct StmtId {
-    std::uint32_t index{};
-
-    friend bool operator==(const StmtId&, const StmtId&) = default;
-    friend std::strong_ordering operator<=>(const StmtId&, const StmtId&) = default;
-};
-
-struct ExprId {
-    std::uint32_t index{};
-
-    friend bool operator==(const ExprId&, const ExprId&) = default;
-    friend std::strong_ordering operator<=>(const ExprId&, const ExprId&) = default;
-};
-
-struct TypeId {
-    std::uint32_t index{};
-
-    friend bool operator==(const TypeId&, const TypeId&) = default;
-    friend std::strong_ordering operator<=>(const TypeId&, const TypeId&) = default;
-};
-
-struct PatternId {
-    std::uint32_t index{};
-
-    friend bool operator==(const PatternId&, const PatternId&) = default;
-    friend std::strong_ordering operator<=>(const PatternId&, const PatternId&) = default;
-};
+static_assert(id_checks::kAllDistinct<DeclId, FnId, StructId, EnumId, InterfaceId, ImplId, MemberId,
+                                      SigId, StmtId, ExprId, TypeId, PatternId>,
+              "two kinds of ID convert or compare");
 
 // A span without its file, which is the tree's: the two offsets. It is what a node or a payload
 // stores, and what a list of spans stores. Read it as a Span with SyntaxTree::span.
