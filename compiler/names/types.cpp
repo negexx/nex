@@ -327,4 +327,13 @@ std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type) {
     return end;
 }
 
+bool names_scalar_type(const Context& context, SymbolId type) {
+    if (numeric_type_of(context, type)) {
+        return true;
+    }
+    const std::optional<SymbolId> end = unaliased(context, type);
+    return end && symbol(context.result, *end).kind == SymbolKind::builtin_type &&
+           symbol(context.result, *end).name == "bool";
+}
+
 }  // namespace nex::names::detail

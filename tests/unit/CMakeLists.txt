@@ -57,6 +57,10 @@ nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
 set(nex_frontend_test_labels slow)
 nex_add_analysis_test(analysis_expressions_test analysis_expressions_test.cpp)
 unset(nex_frontend_test_labels)
+# Calls and prints against a very large function and enum: quadratic work runs past the timeout.
+add_executable(analysis_scaling_test analysis_scaling_test.cpp)
+target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT 60)
 
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)

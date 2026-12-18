@@ -100,7 +100,12 @@ void cache_alias_ends(Context& context);
 [[nodiscard]] std::optional<SymbolId> unaliased(const Tables& tables, const Resolution& resolution,
                                                 SymbolId type);
 
-// The numeric built-in type that the symbol names, aliases followed: a call of it is a conversion.
+// The numeric built-in type that the symbol names, aliases followed: a call of it is a conversion
+// whose type is known.
 [[nodiscard]] std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type);
+
+// Whether the symbol names a scalar, a numeric type or bool: each one can be called, as the
+// conversion T(x).
+[[nodiscard]] bool names_scalar_type(const Context& context, SymbolId type);
 
 }  // namespace nex::names::detail

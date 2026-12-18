@@ -15,9 +15,11 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -82,8 +84,12 @@ struct SourceMark {
 struct Callee {
     names::SymbolId symbol;
     TargetKind kind{};
-    std::vector<std::optional<TypeRef>> params;  // nullopt: the argument is synthesized
-    TypeRef result;                              // Result<T, E> for a function that throws
+    // A view of DeclaredTypes, which does not change during the walk, so that a call costs no more
+    // for a long list. nullopt: print, whose one argument is synthesized.
+    std::optional<std::span<const TypeRef>> params;
+    TypeRef result;  // Result<T, E> for a function that throws
+
+    [[nodiscard]] std::size_t arity() const noexcept { return params ? params->size() : 1; }
 };
 
 class Walker {
@@ -169,10 +175,19 @@ private:
     void begin_call(const ExprWork& work, const Call& call);
     void begin_function_call(const ExprWork& work, const Call& call, const Callee& callee);
     void finish_call(const ExprWork& work, const Call& call);
+    // Records what the call and its callee name. The callee has no type.
+    void name_callee(const ExprWork& work, const Call& call, const Target& target);
+    // T(x). Only bool is typed so far.
+    void begin_conversion(const ExprWork& work, const Call& call, TypeRef target);
+    void finish_conversion(const ExprWork& work, const Call& call, TypeRef target);
+    // The type that a call of this type name converts to; nullopt for what is not typed yet.
+    [[nodiscard]] std::optional<TypeRef> conversion_target(names::SymbolId type);
     void not_a_function(const ExprWork& work, const Call& call);
     // The function that a path call names; nullopt for what is not typed yet.
     [[nodiscard]] std::optional<Callee> callee_of(names::SymbolId function);
-    [[nodiscard]] bool printable(TypeRef type) const;
+    [[nodiscard]] bool printable(TypeRef type);
+    // Whether no case of the enum has a payload. Found once for each enum.
+    [[nodiscard]] bool payload_free(names::SymbolId enumeration);
 
     // Statements (statements.cpp).
     void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}
@@ -191,9 +206,11 @@ private:
 
     std::reference_wrapper<Context> context_;
     Body body_{};
-    std::vector<Work> work_;                        // what is left, the next one last
-    std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
-    std::vector<bool> open_constants_;              // by SymbolId: being typed on demand
+    std::vector<Work> work_;                         // what is left, the next one last
+    std::vector<std::vector<SourceMark>> sources_;   // by module and ExprId
+    std::vector<bool> open_constants_;               // by SymbolId: being typed on demand
+    std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
+    TypeRef boolean_;                                // the parameter list of assert
 };
 
 }  // namespace nex::analysis::detail

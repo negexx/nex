@@ -48,7 +48,9 @@ using names::SymbolKind;
 }  // namespace
 
 Walker::Walker(Context& context)
-    : context_{context}, open_constants_(context.resolution.get().symbols.size()) {
+    : context_{context}, open_constants_(context.resolution.get().symbols.size()),
+      payload_free_(context.resolution.get().symbols.size()),
+      boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
     }

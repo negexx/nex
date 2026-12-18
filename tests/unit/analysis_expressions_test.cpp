@@ -380,6 +380,36 @@ TEST(AnalysisExpressions, TheTablesRecordTypesBindingsAndTargets) {
     EXPECT_EQ(module.paths.begin()->second.size(), 1U);
 }
 
+// The identity T(x) holds for bool as for every scalar, through an alias too. Nothing else
+// converts to bool.
+TEST(AnalysisExpressions, ABoolConvertsOnlyFromABool) {
+    constexpr std::string_view declarations{"type Flag = bool\n"};
+    expect_rows(
+        {
+            {.statements = "let a = true\nlet x: bool = bool(a)", .code = ""},
+            {.statements = "let x: bool = Flag(true)", .code = ""},
+            {.statements = "let x: bool = (bool)((false))", .code = ""},
+            {.statements = "let a: u8 = 1\n_ = bool(a)", .code = "NX0403"},
+            {.statements = "_ = bool(1)", .code = "NX0403"},
+            {.statements = "_ = Flag(1)", .code = "NX0403"},
+            {.statements = "_ = bool()", .code = "NX0403"},
+            {.statements = "_ = bool(true, false)", .code = "NX0403"},
+            {.statements = "let x: u8 = bool(true)", .code = "NX0401"},
+        },
+        declarations);
+    // The call and its callee name the conversion, and the callee has no type.
+    const Typed typed =
+        type_check({{.path = "main", .text = "fn f(a: bool) {\n    let x = bool(a)\n}\n"}});
+    const nex::analysis::ModuleTypes& module = typed.analysis.modules.front();
+    const auto conversions = std::ranges::count_if(module.targets, [&](const auto& target) {
+        return target && target->kind == TargetKind::conversion &&
+               typed.analysis.types.spell(target->type, typed.checked.resolution) == "bool";
+    });
+    EXPECT_EQ(conversions, 2);
+    EXPECT_EQ(expression_types(typed), (std::vector<std::string>{"bool", "bool"}));
+    EXPECT_EQ(binding_types(typed), (std::vector<std::string>{"bool"}));
+}
+
 // TypeTable::spell expands a shared graph into a tree, so its output is bounded.
 TEST(AnalysisExpressions, ASpelledTypeInAMessageIsBounded) {
     std::string text{"type A0 = Result<u8, u8>\n"};

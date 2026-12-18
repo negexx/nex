@@ -209,7 +209,7 @@ void BodyWalker::path_expression(ExprId id, const PathExpr& node, Role role) {
         ++index;
         before = resolved_symbol(outcome);
         if (last && before && is_no_value(symbol(context.result, *before).kind) &&
-            !(role.callee && numeric_type_of(context, *before))) {
+            !(role.callee && names_scalar_type(context, *before))) {
             outcome = Deferred{DeferReason::wrong_kind};
             before.reset();
         }
