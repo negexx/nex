@@ -2,7 +2,7 @@
 
 Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cpp` (the entry point) with `corpus_lint.hpp` (the implementation).
 
-The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/language/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No Nex compiler exists yet, so no program in the corpus has been compiled or run.
+The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/language/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No Nex compiler exists yet. Since slice 3 `nex check` parses every program, and since slice 4 it also resolves names, so the corpus runner (below) checks the syntax and the names of every case and nothing else: a program that is rejected for a type, ownership or any other later rule is only shown to be free of syntax and name errors, and no program in the corpus has been type checked, ownership checked, compiled or run.
 
 Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A CR counts as a line ending only before an LF, so a lone CR at the end of a line stays in the text. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
 
@@ -120,6 +120,21 @@ corpus_lint: ok (<p> pass, <f> fail, <m> manifest entries)
 
 A program that has other header problems still counts toward coverage through its `covers:` lines, so one bad header does not also produce `uncovered-entry`.
 
+## Runner
+
+Slice 3 and slice 4 run `nex check` on every case: `tests/e2e/run_corpus_case.cmake`, registered by `tests/e2e/CMakeLists.txt` as one `nex_corpus_<id>` CTest test per case (`nex_corpus_pass_min_generic`; the path below `pass/` or `fail/`, with `/` and `.` as `_`). The runner is a CMake script and is not part of `corpus_lint`.
+
+- A single-file case is one run, `nex check --json <file>`. A directory case is one run of its directory as a package, or, with `rev1/` and `rev2/`, one run of each revision on its own.
+- A `fail/` case whose code is a syntax or name code that `nex check` gives (NX0101 to NX0103 and NX0301 to NX0306) must produce, in the run that holds the named file, exactly one diagnostic: that code, severity `error`, in that file, on line N, and exit status 1. Every other run is clean: an empty `diagnostics` array and exit status 0. A case that expects a later code (a type or ownership code, for example) is therefore only shown to be clean of syntax and name errors.
+- Every run is made twice and must give the same status and byte-identical standard output and standard error. The document validates against [the schema](diagnostics.schema.json), and standard error is empty. For every file of the case `nex_syntax_dump` also runs twice, exits 0 and prints a tree (its output starts with `tree file=`).
+- A run that reaches its end writes a stamp, `ran.stamp`, with its case, run count and file count.
+
+Four more tests make sure that the case tests are all there and all ran: `nex_corpus_count` (106 cases in 121 files on the disk), `nex_corpus_registered` (one test per case on the disk, running that case, none disabled, none `WILL_FAIL`, none extra), and `nex_corpus_setup` with `nex_corpus_executed`, the setup and the cleanup of the CTest fixture `nex_corpus` (every case left a stamp with the right counts). A filtered run, such as `ctest -R nex_corpus_pass_min_generic`, fails `nex_corpus_executed` by design, because it is not a run of the corpus. `ctest -R nex_corpus` runs the corpus alone and is the corpus-only run. An empty selection fails through `noTestsAction: error` of the test presets. Nothing inside CTest can see a run that excludes every corpus test (`-E nex_corpus`).
+
+The checks have negative controls, so that a runner that accepted everything would show. The 42 `nex_runner_*` tests run the real runner on four fixture cases (`tests/e2e/fixtures/corpus`) with a double (`nex_corpus_double`) in place of the tools: 8 tests in which the runner accepts the faithful double and the real tools on each fixture, and 34 in which it must fail, for the message of that fault, with one fault each (a severity of `warning` or `note`, missing or extra diagnostics, a wrong code, file, line or exit status, invalid, empty or `{}` JSON, text on standard error, a nondeterministic output, a dump tool that prints nothing, nothing like a tree, exits 1 or differs between runs). The 20 `nex_gate_*` tests do the same for `nex_corpus_registered` and `nex_corpus_executed`.
+
 ## Known gaps
 
-- NX0305 (ambiguous root) has no program. A case is a file, or a directory with `src/` files and no manifest or dependency package, so no case can name a package root that two packages could claim.
+- **Open decision E1: a path-only expectation for NX0306.** NX0306 has a path and no range ([diagnostics contract](diagnostics-json.md#source-input-errors)), but the runner reads `range.start.line` of the diagnostic, and the value grammar above has only the two forms with a line. A case with the header `//! expect: NX0306 src/my-file.nex:1` passes `corpus_lint`, and the runner then stops with a CMake error about the null range, and not with a message of its own. No case expects NX0306 or another path-only code (NX0001, NX0002, NX0003). A case has no manifest and every file of it is read, so NX0002 and the NX0003 of a manifest cannot be written as a case, and NX0306 can only be a directory case with a file name such as `src/my-file.nex`. The preferred direction, which is not implemented, is a third form `NXnnnn <path>` that requires the exact path and a null range, with an NX0306 case, negative controls and the counts that change with it. A line must not be invented for NX0306. Until the owner rules, the form does not exist.
+
+- NX0305 (ambiguous root) has no program. The form with a dependency package cannot be a case, because a case has no manifest or dependency package. The form with a module `std` that imports a path starting with `std` could be one, and none was written. `NamesImports.PackageModuleStdMakesStdImportsNx0305` covers it.

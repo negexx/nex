@@ -1,10 +1,28 @@
 # Nex compiler architecture
 
-**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md). [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Slice 2 has implemented the build, the source map, diagnostics and the `nex check` driver shell. Slice 3 has implemented the lexer and the parser, which `nex check` runs, so it reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). Slice 4 has implemented name resolution in `nex_names`: `nex check` takes a file or a package directory, resolves its names (NX0301 to NX0306) and can print its interface and dependency graph ([ADR 0011](decisions/0011-names-and-modules.md), proposed). There is no type checker, ownership checker or compiler yet. The [roadmap](roadmap.md) identifies which slice introduces each component.
+**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md), with the part that exists marked as such. [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Three libraries (`nex_support`, `nex_frontend`, `nex_names`) and the `nex` driver are built today.
+
+- **Implemented (slices 2 to 4).** Slice 2: the build, the source map, diagnostics and the `nex check` driver shell. Slice 3: the lexer and the parser, so `nex check` reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). Slice 4: `nex check` takes a file or a package directory, reads its manifest and source files (NX0001 to NX0003, NX0306), parses them, resolves their names in `nex_names` (NX0301 to NX0305) and can print the interface and the dependency graph of the package (`--emit=interface` and `--emit=deps`) ([ADR 0011](decisions/0011-names-and-modules.md), proposed).
+- **Not implemented.** There is no type checker, ownership checker, origin analysis, control-flow graph, lowering, interpreter, native backend or code generation, and no benchmark. `nex check` exits 0 for a program with a type error or an ownership error. Every other stage, target and mode below describes the plan, and the [roadmap](roadmap.md) identifies which slice introduces each one.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
 ## Pipeline
+
+### Implemented today (slice 4)
+
+```text
+path → package loading (nex.toml, source files) → source snapshots → tokens → syntax trees
+     → name resolution (declarations, imports and cycles, signatures, bodies)
+          ├─ diagnostics (text or JSON)
+          └─ with no error, --emit=interface or --emit=deps
+```
+
+`nex check` stops at the first stage that reports an error: reading, then parsing, then names. A check with no error found no syntax error and no name error, and nothing more. Names that need a type (a member of a value of unknown type, for example) are recorded as deferred lookups in `Resolution::deferred` and are not reported ([ADR 0011](decisions/0011-names-and-modules.md)).
+
+### Planned complete pipeline
+
+None of the stages after name resolution exists yet.
 
 ```text
 Nex files → source snapshots → tokens → syntax trees → declarations and imports
@@ -15,11 +33,13 @@ Nex files → source snapshots → tokens → syntax trees → declarations and 
                                                                         └─ LLVM IR → objects → linker
 ```
 
-For example, the checker exports the fact that `payload` returns a view into its input. A caller in another module cannot clear that input before the view's last use. For a valid caller, lowering inserts cleanup on both the success and error paths. Both the interpreter and the native backend consume that explicit behavior. Compare them against independent decoder cases to catch mistakes shared by both paths.
+Planned example, for slices 8 to 10: the checker exports the fact that `payload` returns a view into its input. A caller in another module cannot clear that input before the view's last use. For a valid caller, lowering inserts cleanup on both the success and error paths. Both the interpreter and the native backend consume that explicit behavior. Compare them against independent decoder cases to catch mistakes shared by both paths. Nothing in this paragraph is implemented.
 
 ## Language decisions in the pipeline
 
 [ADR 0003](decisions/0003-language-surface.md) sets the call and binding rules. The [language reference](language/reference.md) defines user-facing behavior. The [feature catalogue](language/features.md) separates experiments from the compiler baseline.
+
+The table is the plan for the complete compiler. Of its rows, slice 4 implements the name part of the frontend row, and it prints the declared interface as written (modes and `from` clauses are copied from the source, not checked, inferred or exported as origin summaries). Everything else in the table is not implemented.
 
 | Stage | Required information and checks |
 |---|---|
@@ -34,7 +54,7 @@ The [language documentation](language/README.md) is maintained directly in Markd
 
 ## CMake targets and data flow
 
-Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
+Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names` and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` and `nex_llvm` are planned and have no directory yet. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
 
 | Target and location | Direct project dependencies | Input and output |
 |---|---|---|
@@ -103,7 +123,7 @@ The commands below are the build interface. Slice 2 implements the checker build
 
 ### Checker build
 
-From slice 2, the default `NEX_ENABLE_LLVM=OFF` configuration must skip LLVM discovery entirely. From slice 8, `nex check` performs ownership checking. A checker-only driver should explain how to enable native output when asked to build an executable.
+From slice 2, the default `NEX_ENABLE_LLVM=OFF` configuration must skip LLVM discovery entirely. Planned: from slice 8, `nex check` performs ownership checking (today it checks syntax and names only). A checker-only driver should explain how to enable native output when asked to build an executable.
 
 ```sh
 cmake --preset clang-cl-debug
@@ -156,13 +176,15 @@ First emit a checked addition function, run the LLVM verifier, produce a Windows
 
 ## Nex modes and cache boundaries
 
-| Mode | Work performed |
-|---|---|
-| `check` | Analyze through ownership and report diagnostics. Skip code generation and linking |
-| `debug` | Emit debuggable native code with the specified arithmetic, trap and cleanup behavior |
-| `release` | Optimize under those same semantics. Compare outputs and cleanup events against debug and interpreter results |
-| `size`, later | Optimize for deployment size and report the resulting throughput cost |
+The table is the plan. The only driver command today is `nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>`, and it runs the first three stages of the check below it: reading, parsing and names. `build`, `run`, `test`, `fmt` and `bench` do not exist, and neither do the `debug`, `release` and `size` modes. Nothing is cached: every run reads and checks the whole package again.
 
-Cache parsed snapshots, exported interfaces, checked functions, specialized bodies and objects separately. Private edits invalidate affected bodies. Changes to exported types, layouts or origin summaries invalidate consumers. Inlined and generic body changes also invalidate their generated callers. Include target, compiler, backend version and relevant flags in artifact keys. Validate incremental results against clean builds before parallelizing.
+| Mode | Planned work | Today |
+|---|---|---|
+| `check` | Analyze through ownership and report diagnostics. Skip code generation and linking | Reads, parses and resolves names. No type or ownership analysis. `--emit=interface` and `--emit=deps` print the declared interface and the import graph |
+| `debug` | Emit debuggable native code with the specified arithmetic, trap and cleanup behavior | Not implemented |
+| `release` | Optimize under those same semantics. Compare outputs and cleanup events against debug and interpreter results | Not implemented |
+| `size`, later | Optimize for deployment size and report the resulting throughput cost | Not implemented |
 
-CTest runs the compiler's own tests. The future `nex test` command, `nex.toml` manifest and `nex.lock` file belong to Nex packages. They remain independent of CMake and the compiler's third-party dependencies.
+Planned caching: cache parsed snapshots, exported interfaces, checked functions, specialized bodies and objects separately. Private edits invalidate affected bodies. Changes to exported types, layouts or origin summaries invalidate consumers. Inlined and generic body changes also invalidate their generated callers. Include target, compiler, backend version and relevant flags in artifact keys. Validate incremental results against clean builds before parallelizing.
+
+CTest runs the compiler's own tests. The future `nex test` command and `nex.lock` file, and the dependencies of `nex.toml`, belong to Nex packages. (Since slice 4 `nex check` reads a minimal `nex.toml`: the [package manifest contract](contracts/package-manifest.md).) They remain independent of CMake and the compiler's third-party dependencies.

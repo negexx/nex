@@ -1,6 +1,6 @@
 # C++ coding standard
 
-Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support` library and the `nex` driver, and their tests. No language checker exists yet.
+Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support`, `nex_frontend` and `nex_names` libraries and the `nex` driver, and their tests, and it will bind the later compiler libraries. The language checker is partial: since slice 4 it reads, parses and resolves names, and it has no type checker, ownership checker or code generation.
 
 The compiler is C++23 ([ADR 0002](../decisions/0002-cpp23-compiler.md)) and most of its code will be written by agents. This file says which C++ is acceptable, so that code is modern, uniform and checked by tools instead of by memory. Readers who write C++ for this repository read it first. Reviewers use the [checklist](#review-checklist).
 
