@@ -748,6 +748,23 @@ TEST(CheckCommand, StandaloneFileImportsOnlyStd) {
     EXPECT_EQ(library.out, kEmptyDocument);
 }
 
+TEST(CheckCommand, TypeErrorIsNx0401WithExitOneAndNoEmittedForm) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "struct C { x: Option<C> }\n");
+
+    const nex::CheckRun json = run({"check", "--json", dir.file("t.nex")});
+    const nex::CheckRun emit = run({"check", "--emit=interface", dir.file("t.nex")});
+
+    EXPECT_EQ(json.status, 1);
+    const std::vector<Found> found = found_in(json.out);
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(found.front().code, "NX0401");
+    EXPECT_EQ(found.front().line, 1U);
+    EXPECT_EQ(emit.status, 1);
+    EXPECT_EQ(emit.out, "");
+    EXPECT_TRUE(emit.err.starts_with("error[NX0401]: ")) << emit.err;
+}
+
 TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheTextOnStandardError) {
     const nex::CheckRun text = check_source("const = 1\n", false);
 

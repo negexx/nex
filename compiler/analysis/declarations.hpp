@@ -1,0 +1,64 @@
+// The types of declarations: every written type, the signatures of functions and methods, the
+// fields, payloads and alias targets, and the cycles of containment and of aliases (slice 5 spec,
+// R8, R14 and E4a). Internal to nex_analysis.
+#pragma once
+
+#include "analysis/analysis.hpp"
+#include "frontend/syntax.hpp"
+#include "names/resolution.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace nex::analysis::detail {
+
+struct Context;
+enum class Placement : std::uint8_t;
+
+// The signature of a function or method that has a body.
+struct FnTypes {
+    std::vector<TypeRef> params;  // in the order written
+    TypeRef result;               // void when no result is written
+    std::optional<TypeRef> throws;
+};
+
+// What the declarations say, for the later stages.
+struct DeclaredTypes {
+    // The type of every written type typed so far, by module and TypeId.
+    std::vector<std::vector<std::optional<TypeRef>>> written;
+    // By SymbolId: a parameter, a field, a self, a constant annotation, the target of a type
+    // alias, and a struct or enum itself (generic ones over their own parameters).
+    std::vector<std::optional<TypeRef>> symbols;
+    std::map<names::SymbolId, FnTypes> functions;              // by function or method
+    std::map<names::SymbolId, std::vector<TypeRef>> payloads;  // by enum case
+};
+
+// The type of a written type, a body annotation included: the one function that types them, so R14
+// and E4a hold everywhere. It is typed once, and what is wrong with it is reported then, with the
+// placement. It is iterative. A type with an error in it is error.
+[[nodiscard]] TypeRef type_of_written(Context& context, names::ModuleId module, TypeId type,
+                                      Placement placement);
+
+// Types the aliases, then every signature, field, payload and impl target, and reports the cycles.
+void declare_types(Context& context);
+
+// Types the annotations of the module constants, which are not checked when the signatures are
+// rejected.
+void declare_constant_types(Context& context);
+
+// The type of the symbol as DeclaredTypes::symbols says; nullopt for one with no declared type,
+// such as a constant without an annotation or a local.
+[[nodiscard]] std::optional<TypeRef> declared_type(const Context& context,
+                                                   names::SymbolId symbol) noexcept;
+// The signature of a function or method that has a body.
+[[nodiscard]] std::optional<std::reference_wrapper<const FnTypes>>
+fn_types(const Context& context, names::SymbolId function) noexcept;
+// The payload types of an enum case, in order; empty for a case with none.
+[[nodiscard]] std::span<const TypeRef> payload_types(const Context& context,
+                                                     names::SymbolId enum_case) noexcept;
+
+}  // namespace nex::analysis::detail

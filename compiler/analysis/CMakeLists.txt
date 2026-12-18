@@ -1,0 +1,12 @@
+# The type checker (slice 5): the types of declarations and bodies, patterns, results and required
+# constants. It depends on name resolution, the front end, nex_support and nex_options only, and it
+# never touches the file system. Headers are included as "analysis/<name>.hpp" from the include
+# root compiler/.
+add_library(nex_analysis STATIC
+    analyze.cpp
+    context.cpp
+    declarations.cpp
+    integer.cpp
+    types.cpp)
+target_include_directories(nex_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(nex_analysis PUBLIC nex_names nex_frontend nex_support nex_options)

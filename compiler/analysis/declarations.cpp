@@ -1,0 +1,850 @@
+// The types of declarations. Every walk is iterative: a written type is typed from its innermost
+// parts out, and both kinds of cycle are the strongly connected components of a graph. The graph of
+// containment has a node for each type as well as for each declaration, so that a type that many
+// fields hold is walked once.
+#include "analysis/declarations.hpp"
+
+#include "analysis/analysis.hpp"
+#include "analysis/codes.hpp"
+#include "analysis/context.hpp"
+#include "analysis/integer.hpp"
+#include "frontend/syntax.hpp"
+#include "names/package.hpp"
+#include "names/queries.hpp"
+#include "names/resolution.hpp"
+#include "support/source_map.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis::detail {
+
+namespace {
+
+using names::ModuleId;
+using names::SymbolId;
+using names::SymbolKind;
+
+// ----- Strongly connected components -----
+
+// The nodes that each node reaches by one arc.
+using Graph = std::vector<std::vector<std::uint32_t>>;
+using Components = std::vector<std::vector<std::uint32_t>>;
+
+// Tarjan's algorithm with its own stack of calls. A component comes after every component that one
+// of its nodes reaches.
+class ComponentSearch {
+public:
+    explicit ComponentSearch(const Graph& graph)
+        : graph_{graph}, order_(graph.size()), low_(graph.size()), open_(graph.size()) {}
+
+    [[nodiscard]] Components run() && {
+        const auto count = static_cast<std::uint32_t>(graph_.get().size());
+        for (std::uint32_t root = 0; root < count; ++root) {
+            if (!order_[root]) {
+                search(root);
+            }
+        }
+        return std::move(components_);
+    }
+
+private:
+    struct Call {
+        std::uint32_t node{};
+        std::size_t next_arc{};
+    };
+
+    void enter(std::uint32_t node) {
+        order_[node] = entered_;
+        low_[node] = entered_;
+        ++entered_;
+        stack_.push_back(node);
+        open_[node] = true;
+        calls_.push_back(Call{.node = node, .next_arc = 0});
+    }
+
+    void search(std::uint32_t root) {
+        enter(root);
+        while (!calls_.empty()) {
+            const auto [node, next_arc] = calls_.back();
+            if (next_arc < graph_.get()[node].size()) {
+                ++calls_.back().next_arc;
+                const std::uint32_t to = graph_.get()[node][next_arc];
+                if (!order_[to]) {
+                    enter(to);
+                } else if (open_[to]) {
+                    low_[node] = std::min(low_[node], *order_[to]);
+                }
+                continue;
+            }
+            calls_.pop_back();
+            if (!calls_.empty()) {
+                const std::uint32_t caller = calls_.back().node;
+                low_[caller] = std::min(low_[caller], low_[node]);
+            }
+            if (low_[node] == order_[node]) {
+                close(node);
+            }
+        }
+    }
+
+    // The open nodes from root on are one component.
+    void close(std::uint32_t root) {
+        std::vector<std::uint32_t>& members = components_.emplace_back();
+        std::uint32_t member{};
+        do {
+            member = stack_.back();
+            stack_.pop_back();
+            open_[member] = false;
+            members.push_back(member);
+        } while (member != root);
+    }
+
+    std::reference_wrapper<const Graph> graph_;
+    std::vector<std::optional<std::uint32_t>> order_;  // when the search entered the node
+    std::vector<std::uint32_t> low_;
+    std::vector<bool> open_;  // on the stack, in no component yet
+    std::vector<std::uint32_t> stack_;
+    std::vector<Call> calls_;
+    Components components_;
+    std::uint32_t entered_{};
+};
+
+[[nodiscard]] bool is_cycle(const Graph& graph, std::span<const std::uint32_t> component) {
+    return component.size() > 1 ||
+           std::ranges::contains(graph[component.front()], component.front());
+}
+
+// ----- Written types -----
+
+// The number of generic parameters that the declaration of a struct or enum has.
+[[nodiscard]] std::size_t generic_count(const Context& context, const names::Symbol& type) {
+    if (!type.module) {
+        return 0;
+    }
+    const SyntaxTree& syntax = tree(context, *type.module);
+    if (const auto* structure = std::get_if<StructId>(&type.site)) {
+        return syntax.list(syntax.struct_decl(*structure).generics).size();
+    }
+    if (const auto* enumeration = std::get_if<EnumId>(&type.site)) {
+        return syntax.list(syntax.enum_decl(*enumeration).generics).size();
+    }
+    return 0;
+}
+
+// nullopt for a hidden type, which no type position names.
+[[nodiscard]] constexpr std::optional<BuiltinShape> builtin_shape(std::string_view name) noexcept {
+    const auto found = std::ranges::find(kBuiltinShapes, name, &BuiltinShape::name);
+    if (found == kBuiltinShapes.end()) {
+        return std::nullopt;
+    }
+    return *found;
+}
+
+[[nodiscard]] std::string arity_message(std::string_view name, std::size_t expected,
+                                        std::size_t found) {
+    if (expected == 0) {
+        return std::format("`{}` takes no type arguments", name);
+    }
+    return std::format("`{}` takes {} type argument{}, not {}", name, expected,
+                       expected == 1 ? "" : "s", found);
+}
+
+// The type of a named type whose arguments are typed: R14, E4a and what the name is.
+[[nodiscard]] TypeRef named_type(Context& context, ModuleId module, TypeId type,
+                                 const NamedType& named, Placement placement) {
+    TypeTable& types = context.result.types;
+    const SyntaxTree& syntax = tree(context, module);
+    const std::optional<SymbolId> id = context.queries.written_type(module, type);
+    if (!id) {
+        return types.of(TypeKind::error);  // unresolved, which names reports
+    }
+    const names::Symbol& written = names::symbol(context.resolution, *id);
+    const Span at = syntax.span(syntax.type(type).span);
+    if (written.kind == SymbolKind::interface) {
+        report(context, module, kTypeMismatch, at,
+               std::format("`{}` is an interface, not a value type", written.name), placement);
+        return types.of(TypeKind::error);
+    }
+
+    const std::optional<BuiltinShape> shape =
+        written.kind == SymbolKind::builtin_type ? builtin_shape(written.name) : std::nullopt;
+    const bool is_nominal =
+        written.kind == SymbolKind::struct_type || written.kind == SymbolKind::enum_type;
+    std::size_t expected = 0;
+    if (shape) {
+        expected = shape->arguments;
+    } else if (is_nominal) {
+        expected = generic_count(context, written);
+    }
+
+    std::vector<TypeRef> arguments;
+    bool has_error = false;
+    for (const TypeId argument : syntax.list(named.type_args)) {
+        const TypeRef typed = context.declared.written[module.index][argument.index].value_or(
+            types.of(TypeKind::error));
+        has_error = has_error || types.get(typed).kind == TypeKind::error;
+        arguments.push_back(typed);
+    }
+    if (arguments.size() != expected) {
+        report(context, module, kTypeMismatch, at,
+               arity_message(written.name, expected, arguments.size()), placement);
+        return types.of(TypeKind::error);
+    }
+    if (has_error) {
+        return types.of(TypeKind::error);
+    }
+
+    if (written.kind == SymbolKind::type_alias) {
+        return declared_type(context, *id).value_or(types.of(TypeKind::error));
+    }
+    if (shape) {
+        return types.intern(TypeData{
+            .kind = shape->kind, .arguments = std::move(arguments), .length = {}, .symbol = {}});
+    }
+    if (is_nominal) {
+        const TypeKind kind =
+            written.kind == SymbolKind::struct_type ? TypeKind::structure : TypeKind::enumeration;
+        return types.intern(
+            TypeData{.kind = kind, .arguments = std::move(arguments), .length = {}, .symbol = id});
+    }
+    if (written.kind == SymbolKind::generic_param) {
+        return types.intern(
+            TypeData{.kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = id});
+    }
+    return types.of(TypeKind::error);
+}
+
+// The length of an array type that is written as an integer literal, in parentheses or not. Other
+// lengths are not evaluated yet, and they give nullopt with no diagnostic.
+[[nodiscard]] std::optional<std::uint64_t> literal_length(Context& context, ModuleId module,
+                                                          ExprId length, Placement placement) {
+    const SyntaxTree& syntax = tree(context, module);
+    const ExprNode* node = &syntax.expr(length);
+    while (const auto* parenthesized = std::get_if<Paren>(&node->data)) {
+        node = &syntax.expr(parenthesized->inner);
+    }
+    const auto* literal = std::get_if<Literal>(&node->data);
+    if (literal == nullptr || literal->kind != LiteralKind::integer) {
+        return std::nullopt;
+    }
+    const Span at = syntax.span(node->span);
+    const std::optional<ExactInteger> value = ExactInteger::parse(spelling(context, at));
+    if (!value) {
+        report(
+            context, module, kConstantOverflow, at,
+            std::format("the integer has over {} bits, a limit of this compiler", kMaxIntegerBits),
+            placement);
+        return std::nullopt;
+    }
+    const std::optional<std::uint64_t> fits = value->as_unsigned();
+    if (!fits) {
+        report(context, module, kBadConversion, at, "the array length does not fit `usize`",
+               placement);
+    }
+    return fits;
+}
+
+[[nodiscard]] TypeRef array_type(Context& context, ModuleId module, const ArrayType& array,
+                                 Placement placement) {
+    TypeTable& types = context.result.types;
+    const TypeRef element = context.declared.written[module.index][array.element.index].value_or(
+        types.of(TypeKind::error));
+    const std::optional<std::uint64_t> length =
+        literal_length(context, module, array.length, placement);
+    if (!length || types.get(element).kind == TypeKind::error) {
+        return types.of(TypeKind::error);
+    }
+    return types.intern(
+        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = length, .symbol = {}});
+}
+
+// ----- Declarations -----
+
+// Visits every declaration of the package, under its attributes, in diagnostic order.
+void for_each_declaration(const Context& context,
+                          const std::function<void(ModuleId, DeclId)>& visit) {
+    const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const ModuleId module{.index = index};
+        const SyntaxTree& syntax = tree(context, module);
+        for (const DeclId item : syntax.items()) {
+            visit(module, syntax.declaration_of(item));
+        }
+    }
+}
+
+void set_type(Context& context, std::optional<SymbolId> symbol, TypeRef type) {
+    if (symbol) {
+        context.declared.symbols[symbol->index] = type;
+    }
+}
+
+struct Alias {
+    ModuleId module;
+    SymbolId symbol;
+    TypeId target;
+};
+
+// The arcs from an alias to every alias that its target names, at any depth.
+[[nodiscard]] std::vector<std::uint32_t>
+aliases_named(const Context& context, const Alias& alias,
+              const std::map<SymbolId, std::uint32_t>& nodes) {
+    const SyntaxTree& syntax = tree(context, alias.module);
+    std::vector<std::uint32_t> named;
+    std::vector<TypeId> work{alias.target};
+    while (!work.empty()) {
+        const TypeId type = work.back();
+        work.pop_back();
+        const auto& data = syntax.type(type).data;
+        if (const auto* array = std::get_if<ArrayType>(&data)) {
+            work.push_back(array->element);
+        } else if (const auto* path = std::get_if<NamedType>(&data)) {
+            if (const auto id = context.queries.written_type(alias.module, type)) {
+                if (const auto found = nodes.find(*id); found != nodes.end()) {
+                    named.push_back(found->second);
+                }
+            }
+            std::ranges::copy(syntax.list(path->type_args), std::back_inserter(work));
+        }
+    }
+    return named;
+}
+
+// Types every alias after the ones that its target names. A cycle is reported once, at the target
+// of its first alias, and every alias on it is error.
+void declare_aliases(Context& context) {
+    std::vector<Alias> aliases;
+    std::map<SymbolId, std::uint32_t> nodes;
+    for_each_declaration(context, [&](ModuleId module, DeclId id) {
+        const auto* alias = std::get_if<TypeAlias>(&tree(context, module).decl(id).data);
+        if (alias == nullptr) {
+            return;
+        }
+        if (const auto symbol = context.queries.declared(module, SymbolKind::type_alias, id)) {
+            nodes.emplace(*symbol, static_cast<std::uint32_t>(aliases.size()));
+            aliases.push_back(Alias{.module = module, .symbol = *symbol, .target = alias->type});
+        }
+    });
+
+    Graph graph;
+    graph.reserve(aliases.size());
+    for (const Alias& alias : aliases) {
+        graph.push_back(aliases_named(context, alias, nodes));
+    }
+    for (const std::vector<std::uint32_t>& component : ComponentSearch{graph}.run()) {
+        if (!is_cycle(graph, component)) {
+            const Alias& alias = aliases[component.front()];
+            set_type(context, alias.symbol,
+                     type_of_written(context, alias.module, alias.target, Placement::signature));
+            continue;
+        }
+        // The nodes are in diagnostic order, so the least one is the first alias of the cycle.
+        const Alias& first = aliases[std::ranges::min(component)];
+        const SyntaxTree& syntax = tree(context, first.module);
+        report(context, first.module, kTypeMismatch, syntax.span(syntax.type(first.target).span),
+               std::format("type alias `{}` refers to itself",
+                           names::symbol(context.resolution, first.symbol).name),
+               Placement::signature);
+        const TypeRef error = context.result.types.of(TypeKind::error);
+        for (const std::uint32_t node : component) {
+            const Alias& member = aliases[node];
+            set_type(context, member.symbol, error);
+            context.declared.written[member.module.index][member.target.index] = error;
+        }
+    }
+}
+
+// A type that a struct or enum holds by value, and where it is written.
+struct Held {
+    TypeRef type;
+    Span at;
+};
+
+// A struct or enum, the type that it is in its own declaration, and the types of its fields or
+// payloads in source order.
+struct Nominal {
+    ModuleId module;
+    SymbolId symbol;
+    TypeRef self;
+    std::vector<Held> members;
+};
+
+// The types of a signature, with its parameters in order.
+[[nodiscard]] FnTypes signature_types(Context& context, ModuleId module,
+                                      const FnSignature& signature) {
+    FnTypes types{.params = {},
+                  .result = context.result.types.of(TypeKind::void_type),
+                  .throws = std::nullopt};
+    for (const Param param : tree(context, module).list(signature.params)) {
+        types.params.push_back(type_of_written(context, module, param.type, Placement::signature));
+    }
+    if (signature.result) {
+        types.result = type_of_written(context, module, *signature.result, Placement::signature);
+    }
+    if (signature.throws) {
+        types.throws = type_of_written(context, module, *signature.throws, Placement::signature);
+    }
+    return types;
+}
+
+// A function or a method with a body. self is the type of its receiver, if it has one.
+void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self) {
+    const std::optional<names::Signature> signature = context.queries.function(module, fn);
+    if (!signature) {
+        return;  // a duplicate method, which is not resolved
+    }
+    FnTypes types = signature_types(context, module, tree(context, module).fn(fn).signature);
+    for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
+        set_type(context, signature->params[index], types.params[index]);
+        context.result.modules[module.index].bindings.emplace(
+            ParameterSite{.fn = fn, .index = index}, types.params[index]);
+    }
+    if (self) {
+        set_type(context, signature->self_value, *self);
+    }
+    context.declared.functions.emplace(signature->symbol, std::move(types));
+}
+
+// The type of a struct or enum in its own declaration: over its own generic parameters.
+[[nodiscard]] TypeRef own_type(Context& context, ModuleId module, TypeKind kind, SymbolId symbol,
+                               names::SymbolSite site, std::size_t generics) {
+    std::vector<TypeRef> arguments;
+    for (std::uint32_t index = 0; index < generics; ++index) {
+        const auto generic =
+            context.queries.declared(module, SymbolKind::generic_param, site, index);
+        arguments.push_back(context.result.types.intern(TypeData{
+            .kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = generic}));
+    }
+    return context.result.types.intern(
+        TypeData{.kind = kind, .arguments = std::move(arguments), .length = {}, .symbol = symbol});
+}
+
+void declare_struct(Context& context, ModuleId module, StructId id,
+                    std::vector<Nominal>& nominals) {
+    const auto symbol = context.queries.declared(module, SymbolKind::struct_type, id);
+    if (!symbol) {
+        return;
+    }
+    const SyntaxTree& syntax = tree(context, module);
+    const StructDecl& declaration = syntax.struct_decl(id);
+    const TypeRef self = own_type(context, module, TypeKind::structure, *symbol, id,
+                                  syntax.list(declaration.generics).size());
+    set_type(context, *symbol, self);
+    Nominal nominal{.module = module, .symbol = *symbol, .self = self, .members = {}};
+    for (const MemberId member : syntax.list(declaration.members)) {
+        const MemberData& data = syntax.member(member).data;
+        if (const auto* field = std::get_if<Field>(&data)) {
+            const TypeRef type =
+                type_of_written(context, module, field->type, Placement::signature);
+            set_type(context, context.queries.declared(module, SymbolKind::field, member), type);
+            nominal.members.push_back(
+                Held{.type = type, .at = syntax.span(syntax.type(field->type).span)});
+        } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
+            declare_function(context, module, method->fn, self);
+        }
+    }
+    nominals.push_back(std::move(nominal));
+}
+
+void declare_enum(Context& context, ModuleId module, EnumId id, std::vector<Nominal>& nominals) {
+    const auto symbol = context.queries.declared(module, SymbolKind::enum_type, id);
+    if (!symbol) {
+        return;
+    }
+    const SyntaxTree& syntax = tree(context, module);
+    const EnumDecl& declaration = syntax.enum_decl(id);
+    const TypeRef self = own_type(context, module, TypeKind::enumeration, *symbol, id,
+                                  syntax.list(declaration.generics).size());
+    set_type(context, *symbol, self);
+    Nominal nominal{.module = module, .symbol = *symbol, .self = self, .members = {}};
+    std::uint32_t index = 0;
+    for (const EnumCase enum_case : syntax.list(declaration.cases)) {
+        std::vector<TypeRef> payload;
+        for (const TypeId written : syntax.list(enum_case.payload)) {
+            const TypeRef type = type_of_written(context, module, written, Placement::signature);
+            payload.push_back(type);
+            nominal.members.push_back(
+                Held{.type = type, .at = syntax.span(syntax.type(written).span)});
+        }
+        if (const auto own = context.queries.declared(module, SymbolKind::enum_case, id, index++)) {
+            context.declared.payloads.emplace(*own, std::move(payload));
+        }
+    }
+    nominals.push_back(std::move(nominal));
+}
+
+// The signatures of an interface have no body and are not checked further, but their types are.
+void declare_interface(Context& context, ModuleId module, InterfaceId id) {
+    const SyntaxTree& syntax = tree(context, module);
+    for (const SigId sig : syntax.list(syntax.interface_decl(id).sigs)) {
+        static_cast<void>(signature_types(context, module, syntax.sig(sig).data.signature));
+    }
+}
+
+void declare_impl(Context& context, ModuleId module, ImplId id) {
+    const SyntaxTree& syntax = tree(context, module);
+    const ImplDecl& declaration = syntax.impl_decl(id);
+    const TypeRef target = type_of_written(context, module, declaration.type, Placement::other);
+    for (const MemberId member : syntax.list(declaration.methods)) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+            declare_function(context, module, method->fn, target);
+        }
+    }
+}
+
+// The generic parameters that each struct and enum holds by value: the least set that is closed
+// under arrays, Option, Result and the structs and enums that hold parameters of their own. A fact
+// is a type and a parameter that it holds, and each one moves to the users of the type once.
+class HeldParameters {
+public:
+    HeldParameters(const TypeTable& types, std::span<const Nominal> nominals)
+        : types_{types}, instances_(nominals.size()) {
+        for (std::uint32_t declaration = 0; declaration < nominals.size(); ++declaration) {
+            declarations_.emplace(nominals[declaration].symbol, declaration);
+            const TypeData& self = types.get(nominals[declaration].self);
+            for (std::size_t index = 0; index < self.arguments.size(); ++index) {
+                parameters_.emplace(self.arguments[index], Parameter{declaration, index});
+            }
+        }
+        for (std::uint32_t declaration = 0; declaration < nominals.size(); ++declaration) {
+            for (const Held& member : nominals[declaration].members) {
+                reach(member.type).member_of.push_back(declaration);
+            }
+        }
+        add_users();
+        while (!facts_.empty()) {
+            const auto [type, parameter] = facts_.back();
+            facts_.pop_back();
+            move_up(type, parameter);
+        }
+    }
+
+    // The declaration that a struct or enum type names.
+    [[nodiscard]] std::optional<std::uint32_t> declaration(SymbolId symbol) const {
+        const auto found = declarations_.find(symbol);
+        if (found == declarations_.end()) {
+            return std::nullopt;
+        }
+        return found->second;
+    }
+
+    [[nodiscard]] bool holds(std::uint32_t declaration, std::size_t index) const {
+        return held_.contains(Parameter{declaration, index});
+    }
+
+private:
+    // A declaration and the position of one of its generic parameters.
+    using Parameter = std::pair<std::uint32_t, std::size_t>;
+
+    // A type that is made of another one.
+    struct User {
+        TypeRef type;
+        std::optional<Parameter> argument_of;  // set for an argument of a struct or enum
+    };
+
+    struct Node {
+        std::vector<User> users;
+        std::vector<std::uint32_t> member_of;  // declarations with a field or payload of the type
+        std::set<TypeRef> holds;               // generic parameter types
+    };
+
+    Node& reach(TypeRef type) {
+        const auto [at, added] = found_.try_emplace(type);
+        if (added) {
+            pending_.push_back(type);
+        }
+        return at->second;
+    }
+
+    // Reaches every part of every type, and records what each part is used in.
+    void add_users() {
+        while (!pending_.empty()) {
+            const TypeRef type = pending_.back();
+            pending_.pop_back();
+            const TypeData& data = types_.get().get(type);
+            const bool is_nominal =
+                data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
+            const std::optional<std::uint32_t> named =
+                is_nominal && data.symbol ? declaration(*data.symbol) : std::nullopt;
+            if (named) {
+                instances_[*named].push_back(type);
+            }
+            for (std::size_t index = 0; index < data.arguments.size(); ++index) {
+                Node& part = reach(data.arguments[index]);
+                if (named) {
+                    part.users.push_back(
+                        User{.type = type, .argument_of = Parameter{*named, index}});
+                } else if (data.kind == TypeKind::array || data.kind == TypeKind::option ||
+                           data.kind == TypeKind::result) {
+                    part.users.push_back(User{.type = type, .argument_of = std::nullopt});
+                }
+            }
+            if (data.kind == TypeKind::generic_param) {
+                add(type, type);
+            }
+        }
+    }
+
+    void add(TypeRef type, TypeRef parameter) {
+        if (found_.at(type).holds.insert(parameter).second) {
+            facts_.emplace_back(type, parameter);
+        }
+    }
+
+    void move_up(TypeRef type, TypeRef parameter) {
+        const Node& node = found_.at(type);
+        for (const User& user : node.users) {
+            if (!user.argument_of || held_.contains(*user.argument_of)) {
+                add(user.type, parameter);
+            }
+        }
+        const auto own = parameters_.find(parameter);
+        if (own == parameters_.end()) {
+            return;
+        }
+        for (const std::uint32_t declaration : node.member_of) {
+            if (declaration == own->second.first && held_.insert(own->second).second) {
+                pass_arguments(own->second);
+            }
+        }
+    }
+
+    // A parameter that is now held by value: every instance holds what its argument does.
+    void pass_arguments(Parameter parameter) {
+        for (const TypeRef instance : instances_[parameter.first]) {
+            const TypeRef argument = types_.get().get(instance).arguments[parameter.second];
+            for (const TypeRef held : found_.at(argument).holds) {
+                add(instance, held);
+            }
+        }
+    }
+
+    std::reference_wrapper<const TypeTable> types_;
+    std::vector<std::vector<TypeRef>> instances_;  // by declaration
+    std::map<SymbolId, std::uint32_t> declarations_;
+    std::map<TypeRef, Parameter> parameters_;  // by generic parameter type
+    std::map<TypeRef, Node> found_;
+    std::set<Parameter> held_;
+    std::vector<TypeRef> pending_;
+    std::vector<std::pair<TypeRef, TypeRef>> facts_;  // a type, and a parameter it holds
+};
+
+// R8: the structs and enums that contain themselves by value. The nodes of the graph are the
+// declarations, in diagnostic order, and then the types that they hold, directly or not. A struct
+// or enum type leads to its declaration and to the arguments that the declaration holds by value,
+// and an array, an Option or a Result to its parts.
+class Containment {
+public:
+    Containment(const TypeTable& types, std::span<const Nominal> nominals)
+        : types_{types}, held_{types, nominals}, graph_(nominals.size()) {
+        for (std::uint32_t node = 0; node < nominals.size(); ++node) {
+            for (const Held& held : nominals[node].members) {
+                const std::uint32_t to = node_of(held.type);
+                graph_[node].push_back(to);
+            }
+        }
+        while (!pending_.empty()) {
+            const auto [type, node] = pending_.back();
+            pending_.pop_back();
+            add_arcs(type, node);
+        }
+    }
+
+    [[nodiscard]] const Graph& graph() const noexcept { return graph_; }
+
+    // The node of a type that the constructor has reached.
+    [[nodiscard]] std::uint32_t node_of_held(TypeRef type) const { return nodes_.at(type); }
+
+private:
+    [[nodiscard]] std::uint32_t node_of(TypeRef type) {
+        const auto [at, added] =
+            nodes_.try_emplace(type, static_cast<std::uint32_t>(graph_.size()));
+        if (added) {
+            graph_.emplace_back();
+            pending_.emplace_back(type, at->second);
+        }
+        return at->second;
+    }
+
+    void add_arc(std::uint32_t from, TypeRef type) {
+        const std::uint32_t to = node_of(type);
+        graph_[from].push_back(to);
+    }
+
+    void add_arcs(TypeRef type, std::uint32_t node) {
+        const TypeData& data = types_.get().get(type);
+        switch (data.kind) {
+            case TypeKind::structure:
+            case TypeKind::enumeration: {
+                const std::optional<std::uint32_t> named =
+                    data.symbol ? held_.declaration(*data.symbol) : std::nullopt;
+                if (!named) {
+                    break;
+                }
+                graph_[node].push_back(*named);
+                for (std::size_t index = 0; index < data.arguments.size(); ++index) {
+                    if (held_.holds(*named, index)) {
+                        add_arc(node, data.arguments[index]);
+                    }
+                }
+                break;
+            }
+            case TypeKind::array:
+            case TypeKind::option:
+            case TypeKind::result:
+                for (const TypeRef part : data.arguments) {
+                    add_arc(node, part);
+                }
+                break;
+            default:
+                break;  // a view, a buffer and the rest hold nothing of these by value
+        }
+    }
+
+    std::reference_wrapper<const TypeTable> types_;
+    HeldParameters held_;
+    Graph graph_;
+    std::map<TypeRef, std::uint32_t> nodes_;
+    std::vector<std::pair<TypeRef, std::uint32_t>> pending_;
+};
+
+// One NX0401 for each cycle of containment, in its first declaration, at the first field or payload
+// type that leads on round it.
+void report_containment(Context& context, std::span<const Nominal> nominals) {
+    const Containment containment{context.result.types, nominals};
+    const Components components = ComponentSearch{containment.graph()}.run();
+    std::vector<std::size_t> component_of(containment.graph().size());
+    for (std::size_t index = 0; index < components.size(); ++index) {
+        for (const std::uint32_t node : components[index]) {
+            component_of[node] = index;
+        }
+    }
+    for (const std::vector<std::uint32_t>& component : components) {
+        if (!is_cycle(containment.graph(), component)) {
+            continue;
+        }
+        // Types hold only smaller types, so a cycle has a declaration, and declarations are the
+        // least nodes.
+        const std::uint32_t first = std::ranges::min(component);
+        const Nominal& nominal = nominals[first];
+        const auto leading = std::ranges::find_if(nominal.members, [&](const Held& held) {
+            return component_of[containment.node_of_held(held.type)] == component_of[first];
+        });
+        if (leading == nominal.members.end()) {
+            continue;  // cannot happen: every arc of a declaration is one of its members
+        }
+        report(context, nominal.module, kTypeMismatch, leading->at,
+               std::format("`{}` contains itself by value",
+                           names::symbol(context.resolution, nominal.symbol).name),
+               Placement::signature);
+    }
+}
+
+}  // namespace
+
+TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placement placement) {
+    std::vector<std::optional<TypeRef>>& typed = context.declared.written[module.index];
+    const SyntaxTree& syntax = tree(context, module);
+
+    // A type to type, the first time with its parts still to do and the second time with them done.
+    struct Step {
+        TypeId type;
+        bool parts_done{};
+    };
+
+    std::vector<Step> work{{.type = type, .parts_done = false}};
+    while (!work.empty()) {
+        const Step step = work.back();
+        work.pop_back();
+        if (typed[step.type.index]) {
+            continue;
+        }
+        const auto& data = syntax.type(step.type).data;
+        const auto* named = std::get_if<NamedType>(&data);
+        const auto* array = std::get_if<ArrayType>(&data);
+        if (!step.parts_done) {
+            work.push_back(Step{.type = step.type, .parts_done = true});
+            if (named != nullptr) {
+                for (const TypeId argument : syntax.list(named->type_args)) {
+                    work.push_back(Step{.type = argument, .parts_done = false});
+                }
+            } else if (array != nullptr) {
+                work.push_back(Step{.type = array->element, .parts_done = false});
+            }
+            continue;
+        }
+        TypeRef result = context.result.types.of(TypeKind::error);
+        if (named != nullptr) {
+            result = named_type(context, module, step.type, *named, placement);
+        } else if (array != nullptr) {
+            result = array_type(context, module, *array, placement);
+        }
+        typed[step.type.index] = result;
+    }
+    return typed[type.index].value_or(context.result.types.of(TypeKind::error));
+}
+
+void declare_types(Context& context) {
+    declare_aliases(context);
+    std::vector<Nominal> nominals;  // in diagnostic order
+    for_each_declaration(context, [&](ModuleId module, DeclId id) {
+        const auto& data = tree(context, module).decl(id).data;
+        if (const auto* fn = std::get_if<FnId>(&data)) {
+            declare_function(context, module, *fn, std::nullopt);
+        } else if (const auto* structure = std::get_if<StructId>(&data)) {
+            declare_struct(context, module, *structure, nominals);
+        } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+            declare_enum(context, module, *enumeration, nominals);
+        } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
+            declare_interface(context, module, *interface);
+        } else if (const auto* impl = std::get_if<ImplId>(&data)) {
+            declare_impl(context, module, *impl);
+        }
+    });
+    report_containment(context, nominals);
+}
+
+void declare_constant_types(Context& context) {
+    for_each_declaration(context, [&](ModuleId module, DeclId id) {
+        const auto* constant = std::get_if<ConstDecl>(&tree(context, module).decl(id).data);
+        if (constant != nullptr && constant->type) {
+            set_type(context, context.queries.declared(module, SymbolKind::constant, id),
+                     type_of_written(context, module, *constant->type, Placement::other));
+        }
+    });
+}
+
+std::optional<TypeRef> declared_type(const Context& context, SymbolId symbol) noexcept {
+    return context.declared.symbols[symbol.index];
+}
+
+std::optional<std::reference_wrapper<const FnTypes>> fn_types(const Context& context,
+                                                              SymbolId function) noexcept {
+    const auto found = context.declared.functions.find(function);
+    if (found == context.declared.functions.end()) {
+        return std::nullopt;
+    }
+    return std::cref(found->second);
+}
+
+std::span<const TypeRef> payload_types(const Context& context, SymbolId enum_case) noexcept {
+    const auto found = context.declared.payloads.find(enum_case);
+    return found == context.declared.payloads.end() ? std::span<const TypeRef>{}
+                                                    : std::span<const TypeRef>{found->second};
+}
+
+}  // namespace nex::analysis::detail

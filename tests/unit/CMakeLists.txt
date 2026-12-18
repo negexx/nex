@@ -41,6 +41,18 @@ function(nex_add_names_test name)
     gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
 
+# Checker tests link nex_analysis, which brings in name resolution. Labels as for the front end
+# tests.
+function(nex_add_analysis_test name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE nex_analysis nex_options GTest::gtest_main)
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
+endfunction()
+
+# The declarations and the exact integers of the checker (slice 5, task 3).
+nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
+nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
+
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)
 nex_add_names_test(module_path_test module_path_test.cpp)

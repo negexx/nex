@@ -20,6 +20,9 @@
 # the run that holds the named file, exactly one diagnostic with that code, of severity error,
 # on line N, at the path <run argument>/<path inside the run> (<CASE> itself for a single file),
 # and nex check exits 1.
+# While slice 5 is incomplete, the run that holds the named file of a case that expects a type,
+# result or constant code (NX04xx, NX05xx, NX07xx) is either clean or gives exactly that one
+# diagnostic in that way. Slice 5 task 13 makes it required.
 # Every other run, and every run of a case that expects ok or another code, is clean: an empty
 # document and exit 0. Each run is made twice and must give the same exit status and
 # byte-identical standard output and standard error, and its JSON document validates. For every
@@ -169,7 +172,11 @@ endif()
 # at the path of that file in that run. named_run stays empty for every other case.
 set(named_run "")
 set(named_path "")
-if(expect_code MATCHES "^NX(010[1-3]|030[1-6])$")
+set(pending_code FALSE)
+if(expect_code MATCHES "^NX0[457][0-9][0-9]$")
+    set(pending_code TRUE)
+endif()
+if(pending_code OR expect_code MATCHES "^NX(010[1-3]|030[1-6])$")
     if(NOT named_file IN_LIST case_files)
         message(FATAL_ERROR "${CASE}: the file '${expect_path}' that its header names is not "
             "one of its files")
@@ -193,14 +200,20 @@ foreach(run IN LISTS runs)
     math(EXPR index "${index} + 1")
     set(stem "${WORK_DIR}/run${index}")
     set(must_report FALSE)
-    set(expect_status 0)
     if(run STREQUAL named_run)
         set(must_report TRUE)
-        set(expect_status 1)
     endif()
 
     run_twice(check_status "${run} (nex check --json)" "${stem}.check"
         "${NEX}" check --json "${run}")
+    # A pending code that is not reported yet: the run is checked as a clean one.
+    if(pending_code AND check_status EQUAL 0)
+        set(must_report FALSE)
+    endif()
+    set(expect_status 0)
+    if(must_report)
+        set(expect_status 1)
+    endif()
     file(READ "${stem}.check.1.stdout" document)
     file(READ "${stem}.check.1.stderr" check_errors)
     if(NOT check_status EQUAL expect_status)

@@ -1,0 +1,95 @@
+// The interner of types and their spelling.
+#include "analysis/analysis.hpp"
+#include "analysis/context.hpp"
+#include "names/resolution.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis {
+
+namespace {
+
+// The name of a kind whose spelling needs nothing but its arguments.
+[[nodiscard]] std::string_view kind_name(TypeKind kind) noexcept {
+    using enum TypeKind;
+    switch (kind) {
+        case error:
+            return "<error>";
+        case handed_off:
+            return "<handed off>";
+        case untyped_integer:
+            return "untyped integer";
+        case untyped_float:
+            return "untyped float";
+        default:
+            break;
+    }
+    const auto found = std::ranges::find(detail::kBuiltinShapes, kind, &detail::BuiltinShape::kind);
+    return found == detail::kBuiltinShapes.end() ? std::string_view{} : found->name;
+}
+
+}  // namespace
+
+TypeRef TypeTable::intern(TypeData data) {
+    const TypeRef next{.index = static_cast<std::uint32_t>(types_.size())};
+    const auto [at, added] = refs_.try_emplace(data, next);
+    if (added) {
+        types_.push_back(std::move(data));
+    }
+    return at->second;
+}
+
+TypeRef TypeTable::of(TypeKind kind) {
+    return intern(TypeData{.kind = kind, .arguments = {}, .length = {}, .symbol = {}});
+}
+
+const TypeData& TypeTable::get(TypeRef type) const noexcept { return types_[type.index]; }
+
+std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) const {
+    std::string spelled;
+    // A type to spell, or text to add. What is pushed last is taken first, so the parts of a type
+    // are pushed from the end.
+    std::vector<std::variant<TypeRef, std::string>> work{type};
+    while (!work.empty()) {
+        const std::variant<TypeRef, std::string> next = std::move(work.back());
+        work.pop_back();
+        if (const auto* text = std::get_if<std::string>(&next)) {
+            spelled += *text;
+            continue;
+        }
+        const TypeData& data = get(*std::get_if<TypeRef>(&next));
+        if (data.kind == TypeKind::array) {
+            // The closing part first, then the element.
+            work.emplace_back(data.length ? std::format("; {}]", *data.length)
+                                          : std::string{"; _]"});
+            work.emplace_back(data.arguments.front());
+            spelled += '[';
+            continue;
+        }
+        const std::string_view name =
+            data.symbol ? std::string_view{names::symbol(resolution, *data.symbol).name}
+                        : kind_name(data.kind);
+        spelled += name;
+        if (data.arguments.empty()) {
+            continue;
+        }
+        spelled += '<';
+        work.emplace_back(std::string{">"});
+        for (const TypeRef argument : data.arguments | std::views::reverse) {
+            work.emplace_back(argument);
+            work.emplace_back(std::string{", "});
+        }
+        work.pop_back();  // no separator before the first argument
+    }
+    return spelled;
+}
+
+}  // namespace nex::analysis
