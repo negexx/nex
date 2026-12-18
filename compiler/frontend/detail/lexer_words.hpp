@@ -20,7 +20,7 @@ struct Word {
 }
 
 // The keywords and the reserved words. Every other name is an ident.
-inline constexpr std::array kWords{
+constexpr std::array kWords{
     word("as", TokenKind::kw_as),
     word("catch", TokenKind::kw_catch),
     word("comptime", TokenKind::kw_comptime),
