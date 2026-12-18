@@ -353,7 +353,7 @@ private:
     [[nodiscard]] Parsed<ExprId> finish_array_literal(std::uint32_t begin,
                                                       std::span<const ArrayElement> elements);
 
-    // Defined in parser.cpp.
+    // Defined in parser_patterns.cpp.
     [[nodiscard]] Parsed<ExprId> parse_match();
     [[nodiscard]] bool take_arm_separator();
     [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
@@ -364,6 +364,8 @@ private:
     [[nodiscard]] Parsed<PatternId> parse_case_pattern(std::uint32_t begin);
     [[nodiscard]] Parsed<Path> parse_context_case_path();
     [[nodiscard]] Parsed<PatternListId> parse_pattern_payload();
+
+    // Defined in parser.cpp.
     [[nodiscard]] Parsed<StmtId> parse_block();
     [[nodiscard]] StmtId finish_block(std::uint32_t begin, std::span<const StmtId> statements);
     [[nodiscard]] bool parse_block_step(Gathered<StmtId>& statements);

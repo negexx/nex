@@ -104,11 +104,12 @@ constexpr std::string_view kSitePrefix = "DepthSite::";
 
 // The parser's files, from the repository root. The grammar files may hold recursive functions and
 // guards. The recovery files are in the call graph and may hold neither.
-constexpr std::array<std::string_view, 8> kGrammarFiles{
-    "compiler/frontend/parser.cpp",        "compiler/frontend/parser.hpp",
-    "compiler/frontend/detail/parser.hpp", "compiler/frontend/detail/parser_state.hpp",
-    "compiler/frontend/parser_items.cpp",  "compiler/frontend/parser_members.cpp",
-    "compiler/frontend/parser_types.cpp",  "compiler/frontend/parser_expressions.cpp",
+constexpr std::array<std::string_view, 9> kGrammarFiles{
+    "compiler/frontend/parser.cpp",          "compiler/frontend/parser.hpp",
+    "compiler/frontend/detail/parser.hpp",   "compiler/frontend/detail/parser_state.hpp",
+    "compiler/frontend/parser_items.cpp",    "compiler/frontend/parser_members.cpp",
+    "compiler/frontend/parser_types.cpp",    "compiler/frontend/parser_expressions.cpp",
+    "compiler/frontend/parser_patterns.cpp",
 };
 constexpr std::array<std::string_view, 2> kRecoveryFiles{
     "compiler/frontend/parser_recovery.cpp",
