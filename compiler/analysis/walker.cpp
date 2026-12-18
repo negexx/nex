@@ -155,7 +155,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
         // An expression body is the value of a return.
         push(*value, result);
         run();
-        require(type_of(*value), result, span_of(*value), kBadReturn);
+        require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
 }
 
@@ -234,18 +234,15 @@ void Walker::require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode c
     }
 }
 
-// error and handed_off go with every type.
+// error and handed_off go with every type. A view is formed only at its sites, through require_at.
 bool Walker::goes_with(TypeRef actual, TypeRef expected) {
     if (actual == expected || is_unknown(kind_of(actual)) || is_unknown(kind_of(expected))) {
         return true;
     }
     const auto [found, added] = accepted_.try_emplace({actual, expected});
     if (added) {
-        Context& context = context_;
-        TypeTable& types = context.result.types;
-        const auto elements = view_elements(types, actual, expected);
-        found->second = compatible(types, actual, expected) ||
-                        (elements && compatible(types, elements->first, elements->second));
+        const Context& context = context_;
+        found->second = compatible(context.result.types, actual, expected);
     }
     return found->second;
 }

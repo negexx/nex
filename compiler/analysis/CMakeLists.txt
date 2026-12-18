@@ -5,6 +5,7 @@
 add_library(nex_analysis STATIC
     aggregates.cpp
     analyze.cpp
+    arrays.cpp
     calls.cpp
     context.cpp
     declarations.cpp

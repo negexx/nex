@@ -171,15 +171,17 @@ std::optional<TypeRef> Walker::shared_expected(ExprId lhs, ExprId rhs,
     if (source == Source::context) {
         return expected;
     }
-    const bool floating = source == Source::floats;
-    if (const std::optional<TypeRef> wanted = taken(expected, floating)) {
+    if (const std::optional<TypeRef> wanted = taken(expected, source == Source::floats)) {
         return wanted;
     }
-    if (floating) {
+    const std::vector<SourceMark>& marks = sources_[body_.module.index];
+    return literal_default(source, marks[lhs.index].wide || marks[rhs.index].wide);
+}
+
+TypeRef Walker::literal_default(Source source, bool wide) {
+    if (source == Source::floats) {
         return of(TypeKind::f64);
     }
-    const std::vector<SourceMark>& marks = sources_[body_.module.index];
-    const bool wide = marks[lhs.index].wide || marks[rhs.index].wide;
     return of(wide ? TypeKind::u64 : TypeKind::i64);
 }
 
@@ -226,7 +228,11 @@ TypeRef Walker::check_operands(const Operation& operation) {
 // with comments and line breaks round it.
 Span Walker::operator_span(ExprId lhs, ExprId rhs, TokenKind token) const {
     const Span before = span_of(lhs);
-    const Span gap{.file = before.file, .begin = before.end, .end = span_of(rhs).begin};
+    return token_in(Span{.file = before.file, .begin = before.end, .end = span_of(rhs).begin},
+                    token);
+}
+
+Span Walker::token_in(Span gap, TokenKind token) const {
     SourceMap map;
     if (const auto file = map.add("operator", std::string{spelling(context_, gap)})) {
         if (const auto lexed = lex(map, *file)) {

@@ -452,14 +452,14 @@ TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
                                          "    _ = first(b, n)\n"
                                          "}\n"),
               (std::vector<Reported>{{"NX0401", "main", 4}}));
-    // Where the parameter is bound to a view already, an owner may still form one, as at a
-    // parameter that is written as a view.
+    // A parameter that is bound to a view is not written as one, so an owner forms none there (a
+    // view type argument is NX0602, which slice 6 checks).
     EXPECT_EQ(type_errors("fn both<T>(a: T, b: T) {}\n"
                           "fn f(v: View<u8>, a: [u8; 4], w: [u16; 4]) {\n"
                           "    both(v, a)\n"
                           "    both(v, w)\n"
                           "}\n"),
-              (std::vector<Reported>{{"NX0401", "main", 4}}));
+              (std::vector<Reported>{{"NX0401", "main", 3}, {"NX0401", "main", 4}}));
 }
 
 TEST(AnalysisGenerics, AGenericBodyCallsItselfAndOthers) {

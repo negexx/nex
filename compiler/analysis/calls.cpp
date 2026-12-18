@@ -212,6 +212,9 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
             return;
         }
         const BuiltinSignature& signature = builtin_signature(receiver, *built_in);
+        if (built_in->name == "get") {
+            require_copy_element(receiver, work.expr);
+        }
         begin_checked_call(work, call,
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
@@ -505,9 +508,10 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
     switch (callee.form) {
         case CallForm::parameters:
-            for (const auto& [argument, param] : std::views::zip(arguments, callee.params)) {
-                require(type_of(argument), seen(param, callee.substituted), span_of(argument),
-                        kTypeMismatch);
+            for (std::size_t at = 0; at < arguments.size(); ++at) {
+                const ExprId argument = arguments[at];
+                require_at(argument, seen(callee.params[at], callee.substituted),
+                           parameter_site(callee.modes, at), span_of(argument), kTypeMismatch);
             }
             break;
         case CallForm::print:
@@ -625,6 +629,7 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
     const FnTypes& signature = types->get();
     return Callee{.form = CallForm::parameters,
                   .params = signature.params,
+                  .modes = signature.modes,
                   .result = signature.throws ? result_type(signature.result, *signature.throws)
                                              : signature.result,
                   .substituted = false,

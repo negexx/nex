@@ -333,7 +333,7 @@ TEST(AnalysisExpressions, BlocksAreWalked) {
     });
 }
 
-// The rules of members, arrays and results come later. Until then they say nothing.
+// What is valid stays silent, and so does what is not typed yet (results).
 TEST(AnalysisExpressions, WhatIsNotTypedYetIsNotReported) {
     expect_rows({
         {.statements = "let a: u8 = 1\nlet b: u8 = a + a", .code = ""},

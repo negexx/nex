@@ -235,4 +235,60 @@ TEST(AnalysisScaling, ManyGenericMethodsOfReceiversThatNameResolutionCannotName)
               std::vector<Reported>{});
 }
 
+// Array literals of many elements and many spreads: each literal is looked at a few times only.
+TEST(AnalysisScaling, AnArrayLiteralOfManyElements) {
+    const std::string zeros = repeated("0, ");
+    EXPECT_EQ(type_errors(std::format("fn g(a: u8) {{\n"
+                                      "    let x: [u8; {}] = [{}]\n"
+                                      "    let y = [{}a]\n"
+                                      "    let z: [u8; {}] = [..y, ..x]\n"
+                                      "    _ = [{}]\n"
+                                      "}}\n",
+                                      kSize, zeros, zeros, 2 * kSize + 1, repeated("[0], "))),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisScaling, ManySpreadsOfAnArray) {
+    EXPECT_EQ(type_errors(std::format("fn g(a: [u8; 2]) {{\n    let x: [u8; {}] = [{}]\n}}\n",
+                                      2 * kSize, repeated("..a, "))),
+              std::vector<Reported>{});
+}
+
+// An alias of an Option of an Option and so on, kSize deep.
+[[nodiscard]] std::string long_type() {
+    std::string aliases{"type A0 = u8\n"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        std::format_to(std::back_inserter(aliases), "type A{} = Option<A{}>\n", at, at - 1);
+    }
+    std::format_to(std::back_inserter(aliases), "type Long = A{}\n", kSize - 1);
+    return aliases;
+}
+
+// A view is formed and refused without a walk of the element type for each.
+TEST(AnalysisScaling, ManyViewsFormedFromALongType) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("{}fn take_view(v: View<Long>) {{}}\n"
+                                         "fn of<T>(v: View<T>) {{}}\n"
+                                         "fn other(v: View<u8>) {{}}\n"
+                                         "fn g(a: [Long; 2], b: Buffer<Long>) {{\n{}{}}}\n",
+                                         long_type(), repeated("    take_view(a)\n    of(b)\n"),
+                                         repeated("    other(a)\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+TEST(AnalysisScaling, ManyIndexesAndSpreadsOfALongType) {
+    EXPECT_EQ(
+        type_errors(std::format("{}fn g(a: [Long; 2]) {{\n{}}}\n", long_type(),
+                                repeated("    _ = a[1..]\n    _ = a[0]\n    _ = [..a, a[0]]\n"))),
+        std::vector<Reported>{});
+}
+
+// Whether the element is Copy is found once.
+TEST(AnalysisScaling, ManyGetsOfALongElement) {
+    EXPECT_EQ(type_errors(std::format("{}fn g(v: View<Long>) {{\n{}}}\n", long_type(),
+                                      repeated("    _ = v.get(0)\n"))),
+              std::vector<Reported>{});
+}
+
 }  // namespace

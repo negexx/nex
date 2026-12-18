@@ -101,8 +101,8 @@ struct Context {
 [[nodiscard]] bool compatible(const TypeTable& types, TypeRef left, TypeRef right);
 
 // The elements of the value and of the view, where the view may be formed from the value: a view of
-// an array or a Buffer, and a ViewMut of a view or a str. Until the sites of a view are typed
-// (spec, Views, arrays and indexing), it is let through at every place.
+// an array or a Buffer, and a ViewMut of a view or a str. Whether the place is a site of a view is
+// the caller's question (Walker::form_view).
 [[nodiscard]] std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types,
                                                                        TypeRef value, TypeRef view);
 

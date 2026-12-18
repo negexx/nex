@@ -387,10 +387,12 @@ struct Nominal {
 [[nodiscard]] FnTypes signature_types(Context& context, ModuleId module,
                                       const FnSignature& signature) {
     FnTypes types{.params = {},
+                  .modes = {},
                   .result = context.result.types.of(TypeKind::void_type),
                   .throws = std::nullopt};
     for (const Param param : tree(context, module).list(signature.params)) {
         types.params.push_back(type_of_written(context, module, param.type, Placement::signature));
+        types.modes.push_back(param.mode);
     }
     if (signature.result) {
         types.result = type_of_written(context, module, *signature.result, Placement::signature);

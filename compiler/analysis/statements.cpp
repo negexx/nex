@@ -72,7 +72,9 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
         return;
     }
     if (annotated) {
-        require(type_of(init), *annotated, span_of(init), kTypeMismatch);
+        // A const is no site of a view.
+        require_at(init, *annotated, constant ? ViewSite::none : ViewSite::value, span_of(init),
+                   kTypeMismatch);
     }
     set_binding(work.stmt, annotated.value_or(type_of(init)));
 }
@@ -122,8 +124,8 @@ void Walker::statement(const StmtWork& work, const Return& value) {
         push(*value.value, body_.result);
         return;
     }
-    require(type_of(*value.value), body_.result, syntax().span(syntax().stmt(work.stmt).span),
-            kBadReturn);
+    require_at(*value.value, body_.result, ViewSite::value,
+               syntax().span(syntax().stmt(work.stmt).span), kBadReturn);
 }
 
 void Walker::statement(const StmtWork& /*work*/, const BlockStmt& block) {

@@ -1,0 +1,455 @@
+// Array literals, indexes and ranges, get, and the places where a view is formed from an owner
+// (slice 5 spec, Views, arrays and indexing; R4 and R5).
+#include "analysis/analysis.hpp"
+#include "analysis/codes.hpp"
+#include "analysis/context.hpp"
+#include "analysis/integer.hpp"
+#include "analysis/walker.hpp"
+#include "frontend/syntax.hpp"
+#include "frontend/token.hpp"
+#include "support/source_map.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <tuple>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis::detail {
+
+namespace {
+
+[[nodiscard]] constexpr bool is_view_kind(TypeKind kind) noexcept {
+    return kind == TypeKind::view || kind == TypeKind::view_mut;
+}
+
+[[nodiscard]] constexpr bool is_untyped_kind(TypeKind kind) noexcept {
+    return kind == TypeKind::untyped_integer || kind == TypeKind::untyped_float;
+}
+
+}  // namespace
+
+// ----- Forming a view -----
+
+void Walker::require_at(ExprId value, TypeRef expected, ViewSite site, Span at,
+                        DiagnosticCode code) {
+    const TypeRef actual = type_of(value);
+    if (!goes_with(actual, expected) && !form_view(value, expected, site)) {
+        report_mismatch(code, at, expected, actual);
+    }
+}
+
+bool Walker::form_view(ExprId value, TypeRef expected, ViewSite site) {
+    if (!may_form(site, kind_of(expected))) {
+        return false;
+    }
+    Context& context = context_;
+    const auto elements = view_elements(context.result.types, type_of(value), expected);
+    if (!elements || !goes_with(elements->first, elements->second)) {
+        return false;
+    }
+    if (std::optional<ExprInfo>& info = tables().expressions[value.index]) {
+        info->converted = expected;
+    }
+    return true;
+}
+
+// ----- Array literals -----
+
+std::optional<TypeRef> Walker::expected_element(std::optional<TypeRef> expected) const {
+    if (!expected) {
+        return std::nullopt;
+    }
+    const TypeKind kind = kind_of(*expected);
+    if (kind == TypeKind::array || is_view_kind(kind)) {
+        return data_of(*expected).arguments.front();
+    }
+    return is_unknown(kind) || is_untyped_kind(kind) ? expected : std::nullopt;
+}
+
+bool Walker::leads_as_literal(ArrayElement element) const {
+    const auto literal_at = [this](ExprId expr) {
+        return std::get_if<ArrayLiteral>(&syntax().expr(without_parentheses(expr)).data);
+    };
+    const ArrayLiteral* literal = literal_at(element.value);
+    if (literal == nullptr) {
+        return false;
+    }
+    const std::span<const ArrayElement> inner = syntax().list(literal->elements);
+    // A spread gives the elements of its literal, so those have to be literals in turn.
+    return element.spread ? std::ranges::any_of(inner,
+                                                [&literal_at](const ArrayElement each) {
+                                                    return literal_at(each.value) != nullptr;
+                                                })
+                          : !inner.empty();
+}
+
+// Elements that have no type of their own and need a context are typed from the first on, so that
+// one mistake is reported once. A literal of literals is not the scalar that literal_element gives,
+// so one of those leads, a float before an integer as there.
+std::optional<ArrayElement> Walker::lead_element(std::span<const ArrayElement> elements) {
+    std::optional<ArrayElement> nested;
+    std::tuple<bool, Source, bool> nested_rank;  // has a type to give, its source, is wide
+    bool needs_context = false;
+    for (const ArrayElement element : elements) {
+        const Source source = source_of(ExprRef{.module = body_.module, .expr = element.value});
+        if (source == Source::itself) {
+            return element;
+        }
+        needs_context = needs_context || source == Source::context;
+        if (leads_as_literal(element)) {
+            const std::tuple rank{source != Source::context, source,
+                                  sources_[body_.module.index][element.value.index].wide};
+            if (!nested || rank > nested_rank) {
+                nested = element;
+                nested_rank = rank;
+            }
+        }
+    }
+    if (nested) {
+        return nested;
+    }
+    return needs_context ? std::optional{elements.front()} : std::nullopt;
+}
+
+TypeRef Walker::literal_element(std::span<const ArrayElement> elements) {
+    Source source = Source::integers;
+    bool wide = false;
+    for (const ArrayElement element : elements) {
+        source =
+            std::max(source, source_of(ExprRef{.module = body_.module, .expr = element.value}));
+        wide = wide || sources_[body_.module.index][element.value.index].wide;
+    }
+    return literal_default(source, wide);
+}
+
+TypeRef Walker::any_length(TypeRef element) {
+    Context& context = context_;
+    return context.result.types.intern(
+        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = {}, .symbol = {}});
+}
+
+// A spread is asked for an array of the element, of any length. The last one pushed runs first.
+void Walker::push_elements(std::span<const ArrayElement> elements, TypeRef element) {
+    const TypeKind kind = kind_of(element);
+    std::optional<TypeRef> spread;
+    for (const ArrayElement each : elements | std::views::reverse) {
+        if (!each.spread) {
+            push(each.value, element);
+            continue;
+        }
+        if (!spread) {
+            spread = is_unknown(kind) || is_untyped_kind(kind) ? element : any_length(element);
+        }
+        push(each.value, spread);
+    }
+}
+
+// The steps: 1 finishes a literal whose element was known from the start, 2 follows the element
+// that leads, and 3 finishes that one.
+void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
+    const std::span<const ArrayElement> elements = syntax().list(literal.elements);
+    std::optional<TypeRef> element = expected_element(work.expected);
+    if (work.step == 0) {
+        if (!element) {
+            if (elements.empty()) {
+                report(kCannotInfer, span_of(work.expr),
+                       "`[]` needs an expected array or view type");
+                set_type(work.expr, of(TypeKind::error));
+                return;
+            }
+            std::vector<ExprId> values;
+            values.reserve(elements.size());
+            for (const ArrayElement each : elements) {
+                values.push_back(each.value);
+            }
+            if (awaits_sources(Work{work}, values)) {
+                return;
+            }
+            if (const std::optional<ArrayElement> lead = lead_element(elements)) {
+                work_.emplace_back(
+                    ExprWork{.expr = work.expr, .step = 2, .expected = work.expected});
+                push(lead->value);
+                return;
+            }
+            element = literal_element(elements);
+        }
+        resume(work);
+        push_elements(elements, *element);
+        return;
+    }
+    if (!element) {
+        const std::optional<ArrayElement> lead = lead_element(elements);
+        if (!lead) {
+            element = literal_element(elements);
+        } else {
+            element = type_of(lead->value);
+            const TypeKind kind = kind_of(*element);
+            if (lead->spread && kind == TypeKind::array) {
+                element = data_of(*element).arguments.front();
+            } else if (lead->spread && !is_unknown(kind)) {
+                element = of(TypeKind::error);  // no array, which array_of reports
+            }
+        }
+    }
+    if (work.step == 2) {
+        resume(work);
+        push_elements(elements, *element);  // the one that leads is typed already
+        return;
+    }
+    set_type(work.expr, array_of(work.expr, elements, *element));
+}
+
+// R5: a spread takes a fixed array and adds its length. The length of a literal does not depend on
+// what is expected of it, so the place that expects another reports that.
+TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements, TypeRef element) {
+    std::uint64_t length = 0;
+    bool counted = true;
+    bool overflowed = false;
+    bool failed = false;
+    const auto add = [&length, &overflowed](std::uint64_t more) {
+        overflowed = overflowed || more > std::numeric_limits<std::uint64_t>::max() - length;
+        length += more;
+    };
+    for (const ArrayElement each : elements) {
+        const TypeRef type = type_of(each.value);
+        if (!each.spread) {
+            require(type, element, span_of(each.value), kTypeMismatch);
+            add(1);
+            continue;
+        }
+        const TypeData& data = data_of(type);
+        if (data.kind == TypeKind::array) {
+            require(data.arguments.front(), element, span_of(each.value), kTypeMismatch);
+            if (data.length) {
+                add(*data.length);
+            } else {
+                counted = false;
+                hand_off(span_of(each.value), HandoffReason::unfixed_parameter);
+            }
+        } else if (data.kind == TypeKind::handed_off) {
+            counted = false;
+        } else {
+            failed = true;
+            if (data.kind != TypeKind::error) {
+                report(kTypeMismatch, span_of(each.value),
+                       std::format("a spread takes a fixed array, not `{}`", spell(type)));
+            }
+        }
+    }
+    // An untyped array of constants has no type yet; constant evaluation gives it one at each use.
+    const TypeKind kind = kind_of(element);
+    if (failed || kind == TypeKind::error || is_untyped_kind(kind)) {
+        return of(TypeKind::error);
+    }
+    if (!counted) {
+        return of(TypeKind::handed_off);
+    }
+    if (overflowed) {
+        report(kConstantOverflow, span_of(literal), "the array length does not fit `usize`");
+        return of(TypeKind::error);
+    }
+    Context& context = context_;
+    return context.result.types.intern(
+        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = length, .symbol = {}});
+}
+
+// ----- Indexes and ranges -----
+
+// What is expected is asked of a base that has no type of its own, such as a literal: an index asks
+// it for elements of that type, and a range for the elements of the view that is expected. A base
+// whose elements have a type is asked for nothing, so that each of them is not reported.
+void Walker::expression(const ExprWork& work, const Index& index) {
+    const Subscript& subscript = index.subscript;
+    if (work.step == 0) {
+        if (work.expected && awaits_sources(Work{work}, std::array{index.base})) {
+            return;
+        }
+        std::optional<TypeRef> base;
+        if (work.expected && !synthesizes(index.base)) {
+            const TypeKind kind = kind_of(*work.expected);
+            if (subscript.is_range && is_view_kind(kind)) {
+                base = any_length(data_of(*work.expected).arguments.front());
+            } else if (!subscript.is_range && !is_view_kind(kind) && kind != TypeKind::void_type) {
+                base = any_length(*work.expected);
+            }
+        }
+        resume(work);
+        if (subscript.upper) {
+            push(*subscript.upper, of(TypeKind::usize));
+        }
+        if (subscript.lower) {
+            push(*subscript.lower, of(TypeKind::usize));
+        }
+        push(index.base, base);
+        return;
+    }
+    set_type(work.expr, index_type(work.expr, index));
+}
+
+TypeRef Walker::index_type(ExprId expr, const Index& index) {
+    const TypeRef base = type_of(index.base);
+    const TypeData& data = data_of(base);
+    const bool range = index.subscript.is_range;
+    const auto refuse = [&] {
+        const Span before = span_of(index.base);
+        const std::optional<ExprId> bound =
+            index.subscript.lower ? index.subscript.lower : index.subscript.upper;
+        const std::uint32_t end = bound ? span_of(*bound).begin : span_of(expr).end;
+        const Span gap{.file = before.file, .begin = before.end, .end = end};
+        report(kBadOperand, token_in(gap, TokenKind::l_bracket),
+               std::format("`{}` cannot be indexed", spell(base)));
+        return of(TypeKind::error);
+    };
+    switch (data.kind) {
+        case TypeKind::error:
+        case TypeKind::handed_off:
+            return base;
+        case TypeKind::generic_param:
+            hand_off(span_of(expr), HandoffReason::generic_operation);
+            return of(TypeKind::handed_off);
+        case TypeKind::str:
+            if (!range) {
+                return refuse();  // R5
+            }
+            check_bounds(base, index);
+            return base;
+        case TypeKind::array:
+        case TypeKind::buffer:
+        case TypeKind::view:
+        case TypeKind::view_mut:
+            break;
+        default:
+            return refuse();
+    }
+    check_bounds(base, index);
+    if (!range) {
+        return data.arguments.front();
+    }
+    if (data.kind == TypeKind::view_mut) {
+        return base;  // slice 8 rejects one from a read parameter
+    }
+    Context& context = context_;
+    return context.result.types.intern(TypeData{
+        .kind = TypeKind::view, .arguments = {data.arguments.front()}, .length = {}, .symbol = {}});
+}
+
+// Every bound is a usize. Constant ones of a fixed array are within it and, from the start, in
+// order. At most one of those is reported for a subscript.
+void Walker::check_bounds(TypeRef base, const Index& index) {
+    const Subscript& subscript = index.subscript;
+    for (const std::optional<ExprId>& bound : {subscript.lower, subscript.upper}) {
+        if (bound && !goes_with(type_of(*bound), of(TypeKind::usize))) {
+            report(
+                kBadIndex, span_of(*bound),
+                std::format("an index or a bound is a `usize`, not `{}`", spell(type_of(*bound))));
+        }
+    }
+    const TypeData& data = data_of(base);
+    if (data.kind != TypeKind::array || !data.length) {
+        return;
+    }
+    const std::uint64_t length = *data.length;
+    const auto lower = constant_bound(subscript.lower, subscript.lower_from_end);
+    const auto upper = constant_bound(subscript.upper, subscript.upper_from_end);
+    const auto outside = [&](ExprId at) {
+        report(kBadIndex, span_of(at), std::format("outside an array of length {}", length));
+    };
+    if (!subscript.is_range) {
+        if (lower && *lower >= length) {
+            outside(*subscript.lower);
+        }
+    } else if (lower && *lower > length) {
+        outside(*subscript.lower);
+    } else if (upper && *upper > length) {
+        outside(*subscript.upper);
+    } else if (lower && upper && *lower > *upper) {
+        report(kBadIndex, span_of(*subscript.lower),
+               std::format("the range starts at {} and ends at {}", *lower, *upper));
+    }
+}
+
+std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
+                                                    bool from_end) const {
+    if (!bound || from_end) {
+        return std::nullopt;
+    }
+    const std::optional<ExprInfo>& info =
+        context_.get().result.modules[body_.module.index].expressions[bound->index];
+    if (!info || kind_of(info->type) != TypeKind::usize) {
+        return std::nullopt;
+    }
+    const ExprId inner = without_parentheses(*bound);
+    const auto* literal = std::get_if<Literal>(&syntax().expr(inner).data);
+    if (literal == nullptr || literal->kind != LiteralKind::integer) {
+        return std::nullopt;
+    }
+    const auto value = ExactInteger::parse(spelling(context_, span_of(inner)));
+    return value ? value->as_unsigned() : std::nullopt;
+}
+
+// ----- Copy types -----
+
+bool Walker::is_copy(TypeRef type) {
+    const auto [known, added] = copy_.try_emplace(type, true);
+    if (!added) {
+        return known->second;
+    }
+    std::vector<TypeRef> stack{type};
+    std::set<TypeRef> seen;  // a type shares its parts
+    while (known->second && !stack.empty()) {
+        const TypeRef part = stack.back();
+        stack.pop_back();
+        if (!seen.insert(part).second) {
+            continue;
+        }
+        const TypeData& data = data_of(part);
+        switch (data.kind) {
+            case TypeKind::view_mut:
+            case TypeKind::array:
+            case TypeKind::buffer:
+            case TypeKind::string:
+            case TypeKind::file:
+            case TypeKind::structure:  // no struct is Copy until @derive(Copy) exists
+                known->second = false;
+                break;
+            case TypeKind::enumeration:
+                known->second = data.symbol && payload_free(*data.symbol);
+                break;
+            case TypeKind::option:
+            case TypeKind::result:
+                stack.insert(stack.end(), data.arguments.begin(), data.arguments.end());
+                break;
+            default:
+                break;  // the scalars, void, str, View, the error types and what is not known
+        }
+    }
+    return known->second;
+}
+
+void Walker::require_copy_element(TypeRef receiver, ExprId call) {
+    const std::vector<TypeRef>& arguments = data_of(receiver).arguments;
+    if (arguments.empty()) {
+        return;
+    }
+    const TypeRef element = arguments.front();
+    const TypeKind kind = kind_of(element);
+    if (!is_copy(element)) {
+        report(kTypeMismatch, span_of(call),
+               std::format("`get` needs a `Copy` element, and `{}` is not", spell(element)));
+    } else if (kind == TypeKind::generic_param ||
+               ((kind == TypeKind::option || kind == TypeKind::result) &&
+                mentions_generic(element))) {
+        hand_off(span_of(call), HandoffReason::generic_operation);
+    }
+}
+
+}  // namespace nex::analysis::detail

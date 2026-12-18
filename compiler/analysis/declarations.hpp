@@ -21,8 +21,9 @@ enum class Placement : std::uint8_t;
 
 // The signature of a function or method that has a body.
 struct FnTypes {
-    std::vector<TypeRef> params;  // in the order written
-    TypeRef result;               // void when no result is written
+    std::vector<TypeRef> params;    // in the order written
+    std::vector<AccessMode> modes;  // of the parameters
+    TypeRef result;                 // void when no result is written
     std::optional<TypeRef> throws;
 };
 

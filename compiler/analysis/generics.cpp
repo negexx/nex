@@ -255,26 +255,17 @@ bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) 
     return fits;
 }
 
-bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side) {
+bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, ViewSite site) {
     Context& context = context_;
     const GenericSignature& signature = into.signature;
     std::vector<std::pair<TypeRef, TypeRef>> stack{{pattern, value}};
-    // A parameter that is bound to a view already takes what may form that view, as a parameter
-    // that is written as a view does.
-    if (side == Side::argument && is_own(signature, pattern)) {
-        const std::optional<Bound> bound = bound_to(into, pattern);
-        if (bound && !bound->tentative) {
-            const auto elements = view_elements(context.result.types, value, bound->type);
-            if (elements && compatible(context.result.types, elements->first, elements->second)) {
-                return true;
-            }
-        }
-    }
     // A view that is formed where the whole argument or the whole result stands: the elements are
-    // matched.
+    // matched. An argument forms one only at a site of a view.
     if (side == Side::argument) {
-        if (const auto elements = view_elements(context.result.types, value, pattern)) {
-            stack = {{elements->second, elements->first}};
+        if (may_form(site, kind_of(pattern))) {
+            if (const auto elements = view_elements(context.result.types, value, pattern)) {
+                stack = {{elements->second, elements->first}};
+            }
         }
     } else if (const auto elements = view_elements(context.result.types, pattern, value)) {
         stack = {{elements->first, elements->second}};
@@ -306,7 +297,7 @@ bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side) {
             continue;
         }
         if (expected.kind != actual.kind || expected.symbol != actual.symbol ||
-            expected.length != actual.length ||
+            (expected.length != actual.length && actual.length) ||
             expected.arguments.size() != actual.arguments.size()) {
             fits = fits && is_unknown(expected.kind);
             continue;
@@ -435,9 +426,10 @@ void Walker::continue_generic_call(const ExprWork& work, const Call& call) {
         const std::uint32_t last = inference.pending[inference.typed - 1];
         const TypeRef parameter = callee.params[last];
         const TypeRef value = type_of(arguments[last]);
-        const auto [found, added] = matched_.try_emplace({inference.state, parameter, value});
+        const ViewSite site = parameter_site(callee.modes, last);
+        const auto [found, added] = matched_.try_emplace({inference.state, parameter, value, site});
         if (added) {
-            const bool fits = unify(inference, parameter, value, Side::argument);
+            const bool fits = unify(inference, parameter, value, Side::argument, site);
             if (!inference.added.empty()) {
                 commit(inference);
             }
@@ -479,7 +471,8 @@ void Walker::solve(const ExprWork& work, const Call& call, Inference& inference,
     Solution& solution = found->second;
     if (added) {
         for (const auto& [position, type] : found->first.arguments) {
-            if (!unify(inference, callee.params[position], type, Side::argument)) {
+            if (!unify(inference, callee.params[position], type, Side::argument,
+                       parameter_site(callee.modes, position))) {
                 solution.mismatched.push_back(position);
             }
         }
@@ -521,23 +514,34 @@ std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef para
     return found->second.type;
 }
 
-void Walker::report_argument(const Inference& inference, TypeRef parameter, ExprId argument) {
-    const auto [found, added] = reported_.try_emplace({inference.state, parameter});
+TypeRef Walker::with_bound(const Inference& inference, TypeRef parameter) {
+    const auto [found, added] = substituted_.try_emplace({inference.state, parameter});
     if (added) {
         found->second = substitute(inference, parameter, Unbound::kept);
     }
-    report_mismatch(kTypeMismatch, span_of(argument), found->second, type_of(argument));
+    return found->second;
 }
 
+void Walker::report_argument(const Inference& inference, TypeRef parameter, ExprId argument) {
+    report_mismatch(kTypeMismatch, span_of(argument), with_bound(inference, parameter),
+                    type_of(argument));
+}
+
+// A parameter that is written as a view has its elements matched already, so here the view that the
+// argument forms is only recorded.
 void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
     Inference& inference = inferences_.back();
     const Callee& callee = calls_.back();
     const GenericSignature& signature = inference.signature;
     const auto arguments = syntax().list(call.args);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
+        const ExprId argument = arguments[at];
+        const ViewSite site = parameter_site(callee.modes, at);
         if (!signature.generic[at]) {
-            require(type_of(arguments[at]), seen(callee.params[at], callee.substituted),
-                    span_of(arguments[at]), kTypeMismatch);
+            require_at(argument, seen(callee.params[at], callee.substituted), site,
+                       span_of(argument), kTypeMismatch);
+        } else if (may_form(site, kind_of(callee.params[at]))) {
+            form_view(argument, with_bound(inference, callee.params[at]), site);
         }
     }
     set_type(work.expr, generic_result(inference, callee.result));

@@ -63,6 +63,8 @@ nex_add_analysis_test(analysis_expressions_test analysis_expressions_test.cpp)
 unset(nex_frontend_test_labels)
 # Generic calls and the handoffs to slice 6 (slice 5, task 7).
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
+# Arrays, views and indexing (slice 5, task 8).
+nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout.
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)

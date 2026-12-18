@@ -6,9 +6,9 @@
 // walker.cpp has the stack, the bodies and the shared checks, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
 // the calls and conversions, generics.cpp the inference of generic calls, aggregates.cpp members,
-// cases and struct literals and statements.cpp the statements. A node kind with no function of its
-// own gets the error type, or does nothing as a statement, and its parts are not walked. Internal
-// to nex_analysis.
+// cases and struct literals, arrays.cpp array literals, indexes and the forming of views and
+// statements.cpp the statements. A node kind with no function of its own gets the error type, or
+// does nothing as a statement, and its parts are not walked. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -134,6 +134,39 @@ enum class CallForm : std::uint8_t {
     expect_error,  // a Result, and then a value of its error type
 };
 
+// The places where a view can be formed from an owner, and what view each forms (spec, Views,
+// arrays and indexing).
+enum class ViewSite : std::uint8_t {
+    none,
+    read_parameter,  // an argument of a read parameter: a View
+    edit_parameter,  // an argument of an edit parameter: a ViewMut
+    value,           // a let or var initializer, or a returned value: either
+};
+
+[[nodiscard]] constexpr bool may_form(ViewSite site, TypeKind view) noexcept {
+    switch (site) {
+        case ViewSite::read_parameter:
+            return view == TypeKind::view;
+        case ViewSite::edit_parameter:
+            return view == TypeKind::view_mut;
+        case ViewSite::value:
+            return view == TypeKind::view || view == TypeKind::view_mut;
+        case ViewSite::none:
+            break;
+    }
+    return false;
+}
+
+// The site of the argument at a position. A take parameter forms no view, and neither does what has
+// no declared modes: a case, or a built-in function or method, whose view parameters are take ones.
+[[nodiscard]] inline ViewSite parameter_site(std::span<const AccessMode> modes,
+                                             std::size_t at) noexcept {
+    if (at >= modes.size() || modes[at] == AccessMode::take) {
+        return ViewSite::none;
+    }
+    return modes[at] == AccessMode::edit ? ViewSite::edit_parameter : ViewSite::read_parameter;
+}
+
 // The segment at a position of a path.
 [[nodiscard]] inline Span segment_at(const SegmentList& segments, std::size_t index) noexcept {
     return segments[static_cast<std::ptrdiff_t>(index)];
@@ -241,6 +274,8 @@ struct Callee {
     // Of CallForm::parameters: the parameters or the payload. A view of storage that does not move,
     // so that a call costs no more for a long list.
     std::span<const TypeRef> params;
+    // Of a declared function or method, the access modes of its parameters.
+    std::span<const AccessMode> modes{};
     TypeRef result;  // Result<T, E> for a function that throws
     // The generic parameters of the receiver's type are not substituted: a parameter that mentions
     // one is handed off.
@@ -312,6 +347,11 @@ private:
     // D1 and D2: reports the code at the span when a value of actual cannot be where expected is
     // asked for. error and handed_off go with every type.
     void require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode code);
+    // require() at a place that can form a view from the value, which then records it (arrays.cpp).
+    void require_at(ExprId value, TypeRef expected, ViewSite site, Span at, DiagnosticCode code);
+    // Records the view that is formed from an owner for a place of the expected type; false where
+    // none is formed there.
+    bool form_view(ExprId value, TypeRef expected, ViewSite site);
     void report(DiagnosticCode code, Span at, std::string message);
     // NX0401 and the like, "expected `A`, found `B`": spelled once for each pair of types.
     void report_mismatch(DiagnosticCode code, Span at, TypeRef expected, TypeRef actual);
@@ -395,6 +435,36 @@ private:
     [[nodiscard]] TypeRef integer_type(Span at, std::string_view text, bool negated,
                                        std::optional<TypeRef> expected);
 
+    // Array literals, indexes and ranges, and the views that are formed (arrays.cpp).
+    void expression(const ExprWork& work, const ArrayLiteral& literal);
+    void expression(const ExprWork& work, const Index& index);
+    // What the expected type says of the elements of a literal: the element of an array or a view,
+    // and what is not known as it is.
+    [[nodiscard]] std::optional<TypeRef> expected_element(std::optional<TypeRef> expected) const;
+    // Whether the element is a literal whose type says more than its source: a literal of literals.
+    [[nodiscard]] bool leads_as_literal(ArrayElement element) const;
+    // The element whose type the others take when nothing is expected of them; nullopt where
+    // literals and untyped constants alone give it.
+    [[nodiscard]] std::optional<ArrayElement> lead_element(std::span<const ArrayElement> elements);
+    // The one type of elements that are literals and untyped constants alone (R1).
+    [[nodiscard]] TypeRef literal_element(std::span<const ArrayElement> elements);
+    void push_elements(std::span<const ArrayElement> elements, TypeRef element);
+    // The type of a literal whose elements are typed, each checked against the element.
+    [[nodiscard]] TypeRef array_of(ExprId literal, std::span<const ArrayElement> elements,
+                                   TypeRef element);
+    // [element; _], an array of any length, which is what a spread is asked for.
+    [[nodiscard]] TypeRef any_length(TypeRef element);
+    // The type of an index or a range, whose base and bounds are typed.
+    [[nodiscard]] TypeRef index_type(ExprId expr, const Index& index);
+    void check_bounds(TypeRef base, const Index& index);
+    // The value of a bound that is constant: an integer literal.
+    [[nodiscard]] std::optional<std::uint64_t> constant_bound(std::optional<ExprId> bound,
+                                                              bool from_end) const;
+    // Reference, Copy types. What is not known here counts as Copy. Iterative.
+    [[nodiscard]] bool is_copy(TypeRef type);
+    // get needs a Copy element (NX0401); one that is a type parameter is left to slice 6.
+    void require_copy_element(TypeRef receiver, ExprId call);
+
     // Operators and what a condition takes (operators.cpp).
     void expression(const ExprWork& work, const Unary& unary);
     void expression(const ExprWork& work, const Binary& binary);
@@ -405,9 +475,13 @@ private:
     // expected is the type that is asked of them.
     [[nodiscard]] std::optional<TypeRef> shared_expected(ExprId lhs, ExprId rhs,
                                                          std::optional<TypeRef> expected);
+    // What literals and untyped constants take together where nothing is expected (R1).
+    [[nodiscard]] TypeRef literal_default(Source source, bool wide);
     // Checks the typed operands of an arithmetic operator or a comparison: their one type, or
     // error or handed_off where there is none to check.
     TypeRef check_operands(const Operation& operation);
+    // The span of the first token of that kind in a gap between two nodes, else the gap.
+    [[nodiscard]] Span token_in(Span gap, TokenKind token) const;
     // The span of the operator that stands between two operands.
     [[nodiscard]] Span operator_span(ExprId lhs, ExprId rhs, TokenKind token) const;
     void require_condition(ExprId expr);
@@ -468,7 +542,9 @@ private:
     void commit(Inference& inference);
     // Binds the parameters that pattern mentions to what stands at their places in value. False
     // where value cannot be of pattern. error and handed_off go with every type.
-    [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side);
+    // site is where the argument stands, which decides whether a view may be formed from it.
+    [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side,
+                             ViewSite site = ViewSite::none);
     [[nodiscard]] bool bind(Inference& into, TypeRef parameter, TypeRef value, Side side);
     // The type with what is bound in the place of each parameter. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
@@ -482,6 +558,8 @@ private:
     // What is asked of an argument that has no type of its own.
     [[nodiscard]] std::optional<TypeRef> asked_of(const Inference& inference, TypeRef parameter,
                                                   ExprId argument);
+    // The parameter with what is bound in it, once for each state.
+    [[nodiscard]] TypeRef with_bound(const Inference& inference, TypeRef parameter);
     void report_argument(const Inference& inference, TypeRef parameter, ExprId argument);
     void finish_generic_call(const ExprWork& work, const Call& call);
     [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared);
@@ -576,12 +654,13 @@ private:
     std::map<SolutionKey, Solution> solutions_;
     BindingVersions versions_;
     std::vector<BindingState> states_{{}};  // the first binds nothing
-    std::map<std::tuple<std::uint32_t, TypeRef, TypeRef>, Matched> matched_;  // by state,
-                                                                              // parameter, value
-    std::map<std::pair<std::uint32_t, TypeRef>, Asked> asked_;       // by state and parameter
-    std::map<std::pair<std::uint32_t, TypeRef>, TypeRef> reported_;  // as asked_, for a message
-    std::map<std::uint32_t, TypeRef> results_;                       // by the last state
-    std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;           // of goes_with
+    // By state, parameter, value and whether a view may be formed there.
+    std::map<std::tuple<std::uint32_t, TypeRef, TypeRef, ViewSite>, Matched> matched_;
+    std::map<std::pair<std::uint32_t, TypeRef>, Asked> asked_;          // by state and parameter
+    std::map<std::pair<std::uint32_t, TypeRef>, TypeRef> substituted_;  // as asked_
+    std::map<std::uint32_t, TypeRef> results_;                          // by the last state
+    std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;              // of goes_with
+    std::map<TypeRef, bool> copy_;                                      // of is_copy
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;

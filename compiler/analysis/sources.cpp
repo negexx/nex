@@ -202,6 +202,8 @@ Shape Walker::shape_of(ExprRef at) {
         for (const ArrayElement element : syntax_tree.list(array->elements)) {
             shape.parts.push_back(part(element.value));
         }
+    } else if (const auto* index = std::get_if<Index>(&data)) {
+        shape.parts = {part(index->base)};  // an element of a literal has the source of the literal
     } else if (std::holds_alternative<ContextCase>(data)) {
         shape.base = Source::context;
     } else if (const auto* call = std::get_if<Call>(&data)) {
