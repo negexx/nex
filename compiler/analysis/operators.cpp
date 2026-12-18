@@ -5,7 +5,6 @@
 #include "analysis/context.hpp"
 #include "analysis/literals.hpp"
 #include "analysis/walker.hpp"
-#include "frontend/lexer.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "support/source_map.hpp"
@@ -228,23 +227,8 @@ TypeRef Walker::check_operands(const Operation& operation) {
 // with comments and line breaks round it.
 Span Walker::operator_span(ExprId lhs, ExprId rhs, TokenKind token) const {
     const Span before = span_of(lhs);
-    return token_in(Span{.file = before.file, .begin = before.end, .end = span_of(rhs).begin},
-                    token);
-}
-
-Span Walker::token_in(Span gap, TokenKind token) const {
-    SourceMap map;
-    if (const auto file = map.add("operator", std::string{spelling(context_, gap)})) {
-        if (const auto lexed = lex(map, *file)) {
-            const auto found = std::ranges::find(lexed->tokens, token, &Token::kind);
-            if (found != lexed->tokens.end()) {
-                return Span{.file = gap.file,
-                            .begin = gap.begin + found->begin,
-                            .end = gap.begin + found->end};
-            }
-        }
-    }
-    return gap;
+    return token_in(
+        context_, Span{.file = before.file, .begin = before.end, .end = span_of(rhs).begin}, token);
 }
 
 // The condition of an if and the operands of !, && and || are bool.

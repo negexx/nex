@@ -68,17 +68,13 @@ bool Walker::awaits_sources(const Work& work, std::span<const ExprId> roots) {
 
 // The stack is kept while what it waits for is typed, so no part is looked at again from the root.
 void Walker::step(SourcesWork& work) {
-    const std::optional<SourceWait> wait = find_sources(work.stack, true);
+    const std::optional<ExprId> wait = find_sources(work.stack, true);
     if (!wait) {
         return;
     }
     work_.emplace_back(std::move(work));
-    if (const auto* receiver = std::get_if<ExprId>(&*wait)) {
-        sources_[body_.module.index][receiver->index].waited = true;
-        push(*receiver);
-    } else {
-        enter_constant(std::get<names::SymbolId>(*wait));
-    }
+    sources_[body_.module.index][wait->index].waited = true;
+    push(*wait);
 }
 
 bool Walker::synthesizes(ExprId expr) {
@@ -102,7 +98,7 @@ Source Walker::source_of(ExprRef root) {
     return sources_[root.module.index][root.expr.index].source.value_or(Source::itself);
 }
 
-std::optional<SourceWait> Walker::find_sources(std::vector<ExprRef>& stack, bool wait) {
+std::optional<ExprId> Walker::find_sources(std::vector<ExprRef>& stack, bool wait) {
     const auto mark_of = [this](ExprRef at) -> SourceMark& {
         return sources_[at.module.index][at.expr.index];
     };
@@ -156,7 +152,7 @@ std::optional<SourceWait> Walker::find_sources(std::vector<ExprRef>& stack, bool
             }
         }
         mark.source = source;
-        mark.wide = wide && !shape.negated;
+        mark.wide = shape.constant_wide.value_or(wide) && !shape.negated;
         mark.array = array;
         stack.pop_back();
     }
@@ -272,12 +268,10 @@ Shape Walker::shape_of(ExprRef at) {
                 shape.base = Source::context;
             } else if (const std::optional<ExprRef> init = unannotated_initializer(*named)) {
                 shape.parts = {*init};
-                // A constant of another module is typed there first, where the receivers in its
-                // initializer can be, whatever the order of the modules.
                 const auto constant = id_at(syntax_tree.list(path->path.segments).back());
-                if (constant && init->module != body_.module &&
-                    !declared_type(context, *constant) && !open_constants_[constant->index]) {
-                    shape.waits = *constant;
+                if (const auto value = constant.and_then(
+                        [this](names::SymbolId id) { return evaluator_.value_of(id); })) {
+                    shape.constant_wide = evaluator_.is_wide(*value);
                 }
             }
         }
@@ -296,7 +290,7 @@ std::optional<names::SymbolId> Walker::method_named(TypeRef receiver, std::strin
 }
 
 // Only a receiver in the module of the body can be typed here. One in another module is in the
-// initializer of a constant, which is typed there before its sources are asked for.
+// initializer of a constant, which is typed before any use of it.
 std::optional<names::SymbolId> Walker::called_function(names::ModuleId module, ExprId callee,
                                                        Shape& shape) {
     const Context& context = context_;
@@ -344,10 +338,7 @@ std::optional<names::SymbolId> Walker::called_function(names::ModuleId module, E
         return std::nullopt;
     }
     if (!type) {
-        if (named.kind == SymbolKind::constant && !open_constants_[value->index]) {
-            shape.waits = *value;
-        }
-        return std::nullopt;
+        return std::nullopt;  // a constant of a cycle, or a local
     }
     for (std::size_t at = *head + 1; at + 1 < segments.size(); ++at) {
         const std::optional<FoundMember> found =

@@ -52,6 +52,9 @@ void Walker::statement(const StmtWork& work, const ConstStmt& constant) {
 
 void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId init, bool constant) {
     Context& context = context_;
+    if (work.step == 0 && written && awaits_lengths(work, *written)) {
+        return;
+    }
     const std::optional<TypeRef> annotated = written.transform([&](TypeId type) {
         return type_of_written(context, body_.module, type, Placement::other);
     });
@@ -69,14 +72,35 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
                    "the literals here have no type of their own, so the binding needs one");
             expected = of(TypeKind::error);
         }
-        resume(work);
+        resume(StmtWork{.stmt = work.stmt, .step = 0, .reports = context.reports.size()});
         push(init, expected, site);
         return;
     }
     if (annotated) {
         require_at(init, *annotated, site, span_of(init), kTypeMismatch);
     }
-    set_binding(work.stmt, annotated.value_or(type_of(init)));
+    const TypeRef type = annotated.value_or(type_of(init));
+    set_binding(work.stmt, type);
+    const auto local = context.queries.declared(body_.module, names::SymbolKind::local, work.stmt);
+    if (constant && local) {
+        // One with a mistake has no value, so that the mistake is reported once.
+        evaluator_.define(*local, work.reports == context.reports.size()
+                                      ? evaluator_.evaluate(body_.module, init, type)
+                                      : std::nullopt);
+    }
+}
+
+void Walker::statement(const StmtWork& work, const ComptimeAssert& asserted) {
+    Context& context = context_;
+    if (work.step == 0) {
+        resume(StmtWork{.stmt = work.stmt, .step = 0, .reports = context.reports.size()});
+        push(asserted.condition, of(TypeKind::boolean));
+        return;
+    }
+    require_condition(asserted.condition);
+    if (work.reports == context.reports.size()) {
+        verify_assert(asserted.condition, syntax().span(syntax().stmt(work.stmt).span));
+    }
 }
 
 void Walker::set_binding(StmtId stmt, TypeRef type) {

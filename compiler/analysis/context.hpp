@@ -5,6 +5,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/declarations.hpp"
 #include "frontend/syntax.hpp"
+#include "frontend/token.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
@@ -17,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -69,6 +71,14 @@ struct Report {
     std::optional<std::reference_wrapper<const std::string>> shared{};
 };
 
+// An evaluated length in a signature, and the declaration that holds it, by its place among the
+// declarations of the package.
+struct SignatureLength {
+    std::uint32_t item{};
+    names::ModuleId module;
+    ExprId length;
+};
+
 // It refers to the map, the package and the resolution, which must outlive it.
 struct Context {
     std::reference_wrapper<const SourceMap> map;
@@ -81,6 +91,12 @@ struct Context {
     std::vector<Report> reports;  // in the order found
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches{};
+    // Evaluates an array length that is not a literal, which needs the walk of the bodies.
+    std::function<std::optional<std::uint64_t>(names::ModuleId, ExprId, Placement)>
+        computed_length{};
+    // The declaration with such lengths that is being declared, and the lengths that are found.
+    std::optional<std::uint32_t> declaring{};
+    std::vector<SignatureLength> signature_lengths{};
 };
 
 // A context whose result has an empty table for each module.
@@ -90,6 +106,16 @@ struct Context {
 [[nodiscard]] const SyntaxTree& tree(const Context& context, names::ModuleId module) noexcept;
 // The text of a span. It views the source map, so it stays valid for as long as the map.
 [[nodiscard]] std::string_view spelling(const Context& context, Span span) noexcept;
+// The uses of names in a range of the module, in order.
+[[nodiscard]] std::span<const names::NameUse> uses_within(const Context& context,
+                                                          names::ModuleId module, Span range);
+// The span of the first token of that kind in a gap between two nodes, else the gap.
+[[nodiscard]] Span token_in(const Context& context, Span gap, TokenKind token);
+
+[[nodiscard]] constexpr bool is_arithmetic(BinaryOp op) noexcept {
+    using enum BinaryOp;
+    return op == multiply || op == divide || op == remainder || op == add || op == subtract;
+}
 
 // Whether the kind stands for a type that is not known here.
 [[nodiscard]] constexpr bool is_unknown(TypeKind kind) noexcept {
@@ -99,6 +125,12 @@ struct Context {
 // Whether the two are one type, where error and handed_off stand for any type at every depth (D2).
 // Iterative, and each pair of parts is compared once.
 [[nodiscard]] bool compatible(const TypeTable& types, TypeRef left, TypeRef right);
+
+// The type that a use of a constant made of literals has, where expected is asked of it: its
+// arrays and options over the types that are expected in their places, and else over i64, u64 for
+// a wide constant, or f64 (R1 and R2). The constant itself where expected is untyped too.
+[[nodiscard]] TypeRef typed_as(TypeTable& types, TypeRef constant, std::optional<TypeRef> expected,
+                               bool wide);
 
 // The elements of the value and of the view, where the view may be formed from the value: a view of
 // an array or a Buffer, and a ViewMut of a view or a str. Whether the place is a site of a view is

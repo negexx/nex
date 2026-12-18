@@ -6,8 +6,10 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/components.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
+#include "analysis/lengths.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
@@ -37,96 +39,6 @@ namespace {
 using names::ModuleId;
 using names::SymbolId;
 using names::SymbolKind;
-
-// ----- Strongly connected components -----
-
-// The nodes that each node reaches by one arc.
-using Graph = std::vector<std::vector<std::uint32_t>>;
-using Components = std::vector<std::vector<std::uint32_t>>;
-
-// Tarjan's algorithm with its own stack of calls. A component comes after every component that one
-// of its nodes reaches.
-class ComponentSearch {
-public:
-    explicit ComponentSearch(const Graph& graph)
-        : graph_{graph}, order_(graph.size()), low_(graph.size()), open_(graph.size()) {}
-
-    [[nodiscard]] Components run() && {
-        const auto count = static_cast<std::uint32_t>(graph_.get().size());
-        for (std::uint32_t root = 0; root < count; ++root) {
-            if (!order_[root]) {
-                search(root);
-            }
-        }
-        return std::move(components_);
-    }
-
-private:
-    struct Call {
-        std::uint32_t node{};
-        std::size_t next_arc{};
-    };
-
-    void enter(std::uint32_t node) {
-        order_[node] = entered_;
-        low_[node] = entered_;
-        ++entered_;
-        stack_.push_back(node);
-        open_[node] = true;
-        calls_.push_back(Call{.node = node, .next_arc = 0});
-    }
-
-    void search(std::uint32_t root) {
-        enter(root);
-        while (!calls_.empty()) {
-            const auto [node, next_arc] = calls_.back();
-            if (next_arc < graph_.get()[node].size()) {
-                ++calls_.back().next_arc;
-                const std::uint32_t to = graph_.get()[node][next_arc];
-                if (!order_[to]) {
-                    enter(to);
-                } else if (open_[to]) {
-                    low_[node] = std::min(low_[node], *order_[to]);
-                }
-                continue;
-            }
-            calls_.pop_back();
-            if (!calls_.empty()) {
-                const std::uint32_t caller = calls_.back().node;
-                low_[caller] = std::min(low_[caller], low_[node]);
-            }
-            if (low_[node] == order_[node]) {
-                close(node);
-            }
-        }
-    }
-
-    // The open nodes from root on are one component.
-    void close(std::uint32_t root) {
-        std::vector<std::uint32_t>& members = components_.emplace_back();
-        std::uint32_t member{};
-        do {
-            member = stack_.back();
-            stack_.pop_back();
-            open_[member] = false;
-            members.push_back(member);
-        } while (member != root);
-    }
-
-    std::reference_wrapper<const Graph> graph_;
-    std::vector<std::optional<std::uint32_t>> order_;  // when the search entered the node
-    std::vector<std::uint32_t> low_;
-    std::vector<bool> open_;  // on the stack, in no component yet
-    std::vector<std::uint32_t> stack_;
-    std::vector<Call> calls_;
-    Components components_;
-    std::uint32_t entered_{};
-};
-
-[[nodiscard]] bool is_cycle(const Graph& graph, std::span<const std::uint32_t> component) {
-    return component.size() > 1 ||
-           std::ranges::contains(graph[component.front()], component.front());
-}
 
 // ----- Written types -----
 
@@ -228,10 +140,10 @@ private:
     return types.of(TypeKind::error);
 }
 
-// The length of an array type that is written as an integer literal, in parentheses or not. Other
-// lengths are not evaluated yet, and they give nullopt with no diagnostic.
-[[nodiscard]] std::optional<std::uint64_t> literal_length(Context& context, ModuleId module,
-                                                          ExprId length, Placement placement) {
+// The length of an array type: that of an integer literal, in parentheses or not, or the value of
+// another constant expression. nullopt: reported, or depends on something that is.
+[[nodiscard]] std::optional<std::uint64_t> array_length(Context& context, ModuleId module,
+                                                        ExprId length, Placement placement) {
     const SyntaxTree& syntax = tree(context, module);
     const ExprNode* node = &syntax.expr(length);
     while (const auto* parenthesized = std::get_if<Paren>(&node->data)) {
@@ -239,7 +151,12 @@ private:
     }
     const auto* literal = std::get_if<Literal>(&node->data);
     if (literal == nullptr || literal->kind != LiteralKind::integer) {
-        return std::nullopt;
+        if (context.declaring && placement == Placement::signature) {
+            context.signature_lengths.push_back(
+                SignatureLength{.item = *context.declaring, .module = module, .length = length});
+        }
+        return context.computed_length ? context.computed_length(module, length, placement)
+                                       : std::nullopt;
     }
     const Span at = syntax.span(node->span);
     const std::optional<ExactInteger> value = ExactInteger::parse(spelling(context, at));
@@ -264,7 +181,7 @@ private:
     const TypeRef element = context.declared.written[module.index][array.element.index].value_or(
         types.of(TypeKind::error));
     const std::optional<std::uint64_t> length =
-        literal_length(context, module, array.length, placement);
+        array_length(context, module, array.length, placement);
     if (!length || types.get(element).kind == TypeKind::error) {
         return types.of(TypeKind::error);
     }
@@ -299,34 +216,47 @@ struct Alias {
     TypeId target;
 };
 
-// The arcs from an alias to every alias that its target names, at any depth.
-[[nodiscard]] std::vector<std::uint32_t>
-aliases_named(const Context& context, const Alias& alias,
-              const std::map<SymbolId, std::uint32_t>& nodes) {
-    const SyntaxTree& syntax = tree(context, alias.module);
+// The aliases that the target of an alias names, at any depth, and whether it has a length that is
+// evaluated.
+struct AliasTarget {
     std::vector<std::uint32_t> named;
+    bool computed{};
+};
+
+[[nodiscard]] AliasTarget aliases_named(const Context& context, const Alias& alias,
+                                        const std::map<SymbolId, std::uint32_t>& nodes) {
+    const SyntaxTree& syntax = tree(context, alias.module);
+    AliasTarget target;
     std::vector<TypeId> work{alias.target};
     while (!work.empty()) {
         const TypeId type = work.back();
         work.pop_back();
         const auto& data = syntax.type(type).data;
         if (const auto* array = std::get_if<ArrayType>(&data)) {
+            target.computed = target.computed || !is_literal_length(syntax, array->length);
             work.push_back(array->element);
         } else if (const auto* path = std::get_if<NamedType>(&data)) {
             if (const auto id = context.queries.written_type(alias.module, type)) {
                 if (const auto found = nodes.find(*id); found != nodes.end()) {
-                    named.push_back(found->second);
+                    target.named.push_back(found->second);
                 }
             }
             std::ranges::copy(syntax.list(path->type_args), std::back_inserter(work));
         }
     }
-    return named;
+    return target;
 }
 
-// Types every alias after the ones that its target names. A cycle is reported once, at the target
-// of its first alias, and every alias on it is error.
-void declare_aliases(Context& context) {
+void declare_alias(Context& context, const Alias& alias) {
+    set_type(context, alias.symbol,
+             type_of_written(context, alias.module, alias.target, Placement::signature));
+}
+
+// Types every alias after the ones that its target names, but those that need an array length that
+// is evaluated, directly or through another alias: those are returned in that order, to be typed
+// once the constants that the lengths name can be. A cycle is reported once, at the target of its
+// first alias, and every alias on it is error.
+[[nodiscard]] std::vector<Alias> declare_aliases(Context& context) {
     std::vector<Alias> aliases;
     std::map<SymbolId, std::uint32_t> nodes;
     for_each_declaration(context, [&](ModuleId module, DeclId id) {
@@ -342,14 +272,25 @@ void declare_aliases(Context& context) {
 
     Graph graph;
     graph.reserve(aliases.size());
-    for (const Alias& alias : aliases) {
-        graph.push_back(aliases_named(context, alias, nodes));
+    std::vector<bool> late(aliases.size());
+    for (std::uint32_t node = 0; node < aliases.size(); ++node) {
+        AliasTarget target = aliases_named(context, aliases[node], nodes);
+        late[node] = target.computed;
+        graph.push_back(std::move(target.named));
     }
-    for (const std::vector<std::uint32_t>& component : ComponentSearch{graph}.run()) {
+    std::vector<Alias> later;
+    for (const std::vector<std::uint32_t>& component : strongly_connected(graph)) {
         if (!is_cycle(graph, component)) {
-            const Alias& alias = aliases[component.front()];
-            set_type(context, alias.symbol,
-                     type_of_written(context, alias.module, alias.target, Placement::signature));
+            const std::uint32_t node = component.front();
+            const Alias& alias = aliases[node];
+            late[node] = late[node] || std::ranges::any_of(graph[node], [&late](std::uint32_t to) {
+                             return late[to];
+                         });
+            if (late[node]) {
+                later.push_back(alias);
+            } else {
+                declare_alias(context, alias);
+            }
             continue;
         }
         // The nodes are in diagnostic order, so the least one is the first alias of the cycle.
@@ -366,6 +307,7 @@ void declare_aliases(Context& context) {
             context.declared.written[member.module.index][member.target.index] = error;
         }
     }
+    return later;
 }
 
 // A type that a struct or enum holds by value, and where it is written.
@@ -728,7 +670,7 @@ private:
 // type that leads on round it.
 void report_containment(Context& context, std::span<const Nominal> nominals) {
     const Containment containment{context.result.types, nominals};
-    const Components components = ComponentSearch{containment.graph()}.run();
+    const Components components = strongly_connected(containment.graph());
     std::vector<std::size_t> component_of(containment.graph().size());
     for (std::size_t index = 0; index < components.size(); ++index) {
         for (const std::uint32_t node : components[index]) {
@@ -801,9 +743,15 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
 }
 
 void declare_types(Context& context) {
-    declare_aliases(context);
-    std::vector<Nominal> nominals;  // in diagnostic order
-    for_each_declaration(context, [&](ModuleId module, DeclId id) {
+    const std::vector<Alias> late = declare_aliases(context);
+    std::vector<Nominal> nominals;
+    std::set<SymbolId> aliases;  // that are typed late
+    for (const Alias& alias : late) {
+        aliases.insert(alias.symbol);
+    }
+    const auto declare = [&](const Item& item) {
+        const ModuleId module = item.module;
+        const DeclId id = item.id;
         const auto& data = tree(context, module).decl(id).data;
         if (const auto* fn = std::get_if<FnId>(&data)) {
             declare_function(context, module, *fn, std::nullopt);
@@ -815,7 +763,36 @@ void declare_types(Context& context) {
             declare_interface(context, module, *interface);
         } else if (const auto* impl = std::get_if<ImplId>(&data)) {
             declare_impl(context, module, *impl);
+        } else if (const auto* alias = std::get_if<TypeAlias>(&data)) {
+            const auto symbol = context.queries.declared(module, SymbolKind::type_alias, id);
+            if (symbol && aliases.contains(*symbol)) {
+                declare_alias(context,
+                              Alias{.module = module, .symbol = *symbol, .target = alias->type});
+            }
         }
+    };
+    // A declaration that needs a length that is evaluated comes after the others, so that the
+    // constants that the length names find the other fields and signatures typed, and among those
+    // after what its lengths need.
+    const std::vector<Item> items = package_items(context, aliases);
+    for (const Item& item : items) {
+        if (!item.late) {
+            declare(item);
+        }
+    }
+    if (std::ranges::any_of(items, &Item::late)) {
+        for (const std::uint32_t at : needed_order(context, items, aliases)) {
+            context.declaring = at;
+            declare(items[at]);
+        }
+        context.declaring.reset();
+        report_length_cycles(context, items, aliases);
+    }
+    // The cycles of containment are reported in diagnostic order.
+    std::ranges::sort(nominals, {}, [&context](const Nominal& nominal) {
+        return std::pair{
+            nominal.module.index,
+            names::symbol(context.resolution, nominal.symbol).name_span.value_or(Span{}).begin};
     });
     report_containment(context, nominals);
 }

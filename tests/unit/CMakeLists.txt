@@ -78,6 +78,11 @@ gtest_discover_tests(analysis_handling_test PROPERTIES TIMEOUT 60)
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
 gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT 60)
+# Required constants and compile-time assertions (slice 5, task 12). Chains of 100,000 constants,
+# so it is slow.
+add_executable(analysis_constants_test analysis_constants_test.cpp)
+target_link_libraries(analysis_constants_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_constants_test PROPERTIES LABELS slow TIMEOUT 60)
 
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)

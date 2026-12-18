@@ -3,7 +3,8 @@
 // that has children pushes itself at its next step and then the children, so each child has its
 // ExprInfo before its parent resumes. Nothing recurses.
 //
-// walker.cpp has the stack, the bodies and the shared checks, sources.cpp synthesizes,
+// walker.cpp has the stack, the bodies and the shared checks, requirements.cpp the constants in
+// the order that they need each other, array lengths and comptime assert, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
 // the calls and conversions, generics.cpp the inference of generic calls, aggregates.cpp members,
 // cases and struct literals, arrays.cpp array literals, indexes and the forming of views,
@@ -14,6 +15,8 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/components.hpp"
+#include "analysis/constants.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
@@ -42,16 +45,12 @@
 namespace nex::analysis::detail {
 
 struct Context;
+enum class Placement : std::uint8_t;
 
 // Where the type of an expression can come from (spec, Expected and synthesized types): integer
 // literals and untyped constants alone, float ones among them, the context, or the expression
 // itself. Of the parts of an operator, the greatest decides.
 enum class Source : std::uint8_t { integers, floats, context, itself };
-
-[[nodiscard]] constexpr bool is_arithmetic(BinaryOp op) noexcept {
-    using enum BinaryOp;
-    return op == multiply || op == divide || op == remainder || op == add || op == subtract;
-}
 
 // What is walked, which decides what return, ? and throw can do in it.
 enum class BodyKind : std::uint8_t { function, test, constant, field_default };
@@ -117,29 +116,17 @@ struct ExprWork {
 struct StmtWork {
     StmtId stmt;
     std::uint32_t step{};
-};
-
-// After the initializer of a constant that is typed on demand: it takes that type, and the walk
-// goes back to the body that it was in.
-struct ConstantWork {
-    names::SymbolId constant;
-    ExprId init;
-    Body resume;
-    bool pushed{};  // the initializer is, once the sources in it can be found
+    std::size_t reports{};  // those before the statement: of a const and a comptime assert
 };
 
 // Finds the sources of expressions before they are asked for. What one cannot be found without is
 // typed first: the receiver of a method call that name resolution does not name, which has its
-// type from a generic call, a module constant that is such a receiver, or the scrutinee of a
-// match, whose bindings are needed in its arms.
+// type from a generic call, or the scrutinee of a match, whose bindings are needed in its arms.
 struct SourcesWork {
     std::vector<ExprRef> stack;  // what is left to look at
 };
 
-using Work = std::variant<ExprWork, StmtWork, ConstantWork, SourcesWork>;
-
-// What a source waits for: a receiver or a scrutinee in the module of the body, or a constant.
-using SourceWait = std::variant<ExprId, names::SymbolId>;
+using Work = std::variant<ExprWork, StmtWork, SourcesWork>;
 
 // An operator between two operands: a binary expression, or a compound assignment.
 struct Operation {
@@ -158,12 +145,14 @@ struct Shape {
     // type parameter of the result: the source of the whole is that of the weakest group, or base
     // when that is weaker, and of one group that of its strongest part.
     std::vector<std::size_t> groups;
-    bool wide{};                      // a literal that is an integer beyond i64
-    bool negated{};                   // then a wide part does not make the whole wide
-    bool array{};                     // an array literal with elements
-    bool passes_array{};              // a match or parentheses: an array where a part is one
-    std::optional<SourceWait> waits;  // what must be typed before the parts are known
-    std::optional<ExprId> binds;      // a match whose patterns are bound before the parts are
+    bool wide{};                  // a literal that is an integer beyond i64
+    bool negated{};               // then a wide part does not make the whole wide
+    bool array{};                 // an array literal with elements
+    bool passes_array{};          // a match or parentheses: an array where a part is one
+    std::optional<ExprId> waits;  // what must be typed before the parts are known
+    // Of a use of a constant that has a value: whether that has an integer over i64.
+    std::optional<bool> constant_wide;
+    std::optional<ExprId> binds;  // a match whose patterns are bound before the parts are
 };
 
 // What synthesizes has found of one expression.
@@ -360,13 +349,25 @@ class Walker {
 public:
     explicit Walker(Context& context);
 
-    // Types the module constants, functions, methods, field defaults and tests of every module.
+    // Types the module constants and field defaults, and then the functions, methods, comptime
+    // asserts and tests of every module.
     void check_package();
+    // The value of an array length that is not a literal (requirements.cpp). The constants that it
+    // names are typed and evaluated first, and it is typed where no statement has typed it.
+    [[nodiscard]] std::optional<std::uint64_t> array_length(names::ModuleId module, ExprId length,
+                                                            Placement placement);
 
 private:
+    // A module constant, or a field with a default: what is typed in the order of what it needs.
+    struct Required {
+        names::ModuleId module;
+        ExprId value;
+        std::optional<TypeId> annotation{};  // of a constant
+        std::optional<MemberId> field{};     // set for a default
+    };
+
     // The bodies (walker.cpp).
     void check_item(names::ModuleId module, DeclId id);
-    void check_constant(names::ModuleId module, DeclId id);
     void check_function(names::ModuleId module, FnId fn);
     // NX0504 where a path reaches the } of a function body that needs a value.
     void check_closing_brace(StmtId block);
@@ -379,7 +380,6 @@ private:
     void run();
     void step(const ExprWork& work);
     void step(const StmtWork& work);
-    void step(const ConstantWork& work);
     void step(SourcesWork& work);
     // Puts the node back at its next step. What is pushed after it runs before it, the last first.
     void resume(const ExprWork& work);
@@ -422,13 +422,33 @@ private:
     // Deferred because it names a module, a type or a constraint where a value stands.
     [[nodiscard]] bool names_no_value(Span name) const noexcept;
 
+    // Constants, in the order that they need each other (requirements.cpp).
+    void check_constants();
+    // Types and evaluates the constants and defaults, and what they name, that no one has yet.
+    void require_constants(std::span<const names::SymbolId> roots);
+    void process_component(const Graph& graph, std::span<const std::uint32_t> component,
+                           std::span<const names::SymbolId> nodes);
+    void check_constant(names::SymbolId constant, bool evaluated);
+    // What has to be typed for the symbol; nullopt for another symbol.
+    [[nodiscard]] std::optional<Required> required(names::SymbolId symbol) const;
+    // The constants that the expression names, and the defaults that its struct literals take.
+    void add_dependencies(names::ModuleId module, ExprId expr, std::vector<names::SymbolId>& out);
+    // Those of the array lengths that the written type holds.
+    void add_type_dependencies(names::ModuleId module, TypeId type,
+                               std::vector<names::SymbolId>& out);
+    // Puts the array lengths of an annotation that are not typed before the work; false where
+    // there are none.
+    [[nodiscard]] bool awaits_lengths(const StmtWork& work, TypeId written);
+    void check_assert(names::ModuleId module, DeclId id, const ComptimeAssert& asserted);
+    void verify_assert(ExprId condition, Span at);
+
     // Where types can come from (sources.cpp).
     // False where the type can only come from the context, or from literals and untyped constants.
     [[nodiscard]] bool synthesizes(ExprId expr);
     [[nodiscard]] Source source_of(ExprRef root);
     // Looks at the stack until every source in it is found. With wait, stops at the first that
     // something must be typed for, and gives that.
-    [[nodiscard]] std::optional<SourceWait> find_sources(std::vector<ExprRef>& stack, bool wait);
+    [[nodiscard]] std::optional<ExprId> find_sources(std::vector<ExprRef>& stack, bool wait);
     // Pushes the work of finding the sources of these, and false where all are found.
     bool push_sources(std::span<const ExprId> roots);
     // As push_sources, with `work` to be done again after it.
@@ -458,9 +478,6 @@ private:
     void type_path(const ExprWork& work, const SegmentList& segments);
     // The position of the first segment that names a value, when only modules are before it.
     [[nodiscard]] std::optional<std::size_t> value_head(const SegmentList& segments) const;
-    // Whether the value is a module constant that is not typed yet. Then the work is put back, with
-    // the initializer of the constant before it.
-    [[nodiscard]] bool awaits_constant(const ExprWork& work, names::SymbolId value);
     // Types a path from the value at head, records its segments and returns the last one. The
     // error is the type of a path that failed.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_path(ExprId expr,
@@ -473,7 +490,6 @@ private:
     // The built-in type, or the type of the alias, whose members the appendix describes; nullopt
     // for another symbol.
     [[nodiscard]] std::optional<TypeRef> library_type(names::SymbolId type);
-    void enter_constant(names::SymbolId constant);
     // The expected type, where a literal or untyped constant of that class can take it.
     [[nodiscard]] std::optional<TypeRef> taken(std::optional<TypeRef> expected,
                                                bool floating) const noexcept;
@@ -507,7 +523,7 @@ private:
     // The type of an index or a range, whose base and bounds are typed.
     [[nodiscard]] TypeRef index_type(ExprId expr, const Index& index);
     void check_bounds(TypeRef base, const Index& index);
-    // The value of a bound that is constant: an integer literal.
+    // The value of a bound that is constant: an integer literal or a constant name.
     [[nodiscard]] std::optional<std::uint64_t> constant_bound(std::optional<ExprId> bound,
                                                               bool from_end) const;
     // Reference, Copy types. What is not known here counts as Copy. Iterative.
@@ -530,8 +546,6 @@ private:
     // Checks the typed operands of an arithmetic operator or a comparison: their one type, or
     // error or handed_off where there is none to check.
     TypeRef check_operands(const Operation& operation);
-    // The span of the first token of that kind in a gap between two nodes, else the gap.
-    [[nodiscard]] Span token_in(Span gap, TokenKind token) const;
     // The span of the operator that stands between two operands.
     [[nodiscard]] Span operator_span(ExprId lhs, ExprId rhs, TokenKind token) const;
     void require_condition(ExprId expr);
@@ -732,6 +746,7 @@ private:
     void statement(const StmtWork& work, const BlockStmt& block);
     void statement(const StmtWork& work, const If& branch);
     void statement(const StmtWork& work, const For& loop);
+    void statement(const StmtWork& work, const ComptimeAssert& asserted);
     // A let, var or const: the annotation, the initializer and the type of the binding.
     void bind(const StmtWork& work, std::optional<TypeId> written, ExprId init, bool constant);
     // Records the type of the binding of a let, var, const or for.
@@ -741,11 +756,14 @@ private:
 
     std::reference_wrapper<Context> context_;
     Body body_{};
-    std::vector<Work> work_;                         // what is left, the next one last
-    std::vector<Callee> calls_;                      // of the calls under way, the innermost last
-    std::vector<std::vector<SourceMark>> sources_;   // by module and ExprId
-    std::vector<bool> open_constants_;               // by SymbolId: being typed on demand
-    std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
+    std::vector<Work> work_;                        // what is left, the next one last
+    std::vector<Callee> calls_;                     // of the calls under way, the innermost last
+    std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
+    Evaluator evaluator_;
+    std::vector<bool> required_values_;  // by SymbolId: typed, or about to be
+    // By module, the struct literals in the order of their spans, once a constant is looked at.
+    std::vector<std::optional<std::vector<std::pair<std::uint32_t, ExprId>>>> literals_;
+    std::vector<std::optional<bool>> payload_free_;      // by SymbolId, of an enum that is printed
     std::vector<std::optional<bool>> generic_mentions_;  // by TypeRef
     std::map<names::SymbolId, bool> dependent_;          // of a method or a case
     std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;

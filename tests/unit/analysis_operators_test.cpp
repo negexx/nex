@@ -321,13 +321,15 @@ TEST(AnalysisOperators, AnUnknownOperandIsSilent) {
         {.statements = "_ = (true + 1) < \"a\"", .code = "NX0404"},
         {.statements = "_ = (1 + 1.5) * true", .code = "NX0401"},
     });
+    // The cycles are one mistake each (R12), and nothing else says them.
     EXPECT_EQ(type_errors("const a = a + 1\n"
                           "const b = c * 2\n"
                           "const c = -b\n"
                           "fn f() {\n"
                           "    let x: u8 = a + b + c\n"
                           "}\n"),
-              std::vector<Reported>{});
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 1},
+                                     {.code = "NX0701", .module = "main", .line = 2}}));
 }
 
 // Slice 6 checks an operation on a generic parameter against its constraints.

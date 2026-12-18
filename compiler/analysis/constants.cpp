@@ -1,0 +1,796 @@
+// The values of required constants: one frame for each expression that is being evaluated, on a
+// stack of their own. A frame puts its children first and takes their values when they are done.
+#include "analysis/constants.hpp"
+
+#include "analysis/analysis.hpp"
+#include "analysis/codes.hpp"
+#include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
+#include "analysis/integer.hpp"
+#include "analysis/literals.hpp"
+#include "frontend/syntax.hpp"
+#include "frontend/token.hpp"
+#include "names/queries.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis::detail {
+
+namespace {
+
+using names::SymbolId;
+using names::SymbolKind;
+
+// As f32 keeps it: an infinity beyond its greatest value.
+[[nodiscard]] double to_single(double value) noexcept {
+    if (std::abs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
+        return std::copysign(std::numeric_limits<double>::infinity(), value);
+    }
+    return static_cast<double>(static_cast<float>(value));
+}
+
+[[nodiscard]] constexpr TokenKind operator_token(BinaryOp op) noexcept {
+    switch (op) {
+        case BinaryOp::multiply:
+            return TokenKind::star;
+        case BinaryOp::divide:
+            return TokenKind::slash;
+        case BinaryOp::remainder:
+            return TokenKind::percent;
+        case BinaryOp::add:
+            return TokenKind::plus;
+        default:
+            return TokenKind::minus;  // the other operators cannot overflow
+    }
+}
+
+[[nodiscard]] std::optional<bool> compared(BinaryOp op, const auto& left, const auto& right) {
+    switch (op) {
+        case BinaryOp::equal:
+            return left == right;
+        case BinaryOp::not_equal:
+            return left != right;
+        case BinaryOp::less:
+            return left < right;
+        case BinaryOp::less_equal:
+            return left <= right;
+        case BinaryOp::greater:
+            return left > right;
+        case BinaryOp::greater_equal:
+            return left >= right;
+        default:
+            return std::nullopt;
+    }
+}
+
+[[nodiscard]] std::optional<double> float_operation(BinaryOp op, double left,
+                                                    double right) noexcept {
+    switch (op) {
+        case BinaryOp::multiply:
+            return left * right;
+        case BinaryOp::divide:
+            return left / right;
+        case BinaryOp::remainder:
+            return std::fmod(left, right);
+        case BinaryOp::add:
+            return left + right;
+        case BinaryOp::subtract:
+            return left - right;
+        default:
+            return std::nullopt;
+    }
+}
+
+[[nodiscard]] std::optional<ExactInteger> exact_operation(BinaryOp op, const ExactInteger& left,
+                                                          const ExactInteger& right) {
+    switch (op) {
+        case BinaryOp::multiply:
+            return left.multiply(right);
+        case BinaryOp::divide:
+            return left.divide(right);
+        case BinaryOp::remainder:
+            return left.remainder(right);
+        case BinaryOp::add:
+            return left.add(right);
+        default:
+            return left.subtract(right);
+    }
+}
+
+}  // namespace
+
+Evaluator::Evaluator(Context& context)
+    : context_{context}, slots_(context.resolution.get().symbols.size()) {}
+
+std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, TypeRef expected) {
+    root_ = Frame{.module = module, .expr = expr};
+    frames_.assign(1, root_);
+    results_.clear();
+    failed_ = false;
+    while (!failed_ && !frames_.empty()) {
+        const Frame frame = frames_.back();
+        step(frame);
+    }
+    if (failed_) {
+        // A default that was on the way has no value, and is not reported again.
+        for (const Frame& frame : frames_) {
+            if (frame.field) {
+                slots_[frame.field->index].state = State::done;
+            }
+        }
+        return std::nullopt;
+    }
+    const ValueId value = results_.back();
+    const TypeKind kind = kind_of(expected);
+    if ((kind == TypeKind::boolean && !std::holds_alternative<bool>(get(value))) ||
+        (is_integer(kind) && !std::holds_alternative<ExactInteger>(get(value)))) {
+        return std::nullopt;  // a mistake that typing reports
+    }
+    return value;
+}
+
+void Evaluator::define(SymbolId constant, std::optional<ValueId> value) {
+    slots_[constant.index] = Slot{.value = value, .state = State::done};
+}
+
+std::optional<ValueId> Evaluator::value_of(SymbolId constant) const noexcept {
+    return slots_[constant.index].value;
+}
+
+std::optional<std::uint64_t> Evaluator::as_unsigned(ValueId value) const noexcept {
+    const auto* integer = std::get_if<ExactInteger>(&get(value));
+    return integer != nullptr ? integer->as_unsigned() : std::nullopt;
+}
+
+bool Evaluator::is_false(ValueId value) const noexcept {
+    const auto* boolean = std::get_if<bool>(&get(value));
+    return boolean != nullptr && !*boolean;
+}
+
+// Arrays share their spread parts, so each value is looked at once.
+bool Evaluator::is_wide(ValueId value) {
+    std::vector<ValueId> stack{value};
+    while (!stack.empty()) {
+        const ValueId at = stack.back();
+        if (wide_.contains(at.index)) {
+            stack.pop_back();
+            continue;
+        }
+        bool wide = false;
+        bool waits = false;
+        const auto take = [&](ValueId part) {
+            if (const auto found = wide_.find(part.index); found != wide_.end()) {
+                wide = wide || found->second;
+            } else {
+                stack.push_back(part);
+                waits = true;
+            }
+        };
+        const Value& data = get(at);
+        if (const auto* integer = std::get_if<ExactInteger>(&data)) {
+            wide = !integer_fits(*integer, TypeKind::i64);
+        } else if (const auto* elements = std::get_if<Elements>(&data)) {
+            for (const Part& part : elements->parts) {
+                take(part.value);
+            }
+        } else if (const auto* enum_case = std::get_if<Case>(&data)) {
+            std::ranges::for_each(enum_case->payload, take);
+        }
+        if (!waits) {
+            wide_.emplace(at.index, wide);
+            stack.pop_back();
+        }
+    }
+    return wide_.at(value.index);
+}
+
+// Constants are used often and arrays share their spread parts, so what fits is kept: each value is
+// looked at once for each type. A spliced value is a spread array, which is asked about the type of
+// its elements, so that one part of many arrays is looked at once.
+bool Evaluator::fits(ValueId value, TypeRef type) {
+    const Context& context = context_;
+    const TypeTable& types = context.result.types;
+    std::vector<FitKey> stack{{value.index, type, false}};
+    std::vector<FitKey> seen;  // added to fits_ on the way
+    bool all = true;
+    while (all && !stack.empty()) {
+        const FitKey key = stack.back();
+        stack.pop_back();
+        const auto [known, added] = fits_.try_emplace(key, true);
+        if (!added) {
+            all = known->second;
+            continue;
+        }
+        seen.push_back(key);
+        const auto [at, wanted, spliced] = key;
+        const TypeData& data = types.get(wanted);
+        const Value& held = get(ValueId{.index = at});
+        if (const auto* elements = std::get_if<Elements>(&held)) {
+            if (spliced || (data.kind == TypeKind::array && !data.arguments.empty())) {
+                const TypeRef element = spliced ? wanted : data.arguments.front();
+                for (const Part& part : elements->parts) {
+                    stack.emplace_back(part.value.index, element, part.spread);
+                }
+            }
+        } else if (const auto* integer = std::get_if<ExactInteger>(&held)) {
+            all = !is_integer(data.kind) || integer_fits(*integer, data.kind);
+        } else if (const auto* number = std::get_if<double>(&held)) {
+            all = data.kind != TypeKind::f32 || !std::isinf(to_single(*number));
+        } else if (const auto* enum_case = std::get_if<Case>(&held)) {
+            if (data.kind == TypeKind::option && !data.arguments.empty() &&
+                !enum_case->payload.empty()) {
+                stack.emplace_back(enum_case->payload.front().index, data.arguments.front(), false);
+            }
+        }
+    }
+    if (!all) {
+        // What was on the way may hold what does not fit, or not: it is looked at again.
+        for (const FitKey& key : seen) {
+            fits_.erase(key);
+        }
+        fits_.insert_or_assign({value.index, type, false}, false);
+    }
+    return all;
+}
+
+// What is not a constant is said from the form of the node; what has no type is reported already,
+// or handed off.
+void Evaluator::step(const Frame& frame) {
+    const ExprData& data = syntax(frame.module).expr(frame.expr).data;
+    if (std::holds_alternative<Match>(data) || std::holds_alternative<CatchExpr>(data) ||
+        std::holds_alternative<Propagate>(data) || std::holds_alternative<BlockExpr>(data) ||
+        std::holds_alternative<SelfExpr>(data)) {
+        not_constant();
+        return;
+    }
+    const Context& context = context_;
+    const std::optional<ExprInfo>& info =
+        context.result.modules[frame.module.index].expressions[frame.expr.index];
+    if (!info || is_unknown(kind_of(info->type))) {
+        fail();
+        return;
+    }
+    if (const auto* node = std::get_if<Literal>(&data)) {
+        literal(frame, *node);
+    } else if (const auto* paren = std::get_if<Paren>(&data)) {
+        if (frame.step == 0) {
+            await(std::span{&paren->inner, 1});
+        } else {
+            finish(frame, results_.back(), 1);
+        }
+    } else if (const auto* negation = std::get_if<Unary>(&data)) {
+        unary(frame, *negation);
+    } else if (const auto* operation = std::get_if<Binary>(&data)) {
+        binary(frame, *operation);
+    } else if (std::holds_alternative<PathExpr>(data)) {
+        path(frame);
+    } else if (const auto* access = std::get_if<Member>(&data)) {
+        member(frame, *access);
+    } else if (std::holds_alternative<ContextCase>(data)) {
+        context_case(frame);
+    } else if (const auto* called = std::get_if<Call>(&data)) {
+        call(frame, *called);
+    } else if (const auto* list = std::get_if<ArrayLiteral>(&data)) {
+        array(frame, *list);
+    } else if (const auto* fields = std::get_if<StructLiteral>(&data)) {
+        structure(frame, *fields);
+    } else if (const auto* index = std::get_if<Index>(&data)) {
+        element(frame, *index);
+    } else {
+        fail();  // an error node, which the parser reports
+    }
+}
+
+// A literal that typing refused does not fit what it has.
+void Evaluator::literal(const Frame& frame, const Literal& node) {
+    const Context& context = context_;
+    const std::string_view text = spelling(context, span_of(frame.module, frame.expr));
+    const TypeKind kind = kind_of(type_of(frame));
+    switch (node.kind) {
+        case LiteralKind::integer: {
+            std::optional<ExactInteger> value = ExactInteger::parse(text);
+            if (!value) {
+                overflow(frame,
+                         std::format("the integer has over {} bits, a limit of this compiler",
+                                     kMaxIntegerBits));
+            } else if (is_integer(kind) && !integer_fits(*value, kind)) {
+                fail();
+            } else {
+                finish(frame, Value{std::move(*value)});
+            }
+            return;
+        }
+        case LiteralKind::floating:
+            finish(frame, Value{float_value(text, kind == TypeKind::f32)});
+            return;
+        case LiteralKind::string:
+            finish(frame, Value{std::monostate{}});
+            return;
+        case LiteralKind::boolean_true:
+        case LiteralKind::boolean_false:
+            finish(frame, Value{node.kind == LiteralKind::boolean_true});
+            return;
+    }
+}
+
+void Evaluator::unary(const Frame& frame, const Unary& node) {
+    const Context& context = context_;
+    const TypeKind kind = kind_of(type_of(frame));
+    const auto negated = [&](const ExactInteger& value) {
+        ExactInteger result = value.negated();
+        if (is_integer(kind) && !integer_fits(result, kind)) {
+            report(frame.module, kConstantOverflow,
+                   Span{.file = span_of(frame.module, frame.expr).file,
+                        .begin = span_of(frame.module, frame.expr).begin,
+                        .end = span_of(frame.module, frame.expr).begin + 1},
+                   std::format("this constant overflows `{}`",
+                               context.result.types.spell(type_of(frame), context.resolution)));
+            return;
+        }
+        finish(frame, Value{std::move(result)}, 1);
+    };
+    if (frame.step == 0 && node.op == UnaryOp::negate) {
+        // - over a literal is one value: the literal alone may not fit the type that the two do.
+        const SyntaxTree& tree_of = syntax(frame.module);
+        ExprId operand = node.operand;
+        while (const auto* paren = std::get_if<Paren>(&tree_of.expr(operand).data)) {
+            operand = paren->inner;
+        }
+        const auto* number = std::get_if<Literal>(&tree_of.expr(operand).data);
+        if (number != nullptr && number->kind == LiteralKind::integer) {
+            const auto value =
+                ExactInteger::parse(spelling(context, span_of(frame.module, operand)));
+            if (value && (!is_integer(kind) || integer_fits(value->negated(), kind))) {
+                finish(frame, Value{value->negated()});
+            } else {
+                fail();  // typing reports it
+            }
+            return;
+        }
+    }
+    if (frame.step == 0) {
+        await(std::span{&node.operand, 1});
+        return;
+    }
+    const Value& operand = get(results_.back());
+    if (const auto* integer = std::get_if<ExactInteger>(&operand);
+        integer != nullptr && node.op == UnaryOp::negate) {
+        negated(*integer);
+    } else if (const auto* number = std::get_if<double>(&operand);
+               number != nullptr && node.op == UnaryOp::negate) {
+        finish(frame, Value{-*number}, 1);
+    } else if (const auto* boolean = std::get_if<bool>(&operand);
+               boolean != nullptr && node.op == UnaryOp::logical_not) {
+        finish(frame, Value{!*boolean}, 1);
+    } else {
+        fail();
+    }
+}
+
+void Evaluator::binary(const Frame& frame, const Binary& node) {
+    if (frame.step == 0) {
+        await(std::array{node.lhs, node.rhs});
+        return;
+    }
+    const Value& left = get(results_[results_.size() - 2]);
+    const Value& right = get(results_.back());
+    std::optional<Value> result;
+    if (const auto* lhs = std::get_if<ExactInteger>(&left)) {
+        const auto* rhs = std::get_if<ExactInteger>(&right);
+        if (rhs != nullptr && is_arithmetic(node.op)) {
+            if (const std::optional<ValueId> value = integer_operation(frame, node, *lhs, *rhs)) {
+                finish(frame, *value, 2);
+            }
+            return;
+        }
+        if (rhs != nullptr) {
+            result = compared(node.op, *lhs, *rhs);
+        }
+    } else if (const auto* first = std::get_if<double>(&left)) {
+        if (const auto* second = std::get_if<double>(&right)) {
+            if (const auto value = float_operation(node.op, *first, *second)) {
+                result = *value;
+            } else {
+                result = compared(node.op, *first, *second);
+            }
+        }
+    } else if (const auto* one = std::get_if<bool>(&left)) {
+        if (const auto* other = std::get_if<bool>(&right)) {
+            if (node.op == BinaryOp::logical_and) {
+                result = *one && *other;
+            } else if (node.op == BinaryOp::logical_or) {
+                result = *one || *other;
+            } else {
+                result = compared(node.op, *one, *other);
+            }
+        }
+    }
+    if (result) {
+        finish(frame, std::move(*result), 2);
+    } else {
+        fail();  // the operands of a mistake that typing reports
+    }
+}
+
+std::optional<ValueId> Evaluator::integer_operation(const Frame& frame, const Binary& node,
+                                                    const ExactInteger& left,
+                                                    const ExactInteger& right) {
+    std::optional<ExactInteger> value = exact_operation(node.op, left, right);
+    const TypeKind kind = kind_of(type_of(frame));
+    if (value && (!is_integer(kind) || integer_fits(*value, kind))) {
+        return add(Value{std::move(*value)});
+    }
+    const Context& context = context_;
+    std::string message;
+    if (value) {
+        message = std::format("this constant overflows `{}`",
+                              context.result.types.spell(type_of(frame), context.resolution));
+    } else if (right.is_zero() && (node.op == BinaryOp::divide || node.op == BinaryOp::remainder)) {
+        message = "this constant divides by zero";
+    } else {
+        message = std::format("this constant has over {} bits, a limit of this compiler",
+                              kMaxIntegerBits);
+    }
+    const Span before = span_of(frame.module, node.lhs);
+    const Span gap{
+        .file = before.file, .begin = before.end, .end = span_of(frame.module, node.rhs).begin};
+    report(frame.module, kConstantOverflow, token_in(context, gap, operator_token(node.op)),
+           std::move(message));
+    return std::nullopt;
+}
+
+// The segments of a path that names a value: the value, and then a member of it for each segment.
+// step counts the segments that are done, from the one that names the value.
+void Evaluator::path(const Frame& frame) {
+    const Context& context = context_;
+    const ModuleTypes& tables = context.result.modules[frame.module.index];
+    const auto found = tables.paths.find(frame.expr.index);
+    if (found == tables.paths.end()) {
+        fail();
+        return;
+    }
+    const std::vector<SegmentInfo>& segments = found->second;
+    const auto head = std::ranges::find_if(
+        segments, [](const SegmentInfo& segment) { return segment.target.has_value(); });
+    if (head == segments.end()) {
+        fail();
+        return;
+    }
+    if (frame.step == 0) {
+        if (const std::optional<ValueId> value = named_value(*head->target)) {
+            results_.push_back(*value);
+            frames_.back().step = 1;
+        }
+        return;
+    }
+    const std::size_t at = static_cast<std::size_t>(head - segments.begin()) + frame.step;
+    if (at >= segments.size()) {
+        const ValueId value = results_.back();
+        finish(frame, value, 1);
+        return;
+    }
+    if (const std::optional<ValueId> value = member_value(results_.back(), segments[at].target)) {
+        results_.back() = *value;
+        ++frames_.back().step;
+    }
+}
+
+std::optional<ValueId> Evaluator::named_value(const Target& target) {
+    const Context& context = context_;
+    if (!target.symbol) {
+        fail();
+        return std::nullopt;
+    }
+    const names::Symbol& named = names::symbol(context.resolution, *target.symbol);
+    if (target.kind == TargetKind::enum_case) {
+        if (named.module && !payload_types(context, *target.symbol).empty()) {
+            fail();  // a case that takes arguments, which typing reports
+            return std::nullopt;
+        }
+        return add(Value{Case{.symbol = *target.symbol, .payload = {}}});
+    }
+    // A const of a block is a binding, as a let is.
+    const auto* stmt = std::get_if<StmtId>(&named.site);
+    const bool is_local_const =
+        named.kind == SymbolKind::local && named.module && stmt != nullptr &&
+        std::holds_alternative<ConstStmt>(syntax(*named.module).stmt(*stmt).data);
+    if (target.kind != TargetKind::constant && !is_local_const) {
+        not_constant();
+        return std::nullopt;
+    }
+    const std::optional<ValueId> value = value_of(*target.symbol);
+    if (!value) {
+        fail();
+    }
+    return value;
+}
+
+std::optional<ValueId> Evaluator::member_value(ValueId base, const std::optional<Target>& target) {
+    if (target && target->kind == TargetKind::field && target->symbol) {
+        return field_value(base, *target->symbol);
+    }
+    if (target && target->kind == TargetKind::builtin_member && target->builtin_member == "len") {
+        if (const auto* elements = std::get_if<Elements>(&get(base))) {
+            const std::uint64_t length = elements->parts.empty() ? 0 : elements->parts.back().end;
+            return add(Value{ExactInteger::parse(std::to_string(length)).value_or(ExactInteger{})});
+        }
+    }
+    not_constant();
+    return std::nullopt;
+}
+
+// A field that a literal does not give has its default, which is evaluated once, when it is first
+// read. One that reads itself is in a cycle.
+std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
+    const auto* fields = std::get_if<Fields>(&get(base));
+    if (fields == nullptr) {
+        fail();
+        return std::nullopt;
+    }
+    const auto found =
+        std::ranges::lower_bound(fields->given, field, {}, &std::pair<SymbolId, ValueId>::first);
+    if (found != fields->given.end() && found->first == field) {
+        return found->second;
+    }
+    const Slot& slot = slots_[field.index];
+    if (slot.state == State::evaluating) {
+        not_constant();
+        return std::nullopt;
+    }
+    const Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, field);
+    const auto* member = std::get_if<MemberId>(&named.site);
+    const Field* declared = named.module && member != nullptr
+                                ? std::get_if<Field>(&syntax(*named.module).member(*member).data)
+                                : nullptr;
+    if (slot.state == State::done || declared == nullptr || !declared->default_value) {
+        if (!slot.value) {
+            fail();
+        }
+        return slot.value;
+    }
+    slots_[field.index].state = State::evaluating;
+    frames_.push_back(
+        Frame{.module = *named.module, .expr = *declared->default_value, .field = field});
+    return std::nullopt;
+}
+
+void Evaluator::member(const Frame& frame, const Member& node) {
+    if (frame.step == 0) {
+        await(std::span{&node.base, 1});
+        return;
+    }
+    if (const std::optional<ValueId> value = member_value(results_.back(), target_of(frame))) {
+        finish(frame, *value, 1);
+    }
+}
+
+void Evaluator::context_case(const Frame& frame) {
+    const std::optional<Target> target = target_of(frame);
+    if (!target || target->kind != TargetKind::enum_case || !target->symbol) {
+        fail();
+        return;
+    }
+    finish(frame, Value{Case{.symbol = *target->symbol, .payload = {}}});
+}
+
+// A conversion, which keeps every value, or a case with its values. A call of a function is no
+// constant.
+void Evaluator::call(const Frame& frame, const Call& node) {
+    const std::optional<Target> target = target_of(frame);
+    if (!target || (target->kind != TargetKind::conversion &&
+                    (target->kind != TargetKind::enum_case || !target->symbol))) {
+        not_constant();
+        return;
+    }
+    const std::span<const ExprId> arguments = syntax(frame.module).list(node.args);
+    if (frame.step == 0) {
+        await(arguments);
+        return;
+    }
+    if (target->kind == TargetKind::conversion) {
+        if (arguments.size() == 1) {
+            finish(frame, results_.back(), 1);
+        } else {
+            fail();
+        }
+        return;
+    }
+    const auto first = results_.end() - static_cast<std::ptrdiff_t>(arguments.size());
+    finish(frame, Value{Case{.symbol = *target->symbol, .payload = {first, results_.end()}}},
+           arguments.size());
+}
+
+void Evaluator::array(const Frame& frame, const ArrayLiteral& node) {
+    const std::span<const ArrayElement> elements = syntax(frame.module).list(node.elements);
+    if (frame.step == 0) {
+        std::vector<ExprId> values;
+        values.reserve(elements.size());
+        for (const ArrayElement each : elements) {
+            values.push_back(each.value);
+        }
+        await(values);
+        return;
+    }
+    Elements result;
+    result.parts.reserve(elements.size());
+    std::uint64_t length = 0;
+    const std::size_t first = results_.size() - elements.size();
+    for (std::size_t at = 0; at < elements.size(); ++at) {
+        const ValueId value = results_[first + at];
+        std::uint64_t count = 1;
+        if (elements[at].spread) {
+            const auto* spread = std::get_if<Elements>(&get(value));
+            if (spread == nullptr) {
+                fail();
+                return;
+            }
+            count = spread->parts.empty() ? 0 : spread->parts.back().end;
+        }
+        if (count > std::numeric_limits<std::uint64_t>::max() - length) {
+            fail();  // typing reports the length
+            return;
+        }
+        length += count;
+        result.parts.push_back(Part{.value = value, .end = length, .spread = elements[at].spread});
+    }
+    finish(frame, Value{std::move(result)}, elements.size());
+}
+
+void Evaluator::structure(const Frame& frame, const StructLiteral& node) {
+    const Context& context = context_;
+    const FieldInitList fields = syntax(frame.module).list(node.fields);
+    if (frame.step == 0) {
+        std::vector<ExprId> values;
+        values.reserve(fields.size());
+        for (const FieldInit field : fields) {
+            values.push_back(field.value);
+        }
+        await(values);
+        return;
+    }
+    const std::optional<SymbolId> structure = context.result.types.get(type_of(frame)).symbol;
+    if (!structure) {
+        fail();
+        return;
+    }
+    Fields result;
+    result.given.reserve(fields.size());
+    std::size_t at = results_.size() - fields.size();
+    for (const FieldInit field : fields) {
+        if (const auto symbol =
+                context.queries.member_of(*structure, spelling(context, field.name))) {
+            result.given.emplace_back(*symbol, results_[at]);
+        }
+        ++at;
+    }
+    std::ranges::sort(result.given, {}, &std::pair<SymbolId, ValueId>::first);
+    finish(frame, Value{std::move(result)}, fields.size());
+}
+
+// The element at an index of a constant array, found through the spreads that hold it. A range
+// makes a view, which is no constant.
+void Evaluator::element(const Frame& frame, const Index& node) {
+    const Subscript& subscript = node.subscript;
+    if (subscript.is_range || !subscript.lower) {
+        not_constant();
+        return;
+    }
+    if (frame.step == 0) {
+        await(std::array{node.base, *subscript.lower});
+        return;
+    }
+    const auto* elements = std::get_if<Elements>(&get(results_[results_.size() - 2]));
+    const std::optional<std::uint64_t> index = as_unsigned(results_.back());
+    if (elements == nullptr || !index) {
+        fail();
+        return;
+    }
+    const std::uint64_t length = elements->parts.empty() ? 0 : elements->parts.back().end;
+    const bool from_end = subscript.lower_from_end;
+    if (from_end ? *index == 0 || *index > length : *index >= length) {
+        report(frame.module, kBadIndex, span_of(frame.module, *subscript.lower),
+               std::format("outside an array of length {}", length));
+        return;
+    }
+    std::uint64_t at = from_end ? length - *index : *index;
+    while (true) {
+        const auto part = std::ranges::upper_bound(elements->parts, at, {}, &Part::end);
+        if (!part->spread) {
+            finish(frame, part->value, 2);
+            return;
+        }
+        at -= part == elements->parts.begin() ? 0 : std::prev(part)->end;
+        elements = std::get_if<Elements>(&get(part->value));
+    }
+}
+
+void Evaluator::await(std::span<const ExprId> children) {
+    frames_.back().step = 1;
+    const names::ModuleId module = frames_.back().module;
+    for (const ExprId child : children | std::views::reverse) {
+        frames_.push_back(Frame{.module = module, .expr = child});
+    }
+}
+
+// A value of f32 is rounded to it. The value of the default of a field is kept for the field, and
+// the frame that reads it then looks again.
+void Evaluator::finish(const Frame& frame, ValueId value, std::size_t children) {
+    if (const auto* number = std::get_if<double>(&get(value));
+        number != nullptr && kind_of(type_of(frame)) == TypeKind::f32 &&
+        to_single(*number) != *number) {
+        value = add(Value{to_single(*number)});
+    }
+    results_.resize(results_.size() - children);
+    frames_.pop_back();
+    if (frame.field) {
+        define(*frame.field, value);
+        return;
+    }
+    results_.push_back(value);
+}
+
+void Evaluator::finish(const Frame& frame, Value value, std::size_t children) {
+    finish(frame, add(std::move(value)), children);
+}
+
+ValueId Evaluator::add(Value value) {
+    values_.push_back(std::move(value));
+    return ValueId{.index = static_cast<std::uint32_t>(values_.size() - 1)};
+}
+
+void Evaluator::not_constant() {
+    report(root_.module, kNotConstant, span_of(root_.module, root_.expr),
+           "this is not a compile-time constant");
+}
+
+void Evaluator::overflow(const Frame& frame, std::string message) {
+    report(frame.module, kConstantOverflow, span_of(frame.module, frame.expr), std::move(message));
+}
+
+void Evaluator::report(names::ModuleId module, DiagnosticCode code, Span at, std::string message) {
+    detail::report(context_, module, code, at, std::move(message));
+    fail();
+}
+
+const SyntaxTree& Evaluator::syntax(names::ModuleId module) const noexcept {
+    return tree(context_, module);
+}
+
+Span Evaluator::span_of(names::ModuleId module, ExprId expr) const noexcept {
+    return syntax(module).span(syntax(module).expr(expr).span);
+}
+
+TypeKind Evaluator::kind_of(TypeRef type) const noexcept {
+    const Context& context = context_;
+    return context.result.types.get(type).kind;
+}
+
+TypeRef Evaluator::type_of(const Frame& frame) const noexcept {
+    const Context& context = context_;
+    return context.result.modules[frame.module.index].expressions[frame.expr.index]->type;
+}
+
+std::optional<Target> Evaluator::target_of(const Frame& frame) const noexcept {
+    const Context& context = context_;
+    return context.result.modules[frame.module.index].targets[frame.expr.index];
+}
+
+}  // namespace nex::analysis::detail

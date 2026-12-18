@@ -107,10 +107,6 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
         return;
     }
     if (const std::optional<std::size_t> head = value_head(segments)) {
-        if (const auto value = resolved(segment_at(segments, *head));
-            value && awaits_constant(work, *value)) {
-            return;
-        }
         const std::expected<FoundMember, TypeRef> found =
             value_path(named, segments, *head, std::nullopt);
         if (!found) {
@@ -474,6 +470,9 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
         } else if (callee.form == CallForm::parameters) {
             expected = seen(callee.params[at], callee.substituted);
             site = parameter_site(callee.modes, at);
+        } else if (callee.form == CallForm::wraps && work.expected &&
+                   context_.get().result.types.is_untyped(*work.expected)) {
+            expected = work.expected;  // of a constant made of literals
         }
         push(arguments[at], expected, site);
     }

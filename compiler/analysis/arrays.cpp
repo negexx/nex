@@ -233,8 +233,9 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         length += more;
     };
     // Where an array of any length is still asked for, no element is a literal of literals, so
-    // the first one gives the type that the others are checked against.
-    if (is_open(element)) {
+    // the first one gives the type that the others are checked against. So it does in a constant
+    // made of literals, whose elements can be arrays.
+    if (is_open(element) || is_untyped_kind(kind_of(element))) {
         if (elements.empty()) {
             report(kCannotInfer, span_of(literal), "`[]` needs an expected array or view type");
             return of(TypeKind::error);
@@ -266,9 +267,7 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
             }
         }
     }
-    // An untyped array of constants has no type yet; constant evaluation gives it one at each use.
-    const TypeKind kind = kind_of(element);
-    if (failed || kind == TypeKind::error || is_untyped_kind(kind)) {
+    if (failed || kind_of(element) == TypeKind::error) {
         return of(TypeKind::error);
     }
     if (!counted) {
@@ -333,7 +332,7 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
             index.subscript.lower ? index.subscript.lower : index.subscript.upper;
         const std::uint32_t end = bound ? span_of(*bound).begin : span_of(expr).end;
         const Span gap{.file = before.file, .begin = before.end, .end = end};
-        report(kBadOperand, token_in(gap, TokenKind::l_bracket),
+        report(kBadOperand, token_in(context_, gap, TokenKind::l_bracket),
                std::format("`{}` cannot be indexed", spell(base)));
         return of(TypeKind::error);
     };
@@ -416,7 +415,18 @@ std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
         return std::nullopt;
     }
     const ExprId inner = without_parentheses(*bound);
-    const auto* literal = std::get_if<Literal>(&syntax().expr(inner).data);
+    const ExprData& data = syntax().expr(inner).data;
+    if (const auto* path = std::get_if<PathExpr>(&data)) {
+        const SegmentList segments = syntax().list(path->path.segments);
+        const std::optional<std::size_t> head = value_head(segments);
+        if (!head || *head + 1 != segments.size()) {
+            return std::nullopt;
+        }
+        const std::optional<names::SymbolId> named = resolved(segments.back());
+        const std::optional<ValueId> value = named ? evaluator_.value_of(*named) : std::nullopt;
+        return value ? evaluator_.as_unsigned(*value) : std::nullopt;
+    }
+    const auto* literal = std::get_if<Literal>(&data);
     if (literal == nullptr || literal->kind != LiteralKind::integer) {
         return std::nullopt;
     }

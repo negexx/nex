@@ -2,6 +2,7 @@
 
 #include "analysis/analysis.hpp"
 #include "frontend/diagnostic_list.hpp"
+#include "frontend/lexer.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
 #include "names/package.hpp"
@@ -129,6 +130,31 @@ Analysis finish(Context context) {
         return std::tuple{handoff.module, handoff.at.begin};
     });
     return std::move(context.result);
+}
+
+std::span<const names::NameUse> uses_within(const Context& context, names::ModuleId module,
+                                            Span range) {
+    const std::span<const names::NameUse> uses =
+        context.resolution.get().modules[module.index].uses;
+    const auto begin_of = [](const names::NameUse& use) noexcept { return use.name.begin; };
+    const auto first = std::ranges::lower_bound(uses, range.begin, {}, begin_of);
+    const auto last = std::ranges::lower_bound(first, uses.end(), range.end, {}, begin_of);
+    return {first, last};
+}
+
+Span token_in(const Context& context, Span gap, TokenKind token) {
+    SourceMap map;
+    if (const auto file = map.add("operator", std::string{spelling(context, gap)})) {
+        if (const auto lexed = lex(map, *file)) {
+            const auto found = std::ranges::find(lexed->tokens, token, &Token::kind);
+            if (found != lexed->tokens.end()) {
+                return Span{.file = gap.file,
+                            .begin = gap.begin + found->begin,
+                            .end = gap.begin + found->end};
+            }
+        }
+    }
+    return gap;
 }
 
 }  // namespace nex::analysis::detail

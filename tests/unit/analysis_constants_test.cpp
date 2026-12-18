@@ -1,0 +1,529 @@
+// Required constants, compile-time assertions, array lengths and constant indexes (spec,
+// Constants; R12, R15, D3, D4 and D9).
+#include "analysis_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using analysis_fixture::type_errors;
+using names_fixture::Reported;
+
+struct Row {
+    std::string_view source;
+    std::string_view code;  // empty: clean
+    std::uint64_t line{1};
+};
+
+[[nodiscard]] std::vector<Reported> one_in_main(std::string code, std::uint64_t line) {
+    return {{.code = std::move(code), .module = "main", .line = line}};
+}
+
+void expect_rows(const std::vector<Row>& rows) {
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.source);
+        const std::vector<Reported> expected = row.code.empty()
+                                                   ? std::vector<Reported>{}
+                                                   : one_in_main(std::string{row.code}, row.line);
+        EXPECT_EQ(type_errors(std::string{row.source}), expected);
+    }
+}
+
+TEST(AnalysisConstants, TheBriefTable) {
+    expect_rows({
+        {.source = "const a: u8 = 200 + 100 - 100\n", .code = "NX0702"},
+        {.source = "const a: u8 = 256\n", .code = "NX0403"},
+        {.source = "const a: i32 = 1 / 0\n", .code = "NX0702"},
+        {.source = "const a: i64 = -(-9223372036854775808)\n", .code = "NX0702"},
+        {.source = "const a = 18446744073709551615 + 1 - 1\n"
+                   "comptime assert(a == 18446744073709551615)\n",
+         .code = ""},
+        {.source = "const a = 18446744073709551615 + 1\n", .code = ""},
+        {.source = "const a = 18446744073709551615 + 1\nconst b: u64 = a\n",
+         .code = "NX0403",
+         .line = 2},
+        {.source = "comptime assert(-7 / 2 == -3)\ncomptime assert(-7 % 2 == -1)\n", .code = ""},
+        {.source = "comptime assert(0xFF == 255)\n"
+                   "comptime assert(0b1010_0101 == 165)\n"
+                   "comptime assert(0xdead_BEEF == 3735928559)\n"
+                   "comptime assert(1_000_000 == 1000000)\n"
+                   "comptime assert(2.5e-3 == 0.0025)\n"
+                   "comptime assert(1_000.5 == 1000.5)\n",
+         .code = ""},
+        {.source = "fn g() -> u8 { return 0 }\nconst a: u8 = g()\n", .code = "NX0701", .line = 2},
+        {.source = "const a = b\nconst b = a\n", .code = "NX0701"},
+        {.source = "comptime assert(1 < 2)\nconst n: usize = 4\ncomptime assert(n == 4)\n",
+         .code = ""},
+        {.source = "comptime assert(false)\n", .code = "NX0703"},
+        {.source = "fn g() -> bool { return true }\ncomptime assert(g())\n",
+         .code = "NX0701",
+         .line = 2},
+    });
+}
+
+TEST(AnalysisConstants, AConstantSetsAnArrayLength) {
+    expect_rows({
+        {.source = "const n: usize = 2 + 2\nfn f(a: [u8; n]) { let b: [u8; 4] = a }\n", .code = ""},
+        {.source = "const n = 2 + 2\nfn f(a: [u8; n]) { let b: [u8; 3] = a }\n",
+         .code = "NX0401",
+         .line = 2},
+        {.source = "fn f(a: [u8; 1 + 1]) { let b: [u8; 2] = a }\n", .code = ""},
+        // An alias whose length is evaluated, after the aliases and structs that it needs.
+        {.source = "type Tail = [u8; head.len]\n"
+                   "type Head = [u8; 2]\n"
+                   "const head: Head = [0, 0]\n"
+                   "fn f(a: Tail) { let b: [u8; 3] = a }\n",
+         .code = "NX0401",
+         .line = 4},
+        {.source = "type Block = [u8; size.n]\n"
+                   "const size = Size { n: 3 }\n"
+                   "struct Size { n: usize }\n"
+                   "struct S { b: Block }\n"
+                   "fn f(s: S) { let a: [u8; 2] = s.b }\n",
+         .code = "NX0401",
+         .line = 5},
+        // Declarations before what their lengths name, through aliases and struct fields.
+        {.source = "struct S { a: Block, b: [u8; size.n] }\n"
+                   "type Block = [u8; four]\n"
+                   "const four: usize = two.len + two.len\n"
+                   "const two: [u8; 2] = [0, 0]\n"
+                   "const size = Size { n: 3 }\n"
+                   "struct Size { n: usize }\n"
+                   "fn f(s: S) {\n"
+                   "    let a: [u8; 4] = s.a\n"
+                   "    let b: [u8; 3] = s.b\n"
+                   "}\n",
+         .code = ""},
+        // In a body, a local constant and a match arm block.
+        {.source = "fn f(c: bool) {\n"
+                   "    const k = 2\n"
+                   "    let a: [u8; k * 2] = [0, 0, 0, 0]\n"
+                   "    let b: [[u8; k]; 2] = [[0, 0], [0, 0]]\n"
+                   "}\n",
+         .code = ""},
+        {.source = "fn f() {\n    let a: [u8; 2 - 3] = []\n}\n", .code = "NX0702", .line = 2},
+        {.source = "fn f(a: [u8; 0 - 1]) {}\n", .code = "NX0702"},
+        {.source = "fn f(a: [u8; 1 / 0]) { let b: u8 = true }\n", .code = "NX0702"},
+        {.source = "fn f(a: [u8; true]) {}\n", .code = "NX0401"},
+        {.source = "const n: u8 = 4\nfn f(a: [u8; n]) {}\n", .code = "NX0401", .line = 2},
+        {.source = "fn g() -> usize { return 1 }\nfn f(a: [u8; g()]) {}\n",
+         .code = "NX0701",
+         .line = 2},
+        {.source = "fn f(x: usize) {\n    let a: [u8; x] = []\n}\n", .code = "NX0701", .line = 2},
+    });
+}
+
+// A length that is not a literal is evaluated before the check of containment.
+TEST(AnalysisConstants, AComputedLengthHoldsItsElements) {
+    expect_rows({
+        {.source = "const n: usize = 2\nstruct S { x: [S; n] }\n", .code = "NX0401", .line = 2},
+        {.source = "struct S { x: [S; 1 + 1] }\n", .code = "NX0401"},
+    });
+}
+
+TEST(AnalysisConstants, AConstantIndexOutOfRangeIsNX0406) {
+    expect_rows({
+        {.source = "const last: usize = 2\n"
+                   "fn f(bytes: [u8; 2]) {\n"
+                   "    _ = bytes[last]\n"
+                   "}\n",
+         .code = "NX0406",
+         .line = 3},
+        {.source = "fn f(bytes: [u8; 2]) {\n    const last = 2\n    _ = bytes[..last]\n}\n",
+         .code = ""},
+        {.source = "fn f(bytes: [u8; 2]) {\n    const last = 3\n    _ = bytes[..last]\n}\n",
+         .code = "NX0406",
+         .line = 3},
+        {.source = "fn f(bytes: [u8; 2]) {\n    _ = bytes[1 + 1]\n}\n", .code = ""},
+        {.source = "const t: [u8; 2] = [1, 2]\nconst x = t[1 + 1]\n", .code = "NX0406", .line = 2},
+        {.source = "const t: [u8; 2] = [1, 2]\nconst i: usize = 5\nconst x = t[i]\n",
+         .code = "NX0406",
+         .line = 3},
+        {.source = "const t: [u8; 2] = [1, 2]\ncomptime assert(t[^1] == 2)\n", .code = ""},
+    });
+}
+
+TEST(AnalysisConstants, FieldsAndElementsOfConstantsAreConstant) {
+    expect_rows({
+        {.source = "struct P { x: u8, y: [u8; 2], z: u8 = 7 }\n"
+                   "enum E { a, b(u8) }\n"
+                   "const p = P { x: 1, y: [2, 3] }\n"
+                   "const t: [P; 2] = [p, P { x: p.y[1], y: p.y, z: 9 }]\n"
+                   "comptime assert(p.x == 1)\n"
+                   "comptime assert(p.z == 7)\n"
+                   "comptime assert(p.y[0] == 2)\n"
+                   "comptime assert(t[1].x == 3)\n"
+                   "comptime assert(t[1].z == 9)\n"
+                   "comptime assert(t[0].y.len == 2)\n"
+                   "comptime assert(t.len == 2)\n"
+                   "comptime assert((P { x: 4, y: [0, 0] }).x == 4)\n"
+                   "const c: E = .b(p.x)\n"
+                   "const d = E.a\n"
+                   "const o: Option<u8> = .some(p.x)\n",
+         .code = ""},
+        {.source = "const s: [u8; 2] = [1, 2]\n"
+                   "const t: [u8; 5] = [0, ..s, ..s]\n"
+                   "comptime assert(t.len == 5)\n"
+                   "comptime assert(t[2] == 2)\n"
+                   "comptime assert(t[3] == 1)\n",
+         .code = ""},
+        {.source = "struct P { x: u8 = g() }\n"
+                   "fn g() -> u8 { return 0 }\n"
+                   "const p = P { }\n"
+                   "const q = p.x\n",
+         .code = "NX0701",
+         .line = 4},
+        {.source = "struct P { x: u8 = 200 + 100 }\nconst a = P { }.x\n", .code = "NX0702"},
+        {.source = "struct P { x: u8 = k }\nconst k: u8 = P { x: 1 }.x\n"
+                   "comptime assert(P { }.x == 1)\n",
+         .code = ""},
+        {.source = "struct P { x: u8 = k }\nconst k: u8 = P { }.x\n", .code = "NX0701", .line = 2},
+    });
+}
+
+TEST(AnalysisConstants, ArithmeticInABodyIsNotFolded) {
+    expect_rows({
+        {.source = "fn f() {\n    let a: u8 = 200 + 100\n}\n", .code = ""},
+        {.source = "fn f() {\n    const a: u8 = 200 + 100\n}\n", .code = "NX0702", .line = 2},
+    });
+}
+
+TEST(AnalysisConstants, ConstantsAreComputedExactly) {
+    expect_rows({
+        {.source = "const a: u8 = u8(200)\nconst b: u64 = u64(a) * 2\ncomptime assert(b == 400)\n",
+         .code = ""},
+        {.source = "const x: f32 = 16777216.0 + 1.0\ncomptime assert(x == 16777216.0)\n",
+         .code = ""},
+        {.source = "const x: f64 = 1.0 / 0.0\ncomptime assert(x > 1e308)\n", .code = ""},
+        {.source = "const h = 0.5\nconst x: f32 = h * 2.0\ncomptime assert(x == 1.0)\n",
+         .code = ""},
+        {.source = "comptime assert(!(1 == 2) && (true || false) && true != false)\n", .code = ""},
+        {.source = "comptime assert(9223372036854775807 + 1 > 0)\n", .code = "NX0702"},
+        {.source = "comptime assert(1)\n", .code = "NX0404"},
+    });
+}
+
+// R15.
+TEST(AnalysisConstants, DivisionTruncatesTowardZero) {
+    expect_rows({{.source = "comptime assert(7 / -2 == -3)\n"
+                            "comptime assert(7 % -2 == 1)\n"
+                            "comptime assert(-7.5 % 2.0 == -1.5)\n",
+                  .code = ""}});
+}
+
+// An untyped integer over i64 is u64 where nothing is asked of it (R1), and a use of a constant is
+// as wide as its value.
+TEST(AnalysisConstants, AConstantIsAsWideAsItsValue) {
+    expect_rows({
+        {.source = "const c = 9223372036854775807 + 1\nfn f() {\n    _ = c + 0\n}\n", .code = ""},
+        {.source = "const h = 18446744073709551615 / 2\nfn f() {\n    _ = h == -1\n}\n",
+         .code = ""},
+        {.source = "const w = 18446744073709551615\nfn f() {\n    _ = w == 1\n    _ = w\n}\n",
+         .code = ""},
+        {.source = "const c = 18446744073709551615 + 1\nfn f() {\n    _ = c\n}\n",
+         .code = "NX0403",
+         .line = 3},
+        {.source = "const c = 300\nfn f() {\n    let x: u8 = c\n}\n", .code = "NX0403", .line = 3},
+        {.source = "const c = 1e300\nfn f() {\n    let x: f32 = c\n}\n",
+         .code = "NX0403",
+         .line = 3},
+    });
+}
+
+// R2: a constant made of literals takes the type of each use, arrays and Option.some included.
+TEST(AnalysisConstants, AConstantOfLiteralsInsideAValueTakesEachUse) {
+    expect_rows({
+        {.source = "const c = Option.some(1)\n"
+                   "fn f() {\n"
+                   "    let a: Option<u8> = c\n"
+                   "    let b: Option<i64> = c\n"
+                   "}\n",
+         .code = ""},
+        {.source = "const c = Option.some(300)\nfn f() {\n    let a: Option<u8> = c\n}\n",
+         .code = "NX0403",
+         .line = 3},
+        {.source = "const c = Option.some(1)\nfn f() {\n    let a: u8 = c\n}\n",
+         .code = "NX0401",
+         .line = 3},
+        {.source = "const t = [1, 2]\n"
+                   "const u = [..t, 3]\n"
+                   "const v = [[1], [2]]\n"
+                   "comptime assert(t[1] == 2)\n"
+                   "comptime assert(u.len == 3)\n"
+                   "comptime assert(v[1][0] == 2)\n"
+                   "fn f(x: u8) {\n"
+                   "    let a: [u8; 2] = t\n"
+                   "    let b: [i32; 3] = u\n"
+                   "    let d: [[u8; 1]; 2] = v\n"
+                   "    let e: View<u8> = t\n"
+                   "    _ = t[0] == x\n"
+                   "    _ = Option.some(t[0])\n"
+                   "}\n",
+         .code = ""},
+        {.source = "const t = [1, 2]\nfn f() {\n    let a: [u8; 3] = t\n}\n",
+         .code = "NX0401",
+         .line = 3},
+        {.source = "const t = [1, 300]\nfn f() {\n    let a: [u8; 2] = t\n}\n",
+         .code = "NX0403",
+         .line = 3},
+        {.source = "const t = [1.5]\nfn f() {\n    let a: [u8; 1] = t\n}\n",
+         .code = "NX0401",
+         .line = 3},
+        {.source = "const t = [1, 2.0]\n", .code = "NX0401"},
+        {.source = "fn f() {\n    const t = [1, 2]\n    let a: [u8; 2] = t\n}\n", .code = ""},
+    });
+}
+
+// R12: one diagnostic for each cycle, whatever it goes through.
+TEST(AnalysisConstants, ACycleOfConstantsIsNX0701Once) {
+    expect_rows({
+        {.source = "const a = a + 1\n", .code = "NX0701"},
+        {.source = "const a = match a { _ => 1 }\n", .code = "NX0701"},
+        {.source = "const a: u8 = b\nconst b: u8 = a\n"
+                   "fn f() {\n    let x: u8 = a + b\n}\ncomptime assert(a == 0)\n",
+         .code = "NX0701"},
+        {.source = "struct W {\n"
+                   "    x: bool\n"
+                   "    fn one<U>(a: U) -> U { return a }\n"
+                   "}\n"
+                   "fn wrap<T>(a: T, w: W) -> W { return w }\n"
+                   "const a = wrap(a, W { x: true }).one(1)\n"
+                   "fn f() {\n    _ = a\n}\n",
+         .code = "NX0701",
+         .line = 6},
+        {.source = "const n: usize = a.len\nconst a: [u8; n] = [0]\n", .code = "NX0701"},
+        {.source = "const a: [u8; n] = [0]\nconst n: usize = a.len\n", .code = "NX0701"},
+        {.source = "struct S { x: u8 = k }\nconst k: u8 = S { }.x\n", .code = "NX0701", .line = 2},
+    });
+}
+
+// NX0701 covers a constant of a block too.
+TEST(AnalysisConstants, ALocalConstantIsConstant) {
+    expect_rows({
+        {.source = "enum E { a, b }\n"
+                   "fn f(c: E) {\n"
+                   "    const k = match c {\n"
+                   "        .a => {\n            return\n        }\n"
+                   "        .b => {\n            return\n        }\n"
+                   "    }\n"
+                   "}\n",
+         .code = "NX0701",
+         .line = 3},
+        {.source = "fn f(x: u8) {\n    const k: u8 = x\n}\n", .code = "NX0701", .line = 2},
+        {.source = "fn f() {\n    let x: u8 = 1\n    const k = x + 1\n}\n",
+         .code = "NX0701",
+         .line = 3},
+        {.source = "fn g() -> u8 { return 0 }\nfn f() {\n    const k: u8 = g()\n}\n",
+         .code = "NX0701",
+         .line = 3},
+        {.source = "const n: usize = 2\n"
+                   "fn f() {\n"
+                   "    const a = n + 1\n"
+                   "    const b: usize = a * 2\n"
+                   "    comptime assert(b == 6)\n"
+                   "    comptime assert(a == 4)\n"
+                   "}\n",
+         .code = "NX0703",
+         .line = 6},
+    });
+}
+
+// R11: a member of a result is reported in a length and in a comptime assert too.
+TEST(AnalysisConstants, AMemberOfAResultIsReportedInLengthsAndAssertions) {
+    expect_rows({
+        {.source = "enum E { bad }\n"
+                   "const R: Result<usize, E> = .ok(1)\n"
+                   "fn f(a: [u8; R.value]) {}\n",
+         .code = "NX0501",
+         .line = 3},
+        {.source = "enum E { bad }\n"
+                   "const R: Result<usize, E> = .ok(1)\n"
+                   "fn f() {\n    let a: [u8; R.value] = []\n}\n",
+         .code = "NX0501",
+         .line = 4},
+        {.source = "enum E { bad }\n"
+                   "fn g() -> u8 throws(E) { return 0 }\n"
+                   "comptime assert(g().value == 1)\n",
+         .code = "NX0501",
+         .line = 3},
+        {.source = "enum E { bad }\n"
+                   "fn g() -> u8 throws(E) { return 0 }\n"
+                   "fn f() {\n    comptime assert(g().value == 1)\n}\n",
+         .code = "NX0501",
+         .line = 4},
+    });
+}
+
+TEST(AnalysisConstants, ABadConstantIsReportedOnce) {
+    std::string text{"const a: u8 = 1 / 0\nfn f() {\n"};
+    for (std::size_t at = 0; at < 1'000; ++at) {
+        std::format_to(std::back_inserter(text), "    let x{}: u8 = a\n", at);
+    }
+    text += "}\n";
+    EXPECT_EQ(type_errors(text), one_in_main("NX0702", 1));
+}
+
+TEST(AnalysisConstants, RepeatedSquaringStopsAtTheLimit) {
+    std::string text{"const a0 = 18446744073709551615\n"};
+    for (std::size_t at = 1; at <= 7; ++at) {
+        std::format_to(std::back_inserter(text), "const a{} = a{} * a{}\n", at, at - 1, at - 1);
+    }
+    EXPECT_EQ(type_errors(text), one_in_main("NX0702", 8));
+}
+
+TEST(AnalysisConstants, DoublingSpreadsOverflowWithoutExpanding) {
+    std::string text{"const a0: [u8; 1] = [0]\n"};
+    for (std::size_t at = 1; at <= 70; ++at) {
+        std::format_to(std::back_inserter(text), "const a{} = [..a{}, ..a{}]\n", at, at - 1,
+                       at - 1);
+    }
+    text += "comptime assert(a63[0] == 0)\n";
+    EXPECT_EQ(type_errors(text), one_in_main("NX0702", 65));
+}
+
+// A constant that is used often is checked against each type once.
+TEST(AnalysisConstants, ALargeConstantUsedOftenIsChecked) {
+    constexpr std::size_t kLength = 20'000;
+    std::string text{"const t = [0"};
+    for (std::size_t at = 1; at < kLength; ++at) {
+        text += ", 0";
+    }
+    text += "]\nfn f() {\n";
+    for (std::size_t at = 0; at < kLength; ++at) {
+        text += "    _ = t\n";
+    }
+    text += "}\n";
+    EXPECT_EQ(type_errors(text), std::vector<Reported>{});
+}
+
+// Each part that constants share is checked against a type once.
+TEST(AnalysisConstants, AChainOfSpreadConstantsIsChecked) {
+    constexpr std::size_t kLength = 10'000;
+    std::string text{"const a0 = [0]\n"};
+    std::string body{"fn f() {\n"};
+    for (std::size_t at = 1; at < kLength; ++at) {
+        std::format_to(std::back_inserter(text), "const a{} = [..a{}, 0]\n", at, at - 1);
+        std::format_to(std::back_inserter(body), "    _ = a{}\n", at);
+    }
+    EXPECT_EQ(type_errors(text + body + "}\n"), std::vector<Reported>{});
+}
+
+// A declaration with a computed length comes after what the length needs, wherever that is
+// written.
+TEST(AnalysisConstants, ADeclarationIsTypedAfterWhatItsLengthsNeed) {
+    expect_rows({
+        {.source = "const two: usize = 2\n"
+                   "struct C { z: [u8; b.y.len] }\n"
+                   "struct B { y: [u8; two] }\n"
+                   "const b = B { y: [0, 0] }\n"
+                   "fn f(c: C) { let x: [u8; 3] = c.z }\n",
+         .code = "NX0401",
+         .line = 5},
+        {.source = "struct C { z: [u8; o.inner.y.len] }\n"
+                   "const o = Outer { inner: B { y: [0, 0, 0] } }\n"
+                   "struct Outer { inner: B }\n"
+                   "struct B { y: [u8; 1 + 1] }\n",
+         .code = "NX0401",
+         .line = 2},
+        {.source = "struct C { z: [u8; k.len] }\n"
+                   "const k: Pair = [0, 0, 0]\n"
+                   "type Pair = [u8; 1 + 1]\n",
+         .code = "NX0401",
+         .line = 2},
+        // Types that name each other need no more than the lengths of each.
+        {.source = "struct A { x: [u8; 1 + 1], next: Option<View<B>> }\n"
+                   "struct B { y: [u8; a.x.len], prev: Option<View<A>> }\n"
+                   "const a = A { x: [0, 0], next: .none }\n"
+                   "fn f(b: B) { let x: [u8; 2] = b.y }\n",
+         .code = ""},
+    });
+    // Through modules, in the order of neither.
+    const auto typed = analysis_fixture::type_check(
+        {{.path = "main",
+          .text =
+              "import z.{b}\nstruct C { z: [u8; b.y.len] }\nfn f(c: C) { let x: [u8; 3] = c.z }\n"},
+         {.path = "z",
+          .text = "const two: usize = 2\npub struct B { pub y: [u8; two] }\n"
+                  "pub const b = B { y: [0, 0] }\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              one_in_main("NX0401", 3));
+}
+
+// A use of a constant over i64 that nothing is asked of is a u64 (R1).
+TEST(AnalysisConstants, AnUnaskedUseOfAWideConstantIsU64) {
+    const auto typed = analysis_fixture::type_check(
+        {{.path = "main", .text = "const c = 9223372036854775807 + 1\nfn f() {\n    _ = c\n}\n"}});
+    std::vector<std::string> spelled;
+    for (const auto& info : typed.analysis.modules.front().expressions) {
+        if (info) {
+            spelled.push_back(typed.analysis.types.spell(info->type, typed.checked.resolution));
+        }
+    }
+    EXPECT_TRUE(std::ranges::contains(spelled, "u64"));
+    EXPECT_FALSE(std::ranges::contains(spelled, "i64"));
+}
+
+// R12: a length that needs the declaration that holds it, through constants, is a cycle too.
+TEST(AnalysisConstants, ACycleThroughALengthIsNX0701) {
+    expect_rows({
+        {.source = "struct S { b: [u8; k.b.len] }\nconst k = S { b: [] }\n", .code = "NX0701"},
+        {.source = "const k: usize = S { b: [] }.b.len\nstruct S { b: [u8; k] }\n",
+         .code = "NX0701",
+         .line = 2},
+        {.source = "type T = [u8; k.len]\nconst k: T = []\n", .code = "NX0701"},
+        {.source = "type A = [u8; k.len]\ntype B = A\nconst k: B = []\n", .code = "NX0701"},
+        {.source = "struct S { a: [u8; S { a: [] }.a.len] }\n", .code = "NX0701"},
+        {.source = "const k: usize = f([])\nfn f(a: [u8; k]) -> usize { return 1 }\n",
+         .code = "NX0701",
+         .line = 2},
+        // No cycle: a type that a constant names need not hold the length that uses it.
+        {.source = "struct S { a: [u8; n], next: Option<View<S>> }\n"
+                   "const n: usize = 2\n"
+                   "const s = S { a: [0, 0], next: .none }\n",
+         .code = ""},
+    });
+}
+
+// Each constant is evaluated once, in the order of what it needs, without recursion.
+TEST(AnalysisConstants, LongChainsOfConstantsAreEvaluated) {
+    constexpr std::size_t kLength = 100'000;
+    std::string text{std::format("comptime assert(c0 == {})\n", kLength)};
+    for (std::size_t at = 0; at + 1 < kLength; ++at) {
+        std::format_to(std::back_inserter(text), "const c{} = c{} + 1\n", at, at + 1);
+    }
+    std::format_to(std::back_inserter(text), "const c{} = 1\n", kLength - 1);
+    EXPECT_EQ(type_errors(text), std::vector<Reported>{});
+}
+
+TEST(AnalysisConstants, ALongChainThroughLengthsIsEvaluated) {
+    constexpr std::size_t kLength = 20'000;
+    std::string text{std::format("fn f(a: [u8; c{}.len]) {{ let b: [u8; 1] = a }}\n", kLength - 1)};
+    text += "const c0: [u8; 1] = [0]\n";
+    for (std::size_t at = 1; at < kLength; ++at) {
+        std::format_to(std::back_inserter(text), "const c{}: [u8; c{}.len] = c{}\n", at, at - 1,
+                       at - 1);
+    }
+    EXPECT_EQ(type_errors(text), std::vector<Reported>{});
+}
+
+TEST(AnalysisConstants, ALongConstantExpressionIsEvaluated) {
+    constexpr std::size_t kLength = 100'000;
+    std::string text{"const a: u64 = 0"};
+    for (std::size_t at = 0; at < kLength; ++at) {
+        text += " + 1";
+    }
+    std::format_to(std::back_inserter(text), "\ncomptime assert(a == {})\n", kLength);
+    EXPECT_EQ(type_errors(text), std::vector<Reported>{});
+}
+
+}  // namespace

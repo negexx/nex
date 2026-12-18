@@ -17,5 +17,8 @@ namespace nex::analysis::detail {
 // Whether a float literal, as the lexer accepts it, is finite once rounded to f32 or f64. A value
 // too small rounds to zero, which is finite.
 [[nodiscard]] bool rounds_to_finite(std::string_view literal, bool single_precision);
+// The value of a float literal that rounds_to_finite accepts, rounded to f32 or f64: zero where it
+// is too small.
+[[nodiscard]] double float_value(std::string_view literal, bool single_precision);
 
 }  // namespace nex::analysis::detail

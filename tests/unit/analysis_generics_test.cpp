@@ -186,7 +186,7 @@ TEST(AnalysisGenerics, AMethodThatNameResolutionCannotNameIsInferredAsAnyOther) 
                                    "}\n"
                                    "struct P { w: W }\n"
                                    "fn id<T>(x: T) -> T { return x }\n"
-                                   "const kept = id(W { x: 1 })\n"};
+                                   "const kept = W { x: 1 }\n"};
     const auto body = [&declarations](std::string_view statements) {
         return std::format("{}fn f(a: u8) {{\n    let w = id(W {{ x: 1 }})\n"
                            "    let p = id(P {{ w: W {{ x: 1 }} }})\n{}\n}}\n",
@@ -218,27 +218,32 @@ TEST(AnalysisGenerics, AMethodThatNameResolutionCannotNameIsInferredAsAnyOther) 
                     {});
 }
 
-// A constant of another module is typed there before anything is asked of its initializer, so the
-// order of the modules does not matter.
+// A constant of another module is typed there before anything is asked of it, so the order of the
+// modules does not matter.
 TEST(AnalysisGenerics, AConstantOfAModuleThatIsCheckedLaterIsInferredTheSameWay) {
     const Typed typed = type_check(
         {{.path = "main",
-          .text = "import z.{kept}\nfn f(a: u8) {\n    _ = kept == a\n    _ = a == kept\n}\n"},
+          .text = "import z.{kept}\nfn f(a: u8) {\n    _ = kept.one(1) == a\n"
+                  "    _ = a == kept.one(1)\n}\n"},
          {.path = "z",
           .text = "pub struct W {\n    x: u8\n    pub fn one<U>(a: U) -> U { return a }\n}\n"
-                  "fn id<T>(x: T) -> T { return x }\n"
-                  "pub const kept = id(W { x: 1 }).one(1)\n"}});
+                  "pub const kept = W { x: 1 }\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
 }
 
-// Constants that name each other through such receivers: a receiver that is waited for is typed
-// once, so each of the two calls of make is handed off once.
+// Constants that name each other through such receivers: each is typed once, so each of the two
+// calls of make is handed off once, and the cycle is one mistake (R12).
 TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
-    expect_handoffs("struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
-                    "fn make<T, U, V>(t: T, u: U) -> U { return u }\n"
-                    "const a = make(b, W { x: 1 }).one(1)\n"
-                    "const b = make(a, W { x: 1 }).one(1)\n",
-                    {HandoffReason::unfixed_parameter, HandoffReason::unfixed_parameter});
+    const std::string text{"struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
+                           "fn make<T, U, V>(t: T, u: U) -> U { return u }\n"
+                           "const a = make(b, W { x: 1 }).one(1)\n"
+                           "const b = make(a, W { x: 1 }).one(1)\n"};
+    const Typed typed = type_check({{.path = "main", .text = text}});
+    EXPECT_EQ(reported(typed),
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6}}));
+    EXPECT_EQ(handoff_reasons(typed),
+              (std::vector<HandoffReason>{HandoffReason::unfixed_parameter,
+                                          HandoffReason::unfixed_parameter}));
 }
 
 TEST(AnalysisGenerics, AWrongCallIsOneMistake) {

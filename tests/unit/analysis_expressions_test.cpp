@@ -258,7 +258,8 @@ TEST(AnalysisExpressions, AConstantIsCheckedAgainstItsAnnotation) {
     EXPECT_EQ(type_errors("const a: u8 = 1\nconst b: u16 = a\n"), one_in_main("NX0401", 2));
 }
 
-TEST(AnalysisExpressions, ACycleOfConstantsIsSilent) {
+// R12: each cycle is one mistake, and the uses of its constants say nothing more.
+TEST(AnalysisExpressions, ACycleOfConstantsIsNX0701Once) {
     EXPECT_EQ(type_errors("const a = b\n"
                           "const b = a\n"
                           "const c = c\n"
@@ -267,7 +268,8 @@ TEST(AnalysisExpressions, ACycleOfConstantsIsSilent) {
                           "    let y = b\n"
                           "    let z: bool = c\n"
                           "}\n"),
-              std::vector<Reported>{});
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 1},
+                                     {.code = "NX0701", .module = "main", .line = 3}}));
 }
 
 TEST(AnalysisExpressions, ALongChainOfConstantsIsTyped) {

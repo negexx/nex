@@ -386,17 +386,18 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
                        .substituted = true,
                        .wraps = false};
     }
-    // A constant without annotation that is made of literals: what type it then has is not decided
-    // here.
-    if (wanted == TypeKind::untyped_integer || wanted == TypeKind::untyped_float) {
-        return std::unexpected{of(TypeKind::error)};
-    }
     if (named.name == "some") {
         return CaseUse{.symbol = name,
                        .type = of(TypeKind::error),
                        .payload = {},
                        .substituted = false,
                        .wraps = true};
+    }
+    // none, ok or err in a constant made of literals, which gives them no type arguments.
+    if (wanted == TypeKind::untyped_integer || wanted == TypeKind::untyped_float) {
+        report(kCannotInfer, at,
+               std::format("nothing here gives the type arguments of `{}`", named.name));
+        return std::unexpected{of(TypeKind::error)};
     }
     if (!expected) {
         report(kCannotInfer, at,

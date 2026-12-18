@@ -32,7 +32,9 @@ using names::SymbolKind;
 }  // namespace
 
 Walker::Walker(Context& context)
-    : context_{context}, open_constants_(context.resolution.get().symbols.size()),
+    : context_{context}, evaluator_{context},
+      required_values_(context.resolution.get().symbols.size()),
+      literals_(context.package.get().modules.size()),
       payload_free_(context.resolution.get().symbols.size()),
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
@@ -42,6 +44,7 @@ Walker::Walker(Context& context)
 }
 
 void Walker::check_package() {
+    check_constants();  // and the field defaults
     const Context& context = context_;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
@@ -77,22 +80,15 @@ void Walker::check_item(ModuleId module, DeclId id) {
             }
         }
     };
-    if (std::holds_alternative<ConstDecl>(data)) {
-        check_constant(module, id);
+    if (const auto* asserted = std::get_if<ComptimeAssert>(&data)) {
+        check_assert(module, id, *asserted);
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         if (const auto& conformance = syntax_tree.struct_decl(*structure).conformance) {
             unchecked(module, *conformance);
         }
-        const auto members = syntax_tree.list(syntax_tree.struct_decl(*structure).members);
-        check_methods(members);
-        for (const MemberId member : members) {
-            const auto* field = std::get_if<Field>(&syntax_tree.member(member).data);
-            if (field != nullptr && field->default_value) {
-                check_field_default(module, member, *field->default_value);
-            }
-        }
+        check_methods(syntax_tree.list(syntax_tree.struct_decl(*structure).members));
     } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
         if (const auto& conformance = syntax_tree.enum_decl(*enumeration).conformance) {
             unchecked(module, *conformance);
@@ -111,31 +107,6 @@ void Walker::unchecked(ModuleId module, const Path& interface) {
     unchecked_.emplace(module.index, name.begin);
     context.result.handoffs.push_back(
         Handoff{.module = module, .at = name, .reason = HandoffReason::unchecked_interface});
-}
-
-// An unannotated constant may be typed already, where a use of it came first.
-void Walker::check_constant(ModuleId module, DeclId id) {
-    const Context& context = context_;
-    const auto symbol = context.queries.declared(module, SymbolKind::constant, id);
-    const auto* constant = std::get_if<ConstDecl>(&tree(context, module).decl(id).data);
-    if (!symbol || constant == nullptr) {
-        return;
-    }
-    body_ = Body{.module = module,
-                 .result = of(TypeKind::void_type),
-                 .self_type = std::nullopt,
-                 .kind = BodyKind::constant};
-    const std::optional<TypeRef> declared = declared_type(context, *symbol);
-    if (constant->type) {
-        const TypeRef expected = declared.value_or(of(TypeKind::error));
-        push(constant->init, expected);
-        run();
-        require(type_of(constant->init), expected, span_of(constant->init), kTypeMismatch);
-    } else if (!declared) {
-        enter_constant(*symbol);
-        run();
-    }
-    check_handling(context_, module, FnBody{constant->init});
 }
 
 void Walker::check_function(ModuleId module, FnId fn) {
@@ -237,20 +208,6 @@ void Walker::step(const StmtWork& work) {
                syntax().stmt(work.stmt).data);
 }
 
-void Walker::step(const ConstantWork& work) {
-    if (!work.pushed) {
-        ConstantWork after = work;
-        after.pushed = true;
-        work_.emplace_back(after);
-        push(work.init, untyped_expected(work.init));
-        return;
-    }
-    const TypeRef type = type_of(work.init);
-    Context& context = context_;
-    context.declared.symbols[work.constant.index] = type;
-    body_ = work.resume;
-}
-
 void Walker::resume(const ExprWork& work) {
     work_.emplace_back(ExprWork{.expr = work.expr,
                                 .step = work.step + 1,
@@ -260,7 +217,7 @@ void Walker::resume(const ExprWork& work) {
 }
 
 void Walker::resume(const StmtWork& work) {
-    work_.emplace_back(StmtWork{.stmt = work.stmt, .step = work.step + 1});
+    work_.emplace_back(StmtWork{.stmt = work.stmt, .step = work.step + 1, .reports = work.reports});
 }
 
 void Walker::push(ExprId expr, std::optional<TypeRef> expected, ViewSite site, bool returned) {

@@ -78,11 +78,23 @@ constexpr std::array<IntegerRange, 10> kRanges{{
     return power + (negative ? -exponent : exponent) >= 0;
 }
 
-template <typename Float> [[nodiscard]] bool converts(std::string_view text) noexcept {
+// nullopt: too large for the type. A value too small stays zero. The text has no '_'.
+template <typename Float>
+[[nodiscard]] std::optional<double> converted(std::string_view text) noexcept {
     Float value{};
     const char* const last = std::to_address(text.end());
     const auto [end, error] = std::from_chars(text.data(), last, value);
-    return end == last && (error != std::errc::result_out_of_range || !at_least_one(text));
+    if (end != last || (error == std::errc::result_out_of_range && at_least_one(text))) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+[[nodiscard]] std::optional<double> parsed(std::string_view literal, bool single_precision) {
+    std::string digits;
+    std::ranges::copy_if(literal, std::back_inserter(digits),
+                         [](char character) { return character != '_'; });
+    return single_precision ? converted<float>(digits) : converted<double>(digits);
 }
 
 }  // namespace
@@ -102,10 +114,11 @@ bool integer_fits(const ExactInteger& value, TypeKind kind) noexcept {
 }
 
 bool rounds_to_finite(std::string_view literal, bool single_precision) {
-    std::string digits;
-    std::ranges::copy_if(literal, std::back_inserter(digits),
-                         [](char character) { return character != '_'; });
-    return single_precision ? converts<float>(digits) : converts<double>(digits);
+    return parsed(literal, single_precision).has_value();
+}
+
+double float_value(std::string_view literal, bool single_precision) {
+    return parsed(literal, single_precision).value_or(0.0);
 }
 
 }  // namespace nex::analysis::detail

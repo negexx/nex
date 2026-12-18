@@ -27,10 +27,6 @@ namespace {
 
 using names::SymbolKind;
 
-[[nodiscard]] constexpr bool is_untyped(TypeKind kind) noexcept {
-    return kind == TypeKind::untyped_integer || kind == TypeKind::untyped_float;
-}
-
 [[nodiscard]] constexpr TargetKind value_target(SymbolKind kind) noexcept {
     if (kind == SymbolKind::enum_case) {
         return TargetKind::enum_case;
@@ -158,10 +154,6 @@ void Walker::expression(const ExprWork& work, const PathExpr& path) {
         type_path(work, segments);
         return;
     }
-    if (const auto value = resolved(segment_at(segments, *head));
-        value && awaits_constant(work, *value)) {
-        return;
-    }
     const std::expected<FoundMember, TypeRef> found =
         value_path(work.expr, segments, *head, work.expected);
     if (!found) {
@@ -251,19 +243,6 @@ std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const
     return std::nullopt;
 }
 
-// A module constant with no annotation is typed at its first use, and then the path again. One that
-// is being typed names itself, through others or not: it has no type.
-bool Walker::awaits_constant(const ExprWork& work, names::SymbolId value) {
-    const Context& context = context_;
-    if (names::symbol(context.resolution, value).kind != SymbolKind::constant ||
-        declared_type(context, value) || open_constants_[value.index]) {
-        return false;
-    }
-    work_.emplace_back(work);
-    enter_constant(value);
-    return true;
-}
-
 std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const SegmentList& segments,
                                                        std::size_t head,
                                                        std::optional<TypeRef> expected) {
@@ -284,12 +263,19 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
         hand_off(segment_at(segments, head), HandoffReason::generic_member);
         type = of(TypeKind::handed_off);
     }
-    if (is_untyped(kind_of(type))) {
-        // Only the value itself takes what is expected: a member of it has its own type.
-        const bool floating = kind_of(type) == TypeKind::untyped_float;
-        const std::optional<TypeRef> wanted =
-            head + 1 == segments.size() ? taken(expected, floating) : std::nullopt;
-        type = wanted.value_or(of(floating ? TypeKind::f64 : TypeKind::i64));
+    // A constant made of literals takes what is asked of it: of the value itself only, since a
+    // member of it has its own type. Every number in it must fit the type that it takes there.
+    Context& writable = context_;
+    if (writable.result.types.is_untyped(type)) {
+        const std::optional<TypeRef> wanted = head + 1 == segments.size() ? expected : std::nullopt;
+        const std::optional<ValueId> constant = evaluator_.value_of(*value);
+        type = typed_as(writable.result.types, type, wanted,
+                        constant && evaluator_.is_wide(*constant));
+        if (constant && !evaluator_.fits(*constant, type)) {
+            report(kBadConversion, segment_at(segments, head),
+                   std::format("`{}` does not fit `{}`", named.name, spell(type)));
+            type = of(TypeKind::error);
+        }
     }
 
     // A module before the value has no target and no type.
@@ -389,29 +375,6 @@ std::optional<TypeRef> Walker::library_type(names::SymbolId type) {
     }
     const auto shape = std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
     return shape == kBuiltinShapes.end() ? std::nullopt : std::optional{of(shape->kind)};
-}
-
-// Leaves the initializer as the next item, in the body of the constant's module.
-void Walker::enter_constant(names::SymbolId constant) {
-    const Context& context = context_;
-    const names::Symbol& named = names::symbol(context.resolution, constant);
-    const auto* id = std::get_if<DeclId>(&named.site);
-    if (!named.module || id == nullptr) {
-        return;
-    }
-    const auto* declaration = std::get_if<ConstDecl>(&tree(context, *named.module).decl(*id).data);
-    if (declaration == nullptr) {
-        return;
-    }
-    open_constants_[constant.index] = true;
-    work_.emplace_back(
-        ConstantWork{.constant = constant, .init = declaration->init, .resume = body_});
-    body_ = Body{.module = *named.module,
-                 .result = of(TypeKind::void_type),
-                 .self_type = std::nullopt,
-                 .kind = BodyKind::constant};
-    // Where no source waits, the work pushed above goes on at once.
-    push_sources(std::array{declaration->init});
 }
 
 }  // namespace nex::analysis::detail

@@ -95,6 +95,10 @@ public:
     // Found when the type is interned.
     [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
 
+    // Whether the type is that of a constant made of literals: an untyped kind, or an array or an
+    // Option of such a type. Found when the type is interned.
+    [[nodiscard]] bool is_untyped(TypeRef type) const noexcept { return untyped_[type.index]; }
+
     // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
     // parts spells each of them again, so the whole text can be exponentially long. Iterative.
     [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
@@ -104,6 +108,7 @@ private:
     std::deque<TypeData> types_;
     std::map<TypeData, TypeRef> refs_;
     std::vector<Openness> openness_;  // by TypeRef
+    std::vector<bool> untyped_;       // by TypeRef
 };
 
 struct ExprInfo {
