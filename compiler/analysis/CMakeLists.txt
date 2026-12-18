@@ -10,6 +10,7 @@ add_library(nex_analysis STATIC
     expressions.cpp
     integer.cpp
     literals.cpp
+    operators.cpp
     sources.cpp
     statements.cpp
     types.cpp

@@ -1,4 +1,4 @@
-// Literals, negated literals, parentheses, self and the paths that are values.
+// Literals, parentheses, self and the paths that are values.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -127,25 +127,6 @@ void Walker::expression(const ExprWork& work, const Paren& paren) {
         return;
     }
     set_type(work.expr, type_of(paren.inner));
-}
-
-// A negated literal is checked as one value. Other operators are not typed yet.
-void Walker::expression(const ExprWork& work, const Unary& unary) {
-    // The operand and the parentheses round it all get the type.
-    std::vector<ExprId> parts{work.expr, unary.operand};
-    while (const auto* paren = std::get_if<Paren>(&syntax().expr(parts.back()).data)) {
-        parts.push_back(paren->inner);
-    }
-    const auto* literal = std::get_if<Literal>(&syntax().expr(parts.back()).data);
-    if (unary.op != UnaryOp::negate || literal == nullptr ||
-        (literal->kind != LiteralKind::integer && literal->kind != LiteralKind::floating)) {
-        set_type(work.expr, of(TypeKind::error));
-        return;
-    }
-    const TypeRef type = number_type(span_of(work.expr), parts.back(), true, work.expected);
-    for (const ExprId part : parts) {
-        set_type(part, type);
-    }
 }
 
 void Walker::expression(const ExprWork& work, const SelfExpr& /*self*/) {

@@ -1,6 +1,7 @@
 // The cost of a call does not grow with the parameters of its function, nor that of a print with
-// the cases of its enum. The assertion on time is the CTest TIMEOUT: at these sizes work that is
-// quadratic takes minutes and linear work takes seconds.
+// the cases of its enum, nor that of a diagnostic at an operator with the file. The assertion on
+// time is the CTest TIMEOUT: at these sizes work that is quadratic takes minutes and linear work
+// takes seconds.
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
 #include "names_fixture.hpp"
@@ -55,6 +56,14 @@ TEST(AnalysisScaling, ManyPrintsOfAnEnumWithManyCases) {
     EXPECT_EQ(type_errors(std::format("enum E {{ {} }}\nfn g(e: E) {{\n{}}}\n", numbered("c", ""),
                                       repeated("    print(e)\n"))),
               std::vector<Reported>{});
+}
+
+// Each diagnostic at an operator lexes only what stands between its own operands.
+TEST(AnalysisScaling, ManyMistakesAtOperators) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("fn g(a: u8, b: u16) {{\n{}}}\n", repeated("    _ = a + b\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
 }  // namespace

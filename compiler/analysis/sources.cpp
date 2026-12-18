@@ -2,6 +2,8 @@
 // initializers of the unannotated constants that it names, memoized for the whole package.
 #include "analysis/analysis.hpp"
 #include "analysis/context.hpp"
+#include "analysis/integer.hpp"
+#include "analysis/literals.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
@@ -21,11 +23,6 @@ using names::SymbolKind;
 // Option.none, Result.ok and Result.err, whose type arguments only the context gives.
 [[nodiscard]] bool needs_context(const names::Symbol& named) noexcept {
     return named.kind == SymbolKind::enum_case && !named.module && named.name != "some";
-}
-
-[[nodiscard]] constexpr bool is_arithmetic(BinaryOp op) noexcept {
-    using enum BinaryOp;
-    return op == multiply || op == divide || op == remainder || op == add || op == subtract;
 }
 
 [[nodiscard]] constexpr Source literal_source(LiteralKind kind) noexcept {
@@ -81,10 +78,13 @@ Source Walker::source_of(ExprRef root) {
         // Every part is found, or is open: then constants name each other in a cycle, and such a
         // part counts as a value with a type of its own.
         Source source = shape.parts.empty() ? shape.base : Source::integers;
+        bool wide = shape.wide;
         for (const ExprRef part : shape.parts) {
             source = std::max(source, mark_of(part).source.value_or(Source::itself));
+            wide = wide || mark_of(part).wide;
         }
         mark.source = source;
+        mark.wide = wide && !shape.negated;
         stack.pop_back();
     }
     return mark_of(root).source.value_or(Source::itself);
@@ -107,11 +107,18 @@ Shape Walker::shape_of(ExprRef at) const {
     Shape shape;
     if (const auto* literal = std::get_if<Literal>(&data)) {
         shape.base = literal_source(literal->kind);
+        if (literal->kind == LiteralKind::integer) {
+            const Span at_literal = syntax_tree.span(syntax_tree.expr(at.expr).span);
+            const std::optional<ExactInteger> value =
+                ExactInteger::parse(spelling(context, at_literal));
+            shape.wide = value && !integer_fits(*value, TypeKind::i64);
+        }
     } else if (const auto* paren = std::get_if<Paren>(&data)) {
         shape.parts = {part(paren->inner)};
     } else if (const auto* unary = std::get_if<Unary>(&data)) {
         if (unary->op == UnaryOp::negate) {
             shape.parts = {part(unary->operand)};
+            shape.negated = true;
         }
     } else if (const auto* binary = std::get_if<Binary>(&data)) {
         if (is_arithmetic(binary->op)) {

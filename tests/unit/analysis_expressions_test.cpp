@@ -333,7 +333,7 @@ TEST(AnalysisExpressions, BlocksAreWalked) {
     });
 }
 
-// The rules of operators, members, arrays and results come later. Until then they say nothing.
+// The rules of members, arrays and results come later. Until then they say nothing.
 TEST(AnalysisExpressions, WhatIsNotTypedYetIsNotReported) {
     expect_rows({
         {.statements = "let a: u8 = 1\nlet b: u8 = a + a", .code = ""},

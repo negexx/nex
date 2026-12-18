@@ -1,5 +1,5 @@
 // The calls of plain functions, print and assert: the count and types of the arguments. And the
-// conversion to bool.
+// conversions between scalars.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -28,8 +29,40 @@ namespace {
 
 using names::SymbolKind;
 
-constexpr std::string_view kBool{"bool"};
 constexpr std::string_view kPrint{"print"};
+
+[[nodiscard]] bool is_scalar(TypeKind kind) noexcept {
+    return kind == TypeKind::boolean || is_integer(kind) || kind == TypeKind::f32 ||
+           kind == TypeKind::f64;
+}
+
+// Whether a value of source converts to target, the identity apart: the conversions that keep
+// every value on every target (reference, Integer types and conversions).
+[[nodiscard]] bool widens(TypeKind source, TypeKind target) noexcept {
+    using enum TypeKind;
+    const auto one_of = [source](std::initializer_list<TypeKind> sources) {
+        return std::ranges::contains(sources, source);
+    };
+    switch (target) {
+        case u16:
+            return source == u8;
+        case u32:
+            return one_of({u8, u16});
+        case u64:
+        case usize:
+            return one_of({u8, u16, u32});
+        case i16:
+            return one_of({i8, u8});
+        case i32:
+            return one_of({i8, i16, u8, u16});
+        case i64:
+            return one_of({i8, i16, i32, u8, u16, u32});
+        case isize:
+            return one_of({i8, i16, i32, u8, u16});
+        default:
+            return false;
+    }
+}
 
 }  // namespace
 
@@ -41,7 +74,7 @@ void Walker::expression(const ExprWork& work, const Call& call) {
     }
 }
 
-// Methods, cases and the conversions to a numeric type are not typed yet.
+// Methods and cases are not typed yet.
 void Walker::begin_call(const ExprWork& work, const Call& call) {
     const Context& context = context_;
     const ExprData& callee = syntax().expr(without_parentheses(call.callee)).data;
@@ -157,8 +190,7 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
 }
 
-// The identity: x has the type T, and a literal is asked to take it. The conversion table of the
-// numeric types comes with their operators.
+// x is asked to have the type T, which a literal takes.
 void Walker::begin_conversion(const ExprWork& work, const Call& call, TypeRef target) {
     name_callee(work, call,
                 Target{.kind = TargetKind::conversion,
@@ -179,6 +211,7 @@ void Walker::begin_conversion(const ExprWork& work, const Call& call, TypeRef ta
     }
 }
 
+// T(x) is the identity, or widens x. A generic parameter is left to slice 6.
 void Walker::finish_conversion(const ExprWork& work, const Call& call, TypeRef target) {
     const auto arguments = syntax().list(call.args);
     if (arguments.size() != 1) {
@@ -186,7 +219,10 @@ void Walker::finish_conversion(const ExprWork& work, const Call& call, TypeRef t
     }
     const TypeRef source = type_of(arguments.front());
     const TypeKind kind = kind_of(source);
-    if (source != target && kind != TypeKind::error && kind != TypeKind::handed_off) {
+    if (kind == TypeKind::generic_param) {
+        hand_off(span_of(work.expr), HandoffReason::generic_operation);
+    } else if (source != target && kind != TypeKind::error && kind != TypeKind::handed_off &&
+               !widens(kind, kind_of(target))) {
         report(kBadConversion, span_of(work.expr),
                std::format("`{}` does not convert to `{}`", spell(source), spell(target)));
     }
@@ -198,10 +234,12 @@ std::optional<TypeRef> Walker::conversion_target(names::SymbolId type) {
     std::optional<TypeRef> target;
     if (named.kind == SymbolKind::type_alias) {
         target = declared_type(context, type);
-    } else if (named.name == kBool) {
-        target = of(TypeKind::boolean);
+    } else if (const auto found =
+                   std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
+               found != kBuiltinShapes.end()) {
+        target = of(found->kind);
     }
-    return target && kind_of(*target) == TypeKind::boolean ? target : std::nullopt;
+    return target && is_scalar(kind_of(*target)) ? target : std::nullopt;
 }
 
 void Walker::not_a_function(const ExprWork& work, const Call& call) {

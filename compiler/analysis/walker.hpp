@@ -4,13 +4,15 @@
 // ExprInfo before its parent resumes. Nothing recurses.
 //
 // walker.cpp has the stack, the bodies and the shared checks, sources.cpp synthesizes,
-// expressions.cpp the literals and names, calls.cpp the calls and statements.cpp the statements.
-// A node kind with no function of its own gets the error type, or does nothing as a statement, and
-// its parts are not walked. Internal to nex_analysis.
+// expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
+// the calls and conversions and statements.cpp the statements. A node kind with no function of
+// its own gets the error type, or does nothing as a statement, and its parts are not walked.
+// Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
 #include "frontend/syntax.hpp"
+#include "frontend/token.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -33,6 +35,11 @@ struct Context;
 // literals and untyped constants alone, float ones among them, the context, or the expression
 // itself. Of the parts of an operator, the greatest decides.
 enum class Source : std::uint8_t { integers, floats, context, itself };
+
+[[nodiscard]] constexpr bool is_arithmetic(BinaryOp op) noexcept {
+    using enum BinaryOp;
+    return op == multiply || op == divide || op == remainder || op == add || op == subtract;
+}
 
 // The body that the walk is inside.
 struct Body {
@@ -68,16 +75,28 @@ struct ExprRef {
     ExprId expr;
 };
 
+// An operator between two operands: a binary expression, or a compound assignment.
+struct Operation {
+    BinaryOp op{};
+    TokenKind token{};  // as it is written, such as += for a compound assignment
+    ExprId lhs;
+    ExprId rhs;
+    Span at;  // of the expression or the statement, for a handoff
+};
+
 // The source of an expression that has no parts, and the parts that decide it otherwise.
 struct Shape {
     Source base{Source::itself};
     std::vector<ExprRef> parts;
+    bool wide{};     // a literal that is an integer beyond i64
+    bool negated{};  // then a wide part does not make the whole wide
 };
 
 // What synthesizes has found of one expression.
 struct SourceMark {
     std::optional<Source> source;
     bool open{};  // its parts are being found
+    bool wide{};  // an integer literal in it is beyond i64: literals that nothing types are u64
 };
 
 // A function that a call names.
@@ -156,7 +175,6 @@ private:
 
     void expression(const ExprWork& work, const Literal& literal);
     void expression(const ExprWork& work, const Paren& paren);
-    void expression(const ExprWork& work, const Unary& unary);
     void expression(const ExprWork& work, const SelfExpr& self);
     void expression(const ExprWork& work, const PathExpr& path);
     void value_path(const ExprWork& work, const SegmentList& segments, names::SymbolId value);
@@ -170,6 +188,21 @@ private:
     [[nodiscard]] TypeRef integer_type(Span at, std::string_view text, bool negated,
                                        std::optional<TypeRef> expected);
 
+    // Operators and what a condition takes (operators.cpp).
+    void expression(const ExprWork& work, const Unary& unary);
+    void expression(const ExprWork& work, const Binary& binary);
+    void logical_operator(const ExprWork& work, const Binary& binary);
+    // The type of - over the operand, which is typed.
+    [[nodiscard]] TypeRef negated_type(ExprId operand, Span at);
+    // What is asked of the operand of a comparison or an arithmetic operator that is typed first.
+    [[nodiscard]] std::optional<TypeRef> first_expected(const ExprWork& work, const Binary& binary);
+    // Checks the typed operands of an arithmetic operator or a comparison: their one type, or
+    // error or handed_off where there is none to check.
+    TypeRef check_operands(const Operation& operation);
+    // The span of the operator that stands between two operands.
+    [[nodiscard]] Span operator_span(ExprId lhs, ExprId rhs, TokenKind token) const;
+    void require_condition(ExprId expr);
+
     // Calls (calls.cpp).
     void expression(const ExprWork& work, const Call& call);
     void begin_call(const ExprWork& work, const Call& call);
@@ -177,10 +210,10 @@ private:
     void finish_call(const ExprWork& work, const Call& call);
     // Records what the call and its callee name. The callee has no type.
     void name_callee(const ExprWork& work, const Call& call, const Target& target);
-    // T(x). Only bool is typed so far.
+    // T(x) for a scalar T.
     void begin_conversion(const ExprWork& work, const Call& call, TypeRef target);
     void finish_conversion(const ExprWork& work, const Call& call, TypeRef target);
-    // The type that a call of this type name converts to; nullopt for what is not typed yet.
+    // The scalar type that a call of this type name converts to; nullopt for any other type.
     [[nodiscard]] std::optional<TypeRef> conversion_target(names::SymbolId type);
     void not_a_function(const ExprWork& work, const Call& call);
     // The function that a path call names; nullopt for what is not typed yet.
@@ -203,6 +236,10 @@ private:
     void statement(const StmtWork& work, const For& loop);
     // A let, var or const: the annotation, the initializer and the type of the binding.
     void bind(const StmtWork& work, std::optional<TypeId> written, ExprId init, bool constant);
+    // Records the type of the binding of a let, var, const or for.
+    void set_binding(StmtId stmt, TypeRef type);
+    // The type of the counter of a for, whose bounds are typed.
+    [[nodiscard]] TypeRef counter_type(const For& loop);
 
     std::reference_wrapper<Context> context_;
     Body body_{};
