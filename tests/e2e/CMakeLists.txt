@@ -338,7 +338,8 @@ foreach(nex_fault IN ITEMS
         "empty_output|empty-stdout|does not print a tree"
         "blank_output|blank|does not print a tree"
         "unrelated_output|unrelated|does not print a tree"
-        "exit_one|status-1|nex_syntax_dump exits 1, expected 0")
+        "exit_one|status-1|nex_syntax_dump exits 1, expected 0"
+        "nondeterministic|nondeterministic|the two runs differ in stdout")
     string(REPLACE "|" ";" nex_fault "${nex_fault}")
     list(GET nex_fault 0 nex_fault_name)
     list(GET nex_fault 1 nex_fault_mode)

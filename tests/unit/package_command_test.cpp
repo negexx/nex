@@ -461,6 +461,55 @@ TEST(PackageCommand, EmitWithErrorsPrintsOnlyDiagnostics) {
     EXPECT_TRUE(result.err.starts_with("error[NX0301]")) << result.err;
 }
 
+// A syntax error stops the printing as an error in the names does: the text of the error, no form.
+TEST(PackageCommand, EmitWithASyntaxErrorPrintsOnlyTheDiagnostic) {
+    const Package package;
+    package.put("src/a.nex", kSyntaxError);
+    package.put("src/b.nex", "pub fn f() { }\n");
+
+    for (const std::string_view form : {"--emit=interface", "--emit=deps"}) {
+        const nex::CheckRun result = check_with({form}, package.root());
+
+        EXPECT_EQ(result.status, 1) << form;
+        EXPECT_EQ(result.out, "") << form;
+        EXPECT_TRUE(result.err.starts_with("error[NX0102]")) << form << ": " << result.err;
+        EXPECT_TRUE(result.err.contains(package.at("src/a.nex"))) << form << ": " << result.err;
+        EXPECT_FALSE(result.err.contains("module")) << form << ": " << result.err;
+    }
+}
+
+TEST(PackageCommand, EmitWithABadManifestPrintsOnlyTheDiagnostic) {
+    const Package package;
+    package.put("nex.toml", "[package]\nname = \"records\"\nversion = \"1\"\n");
+    package.put("src/a.nex", "pub fn f() { }\n");
+
+    for (const std::string_view form : {"--emit=interface", "--emit=deps"}) {
+        const nex::CheckRun result = check_with({form}, package.root());
+
+        EXPECT_EQ(result.status, 1) << form;
+        EXPECT_EQ(result.out, "") << form;
+        EXPECT_TRUE(result.err.starts_with("error[NX0003]")) << form << ": " << result.err;
+        EXPECT_TRUE(result.err.contains(package.at("nex.toml"))) << form << ": " << result.err;
+    }
+}
+
+TEST(PackageCommand, EmitWithAMissingSourceRootAndAnInvalidModulePathPrintsOnlyTheDiagnostic) {
+    const Package none;
+    none.put("nex.toml", "[package]\nname = \"records\"\nsource = \"code\"\n");
+    const Package hyphen;
+    hyphen.put("src/my-file.nex", "pub fn f() { }\n");
+
+    const nex::CheckRun missing = check_with({"--emit=deps"}, none.root());
+    EXPECT_EQ(missing.status, 1);
+    EXPECT_EQ(missing.out, "");
+    EXPECT_TRUE(missing.err.starts_with("error[NX0003]")) << missing.err;
+
+    const nex::CheckRun invalid = check_with({"--emit=interface"}, hyphen.root());
+    EXPECT_EQ(invalid.status, 1);
+    EXPECT_EQ(invalid.out, "");
+    EXPECT_TRUE(invalid.err.starts_with("error[NX0306]")) << invalid.err;
+}
+
 TEST(PackageCommand, EmitOnAFile) {
     const TempDirectory dir;
     const std::string path = dir.file("ok.nex");
@@ -496,6 +545,55 @@ TEST(PackageCommand, OutputDoesNotDependOnCreationOrder) {
     EXPECT_EQ(first.out, "a\nm\nz\n");
     EXPECT_EQ(again.out, first.out);
     EXPECT_EQ(reversed.out, first.out);
+}
+
+// Creation order does not decide the order that a directory lists its entries in. These names do:
+// NTFS compares them with the case folded, so it lists "a" (and what is inside it) before "a.nex"
+// before "B.nex" before "_x.nex", while the byte order of their paths is B.nex, _x.nex, a.nex and
+// a/z.nex. On a file system that lists in the byte order the test cannot tell, and it still passes;
+// where the order differs, which it does on NTFS, a missing sort fails it. The modules are sorted
+// again by the package, so the syntax errors, which come in the order that the files were read in,
+// are what shows it.
+TEST(PackageCommand, OutputDoesNotDependOnTheOrderTheFileSystemLists) {
+    const Package package;
+    for (const std::string_view name : {"src/a/z.nex", "src/a.nex", "src/B.nex", "src/_x.nex"}) {
+        package.put(name, kSyntaxError);
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0102", .path = package.at("src/B.nex"), .line = 1U},
+                  {.code = "NX0102", .path = package.at("src/_x.nex"), .line = 1U},
+                  {.code = "NX0102", .path = package.at("src/a.nex"), .line = 1U},
+                  {.code = "NX0102", .path = package.at("src/a/z.nex"), .line = 1U}});
+}
+
+TEST(PackageCommand, PrintedFormsDoNotDependOnTheOrderTheFileSystemLists) {
+    const Package package;
+    for (const std::string_view name : {"src/a/z.nex", "src/a.nex", "src/B.nex", "src/_x.nex"}) {
+        package.put(name, "const one = 1\n");
+    }
+
+    const nex::CheckRun deps = check_with({"--emit=deps"}, package.root());
+
+    EXPECT_EQ(deps.status, 0);
+    EXPECT_EQ(deps.err, "");
+    EXPECT_EQ(deps.out, "B\n_x\na\na.z\n");
+}
+
+// The same for stage 1: a file that is no module is NX0306, in the byte order of its path inside
+// the package, whatever order the file system lists them in.
+TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) {
+    const Package package;
+    for (const std::string_view name :
+         {"src/a/c-d.nex", "src/a-b.nex", "src/B-1.nex", "src/_-2.nex"}) {
+        package.put(name, "const one = 1\n");
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0306", .path = package.at("src/B-1.nex"), .line = std::nullopt},
+                  {.code = "NX0306", .path = package.at("src/_-2.nex"), .line = std::nullopt},
+                  {.code = "NX0306", .path = package.at("src/a-b.nex"), .line = std::nullopt},
+                  {.code = "NX0306", .path = package.at("src/a/c-d.nex"), .line = std::nullopt}});
 }
 
 // The module of one file checked on its own is named by the file, whatever its name is.

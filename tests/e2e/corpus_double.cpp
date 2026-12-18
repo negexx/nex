@@ -16,9 +16,9 @@
 //   NEX_DOUBLE_MODE    severity-warning, severity-note, no-diagnostics, extra-diagnostic,
 //                      wrong-code, wrong-path, wrong-line, status-0, status-2, invalid-json,
 //                      empty-stdout, empty-object, stderr, nondeterministic.
-//   NEX_DOUBLE_DUMP_MODE  empty-stdout, blank, unrelated, status-1.
-//   NEX_DOUBLE_COUNTER a file that counts the runs, which the nondeterministic mode needs: its
-//                      message names the run.
+//   NEX_DOUBLE_DUMP_MODE  empty-stdout, blank, unrelated, status-1, nondeterministic.
+//   NEX_DOUBLE_COUNTER a file that counts the runs, which both nondeterministic modes need: what
+//                      they print names the run.
 // With no mode the double is faithful: it says exactly what a correct tool says.
 #include <cstddef>
 #include <cstdlib>
@@ -204,6 +204,13 @@ struct Diagnostic {
     if (mode == "status-1") {
         std::cout << "tree file=0:1 items=1 decls=1 stmts=0 exprs=0 types=0 patterns=0\n";
         return 1;
+    }
+    if (mode == "nondeterministic") {
+        // Still a tree, so only the difference between the two runs gives it away.
+        std::cout << std::format(
+            "tree file=0:1 items={} decls=1 stmts=0 exprs=0 types=0 patterns=0\n",
+            next_run(environment("NEX_DOUBLE_COUNTER")));
+        return 0;
     }
     std::cerr << "corpus_double: unknown mode " << mode << '\n';
     return 64;

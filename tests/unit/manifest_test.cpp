@@ -176,3 +176,58 @@ TEST(Manifest, AByteOrderMarkHasItsOwnMessage) {
     EXPECT_NE(outcome.result.error().message.find("byte order mark"), std::string::npos)
         << outcome.result.error().message;
 }
+
+// One diagnostic, at the first line that is wrong: the lines after it are not read.
+TEST(Manifest, SeveralBadLinesGiveTheFirstOneOnly) {
+    constexpr std::array kCases{
+        Rejected{.text = "[package]\nname = 'a'\nversion = \"1\"\nbogus\n", .line = 2},
+        Rejected{.text = "[package]\nname = \"a\"\nbogus\nsource = \"../x\"\nname = \"b\"\n",
+                 .line = 3},
+        Rejected{.text = "[dependencies]\n[package]\nname = 1\n", .line = 1},
+        Rejected{.text = "# ok\n\n[package]\nsource = \"../x\"\nname = \"fn\"\n", .line = 4},
+        // A line that is wrong comes before the missing name that it would have given.
+        Rejected{.text = "[package]\nsource = \"../x\"\n", .line = 2},
+    };
+    for (const auto& [text, line] : kCases) {
+        expect_rejected_at_line(text, line);
+        const Read outcome = read(text);
+        ASSERT_FALSE(outcome.result.has_value()) << text;
+        EXPECT_NE(std::get_if<nex::Span>(&outcome.result.error().primary), nullptr) << text;
+    }
+}
+
+TEST(Manifest, ManifestWithoutAFinalNewlineIsAcceptedWhateverItsLastLine) {
+    expect_manifest("[package]\nname = \"a\"", "a", "src");
+    expect_manifest("[package]\nname = \"a\"\nsource = \"lib\"", "a", "lib");
+    expect_manifest("[package]\r\nname = \"a\"", "a", "src");
+    expect_manifest("[package]\nname = \"a\" # last", "a", "src");
+    expect_manifest("[package]\nname = \"a\"\n# last", "a", "src");
+}
+
+TEST(Manifest, BadLastLineWithoutANewlineIsRejectedAtItsLine) {
+    const Read outcome = read("[package]\nname = \"a\"\nbogus");
+
+    const std::optional<nex::Span> span = rejected_span(outcome);
+    ASSERT_TRUE(span.has_value());
+    EXPECT_EQ(span->begin, 21U);
+    EXPECT_EQ(span->end, 26U);
+    EXPECT_EQ(outcome.map.locate(outcome.file, span->begin).value_or(nex::LineColumn{}).line, 3U);
+}
+
+// A CR is a line ending only before an LF, so one at the end of the text is a control character in
+// its line, and the line is still the last one.
+TEST(Manifest, FinalCarriageReturnWithoutALineFeedIsNx0003AtItsLine) {
+    const Read named = read("[package]\nname = \"a\"\r");
+    const std::optional<nex::Span> span = rejected_span(named);
+    ASSERT_TRUE(span.has_value());
+    EXPECT_EQ(span->begin, 10U);
+    // The CR is part of the line that it spoils.
+    EXPECT_EQ(span->end, 21U);
+    EXPECT_NE(named.result.error().message.find("control character"), std::string::npos)
+        << named.result.error().message;
+
+    expect_rejected_at_line("[package]\r", 1);
+    expect_rejected_at_line("[package]\nname = \"a\"\n\r", 3);
+    // The same text with the LF is a CR LF ending and is accepted.
+    expect_manifest("[package]\nname = \"a\"\r\n", "a", "src");
+}
