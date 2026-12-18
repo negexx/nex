@@ -506,6 +506,18 @@ TEST(AnalysisMatch, AnArmOfAGenericViewParameterFormsItsView) {
               0U);
 }
 
+// The view of a generic view parameter is what every arm is asked for, so only the arm that cannot
+// be it is reported, as where the parameter is not generic.
+TEST(AnalysisMatch, OnlyTheArmThatCannotBeTheViewIsReported) {
+    for (const std::string_view statements :
+         {"var a = p\nlet m: ViewMut<u8> = a\nfirst(match x { .a => m, _ => p })",
+          "var a = p\nlet m: ViewMut<u8> = a\ntake_view(match x { .a => m, _ => p })",
+          "first(match x { .a => \"s\", _ => p })", "take_view(match x { .a => \"s\", _ => p })"}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(viewed(statements).analysis.diagnostics.size(), 1U);
+    }
+}
+
 // ----- The limit -----
 
 TEST(AnalysisMatch, AHugeMatchHitsTheLimit) {

@@ -66,25 +66,25 @@ std::optional<ExprId> Walker::lead_arm(std::span<const ArrayElement> bodies) {
 }
 
 // The one type of the arms where nothing is expected, once the one that leads is typed. Where the
-// match is the argument of a view parameter of a generic function, it is the view that can be
-// formed from that type, so that each arm forms it there.
+// match is the argument of a view parameter of a generic function, and that type holds elements, it
+// is the view of them: each arm forms it there, or is the one reported.
 TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bodies) {
     const std::optional<ExprId> lead = lead_arm(bodies);
     const TypeRef type = lead ? type_of(*lead) : literal_element(bodies);
     const bool read = work.site == ViewSite::read_parameter;
     const TypeData& data = data_of(type);
-    if ((!read && work.site != ViewSite::edit_parameter) ||
-        (data.arguments.empty() && data.kind != TypeKind::str)) {
+    const bool holds = data.kind == TypeKind::array || data.kind == TypeKind::buffer ||
+                       data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
+                       data.kind == TypeKind::str;
+    if (!holds || (!read && work.site != ViewSite::edit_parameter)) {
         return type;
     }
     const TypeRef element = data.kind == TypeKind::str ? of(TypeKind::u8) : data.arguments.front();
     Context& context = context_;
-    const TypeRef view =
-        context.result.types.intern(TypeData{.kind = read ? TypeKind::view : TypeKind::view_mut,
-                                             .arguments = {element},
-                                             .length = {},
-                                             .symbol = {}});
-    return view_elements(context.result.types, type, view) ? view : type;
+    return context.result.types.intern(TypeData{.kind = read ? TypeKind::view : TypeKind::view_mut,
+                                                .arguments = {element},
+                                                .length = {},
+                                                .symbol = {}});
 }
 
 // The last one pushed runs first.
