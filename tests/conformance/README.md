@@ -1,10 +1,18 @@
 # Conformance corpus
 
-Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker validates the corpus format only. No Nex compiler exists, so no compiler has checked any program in this corpus.
+Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker `corpus_lint` validates the corpus format only. Since slice 4, `nex check` also runs on every case (the `nex_corpus_*` tests) and checks its syntax and its names, not its types: a case that expects a type, ownership or other later code is only shown to be clean of syntax and name errors. There is no type checker and no working Nex compiler.
 
 - Format: [conformance-corpus.md](../../docs/contracts/conformance-corpus.md)
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
 - Checker: `tools/corpus_lint.cpp` (entry point) and `tools/corpus_lint.hpp` (shared implementation, not built on its own). Its test: `tools/corpus_lint_test.cpp`. Fixtures: `tools/fixtures/`.
+
+## How the corpus tests are checked
+
+`tests/e2e/run_corpus_case.cmake` runs one case (one `nex_corpus_<id>` test per case, 106 in all) and requires the exact diagnostic, severity `error` included, a clean document everywhere else, byte-identical repeated runs, and a tree printed by `nex_syntax_dump` for every file. Its controls are the 42 `nex_runner_*` tests: 8 in which the runner accepts the faithful double and the real tools on each of four fixture cases (`tests/e2e/fixtures/corpus`), and 34 negative controls that run the runner on those cases with `nex_corpus_double` in place of the tools, with one fault each (a warning or a note instead of an error, missing or extra diagnostics, a wrong code, file, line or exit status, invalid, empty or `{}` JSON, unexpected stderr, nondeterministic output, a dump that prints nothing), and `expect_failure.cmake` requires exit status 1 and the message of that fault. The faithful double and the real tools pass the same fixtures. The runner has no form for a path-only expectation such as NX0306, which has no line (open decision E1, in the [corpus contract](../../docs/contracts/conformance-corpus.md#known-gaps)).
+
+Four more tests make sure that those tests are all there and all ran. `nex_corpus_count` checks 106 cases in 121 files. `nex_corpus_registered` asks `ctest --show-only=json-v1` for the registered tests and requires one test per case on the disk, running that case, no other test running it, none disabled or `WILL_FAIL`. `nex_corpus_setup` and `nex_corpus_executed` are the setup and the cleanup of the CTest fixture `nex_corpus`: each case test writes `ran.stamp` when its runs and dumps ended, and the cleanup requires a stamp of the right counts for every case on the disk. The 20 `nex_gate_*` tests are the negative controls of these checks, on the same fixtures.
+
+So a run that selects some of the corpus tests (`ctest -R nex_corpus_pass_min_generic`) fails `nex_corpus_executed` on purpose: it is not a run of the corpus. Run `ctest -R nex_corpus` for the corpus alone. An empty selection fails through `noTestsAction: error` of the test presets. What the runner shows is what a clean or failing `nex check` document says. A case that expects a type or ownership code is only shown to be clean of syntax and name errors, as above.
 
 ## Hand build without CMake
 
@@ -54,7 +62,7 @@ build/conformance/corpus_lint_test
 
 ## Format and tidy gate
 
-Both checks are part of every C++ step. `.clang-format` and `.clang-tidy` are at the repository root. The tools are clang-format and clang-tidy 23.1.7 from the LLVM `bin` directory. Both must report nothing.
+`clang-format` is part of every C++ step; `clang-tidy` runs once, at the end of a change (the final task of a plan). `.clang-format` and `.clang-tidy` are at the repository root. The tools are clang-format and clang-tidy 23.1.7 from the LLVM `bin` directory. Both must report nothing.
 
 ```sh
 clang-format --dry-run --Werror tests/conformance/tools/corpus_lint.cpp tests/conformance/tools/corpus_lint.hpp tests/conformance/tools/corpus_lint_test.cpp

@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -11,5 +12,7 @@ namespace nex {
 std::expected<std::filesystem::path, std::error_code> native_path(std::string_view path) {
     return std::filesystem::path{path};
 }
+
+std::string utf8_path_text(const std::filesystem::path& path) { return path.generic_string(); }
 
 }  // namespace nex

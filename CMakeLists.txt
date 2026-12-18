@@ -19,6 +19,7 @@ include(NexQuality)
 
 add_subdirectory(compiler/support)
 add_subdirectory(compiler/frontend)
+add_subdirectory(compiler/names)
 add_subdirectory(tools/nex)
 # Measurement programs: never built by default (bench/CMakeLists.txt).
 add_subdirectory(bench)

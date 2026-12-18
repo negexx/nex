@@ -2,10 +2,12 @@
 // argument. On Windows an argument is in the active code page, not UTF-8, and std::filesystem's own
 // conversion differs between the MSVC and the libstdc++ library (libstdc++ decodes UTF-8 and throws
 // for a byte such as 0xE9), so the conversion is written out here. On POSIX the bytes are the path.
+// The other direction gives a file name that was found on disk back as text.
 #pragma once
 
 #include <expected>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -16,5 +18,10 @@ namespace nex {
 // reason. An empty argument gives an empty path. On POSIX the result is the bytes and never fails.
 [[nodiscard]] std::expected<std::filesystem::path, std::error_code>
 native_path(std::string_view path);
+
+// The path as UTF-8 text with '/' between its parts, without the active code page and without
+// failing: std::filesystem's own conversions throw on Windows for a name that they cannot carry.
+// On Windows a surrogate with no pair is U+FFFD. On POSIX the bytes of the path are the text.
+[[nodiscard]] std::string utf8_path_text(const std::filesystem::path& path);
 
 }  // namespace nex
