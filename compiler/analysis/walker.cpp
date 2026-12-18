@@ -32,9 +32,7 @@ using names::SymbolKind;
 }  // namespace
 
 Walker::Walker(Context& context)
-    : context_{context}, evaluator_{context},
-      required_values_(context.resolution.get().symbols.size()),
-      literals_(context.package.get().modules.size()),
+    : context_{context}, evaluator_{context}, needs_{context},
       payload_free_(context.resolution.get().symbols.size()),
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {

@@ -4,6 +4,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/declarations.hpp"
+#include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/package.hpp"
@@ -18,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,14 +73,6 @@ struct Report {
     std::optional<std::reference_wrapper<const std::string>> shared{};
 };
 
-// An evaluated length in a signature, and the declaration that holds it, by its place among the
-// declarations of the package.
-struct SignatureLength {
-    std::uint32_t item{};
-    names::ModuleId module;
-    ExprId length;
-};
-
 // It refers to the map, the package and the resolution, which must outlive it.
 struct Context {
     std::reference_wrapper<const SourceMap> map;
@@ -94,9 +88,13 @@ struct Context {
     // Evaluates an array length that is not a literal, which needs the walk of the bodies.
     std::function<std::optional<std::uint64_t>(names::ModuleId, ExprId, Placement)>
         computed_length{};
-    // The declaration with such lengths that is being declared, and the lengths that are found.
-    std::optional<std::uint32_t> declaring{};
-    std::vector<SignatureLength> signature_lengths{};
+    // The written types of the declarations that need such lengths, those of them that are not
+    // typed yet, by module and TypeId, and what types them in the order of what they need.
+    std::vector<LengthUnit> units{};
+    std::set<std::pair<std::uint32_t, std::uint32_t>> pending{};
+    std::function<void()> resolve_units{};
+    // The first length that has no value: reported where nothing else is.
+    std::optional<std::pair<names::ModuleId, Span>> failed_length{};
 };
 
 // A context whose result has an empty table for each module.

@@ -1,13 +1,14 @@
-// Required constants: the module constants and field defaults, typed and evaluated in the order
-// that they need each other, then array lengths and comptime assert (spec, Constants; R12). What a
-// constant needs is read from the names that its initializer uses, and the walk of that graph is
-// iterative, so a chain of constants costs no depth.
+// Required constants: the module constants, the field defaults and the lengths of declarations,
+// typed and evaluated in the order that they need each other (needs.hpp), then array lengths and
+// comptime assert (spec, Constants; R12). The walk of the graph of needs is iterative, so a chain
+// of constants costs no depth.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
+#include "analysis/needs.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -22,7 +23,6 @@
 #include <format>
 #include <map>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -37,36 +37,47 @@ using names::ModuleId;
 using names::SymbolId;
 using names::SymbolKind;
 
-}  // namespace
+// The first member of a cycle of one kind in diagnostic order, where its diagnostic is.
+struct CyclePlace {
+    ModuleId module;
+    Span at;
+    NeedNode node;
 
-std::optional<Walker::Required> Walker::required(SymbolId symbol) const {
-    const Context& context = context_;
-    const names::Symbol& named = names::symbol(context.resolution, symbol);
-    if (!named.module) {
+    [[nodiscard]] bool before(const CyclePlace& other) const noexcept {
+        return std::tuple{module.index, at.begin} < std::tuple{other.module.index, other.at.begin};
+    }
+};
+
+// The initializer of a constant, or the length of a unit; nullopt for another node.
+[[nodiscard]] std::optional<CyclePlace> cycle_place(const Context& context, NeedNode node) {
+    if (node.kind == NeedKind::constant) {
+        const auto site = constant_site(context, SymbolId{.index = node.id});
+        if (!site) {
+            return std::nullopt;
+        }
+        const SyntaxTree& syntax = tree(context, site->module);
+        return CyclePlace{
+            .module = site->module, .at = syntax.span(syntax.expr(site->init).span), .node = node};
+    }
+    if (node.kind != NeedKind::length_unit) {
         return std::nullopt;
     }
-    const ModuleId module = *named.module;
-    if (const auto* id = std::get_if<DeclId>(&named.site);
-        id != nullptr && named.kind == SymbolKind::constant) {
-        const auto* constant = std::get_if<ConstDecl>(&tree(context, module).decl(*id).data);
-        if (constant != nullptr) {
-            return Required{
-                .module = module, .value = constant->init, .annotation = constant->type};
-        }
-    } else if (const auto* member = std::get_if<MemberId>(&named.site);
-               member != nullptr && named.kind == SymbolKind::field) {
-        const auto* field = std::get_if<Field>(&tree(context, module).member(*member).data);
-        if (field != nullptr && field->default_value) {
-            return Required{.module = module, .value = *field->default_value, .field = *member};
-        }
+    const LengthUnit& unit = context.units[node.id];
+    const SyntaxTree& syntax = tree(context, unit.module);
+    const std::optional<ExprId> length = first_length(syntax, unit.type);
+    if (!length) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return CyclePlace{
+        .module = unit.module, .at = syntax.span(syntax.expr(*length).span), .node = node};
 }
+
+}  // namespace
 
 void Walker::check_constants() {
     const Context& context = context_;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
-    std::vector<SymbolId> roots;  // in diagnostic order
+    std::vector<NeedNode> roots;  // in diagnostic order
     for (std::uint32_t index = 0; index < count; ++index) {
         const ModuleId module{.index = index};
         const SyntaxTree& syntax_tree = tree(context, module);
@@ -76,7 +87,7 @@ void Walker::check_constants() {
             if (std::holds_alternative<ConstDecl>(data)) {
                 if (const auto symbol =
                         context.queries.declared(module, SymbolKind::constant, id)) {
-                    roots.push_back(*symbol);
+                    roots.push_back(NeedNode{.kind = NeedKind::constant, .id = symbol->index});
                 }
             } else if (const auto* structure = std::get_if<StructId>(&data)) {
                 for (const MemberId member :
@@ -87,51 +98,53 @@ void Walker::check_constants() {
                     }
                     if (const auto symbol =
                             context.queries.declared(module, SymbolKind::field, member)) {
-                        roots.push_back(*symbol);
+                        roots.push_back(
+                            NeedNode{.kind = NeedKind::field_default, .id = symbol->index});
                     }
                 }
             }
         }
     }
-    require_constants(roots);
+    require_needs(roots);
+}
+
+void Walker::resolve_lengths() {
+    const Context& context = context_;
+    std::vector<NeedNode> roots;
+    for (std::uint32_t unit = 0; unit < context.units.size(); ++unit) {
+        roots.push_back(NeedNode{.kind = NeedKind::length_unit, .id = unit});
+    }
+    require_needs(roots);
 }
 
 // What the roots need and no one has typed yet is found first, and then typed a component at a
-// time, each after what it needs. A length that is evaluated on the way finds its constants done,
-// or in a cycle, where they have no value.
-void Walker::require_constants(std::span<const SymbolId> roots) {
-    std::vector<SymbolId> nodes;
-    std::map<SymbolId, std::uint32_t> numbers;
-    const auto number_of = [&](SymbolId symbol) -> std::optional<std::uint32_t> {
-        if (const auto found = numbers.find(symbol); found != numbers.end()) {
+// time, each after what it needs.
+void Walker::require_needs(std::span<const NeedNode> roots) {
+    std::vector<NeedNode> nodes;
+    std::map<NeedNode, std::uint32_t> numbers;
+    const auto number_of = [&](NeedNode node) -> std::optional<std::uint32_t> {
+        if (const auto found = numbers.find(node); found != numbers.end()) {
             return found->second;
         }
-        if (required_values_[symbol.index] || !required(symbol)) {
+        if (!done_.insert(node).second) {
             return std::nullopt;
         }
-        required_values_[symbol.index] = true;
         const auto number = static_cast<std::uint32_t>(nodes.size());
-        numbers.emplace(symbol, number);
-        nodes.push_back(symbol);
+        numbers.emplace(node, number);
+        nodes.push_back(node);
         return number;
     };
-    for (const SymbolId root : roots) {
+    for (const NeedNode root : roots) {
         static_cast<void>(number_of(root));
     }
     Graph graph;
-    std::vector<SymbolId> named;
+    std::vector<NeedNode> needed;
     for (std::size_t at = 0; at < nodes.size(); ++at) {
-        const std::optional<Required> node = required(nodes[at]);
-        named.clear();
-        if (node) {
-            add_dependencies(node->module, node->value, named);
-            if (node->annotation) {
-                add_type_dependencies(node->module, *node->annotation, named);
-            }
-        }
+        needed.clear();
+        needs_.arcs(nodes[at], needed);
         std::vector<std::uint32_t> arcs;
-        for (const SymbolId symbol : named) {
-            if (const std::optional<std::uint32_t> to = number_of(symbol)) {
+        for (const NeedNode node : needed) {
+            if (const std::optional<std::uint32_t> to = number_of(node)) {
                 arcs.push_back(*to);
             }
         }
@@ -143,51 +156,70 @@ void Walker::require_constants(std::span<const SymbolId> roots) {
 }
 
 // R12: a cycle of constants is NX0701 once, at the initializer of the first constant on it in
-// diagnostic order. Its constants have no value, and one without annotation has no type, so that
-// nothing else says it. A cycle of defaults alone is none: a default is evaluated only where a
-// constant reads it.
+// diagnostic order; a cycle of lengths with no constant, at its first length. Its constants have
+// no value, and one without annotation has no type, so that nothing else says it. A cycle of
+// defaults alone is none: a default is evaluated only where a constant reads it.
 void Walker::process_component(const Graph& graph, std::span<const std::uint32_t> component,
-                               std::span<const SymbolId> nodes) {
+                               std::span<const NeedNode> nodes) {
     Context& context = context_;
-    std::optional<std::tuple<std::uint32_t, std::uint32_t, SymbolId>> first;
     const bool cyclic = is_cycle(graph, component);
+    std::optional<CyclePlace> constant;
+    std::optional<CyclePlace> length;
+    bool holds_unit = false;
     for (const std::uint32_t at : component) {
-        const std::optional<Required> node = required(nodes[at]);
-        if (!cyclic || !node || node->field) {
+        holds_unit = holds_unit || nodes[at].kind == NeedKind::length_unit;
+        const std::optional<CyclePlace> place =
+            cyclic ? cycle_place(context, nodes[at]) : std::nullopt;
+        if (!place) {
             continue;
         }
-        const Span value =
-            tree(context, node->module).span(tree(context, node->module).expr(node->value).span);
-        const std::tuple place{node->module.index, value.begin, nodes[at]};
-        if (!first || place < *first) {
+        std::optional<CyclePlace>& first = nodes[at].kind == NeedKind::constant ? constant : length;
+        if (!first || place->before(*first)) {
             first = place;
         }
     }
-    if (first) {
-        const SymbolId symbol = std::get<SymbolId>(*first);
-        const std::optional<Required> node = required(symbol);
-        const SyntaxTree& syntax_tree = tree(context, node->module);
-        detail::report(context, node->module, kNotConstant,
-                       syntax_tree.span(syntax_tree.expr(node->value).span),
+    const bool broken = constant || length;
+    if (constant) {
+        const SymbolId symbol{.index = constant->node.id};
+        detail::report(context, constant->module, kNotConstant, constant->at,
                        std::format("`{}` is in a cycle of constants",
-                                   names::symbol(context.resolution, symbol).name));
+                                   names::symbol(context.resolution, symbol).name),
+                       holds_unit ? Placement::signature : Placement::other);
+    } else if (length) {
+        detail::report(context, length->module, kNotConstant, length->at,
+                       "this length is in a cycle: it needs the declaration that holds it",
+                       Placement::signature);
+    }
+    if (broken) {
+        // The others of the cycle see the annotations, and no type where there is none.
         for (const std::uint32_t at : component) {
-            const std::optional<Required> member = required(nodes[at]);
-            if (member && !member->field && !member->annotation) {
-                context.declared.symbols[nodes[at].index] = of(TypeKind::error);
+            const SymbolId symbol{.index = nodes[at].id};
+            const auto site = nodes[at].kind == NeedKind::constant ? constant_site(context, symbol)
+                                                                   : std::nullopt;
+            if (site) {
+                context.declared.symbols[symbol.index] =
+                    site->annotation ? type_of_written(context, site->module, *site->annotation,
+                                                       Placement::other)
+                                     : of(TypeKind::error);
             }
         }
     }
-    for (const std::uint32_t at : component) {
-        const std::optional<Required> node = required(nodes[at]);
-        if (!node) {
-            continue;
+    // The lengths first, whose types the others are checked against.
+    for (const NeedKind kind :
+         {NeedKind::length_unit, NeedKind::constant, NeedKind::field_default}) {
+        for (const std::uint32_t at : component) {
+            const NeedNode node = nodes[at];
+            if (node.kind != kind) {
+                continue;
+            }
+            if (kind == NeedKind::length_unit) {
+                resolve_unit(context, context.units[node.id]);
+            } else if (kind == NeedKind::constant) {
+                check_constant(SymbolId{.index = node.id}, !broken);
+            } else if (const auto site = default_site(context, SymbolId{.index = node.id})) {
+                check_field_default(site->module, site->member, site->value);
+            }
         }
-        if (!node->field) {
-            check_constant(nodes[at], !first);
-            continue;
-        }
-        check_field_default(node->module, *node->field, node->value);
     }
 }
 
@@ -195,128 +227,45 @@ void Walker::process_component(const Graph& graph, std::span<const std::uint32_t
 // initializer. One with a mistake has no value, so that the mistake is reported once.
 void Walker::check_constant(SymbolId constant, bool evaluated) {
     Context& context = context_;
-    const std::optional<Required> node = required(constant);
-    if (!node) {
+    const std::optional<ConstantSite> site = constant_site(context, constant);
+    if (!site) {
         return;
     }
-    if (node->annotation) {
+    if (site->annotation) {
         context.declared.symbols[constant.index] =
-            type_of_written(context, node->module, *node->annotation, Placement::other);
+            type_of_written(context, site->module, *site->annotation, Placement::other);
     }
     const std::size_t reports = context.reports.size();
-    body_ = Body{.module = node->module,
+    body_ = Body{.module = site->module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
                  .kind = BodyKind::constant};
     std::optional<TypeRef> declared = declared_type(context, constant);
-    if (node->annotation) {
+    if (site->annotation) {
         const TypeRef expected = declared.value_or(of(TypeKind::error));
-        push(node->value, expected);
+        push(site->init, expected);
         run();
-        require(type_of(node->value), expected, span_of(node->value), kTypeMismatch);
+        require(type_of(site->init), expected, span_of(site->init), kTypeMismatch);
     } else {
-        push_sources(std::array{node->value});
+        push_sources(std::array{site->init});
         run();
-        push(node->value, untyped_expected(node->value));
+        push(site->init, untyped_expected(site->init));
         run();
         if (!declared) {
-            declared = type_of(node->value);
+            declared = type_of(site->init);
             context.declared.symbols[constant.index] = *declared;
         }
     }
-    check_handling(context_, node->module, FnBody{node->value});
+    check_handling(context_, site->module, FnBody{site->init});
     evaluator_.define(constant, evaluated && reports == context.reports.size()
-                                    ? evaluator_.evaluate(node->module, node->value,
+                                    ? evaluator_.evaluate(site->module, site->init,
                                                           declared.value_or(of(TypeKind::error)))
                                     : std::nullopt);
-}
-
-// The names that the source of the expression uses, which are in the order of their offsets, and
-// the defaults that its struct literals leave to be.
-void Walker::add_dependencies(ModuleId module, ExprId expr, std::vector<SymbolId>& out) {
-    const Context& context = context_;
-    const SyntaxTree& syntax_tree = tree(context, module);
-    const Span range = syntax_tree.span(syntax_tree.expr(expr).span);
-    for (const names::NameUse& use : uses_within(context, module, range)) {
-        const auto* resolved = std::get_if<names::Resolved>(&use.outcome);
-        if (resolved != nullptr &&
-            names::symbol(context.resolution, resolved->symbol).kind == SymbolKind::constant) {
-            out.push_back(resolved->symbol);
-        }
-    }
-
-    auto& literals = literals_[module.index];
-    if (!literals) {
-        literals.emplace();
-        for (std::uint32_t index = 0; index < syntax_tree.expr_count(); ++index) {
-            const ExprNode& node = syntax_tree.expr(ExprId{.index = index});
-            if (std::holds_alternative<StructLiteral>(node.data)) {
-                literals->emplace_back(node.span.begin, ExprId{.index = index});
-            }
-        }
-        std::ranges::sort(*literals);
-    }
-    for (auto at = std::ranges::lower_bound(*literals, std::pair{range.begin, ExprId{}});
-         at != literals->end() && at->first < range.end; ++at) {
-        const auto& literal = std::get<StructLiteral>(syntax_tree.expr(at->second).data);
-        const Span name = syntax_tree.list(literal.path.segments).back();
-        const auto use = names::use_at(context.resolution.get().modules[module.index], name.begin);
-        const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
-        const std::optional<SymbolId> type =
-            found != nullptr ? context.queries.unaliased(found->symbol) : std::nullopt;
-        if (!type || names::symbol(context.resolution, *type).kind != SymbolKind::struct_type) {
-            continue;
-        }
-        std::vector<SymbolId> given;
-        for (const FieldInit field : syntax_tree.list(literal.fields)) {
-            if (const auto member =
-                    context.queries.member_of(*type, spelling(context, field.name))) {
-                given.push_back(*member);
-            }
-        }
-        std::ranges::sort(given);
-        const names::Symbol& structure = names::symbol(context.resolution, *type);
-        const auto* id = std::get_if<StructId>(&structure.site);
-        if (!structure.module || id == nullptr) {
-            continue;
-        }
-        const SyntaxTree& declaring = tree(context, *structure.module);
-        for (const MemberId member : declaring.list(declaring.struct_decl(*id).members)) {
-            const auto* field = std::get_if<Field>(&declaring.member(member).data);
-            if (field == nullptr || !field->default_value) {
-                continue;
-            }
-            const auto symbol =
-                context.queries.declared(*structure.module, SymbolKind::field, member);
-            if (symbol && !std::ranges::binary_search(given, *symbol)) {
-                out.push_back(*symbol);
-            }
-        }
-    }
-}
-
-void Walker::add_type_dependencies(ModuleId module, TypeId type, std::vector<SymbolId>& out) {
-    const SyntaxTree& syntax_tree = tree(context_, module);
-    std::vector<TypeId> work{type};
-    while (!work.empty()) {
-        const TypeId next = work.back();
-        work.pop_back();
-        const auto& data = syntax_tree.type(next).data;
-        if (const auto* array = std::get_if<ArrayType>(&data)) {
-            add_dependencies(module, array->length, out);
-            work.push_back(array->element);
-        } else if (const auto* named = std::get_if<NamedType>(&data)) {
-            std::ranges::copy(syntax_tree.list(named->type_args), std::back_inserter(work));
-        }
-    }
 }
 
 std::optional<std::uint64_t> Walker::array_length(ModuleId module, ExprId length,
                                                   Placement placement) {
     Context& context = context_;
-    std::vector<SymbolId> named;
-    add_dependencies(module, length, named);
-    require_constants(named);
     // In a body, the statement has typed the length, and this is in the middle of its walk.
     const Body outer = body_;
     body_ = Body{.module = module,
@@ -339,6 +288,9 @@ std::optional<std::uint64_t> Walker::array_length(ModuleId module, ExprId length
             result = evaluator_.as_unsigned(*value);
         }
     }
+    if (!result && !context.failed_length && kind_of(type) != TypeKind::handed_off) {
+        context.failed_length.emplace(module, span_of(length));
+    }
     // What is wrong with a length in a signature is wrong with the signature (plan decision D6).
     if (placement == Placement::signature && context.reports.size() != reports) {
         context.result.signatures_rejected = true;
@@ -360,10 +312,8 @@ bool Walker::awaits_lengths(const StmtWork& work, TypeId written) {
         const auto& data = syntax().type(type).data;
         if (const auto* array = std::get_if<ArrayType>(&data)) {
             types.push_back(array->element);
-            const ExprData& length = syntax().expr(without_parentheses(array->length)).data;
-            const auto* literal = std::get_if<Literal>(&length);
-            const bool written_out = literal != nullptr && literal->kind == LiteralKind::integer;
-            if (!written_out && !tables().expressions[array->length.index]) {
+            if (!is_literal_length(syntax(), array->length) &&
+                !tables().expressions[array->length.index]) {
                 lengths.push_back(array->length);
             }
         } else if (const auto* named = std::get_if<NamedType>(&data)) {

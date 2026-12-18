@@ -9,7 +9,7 @@
 #include "analysis/components.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
-#include "analysis/lengths.hpp"
+#include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
@@ -151,10 +151,6 @@ using names::SymbolKind;
     }
     const auto* literal = std::get_if<Literal>(&node->data);
     if (literal == nullptr || literal->kind != LiteralKind::integer) {
-        if (context.declaring && placement == Placement::signature) {
-            context.signature_lengths.push_back(
-                SignatureLength{.item = *context.declaring, .module = module, .length = length});
-        }
         return context.computed_length ? context.computed_length(module, length, placement)
                                        : std::nullopt;
     }
@@ -354,13 +350,13 @@ void declare_function(Context& context, ModuleId module, FnId fn, std::optional<
     FnTypes types = signature_types(context, module, tree(context, module).fn(fn).signature);
     for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
         set_type(context, signature->params[index], types.params[index]);
-        context.result.modules[module.index].bindings.emplace(
+        context.result.modules[module.index].bindings.insert_or_assign(
             ParameterSite{.fn = fn, .index = index}, types.params[index]);
     }
     if (self) {
         set_type(context, signature->self_value, *self);
     }
-    context.declared.functions.emplace(signature->symbol, std::move(types));
+    context.declared.functions.insert_or_assign(signature->symbol, std::move(types));
 }
 
 // The type of a struct or enum in its own declaration: over its own generic parameters.
@@ -425,7 +421,7 @@ void declare_enum(Context& context, ModuleId module, EnumId id, std::vector<Nomi
                 Held{.type = type, .at = syntax.span(syntax.type(written).span)});
         }
         if (const auto own = context.queries.declared(module, SymbolKind::enum_case, id, index++)) {
-            context.declared.payloads.emplace(*own, std::move(payload));
+            context.declared.payloads.insert_or_assign(*own, std::move(payload));
         }
     }
     nominals.push_back(std::move(nominal));
@@ -701,6 +697,9 @@ void report_containment(Context& context, std::span<const Nominal> nominals) {
 }  // namespace
 
 TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placement placement) {
+    if (context.pending.contains({module.index, type.index})) {
+        return context.result.types.of(TypeKind::error);  // typed once its length can be
+    }
     std::vector<std::optional<TypeRef>>& typed = context.declared.written[module.index];
     const SyntaxTree& syntax = tree(context, module);
 
@@ -742,52 +741,85 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
     return typed[type.index].value_or(context.result.types.of(TypeKind::error));
 }
 
-void declare_types(Context& context) {
-    const std::vector<Alias> late = declare_aliases(context);
-    std::vector<Nominal> nominals;
-    std::set<SymbolId> aliases;  // that are typed late
-    for (const Alias& alias : late) {
-        aliases.insert(alias.symbol);
+void resolve_unit(Context& context, const LengthUnit& unit) {
+    context.pending.erase({unit.module.index, unit.type.index});
+    const TypeRef type = type_of_written(context, unit.module, unit.type, Placement::signature);
+    if (!unit.owner) {
+        return;
     }
-    const auto declare = [&](const Item& item) {
-        const ModuleId module = item.module;
-        const DeclId id = item.id;
-        const auto& data = tree(context, module).decl(id).data;
-        if (const auto* fn = std::get_if<FnId>(&data)) {
-            declare_function(context, module, *fn, std::nullopt);
-        } else if (const auto* structure = std::get_if<StructId>(&data)) {
-            declare_struct(context, module, *structure, nominals);
-        } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-            declare_enum(context, module, *enumeration, nominals);
-        } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
-            declare_interface(context, module, *interface);
-        } else if (const auto* impl = std::get_if<ImplId>(&data)) {
-            declare_impl(context, module, *impl);
-        } else if (const auto* alias = std::get_if<TypeAlias>(&data)) {
-            const auto symbol = context.queries.declared(module, SymbolKind::type_alias, id);
-            if (symbol && aliases.contains(*symbol)) {
-                declare_alias(context,
-                              Alias{.module = module, .symbol = *symbol, .target = alias->type});
+    const SymbolId owner = *unit.owner;
+    const auto function = context.declared.functions.find(owner);
+    switch (unit.slot) {
+        case LengthUnit::Slot::field:
+        case LengthUnit::Slot::alias:
+            set_type(context, owner, type);
+            break;
+        case LengthUnit::Slot::payload:
+            if (const auto found = context.declared.payloads.find(owner);
+                found != context.declared.payloads.end()) {
+                found->second[unit.index] = type;
             }
-        }
+            break;
+        case LengthUnit::Slot::param:
+            set_type(context, unit.parameter, type);
+            if (function != context.declared.functions.end()) {
+                function->second.params[unit.index] = type;
+            }
+            break;
+        case LengthUnit::Slot::result:
+            if (function != context.declared.functions.end()) {
+                function->second.result = type;
+            }
+            break;
+        case LengthUnit::Slot::throws:
+            if (function != context.declared.functions.end()) {
+                function->second.throws = type;
+            }
+            break;
+        case LengthUnit::Slot::other:
+            break;
+    }
+}
+
+void declare_types(Context& context) {
+    std::set<SymbolId> late_aliases;
+    for (const Alias& alias : declare_aliases(context)) {
+        late_aliases.insert(alias.symbol);
+    }
+    // The aliases are declared by now, or with the lengths that they need.
+    const auto declare_all = [&context](std::vector<Nominal>& nominals) {
+        for_each_declaration(context, [&](ModuleId module, DeclId id) {
+            const auto& data = tree(context, module).decl(id).data;
+            if (const auto* fn = std::get_if<FnId>(&data)) {
+                declare_function(context, module, *fn, std::nullopt);
+            } else if (const auto* structure = std::get_if<StructId>(&data)) {
+                declare_struct(context, module, *structure, nominals);
+            } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+                declare_enum(context, module, *enumeration, nominals);
+            } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
+                declare_interface(context, module, *interface);
+            } else if (const auto* impl = std::get_if<ImplId>(&data)) {
+                declare_impl(context, module, *impl);
+            }
+        });
     };
-    // A declaration that needs a length that is evaluated comes after the others, so that the
-    // constants that the length names find the other fields and signatures typed, and among those
-    // after what its lengths need.
-    const std::vector<Item> items = package_items(context, aliases);
-    for (const Item& item : items) {
-        if (!item.late) {
-            declare(item);
+    // A written type that needs an evaluated length is typed once its length can be: first
+    // everything else is declared, so that the constants that the lengths need can be typed, and
+    // then the lengths in the order of what they need, and all again with them.
+    context.units = collect_units(context, late_aliases);
+    if (!context.units.empty()) {
+        for (const LengthUnit& unit : context.units) {
+            context.pending.emplace(unit.module.index, unit.type.index);
         }
-    }
-    if (std::ranges::any_of(items, &Item::late)) {
-        for (const std::uint32_t at : needed_order(context, items, aliases)) {
-            context.declaring = at;
-            declare(items[at]);
+        std::vector<Nominal> early;
+        declare_all(early);
+        if (context.resolve_units) {
+            context.resolve_units();
         }
-        context.declaring.reset();
-        report_length_cycles(context, items, aliases);
+        context.pending.clear();
     }
+    std::vector<Nominal> nominals;
+    declare_all(nominals);
     // The cycles of containment are reported in diagnostic order.
     std::ranges::sort(nominals, {}, [&context](const Nominal& nominal) {
         return std::pair{
@@ -795,16 +827,6 @@ void declare_types(Context& context) {
             names::symbol(context.resolution, nominal.symbol).name_span.value_or(Span{}).begin};
     });
     report_containment(context, nominals);
-}
-
-void declare_constant_types(Context& context) {
-    for_each_declaration(context, [&](ModuleId module, DeclId id) {
-        const auto* constant = std::get_if<ConstDecl>(&tree(context, module).decl(id).data);
-        if (constant != nullptr && constant->type) {
-            set_type(context, context.queries.declared(module, SymbolKind::constant, id),
-                     type_of_written(context, module, *constant->type, Placement::other));
-        }
-    });
 }
 
 std::optional<TypeRef> declared_type(const Context& context, SymbolId symbol) noexcept {

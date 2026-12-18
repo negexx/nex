@@ -16,8 +16,8 @@ add_library(nex_analysis STATIC
     generics.cpp
     handling.cpp
     integer.cpp
-    lengths.cpp
     literals.cpp
+    needs.cpp
     operators.cpp
     patterns.cpp
     requirements.cpp
@@ -25,6 +25,7 @@ add_library(nex_analysis STATIC
     sources.cpp
     statements.cpp
     types.cpp
+    units.cpp
     walker.cpp)
 target_include_directories(nex_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_analysis PUBLIC nex_names nex_frontend nex_support nex_options)

@@ -17,6 +17,7 @@
 namespace nex::analysis::detail {
 
 struct Context;
+struct LengthUnit;
 enum class Placement : std::uint8_t;
 
 // The signature of a function or method that has a body.
@@ -47,9 +48,9 @@ struct DeclaredTypes {
 // Types the aliases, then every signature, field, payload and impl target, and reports the cycles.
 void declare_types(Context& context);
 
-// Types the annotations of the module constants, which are not checked when the signatures are
-// rejected.
-void declare_constant_types(Context& context);
+// Types the written type of the unit, once what its length needs is typed, and gives it to what
+// takes it.
+void resolve_unit(Context& context, const LengthUnit& unit);
 
 // The type of the symbol as DeclaredTypes::symbols says; nullopt for one with no declared type,
 // such as a constant without an annotation or a local.

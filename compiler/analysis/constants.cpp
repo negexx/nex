@@ -98,6 +98,12 @@ using names::SymbolKind;
     }
 }
 
+// A field, or the length of an array: what a constant value has as a member.
+[[nodiscard]] bool is_constant_member(const Target& target) noexcept {
+    return target.kind == TargetKind::field ||
+           (target.kind == TargetKind::builtin_member && target.builtin_member == "len");
+}
+
 [[nodiscard]] std::optional<ExactInteger> exact_operation(BinaryOp op, const ExactInteger& left,
                                                           const ExactInteger& right) {
     switch (op) {
@@ -150,8 +156,21 @@ void Evaluator::define(SymbolId constant, std::optional<ValueId> value) {
     slots_[constant.index] = Slot{.value = value, .state = State::done};
 }
 
+// A field has a slot too, for its default: it is no constant.
 std::optional<ValueId> Evaluator::value_of(SymbolId constant) const noexcept {
-    return slots_[constant.index].value;
+    return names_constant(constant) ? slots_[constant.index].value : std::nullopt;
+}
+
+bool Evaluator::names_constant(SymbolId symbol) const noexcept {
+    const Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, symbol);
+    if (named.kind == SymbolKind::constant) {
+        return true;
+    }
+    // A const of a block is a binding, as a let is.
+    const auto* stmt = std::get_if<StmtId>(&named.site);
+    return named.kind == SymbolKind::local && named.module && stmt != nullptr &&
+           std::holds_alternative<ConstStmt>(syntax(*named.module).stmt(*stmt).data);
 }
 
 std::optional<std::uint64_t> Evaluator::as_unsigned(ValueId value) const noexcept {
@@ -384,7 +403,108 @@ void Evaluator::unary(const Frame& frame, const Unary& node) {
     }
 }
 
+// The right side of && and || is evaluated only where the left one does not decide (reference).
+// It is a constant form all the same.
+void Evaluator::short_circuit(const Frame& frame, const Binary& node) {
+    if (frame.step == 0) {
+        await(std::span{&node.lhs, 1});
+        return;
+    }
+    const auto* last = std::get_if<bool>(&get(results_.back()));
+    if (last == nullptr) {
+        fail();  // an operand of a mistake that typing reports
+        return;
+    }
+    if (frame.step == 2) {
+        finish(frame, results_.back(), 2);
+    } else if (*last == (node.op == BinaryOp::logical_or)) {
+        check_form(frame.module, node.rhs);
+        if (!failed_) {
+            finish(frame, results_.back(), 1);
+        }
+    } else {
+        frames_.back().step = 2;
+        frames_.push_back(Frame{.module = frame.module, .expr = node.rhs});
+    }
+}
+
+// NX0701 where the expression is no constant form. What has no type is reported already, or
+// handed off.
+void Evaluator::check_form(names::ModuleId module, ExprId root) {
+    const Context& context = context_;
+    const SyntaxTree& tree_of = syntax(module);
+    const ModuleTypes& tables = context.result.modules[module.index];
+    std::vector<ExprId> stack{root};
+    while (!stack.empty()) {
+        const ExprId expr = stack.back();
+        stack.pop_back();
+        const ExprData& data = tree_of.expr(expr).data;
+        const std::optional<Target>& target = tables.targets[expr.index];
+        bool constant = true;
+        if (const auto* paren = std::get_if<Paren>(&data)) {
+            stack.push_back(paren->inner);
+        } else if (const auto* negation = std::get_if<Unary>(&data)) {
+            stack.push_back(negation->operand);
+        } else if (const auto* operation = std::get_if<Binary>(&data)) {
+            stack.push_back(operation->lhs);
+            stack.push_back(operation->rhs);
+        } else if (std::holds_alternative<PathExpr>(data)) {
+            const auto found = tables.paths.find(expr.index);
+            constant = found == tables.paths.end() || is_constant_path(found->second);
+        } else if (const auto* access = std::get_if<Member>(&data)) {
+            constant = !target || is_constant_member(*target);
+            stack.push_back(access->base);
+        } else if (const auto* called = std::get_if<Call>(&data)) {
+            constant = !target || target->kind == TargetKind::conversion ||
+                       target->kind == TargetKind::enum_case;
+            std::ranges::copy(tree_of.list(called->args), std::back_inserter(stack));
+        } else if (const auto* list = std::get_if<ArrayLiteral>(&data)) {
+            for (const ArrayElement element : tree_of.list(list->elements)) {
+                stack.push_back(element.value);
+            }
+        } else if (const auto* fields = std::get_if<StructLiteral>(&data)) {
+            for (const FieldInit field : tree_of.list(fields->fields)) {
+                stack.push_back(field.value);
+            }
+        } else if (const auto* index = std::get_if<Index>(&data)) {
+            constant = !index->subscript.is_range && index->subscript.lower.has_value();
+            stack.push_back(index->base);
+            if (constant) {
+                stack.push_back(*index->subscript.lower);
+            }
+        } else {
+            constant = std::holds_alternative<Literal>(data) ||
+                       std::holds_alternative<ContextCase>(data) ||
+                       std::holds_alternative<ErrorExpr>(data);
+        }
+        if (!constant) {
+            not_constant();
+            return;
+        }
+    }
+}
+
+// A case, or a constant and its members.
+bool Evaluator::is_constant_path(const std::vector<SegmentInfo>& segments) const noexcept {
+    const auto head = std::ranges::find_if(
+        segments, [](const SegmentInfo& segment) { return segment.target.has_value(); });
+    if (head == segments.end()) {
+        return true;  // reported by typing
+    }
+    const Target& value = *head->target;
+    if (value.kind != TargetKind::enum_case && value.symbol && !names_constant(*value.symbol)) {
+        return false;
+    }
+    return std::all_of(std::next(head), segments.end(), [](const SegmentInfo& segment) {
+        return !segment.target || is_constant_member(*segment.target);
+    });
+}
+
 void Evaluator::binary(const Frame& frame, const Binary& node) {
+    if (node.op == BinaryOp::logical_and || node.op == BinaryOp::logical_or) {
+        short_circuit(frame, node);
+        return;
+    }
     if (frame.step == 0) {
         await(std::array{node.lhs, node.rhs});
         return;
@@ -413,13 +533,7 @@ void Evaluator::binary(const Frame& frame, const Binary& node) {
         }
     } else if (const auto* one = std::get_if<bool>(&left)) {
         if (const auto* other = std::get_if<bool>(&right)) {
-            if (node.op == BinaryOp::logical_and) {
-                result = *one && *other;
-            } else if (node.op == BinaryOp::logical_or) {
-                result = *one || *other;
-            } else {
-                result = compared(node.op, *one, *other);
-            }
+            result = compared(node.op, *one, *other);
         }
     }
     if (result) {
@@ -506,12 +620,7 @@ std::optional<ValueId> Evaluator::named_value(const Target& target) {
         }
         return add(Value{Case{.symbol = *target.symbol, .payload = {}}});
     }
-    // A const of a block is a binding, as a let is.
-    const auto* stmt = std::get_if<StmtId>(&named.site);
-    const bool is_local_const =
-        named.kind == SymbolKind::local && named.module && stmt != nullptr &&
-        std::holds_alternative<ConstStmt>(syntax(*named.module).stmt(*stmt).data);
-    if (target.kind != TargetKind::constant && !is_local_const) {
+    if (target.kind != TargetKind::constant && !names_constant(*target.symbol)) {
         not_constant();
         return std::nullopt;
     }

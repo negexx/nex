@@ -18,6 +18,7 @@
 #include "analysis/components.hpp"
 #include "analysis/constants.hpp"
 #include "analysis/exhaustiveness.hpp"
+#include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/builtins.hpp"
@@ -352,20 +353,14 @@ public:
     // Types the module constants and field defaults, and then the functions, methods, comptime
     // asserts and tests of every module.
     void check_package();
-    // The value of an array length that is not a literal (requirements.cpp). The constants that it
-    // names are typed and evaluated first, and it is typed where no statement has typed it.
+    // Types the lengths of Context::units, each after what it needs (requirements.cpp).
+    void resolve_lengths();
+    // The value of an array length that is not a literal, whose constants are typed and evaluated
+    // by now (requirements.cpp). It is typed where no statement has typed it.
     [[nodiscard]] std::optional<std::uint64_t> array_length(names::ModuleId module, ExprId length,
                                                             Placement placement);
 
 private:
-    // A module constant, or a field with a default: what is typed in the order of what it needs.
-    struct Required {
-        names::ModuleId module;
-        ExprId value;
-        std::optional<TypeId> annotation{};  // of a constant
-        std::optional<MemberId> field{};     // set for a default
-    };
-
     // The bodies (walker.cpp).
     void check_item(names::ModuleId module, DeclId id);
     void check_function(names::ModuleId module, FnId fn);
@@ -422,20 +417,13 @@ private:
     // Deferred because it names a module, a type or a constraint where a value stands.
     [[nodiscard]] bool names_no_value(Span name) const noexcept;
 
-    // Constants, in the order that they need each other (requirements.cpp).
+    // Constants and lengths, in the order that they need each other (requirements.cpp).
     void check_constants();
-    // Types and evaluates the constants and defaults, and what they name, that no one has yet.
-    void require_constants(std::span<const names::SymbolId> roots);
+    // Types and evaluates what the nodes need, and they, where no one has yet.
+    void require_needs(std::span<const NeedNode> roots);
     void process_component(const Graph& graph, std::span<const std::uint32_t> component,
-                           std::span<const names::SymbolId> nodes);
+                           std::span<const NeedNode> nodes);
     void check_constant(names::SymbolId constant, bool evaluated);
-    // What has to be typed for the symbol; nullopt for another symbol.
-    [[nodiscard]] std::optional<Required> required(names::SymbolId symbol) const;
-    // The constants that the expression names, and the defaults that its struct literals take.
-    void add_dependencies(names::ModuleId module, ExprId expr, std::vector<names::SymbolId>& out);
-    // Those of the array lengths that the written type holds.
-    void add_type_dependencies(names::ModuleId module, TypeId type,
-                               std::vector<names::SymbolId>& out);
     // Puts the array lengths of an annotation that are not typed before the work; false where
     // there are none.
     [[nodiscard]] bool awaits_lengths(const StmtWork& work, TypeId written);
@@ -760,9 +748,8 @@ private:
     std::vector<Callee> calls_;                     // of the calls under way, the innermost last
     std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
     Evaluator evaluator_;
-    std::vector<bool> required_values_;  // by SymbolId: typed, or about to be
-    // By module, the struct literals in the order of their spans, once a constant is looked at.
-    std::vector<std::optional<std::vector<std::pair<std::uint32_t, ExprId>>>> literals_;
+    Needs needs_;
+    std::set<NeedNode> done_;                            // typed, or about to be
     std::vector<std::optional<bool>> payload_free_;      // by SymbolId, of an enum that is printed
     std::vector<std::optional<bool>> generic_mentions_;  // by TypeRef
     std::map<names::SymbolId, bool> dependent_;          // of a method or a case

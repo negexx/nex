@@ -95,6 +95,11 @@ private:
     void literal(const Frame& frame, const Literal& node);
     void unary(const Frame& frame, const Unary& node);
     void binary(const Frame& frame, const Binary& node);
+    void short_circuit(const Frame& frame, const Binary& node);
+    void check_form(names::ModuleId module, ExprId root);
+    [[nodiscard]] bool is_constant_path(const std::vector<SegmentInfo>& segments) const noexcept;
+    // Whether the symbol is a module constant or a const of a block.
+    [[nodiscard]] bool names_constant(names::SymbolId symbol) const noexcept;
     void path(const Frame& frame);
     void member(const Frame& frame, const Member& node);
     void context_case(const Frame& frame);

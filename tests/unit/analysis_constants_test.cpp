@@ -8,7 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <iterator>
+#include <numeric>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -476,22 +479,190 @@ TEST(AnalysisConstants, AnUnaskedUseOfAWideConstantIsU64) {
 // R12: a length that needs the declaration that holds it, through constants, is a cycle too.
 TEST(AnalysisConstants, ACycleThroughALengthIsNX0701) {
     expect_rows({
-        {.source = "struct S { b: [u8; k.b.len] }\nconst k = S { b: [] }\n", .code = "NX0701"},
-        {.source = "const k: usize = S { b: [] }.b.len\nstruct S { b: [u8; k] }\n",
+        // At the first constant of the cycle (R12), and at the length where there is none.
+        {.source = "struct S { b: [u8; k.b.len] }\nconst k = S { b: [] }\n",
          .code = "NX0701",
          .line = 2},
-        {.source = "type T = [u8; k.len]\nconst k: T = []\n", .code = "NX0701"},
-        {.source = "type A = [u8; k.len]\ntype B = A\nconst k: B = []\n", .code = "NX0701"},
+        {.source = "const k: usize = S { b: [] }.b.len\nstruct S { b: [u8; k] }\n",
+         .code = "NX0701"},
+        {.source = "type T = [u8; k.len]\nconst k: T = []\n", .code = "NX0701", .line = 2},
+        {.source = "type A = [u8; k.len]\ntype B = A\nconst k: B = []\n",
+         .code = "NX0701",
+         .line = 3},
         {.source = "struct S { a: [u8; S { a: [] }.a.len] }\n", .code = "NX0701"},
         {.source = "const k: usize = f([])\nfn f(a: [u8; k]) -> usize { return 1 }\n",
-         .code = "NX0701",
-         .line = 2},
+         .code = "NX0701"},
         // No cycle: a type that a constant names need not hold the length that uses it.
         {.source = "struct S { a: [u8; n], next: Option<View<S>> }\n"
                    "const n: usize = 2\n"
                    "const s = S { a: [0, 0], next: .none }\n",
          .code = ""},
     });
+}
+
+// Each declaration is one line. The program is the declarations in every order and then the tail,
+// and expected says what is reported for an order.
+void expect_in_every_order(
+    const std::vector<std::string_view>& declarations, std::string_view tail,
+    const std::function<std::vector<Reported>(std::span<const std::string_view>)>& expected) {
+    std::vector<std::size_t> order(declarations.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    do {
+        std::vector<std::string_view> lines;
+        std::string text;
+        for (const std::size_t at : order) {
+            lines.push_back(declarations[at]);
+            text += declarations[at];
+            text += '\n';
+        }
+        text += tail;
+        SCOPED_TRACE(text);
+        ASSERT_EQ(type_errors(text), expected(lines));
+    } while (std::ranges::next_permutation(order).found);
+}
+
+// The line of the declaration that begins so, from 1.
+[[nodiscard]] std::uint64_t line_of(std::span<const std::string_view> lines,
+                                    std::string_view begins) {
+    const auto found = std::ranges::find_if(
+        lines, [begins](std::string_view line) { return line.starts_with(begins); });
+    return static_cast<std::uint64_t>(found - lines.begin()) + 1;
+}
+
+// A length is typed after what it needs, whatever is written first, also where the types of the
+// declarations name each other.
+TEST(AnalysisConstants, LengthsDoNotDependOnTheOrderOfDeclarations) {
+    expect_in_every_order(
+        {"struct B { y: [u8; a.x.len], prev: Option<View<A>> }",
+         "struct A { x: [u8; c.n], next: Option<View<B>> }",
+         "const a = A { x: [0, 0], next: .none }", "const c = C { n: 2, b: .none }",
+         "struct C { n: usize, b: Option<View<B>> }"},
+        "fn f(b: B) {\n    let z: [u8; 3] = b.y\n}\n",
+        [](std::span<const std::string_view>) { return one_in_main("NX0401", 7); });
+}
+
+// A constant that reaches the type that needs it through a field of a field, or through a default,
+// is a cycle in every order.
+TEST(AnalysisConstants, ACycleThroughFieldsIsNX0701InEveryOrder) {
+    const auto at_k = [](std::span<const std::string_view> lines) {
+        return one_in_main("NX0701", line_of(lines, "const k"));
+    };
+    expect_in_every_order({"struct Outer { s: S = S { field: 2, b: [] } }", "const k = Outer { }",
+                           "struct S { field: usize, b: [u8; k.s.field] }"},
+                          "fn f(s: S) {\n    let x: u8 = s.b\n}\n", at_k);
+    expect_in_every_order({"struct Outer { s: S }", "const k = Outer { s: S { field: 2, b: [] } }",
+                           "struct S { field: usize, b: [u8; k.s.field] }"},
+                          "fn f(s: S) {\n    let x: u8 = s.b\n}\n", at_k);
+    expect_in_every_order({"struct Outer { s: S }", "const k: Outer = make()",
+                           "struct S { field: usize, b: [u8; k.s.field] }"},
+                          "fn make() -> Outer { return make() }\n", at_k);
+    expect_in_every_order({"struct S { x: u8 = k }", "const k: u8 = S { }.x"}, "", at_k);
+    // Through a case, an element and a default that a literal leaves to be.
+    expect_in_every_order(
+        {"enum E { one(S) }", "const k = [E.one(S { b: [] })]", "struct S { b: [u8; k.len] }"}, "",
+        at_k);
+    expect_in_every_order({"struct T { n: usize = S { b: [] }.b.len, m: u8 }",
+                           "const k = T { m: 0 }", "struct S { b: [u8; k.n] }"},
+                          "", at_k);
+}
+
+// Through aliases, elements and defaults, with a constant and with none.
+TEST(AnalysisConstants, LengthsThroughAliasesElementsAndDefaults) {
+    const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
+    expect_in_every_order({"type Pair = [u8; 1 + 1]", "struct B { v: Pair }",
+                           "const k = [B { v: [0, 0] }]", "struct C { w: [u8; k[0].v.len] }"},
+                          "fn f(c: C) {\n    let x: [u8; 2] = c.w\n}\n", clean);
+    // A value of a generic field is read through the literal that made it.
+    expect_in_every_order({"struct Box<T> { value: T }", "struct B { v: [u8; 1 + 1] }",
+                           "const b = Box { value: B { v: [0, 0] } }",
+                           "struct C { w: [u8; b.value.v.len] }"},
+                          "fn f(c: C) {\n    let x: [u8; 2] = c.w\n}\n", clean);
+    expect_in_every_order({"type A = [u8; k.v.len]", "struct B { v: A }", "const k = B { v: [] }"},
+                          "", [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", line_of(lines, "const k"));
+                          });
+    expect_in_every_order(
+        {"struct T { n: usize = S { b: [] }.b.len }", "struct S { b: [u8; T { }.n] }"}, "",
+        [](std::span<const std::string_view> lines) {
+            return one_in_main("NX0701", line_of(lines, "struct S"));
+        });
+}
+
+// Types that only mention each other make no cycle: a constant needs what typing it reads.
+TEST(AnalysisConstants, ATypeThatIsOnlyMentionedIsNoCycle) {
+    const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
+    expect_in_every_order(
+        {"struct S { a: [u8; n.len] }", "const n: [Option<View<S>>; 2] = [.none, .none]"},
+        "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n", clean);
+    expect_in_every_order({"struct S { a: [u8; h.n], next: Option<View<H>> }",
+                           "struct H { n: usize, s: Option<View<S>> }",
+                           "const h = H { n: 2, s: .none }"},
+                          "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n", clean);
+    // A field that is given needs no default, whatever the default names.
+    expect_in_every_order({"struct P { x: u8 = k, y: u8 = 1 }", "const k: u8 = P { x: 1 }.y",
+                           "struct S { b: [u8; usize(k)] }"},
+                          "fn f(s: S) {\n    let x: [u8; 1] = s.b\n}\n", clean);
+}
+
+// && and || evaluate their right side only where the left one does not decide, and the right one
+// is a constant form all the same.
+TEST(AnalysisConstants, AndAndOrShortCircuit) {
+    expect_rows({
+        {.source = "const n = 0\ncomptime assert(n == 0 || 100 / n > 1)\n", .code = ""},
+        {.source = "comptime assert(!(false && 1 / 0 == 0))\n", .code = ""},
+        {.source = "const x: u8 = 200\ncomptime assert(true || x + x == 0)\n", .code = ""},
+        // An index that is not a literal or a name is checked only where it is evaluated.
+        {.source = "const t = [1]\ncomptime assert(true || t[2 + 3] == 0)\n", .code = ""},
+        // Every constant form stays one where it is not evaluated.
+        {.source =
+             "struct S { n: i8 }\n"
+             "const s = S { n: 1 }\n"
+             "const a = [s.n]\n"
+             "comptime assert(true || a.len == 1 && -(a[0]) == S { n: 2 }.n && i16([a[0], 2][1]) == 2)\n",
+         .code = ""},
+        {.source = "comptime assert(true || [Option.some(1), .none].len == 2)\n", .code = ""},
+        {.source = "comptime assert(false && 1 / 0 == 0)\n", .code = "NX0703"},
+        {.source = "fn g() -> bool { return true }\ncomptime assert(false && g())\n",
+         .code = "NX0701",
+         .line = 2},
+        {.source = "fn f(b: bool) {\n    const c = true || b\n}\n", .code = "NX0701", .line = 2},
+        {.source = "const n = 0\ncomptime assert(true && 100 / n > 1)\n",
+         .code = "NX0702",
+         .line = 2},
+    });
+}
+
+// A constant index is a literal or the name of a const: a field of the same name is none.
+TEST(AnalysisConstants, AFieldIsNoConstantIndex) {
+    expect_rows({
+        {.source = "struct S {\n"
+                   "    i: usize = 5\n"
+                   "    fn get(a: [u8; 2]) -> u8 {\n"
+                   "        return a[i]\n"
+                   "    }\n"
+                   "}\n"
+                   "const k = S { }.i\n",
+         .code = ""},
+    });
+}
+
+// A literal costs what it writes, however many defaults it leaves to be.
+TEST(AnalysisConstants, ManyDefaultsThatLiteralsLeaveAreCheap) {
+    constexpr std::size_t kLength = 6'000;
+    std::string text{"struct S {\n"};
+    for (std::size_t at = 0; at < kLength; ++at) {
+        std::format_to(std::back_inserter(text), "    f{}: u8 = 0\n", at);
+    }
+    text += "}\nconst all = [S { }";
+    for (std::size_t at = 1; at < kLength; ++at) {
+        text += ", S { }";
+    }
+    text += "]\n";
+    for (std::size_t at = 0; at < kLength; ++at) {
+        std::format_to(std::back_inserter(text), "const c{} = S {{ f{}: 1 }}\n", at, at);
+    }
+    text += "comptime assert(all[0].f1 == 0 && c0.f0 == 1 && c0.f1 == 0)\n";
+    EXPECT_EQ(type_errors(text), std::vector<Reported>{});
 }
 
 // Each constant is evaluated once, in the order of what it needs, without recursion.
