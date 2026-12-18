@@ -160,8 +160,7 @@ struct FieldInit {
 
 // A field initializer without its file, which is the tree's.
 struct LocalFieldInit {
-    std::uint32_t name_begin{};
-    std::uint32_t name_end{};
+    LocalSpan name;
     ExprId value;
 };
 
@@ -170,13 +169,11 @@ struct FieldInitCodec {
     using Value = FieldInit;
 
     [[nodiscard]] static constexpr Local encode(const FieldInit& field) noexcept {
-        return Local{
-            .name_begin = field.name.begin, .name_end = field.name.end, .value = field.value};
+        return Local{.name = SpanCodec::encode(field.name), .value = field.value};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
-                     .value = local.value};
+        return Value{.name = SpanCodec::decode(local.name, file), .value = local.value};
     }
 };
 

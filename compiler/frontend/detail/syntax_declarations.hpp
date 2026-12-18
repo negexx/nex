@@ -27,13 +27,11 @@ struct ImportItem {
     std::optional<Span> alias;
 };
 
-// An import item without its file, which is the tree's. The alias is the last two offsets, and
-// has_alias says whether they mean anything.
+// An import item without its file, which is the tree's. has_alias says whether alias means
+// anything.
 struct LocalImportItem {
-    std::uint32_t name_begin{};
-    std::uint32_t name_end{};
-    std::uint32_t alias_begin{};
-    std::uint32_t alias_end{};
+    LocalSpan name;
+    LocalSpan alias;
     bool has_alias{};
 };
 
@@ -43,20 +41,17 @@ struct ImportItemCodec {
 
     [[nodiscard]] static constexpr Local encode(const ImportItem& item) noexcept {
         const Span alias = item.alias.value_or(Span{});
-        return Local{.name_begin = item.name.begin,
-                     .name_end = item.name.end,
-                     .alias_begin = alias.begin,
-                     .alias_end = alias.end,
+        return Local{.name = SpanCodec::encode(item.name),
+                     .alias = SpanCodec::encode(alias),
                      .has_alias = item.alias.has_value()};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
         std::optional<Span> alias;
         if (local.has_alias) {
-            alias = Span{.file = file, .begin = local.alias_begin, .end = local.alias_end};
+            alias = SpanCodec::decode(local.alias, file);
         }
-        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
-                     .alias = alias};
+        return Value{.name = SpanCodec::decode(local.name, file), .alias = alias};
     }
 };
 
@@ -112,8 +107,7 @@ struct Param {
 // A parameter without its file, which is the tree's.
 struct LocalParam {
     AccessMode mode{AccessMode::implicit_read};
-    std::uint32_t name_begin{};
-    std::uint32_t name_end{};
+    LocalSpan name;
     TypeId type;
 };
 
@@ -122,16 +116,12 @@ struct ParamCodec {
     using Value = Param;
 
     [[nodiscard]] static constexpr Local encode(const Param& param) noexcept {
-        return Local{.mode = param.mode,
-                     .name_begin = param.name.begin,
-                     .name_end = param.name.end,
-                     .type = param.type};
+        return Local{.mode = param.mode, .name = SpanCodec::encode(param.name), .type = param.type};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.mode = local.mode,
-                     .name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
-                     .type = local.type};
+        return Value{
+            .mode = local.mode, .name = SpanCodec::decode(local.name, file), .type = local.type};
     }
 };
 
@@ -156,8 +146,7 @@ struct GenericParam {
 
 // A generic parameter without its file, which is the tree's.
 struct LocalGenericParam {
-    std::uint32_t name_begin{};
-    std::uint32_t name_end{};
+    LocalSpan name;
     ConstraintListId constraints;
 };
 
@@ -166,14 +155,11 @@ struct GenericParamCodec {
     using Value = GenericParam;
 
     [[nodiscard]] static constexpr Local encode(const GenericParam& param) noexcept {
-        return Local{.name_begin = param.name.begin,
-                     .name_end = param.name.end,
-                     .constraints = param.constraints};
+        return Local{.name = SpanCodec::encode(param.name), .constraints = param.constraints};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
-                     .constraints = local.constraints};
+        return Value{.name = SpanCodec::decode(local.name, file), .constraints = local.constraints};
     }
 };
 
@@ -242,8 +228,7 @@ struct AttrArg {
 // An attribute argument without its file, which is the tree's.
 struct LocalAttrArg {
     AttrArgForm form{AttrArgForm::path};
-    std::uint32_t begin{};
-    std::uint32_t end{};
+    LocalSpan span;
     Path path;
 };
 
@@ -252,14 +237,12 @@ struct AttrArgCodec {
     using Value = AttrArg;
 
     [[nodiscard]] static constexpr Local encode(const AttrArg& arg) noexcept {
-        return Local{
-            .form = arg.form, .begin = arg.span.begin, .end = arg.span.end, .path = arg.path};
+        return Local{.form = arg.form, .span = SpanCodec::encode(arg.span), .path = arg.path};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.form = local.form,
-                     .span = Span{.file = file, .begin = local.begin, .end = local.end},
-                     .path = local.path};
+        return Value{
+            .form = local.form, .span = SpanCodec::decode(local.span, file), .path = local.path};
     }
 };
 
@@ -282,10 +265,8 @@ struct Attribute {
 
 // An attribute without its file, which is the tree's.
 struct LocalAttribute {
-    std::uint32_t span_begin{};
-    std::uint32_t span_end{};
-    std::uint32_t name_begin{};
-    std::uint32_t name_end{};
+    LocalSpan span;
+    LocalSpan name;
     AttrArgListId args;
     bool has_parens{};
 };
@@ -295,17 +276,15 @@ struct AttributeCodec {
     using Value = Attribute;
 
     [[nodiscard]] static constexpr Local encode(const Attribute& attribute) noexcept {
-        return Local{.span_begin = attribute.span.begin,
-                     .span_end = attribute.span.end,
-                     .name_begin = attribute.name.begin,
-                     .name_end = attribute.name.end,
+        return Local{.span = SpanCodec::encode(attribute.span),
+                     .name = SpanCodec::encode(attribute.name),
                      .args = attribute.args,
                      .has_parens = attribute.has_parens};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.span = Span{.file = file, .begin = local.span_begin, .end = local.span_end},
-                     .name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
+        return Value{.span = SpanCodec::decode(local.span, file),
+                     .name = SpanCodec::decode(local.name, file),
                      .args = local.args,
                      .has_parens = local.has_parens};
     }
@@ -380,8 +359,7 @@ struct EnumCase {
 
 // An enum case without its file, which is the tree's.
 struct LocalEnumCase {
-    std::uint32_t name_begin{};
-    std::uint32_t name_end{};
+    LocalSpan name;
     PayloadTypeListId payload;
 };
 
@@ -390,14 +368,11 @@ struct EnumCaseCodec {
     using Value = EnumCase;
 
     [[nodiscard]] static constexpr Local encode(const EnumCase& enum_case) noexcept {
-        return Local{.name_begin = enum_case.name.begin,
-                     .name_end = enum_case.name.end,
-                     .payload = enum_case.payload};
+        return Local{.name = SpanCodec::encode(enum_case.name), .payload = enum_case.payload};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.name = Span{.file = file, .begin = local.name_begin, .end = local.name_end},
-                     .payload = local.payload};
+        return Value{.name = SpanCodec::decode(local.name, file), .payload = local.payload};
     }
 };
 
