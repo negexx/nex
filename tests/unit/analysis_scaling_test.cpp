@@ -1,5 +1,6 @@
-// The cost of a call does not grow with the parameters of its function, nor that of a print with
-// the cases of its enum, nor that of a diagnostic at an operator with the file. The assertion on
+// The cost of a call does not grow with the parameters of its function, nor that of a print or a
+// case with the cases of its enum, nor that of a literal or a field with the fields of its struct,
+// nor that of a diagnostic at an operator with the file. The assertion on
 // time is the CTest TIMEOUT: at these sizes work that is quadratic takes minutes and linear work
 // takes seconds.
 #include "analysis/analysis.hpp"
@@ -64,6 +65,30 @@ TEST(AnalysisScaling, ManyMistakesAtOperators) {
         {{.path = "main",
           .text = std::format("fn g(a: u8, b: u16) {{\n{}}}\n", repeated("    _ = a + b\n"))}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// A field is found through a map, and the fields that a literal must give are listed once for the
+// struct: neither a literal nor a field is a scan of the declaration.
+TEST(AnalysisScaling, ManyLiteralsOfAStructWithManyFields) {
+    std::string uses;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(uses), "    _ = S {{}}\n    _ = s.f{}\n", at);
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("struct S {{ {} }}\nfn g(s: S) {{\n{}    _ = S {{ {} }}\n}}\n",
+                              numbered("f", ": u8"), uses, numbered("f", ": 0"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+TEST(AnalysisScaling, ManyUsesOfAnEnumWithManyCases) {
+    std::string uses;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(uses), "    take(.c{0})\n    _ = E.c{0}\n", at);
+    }
+    EXPECT_EQ(type_errors(std::format("enum E {{ {} }}\nfn take(e: E) {{}}\nfn g() {{\n{}}}\n",
+                                      numbered("c", ""), uses)),
+              std::vector<Reported>{});
 }
 
 }  // namespace

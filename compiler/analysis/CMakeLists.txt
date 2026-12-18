@@ -3,6 +3,7 @@
 # never touches the file system. Headers are included as "analysis/<name>.hpp" from the include
 # root compiler/.
 add_library(nex_analysis STATIC
+    aggregates.cpp
     analyze.cpp
     calls.cpp
     context.cpp

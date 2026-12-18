@@ -25,6 +25,11 @@ using names::SymbolKind;
     return named.kind == SymbolKind::enum_case && !named.module && named.name != "some";
 }
 
+// Option.some, whose T is the type of its argument when nothing else gives one.
+[[nodiscard]] bool is_some(const names::Symbol& named) noexcept {
+    return named.kind == SymbolKind::enum_case && !named.module && named.name == "some";
+}
+
 [[nodiscard]] constexpr Source literal_source(LiteralKind kind) noexcept {
     if (kind == LiteralKind::integer) {
         return Source::integers;
@@ -95,13 +100,15 @@ Shape Walker::shape_of(ExprRef at) const {
     const SyntaxTree& syntax_tree = tree(context, at.module);
     const ExprData& data = syntax_tree.expr(at.expr).data;
     const auto part = [at](ExprId expr) { return ExprRef{.module = at.module, .expr = expr}; };
-    // What the last segment of a path names.
-    const auto named_by = [&](const PathExpr& path) -> const names::Symbol* {
-        const Span last = syntax_tree.list(path.path.segments).back();
+    const auto symbol_at = [&](Span segment) -> const names::Symbol* {
         const auto use =
-            names::use_at(context.resolution.get().modules[at.module.index], last.begin);
+            names::use_at(context.resolution.get().modules[at.module.index], segment.begin);
         const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
         return found != nullptr ? &names::symbol(context.resolution, found->symbol) : nullptr;
+    };
+    // What the last segment of a path names.
+    const auto named_by = [&](const PathExpr& path) -> const names::Symbol* {
+        return symbol_at(syntax_tree.list(path.path.segments).back());
     };
 
     Shape shape;
@@ -142,6 +149,17 @@ Shape Walker::shape_of(ExprRef at) const {
         if (std::holds_alternative<ContextCase>(called) ||
             (named != nullptr && needs_context(*named))) {
             shape.base = Source::context;
+        } else if (named != nullptr && is_some(*named)) {
+            // Option.some(x) has the source of x, unless an alias before it gives T.
+            const auto segments = syntax_tree.list(path->path.segments);
+            const names::Symbol* before = segments.size() > 1
+                                              ? symbol_at(segment_at(segments, segments.size() - 2))
+                                              : nullptr;
+            const auto arguments = syntax_tree.list(call->args);
+            if ((before == nullptr || before->kind != SymbolKind::type_alias) &&
+                arguments.size() == 1) {
+                shape.parts = {part(arguments.front())};
+            }
         }
     } else if (const auto* path = std::get_if<PathExpr>(&data)) {
         if (const names::Symbol* named = named_by(*path)) {

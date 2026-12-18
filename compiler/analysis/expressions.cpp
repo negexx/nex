@@ -1,4 +1,4 @@
-// Literals, parentheses, self and the paths that are values.
+// Literals, parentheses, self and paths.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -10,6 +10,9 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <expected>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -28,6 +31,9 @@ using names::SymbolKind;
 }
 
 [[nodiscard]] constexpr TargetKind value_target(SymbolKind kind) noexcept {
+    if (kind == SymbolKind::enum_case) {
+        return TargetKind::enum_case;
+    }
     if (kind == SymbolKind::constant) {
         return TargetKind::constant;
     }
@@ -146,25 +152,57 @@ void Walker::expression(const ExprWork& work, const PathExpr& path) {
         set_type(work.expr, of(TypeKind::error));
         return;
     }
-    const std::optional<names::SymbolId> symbol = resolved(last);
-    // A value before the last segment makes it a member of that value, and a type makes it a
-    // member or a case of the type. Neither is typed yet.
-    if (!symbol || !through_modules(segments)) {
-        set_type(work.expr, of(TypeKind::error));
+    const std::optional<std::size_t> head = value_head(segments);
+    if (!head) {
+        type_path(work, segments);
         return;
     }
+    if (const auto value = resolved(segment_at(segments, *head));
+        value && awaits_constant(work, *value)) {
+        return;
+    }
+    const std::expected<FoundMember, TypeRef> found =
+        value_path(work.expr, segments, *head, work.expected);
+    if (!found) {
+        set_type(work.expr, found.error());
+    } else if (found->method) {
+        report(kTypeMismatch, span_of(work.expr), "a method can only be called");
+        set_type(work.expr, of(TypeKind::error));
+    } else {
+        set_type(work.expr, found->type);
+    }
+}
+
+void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
+    const Context& context = context_;
+    const Span last = segments.back();
+    const std::optional<names::SymbolId> symbol = resolved(last);
+    if (!symbol) {
+        set_type(work.expr, unresolved_path(segments));
+        return;
+    }
+    const std::string_view text = spelling(context, last);
     switch (names::symbol(context.resolution, *symbol).kind) {
-        case SymbolKind::local:
-        case SymbolKind::param:
-        case SymbolKind::self_value:
-        case SymbolKind::field:
-        case SymbolKind::constant:
-            value_path(work, segments, *symbol);
+        case SymbolKind::enum_case: {
+            const std::expected<CaseUse, TypeRef> use = path_case(work.expected, segments, *symbol);
+            case_value(work.expr, use);
+            if (use) {
+                std::vector<SegmentInfo> infos(
+                    segments.size(),
+                    SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
+                infos.back() =
+                    SegmentInfo{.target = tables().targets[work.expr.index], .type = use->type};
+                tables().paths.insert_or_assign(work.expr.index, std::move(infos));
+            }
             return;
+        }
         case SymbolKind::function:
+        case SymbolKind::method:
             report(kTypeMismatch, span_of(work.expr),
-                   std::format("`{}` is a function, which can only be called",
-                               spelling(context, last)));
+                   std::format("`{}` is a function, which can only be called", text));
+            break;
+        case SymbolKind::test_context:
+            report(kTypeMismatch, span_of(work.expr), std::format("`{}` is not a value", text));
             break;
         default:
             break;
@@ -172,40 +210,155 @@ void Walker::expression(const ExprWork& work, const PathExpr& path) {
     set_type(work.expr, of(TypeKind::error));
 }
 
-void Walker::value_path(const ExprWork& work, const SegmentList& segments, names::SymbolId value) {
+// A case of an enum with no type parameters is a value too, where a member follows it.
+std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const {
     const Context& context = context_;
-    const names::Symbol& named = names::symbol(context.resolution, value);
-    const std::optional<TypeRef> declared = declared_type(context, value);
-    // A module constant with no annotation is typed at its first use, and then the path again. One
-    // that is being typed names itself, through others or not: it has no type.
-    if (!declared && named.kind == SymbolKind::constant && !open_constants_[value.index]) {
-        work_.emplace_back(work);
-        enter_constant(value);
-        return;
+    std::size_t index = 0;
+    for (const Span segment : segments) {
+        const std::optional<names::SymbolId> symbol = resolved(segment);
+        if (!symbol) {
+            break;
+        }
+        const names::Symbol& named = names::symbol(context.resolution, *symbol);
+        switch (named.kind) {
+            case SymbolKind::module:
+                ++index;
+                continue;
+            case SymbolKind::local:
+            case SymbolKind::param:
+            case SymbolKind::self_value:
+            case SymbolKind::field:
+            case SymbolKind::constant:
+                return index;
+            case SymbolKind::enum_case:
+                if (index + 1 < segments.size() && named.module && named.parent) {
+                    const auto own = declared_type(context, *named.parent);
+                    if (own && data_of(*own).arguments.empty()) {
+                        return index;
+                    }
+                }
+                return std::nullopt;
+            default:
+                return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+// A module constant with no annotation is typed at its first use, and then the path again. One that
+// is being typed names itself, through others or not: it has no type.
+bool Walker::awaits_constant(const ExprWork& work, names::SymbolId value) {
+    const Context& context = context_;
+    if (names::symbol(context.resolution, value).kind != SymbolKind::constant ||
+        declared_type(context, value) || open_constants_[value.index]) {
+        return false;
+    }
+    work_.emplace_back(work);
+    enter_constant(value);
+    return true;
+}
+
+std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const SegmentList& segments,
+                                                       std::size_t head,
+                                                       std::optional<TypeRef> expected) {
+    const Context& context = context_;
+    const std::optional<names::SymbolId> value = resolved(segment_at(segments, head));
+    if (!value) {
+        return std::unexpected{of(TypeKind::error)};
+    }
+    const names::Symbol& named = names::symbol(context.resolution, *value);
+    std::optional<TypeRef> declared = declared_type(context, *value);
+    if (named.kind == SymbolKind::enum_case && named.parent) {
+        declared = declared_type(context, *named.parent);
     }
     TypeRef type = declared.value_or(of(TypeKind::error));
     // In an impl for an instance of a generic struct, a bare field needs its type arguments.
     if (named.kind == SymbolKind::field && named.parent &&
         declared_type(context, *named.parent) != body_.self_type) {
-        hand_off(span_of(work.expr), HandoffReason::generic_member);
+        hand_off(segment_at(segments, head), HandoffReason::generic_member);
         type = of(TypeKind::handed_off);
     }
     if (is_untyped(kind_of(type))) {
+        // Only the value itself takes what is expected: a member of it has its own type.
         const bool floating = kind_of(type) == TypeKind::untyped_float;
-        type =
-            taken(work.expected, floating).value_or(of(floating ? TypeKind::f64 : TypeKind::i64));
+        const std::optional<TypeRef> wanted =
+            head + 1 == segments.size() ? taken(expected, floating) : std::nullopt;
+        type = wanted.value_or(of(floating ? TypeKind::f64 : TypeKind::i64));
     }
-    set_type(work.expr, type);
 
     // A module before the value has no target and no type.
     std::vector<SegmentInfo> infos(
         segments.size(), SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-    infos.back() = SegmentInfo{.target = Target{.kind = value_target(named.kind),
-                                                .symbol = value,
-                                                .builtin_member = {},
-                                                .type = {}},
-                               .type = type};
-    tables().paths.insert_or_assign(work.expr.index, std::move(infos));
+    std::expected<FoundMember, TypeRef> found{
+        FoundMember{.target = Target{.kind = value_target(named.kind),
+                                     .symbol = value,
+                                     .builtin_member = {},
+                                     .type = {}},
+                    .type = type,
+                    .method = false}};
+    infos[head] = SegmentInfo{.target = found->target, .type = type};
+    if (named.kind == SymbolKind::enum_case && !payload_types(context_, *value).empty()) {
+        report(kTypeMismatch, segment_at(segments, head),
+               std::format("`{}` takes arguments", named.name));
+        found = std::unexpected{of(TypeKind::error)};
+    }
+    for (std::size_t at = head + 1; found && at < segments.size(); ++at) {
+        if (found->method) {
+            report(kTypeMismatch, segment_at(segments, at - 1), "a method can only be called");
+            found = std::unexpected{of(TypeKind::error)};
+            break;
+        }
+        found = value_member(found->type, segment_at(segments, at));
+        if (found) {
+            infos[at] = SegmentInfo{.target = found->target,
+                                    .type = found->method ? of(TypeKind::error) : found->type};
+        }
+    }
+    tables().paths.insert_or_assign(expr.index, std::move(infos));
+    return found;
+}
+
+// The appendix lists what a built-in type has, so another name after one is no member (R13). A case
+// with type parameters stands before a member only when nothing gives its type arguments. The
+// other reasons that reach here are of later checks.
+TypeRef Walker::unresolved_path(const SegmentList& segments) {
+    const Context& context = context_;
+    std::optional<names::SymbolId> before;
+    Span before_at{};
+    for (const Span segment : segments) {
+        const std::optional<names::SymbolId> symbol = resolved(segment);
+        if (symbol) {
+            before = symbol;
+            before_at = segment;
+            continue;
+        }
+        if (!before) {
+            break;
+        }
+        const names::Symbol& named = names::symbol(context.resolution, *before);
+        if (named.kind == SymbolKind::enum_case) {
+            if (named.module) {
+                hand_off(segment, HandoffReason::generic_member);
+                return of(TypeKind::handed_off);
+            }
+            report(kCannotInfer, before_at,
+                   std::format("nothing here gives the type arguments of `{}`", named.name));
+        } else if (deferred_reason(segment) == names::DeferReason::library_member) {
+            std::optional<TypeRef> type;
+            if (named.kind == SymbolKind::type_alias) {
+                type = declared_type(context, *before);
+            } else if (const auto shape =
+                           std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
+                       shape != kBuiltinShapes.end()) {
+                type = of(shape->kind);
+            }
+            if (type && kind_of(*type) != TypeKind::error) {
+                missing_member(*type, segment);
+            }
+        }
+        break;
+    }
+    return of(TypeKind::error);
 }
 
 // Leaves the initializer as the next item, in the body of the constant's module.

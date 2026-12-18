@@ -12,11 +12,9 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -66,6 +64,18 @@ void Walker::check_package() {
             check_item(module, syntax_tree.declaration_of(item));
         }
     }
+    // Name resolution leaves a constraint that names no interface to the checker, which has no
+    // rule for it yet.
+    for (const names::DeferredLookup& lookup : context.resolution.get().deferred) {
+        if (std::holds_alternative<std::monostate>(lookup.node) &&
+            lookup.reason == names::DeferReason::wrong_kind) {
+            Context& writable = context_;
+            writable.result.handoffs.push_back(
+                Handoff{.module = lookup.module,
+                        .at = lookup.name,
+                        .reason = HandoffReason::unchecked_interface});
+        }
+    }
 }
 
 void Walker::check_item(ModuleId module, DeclId id) {
@@ -84,7 +94,14 @@ void Walker::check_item(ModuleId module, DeclId id) {
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
-        check_methods(syntax_tree.list(syntax_tree.struct_decl(*structure).members));
+        const auto members = syntax_tree.list(syntax_tree.struct_decl(*structure).members);
+        check_methods(members);
+        for (const MemberId member : members) {
+            const auto* field = std::get_if<Field>(&syntax_tree.member(member).data);
+            if (field != nullptr && field->default_value) {
+                check_field_default(module, member, *field->default_value);
+            }
+        }
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
         check_methods(syntax_tree.list(syntax_tree.impl_decl(*impl).methods));
     } else if (const auto* test = std::get_if<TestDecl>(&data)) {
@@ -138,6 +155,19 @@ void Walker::check_function(ModuleId module, FnId fn) {
         run();
         require(type_of(*value), result, span_of(*value), kBadReturn);
     }
+}
+
+void Walker::check_field_default(ModuleId module, MemberId member, ExprId value) {
+    const Context& context = context_;
+    const auto symbol = context.queries.declared(module, SymbolKind::field, member);
+    if (!symbol) {
+        return;
+    }
+    body_ = Body{.module = module, .result = of(TypeKind::void_type), .self_type = std::nullopt};
+    const TypeRef expected = declared_type(context, *symbol).value_or(of(TypeKind::error));
+    push(value, expected);
+    run();
+    require(type_of(value), expected, span_of(value), kTypeMismatch);
 }
 
 void Walker::check_test(ModuleId module, StmtId body) {
@@ -230,6 +260,31 @@ TypeRef Walker::of(TypeKind kind) {
     return context.result.types.of(kind);
 }
 
+const TypeData& Walker::data_of(TypeRef type) const noexcept {
+    const Context& context = context_;
+    return context.result.types.get(type);
+}
+
+TypeRef Walker::result_type(TypeRef success, TypeRef failure) {
+    if (kind_of(success) == TypeKind::error || kind_of(failure) == TypeKind::error) {
+        return of(TypeKind::error);
+    }
+    Context& context = context_;
+    return context.result.types.intern(TypeData{
+        .kind = TypeKind::result, .arguments = {success, failure}, .length = {}, .symbol = {}});
+}
+
+std::optional<names::DeferReason> Walker::deferred_reason(Span name) const noexcept {
+    const Context& context = context_;
+    const auto use =
+        names::use_at(context.resolution.get().modules[body_.module.index], name.begin);
+    if (!use) {
+        return std::nullopt;
+    }
+    const auto* deferred = std::get_if<names::Deferred>(&use->outcome);
+    return deferred != nullptr ? std::optional{deferred->reason} : std::nullopt;
+}
+
 TypeKind Walker::kind_of(TypeRef type) const noexcept {
     const Context& context = context_;
     return context.result.types.get(type).kind;
@@ -261,22 +316,7 @@ std::optional<names::SymbolId> Walker::resolved(Span name) const noexcept {
 }
 
 bool Walker::names_no_value(Span name) const noexcept {
-    const Context& context = context_;
-    const auto use =
-        names::use_at(context.resolution.get().modules[body_.module.index], name.begin);
-    if (!use) {
-        return false;
-    }
-    const auto* deferred = std::get_if<names::Deferred>(&use->outcome);
-    return deferred != nullptr && deferred->reason == names::DeferReason::wrong_kind;
-}
-
-bool Walker::through_modules(const SegmentList& segments) const noexcept {
-    const Context& context = context_;
-    return std::ranges::all_of(segments.begin(), std::prev(segments.end()), [&](Span segment) {
-        const std::optional<names::SymbolId> symbol = resolved(segment);
-        return symbol && names::symbol(context.resolution, *symbol).kind == SymbolKind::module;
-    });
+    return deferred_reason(name) == names::DeferReason::wrong_kind;
 }
 
 }  // namespace nex::analysis::detail

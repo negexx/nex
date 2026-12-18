@@ -1,5 +1,5 @@
-// The calls of plain functions, print and assert: the count and types of the arguments. And the
-// conversions between scalars.
+// The calls of functions, methods, cases, print, assert and expect: the count and types of the
+// arguments. And the conversions between scalars.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -7,19 +7,20 @@
 #include "analysis/literals.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
+#include "names/builtins.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <initializer_list>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -30,6 +31,8 @@ namespace {
 using names::SymbolKind;
 
 constexpr std::string_view kPrint{"print"};
+// The built-in type of the test context.
+constexpr std::string_view kExpect{"expect"};
 
 [[nodiscard]] bool is_scalar(TypeKind kind) noexcept {
     return kind == TypeKind::boolean || is_integer(kind) || kind == TypeKind::f32 ||
@@ -66,50 +69,92 @@ constexpr std::string_view kPrint{"print"};
 
 }  // namespace
 
+// The base of a member callee is typed first, and expect types its second argument after the first.
 void Walker::expression(const ExprWork& work, const Call& call) {
     if (work.step == 0) {
         begin_call(work, call);
+        return;
+    }
+    const ExprData& callee = syntax().expr(without_parentheses(call.callee)).data;
+    if (const auto* access = std::get_if<Member>(&callee); access != nullptr && work.step == 1) {
+        begin_member_call(work, call, *access);
+        return;
+    }
+    finish_call(work, call);
+}
+
+void Walker::begin_call(const ExprWork& work, const Call& call) {
+    const ExprData& callee = syntax().expr(without_parentheses(call.callee)).data;
+    if (const auto* access = std::get_if<Member>(&callee)) {
+        resume(work);
+        push(access->base);
+    } else if (const auto* name = std::get_if<ContextCase>(&callee)) {
+        begin_case_call(work, call, context_case(work.expected, syntax().span(name->name)));
+    } else if (const auto* path = std::get_if<PathExpr>(&callee)) {
+        begin_path_call(work, call, *path);
     } else {
-        finish_call(work, call);
+        not_a_function(work, call);
     }
 }
 
-// Methods and cases are not typed yet.
-void Walker::begin_call(const ExprWork& work, const Call& call) {
+void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path) {
     const Context& context = context_;
-    const ExprData& callee = syntax().expr(without_parentheses(call.callee)).data;
-    if (std::holds_alternative<Member>(callee) || std::holds_alternative<ContextCase>(callee)) {
-        set_type(work.expr, of(TypeKind::error));
-        return;
-    }
-    const auto* path = std::get_if<PathExpr>(&callee);
-    if (path == nullptr) {
-        not_a_function(work, call);
-        return;
-    }
-    const SegmentList segments = syntax().list(path->path.segments);
+    const ExprId named = without_parentheses(call.callee);
+    const SegmentList segments = syntax().list(path.path.segments);
     if (names_no_value(segments.back())) {
+        set_callee_type(call.callee, of(TypeKind::error));
         not_a_function(work, call);
+        return;
+    }
+    if (const std::optional<std::size_t> head = value_head(segments)) {
+        if (const auto value = resolved(segment_at(segments, *head));
+            value && awaits_constant(work, *value)) {
+            return;
+        }
+        const std::expected<FoundMember, TypeRef> found =
+            value_path(named, segments, *head, std::nullopt);
+        if (!found) {
+            set_callee_type(call.callee, found.error());
+            skip_call(work, call, found.error());
+        } else if (found->method) {
+            begin_method_call(work, call, tables().paths.at(named.index)[segments.size() - 2].type,
+                              *found);
+        } else {
+            set_callee_type(call.callee, found->type);
+            not_a_function(work, call);
+        }
         return;
     }
     const std::optional<names::SymbolId> symbol = resolved(segments.back());
-    if (!symbol || !through_modules(segments)) {
-        set_type(work.expr, of(TypeKind::error));
+    if (!symbol) {
+        const TypeRef type = unresolved_path(segments);
+        set_callee_type(call.callee, type);
+        skip_call(work, call, type);
         return;
     }
-    switch (names::symbol(context.resolution, *symbol).kind) {
+    const names::Symbol& callee = names::symbol(context.resolution, *symbol);
+    switch (callee.kind) {
         case SymbolKind::function:
             if (const std::optional<Callee> function = callee_of(*symbol)) {
-                begin_function_call(work, call, *function);
+                name_callee(work, call,
+                            Target{.kind = callee.module ? TargetKind::function
+                                                         : TargetKind::builtin_function,
+                                   .symbol = symbol,
+                                   .builtin_member = {},
+                                   .type = {}});
+                begin_checked_call(work, call, *function, callee.name);
                 return;
             }
-            break;
-        case SymbolKind::local:
-        case SymbolKind::param:
-        case SymbolKind::self_value:
-        case SymbolKind::field:
-        case SymbolKind::constant:
-            not_a_function(work, call);
+            break;  // a generic function, which needs inference
+        case SymbolKind::method:
+            if (callee.parent == context.queries.builtin(kExpect)) {
+                begin_expect_call(work, call, *symbol);
+            } else {
+                begin_static_call(work, call, segments, *symbol);
+            }
+            return;
+        case SymbolKind::enum_case:
+            begin_case_call(work, call, path_case(work.expected, segments, *symbol));
             return;
         case SymbolKind::builtin_type:
         case SymbolKind::type_alias:
@@ -118,10 +163,234 @@ void Walker::begin_call(const ExprWork& work, const Call& call) {
                 return;
             }
             break;
+        case SymbolKind::test_context:
+            set_callee_type(call.callee, of(TypeKind::error));
+            not_a_function(work, call);
+            return;
         default:
             break;
     }
     set_type(work.expr, of(TypeKind::error));
+}
+
+void Walker::begin_member_call(const ExprWork& work, const Call& call, const Member& access) {
+    const TypeRef receiver = type_of(access.base);
+    const std::expected<FoundMember, TypeRef> found =
+        value_member(receiver, syntax().span(access.name));
+    if (!found) {
+        set_callee_type(call.callee, found.error());
+        skip_call(work, call, found.error());
+    } else if (found->method) {
+        begin_method_call(work, call, receiver, *found);
+    } else {
+        tables().targets[without_parentheses(call.callee).index] = found->target;
+        set_callee_type(call.callee, found->type);
+        report(kTypeMismatch, span_of(work.expr), "only a function can be called");
+        skip_call(work, call, of(TypeKind::error));
+    }
+}
+
+void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
+                               const FoundMember& method) {
+    const Context& context = context_;
+    name_callee(work, call, method.target);
+    if (!method.target.symbol) {
+        const std::optional<names::SymbolId> owner = owner_of(receiver);
+        const auto built_in =
+            owner ? names::find_builtin_member(names::symbol(context.resolution, *owner).name,
+                                               method.target.builtin_member)
+                  : std::nullopt;
+        if (!built_in) {
+            skip_call(work, call, of(TypeKind::error));
+            return;
+        }
+        const BuiltinSignature& signature = builtin_signature(receiver, *built_in);
+        begin_checked_call(work, call,
+                           Callee{.form = CallForm::parameters,
+                                  .params = signature.params,
+                                  .result = signature.result,
+                                  .substituted = false},
+                           built_in->name);
+        return;
+    }
+    std::optional<Callee> callee = callee_of(*method.target.symbol);
+    if (!callee) {
+        set_type(work.expr, of(TypeKind::error));  // a generic method, which needs inference
+        return;
+    }
+    if (substitutes(receiver) && depends(*callee)) {
+        callee->substituted = true;
+        callee->result = of(TypeKind::handed_off);
+    }
+    begin_checked_call(work, call, *callee,
+                       names::symbol(context.resolution, *method.target.symbol).name);
+}
+
+// The type before the method gives no type arguments that are substituted here.
+void Walker::begin_static_call(const ExprWork& work, const Call& call, const SegmentList& segments,
+                               names::SymbolId method) {
+    const Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, method);
+    const std::optional<names::SymbolId> before =
+        segments.size() > 1 ? resolved(segment_at(segments, segments.size() - 2)) : std::nullopt;
+    const std::optional<names::SymbolId> owner =
+        before ? context.queries.unaliased(*before) : std::nullopt;
+    if (!owner) {
+        skip_call(work, call, of(TypeKind::error));
+        return;
+    }
+    if (!named.module) {
+        const names::Symbol& type = names::symbol(context.resolution, *owner);
+        const auto built_in = names::find_builtin_member(type.name, named.name);
+        const auto shape = std::ranges::find(kBuiltinShapes, type.name, &BuiltinShape::name);
+        if (!built_in || shape == kBuiltinShapes.end()) {
+            skip_call(work, call, of(TypeKind::error));
+            return;
+        }
+        name_callee(work, call,
+                    Target{.kind = TargetKind::builtin_member,
+                           .symbol = std::nullopt,
+                           .builtin_member = built_in->name,
+                           .type = {}});
+        const BuiltinSignature& signature = builtin_signature(of(shape->kind), *built_in);
+        begin_checked_call(work, call,
+                           Callee{.form = CallForm::parameters,
+                                  .params = signature.params,
+                                  .result = signature.result,
+                                  .substituted = false},
+                           built_in->name);
+        return;
+    }
+    name_callee(
+        work, call,
+        Target{.kind = TargetKind::method, .symbol = method, .builtin_member = {}, .type = {}});
+    std::optional<Callee> callee = callee_of(method);
+    if (!callee) {
+        set_type(work.expr, of(TypeKind::error));  // a generic method, or one with no body
+        return;
+    }
+    const std::optional<TypeRef> own = declared_type(context, *owner);
+    if (own && !data_of(*own).arguments.empty() && depends(*callee)) {
+        hand_off(segments.back(), HandoffReason::generic_member);
+        callee->substituted = true;
+        callee->result = of(TypeKind::handed_off);
+    }
+    begin_checked_call(work, call, *callee, named.name);
+}
+
+void Walker::begin_case_call(const ExprWork& work, const Call& call,
+                             const std::expected<CaseUse, TypeRef>& use) {
+    if (!use) {
+        set_callee_type(call.callee, use.error());
+        skip_call(work, call, use.error());
+        return;
+    }
+    const Context& context = context_;
+    name_callee(work, call,
+                Target{.kind = TargetKind::enum_case,
+                       .symbol = use->symbol,
+                       .builtin_member = {},
+                       .type = {}});
+    set_callee_type(call.callee, use->type);
+    begin_checked_call(work, call,
+                       Callee{.form = use->wraps ? CallForm::wraps : CallForm::parameters,
+                              .params = use->payload,
+                              .result = use->type,
+                              .substituted = use->substituted},
+                       names::symbol(context.resolution, use->symbol).name);
+}
+
+void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::SymbolId method) {
+    const Context& context = context_;
+    const auto built_in =
+        names::find_builtin_member(kExpect, names::symbol(context.resolution, method).name);
+    if (!built_in) {
+        skip_call(work, call, of(TypeKind::error));
+        return;
+    }
+    name_callee(work, call,
+                Target{.kind = TargetKind::builtin_member,
+                       .symbol = std::nullopt,
+                       .builtin_member = built_in->name,
+                       .type = {}});
+    const bool equal = built_in->name == "equal";
+    const Callee callee{.form = equal ? CallForm::expect_equal : CallForm::expect_error,
+                        .params = {},
+                        .result = of(TypeKind::void_type),
+                        .substituted = false};
+    const auto arguments = syntax().list(call.args);
+    if (arguments.size() != callee.arity()) {
+        report(kTypeMismatch, span_of(work.expr),
+               std::format("`{}` takes 2 arguments, not {}", built_in->name, arguments.size()));
+        skip_call(work, call, of(TypeKind::error));
+        set_type(work.expr, callee.result);
+        return;
+    }
+    set_type(work.expr, callee.result);
+    calls_.push_back(callee);
+    resume(work);
+    if (!equal) {
+        push(arguments.front());
+        return;
+    }
+    // As for an operator: the argument that has a type of its own is typed first.
+    const bool right_first = !synthesizes(arguments.front()) && synthesizes(arguments.back());
+    push(right_first ? arguments.back() : arguments.front(),
+         shared_expected(arguments.front(), arguments.back(), std::nullopt));
+}
+
+void Walker::continue_expect(const ExprWork& work, const Call& call, CallForm form) {
+    const auto arguments = syntax().list(call.args);
+    if (form == CallForm::expect_equal) {
+        const bool right_first = !synthesizes(arguments.front()) && synthesizes(arguments.back());
+        const ExprId first = right_first ? arguments.back() : arguments.front();
+        resume(work);
+        push(right_first ? arguments.front() : arguments.back(), type_of(first));
+        return;
+    }
+    const TypeRef actual = type_of(arguments.front());
+    const TypeKind kind = kind_of(actual);
+    TypeRef expected = actual;  // error or handed_off
+    if (kind == TypeKind::result) {
+        expected = data_of(actual).arguments.back();
+    } else if (kind != TypeKind::error && kind != TypeKind::handed_off) {
+        report(kTypeMismatch, span_of(arguments.front()),
+               std::format("`expect.error` takes a result, not `{}`", spell(actual)));
+        expected = of(TypeKind::error);
+    }
+    resume(work);
+    push(arguments.back(), expected);
+}
+
+// expect.equal takes two integers or two bool values, of one type.
+void Walker::finish_expect(const Call& call, CallForm form) {
+    const auto arguments = syntax().list(call.args);
+    const TypeRef first = type_of(arguments.front());
+    const TypeRef second = type_of(arguments.back());
+    if (form == CallForm::expect_error) {
+        if (kind_of(first) == TypeKind::result) {
+            require(second, data_of(first).arguments.back(), span_of(arguments.back()),
+                    kTypeMismatch);
+        }
+        return;
+    }
+    const auto either = [this, first, second](TypeKind kind) {
+        return kind_of(first) == kind || kind_of(second) == kind;
+    };
+    if (either(TypeKind::error) || either(TypeKind::handed_off)) {
+        return;
+    }
+    if (either(TypeKind::generic_param)) {
+        hand_off(span_of(arguments.front()), HandoffReason::generic_operation);
+        return;
+    }
+    const bool takes = is_integer(kind_of(first)) || kind_of(first) == TypeKind::boolean;
+    if (!takes || first != second) {
+        report(kTypeMismatch, span_of(takes ? arguments.back() : arguments.front()),
+               std::format("`expect.equal` takes two integers or two `bool` values, not `{}` and "
+                           "`{}`",
+                           spell(first), spell(second)));
+    }
 }
 
 void Walker::name_callee(const ExprWork& work, const Call& call, const Target& target) {
@@ -129,39 +398,53 @@ void Walker::name_callee(const ExprWork& work, const Call& call, const Target& t
     tables().targets[work.expr.index] = target;
     tables().targets[named.index] = target;
     if (const auto* path = std::get_if<PathExpr>(&syntax().expr(named).data)) {
-        std::vector<SegmentInfo> infos(
-            syntax().list(path->path.segments).size(),
+        // A path of a value is recorded already.
+        const auto [at, added] = tables().paths.try_emplace(
+            named.index, syntax().list(path->path.segments).size(),
             SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-        infos.back().target = target;
-        tables().paths.insert_or_assign(named.index, std::move(infos));
+        at->second.back().target = target;
+    }
+}
+
+void Walker::set_callee_type(ExprId callee, TypeRef type) {
+    while (const auto* paren = std::get_if<Paren>(&syntax().expr(callee).data)) {
+        set_type(callee, type);
+        callee = paren->inner;
+    }
+    set_type(callee, type);
+    if (const auto found = tables().paths.find(callee.index); found != tables().paths.end()) {
+        found->second.back().type = type;
     }
 }
 
 // A wrong number of arguments is one mistake, so then no argument is checked against a parameter.
-void Walker::begin_function_call(const ExprWork& work, const Call& call, const Callee& callee) {
-    const Context& context = context_;
-    name_callee(
-        work, call,
-        Target{.kind = callee.kind, .symbol = callee.symbol, .builtin_member = {}, .type = {}});
+void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
+                                std::string_view name) {
     set_type(work.expr, callee.result);
-
     const auto arguments = syntax().list(call.args);
     const bool counted = arguments.size() == callee.arity();
     if (!counted) {
         report(kTypeMismatch, span_of(work.expr),
-               std::format("`{}` takes {} argument{}, not {}",
-                           names::symbol(context.resolution, callee.symbol).name, callee.arity(),
+               std::format("`{}` takes {} argument{}, not {}", name, callee.arity(),
                            callee.arity() == 1 ? "" : "s", arguments.size()));
     }
+    calls_.push_back(callee);
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         std::optional<TypeRef> expected;
         if (!counted) {
             expected = of(TypeKind::error);
-        } else if (callee.params) {
-            expected = (*callee.params)[at];
+        } else if (callee.form == CallForm::parameters) {
+            expected = seen(callee.params[at], callee.substituted);
         }
         push(arguments[at], expected);
+    }
+}
+
+void Walker::skip_call(const ExprWork& work, const Call& call, TypeRef type) {
+    set_type(work.expr, type);
+    for (const ExprId argument : syntax().list(call.args) | std::views::reverse) {
+        push(argument, type);
     }
 }
 
@@ -171,23 +454,53 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
         finish_conversion(work, call, target->type);
         return;
     }
-    if (!target || !target->symbol) {
+    const Callee callee = calls_.back();
+    const bool is_expect =
+        callee.form == CallForm::expect_equal || callee.form == CallForm::expect_error;
+    if (is_expect && work.step == 1) {
+        continue_expect(work, call, callee.form);
         return;
     }
-    const std::optional<Callee> callee = callee_of(*target->symbol);
+    calls_.pop_back();
     const auto arguments = syntax().list(call.args);
-    if (!callee || arguments.size() != callee->arity()) {
+    if (arguments.size() != callee.arity()) {
         return;
     }
-    if (callee->params) {
-        for (const auto& [argument, param] : std::views::zip(arguments, *callee->params)) {
-            require(type_of(argument), param, span_of(argument), kTypeMismatch);
-        }
-    } else if (!printable(type_of(arguments.front()))) {
-        report(kTypeMismatch, span_of(arguments.front()),
-               std::format("`print` takes an integer, `bool`, `str` or payload-free enum, not `{}`",
+    switch (callee.form) {
+        case CallForm::parameters:
+            for (const auto& [argument, param] : std::views::zip(arguments, callee.params)) {
+                require(type_of(argument), seen(param, callee.substituted), span_of(argument),
+                        kTypeMismatch);
+            }
+            break;
+        case CallForm::print:
+            if (!printable(type_of(arguments.front()))) {
+                report(kTypeMismatch, span_of(arguments.front()),
+                       std::format(
+                           "`print` takes an integer, `bool`, `str` or payload-free enum, not `{}`",
                            spell(type_of(arguments.front()))));
+            }
+            break;
+        case CallForm::wraps:
+            finish_wraps(work, call);
+            break;
+        case CallForm::expect_equal:
+        case CallForm::expect_error:
+            finish_expect(call, callee.form);
+            break;
     }
+}
+
+// Option.some(x) with no T to take: T is the type of x.
+void Walker::finish_wraps(const ExprWork& work, const Call& call) {
+    TypeRef type = type_of(syntax().list(call.args).front());
+    if (kind_of(type) != TypeKind::error && kind_of(type) != TypeKind::handed_off) {
+        Context& context = context_;
+        type = context.result.types.intern(
+            TypeData{.kind = TypeKind::option, .arguments = {type}, .length = {}, .symbol = {}});
+    }
+    set_type(work.expr, type);
+    set_callee_type(call.callee, type);
 }
 
 // x is asked to have the type T, which a literal takes.
@@ -244,38 +557,37 @@ std::optional<TypeRef> Walker::conversion_target(names::SymbolId type) {
 
 void Walker::not_a_function(const ExprWork& work, const Call& call) {
     report(kTypeMismatch, span_of(work.expr), "only a function can be called");
-    set_type(work.expr, of(TypeKind::error));
-    // What the callee and the arguments are is checked anyway. A path callee is already reported.
-    for (const ExprId argument : syntax().list(call.args) | std::views::reverse) {
-        push(argument, of(TypeKind::error));
-    }
+    // What the callee and the arguments are is checked anyway. A path callee is already typed.
+    skip_call(work, call, of(TypeKind::error));
     const ExprId callee = without_parentheses(call.callee);
     if (!std::holds_alternative<PathExpr>(syntax().expr(callee).data)) {
-        push(callee, of(TypeKind::error));
+        push(call.callee, of(TypeKind::error));
     }
 }
 
-// A generic function needs inference, which is not typed yet.
+// A generic function or method needs inference, which is not typed yet.
 std::optional<Callee> Walker::callee_of(names::SymbolId function) {
     Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, function);
     if (!named.module) {
         // print, whose argument has a rule of its own, and assert.
-        std::optional<std::span<const TypeRef>> params;
-        if (named.name != kPrint) {
-            params = std::span{&boolean_, 1};
-        }
-        return Callee{.symbol = function,
-                      .kind = TargetKind::builtin_function,
-                      .params = params,
-                      .result = of(TypeKind::void_type)};
-    }
-    const auto* fn = std::get_if<FnId>(&named.site);
-    if (fn == nullptr) {
-        return std::nullopt;
+        const bool is_print = named.name == kPrint;
+        return Callee{.form = is_print ? CallForm::print : CallForm::parameters,
+                      .params = is_print ? std::span<const TypeRef>{}
+                                         : std::span<const TypeRef>{&boolean_, 1},
+                      .result = of(TypeKind::void_type),
+                      .substituted = false};
     }
     const SyntaxTree& declaring = tree(context, *named.module);
-    if (!declaring.list(declaring.fn(*fn).signature.generics).empty()) {
+    std::optional<FnId> fn;
+    if (const auto* id = std::get_if<FnId>(&named.site)) {
+        fn = *id;
+    } else if (const auto* member = std::get_if<MemberId>(&named.site)) {
+        if (const auto* method = std::get_if<MethodDecl>(&declaring.member(*member).data)) {
+            fn = method->fn;
+        }
+    }
+    if (!fn || !declaring.list(declaring.fn(*fn).signature.generics).empty()) {
         return std::nullopt;
     }
     const auto types = fn_types(context, function);
@@ -283,22 +595,11 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
         return std::nullopt;
     }
     const FnTypes& signature = types->get();
-    Callee callee{.symbol = function,
-                  .kind = TargetKind::function,
-                  .params = std::span<const TypeRef>{signature.params},
-                  .result = signature.result};
-    if (signature.throws) {
-        // A type with an error part is error as a whole.
-        const bool has_error = kind_of(signature.result) == TypeKind::error ||
-                               kind_of(*signature.throws) == TypeKind::error;
-        callee.result = has_error ? of(TypeKind::error)
-                                  : context.result.types.intern(
-                                        TypeData{.kind = TypeKind::result,
-                                                 .arguments = {signature.result, *signature.throws},
-                                                 .length = {},
-                                                 .symbol = {}});
-    }
-    return callee;
+    return Callee{.form = CallForm::parameters,
+                  .params = signature.params,
+                  .result = signature.throws ? result_type(signature.result, *signature.throws)
+                                             : signature.result,
+                  .substituted = false};
 }
 
 // What print takes. A generic parameter is left to slice 6, as every operation on one.

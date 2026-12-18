@@ -287,9 +287,9 @@ TEST(AnalysisOperators, TheBoundsOfAForHaveOneIntegerType) {
             {.statements = "for _ in 0.0..1.0 {\n}", .code = "NX0401"},
             {.statements = "for i in \"a\"..\"b\" {\n}", .code = "NX0401"},
             {.statements = "for i in 0..true {\n}", .code = "NX0401"},
-            // A bound that is not typed yet leaves the counter without a type.
-            {.statements = "let p = Point { x: 1, y: 2 }\nfor i in 0..p.x {\n    let k: str = i\n}",
-             .code = ""},
+            // A bound that has no type leaves the counter without one.
+            {.statements = "let s = \"ab\"\nfor i in 0..s.nope {\n    let k: str = i\n}",
+             .code = "NX0301"},
         },
         "const limit = 3\nstruct Point { x: u8, y: u8 }\nfn byte() -> u8 { return 0 }\n");
     // Different types are reported at the second bound, a bound that is no integer at that bound.
@@ -311,14 +311,13 @@ TEST(AnalysisOperators, TheBoundsOfAForHaveOneIntegerType) {
     EXPECT_EQ(binding_types(typed), (std::vector<std::string>{"u16", "usize"}));
 }
 
-// What has no type yet, or was reported, causes no second diagnostic.
+// What has no type, since it was reported, causes no second diagnostic.
 TEST(AnalysisOperators, AnUnknownOperandIsSilent) {
     expect_rows({
-        {.statements = "let p = Point { x: 1, y: 2 }\n_ = p.x + \"a\"\n_ = -p.x\n_ = !p.x",
-         .code = ""},
-        {.statements = "var p = Point { x: 1, y: 2 }\np.x += 1\nif p.x {\n}", .code = ""},
-        {.statements = "let p = Point { x: 1, y: 2 }\n_ = u8(p.x)\n_ = true && p.x == 1",
-         .code = ""},
+        {.statements = "let s = \"ab\"\n_ = s.nope + \"a\"\n_ = -s.nope\n_ = !s.nope",
+         .code = "NX0301"},
+        {.statements = "let s = \"ab\"\nvar x = s.nope\nx += 1\nif x {\n}", .code = "NX0301"},
+        {.statements = "let s = \"ab\"\n_ = u8(s.nope)\n_ = true && s.nope == 1", .code = "NX0301"},
         {.statements = "_ = (true + 1) < \"a\"", .code = "NX0404"},
         {.statements = "_ = (1 + 1.5) * true", .code = "NX0401"},
     });

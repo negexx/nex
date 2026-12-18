@@ -127,7 +127,8 @@ void Walker::expression(const ExprWork& work, const Binary& binary) {
     const ExprId first = right_first ? binary.rhs : binary.lhs;
     if (work.step == 0) {
         resume(work);
-        push(first, first_expected(work, binary));
+        push(first, shared_expected(binary.lhs, binary.rhs,
+                                    is_arithmetic(binary.op) ? work.expected : std::nullopt));
     } else if (work.step == 1) {
         resume(work);
         push(right_first ? binary.lhs : binary.rhs, type_of(first));
@@ -153,16 +154,16 @@ void Walker::logical_operator(const ExprWork& work, const Binary& binary) {
     set_type(work.expr, of(TypeKind::boolean));
 }
 
-// Literals and untyped constants take one type together: the one that is expected of an arithmetic
-// operator where they can take it, else i64, or u64 when one does not fit, and f64 for floats (R1).
-std::optional<TypeRef> Walker::first_expected(const ExprWork& work, const Binary& binary) {
-    const ExprRef left{.module = body_.module, .expr = binary.lhs};
-    const ExprRef right{.module = body_.module, .expr = binary.rhs};
+// Literals and untyped constants take one type together: the one that is expected of them where
+// they can take it, else i64, or u64 when one does not fit, and f64 for floats (R1).
+std::optional<TypeRef> Walker::shared_expected(ExprId lhs, ExprId rhs,
+                                               std::optional<TypeRef> expected) {
+    const ExprRef left{.module = body_.module, .expr = lhs};
+    const ExprRef right{.module = body_.module, .expr = rhs};
     const Source source = std::max(source_of(left), source_of(right));
     if (source == Source::itself) {
         return std::nullopt;  // the first operand has a type of its own
     }
-    const std::optional<TypeRef> expected = is_arithmetic(binary.op) ? work.expected : std::nullopt;
     if (source == Source::context) {
         return expected;
     }
@@ -174,7 +175,7 @@ std::optional<TypeRef> Walker::first_expected(const ExprWork& work, const Binary
         return of(TypeKind::f64);
     }
     const std::vector<SourceMark>& marks = sources_[body_.module.index];
-    const bool wide = marks[binary.lhs.index].wide || marks[binary.rhs.index].wide;
+    const bool wide = marks[lhs.index].wide || marks[rhs.index].wide;
     return of(wide ? TypeKind::u64 : TypeKind::i64);
 }
 

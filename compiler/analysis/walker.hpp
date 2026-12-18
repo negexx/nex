@@ -5,25 +5,30 @@
 //
 // walker.cpp has the stack, the bodies and the shared checks, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
-// the calls and conversions and statements.cpp the statements. A node kind with no function of
-// its own gets the error type, or does nothing as a statement, and its parts are not walked.
-// Internal to nex_analysis.
+// the calls and conversions, aggregates.cpp members, cases and struct literals and statements.cpp
+// the statements. A node kind with no function of its own gets the error type, or does nothing as a
+// statement, and its parts are not walked. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
+#include "names/builtins.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -99,23 +104,67 @@ struct SourceMark {
     bool wide{};  // an integer literal in it is beyond i64: literals that nothing types are u64
 };
 
-// A function that a call names.
-struct Callee {
-    names::SymbolId symbol;
-    TargetKind kind{};
-    // A view of DeclaredTypes, which does not change during the walk, so that a call costs no more
-    // for a long list. nullopt: print, whose one argument is synthesized.
-    std::optional<std::span<const TypeRef>> params;
-    TypeRef result;  // Result<T, E> for a function that throws
+// How the arguments of a call are checked.
+enum class CallForm : std::uint8_t {
+    parameters,    // each against its parameter
+    print,         // one argument, which is synthesized
+    wraps,         // Option.some with no T to take: Option of the type of its argument
+    expect_equal,  // two integers or two bool values
+    expect_error,  // a Result, and then a value of its error type
+};
 
-    [[nodiscard]] std::size_t arity() const noexcept { return params ? params->size() : 1; }
+// The segment at a position of a path.
+[[nodiscard]] inline Span segment_at(const SegmentList& segments, std::size_t index) noexcept {
+    return segments[static_cast<std::ptrdiff_t>(index)];
+}
+
+// What a call names: a function, a method or a case with a payload.
+struct Callee {
+    CallForm form{};
+    // Of CallForm::parameters: the parameters or the payload. A view of storage that does not move,
+    // so that a call costs no more for a long list.
+    std::span<const TypeRef> params;
+    TypeRef result;  // Result<T, E> for a function that throws
+    // The generic parameters of the receiver's type are not substituted: a parameter that mentions
+    // one is handed off.
+    bool substituted{};
+
+    [[nodiscard]] std::size_t arity() const noexcept {
+        if (form == CallForm::parameters) {
+            return params.size();
+        }
+        return form == CallForm::expect_equal || form == CallForm::expect_error ? 2 : 1;
+    }
+};
+
+// A field or an instance method that a type holds. The type of a method is what a call of it gives,
+// Result<T, E> for one that throws.
+struct FoundMember {
+    Target target;
+    TypeRef type;
+    bool method{};
+};
+
+// A case that an expression names, with the type that it makes and the types of its payload.
+struct CaseUse {
+    names::SymbolId symbol;
+    TypeRef type;
+    std::span<const TypeRef> payload;
+    bool substituted{};  // as for Callee
+    bool wraps{};        // Option.some with no T to take
+};
+
+// The parameters and the result of a built-in member, for one receiver type.
+struct BuiltinSignature {
+    std::vector<TypeRef> params;
+    TypeRef result;
 };
 
 class Walker {
 public:
     explicit Walker(Context& context);
 
-    // Types the module constants, functions, methods and tests of every module.
+    // Types the module constants, functions, methods, field defaults and tests of every module.
     void check_package();
 
 private:
@@ -123,6 +172,7 @@ private:
     void check_item(names::ModuleId module, DeclId id);
     void check_constant(names::ModuleId module, DeclId id);
     void check_function(names::ModuleId module, FnId fn);
+    void check_field_default(names::ModuleId module, MemberId member, ExprId value);
     void check_test(names::ModuleId module, StmtId body);
 
     // The stack (walker.cpp).
@@ -147,16 +197,19 @@ private:
     [[nodiscard]] Span span_of(ExprId expr) const noexcept;
     [[nodiscard]] ExprId without_parentheses(ExprId expr) const noexcept;
     [[nodiscard]] TypeRef of(TypeKind kind);
+    [[nodiscard]] const TypeData& data_of(TypeRef type) const noexcept;
     [[nodiscard]] TypeKind kind_of(TypeRef type) const noexcept;
     [[nodiscard]] std::string spell(TypeRef type) const;
     [[nodiscard]] TypeRef type_of(ExprId expr);  // error before it is typed
     void set_type(ExprId expr, TypeRef type);
+    // Result<success, failure>, or error when either of them is.
+    [[nodiscard]] TypeRef result_type(TypeRef success, TypeRef failure);
     // What name resolution found for the name at that span of the body's module.
     [[nodiscard]] std::optional<names::SymbolId> resolved(Span name) const noexcept;
+    // Why name resolution left the name to the checker; nullopt for one that it resolved.
+    [[nodiscard]] std::optional<names::DeferReason> deferred_reason(Span name) const noexcept;
     // Deferred because it names a module, a type or a constraint where a value stands.
     [[nodiscard]] bool names_no_value(Span name) const noexcept;
-    // Whether every segment before the last is a module.
-    [[nodiscard]] bool through_modules(const SegmentList& segments) const noexcept;
 
     // Where types can come from (sources.cpp).
     // False where the type can only come from the context, or from literals and untyped constants.
@@ -177,7 +230,22 @@ private:
     void expression(const ExprWork& work, const Paren& paren);
     void expression(const ExprWork& work, const SelfExpr& self);
     void expression(const ExprWork& work, const PathExpr& path);
-    void value_path(const ExprWork& work, const SegmentList& segments, names::SymbolId value);
+    // A path that no value heads: a case, or what is no value.
+    void type_path(const ExprWork& work, const SegmentList& segments);
+    // The position of the first segment that names a value, when only modules are before it.
+    [[nodiscard]] std::optional<std::size_t> value_head(const SegmentList& segments) const;
+    // Whether the value is a module constant that is not typed yet. Then the work is put back, with
+    // the initializer of the constant before it.
+    [[nodiscard]] bool awaits_constant(const ExprWork& work, names::SymbolId value);
+    // Types a path from the value at head, records its segments and returns the last one. The
+    // error is the type of a path that failed.
+    [[nodiscard]] std::expected<FoundMember, TypeRef> value_path(ExprId expr,
+                                                                 const SegmentList& segments,
+                                                                 std::size_t head,
+                                                                 std::optional<TypeRef> expected);
+    // What a path that did not resolve gives: NX0301 for a member of a built-in type name that the
+    // appendix does not describe (R13).
+    [[nodiscard]] TypeRef unresolved_path(const SegmentList& segments);
     void enter_constant(names::SymbolId constant);
     // The expected type, where a literal or untyped constant of that class can take it.
     [[nodiscard]] std::optional<TypeRef> taken(std::optional<TypeRef> expected,
@@ -194,8 +262,10 @@ private:
     void logical_operator(const ExprWork& work, const Binary& binary);
     // The type of - over the operand, which is typed.
     [[nodiscard]] TypeRef negated_type(ExprId operand, Span at);
-    // What is asked of the operand of a comparison or an arithmetic operator that is typed first.
-    [[nodiscard]] std::optional<TypeRef> first_expected(const ExprWork& work, const Binary& binary);
+    // What is asked of the one of two operands that is typed first, where both take one type and
+    // expected is the type that is asked of them.
+    [[nodiscard]] std::optional<TypeRef> shared_expected(ExprId lhs, ExprId rhs,
+                                                         std::optional<TypeRef> expected);
     // Checks the typed operands of an arithmetic operator or a comparison: their one type, or
     // error or handed_off where there is none to check.
     TypeRef check_operands(const Operation& operation);
@@ -206,21 +276,89 @@ private:
     // Calls (calls.cpp).
     void expression(const ExprWork& work, const Call& call);
     void begin_call(const ExprWork& work, const Call& call);
-    void begin_function_call(const ExprWork& work, const Call& call, const Callee& callee);
+    void begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path);
+    // After the base of a member callee is typed.
+    void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
+    void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
+                           const FoundMember& method);
+    // A method without a receiver, named through its type.
+    void begin_static_call(const ExprWork& work, const Call& call, const SegmentList& segments,
+                           names::SymbolId method);
+    void begin_case_call(const ExprWork& work, const Call& call,
+                         const std::expected<CaseUse, TypeRef>& use);
+    // expect.equal or expect.error.
+    void begin_expect_call(const ExprWork& work, const Call& call, names::SymbolId method);
+    void begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
+                            std::string_view name);
+    // A call with nothing to check the arguments against: each is typed with that type, which
+    // is error or handed_off and is also the type of the call.
+    void skip_call(const ExprWork& work, const Call& call, TypeRef type);
     void finish_call(const ExprWork& work, const Call& call);
+    void finish_wraps(const ExprWork& work, const Call& call);
+    // The second argument of expect, once the first is typed.
+    void continue_expect(const ExprWork& work, const Call& call, CallForm form);
+    void finish_expect(const Call& call, CallForm form);
     // Records what the call and its callee name. The callee has no type.
     void name_callee(const ExprWork& work, const Call& call, const Target& target);
+    // Gives the callee and the parentheses round it a type.
+    void set_callee_type(ExprId callee, TypeRef type);
     // T(x) for a scalar T.
     void begin_conversion(const ExprWork& work, const Call& call, TypeRef target);
     void finish_conversion(const ExprWork& work, const Call& call, TypeRef target);
     // The scalar type that a call of this type name converts to; nullopt for any other type.
     [[nodiscard]] std::optional<TypeRef> conversion_target(names::SymbolId type);
     void not_a_function(const ExprWork& work, const Call& call);
-    // The function that a path call names; nullopt for what is not typed yet.
+    // The function or method that the symbol declares; nullopt for what is not typed yet.
     [[nodiscard]] std::optional<Callee> callee_of(names::SymbolId function);
     [[nodiscard]] bool printable(TypeRef type);
     // Whether no case of the enum has a payload. Found once for each enum.
     [[nodiscard]] bool payload_free(names::SymbolId enumeration);
+
+    // Members, cases and struct literals (aggregates.cpp).
+    void expression(const ExprWork& work, const Member& access);
+    void expression(const ExprWork& work, const ContextCase& name);
+    void expression(const ExprWork& work, const StructLiteral& literal);
+    // The field or instance method of that name that a type holds, a built-in one included;
+    // nullopt when it holds none. A type that depends on the generic parameters of the receiver's
+    // type, which are not substituted here, is handed_off. Reports nothing.
+    [[nodiscard]] std::optional<FoundMember> member(TypeRef receiver, std::string_view name);
+    // member(), with what a lookup that fails means: a handoff, NX0301 or NX0302. The error is the
+    // type that the expression then has.
+    [[nodiscard]] std::expected<FoundMember, TypeRef> value_member(TypeRef receiver, Span name);
+    // The symbol whose namespace holds the members of a type.
+    [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
+    // A generic struct or enum that is not the one of its own declaration.
+    [[nodiscard]] bool substitutes(TypeRef type) const;
+    [[nodiscard]] bool mentions_generic(TypeRef type);
+    // Whether a parameter or the result mentions a generic parameter.
+    [[nodiscard]] bool depends(const Callee& callee);
+    // The type as it is declared, or handed_off where it needs a substitution.
+    [[nodiscard]] TypeRef seen(TypeRef declared, bool substituted);
+    [[nodiscard]] const BuiltinSignature& builtin_signature(TypeRef receiver,
+                                                            const names::BuiltinMember& member);
+    // NX0301, once for each module, type and name, at the first in the source order.
+    void missing_member(TypeRef type, Span name);
+    // The case that .name names where expected is asked for.
+    [[nodiscard]] std::expected<CaseUse, TypeRef> context_case(std::optional<TypeRef> expected,
+                                                               Span name);
+    // The case that a path names.
+    [[nodiscard]] std::expected<CaseUse, TypeRef>
+    path_case(std::optional<TypeRef> expected, const SegmentList& segments, names::SymbolId name);
+    [[nodiscard]] CaseUse case_of(TypeRef type, names::SymbolId name);
+    // Records the handoff of a case whose payload depends on generic parameters.
+    void note_generic_case(const CaseUse& use, Span at);
+    // A case that is not called.
+    void case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use);
+    void begin_literal(const ExprWork& work, const StructLiteral& literal);
+    void finish_literal(const ExprWork& work, const StructLiteral& literal);
+    // The struct that the path of a literal names.
+    [[nodiscard]] std::optional<names::SymbolId> literal_struct(const StructLiteral& literal) const;
+    // The field that each initializer gives a value; nullopt for an unknown or a repeated one.
+    [[nodiscard]] std::vector<std::optional<names::SymbolId>>
+    initialized_fields(names::SymbolId structure, const FieldInitList& fields) const;
+    [[nodiscard]] bool has_default(names::SymbolId field) const;
+    // The fields with no default, in source order. Found once for each struct.
+    [[nodiscard]] const std::vector<names::SymbolId>& required_fields(names::SymbolId structure);
 
     // Statements (statements.cpp).
     void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}
@@ -244,10 +382,18 @@ private:
     std::reference_wrapper<Context> context_;
     Body body_{};
     std::vector<Work> work_;                         // what is left, the next one last
+    std::vector<Callee> calls_;                      // of the calls under way, the innermost last
     std::vector<std::vector<SourceMark>> sources_;   // by module and ExprId
     std::vector<bool> open_constants_;               // by SymbolId: being typed on demand
     std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
-    TypeRef boolean_;                                // the parameter list of assert
+    std::vector<std::optional<bool>> generic_mentions_;  // by TypeRef
+    std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
+    std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
+    // The report of each missing member, by module, type and name.
+    std::map<std::tuple<std::uint32_t, TypeKind, std::optional<names::SymbolId>, std::string_view>,
+             std::size_t>
+        missing_;
+    TypeRef boolean_;  // the parameter list of assert
 };
 
 }  // namespace nex::analysis::detail

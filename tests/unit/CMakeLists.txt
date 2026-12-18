@@ -54,6 +54,8 @@ nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
 nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
 # Operators, conversions, conditions and for ranges (slice 5, task 5).
 nex_add_analysis_test(analysis_operators_test analysis_operators_test.cpp)
+# Structs, enums, members and the deferred lookups (slice 5, task 6).
+nex_add_analysis_test(analysis_aggregates_test analysis_aggregates_test.cpp)
 # The expression engine (slice 5, task 4). A sum and a chain of constants have 100,000 terms, so it
 # is slow.
 set(nex_frontend_test_labels slow)

@@ -6,6 +6,9 @@
 
 namespace nex::analysis::detail {
 
+// Two codes of name resolution, for the lookups that it left to the checker.
+inline constexpr DiagnosticCode kUnresolvedName = DiagnosticCode::code<301>();
+inline constexpr DiagnosticCode kPrivateName = DiagnosticCode::code<302>();
 inline constexpr DiagnosticCode kTypeMismatch = DiagnosticCode::code<401>();
 inline constexpr DiagnosticCode kNonExhaustive = DiagnosticCode::code<402>();
 inline constexpr DiagnosticCode kBadConversion = DiagnosticCode::code<403>();
