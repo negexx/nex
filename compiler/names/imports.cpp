@@ -41,10 +41,20 @@ struct ItemUse {
     SymbolId binding;
 };
 
+// The NX0302 of an item that is a private import binding of another module. Whether it is reported
+// depends on that binding: a binding whose import failed is poisoned and its uses say nothing, and
+// it is not known to be poisoned until the chains are followed, which may come after this use (the
+// supplying module can sort after the consuming one). So the report waits for the chains.
+struct PrivateImportUse {
+    ModuleId module;
+    Pending report;  // its subject is the private import binding
+};
+
 struct Imports {
     std::vector<Link> links;  // by SymbolId::index; set for the import bindings only
     std::vector<SymbolId> bindings;
     std::vector<ItemUse> items;
+    std::vector<PrivateImportUse> private_imports;
     bool std_is_ambiguous{};  // the package has a module std or std.*
 };
 
@@ -125,13 +135,19 @@ void link_item(Context& context, Imports& imports, const Import& import, SymbolI
         return;
     }
     set_target(context, imports, binding, std::nullopt);
-    report(context, import.module,
-           Pending{.kind = member.binding ? PendingKind::private_module_item
-                                          : PendingKind::no_module_item,
-                   .primary = item,
-                   .owner = from,
-                   .subject = member.binding.value_or(SymbolId{}),
-                   .text = name});
+    const Pending missing{.kind = member.binding ? PendingKind::private_module_item
+                                                 : PendingKind::no_module_item,
+                          .primary = item,
+                          .owner = from,
+                          .subject = member.binding.value_or(SymbolId{}),
+                          .text = name};
+    if (member.binding &&
+        symbol(context.result, *member.binding).kind == SymbolKind::import_binding) {
+        imports.private_imports.push_back(
+            PrivateImportUse{.module = import.module, .report = missing});
+        return;
+    }
+    report(context, import.module, missing);
 }
 
 // The symbol of the binding at that position of an import, and whether its module's namespace holds
@@ -221,6 +237,7 @@ void resolve_imports(Context& context) {
         .links = std::vector<Link>(context.result.symbols.size()),
         .bindings = {},
         .items = {},
+        .private_imports = {},
         .std_is_ambiguous = !package.standalone &&
                             std::ranges::any_of(package.modules, is_under_std, &ParsedModule::path),
     };
@@ -240,6 +257,13 @@ void resolve_imports(Context& context) {
     std::vector<SymbolId> chain;
     for (const SymbolId binding : imports.bindings) {
         follow_chain(context, imports, binding, chain);
+    }
+    // A private import binding that stands for an item is private to its module; one that is
+    // poisoned stands for nothing, and its failure was reported where it happened.
+    for (const PrivateImportUse& use : imports.private_imports) {
+        if (symbol(context.result, use.report.subject).target) {
+            report(context, use.module, use.report);
+        }
     }
     for (const ItemUse& use : imports.items) {
         const std::optional<SymbolId> target = symbol(context.result, use.binding).target;

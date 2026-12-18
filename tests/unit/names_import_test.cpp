@@ -475,3 +475,126 @@ TEST(NamesCycles, ImportsWithFailedItemsStillMakeACycle) {
     EXPECT_EQ(reported(checked),
               (Diagnostics{unresolved("a", 2), cycle("b", 1), unresolved("b", 1)}));
 }
+
+// ----- A failed import poisons its binding, whichever module sorts first -----
+
+namespace {
+
+// The module that supplies a name through an import that fails, and the one that uses the name,
+// under two pairs of names: the supplier sorts first, and it sorts last.
+struct Naming {
+    std::string_view supplier;
+    std::string_view consumer;
+};
+
+constexpr std::array<Naming, 3> kNamings{Naming{.supplier = "a", .consumer = "b"},
+                                         Naming{.supplier = "m", .consumer = "c"},
+                                         Naming{.supplier = "z", .consumer = "k"}};
+
+}  // namespace
+
+// The reviewer's reproduction: the supplier's import fails and its binding is private, so the
+// consumer's use is poisoned and says nothing.
+TEST(NamesImports, ItemOfAFailedPrivateImportIsSilentWhicheverModuleSortsFirst) {
+    for (const auto& [supplier_name, consumer_name] : kNamings) {
+        const std::string supplier{supplier_name};
+        const std::string consumer{consumer_name};
+        const Checked checked =
+            check({{.path = supplier, .text = "import gone.{x}\n"},
+                   {.path = consumer, .text = std::format("import {}.{{x}}\n", supplier)}});
+        EXPECT_EQ(reported(checked), (Diagnostics{unresolved(supplier, 1)}))
+            << supplier << " supplies " << consumer;
+        EXPECT_EQ(target_of(checked, consumer, "x"), "poisoned");
+        EXPECT_EQ(use_of(checked, consumer, "x").outcome,
+                  nex::names::Outcome{nex::names::Failed{}});
+    }
+}
+
+TEST(NamesImports, QualifiedUseOfAFailedPrivateImportIsSilentWhicheverModuleSortsFirst) {
+    for (const auto& [supplier_name, consumer_name] : kNamings) {
+        const std::string supplier{supplier_name};
+        const std::string consumer{consumer_name};
+        const Checked checked = check(
+            {{.path = supplier, .text = "import gone.{x}\n"},
+             {.path = consumer,
+              .text = std::format("import {}\nfn f() {{\n    {}.x()\n}}\n", supplier, supplier)}});
+        EXPECT_EQ(reported(checked), (Diagnostics{unresolved(supplier, 1)}))
+            << supplier << " supplies " << consumer;
+    }
+}
+
+TEST(NamesImports, FailedPublicReExportIsSilentWhicheverModuleSortsFirst) {
+    for (const auto& [supplier_name, consumer_name] : kNamings) {
+        const std::string supplier{supplier_name};
+        const std::string consumer{consumer_name};
+        const Checked checked =
+            check({{.path = supplier, .text = "pub import gone.{x}\n"},
+                   {.path = consumer, .text = std::format("import {}.{{x}}\n", supplier)}});
+        EXPECT_EQ(reported(checked), (Diagnostics{unresolved(supplier, 1)}))
+            << supplier << " supplies " << consumer;
+    }
+}
+
+// Each hop is private, and the first import fails: the one NX0301 is all that is said, whichever
+// way the three modules sort.
+TEST(NamesImports, ChainOfFailedPrivateImportsIsSilentInEveryOrderOfThreeModules) {
+    constexpr std::array<std::array<std::string_view, 3>, 6> kOrders{{{"a", "b", "c"},
+                                                                      {"a", "c", "b"},
+                                                                      {"b", "a", "c"},
+                                                                      {"b", "c", "a"},
+                                                                      {"c", "a", "b"},
+                                                                      {"c", "b", "a"}}};
+    for (const auto& [first, second, third] : kOrders) {
+        for (const std::string_view hop : {"import", "pub import"}) {
+            const Checked checked = check(
+                {{.path = std::string{first}, .text = "import gone.{x}\n"},
+                 {.path = std::string{second}, .text = std::format("{} {}.{{x}}\n", hop, first)},
+                 {.path = std::string{third}, .text = std::format("import {}.{{x}}\n", second)}});
+            EXPECT_EQ(reported(checked), (Diagnostics{unresolved(std::string{first}, 1)}))
+                << first << " " << second << " " << third << " " << hop;
+            EXPECT_EQ(target_of(checked, std::string{third}, "x"), "poisoned");
+        }
+    }
+}
+
+// A private import that is valid is still NX0302 for the consumer, with the binding as its related
+// location, whichever of the three modules sorts first.
+TEST(NamesImports, ValidPrivateImportIsNx0302WhicheverModuleSortsFirst) {
+    constexpr std::array<std::array<std::string_view, 3>, 6> kOrders{{{"a", "b", "c"},
+                                                                      {"a", "c", "b"},
+                                                                      {"b", "a", "c"},
+                                                                      {"b", "c", "a"},
+                                                                      {"c", "a", "b"},
+                                                                      {"c", "b", "a"}}};
+    for (const auto& [origin, middle, consumer] : kOrders) {
+        const Checked checked = check(
+            {{.path = std::string{origin}, .text = "pub fn x() { }\n"},
+             {.path = std::string{middle}, .text = std::format("import {}.{{x}}\n", origin)},
+             {.path = std::string{consumer}, .text = std::format("import {}.{{x}}\n", middle)}});
+        EXPECT_EQ(reported(checked), (Diagnostics{private_item(std::string{consumer}, 1)}))
+            << origin << " " << middle << " " << consumer;
+        EXPECT_EQ(explained(checked),
+                  (Strings{std::format("{}:1:{}+1: `x` is private to module `{}`", consumer,
+                                       10 + middle.size(), middle),
+                           std::format("{}:1:{}+1: declared here without pub", middle,
+                                       10 + origin.size())}))
+            << origin << " " << middle << " " << consumer;
+        EXPECT_EQ(target_of(checked, std::string{consumer}, "x"), "poisoned");
+    }
+}
+
+// A private declaration is NX0302 as before, and a poisoned binding next to it stays silent.
+TEST(NamesImports, PrivateDeclarationAndFailedImportAreToldApartInOneSupplier) {
+    for (const auto& [supplier_name, consumer_name] : kNamings) {
+        const std::string supplier{supplier_name};
+        const std::string consumer{consumer_name};
+        const Checked checked =
+            check({{.path = supplier, .text = "import gone.{y}\nfn x() { }\n"},
+                   {.path = consumer, .text = std::format("import {}.{{x, y}}\n", supplier)}});
+        // The diagnostics are in the order of the module paths.
+        const Diagnostics expected =
+            supplier < consumer ? Diagnostics{unresolved(supplier, 1), private_item(consumer, 1)}
+                                : Diagnostics{private_item(consumer, 1), unresolved(supplier, 1)};
+        EXPECT_EQ(reported(checked), expected) << supplier << " supplies " << consumer;
+    }
+}
