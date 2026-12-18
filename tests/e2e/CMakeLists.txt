@@ -119,35 +119,60 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
     $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"
     "${nex_e2e_fixtures}/missing_diagnostics.json")
 
-# The conformance corpus, end to end (slice 3, step 13). A case is an entry of pass/ or fail/: a
-# .nex file or a directory of them. Each case is one test, which run_corpus_case.cmake checks, and
-# nex_corpus_count checks that the corpus has 106 cases in 121 .nex files. The names start with
-# nex_corpus, so ctest -R nex_corpus runs them all.
+# The conformance corpus, end to end (slice 3, step 13; corrective work B1 and B2). A case is an
+# entry of pass/ or fail/: a .nex file or a directory of them. Each case is one test, which
+# run_corpus_case.cmake checks, and its name is nex_corpus_ and the case id with "/" replaced by
+# "_".
+# Four more tests, with names of the same prefix, make sure that those tests are all there and all
+# ran (check_corpus_gate.cmake), so that a case that is not registered, or a test that did not run
+# to its end, fails the full run:
+#   nex_corpus_count       the corpus has 106 cases in 121 .nex files
+#   nex_corpus_registered  ctest lists exactly one test for each case on the disk, running that
+#                          case, none disabled or expected to fail
+#   nex_corpus_setup       a fixture setup: removes the stamps that earlier runs left
+#   nex_corpus_executed    a fixture cleanup, after every case test: each case on the disk wrote the
+#                          stamp that says that it ran its runs and its dumps to their end
+# The case tests require the fixture nex_corpus, so a run that selects some of them (ctest -R) gets
+# the setup and the cleanup too, and the cleanup fails: only a run of every corpus test passes it.
+# An empty selection fails by itself, through the noTestsAction of the test presets. The names start
+# with nex_corpus, so ctest -R nex_corpus runs them all.
+include("${CMAKE_CURRENT_SOURCE_DIR}/corpus_cases.cmake")
+set(nex_corpus_expect_cases 106)
+set(nex_corpus_expect_files 121)
 set(nex_corpus_root "${PROJECT_SOURCE_DIR}/tests/conformance")
 set(nex_corpus_script "${CMAKE_CURRENT_SOURCE_DIR}/run_corpus_case.cmake")
+set(nex_corpus_gate "${CMAKE_CURRENT_SOURCE_DIR}/check_corpus_gate.cmake")
 file(GLOB_RECURSE nex_corpus_files CONFIGURE_DEPENDS
     "${nex_corpus_root}/pass/*.nex" "${nex_corpus_root}/fail/*.nex")
-set(nex_corpus_cases "")
-foreach(nex_corpus_file IN LISTS nex_corpus_files)
-    file(RELATIVE_PATH nex_corpus_relative "${nex_corpus_root}" "${nex_corpus_file}")
-    string(REGEX MATCH "^(pass|fail)/[^/]+" nex_corpus_case "${nex_corpus_relative}")
-    list(APPEND nex_corpus_cases "${nex_corpus_case}")
-endforeach()
-list(REMOVE_DUPLICATES nex_corpus_cases)
+nex_corpus_cases_of("${nex_corpus_root}" "${nex_corpus_files}" nex_corpus_cases)
 foreach(nex_corpus_case IN LISTS nex_corpus_cases)
-    string(REPLACE "/" "_" nex_corpus_name "${nex_corpus_case}")
-    add_test(NAME nex_corpus_${nex_corpus_name} COMMAND ${CMAKE_COMMAND}
+    nex_corpus_test_name("${nex_corpus_case}" nex_corpus_name)
+    add_test(NAME ${nex_corpus_name} COMMAND ${CMAKE_COMMAND}
         "-DNEX=$<TARGET_FILE:nex>"
         "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>"
         "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
         "-DSCHEMA=${nex_e2e_schema}"
         "-DCASE=${nex_corpus_root}/${nex_corpus_case}"
-        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_corpus_${nex_corpus_name}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${nex_corpus_name}"
         -P "${nex_corpus_script}")
+    set_tests_properties(${nex_corpus_name} PROPERTIES FIXTURES_REQUIRED nex_corpus)
 endforeach()
 add_test(NAME nex_corpus_count COMMAND ${CMAKE_COMMAND}
-    "-DCORPUS=${nex_corpus_root}" "-DEXPECT_CASES=106" "-DEXPECT_FILES=121"
+    "-DCORPUS=${nex_corpus_root}"
+    "-DEXPECT_CASES=${nex_corpus_expect_cases}" "-DEXPECT_FILES=${nex_corpus_expect_files}"
     -P "${nex_corpus_script}")
+add_test(NAME nex_corpus_registered COMMAND ${CMAKE_COMMAND}
+    -DMODE=registered "-DCORPUS=${nex_corpus_root}"
+    "-DEXPECT_CASES=${nex_corpus_expect_cases}" "-DEXPECT_FILES=${nex_corpus_expect_files}"
+    "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBINARY_DIR=${PROJECT_BINARY_DIR}"
+    -P "${nex_corpus_gate}")
+add_test(NAME nex_corpus_setup COMMAND ${CMAKE_COMMAND}
+    -DMODE=setup "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}" -P "${nex_corpus_gate}")
+set_tests_properties(nex_corpus_setup PROPERTIES FIXTURES_SETUP nex_corpus)
+add_test(NAME nex_corpus_executed COMMAND ${CMAKE_COMMAND}
+    -DMODE=executed "-DCORPUS=${nex_corpus_root}" "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+    -P "${nex_corpus_gate}")
+set_tests_properties(nex_corpus_executed PROPERTIES FIXTURES_CLEANUP nex_corpus)
 
 # Golden output of both --emit forms (slice 4, task 9), on two programs of the corpus. The golden
 # files hold exactly the strings of the NamesRender tests.
@@ -187,7 +212,7 @@ add_test(NAME nex_json_validate_expect_invalid_rejects_missing_file COMMAND ${CM
     "-DCMD=${nex_validate_expect_invalid}|${nex_e2e_fixtures}/does_not_exist.json"
     -DEXPECT_STATUS=1 -P "${nex_status_script}")
 
-# Negative controls of the corpus runner (corrective work B1). A runner that
+# Negative controls of the corpus runner and of its gate (corrective work B1 and B2). A runner that
 # accepted everything would pass the corpus, so each control shows the runner failing, and for the
 # right reason.
 #
@@ -308,3 +333,75 @@ nex_add_runner_rejects(nex_runner_rejects_directory_case_wrong_file CASE directo
 nex_add_runner_rejects(nex_runner_rejects_directory_case_warning CASE directory
     MODE severity-warning MESSAGE "the severity is warning, expected error")
 
+# ... and in the dump tool, which must print the tree of each file.
+foreach(nex_fault IN ITEMS
+        "empty_output|empty-stdout|does not print a tree"
+        "blank_output|blank|does not print a tree"
+        "unrelated_output|unrelated|does not print a tree"
+        "exit_one|status-1|nex_syntax_dump exits 1, expected 0")
+    string(REPLACE "|" ";" nex_fault "${nex_fault}")
+    list(GET nex_fault 0 nex_fault_name)
+    list(GET nex_fault 1 nex_fault_mode)
+    list(GET nex_fault 2 nex_fault_message)
+    nex_add_runner_rejects(nex_runner_rejects_dump_${nex_fault_name} CASE clean
+        DUMP_MODE ${nex_fault_mode} MESSAGE "${nex_fault_message}")
+    nex_add_runner_rejects(nex_runner_rejects_dump_${nex_fault_name}_in_a_directory_case
+        CASE directory DUMP_MODE ${nex_fault_mode} MESSAGE "${nex_fault_message}")
+endforeach()
+
+# The gate of the corpus tests, on the same fixtures (gate_control.cmake). DEFECT none is the sound
+# state, which the gate must accept. The counts for registered are those of the fixtures: four cases
+# in six files.
+function(nex_add_gate_control name kind defect message)
+    cmake_parse_arguments(G "" "CASES" "" ${ARGN})
+    set(cases 4)
+    if(DEFINED G_CASES)
+        set(cases ${G_CASES})
+    endif()
+    add_test(NAME ${name} COMMAND ${CMAKE_COMMAND}
+        "-DKIND=${kind}" "-DDEFECT=${defect}" "-DEXPECT_MESSAGE=${message}"
+        "-DCORPUS=${nex_corpus_fixtures}" "-DGATE=${nex_corpus_gate}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${name}"
+        -DEXPECT_CASES=${cases} -DEXPECT_FILES=6
+        "-DRUNNER=${nex_corpus_script}" "-DNEX=${nex_double}" "-DDUMP=${nex_double}"
+        "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/gate_control.cmake")
+endfunction()
+nex_add_gate_control(nex_gate_registered_accepts_a_sound_list registered none "")
+nex_add_gate_control(nex_gate_registered_rejects_an_empty_list registered empty-list
+    "no test is registered for it")
+nex_add_gate_control(nex_gate_registered_rejects_a_missing_case registered missing
+    "no test is registered for it")
+nex_add_gate_control(nex_gate_registered_rejects_a_renamed_test registered renamed
+    "no test is registered for it")
+nex_add_gate_control(nex_gate_registered_rejects_a_duplicate_name registered duplicate-name
+    "is registered 2 times")
+nex_add_gate_control(nex_gate_registered_rejects_a_second_test_of_a_case registered
+    duplicate-case "is run by 2 tests")
+nex_add_gate_control(nex_gate_registered_rejects_a_misregistered_test registered misregistered
+    "not ${nex_corpus_fixtures}/")
+nex_add_gate_control(nex_gate_registered_rejects_a_disabled_test registered disabled
+    "is disabled")
+nex_add_gate_control(nex_gate_registered_rejects_a_will_fail_test registered will-fail
+    "is marked WILL_FAIL")
+nex_add_gate_control(nex_gate_registered_rejects_a_test_of_a_case_that_is_gone registered
+    stray-case "which is not a case on the disk")
+nex_add_gate_control(nex_gate_registered_rejects_a_stray_check registered stray-check
+    "runs no case and is not one of the checks of the corpus")
+nex_add_gate_control(nex_gate_registered_rejects_an_empty_corpus registered empty-corpus
+    "holds no case")
+nex_add_gate_control(nex_gate_registered_rejects_a_wrong_case_count registered stale-count
+    "expected 5 cases in 6 files" CASES 5)
+nex_add_gate_control(nex_gate_executed_accepts_every_stamp executed none "")
+nex_add_gate_control(nex_gate_executed_rejects_no_stamp executed no-stamps
+    "left no stamp, so it did not run to its end")
+nex_add_gate_control(nex_gate_executed_rejects_a_missing_stamp executed missing
+    "left no stamp, so it did not run to its end")
+nex_add_gate_control(nex_gate_executed_rejects_a_missing_revision executed wrong-runs
+    "the stamp says 'case=fail/two_revisions runs=1 files=2', expected 'case=fail/two_revisions runs=2 files=2'")
+nex_add_gate_control(nex_gate_executed_rejects_a_missing_dump executed wrong-files
+    "the stamp says 'case=fail/directory_case runs=1 files=1', expected 'case=fail/directory_case runs=1 files=2'")
+nex_add_gate_control(nex_gate_executed_rejects_the_stamp_of_another_case executed wrong-case
+    "the stamp says 'case=pass/other.nex runs=1 files=1'")
+nex_add_gate_control(nex_gate_executed_rejects_an_empty_corpus executed empty-corpus
+    "holds no case")

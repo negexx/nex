@@ -17,12 +17,17 @@
 # The reported codes are those that nex check gives today: the syntax codes NX0101 to NX0103 and the
 # name codes NX0301 to NX0306 (NX0104 is a limit of this compiler, not a rule of the language, so no
 # corpus program expects it, as in the in-process corpus test). A case that expects one gives, in
-# the run that holds the named file, exactly one diagnostic with that code on line N, at the path
-# <run argument>/<path inside the run> (<CASE> itself for a single file), and nex check exits 1.
+# the run that holds the named file, exactly one diagnostic with that code, of severity error,
+# on line N, at the path <run argument>/<path inside the run> (<CASE> itself for a single file),
+# and nex check exits 1.
 # Every other run, and every run of a case that expects ok or another code, is clean: an empty
 # document and exit 0. Each run is made twice and must give the same exit status and
 # byte-identical standard output and standard error, and its JSON document validates. For every
-# file of the case nex_syntax_dump also runs twice with the same requirement, and exits 0.
+# file of the case nex_syntax_dump also runs twice with the same requirement, exits 0 and prints a
+# tree (its output starts with the header line "tree file="): a tool that prints nothing has not
+# dumped the file. A run that gets to its end writes WORK_DIR/ran.stamp, "case=<id> runs=<runs>
+# files=<dumps>", which nex_corpus_executed (check_corpus_gate.cmake) reads; a run that stops
+# leaves none.
 #
 # Count mode. CORPUS is tests/conformance, EXPECT_CASES and EXPECT_FILES are the counts. A case is
 # an entry of pass/ or fail/ that holds a .nex file, so the counts are the number of such entries
@@ -34,6 +39,8 @@
 # Any mismatch stops with FATAL_ERROR. CMakeLists.txt registers one test per case.
 cmake_minimum_required(VERSION 3.28)
 
+include("${CMAKE_CURRENT_LIST_DIR}/corpus_cases.cmake")
+
 if(DEFINED CORPUS)
     foreach(name EXPECT_CASES EXPECT_FILES)
         if(NOT DEFINED ${name})
@@ -41,13 +48,7 @@ if(DEFINED CORPUS)
         endif()
     endforeach()
     file(GLOB_RECURSE corpus_files "${CORPUS}/pass/*.nex" "${CORPUS}/fail/*.nex")
-    set(corpus_cases "")
-    foreach(corpus_file IN LISTS corpus_files)
-        file(RELATIVE_PATH corpus_relative "${CORPUS}" "${corpus_file}")
-        string(REGEX MATCH "^(pass|fail)/[^/]+" corpus_case "${corpus_relative}")
-        list(APPEND corpus_cases "${corpus_case}")
-    endforeach()
-    list(REMOVE_DUPLICATES corpus_cases)
+    nex_corpus_cases_of("${CORPUS}" "${corpus_files}" corpus_cases)
     list(LENGTH corpus_cases case_count)
     list(LENGTH corpus_files file_count)
     if(NOT case_count EQUAL EXPECT_CASES OR NOT file_count EQUAL EXPECT_FILES)
@@ -93,6 +94,7 @@ function(run_twice status_var what stem)
 endfunction()
 
 file(MAKE_DIRECTORY "${WORK_DIR}")
+file(REMOVE "${WORK_DIR}/ran.stamp")
 
 # The case: its kind, which is the name of its parent (pass or fail), and its files in byte order.
 get_filename_component(case_parent "${CASE}" DIRECTORY)
@@ -250,6 +252,7 @@ foreach(run IN LISTS runs)
         message(FATAL_ERROR "${run}: ${diagnostic_count} diagnostics, expected none\n${document}")
     endif()
 endforeach()
+set(check_runs ${index})
 
 set(index 0)
 foreach(case_file IN LISTS case_files)
@@ -259,6 +262,20 @@ foreach(case_file IN LISTS case_files)
     if(NOT dump_status EQUAL 0)
         message(FATAL_ERROR "${case_file}: nex_syntax_dump exits ${dump_status}, expected 0")
     endif()
+    # A tool that prints nothing proves nothing about the file. Every dump starts with the header
+    # line of its tree, so one that does not has not dumped a tree.
+    file(READ "${WORK_DIR}/file${index}.dump.1.stdout" dump_text LIMIT 5000)
+    if(NOT dump_text MATCHES "^tree file=")
+        message(FATAL_ERROR "${case_file}: nex_syntax_dump does not print a tree, standard output "
+            "is '${dump_text}'")
+    endif()
 endforeach()
+
+# What this run did, for nex_corpus_executed: the test that finds out whether every case ran. The
+# counts are those of the runs and dumps made above. A failed run stops before it and leaves no
+# stamp.
+get_filename_component(case_name "${CASE}" NAME)
+file(WRITE "${WORK_DIR}/ran.stamp" "case=${case_kind}/${case_name} runs=${check_runs} "
+    "files=${index}\n")
 
 message(STATUS "${CASE}: ${file_count} file(s), expect ${expected}")

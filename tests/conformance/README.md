@@ -6,6 +6,14 @@ Status: slice 1. The corpus holds 106 programs under `pass/` and `fail/`, and `c
 - Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
 - Checker: `tools/corpus_lint.cpp` (entry point) and `tools/corpus_lint.hpp` (shared implementation, not built on its own). Its test: `tools/corpus_lint_test.cpp`. Fixtures: `tools/fixtures/`.
 
+## How the corpus tests are checked
+
+`tests/e2e/run_corpus_case.cmake` runs one case (one `nex_corpus_<id>` test per case, 106 in all) and requires the exact diagnostic, severity `error` included, a clean document everywhere else, byte-identical repeated runs, and a tree printed by `nex_syntax_dump` for every file. Its negative controls are the 40 `nex_runner_*` tests: they run the runner on four fixture cases (`tests/e2e/fixtures/corpus`) with `nex_corpus_double` in place of the tools, with one fault each (a warning or a note instead of an error, missing or extra diagnostics, a wrong code, file, line or exit status, invalid, empty or `{}` JSON, unexpected stderr, nondeterministic output, a dump that prints nothing), and `expect_failure.cmake` requires exit status 1 and the message of that fault. The faithful double and the real tools pass the same fixtures.
+
+Four more tests make sure that those tests are all there and all ran. `nex_corpus_count` checks 106 cases in 121 files. `nex_corpus_registered` asks `ctest --show-only=json-v1` for the registered tests and requires one test per case on the disk, running that case, no other test running it, none disabled or `WILL_FAIL`. `nex_corpus_setup` and `nex_corpus_executed` are the setup and the cleanup of the CTest fixture `nex_corpus`: each case test writes `ran.stamp` when its runs and dumps ended, and the cleanup requires a stamp of the right counts for every case on the disk. The 20 `nex_gate_*` tests are the negative controls of these checks, on the same fixtures.
+
+So a run that selects some of the corpus tests (`ctest -R nex_corpus_pass_min_generic`) fails `nex_corpus_executed` on purpose: it is not a run of the corpus. Run `ctest -R nex_corpus` for the corpus alone. An empty selection fails through `noTestsAction: error` of the test presets. What the runner shows is what a clean or failing `nex check` document says. A case that expects a type or ownership code is only shown to be clean of syntax and name errors, as above.
+
 ## Hand build without CMake
 
 The current build is CMake and CTest, which build and run this test and the checker. These commands are the standalone path, with no CMake. Run them from the repository root, in a shell where the MSVC environment is set up (a Developer Command Prompt, or a shell after `vcvars64.bat` has run).
