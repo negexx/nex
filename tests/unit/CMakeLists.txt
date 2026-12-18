@@ -294,6 +294,8 @@ nex_add_names_test(names_declared_type_test names_declared_type_test.cpp)
 add_executable(names_declared_type_depth_test names_declared_type_depth_test.cpp)
 target_link_libraries(names_declared_type_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
 gtest_discover_tests(names_declared_type_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+# The read-only lookup interface (slice 5, task 2).
+nex_add_names_test(names_queries_test names_queries_test.cpp)
 # What is retained of repeated diagnostics (slice 4 corrective work, A3). The depth test names a
 # type of 100,000 characters and fails it 100,000 times, so it is slow, and it has a time limit: a
 # message built for each repeat would need gigabytes.

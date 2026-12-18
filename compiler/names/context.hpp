@@ -68,7 +68,8 @@ struct KnownType {
 };
 
 // The namespaces, the index of the declarations and what stage 5 leaves for the later ones. No map
-// or set here is iterated for output.
+// or set here is iterated for output. resolve moves them into its result, so nothing here may point
+// into the context: missing_reports indexes the reports of the context, and finish empties it.
 struct Tables {
     std::map<DeclarationKey, SymbolId> declarations;
     std::vector<NameTable> module_names;  // by ModuleId::index
@@ -125,6 +126,9 @@ SymbolId add_symbol(Context& context, Symbol symbol);
 [[nodiscard]] std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module,
                                                       SymbolKind kind, SymbolSite site,
                                                       std::uint32_t index = 0);
+[[nodiscard]] std::optional<SymbolId> declared_symbol(const Tables& tables, ModuleId module,
+                                                      SymbolKind kind, SymbolSite site,
+                                                      std::uint32_t index = 0);
 
 [[nodiscard]] Diagnostic error(DiagnosticCode code, std::string message, Span primary,
                                std::vector<RelatedLocation> related = {},
@@ -167,6 +171,8 @@ void defer(Context& context, ModuleId module, UseKind kind, DeferredNode node, S
 // The member namespace of a type.
 [[nodiscard]] std::optional<SymbolId> member_of(const Context& context, SymbolId type,
                                                 std::string_view name);
+[[nodiscard]] std::optional<SymbolId> member_of(const Tables& tables, SymbolId type,
+                                                std::string_view name);
 // On a clash it gives the member that has the name and keeps it.
 [[nodiscard]] std::optional<SymbolId> add_member(Context& context, SymbolId type, SymbolId member);
 void replace_member(Context& context, SymbolId type, SymbolId member);
@@ -176,6 +182,7 @@ void replace_member(Context& context, SymbolId type, SymbolId member);
                                               bool in_test);
 // Any built-in type, hidden ones included.
 [[nodiscard]] std::optional<SymbolId> builtin(const Context& context, std::string_view type_name);
+[[nodiscard]] std::optional<SymbolId> builtin(const Tables& tables, std::string_view type_name);
 // An attribute that the first version knows, by its name without "@".
 [[nodiscard]] std::optional<SymbolId> attribute(const Context& context, std::string_view name);
 // "std.fs" only.

@@ -41,6 +41,8 @@ void resolve_signatures(Context& context);
 // information stays in the tables, and a copy would copy the generic scope of the function.
 [[nodiscard]] std::optional<std::reference_wrapper<const FnInfo>>
 fn_info(const Context& context, ModuleId module, FnId fn) noexcept;
+[[nodiscard]] std::optional<std::reference_wrapper<const FnInfo>>
+fn_info(const Tables& tables, ModuleId module, FnId fn) noexcept;
 
 [[nodiscard]] std::span<const PendingLength> pending_lengths(const Context& context) noexcept;
 
@@ -51,10 +53,14 @@ fn_info(const Context& context, ModuleId module, FnId fn) noexcept;
 // The base type of the target of an impl, aliases followed; nullopt when it does not resolve.
 [[nodiscard]] std::optional<SymbolId> impl_target(const Context& context, ModuleId module,
                                                   ImplId impl) noexcept;
+[[nodiscard]] std::optional<SymbolId> impl_target(const Tables& tables, ModuleId module,
+                                                  ImplId impl) noexcept;
 
 // Whether only impls with type arguments, or of an array type, supply a method of that name for a
 // base type.
 [[nodiscard]] bool generic_impl_supplies(const Context& context, SymbolId type,
+                                         std::string_view name);
+[[nodiscard]] bool generic_impl_supplies(const Tables& tables, SymbolId type,
                                          std::string_view name);
 
 }  // namespace nex::names::detail

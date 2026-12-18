@@ -47,6 +47,8 @@ Resolution resolve(const SourceMap& map, const Package& package, std::size_t max
         detail::resolve_bodies(context);
     }
     detail::finish(context, max_diagnostics);
+    // For queries.hpp. After finish, which empties what refers to the reports of the context.
+    context.result.tables = std::move(context.tables);
     return std::move(context.result);
 }
 

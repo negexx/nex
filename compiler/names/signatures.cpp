@@ -422,7 +422,12 @@ void resolve_signatures(Context& context) {
 
 std::optional<std::reference_wrapper<const FnInfo>> fn_info(const Context& context, ModuleId module,
                                                             FnId fn) noexcept {
-    const std::optional<FnInfo>& info = context.tables->functions[module.index][fn.index];
+    return fn_info(*context.tables, module, fn);
+}
+
+std::optional<std::reference_wrapper<const FnInfo>> fn_info(const Tables& tables, ModuleId module,
+                                                            FnId fn) noexcept {
+    const std::optional<FnInfo>& info = tables.functions[module.index][fn.index];
     return info ? std::optional{std::cref(*info)} : std::nullopt;
 }
 
@@ -435,12 +440,20 @@ const TypeScope& length_scope(const Context& context, const PendingLength& pendi
 }
 
 std::optional<SymbolId> impl_target(const Context& context, ModuleId module, ImplId impl) noexcept {
-    return context.tables->impl_targets[module.index][impl.index];
+    return impl_target(*context.tables, module, impl);
+}
+
+std::optional<SymbolId> impl_target(const Tables& tables, ModuleId module, ImplId impl) noexcept {
+    return tables.impl_targets[module.index][impl.index];
 }
 
 bool generic_impl_supplies(const Context& context, SymbolId type, std::string_view name) {
-    const auto found = context.tables->generic_impl_names.find(type);
-    return found != context.tables->generic_impl_names.end() && found->second.contains(name);
+    return generic_impl_supplies(*context.tables, type, name);
+}
+
+bool generic_impl_supplies(const Tables& tables, SymbolId type, std::string_view name) {
+    const auto found = tables.generic_impl_names.find(type);
+    return found != tables.generic_impl_names.end() && found->second.contains(name);
 }
 
 }  // namespace nex::names::detail

@@ -14,6 +14,8 @@ namespace nex::names::detail {
 
 // A symbol seen from a module: built-ins, the same module, or pub.
 [[nodiscard]] bool is_visible(const Context& context, SymbolId symbol, ModuleId from) noexcept;
+[[nodiscard]] bool is_visible(const Resolution& resolution, SymbolId symbol,
+                              ModuleId from) noexcept;
 
 // The member as a use of it at name, from a module: resolved, or NX0302, which this reports with
 // the placement, when the module may not see it.
