@@ -41,7 +41,9 @@ enum class PendingKind : std::uint8_t {
     // NX0302. `subject` is the symbol whose name is "declared here without pub".
     private_member,       // `owner` is private to its module
     private_module_item,  // `text` is private to module `owner`
-    // NX0303. `owner` is the repeated symbol, `subject` the first one.
+    // NX0303. `owner` is the repeated symbol, `subject` the first one that was found. Of a member,
+    // the first one is the member that holds the name when the resolver is done (an impl method in
+    // an earlier place replaces it after the repeat was found), so the message reads it then.
     duplicate,  // `owner` is already declared in this scope, or is a member of its parent
 };
 

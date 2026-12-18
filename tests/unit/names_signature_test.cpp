@@ -620,3 +620,161 @@ TEST(NamesSignatures, AChainWithoutTypeArgumentsStaysInTheMemberNamespace) {
                   "    }\n}\n");
     EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 12)}));
 }
+
+// ----- The first declaration that each duplicate member names -----
+
+namespace {
+
+// Every diagnostic as "<module>:<line> -> <module>:<line>" of its first related location, or "none"
+// when it has none.
+[[nodiscard]] std::vector<std::string> duplicate_links(const Checked& checked) {
+    const auto place = [&checked](const nex::Span span) {
+        std::string module{"?"};
+        for (const nex::names::ParsedModule& parsed : checked.package.modules) {
+            if (parsed.tree.file() == span.file) {
+                module = parsed.path;
+            }
+        }
+        const auto at = checked.map.locate(span.file, span.begin);
+        return std::format("{}:{}", module, at.value_or(nex::LineColumn{}).line);
+    };
+    std::vector<std::string> all;
+    for (const nex::Diagnostic& diagnostic : checked.resolution.diagnostics) {
+        const auto* primary = std::get_if<nex::Span>(&diagnostic.primary);
+        if (primary == nullptr) {
+            all.emplace_back("no span");
+            continue;
+        }
+        all.push_back(std::format("{} -> {}", place(*primary),
+                                  diagnostic.related.empty() ? std::string{"none"}
+                                                             : place(diagnostic.related[0].span)));
+    }
+    return all;
+}
+
+using Links = std::vector<std::string>;
+
+}  // namespace
+
+// The reviewer's reproduction: the earlier impl method replaces the winner after the collision of
+// the two body methods was found, and both duplicates must name the impl method.
+TEST(NamesSignatures, EveryDuplicateMemberNamesTheImplMethodThatHoldsTheName) {
+    const Checked checked = check_one("interface I { }\n"
+                                      "impl I for S {\n"
+                                      "    fn f() { }\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    fn f() { }\n"
+                                      "    fn f() { }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 6), duplicate("main", 7)}));
+    EXPECT_EQ(duplicate_links(checked), (Links{"main:6 -> main:3", "main:7 -> main:3"}));
+    EXPECT_FALSE(checked.resolution.signatures_rejected);
+}
+
+TEST(NamesSignatures, ThreeBodyMethodsInAnotherFileAllNameTheImplMethod) {
+    const std::string supplier{"import b.{S, I}\n"
+                               "\n"
+                               "impl I for S {\n"
+                               "    fn f() { }\n"
+                               "}\n"};
+    const std::string owner{"pub interface I { }\n"
+                            "pub struct S {\n"
+                            "    fn f() { }\n"
+                            "    fn f() { }\n"
+                            "    fn f() { }\n"
+                            "}\n"};
+    const Checked checked = check({{.path = "a", .text = supplier}, {.path = "b", .text = owner}});
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{duplicate("b", 3), duplicate("b", 4), duplicate("b", 5)}));
+    EXPECT_EQ(duplicate_links(checked), (Links{"b:3 -> a:4", "b:4 -> a:4", "b:5 -> a:4"}));
+    // The same package with its modules given in the reverse order, and under other names.
+    const Checked reversed = check({{.path = "b", .text = owner}, {.path = "a", .text = supplier}});
+    EXPECT_EQ(duplicate_links(reversed), duplicate_links(checked));
+    const Checked renamed =
+        check({{.path = "m", .text = "import n.{S, I}\n\nimpl I for S {\n    fn f() { }\n}\n"},
+               {.path = "n", .text = owner}});
+    EXPECT_EQ(duplicate_links(renamed), (Links{"n:3 -> m:4", "n:4 -> m:4", "n:5 -> m:4"}));
+}
+
+// Two impls add the same method to one type, and the type has two methods of that name too:
+// wherever the three modules sort, every duplicate names the first one in diagnostic order.
+TEST(NamesSignatures, TwoImplsAndTwoBodyMethodsNameTheFirstInDiagnosticOrder) {
+    const auto impl = [](std::string_view home) {
+        return std::format("import {0}.{{S, I}}\n\nimpl I for S {{\n    fn f() {{ }}\n}}\n", home);
+    };
+    const std::string type{"pub interface I { }\n"
+                           "pub struct S {\n"
+                           "    fn f() { }\n"
+                           "    fn f() { }\n"
+                           "}\n"};
+    // The type in the middle: the impl of "a" holds the name.
+    const Checked middle = check({{.path = "c", .text = impl("b")},
+                                  {.path = "b", .text = type},
+                                  {.path = "a", .text = impl("b")}});
+    EXPECT_EQ(duplicate_links(middle), (Links{"b:3 -> a:4", "b:4 -> a:4", "c:4 -> a:4"}));
+    // The type first: its first body method holds the name.
+    const Checked first = check({{.path = "c", .text = impl("a")},
+                                 {.path = "a", .text = type},
+                                 {.path = "b", .text = impl("a")}});
+    EXPECT_EQ(duplicate_links(first), (Links{"a:4 -> a:3", "b:4 -> a:3", "c:4 -> a:3"}));
+    // The type last.
+    const Checked last = check({{.path = "a", .text = impl("c")},
+                                {.path = "c", .text = type},
+                                {.path = "b", .text = impl("c")}});
+    EXPECT_EQ(duplicate_links(last), (Links{"b:4 -> a:4", "c:3 -> a:4", "c:4 -> a:4"}));
+}
+
+TEST(NamesSignatures, FieldAndMethodThatAnEarlierImplDisplacesNameTheImplMethod) {
+    const Checked checked = check_one("interface I { }\n"
+                                      "impl I for S {\n"
+                                      "    fn x() { }\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    x: u8,\n"
+                                      "    fn x() { }\n"
+                                      "    x: u16,\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{duplicate("main", 6), duplicate("main", 7), duplicate("main", 8)}));
+    EXPECT_EQ(duplicate_links(checked),
+              (Links{"main:6 -> main:3", "main:7 -> main:3", "main:8 -> main:3"}));
+    EXPECT_TRUE(checked.resolution.signatures_rejected);
+}
+
+TEST(NamesSignatures, EnumCaseThatAnEarlierImplDisplacesIsNamedByTheImplMethod) {
+    const Checked checked = check_one("interface I { }\n"
+                                      "impl I for E {\n"
+                                      "    fn a() { }\n"
+                                      "}\n"
+                                      "enum E { a, b, a }\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 5), duplicate("main", 5)}));
+    EXPECT_EQ(duplicate_links(checked), (Links{"main:5 -> main:3", "main:5 -> main:3"}));
+    EXPECT_FALSE(checked.resolution.signatures_rejected);
+}
+
+TEST(NamesSignatures, DuplicatesOfABuiltInMemberHaveNoRelatedLocation) {
+    const Checked checked = check_one("interface Measure { }\n"
+                                      "impl Measure for str {\n"
+                                      "    fn len() -> usize {\n"
+                                      "        return 1\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "impl Measure for str {\n"
+                                      "    fn len() -> usize {\n"
+                                      "        return 2\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", 3), duplicate("main", 8)}));
+    EXPECT_EQ(duplicate_links(checked), (Links{"main:3 -> none", "main:8 -> none"}));
+}
+
+// A duplicate that nothing displaces keeps naming the first declaration, as before.
+TEST(NamesSignatures, DuplicatesWithoutAnImplNameTheFirstBodyMember) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    a: u8,\n"
+                                      "    fn a() { }\n"
+                                      "    a: u16,\n"
+                                      "}\n");
+    EXPECT_EQ(duplicate_links(checked), (Links{"main:3 -> main:2", "main:4 -> main:2"}));
+}

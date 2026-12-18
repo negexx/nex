@@ -147,17 +147,27 @@ void add_built_ins(Context& context) {
 }
 
 [[nodiscard]] Diagnostic format_duplicate(const Context& context, const Pending& pending) {
-    const Symbol& kept = symbol(context.result, pending.subject);
     const Symbol& repeated = symbol(context.result, pending.owner);
+    // A member belongs to its type and not to a scope.
+    const bool is_member = repeated.kind == SymbolKind::field ||
+                           repeated.kind == SymbolKind::method ||
+                           repeated.kind == SymbolKind::enum_case;
+    // The first declaration of a member is the one that holds the name once every stage is done:
+    // an impl method in an earlier place replaces the member that held it when the repeat was
+    // found, and the repeat must not name one that is itself a duplicate by then.
+    SymbolId first = pending.subject;
+    if (is_member && repeated.parent) {
+        if (const std::optional<SymbolId> holder =
+                member_of(context, *repeated.parent, repeated.name)) {
+            first = *holder;
+        }
+    }
+    const Symbol& kept = symbol(context.result, first);
     std::vector<RelatedLocation> related;
     if (kept.name_span) {
         related.push_back(
             RelatedLocation{.span = *kept.name_span, .message = "first declared here"});
     }
-    // A member belongs to its type and not to a scope.
-    const bool is_member = repeated.kind == SymbolKind::field ||
-                           repeated.kind == SymbolKind::method ||
-                           repeated.kind == SymbolKind::enum_case;
     std::string message =
         is_member && repeated.parent
             ? std::format("`{}` is already a member of `{}`", repeated.name,
