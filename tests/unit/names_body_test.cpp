@@ -18,7 +18,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -270,6 +273,54 @@ TEST(NamesBodies, BareFieldParameterAndExplicitSelf) {
     const nex::names::NameUse self = use_of(checked, "main", "self", 0);
     EXPECT_EQ(self.kind, UseKind::self_value);
     EXPECT_EQ(resolved(checked, self).kind, SymbolKind::self_value);
+    // The token after the dot in self.count is the field, although the parameter hides the field
+    // by its bare name in the same line.
+    const nex::names::NameUse member = use_of(checked, "main", "count", 3);
+    EXPECT_EQ(member.kind, UseKind::member);
+    const Symbol& through_self = resolved(checked, member);
+    EXPECT_EQ(through_self.kind, SymbolKind::field);
+    EXPECT_EQ(line_of(checked, through_self), 2U);
+    // The same declaration as the bare name, and not the parameter's.
+    ASSERT_TRUE(through_self.name_span && bare.name_span && parameter.name_span);
+    EXPECT_EQ(through_self.name_span->begin, bare.name_span->begin);
+    EXPECT_NE(through_self.name_span->begin, parameter.name_span->begin);
+}
+
+// A local in a nested block hides the parameter, and the one in another method hides the field.
+// Only self.count reaches the field in every one of them.
+TEST(NamesBodies, NestedLocalHidesTheFieldAndTheParameterButNotSelfCount) {
+    const Checked checked = check_one("struct Counter {\n"
+                                      "    count: usize,\n"
+                                      "    edit fn set(count: usize) {\n"
+                                      "        {\n"
+                                      "            let count = 1\n"
+                                      "            self.count = count\n"
+                                      "        }\n"
+                                      "        self.count = count\n"
+                                      "    }\n"
+                                      "    fn get() -> usize {\n"
+                                      "        let count = 2\n"
+                                      "        return self.count + count\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    // The occurrences of "count": 0 field, 1 parameter, 2 nested local, 3 self.count (nested),
+    // 4 its value (nested local), 5 self.count, 6 its value (parameter), 7 local in get, 8
+    // self.count, 9 its operand (local).
+    const auto expect_kind_at = [&checked](std::size_t occurrence, SymbolKind kind,
+                                           std::uint64_t line) {
+        const Symbol& symbol = resolved(checked, use_of(checked, "main", "count", occurrence));
+        EXPECT_EQ(symbol.kind, kind) << occurrence;
+        EXPECT_EQ(line_of(checked, symbol), line) << occurrence;
+    };
+    expect_kind_at(3, SymbolKind::field, 2);
+    expect_kind_at(4, SymbolKind::local, 5);
+    expect_kind_at(5, SymbolKind::field, 2);
+    expect_kind_at(6, SymbolKind::param, 3);
+    expect_kind_at(8, SymbolKind::field, 2);
+    expect_kind_at(9, SymbolKind::local, 11);
+    EXPECT_EQ(use_of(checked, "main", "count", 3).kind, UseKind::member);
+    EXPECT_EQ(use_of(checked, "main", "count", 4).kind, UseKind::path);
 }
 
 TEST(NamesBodies, PrivateFieldByBareNameInAnotherModuleIsNx0302) {
@@ -552,6 +603,54 @@ TEST(NamesBodies, InterfaceTypeThroughAModulePathGetsTypeMemberLookup) {
                                             "}\n"}});
     EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 4)});
     EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make")).is_static);
+}
+
+TEST(NamesBodies, InterfaceNameShadowedByAParameterOrALocalIsAValue) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    static fn make() -> u8\n"
+                                      "}\n"
+                                      "fn f(I: View<u8>) {\n"
+                                      "    print(I.len)\n"
+                                      "    I.make()\n"
+                                      "}\n"
+                                      "fn g(x: View<u8>) {\n"
+                                      "    let I = x\n"
+                                      "    print(I.len)\n"
+                                      "    I.other()\n"
+                                      "}\n"
+                                      "fn h() {\n"
+                                      "    I.make()\n"
+                                      "}\n");
+    // The value has the members of a view, not those of the interface of its name.
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 6), unresolved("main", 11)}));
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "I", 2)).kind, SymbolKind::param);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "len", 0)).kind, SymbolKind::field);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "I", 5)).kind, SymbolKind::local);
+    EXPECT_TRUE(failed(checked, "main", "make", 1));
+    EXPECT_TRUE(failed(checked, "main", "other"));
+    // Where nothing hides it, the name is the interface.
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "I", 7)).kind, SymbolKind::interface);
+    EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make", 2)).is_static);
+}
+
+TEST(NamesBodies, InterfaceImportedUnderAnAliasGetsTypeMemberLookup) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import api.{I as J}\n"
+                                            "fn f() {\n"
+                                            "    J.make()\n"
+                                            "    J.nope()\n"
+                                            "    J.run()\n"
+                                            "}\n"},
+                                   {.path = "api",
+                                    .text = "pub interface I {\n"
+                                            "    fn run()\n"
+                                            "    static fn make() -> u8\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 4), unresolved("main", 5)}));
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "J", 1)).kind, SymbolKind::interface);
+    EXPECT_TRUE(resolved(checked, use_of(checked, "main", "make")).is_static);
+    EXPECT_TRUE(failed(checked, "main", "nope"));
+    EXPECT_TRUE(failed(checked, "main", "run"));
 }
 
 TEST(NamesBodies, InterfaceValueMembersStayDeferred) {
@@ -905,6 +1004,88 @@ TEST(NamesBodies, ParameterMayShareANameWithAFunctionOrAType) {
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "u8", 3)).kind, SymbolKind::param);
 }
 
+namespace {
+
+// A text in which a backtick stands before the first character of every name that is a use. mark
+// takes the backticks out and keeps the offsets of the names in the text that is left.
+struct Marked {
+    std::string text;
+    std::vector<std::uint32_t> uses;
+};
+
+[[nodiscard]] Marked mark(std::string_view marked) {
+    Marked result;
+    for (const char character : marked) {
+        if (character == '`') {
+            result.uses.push_back(static_cast<std::uint32_t>(result.text.size()));
+        } else {
+            result.text.push_back(character);
+        }
+    }
+    return result;
+}
+
+// The word that starts at the offset, and the offset: "count@42".
+[[nodiscard]] std::string word_at(std::string_view text, std::uint32_t begin) {
+    std::size_t end = begin;
+    while (end < text.size() && names_fixture::is_word_character(text[end])) {
+        ++end;
+    }
+    return std::format("{}@{}", text.substr(begin, end - begin), begin);
+}
+
+// The line of the first match of needle in text.
+[[nodiscard]] std::uint64_t line_containing(std::string_view text, std::string_view needle) {
+    const std::size_t at = text.find(needle);
+    if (at == std::string_view::npos) {
+        ADD_FAILURE() << "no " << needle;
+        return 0;
+    }
+    return static_cast<std::uint64_t>(std::ranges::count(text.substr(0, at), '\n')) + 1;
+}
+
+// One of each construct that holds a name: the children of unary, binary, call, subscript (both
+// bounds), member, propagate, array (with a spread), struct literal, catch, match and block
+// expressions; of discard, assignment, binding, constant, return, for and expression statements;
+// patterns with bindings; the array lengths of a signature and of a local type. Declarations and
+// the names that bind (i, x, y, e) are not uses. The mistake is self in a function.
+constexpr std::string_view kEveryKindOfUse{
+    "import std.`fs.{`File}\n"
+    "const n: `usize = 4\n"
+    "enum Lookup {\n"
+    "    found(`u8),\n"
+    "    missing,\n"
+    "}\n"
+    "struct Counter {\n"
+    "    count: `usize,\n"
+    "    fn run(a: [`u8; `n], f: `File, k: `usize) -> `u8 {\n"
+    "        var total: [`u8; `n] = [0, ..`a]\n"
+    "        const m: `usize = 3\n"
+    "        let w: [`u8; `m] = [0]\n"
+    "        let l = `Lookup.`found(`a[0])\n"
+    "        let c = `Counter { `count: `usize(`n) }\n"
+    "        let part = `a[`k..`n]\n"
+    "        `total[^1] += -`c.`count\n"
+    "        for i in 0..`n {\n"
+    "            _ = !(`i == `n)\n"
+    "        }\n"
+    "        `self.`count = `self.`count + `w[0]\n"
+    "        let q = `count\n"
+    "        match `l {\n"
+    "            `Lookup.`found(x) => `print(`x),\n"
+    "            .`missing => `print(`self.`count),\n"
+    "        }\n"
+    "        `f.`close()?\n"
+    "        return `g(`total, `f) catch |e| match `l { `Lookup.`found(y) => `y, _ => `e }\n"
+    "    }\n"
+    "}\n"
+    "fn g(a: [`u8; `n], f: `File) -> `u8 {\n"
+    "    `print(`self.`only_in_g)\n"
+    "    return 0\n"
+    "}\n"};
+
+}  // namespace
+
 TEST(NamesBodies, EveryUseIsRecordedOnceInOrder) {
     const Checked checked =
         check_one("import std.fs.{File}\n" + std::string{kCounter} + std::string{kLookup} +
@@ -933,6 +1114,44 @@ TEST(NamesBodies, EveryUseIsRecordedOnceInOrder) {
     }
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "total", 1)).kind, SymbolKind::local);
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "e", 1)).kind, SymbolKind::local);
+}
+
+// Completeness: the uses are exactly the names that kEveryKindOfUse marks, in order. The marks are
+// written by hand and not read from the tree, so a child that the walk skips leaves a name out.
+TEST(NamesBodies, EveryUseIsRecordedWhereItIsWritten) {
+    const Marked source = mark(kEveryKindOfUse);
+    const Checked checked = check_one(source.text);
+    // The one mistake: g is a function, so it has no self.
+    EXPECT_EQ(reported(checked),
+              Diagnostics{unresolved("main", line_containing(source.text, "only_in_g"))});
+    const std::vector<nex::names::NameUse>& uses = checked.resolution.modules.front().uses;
+    std::vector<std::string> recorded;
+    for (const nex::names::NameUse& use : uses) {
+        recorded.push_back(word_at(source.text, use.name.begin));
+    }
+    std::vector<std::string> expected;
+    for (const std::uint32_t begin : source.uses) {
+        expected.push_back(word_at(source.text, begin));
+    }
+    // The lists are long, so a gap is also shown by itself.
+    std::vector<std::string> missing;
+    std::vector<std::string> extra;
+    std::vector<std::string> sorted_recorded = recorded;
+    std::vector<std::string> sorted_expected = expected;
+    std::ranges::sort(sorted_recorded);
+    std::ranges::sort(sorted_expected);
+    std::ranges::set_difference(sorted_expected, sorted_recorded, std::back_inserter(missing));
+    std::ranges::set_difference(sorted_recorded, sorted_expected, std::back_inserter(extra));
+    EXPECT_EQ(missing, std::vector<std::string>{});
+    EXPECT_EQ(extra, std::vector<std::string>{});
+    EXPECT_EQ(recorded, expected);
+    // The same names at the same places, which the words alone would not tell apart.
+    EXPECT_EQ(uses | std::views::transform([](const nex::names::NameUse& use) {
+                  return use.name.begin;
+              }) | std::ranges::to<std::vector>(),
+              source.uses);
+    // Binding names do not look anything up, so they are not uses.
+    EXPECT_FALSE(has_use(checked, "x", 0));
 }
 
 TEST(NamesBodies, RepeatedParameterIsNotBoundInTheBody) {

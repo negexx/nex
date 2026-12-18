@@ -77,6 +77,29 @@ struct Measured {
         std::format("fn f<{}>({}) {{ }}\n", list_of(count, "T", ""), list_of(count, "a", ": u8")));
 }
 
+// n generic parameters, and 2n parameters of types of the module (a struct and an enum): names that
+// no generic parameter has, which the lookup finds in the module after the generics.
+[[nodiscard]] inline Measured module_types_in_wide_scope(std::size_t count) {
+    std::string parameters;
+    for (std::size_t index = 1; index <= count; ++index) {
+        parameters += std::format("{}p{}: Point, k{}: Kind", index == 1 ? "" : ", ", index, index);
+    }
+    return measure(std::format("struct Point {{ }}\nenum Kind {{ a }}\nfn f<{}>({}) {{ }}\n",
+                               list_of(count, "T", ""), parameters));
+}
+
+// The same inside a struct of n generic parameters with m methods, which have the same parameters.
+[[nodiscard]] inline Measured module_types_in_wide_struct(std::size_t generics,
+                                                          std::size_t methods) {
+    std::string text = std::format("struct Point {{ }}\nenum Kind {{ a }}\nstruct S<{}> {{\n",
+                                   list_of(generics, "T", ""));
+    for (std::size_t index = 1; index <= methods; ++index) {
+        text += std::format("    fn m{}(p: Point, k: Kind, v: View<u8>) {{ }}\n", index);
+    }
+    text += "}\n";
+    return measure(std::move(text));
+}
+
 [[nodiscard]] inline Measured earliest_generic(std::size_t count) {
     return measure(std::format("fn f<{}>({}) {{ }}\n", list_of(count, "T", ""),
                                list_of(count, "a", ": Option<T1>")));

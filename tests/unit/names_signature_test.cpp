@@ -402,9 +402,32 @@ TEST(NamesSignatures, ImplReachesAnAliasOfAModuleThatSortsLater) {
 }
 
 TEST(NamesSignatures, ImplForABuiltinTypeAddsAndClashes) {
+    // The method is added: a call through a value of the built-in type finds it, as the method of
+    // that impl, owned by the built-in type, with the visibility that it was written with.
+    const Checked added = check_one("interface Show {\n    fn show() -> u8\n}\nimpl Show for u8 {\n"
+                                    "    pub fn show() -> u8 {\n        return 1\n    }\n}\n"
+                                    "fn f(x: u8) -> u8 {\n    return x.show()\n}\n");
+    EXPECT_EQ(reported(added), Diagnostics{});
+    const Symbol& show = resolved(added, use_of(added, "main", "show", 2));
+    EXPECT_EQ(show.kind, SymbolKind::method);
+    EXPECT_TRUE(show.is_pub);
+    EXPECT_FALSE(show.is_static);
+    ASSERT_TRUE(show.parent.has_value());
+    const Symbol& owner = nex::names::symbol(added.resolution, *show.parent);
+    EXPECT_EQ(owner.kind, SymbolKind::builtin_type);
+    EXPECT_EQ(owner.name, "u8");
+    EXPECT_EQ(show.module, std::optional{ModuleId{}});
+    // It is the method that the impl declares, not the signature of the interface.
+    ASSERT_TRUE(show.name_span.has_value());
+    EXPECT_EQ(added.map.locate(show.name_span->file, show.name_span->begin)
+                  .value_or(nex::LineColumn{})
+                  .line,
+              5U);
+    // A method that the built-in type has not, here too, is a mistake.
     EXPECT_EQ(reported(check_one("interface Show {\n    fn show() -> u8\n}\nimpl Show for u8 {\n"
-                                 "    fn show() -> u8 {\n        return 1\n    }\n}\n")),
-              Diagnostics{});
+                                 "    fn show() -> u8 {\n        return 1\n    }\n}\n"
+                                 "fn f(x: u8) -> u8 {\n    return x.hide()\n}\n")),
+              Diagnostics{unresolved("main", 10)});
     const Checked checked =
         check_one("interface Measure {\n    fn len() -> usize\n}\nimpl Measure for str {\n"
                   "    fn len() -> usize {\n        return 1\n    }\n}\n");

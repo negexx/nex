@@ -305,3 +305,8 @@ gtest_discover_tests(names_diagnostic_depth_test PROPERTIES LABELS slow TIMEOUT 
 # repo_root() in parse_fixture.hpp, whose headers come with nex_syntax_test_support.
 nex_add_names_test(names_render_test names_render_test.cpp)
 target_link_libraries(names_render_test PRIVATE nex_syntax_test_support)
+# The printed forms of 100,000 elements, so it is slow, and it has a time limit: a recursion would
+# overflow the stack, and an alias walk for each impl would take far longer.
+add_executable(names_render_depth_test names_render_depth_test.cpp)
+target_link_libraries(names_render_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_render_depth_test PROPERTIES LABELS slow TIMEOUT 300)

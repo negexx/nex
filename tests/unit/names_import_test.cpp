@@ -598,3 +598,92 @@ TEST(NamesImports, PrivateDeclarationAndFailedImportAreToldApartInOneSupplier) {
         EXPECT_EQ(reported(checked), expected) << supplier << " supplies " << consumer;
     }
 }
+
+// ----- Bad paths, cycle selection and private bindings in a cycle -----
+
+// Both imports bind x and name no module. The first path is NX0301 once, the second binding is
+// NX0303, and neither adds an edge.
+TEST(NamesImports, DuplicateImportWithABadModulePathIsOneNx0301AndOneNx0303) {
+    const Checked checked = check_one("import gone.x\nimport gone.x\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 1), duplicate("main", 2)}));
+    EXPECT_EQ(edges_of(checked), Strings{});
+    EXPECT_EQ(use_of(checked, "main", "x", 0).outcome, nex::names::Outcome{nex::names::Failed{}});
+    EXPECT_EQ(use_of(checked, "main", "x", 1).outcome, nex::names::Outcome{nex::names::Failed{}});
+
+    // The same with a list: the bad path is one name, and each repeated item is a duplicate.
+    const Checked list = check_one("import gone.{x, y}\nimport gone.{x, y}\n");
+    EXPECT_EQ(reported(list),
+              (Diagnostics{unresolved("main", 1), duplicate("main", 2), duplicate("main", 2)}));
+
+    // A module that exists, and an item that does not, is the item's NX0301 and a duplicate.
+    const Checked item = check({{.path = "main", .text = "import m.{nope}\nimport m.{nope}\n"},
+                                {.path = "m", .text = ""}});
+    EXPECT_EQ(reported(item), (Diagnostics{unresolved("main", 1), duplicate("main", 2)}));
+    EXPECT_EQ(edges_of(item), (Strings{"main -> m", "main -> m"}));
+}
+
+// The last module of the second component imports a module of the first one before it imports
+// its own component. The first component was measured before: the arc that leaves the second
+// must not start its cycle, however near the module that it reaches is.
+TEST(NamesCycles, AnEarlierImportThatLeavesTheComponentDoesNotStartTheCycle) {
+    const Checked checked = check({{.path = "a", .text = "import b\n"},
+                                   {.path = "b", .text = "import a\n"},
+                                   {.path = "c", .text = "import d\n"},
+                                   {.path = "d", .text = "import b\nimport c\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{cycle("b", 1), cycle("d", 2)}));
+    EXPECT_EQ(explained(checked), (Strings{"b:1:1+8: import cycle: `b` -> `a` -> `b`",
+                                           "a:1:1+8: the cycle continues here"}));
+    // The report of d is the second diagnostic.
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 2U);
+    const nex::Diagnostic& second = checked.resolution.diagnostics.back();
+    EXPECT_EQ(second.message, "import cycle: `d` -> `c` -> `d`");
+    ASSERT_EQ(second.related.size(), 1U);
+    EXPECT_EQ(place(checked, std::get<nex::Span>(second.primary)), "d:2:1+8");
+    EXPECT_EQ(place(checked, second.related.front().span), "c:1:1+8");
+}
+
+// Two shortest routes lead back to the last module; the one that its first import in source order
+// starts is the one that is shown, not the one of the module that sorts first.
+TEST(NamesCycles, TiesInsideTheShortestPathGoToTheFirstImportInSourceOrder) {
+    const Checked checked = check({{.path = "a", .text = "import c\nimport b\n"},
+                                   {.path = "b", .text = "import d\n"},
+                                   {.path = "c", .text = "import d\n"},
+                                   {.path = "d", .text = "import a\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{cycle("d", 1)}));
+    EXPECT_EQ(explained(checked),
+              (Strings{"d:1:1+8: import cycle: `d` -> `a` -> `c` -> `d`",
+                       "a:1:1+8: the cycle continues here", "c:1:1+8: the cycle continues here"}));
+    // The same package with the imports of a written the other way round.
+    const Checked swapped = check({{.path = "a", .text = "import b\nimport c\n"},
+                                   {.path = "b", .text = "import d\n"},
+                                   {.path = "c", .text = "import d\n"},
+                                   {.path = "d", .text = "import a\n"}});
+    EXPECT_EQ(explained(swapped),
+              (Strings{"d:1:1+8: import cycle: `d` -> `a` -> `b` -> `d`",
+                       "a:1:1+8: the cycle continues here", "b:1:1+8: the cycle continues here"}));
+}
+
+// Each module of a cycle imports x from the other one, privately. The bindings are poisoned, as
+// those of a pub chain are, so the cycle is the only thing reported, whatever the modules are
+// called and whoever uses x.
+TEST(NamesCycles, PrivateImportBindingsInsideABindingChainCycleAreSilentApartFromTheCycle) {
+    for (const auto& [first_name, second_name] :
+         {std::pair<std::string_view, std::string_view>{"a", "b"}, {"m", "c"}, {"z", "k"}}) {
+        const std::string first{first_name};
+        const std::string second{second_name};
+        const Checked checked =
+            check({{.path = first, .text = std::format("import {}.{{x}}\n", second)},
+                   {.path = second, .text = std::format("import {}.{{x}}\n", first)},
+                   {.path = "outside",
+                    .text = std::format("import {}.{{x}}\nimport {}\n"
+                                        "fn f() {{\n    x()\n    {}.x()\n}}\n",
+                                        first, second, second)}});
+        const std::string last = std::max(first, second);
+        EXPECT_EQ(reported(checked), (Diagnostics{cycle(last, 1)})) << first << " " << second;
+        EXPECT_EQ(target_of(checked, first, "x"), "poisoned");
+        EXPECT_EQ(target_of(checked, second, "x"), "poisoned");
+        EXPECT_EQ(target_of(checked, "outside", "x"), "poisoned");
+        EXPECT_EQ(use_of(checked, "outside", "x", 1).outcome,
+                  nex::names::Outcome{nex::names::Failed{}});
+    }
+}

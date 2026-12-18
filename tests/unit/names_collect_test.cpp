@@ -371,3 +371,57 @@ TEST(NamesCollect, TheNoteCountsEveryErrorThatWasLeftOut) {
     ASSERT_EQ(checked.resolution.diagnostics.size(), 2U);
     EXPECT_EQ(checked.resolution.diagnostics.back().message, "2 further errors were not reported");
 }
+
+namespace {
+
+// Module "a" holds one body mistake before a repeated name; module "b" holds the repeated name
+// before its body mistake. The stages find the repeated names (stage 3) before the missing ones
+// (stage 7), so the order in which they were found is not the order of the source.
+[[nodiscard]] std::vector<names_fixture::Module> two_modules_found_out_of_order() {
+    return {{.path = "b", .text = "fn h() { }\nfn h() { }\nfn f() {\n    nope()\n}\n"},
+            {.path = "a", .text = "fn f() {\n    nope()\n}\nfn g() { }\nfn g() { }\n"}};
+}
+
+[[nodiscard]] Reported unresolved(std::string module, std::uint64_t line) {
+    return Reported{
+        .code = nex::names::kUnresolvedName.text(), .module = std::move(module), .line = line};
+}
+
+}  // namespace
+
+TEST(NamesCollect, StageDiscoveryOrderIsNotTheDiagnosticOrder) {
+    const std::string text{"fn f() {\n    nope()\n}\nfn g() { }\nfn g() { }\n"};
+    // Stage 3 alone finds the repeated g, which is on line 5, after the missing name on line 2.
+    EXPECT_EQ(found_by_stage_three(text), (std::pair<std::size_t, bool>{1U, false}));
+    EXPECT_EQ(reported(check_one(text)),
+              (Diagnostics{unresolved("main", 2), duplicate("main", 5)}));
+}
+
+TEST(NamesCollect, DiagnosticsOfSeveralModulesFollowModulePathThenSourceOrder) {
+    const Checked checked = check(two_modules_found_out_of_order());
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("a", 2), duplicate("a", 5),
+                                              duplicate("b", 2), unresolved("b", 4)}));
+}
+
+TEST(NamesCollect, TheLimitKeepsTheFirstInSourceOrderNotTheFirstFound) {
+    const std::vector<names_fixture::Module> modules = two_modules_found_out_of_order();
+    const auto note = [](std::string module, std::uint64_t line) {
+        return Reported{.code = "NX0105", .module = std::move(module), .line = line};
+    };
+
+    const Checked one = check(modules, false, 1);
+    EXPECT_EQ(reported(one), (Diagnostics{unresolved("a", 2), note("a", 5)}));
+    ASSERT_EQ(one.resolution.diagnostics.size(), 2U);
+    EXPECT_EQ(one.resolution.diagnostics.back().message, "3 further errors were not reported");
+
+    const Checked two = check(modules, false, 2);
+    EXPECT_EQ(reported(two), (Diagnostics{unresolved("a", 2), duplicate("a", 5), note("b", 2)}));
+    EXPECT_EQ(two.resolution.diagnostics.back().message, "2 further errors were not reported");
+
+    const Checked three = check(modules, false, 3);
+    EXPECT_EQ(reported(three), (Diagnostics{unresolved("a", 2), duplicate("a", 5),
+                                            duplicate("b", 2), note("b", 4)}));
+    EXPECT_EQ(three.resolution.diagnostics.back().message, "1 further error was not reported");
+
+    EXPECT_EQ(reported(check(modules, false, 0)), reported(check(modules)));
+}

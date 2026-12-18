@@ -343,6 +343,8 @@ namespace {
 using names_generic_work::bisection;
 using names_generic_work::earliest_generic;
 using names_generic_work::Measured;
+using names_generic_work::module_types_in_wide_scope;
+using names_generic_work::module_types_in_wide_struct;
 using names_generic_work::wide_body;
 using names_generic_work::wide_function;
 using names_generic_work::wide_lengths;
@@ -379,6 +381,34 @@ TEST(NamesGenericWork, ReferencesToTheEarliestGenericDoNotScanEither) {
         EXPECT_EQ(measured.work.lookups, 2 * count) << label;
         EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
     }
+}
+
+TEST(NamesGenericWork, TypesOfTheModuleInAWideScopeCostABisectionEach) {
+    for (const std::size_t count : {1U, 100U, 3000U}) {
+        const Measured measured = module_types_in_wide_scope(count);
+        const std::string label = std::format("{} generic parameters", count);
+        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
+        EXPECT_EQ(measured.work.frames, 1U) << label;
+        // Point and Kind of each pair of parameters: each is looked up among the generics before
+        // the module has it.
+        EXPECT_EQ(measured.work.lookups, 2 * count) << label;
+        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+    }
+}
+
+TEST(NamesGenericWork, TypesOfTheModuleInTheMethodsOfAWideStructCostABisectionEach) {
+    const Measured few = module_types_in_wide_struct(2000, 5);
+    const Measured many = module_types_in_wide_struct(2000, 500);
+    for (const Measured* measured : {&few, &many}) {
+        EXPECT_EQ(measured->diagnostics, Diagnostics{});
+        EXPECT_EQ(measured->work.frames, 2U);
+        EXPECT_EQ(measured->work.entries, 4000U);
+        EXPECT_LE(measured->work.probes, measured->work.lookups * bisection(2000));
+    }
+    // Point, Kind, View and u8 of each method: the work follows the number of names, not the
+    // number of generics times it.
+    EXPECT_EQ(few.work.lookups, 4 * 5U);
+    EXPECT_EQ(many.work.lookups, 4 * 500U);
 }
 
 TEST(NamesGenericWork, ArrayLengthsOfASignatureShareOneIndex) {
@@ -463,6 +493,38 @@ TEST(NamesGenericScopes, LaterOfTwoEqualNamesWinsAndTheOrderIsKept) {
     EXPECT_EQ(scopes.find(scope, ""), std::nullopt);
     EXPECT_EQ(scopes.find(scope, "TT"), std::nullopt);
     EXPECT_EQ(indexes(scopes.declared(scope)), (std::vector<std::uint32_t>{10, 11, 12, 13}));
+}
+
+// A scan of the names of a frame, which a bisection replaced, would compare up to a hundred
+// thousand names for one lookup. The counter is the one of find itself, so this bounds the work
+// that find reports, whatever the speed of the machine.
+TEST(NamesGenericScopes, FindInAFrameOfAHundredThousandNamesIsABisection) {
+    constexpr std::uint32_t kNames = 100'000;
+    std::vector<detail::GenericName> names;
+    names.reserve(kNames);
+    for (std::uint32_t index = 0; index < kNames; ++index) {
+        names.push_back(generic(std::format("T{}", index), index));
+    }
+    detail::GenericScopes scopes;
+    const detail::TypeScope scope = scopes.open({}, std::move(names));
+    EXPECT_EQ(scopes.work().entries, kNames);
+
+    const std::uint64_t bound = names_generic_work::bisection(kNames);
+    std::uint64_t lookups = 0;
+    for (const std::uint32_t index : {0U, 1U, 777U, 50'000U, 99'999U}) {
+        const std::uint64_t before = scopes.work().probes;
+        EXPECT_EQ(scopes.find(scope, std::format("T{}", index)),
+                  nex::names::SymbolId{.index = index});
+        EXPECT_LE(scopes.work().probes - before, bound) << index;
+        ++lookups;
+    }
+    // A name that is not there is a bisection too.
+    const std::uint64_t before = scopes.work().probes;
+    EXPECT_EQ(scopes.find(scope, "Missing"), std::nullopt);
+    EXPECT_LE(scopes.work().probes - before, bound);
+    ++lookups;
+    EXPECT_EQ(scopes.work().lookups, lookups);
+    EXPECT_LE(scopes.work().probes, lookups * bound);
 }
 
 TEST(NamesGenericScopes, InnerFrameShadowsTheOnesAroundIt) {

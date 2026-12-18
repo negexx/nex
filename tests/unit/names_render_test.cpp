@@ -250,4 +250,31 @@ TEST(NamesRender, ImplsNeedAPublicInterfaceAndTarget) {
                                      "  impl main.Show for main.Local\n");
 }
 
+// The aliases of another module are followed to decide whether an impl is public: the alias may be
+// public and the type private, or the other way round.
+TEST(NamesRender, ImplsThroughAliasesOfAnotherModuleFollowThemToTheirTypes) {
+    const Checked checked = check({Module{.path = "a",
+                                          .text = "pub struct Open {}\n"
+                                                  "struct Closed {}\n"
+                                                  "pub type ToOpen = Open\n"
+                                                  "pub type ToClosed = Closed\n"
+                                                  "pub interface Show {}\n"},
+                                   Module{.path = "b",
+                                          .text = "import a\n"
+                                                  "import a.{ToOpen, ToClosed, Show}\n"
+                                                  "interface Quiet {}\n"
+                                                  "impl Show for ToOpen {}\n"
+                                                  "impl Show for ToClosed {}\n"
+                                                  "impl Quiet for ToOpen {}\n"
+                                                  "impl a.Show for a.ToOpen {}\n"}});
+    EXPECT_EQ(interface_of(checked), "module a\n"
+                                     "  pub struct Open\n"
+                                     "  pub type ToOpen = a.Open\n"
+                                     "  pub type ToClosed = a.Closed\n"
+                                     "  pub interface Show\n"
+                                     "module b\n"
+                                     "  impl a.Show for a.ToOpen\n"
+                                     "  impl a.Show for a.ToOpen\n");
+}
+
 }  // namespace
