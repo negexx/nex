@@ -271,7 +271,7 @@ private:
     [[nodiscard]] Parsed<AttrArgListId> parse_attribute_arguments();
     [[nodiscard]] Parsed<AttrArg> parse_attribute_argument();
 
-    // Defined in parser.cpp.
+    // Defined in parser_members.cpp.
     [[nodiscard]] Parsed<TypeHead> parse_type_head();
 
     // Consumes the separator of a list that is written as list_sep, a comma or a line break, and
@@ -286,7 +286,7 @@ private:
         return true;
     }
 
-    // Defined in parser.cpp.
+    // Defined in parser_members.cpp.
     [[nodiscard]] std::optional<Receiver> take_receiver();
     [[nodiscard]] std::optional<Receiver> receiver_of(const Token& token) const noexcept;
     [[nodiscard]] Parsed<DeclId> parse_struct(std::uint32_t begin, bool pub);
@@ -299,6 +299,8 @@ private:
     [[nodiscard]] Parsed<SigId> parse_method_sig();
     [[nodiscard]] Parsed<DeclId> parse_impl(std::uint32_t begin);
     [[nodiscard]] Parsed<MemberId> parse_impl_method();
+
+    // Defined in parser.cpp.
     [[nodiscard]] Parsed<Path> parse_path(PathEnd end);
     [[nodiscard]] Parsed<TypeId> parse_type();
     [[nodiscard]] Parsed<TypeId> parse_leaf_type(const Token& first);
