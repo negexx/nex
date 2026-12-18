@@ -104,9 +104,11 @@ constexpr std::string_view kSitePrefix = "DepthSite::";
 
 // The parser's files, from the repository root. The grammar files may hold recursive functions and
 // guards. The recovery files are in the call graph and may hold neither.
-constexpr std::array<std::string_view, 2> kGrammarFiles{
+constexpr std::array<std::string_view, 4> kGrammarFiles{
     "compiler/frontend/parser.cpp",
     "compiler/frontend/parser.hpp",
+    "compiler/frontend/detail/parser.hpp",
+    "compiler/frontend/detail/parser_state.hpp",
 };
 constexpr std::array<std::string_view, 2> kRecoveryFiles{
     "compiler/frontend/parser_recovery.cpp",
@@ -1520,7 +1522,7 @@ TEST(DepthInventory, EveryFunctionOfTheParserThatCanReachItselfIsInTheInventory)
 // and the other is called by parse_path and calls it back. Empty when the text could not be
 // planted.
 [[nodiscard]] std::string with_planted_recursion(std::string_view source) {
-    constexpr std::string_view kPaths = "    // ----- Paths -----\n";
+    constexpr std::string_view kPaths = "// ----- Paths -----\n";
     constexpr std::string_view kFirst = "const Parsed<Token> first = expect_name();";
     const std::string alone =
         replaced(source, kPaths,
