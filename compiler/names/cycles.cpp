@@ -163,7 +163,7 @@ struct CycleSearch {
 // Sets the distance of every module of the component of last: a breadth-first search against the
 // arcs.
 void measure(CycleSearch& search, std::uint32_t last) {
-    search.distance[last] = 0;
+    search.distance[last] = 0U;
     std::vector<std::uint32_t> queue{last};
     for (std::size_t at = 0; at < queue.size(); ++at) {
         const std::uint32_t node = queue[at];

@@ -45,8 +45,10 @@ constexpr std::string_view kSelf{"self"};
     return found != nullptr ? std::optional{found->symbol} : std::nullopt;
 }
 
-static_assert(resolved_symbol(Resolved{.symbol = {.index = 3}}) == SymbolId{.index = 3} &&
-              !resolved_symbol(Failed{}));
+constexpr Outcome kResolvedThree{Resolved{.symbol = {.index = 3}}};
+constexpr Outcome kFailedOutcome{Failed{}};
+static_assert(resolved_symbol(kResolvedThree) == SymbolId{.index = 3} &&
+              !resolved_symbol(kFailedOutcome));
 
 }  // namespace
 
