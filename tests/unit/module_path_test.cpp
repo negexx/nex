@@ -81,5 +81,5 @@ TEST(ModulePath, NotAModulePathIsNx0306AtThePathWithNoRange) {
 TEST(ModulePath, TheMessageOfNx0306MentionsKeywords) {
     const nex::Diagnostic diagnostic = nex::names::not_a_module_path("pkg/src/type.nex");
 
-    EXPECT_NE(diagnostic.message.find("keyword"), std::string::npos) << diagnostic.message;
+    EXPECT_TRUE(diagnostic.message.contains("keyword")) << diagnostic.message;
 }

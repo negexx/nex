@@ -29,13 +29,15 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
 
 namespace {
 
-// The value of an environment variable, empty when it is not set.
+// The value of an environment variable, empty when it is not set. The name is a `const char*`
+// because getenv and _dupenv_s need a terminated string, which a string_view does not promise.
 [[nodiscard]] std::string environment(const char* name) {
 #ifdef _MSC_VER
     // getenv is deprecated under cl, and the warning set makes that an error.
@@ -96,12 +98,12 @@ struct Diagnostic {
         diagnostic.line, diagnostic.line);
 }
 
-[[nodiscard]] std::string document(const std::string& diagnostics) {
+[[nodiscard]] std::string document(std::string_view diagnostics) {
     return std::format(R"({{"schema_version": 1, "diagnostics": [{}]}})", diagnostics) + "\n";
 }
 
 // The number of this run, counted in the file; each call adds one.
-[[nodiscard]] std::size_t next_run(const std::string& counter_file) {
+[[nodiscard]] std::size_t next_run(std::string_view counter_file) {
     std::size_t runs = 0;
     {
         std::ifstream input{std::filesystem::path{counter_file}};
@@ -109,7 +111,7 @@ struct Diagnostic {
     }
     ++runs;
     std::ofstream output{std::filesystem::path{counter_file}, std::ios::trunc};
-    output << runs << '\n';
+    std::println(output, "{}", runs);
     return runs;
 }
 
@@ -172,12 +174,12 @@ struct Diagnostic {
         output = "{}\n";
     } else if (mode == "stderr") {
         output = document(diagnostics);
-        std::cerr << "nex: an unexpected message\n";
+        std::println(std::cerr, "nex: an unexpected message");
     } else if (mode == "nondeterministic") {
         diagnostic.message = std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
         output = document(reports ? render(diagnostic) : diagnostics);
     } else {
-        std::cerr << "corpus_double: unknown mode " << mode << '\n';
+        std::println(std::cerr, "corpus_double: unknown mode {}", mode);
         return 64;
     }
     std::cout << output;
@@ -212,7 +214,7 @@ struct Diagnostic {
             next_run(environment("NEX_DOUBLE_COUNTER")));
         return 0;
     }
-    std::cerr << "corpus_double: unknown mode " << mode << '\n';
+    std::println(std::cerr, "corpus_double: unknown mode {}", mode);
     return 64;
 }
 
@@ -227,6 +229,6 @@ int main(int argc, char** argv) {
     if (arguments.size() == 2U) {
         return run_dump();
     }
-    std::cerr << "usage: corpus_double check --json <path> | corpus_double <file>\n";
+    std::println(std::cerr, "usage: corpus_double check --json <path> | corpus_double <file>");
     return 64;
 }

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -472,7 +473,7 @@ namespace detail = nex::names::detail;
     return detail::GenericName{.name = std::move(name), .symbol = {.index = symbol}};
 }
 
-[[nodiscard]] std::vector<std::uint32_t> indexes(const std::vector<nex::names::SymbolId>& ids) {
+[[nodiscard]] std::vector<std::uint32_t> indexes(std::span<const nex::names::SymbolId> ids) {
     std::vector<std::uint32_t> all;
     for (const nex::names::SymbolId id : ids) {
         all.push_back(id.index);

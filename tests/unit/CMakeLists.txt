@@ -56,8 +56,8 @@ unset(nex_frontend_test_labels)
 # Signatures, types, impls, attributes and the rejected-signature gate (slice 4, task 4). The depth
 # test follows chains of 100,000 aliases, so it is slow.
 nex_add_names_test(names_signature_test names_signature_test.cpp)
-# It is registered by hand to have a time limit: following each chain again for every impl would take
-# far longer.
+# It is registered by hand to have a time limit: following each chain again for every impl would
+# take far longer.
 add_executable(names_signature_depth_test names_signature_depth_test.cpp)
 target_link_libraries(names_signature_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
 gtest_discover_tests(names_signature_depth_test PROPERTIES LABELS slow TIMEOUT 300)
@@ -294,9 +294,9 @@ nex_add_names_test(names_declared_type_test names_declared_type_test.cpp)
 add_executable(names_declared_type_depth_test names_declared_type_depth_test.cpp)
 target_link_libraries(names_declared_type_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
 gtest_discover_tests(names_declared_type_depth_test PROPERTIES LABELS slow TIMEOUT 300)
-# What is retained of repeated diagnostics (slice 4 corrective work, A3). The depth test names a type of
-# 100,000 characters and fails it 100,000 times, so it is slow, and it has a time limit: a message
-# built for each repeat would need gigabytes.
+# What is retained of repeated diagnostics (slice 4 corrective work, A3). The depth test names a
+# type of 100,000 characters and fails it 100,000 times, so it is slow, and it has a time limit: a
+# message built for each repeat would need gigabytes.
 nex_add_names_test(names_diagnostic_test names_diagnostic_test.cpp)
 add_executable(names_diagnostic_depth_test names_diagnostic_depth_test.cpp)
 target_link_libraries(names_diagnostic_depth_test PRIVATE nex_names nex_options GTest::gtest_main)

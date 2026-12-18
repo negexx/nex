@@ -27,7 +27,9 @@ namespace detail = nex::names::detail;
 
 using names_fixture::Checked;
 
-// What the resolver holds when every stage is done and the diagnostics are not yet ordered.
+// What the resolver holds when every stage is done and the diagnostics are not yet ordered. The
+// stages are those of nex::names::resolve (resolve.cpp), in its order and up to finish: a change to
+// the stages there is a change here.
 struct Retained {
     std::size_t reports{};        // the diagnostics, formatted or not
     std::size_t message_bytes{};  // the text of the ones that are formatted

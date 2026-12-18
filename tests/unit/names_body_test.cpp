@@ -404,7 +404,7 @@ TEST(NamesBodies, MethodByBareNameIsNx0301WithHelp) {
     ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
     const std::optional<std::string>& help = checked.resolution.diagnostics.front().help;
     ASSERT_TRUE(help.has_value());
-    EXPECT_NE(help.value_or("").find("self.a()"), std::string::npos);
+    EXPECT_TRUE(help.value_or("").contains("self.a()"));
 }
 
 TEST(NamesBodies, NoHelpToCallAMethodWhereThereIsNoReceiver) {
@@ -526,8 +526,7 @@ TEST(NamesBodies, InstanceSignatureThroughAnInterfaceTypeNeedsAValue) {
                                       "}\n");
     EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 5)});
     ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
-    EXPECT_NE(checked.resolution.diagnostics.front().message.find("needs a value of type"),
-              std::string::npos);
+    EXPECT_TRUE(checked.resolution.diagnostics.front().message.contains("needs a value of type"));
     EXPECT_TRUE(failed(checked, "main", "run", 1));
 }
 

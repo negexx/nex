@@ -53,7 +53,7 @@ using Diagnostics = std::vector<names_fixture::Reported>;
 }
 
 // The most names that the bisection of an index of that many names compares.
-[[nodiscard]] inline std::uint64_t bisection(std::size_t names) noexcept {
+[[nodiscard]] constexpr std::uint64_t bisection(std::size_t names) noexcept {
     return static_cast<std::uint64_t>(std::bit_width(names));
 }
 

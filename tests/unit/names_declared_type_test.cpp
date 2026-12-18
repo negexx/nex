@@ -459,7 +459,7 @@ namespace {
                            "}\n"}});
 }
 
-// The line of the primary location of the only diagnostic's related location, in module "a".
+// The line of the one related location of the only diagnostic. Anything else fails the test.
 [[nodiscard]] std::uint64_t related_line(const Checked& checked) {
     if (checked.resolution.diagnostics.size() != 1U ||
         checked.resolution.diagnostics.front().related.size() != 1U) {

@@ -173,7 +173,7 @@ TEST(Manifest, AByteOrderMarkHasItsOwnMessage) {
     const Read outcome = read("\xEF\xBB\xBF[package]\nname = \"a\"\n");
 
     ASSERT_FALSE(outcome.result.has_value());
-    EXPECT_NE(outcome.result.error().message.find("byte order mark"), std::string::npos)
+    EXPECT_TRUE(outcome.result.error().message.contains("byte order mark"))
         << outcome.result.error().message;
 }
 
@@ -223,7 +223,7 @@ TEST(Manifest, FinalCarriageReturnWithoutALineFeedIsNx0003AtItsLine) {
     EXPECT_EQ(span->begin, 10U);
     // The CR is part of the line that it spoils.
     EXPECT_EQ(span->end, 21U);
-    EXPECT_NE(named.result.error().message.find("control character"), std::string::npos)
+    EXPECT_TRUE(named.result.error().message.contains("control character"))
         << named.result.error().message;
 
     expect_rejected_at_line("[package]\r", 1);

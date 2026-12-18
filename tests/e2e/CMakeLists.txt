@@ -92,8 +92,8 @@ else()
 endif()
 
 # A dangling link in a package is reported, not skipped. A directory junction needs no privilege,
-# so this runs where the symbolic link tests of package_command_test skip. It is for the MSVC library
-# only: MinGW's libstdc++ sees a junction as a directory, not as a link.
+# so this runs where the symbolic link tests of package_command_test skip. It is for the MSVC
+# library only: MinGW's libstdc++ sees a junction as a directory, not as a link.
 if(MSVC)
     foreach(nex_dangling_case IN ITEMS "manifest|nex.toml|NX0003" "source|src/gone.nex|NX0001")
         string(REPLACE "|" ";" nex_dangling_case "${nex_dangling_case}")

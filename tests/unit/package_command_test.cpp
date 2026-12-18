@@ -20,6 +20,7 @@
 #include <initializer_list>
 #include <ios>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -120,10 +121,11 @@ void expect_clean(const nex::CheckRun& result) {
     EXPECT_EQ(result.err, "");
 }
 
-void expect_found(const nex::CheckRun& result, const std::vector<Found>& expected) {
+// The expected list is a braced list at every call, which a span cannot take.
+void expect_found(const nex::CheckRun& result, std::initializer_list<Found> expected) {
     EXPECT_EQ(result.status, 1);
     EXPECT_EQ(result.err, "");
-    EXPECT_EQ(found_in(result.out), expected) << result.out;
+    EXPECT_EQ(found_in(result.out), std::vector<Found>(expected)) << result.out;
 }
 
 TEST(PackageCommand, DirectoryWithSrcIsAPackage) {
@@ -557,12 +559,13 @@ TEST(PackageCommand, OutputDoesNotDependOnCreationOrder) {
 }
 
 // Creation order does not decide the order that a directory lists its entries in. These names do:
-// NTFS compares them with the case folded, so it lists "a" (and what is inside it) before "a.nex"
-// before "B.nex" before "_x.nex", while the byte order of their paths is B.nex, _x.nex, a.nex and
-// a/z.nex. On a file system that lists in the byte order the test cannot tell, and it still passes;
-// where the order differs, which it does on NTFS, a missing sort fails it. The modules are sorted
-// again by the package, so the syntax errors, which come in the order that the files were read in,
-// are what shows it.
+// NTFS compares them with the case folded to upper case, so it lists "a" (and what is inside it),
+// "a-b.nex", "a.nex", "B.nex", "Z-1.nex" and last "_x.nex", because "_" sorts after the letters
+// once they are upper case. The byte order of their paths is B.nex, Z-1.nex, _x.nex, a-b.nex,
+// a.nex and a/z.nex. On a file system that lists in the byte order the test cannot tell, and it
+// still passes; where the order differs, which it does on NTFS, a missing sort fails it. The
+// modules are sorted again by the package, so the syntax errors, which come in the order that the
+// files were read in, are what shows it.
 TEST(PackageCommand, OutputDoesNotDependOnTheOrderTheFileSystemLists) {
     const Package package;
     for (const std::string_view name : {"src/a/z.nex", "src/a.nex", "src/B.nex", "src/_x.nex"}) {
@@ -615,7 +618,7 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
 const std::vector<std::string> kEntriesInByteOrder{"B.nex",   "Z-1.nex", "_x.nex",
                                                    "a-b.nex", "a.nex",   "a/z.nex"};
 
-[[nodiscard]] std::vector<nex::SourceEntry> entries_of(const std::vector<std::string>& names) {
+[[nodiscard]] std::vector<nex::SourceEntry> entries_of(std::span<const std::string> names) {
     std::vector<nex::SourceEntry> entries;
     for (const std::string& name : names) {
         entries.push_back(nex::SourceEntry{.relative = name, .file = fs::path{"root"} / name});
@@ -623,7 +626,7 @@ const std::vector<std::string> kEntriesInByteOrder{"B.nex",   "Z-1.nex", "_x.nex
     return entries;
 }
 
-[[nodiscard]] std::vector<std::string> relative_of(const std::vector<nex::SourceEntry>& entries) {
+[[nodiscard]] std::vector<std::string> relative_of(std::span<const nex::SourceEntry> entries) {
     std::vector<std::string> names;
     for (const nex::SourceEntry& entry : entries) {
         names.push_back(entry.relative);
@@ -647,10 +650,11 @@ TEST(PackageLoadOrder, EntriesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
 }
 
 TEST(PackageLoadOrder, EntriesInTheOrderOfNtfsAndOfCreationAreSortedToo) {
-    // The case-folded order that NTFS lists these in: a directory before the file of its name,
-    // letters without their case, "_" before them.
-    const std::vector<std::string> ntfs{"_x.nex",  "a-b.nex", "a.nex",
-                                        "a/z.nex", "B.nex",   "Z-1.nex"};
+    // The case-folded order that NTFS lists these in (probed with dir on NTFS): a directory
+    // before the file of its name, its contents right after it, letters without their case, and
+    // "_" after them.
+    const std::vector<std::string> ntfs{"a/z.nex", "a-b.nex", "a.nex",
+                                        "B.nex",   "Z-1.nex", "_x.nex"};
     const std::vector<std::string> creation{"a/z.nex", "a.nex",   "B.nex",
                                             "_x.nex",  "Z-1.nex", "a-b.nex"};
     std::vector<std::string> reversed_order = kEntriesInByteOrder;
@@ -691,7 +695,7 @@ TEST(PackageLoadOrder, ALongListIsSortedFromReversedRotatedAndStridedOrders) {
     }
 }
 
-[[nodiscard]] std::vector<nex::LoadedModule> modules_of(const std::vector<std::string>& paths) {
+[[nodiscard]] std::vector<nex::LoadedModule> modules_of(std::span<const std::string> paths) {
     std::vector<nex::LoadedModule> modules;
     for (std::size_t index = 0; index < paths.size(); ++index) {
         modules.push_back(nex::LoadedModule{

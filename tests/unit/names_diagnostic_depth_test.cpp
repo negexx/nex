@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <format>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -17,7 +18,6 @@ using names_diagnostic_work::long_receiver;
 using names_diagnostic_work::Retained;
 using names_diagnostic_work::retained;
 using names_fixture::check;
-using names_fixture::check_one;
 using names_fixture::Checked;
 
 constexpr std::size_t kElements = 100'000;
