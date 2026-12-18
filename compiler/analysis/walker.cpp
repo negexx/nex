@@ -135,6 +135,7 @@ void Walker::check_constant(ModuleId module, DeclId id) {
         enter_constant(*symbol);
         run();
     }
+    check_handling(context_, module, FnBody{constant->init});
 }
 
 void Walker::check_function(ModuleId module, FnId fn) {

@@ -300,6 +300,15 @@ TEST(AnalysisHandling, AResultHasNoMember) {
 
 // ----- What is not reported -----
 
+TEST(AnalysisHandling, AMemberOfAResultInAConstantIsReported) {
+    const std::string typed =
+        std::format("{}const R: Result<u8, E> = .ok(1)\nconst X: u8 = R.value\n", kDecls);
+    const std::string inferred = std::format(
+        "{}const R: Result<u8, E> = .ok(1)\nfn f() {{\n_ = X\n}}\nconst X = R.value\n", kDecls);
+    EXPECT_EQ(type_errors(typed), unhandled_at({lines_of(kDecls) + 2}));
+    EXPECT_EQ(type_errors(inferred), unhandled_at({lines_of(kDecls) + 5}));
+}
+
 TEST(AnalysisHandling, AResultThatIsNotKnownIsNotReported) {
     // The one diagnostic is that of the mistake.
     EXPECT_EQ(type_errors(std::format("{}fn f() {{\nlet r: Result<u8, E> = 1\n}}\n", kDecls)),
