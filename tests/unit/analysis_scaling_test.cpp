@@ -187,4 +187,52 @@ TEST(AnalysisScaling, ManyGenericCallsThatFixManyTypeParameters) {
         std::vector<Reported>{});
 }
 
+// Arguments that only the signature types are matched once for each set of bindings, and so is
+// what they are asked for: a call costs no more for a long parameter type.
+TEST(AnalysisScaling, ManyContextArgumentsAgainstALongParameterType) {
+    const std::string parameters = numbered("A", "");
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("struct Many<{0}> {{}}\n"
+                              "fn one<{0}>(p: Option<Many<{0}>>) {{}}\n"
+                              "fn two<{0}>(p: Option<Many<{0}>>, q: Option<Many<{0}>>) {{}}\n"
+                              "fn g() {{\n{1}}}\n",
+                              parameters, repeated("    one(.none)\n    two(.none, .none)\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(typed.analysis.handoffs.size(), 2 * kSize);
+}
+
+// Each call is reported, and only the first are kept: a long type is spelled once.
+TEST(AnalysisScaling, ManyMistakesWithALongType) {
+    const std::string parameters = numbered("A", "");
+    std::string arguments{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        arguments += ", u8";
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format(
+              "struct Many<{0}> {{}}\n"
+              "type Bytes = Many<{1}>\n"
+              "fn one<{0}>(p: Option<Many<{0}>>) {{}}\n"
+              "fn g(m: Bytes) {{\n{2}}}\n",
+              parameters, arguments,
+              repeated("    one(0)\n    if true {\n        let v: Bytes = one(.none)\n    }\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// A method that name resolution cannot name is found from the type of its receiver, once.
+TEST(AnalysisScaling, ManyGenericMethodsOfReceiversThatNameResolutionCannotName) {
+    std::string sum{"w.one(1)"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        sum += " + w.one(1)";
+    }
+    EXPECT_EQ(type_errors(std::format(
+                  "struct W {{\n    x: u8\n    fn one<U>(a: U) -> U {{ return a }}\n}}\n"
+                  "fn id<T>(x: T) -> T {{ return x }}\n"
+                  "fn g(a: u8) {{\n    let w = id(W {{ x: 1 }})\n{}    _ = a + {}\n}}\n",
+                  repeated("    _ = id(W { x: 1 }).one(1) == a\n    _ = w.one(1) == a\n"), sum)),
+              std::vector<Reported>{});
+}
+
 }  // namespace

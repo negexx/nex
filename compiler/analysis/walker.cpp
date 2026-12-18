@@ -180,9 +180,9 @@ void Walker::check_test(ModuleId module, StmtId body) {
 
 void Walker::run() {
     while (!work_.empty()) {
-        const Work next = work_.back();
+        Work next = std::move(work_.back());
         work_.pop_back();
-        std::visit([this](const auto& work) { step(work); }, next);
+        std::visit([this](auto& work) { step(work); }, next);
     }
 }
 
@@ -197,6 +197,13 @@ void Walker::step(const StmtWork& work) {
 }
 
 void Walker::step(const ConstantWork& work) {
+    if (!work.pushed) {
+        ConstantWork after = work;
+        after.pushed = true;
+        work_.emplace_back(after);
+        push(work.init, untyped_expected(work.init));
+        return;
+    }
     const TypeRef type = type_of(work.init);
     Context& context = context_;
     context.declared.symbols[work.constant.index] = type;
@@ -213,22 +220,43 @@ void Walker::resume(const StmtWork& work) {
 }
 
 void Walker::push(ExprId expr, std::optional<TypeRef> expected) {
+    if (tables().expressions[expr.index]) {
+        return;  // a receiver that a source waited for, which has no expected type either way
+    }
     work_.emplace_back(ExprWork{.expr = expr, .step = 0, .expected = expected});
 }
 
 void Walker::push(StmtId stmt) { work_.emplace_back(StmtWork{.stmt = stmt, .step = 0}); }
 
 void Walker::require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode code) {
+    if (!goes_with(actual, expected)) {
+        report_mismatch(code, at, expected, actual);
+    }
+}
+
+// error and handed_off go with every type.
+bool Walker::goes_with(TypeRef actual, TypeRef expected) {
+    if (actual == expected || is_unknown(kind_of(actual)) || is_unknown(kind_of(expected))) {
+        return true;
+    }
+    const auto [found, added] = accepted_.try_emplace({actual, expected});
+    if (added) {
+        Context& context = context_;
+        TypeTable& types = context.result.types;
+        const auto elements = view_elements(types, actual, expected);
+        found->second = compatible(types, actual, expected) ||
+                        (elements && compatible(types, elements->first, elements->second));
+    }
+    return found->second;
+}
+
+void Walker::report_mismatch(DiagnosticCode code, Span at, TypeRef expected, TypeRef actual) {
     Context& context = context_;
-    TypeTable& types = context.result.types;
-    if (compatible(types, actual, expected)) {
-        return;
+    const auto [message, added] = context.mismatches.try_emplace({expected, actual});
+    if (added) {
+        message->second = std::format("expected `{}`, found `{}`", spell(expected), spell(actual));
     }
-    const auto elements = view_elements(types, actual, expected);
-    if (elements && compatible(types, elements->first, elements->second)) {
-        return;
-    }
-    report(code, at, std::format("expected `{}`, found `{}`", spell(expected), spell(actual)));
+    report_shared(context, body_.module, code, at, message->second);
 }
 
 void Walker::report(DiagnosticCode code, Span at, std::string message) {

@@ -11,6 +11,7 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <optional>
 #include <string>
@@ -121,6 +122,9 @@ TypeRef Walker::negated_type(ExprId operand, Span at) {
 void Walker::expression(const ExprWork& work, const Binary& binary) {
     if (binary.op == BinaryOp::logical_and || binary.op == BinaryOp::logical_or) {
         logical_operator(work, binary);
+        return;
+    }
+    if (work.step == 0 && awaits_sources(Work{work}, std::array{binary.lhs, binary.rhs})) {
         return;
     }
     const bool right_first = !synthesizes(binary.lhs) && synthesizes(binary.rhs);

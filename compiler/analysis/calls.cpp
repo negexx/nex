@@ -324,12 +324,18 @@ void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::Sy
         skip_call(work, call, of(TypeKind::error));
         return;
     }
+    const bool equal = built_in->name == "equal";
+    // At the first step nothing is recorded yet, so the call can be begun again.
+    if (equal && syntax().list(call.args).size() == 2 &&
+        awaits_sources(Work{work}, std::array{syntax().list(call.args).front(),
+                                              syntax().list(call.args).back()})) {
+        return;
+    }
     name_callee(work, call,
                 Target{.kind = TargetKind::builtin_member,
                        .symbol = std::nullopt,
                        .builtin_member = built_in->name,
                        .type = {}});
-    const bool equal = built_in->name == "equal";
     const Callee callee{.form = equal ? CallForm::expect_equal : CallForm::expect_error,
                         .params = {},
                         .result = of(TypeKind::void_type),

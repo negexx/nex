@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -41,6 +42,45 @@ using names::SymbolKind;
 
 }  // namespace
 
+bool Walker::push_sources(std::span<const ExprId> roots) {
+    std::vector<ExprRef> unfound;
+    for (const ExprId root : roots) {
+        if (!sources_[body_.module.index][root.index].source) {
+            unfound.push_back(ExprRef{.module = body_.module, .expr = root});
+        }
+    }
+    if (unfound.empty()) {
+        return false;
+    }
+    work_.emplace_back(SourcesWork{.stack = std::move(unfound)});
+    return true;
+}
+
+bool Walker::awaits_sources(const Work& work, std::span<const ExprId> roots) {
+    const std::vector<SourceMark>& marks = sources_[body_.module.index];
+    if (std::ranges::all_of(
+            roots, [&marks](ExprId root) { return marks[root.index].source.has_value(); })) {
+        return false;
+    }
+    work_.push_back(work);
+    return push_sources(roots);
+}
+
+// The stack is kept while what it waits for is typed, so no part is looked at again from the root.
+void Walker::step(SourcesWork& work) {
+    const std::optional<SourceWait> wait = find_sources(work.stack, true);
+    if (!wait) {
+        return;
+    }
+    work_.emplace_back(std::move(work));
+    if (const auto* receiver = std::get_if<ExprId>(&*wait)) {
+        sources_[body_.module.index][receiver->index].waited = true;
+        push(*receiver);
+    } else {
+        enter_constant(std::get<names::SymbolId>(*wait));
+    }
+}
+
 bool Walker::synthesizes(ExprId expr) {
     return source_of(ExprRef{.module = body_.module, .expr = expr}) == Source::itself;
 }
@@ -57,10 +97,15 @@ std::optional<TypeRef> Walker::untyped_expected(ExprId init) {
 }
 
 Source Walker::source_of(ExprRef root) {
+    std::vector<ExprRef> stack{root};
+    static_cast<void>(find_sources(stack, false));  // with no wait, nothing is given back
+    return sources_[root.module.index][root.expr.index].source.value_or(Source::itself);
+}
+
+std::optional<SourceWait> Walker::find_sources(std::vector<ExprRef>& stack, bool wait) {
     const auto mark_of = [this](ExprRef at) -> SourceMark& {
         return sources_[at.module.index][at.expr.index];
     };
-    std::vector<ExprRef> stack{root};
     while (!stack.empty()) {
         const ExprRef at = stack.back();
         SourceMark& mark = mark_of(at);
@@ -69,6 +114,9 @@ Source Walker::source_of(ExprRef root) {
             continue;
         }
         const Shape shape = shape_of(at);
+        if (wait && shape.waits) {
+            return shape.waits;
+        }
         if (!mark.open) {
             mark.open = true;
             bool waits = false;
@@ -106,7 +154,7 @@ Source Walker::source_of(ExprRef root) {
         mark.wide = wide && !shape.negated;
         stack.pop_back();
     }
-    return mark_of(root).source.value_or(Source::itself);
+    return std::nullopt;
 }
 
 Shape Walker::shape_of(ExprRef at) {
@@ -179,14 +227,8 @@ Shape Walker::shape_of(ExprRef at) {
                 shape.parts = {part(arguments.front())};
             }
         } else {
-            // A call of a generic function or method, when name resolution knows which.
-            std::optional<names::SymbolId> function;
-            if (path != nullptr) {
-                function = id_at(syntax_tree.list(path->path.segments).back());
-            } else if (const auto* access = std::get_if<Member>(&called)) {
-                function = id_at(syntax_tree.span(access->name));
-            }
-            if (function) {
+            // A call of a generic function or method.
+            if (const auto function = called_function(at.module, callee, shape)) {
                 generic_shape(shape, *function, at.module, syntax_tree.list(call->args));
             }
         }
@@ -196,10 +238,92 @@ Shape Walker::shape_of(ExprRef at) {
                 shape.base = Source::context;
             } else if (const std::optional<ExprRef> init = unannotated_initializer(*named)) {
                 shape.parts = {*init};
+                // A constant of another module is typed there first, where the receivers in its
+                // initializer can be, whatever the order of the modules.
+                const auto constant = id_at(syntax_tree.list(path->path.segments).back());
+                if (constant && init->module != body_.module &&
+                    !declared_type(context, *constant) && !open_constants_[constant->index]) {
+                    shape.waits = *constant;
+                }
             }
         }
     }
     return shape;
+}
+
+std::optional<names::SymbolId> Walker::method_named(TypeRef receiver, std::string_view name) {
+    const Context& context = context_;
+    const std::optional<FoundMember> found = member(receiver, name);
+    if (!found || !found->method || !found->target.symbol ||
+        !context.queries.is_visible(*found->target.symbol, body_.module)) {
+        return std::nullopt;
+    }
+    return found->target.symbol;
+}
+
+// Only a receiver in the module of the body can be typed here. One in another module is in the
+// initializer of a constant, which is typed there before its sources are asked for.
+std::optional<names::SymbolId> Walker::called_function(names::ModuleId module, ExprId callee,
+                                                       Shape& shape) {
+    const Context& context = context_;
+    const SyntaxTree& syntax_tree = tree(context, module);
+    const ExprData& called = syntax_tree.expr(callee).data;
+    const auto* path = std::get_if<PathExpr>(&called);
+    const auto* access = std::get_if<Member>(&called);
+    if (path == nullptr && access == nullptr) {
+        return std::nullopt;
+    }
+    const Span name = path != nullptr ? syntax_tree.list(path->path.segments).back()
+                                      : syntax_tree.span(access->name);
+    const auto use = names::use_at(context.resolution.get().modules[module.index], name.begin);
+    if (const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr) {
+        return found->symbol;
+    }
+    if (access != nullptr) {
+        const auto& info = context.result.modules[module.index].expressions[access->base.index];
+        if (info) {
+            return method_named(info->type, spelling(context, name));
+        }
+        // One that is waited for already is in a cycle of constants, and has no type to give.
+        if (module == body_.module && !sources_[module.index][access->base.index].waited) {
+            shape.waits = access->base;
+        }
+        return std::nullopt;
+    }
+    if (module != body_.module) {
+        return std::nullopt;
+    }
+    // A method of a value that a path names: the types of its segments, as value_path finds them.
+    const SegmentList segments = syntax_tree.list(path->path.segments);
+    const std::optional<std::size_t> head = value_head(segments);
+    const std::optional<names::SymbolId> value =
+        head ? resolved(segment_at(segments, *head)) : std::nullopt;
+    if (!value) {
+        return std::nullopt;
+    }
+    const names::Symbol& named = names::symbol(context.resolution, *value);
+    const bool is_case = named.kind == SymbolKind::enum_case && named.parent;
+    std::optional<TypeRef> type = declared_type(context, is_case ? *named.parent : *value);
+    // A bare field of an instantiated impl is handed off, and so is what follows it.
+    if (named.kind == SymbolKind::field && named.parent &&
+        declared_type(context, *named.parent) != body_.self_type) {
+        return std::nullopt;
+    }
+    if (!type) {
+        if (named.kind == SymbolKind::constant && !open_constants_[value->index]) {
+            shape.waits = *value;
+        }
+        return std::nullopt;
+    }
+    for (std::size_t at = *head + 1; at + 1 < segments.size(); ++at) {
+        const std::optional<FoundMember> found =
+            member(*type, spelling(context, segment_at(segments, at)));
+        if (!found) {
+            return std::nullopt;
+        }
+        type = found->type;
+    }
+    return method_named(*type, spelling(context, name));
 }
 
 // The initializer of a module constant or of a const of a block, when it has no annotation.

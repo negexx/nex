@@ -11,6 +11,7 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -404,7 +405,8 @@ void Walker::enter_constant(names::SymbolId constant) {
         ConstantWork{.constant = constant, .init = declaration->init, .resume = body_});
     body_ =
         Body{.module = *named.module, .result = of(TypeKind::void_type), .self_type = std::nullopt};
-    push(declaration->init, untyped_expected(declaration->init));
+    // Where no source waits, the work pushed above goes on at once.
+    push_sources(std::array{declaration->init});
 }
 
 }  // namespace nex::analysis::detail

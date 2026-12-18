@@ -19,6 +19,7 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +57,12 @@ struct Body {
     std::optional<TypeRef> self_type;  // of the receiver, in a method that has one
 };
 
+// An expression of any module.
+struct ExprRef {
+    names::ModuleId module;
+    ExprId expr;
+};
+
 struct ExprWork {
     ExprId expr;
     std::uint32_t step{};
@@ -73,15 +80,20 @@ struct ConstantWork {
     names::SymbolId constant;
     ExprId init;
     Body resume;
+    bool pushed{};  // the initializer is, once the sources in it can be found
 };
 
-using Work = std::variant<ExprWork, StmtWork, ConstantWork>;
-
-// An expression of any module.
-struct ExprRef {
-    names::ModuleId module;
-    ExprId expr;
+// Finds the sources of expressions before they are asked for. What one cannot be found without is
+// typed first: the receiver of a method call that name resolution does not name, which has its
+// type from a generic call, or a module constant that is such a receiver.
+struct SourcesWork {
+    std::vector<ExprRef> stack;  // what is left to look at
 };
+
+using Work = std::variant<ExprWork, StmtWork, ConstantWork, SourcesWork>;
+
+// What a source waits for: a receiver in the module of the body, or a constant.
+using SourceWait = std::variant<ExprId, names::SymbolId>;
 
 // An operator between two operands: a binary expression, or a compound assignment.
 struct Operation {
@@ -100,15 +112,17 @@ struct Shape {
     // type parameter of the result: the source of the whole is that of the weakest group, or base
     // when that is weaker, and of one group that of its strongest part.
     std::vector<std::size_t> groups;
-    bool wide{};     // a literal that is an integer beyond i64
-    bool negated{};  // then a wide part does not make the whole wide
+    bool wide{};                      // a literal that is an integer beyond i64
+    bool negated{};                   // then a wide part does not make the whole wide
+    std::optional<SourceWait> waits;  // what must be typed before the parts are known
 };
 
 // What synthesizes has found of one expression.
 struct SourceMark {
     std::optional<Source> source;
-    bool open{};  // its parts are being found
-    bool wide{};  // an integer literal in it is beyond i64: literals that nothing types are u64
+    bool open{};    // its parts are being found
+    bool waited{};  // a receiver that a source waited for: with no type yet, it is being typed
+    bool wide{};    // an integer literal in it is beyond i64: literals that nothing types are u64
 };
 
 // How the arguments of a call are checked.
@@ -147,14 +161,46 @@ struct Bound {
 
 using Bindings = std::map<TypeRef, Bound>;  // by generic_param type
 
+// Versions of the bindings of one signature, by the position of the parameter in
+// GenericSignature::own: a version shares all but one path with the one that it is made from.
+class BindingVersions {
+public:
+    // Version 0 has no binding. depth is the bit width of the greatest position.
+    [[nodiscard]] std::optional<Bound> find(std::uint32_t version, std::uint32_t position,
+                                            int depth) const;
+    [[nodiscard]] std::uint32_t insert(std::uint32_t version, std::uint32_t position, int depth,
+                                       Bound bound);
+
+private:
+    // Two children each. At the last level a child is a place in bounds_, counted from 1.
+    std::vector<std::array<std::uint32_t, 2>> nodes_{{}};
+    std::vector<Bound> bounds_;
+};
+
+// What an inference has bound at one step. It does not change, so what follows from it for a
+// parameter type or a value type is found once: a call costs no more for long types.
+struct BindingState {
+    std::uint32_t version{};  // of BindingVersions
+    std::uint32_t fixed{};    // the parameters that are bound to a known type
+};
+
+// The state after a value is matched against a parameter type, and whether it fits.
+struct Matched {
+    std::uint32_t state{};
+    bool fits{};
+};
+
+// What is asked of an argument of a parameter type.
+struct Asked {
+    bool fixed{};  // every parameter that the type mentions is bound
+    TypeRef type;  // with what is unbound handed off
+};
+
 // What the arguments that have a type of their own and the expected result give, found once for
 // each set of them: a call costs no more for long types.
 struct Solution {
-    Bindings bindings;
-    std::size_t fixed{};                    // of the parameters, those bound to a known type
+    std::uint32_t state{};                  // what they bind
     std::vector<std::uint32_t> mismatched;  // the positions of the arguments that do not fit
-    // The result of the call, by what the other arguments add to the bindings.
-    std::map<std::vector<std::pair<TypeRef, TypeRef>>, TypeRef> results;
 };
 
 // What a solution is found for: the function, and what the call gives it before the literals.
@@ -173,10 +219,12 @@ struct SolutionKey {
 struct Inference {
     std::reference_wrapper<const GenericSignature> signature;
     bool substituted{};                  // as for Callee
+    bool arranged{};                     // the pending arguments are in order and the others pushed
     std::vector<std::uint32_t> pending;  // those arguments, in the order they are typed
     std::size_t typed{};                 // of pending, those that are pushed
     std::optional<std::reference_wrapper<Solution>> solution;  // once the others are typed
-    Bindings added;     // to the solution, by the pending arguments
+    std::uint32_t state{};                                     // of BindingState, as bound so far
+    Bindings added;     // to the state, by the match that is under way
     bool mismatched{};  // a pending argument does not fit
 };
 
@@ -253,6 +301,7 @@ private:
     void step(const ExprWork& work);
     void step(const StmtWork& work);
     void step(const ConstantWork& work);
+    void step(SourcesWork& work);
     // Puts the node back at its next step. What is pushed after it runs before it, the last first.
     void resume(const ExprWork& work);
     void resume(const StmtWork& work);
@@ -264,6 +313,10 @@ private:
     // asked for. error and handed_off go with every type.
     void require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode code);
     void report(DiagnosticCode code, Span at, std::string message);
+    // NX0401 and the like, "expected `A`, found `B`": spelled once for each pair of types.
+    void report_mismatch(DiagnosticCode code, Span at, TypeRef expected, TypeRef actual);
+    // Whether a value of actual may stand where expected is wanted. Found once for each pair.
+    [[nodiscard]] bool goes_with(TypeRef actual, TypeRef expected);
     void hand_off(Span at, HandoffReason reason);
     [[nodiscard]] const SyntaxTree& syntax() const noexcept;  // of the body's module
     [[nodiscard]] ModuleTypes& tables() noexcept;             // of the body's module
@@ -288,6 +341,19 @@ private:
     // False where the type can only come from the context, or from literals and untyped constants.
     [[nodiscard]] bool synthesizes(ExprId expr);
     [[nodiscard]] Source source_of(ExprRef root);
+    // Looks at the stack until every source in it is found. With wait, stops at the first that
+    // something must be typed for, and gives that.
+    [[nodiscard]] std::optional<SourceWait> find_sources(std::vector<ExprRef>& stack, bool wait);
+    // Pushes the work of finding the sources of these, and false where all are found.
+    bool push_sources(std::span<const ExprId> roots);
+    // As push_sources, with `work` to be done again after it.
+    [[nodiscard]] bool awaits_sources(const Work& work, std::span<const ExprId> roots);
+    // The function or method that a call names: what name resolution says, else the method that the
+    // type of the receiver has. Sets shape.waits where that type is not known yet.
+    [[nodiscard]] std::optional<names::SymbolId> called_function(names::ModuleId module,
+                                                                 ExprId callee, Shape& shape);
+    [[nodiscard]] std::optional<names::SymbolId> method_named(TypeRef receiver,
+                                                              std::string_view name);
     [[nodiscard]] Shape shape_of(ExprRef at);
     [[nodiscard]] std::optional<ExprRef> unannotated_initializer(const names::Symbol& named) const;
     // What the initializer of an unannotated constant is asked for: an untyped kind when it is made
@@ -396,6 +462,10 @@ private:
     // The source of a call of a generic function, where the arguments decide it.
     void generic_shape(Shape& shape, names::SymbolId function, names::ModuleId module,
                        std::span<const ExprId> arguments);
+    [[nodiscard]] std::optional<Bound> bound_to(const Inference& inference,
+                                                TypeRef parameter) const;
+    // Gives the inference the state that holds what it has added.
+    void commit(Inference& inference);
     // Binds the parameters that pattern mentions to what stands at their places in value. False
     // where value cannot be of pattern. error and handed_off go with every type.
     [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side);
@@ -405,6 +475,9 @@ private:
     void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee);
     // After the arguments that are independent of each other, and after each of the others.
     void continue_generic_call(const ExprWork& work, const Call& call);
+    // Once the sources of the arguments are found: orders the pending ones and types the others.
+    void arrange_generic_call(const ExprWork& work, const Call& call, Inference& inference,
+                              const Callee& callee);
     void solve(const ExprWork& work, const Call& call, Inference& inference, const Callee& callee);
     // What is asked of an argument that has no type of its own.
     [[nodiscard]] std::optional<TypeRef> asked_of(const Inference& inference, TypeRef parameter,
@@ -501,6 +574,14 @@ private:
     std::map<TypeRef, std::vector<TypeRef>> mentioned_;
     std::map<names::SymbolId, std::optional<GenericSignature>> generics_;
     std::map<SolutionKey, Solution> solutions_;
+    BindingVersions versions_;
+    std::vector<BindingState> states_{{}};  // the first binds nothing
+    std::map<std::tuple<std::uint32_t, TypeRef, TypeRef>, Matched> matched_;  // by state,
+                                                                              // parameter, value
+    std::map<std::pair<std::uint32_t, TypeRef>, Asked> asked_;       // by state and parameter
+    std::map<std::pair<std::uint32_t, TypeRef>, TypeRef> reported_;  // as asked_, for a message
+    std::map<std::uint32_t, TypeRef> results_;                       // by the last state
+    std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;           // of goes_with
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;

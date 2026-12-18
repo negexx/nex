@@ -54,7 +54,11 @@ void order_diagnostics(Context& context) {
     std::vector<Diagnostic>& diagnostics = context.result.diagnostics;
     diagnostics.reserve(kept + 1);
     for (std::size_t at = 0; at < kept; ++at) {
-        diagnostics.push_back(std::move(context.reports[at].diagnostic));
+        Report& report = context.reports[at];
+        if (report.shared) {
+            report.diagnostic.message = report.shared->get();
+        }
+        diagnostics.push_back(std::move(report.diagnostic));
     }
     if (kept < context.reports.size()) {
         diagnostics.push_back(not_reported_note(context.reports.size() - kept,
@@ -111,6 +115,12 @@ void report(Context& context, names::ModuleId module, DiagnosticCode code, Span 
                                                               .primary = at,
                                                               .related = {},
                                                               .help = std::nullopt}});
+}
+
+void report_shared(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
+                   const std::string& message) {
+    report(context, module, code, at, std::string{});
+    context.reports.back().shared = message;
 }
 
 Analysis finish(Context context) {

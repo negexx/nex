@@ -11,6 +11,7 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <array>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -54,6 +55,9 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
     const std::optional<TypeRef> annotated = written.transform([&](TypeId type) {
         return type_of_written(context, body_.module, type, Placement::other);
     });
+    if (work.step == 0 && !written && awaits_sources(Work{work}, std::array{init})) {
+        return;
+    }
     if (work.step == 0) {
         std::optional<TypeRef> expected = annotated;
         if (!expected && constant) {
@@ -145,6 +149,9 @@ void Walker::statement(const StmtWork& work, const If& branch) {
 // The bound that has a type of its own is typed first, from when both or neither do, and its type
 // is expected of the other. Two bounds with none are usize.
 void Walker::statement(const StmtWork& work, const For& loop) {
+    if (work.step == 0 && awaits_sources(Work{work}, std::array{loop.from, loop.to})) {
+        return;
+    }
     const bool to_first = !synthesizes(loop.from) && synthesizes(loop.to);
     const ExprId first = to_first ? loop.to : loop.from;
     if (work.step == 0) {

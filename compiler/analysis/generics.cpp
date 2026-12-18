@@ -10,9 +10,10 @@
 #include "names/resolution.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -36,18 +37,9 @@ enum class Rank : std::uint8_t { floats, wide_integers, integers, context };
     return std::ranges::binary_search(signature.own, type);
 }
 
-// What the parameter is bound to: by the pending arguments, else by the solution.
-[[nodiscard]] std::optional<Bound> bound_to(const Inference& inference, TypeRef parameter) {
-    if (const auto found = inference.added.find(parameter); found != inference.added.end()) {
-        return found->second;
-    }
-    if (inference.solution) {
-        const Bindings& solved = inference.solution->get().bindings;
-        if (const auto found = solved.find(parameter); found != solved.end()) {
-            return found->second;
-        }
-    }
-    return std::nullopt;
+// The levels of BindingVersions for so many parameters: none for one.
+[[nodiscard]] int depth_of(std::size_t parameters) noexcept {
+    return std::bit_width(parameters - 1);
 }
 
 }  // namespace
@@ -172,6 +164,73 @@ void Walker::generic_shape(Shape& shape, names::SymbolId function, names::Module
         }
         shape.groups.push_back(shape.parts.size());
     }
+}
+
+std::optional<Bound> BindingVersions::find(std::uint32_t version, std::uint32_t position,
+                                           int depth) const {
+    std::uint32_t at = version;
+    for (int level = depth; at != 0 && level-- > 0;) {
+        at = nodes_[at][(position >> level) & 1U];
+    }
+    if (at == 0) {
+        return std::nullopt;
+    }
+    return bounds_[at - 1];
+}
+
+// The path to the position is copied, from the leaf up.
+std::uint32_t BindingVersions::insert(std::uint32_t version, std::uint32_t position, int depth,
+                                      Bound bound) {
+    std::vector<std::uint32_t> path;  // the nodes of the version that are copied, the root first
+    std::uint32_t at = version;
+    for (int level = depth; level-- > 0;) {
+        path.push_back(at);
+        at = nodes_[at][(position >> level) & 1U];
+    }
+    bounds_.push_back(bound);
+    auto child = static_cast<std::uint32_t>(bounds_.size());
+    for (int level = 0; level < depth; ++level) {
+        std::array<std::uint32_t, 2> node =
+            nodes_[path[static_cast<std::size_t>(depth - 1 - level)]];
+        node[(position >> level) & 1U] = child;
+        child = static_cast<std::uint32_t>(nodes_.size());
+        nodes_.push_back(node);
+    }
+    return child;
+}
+
+std::optional<Bound> Walker::bound_to(const Inference& inference, TypeRef parameter) const {
+    if (const auto found = inference.added.find(parameter); found != inference.added.end()) {
+        return found->second;
+    }
+    const std::vector<TypeRef>& own = inference.signature.get().own;
+    const auto found = std::ranges::lower_bound(own, parameter);
+    if (found == own.end() || *found != parameter) {
+        return std::nullopt;
+    }
+    return versions_.find(states_[inference.state].version,
+                          static_cast<std::uint32_t>(found - own.begin()), depth_of(own.size()));
+}
+
+// Only the parameters of the function are bound, so each that is added has a position.
+void Walker::commit(Inference& inference) {
+    const std::vector<TypeRef>& own = inference.signature.get().own;
+    const int depth = depth_of(own.size());
+    const auto known = [this](const Bound& bound) {
+        return kind_of(bound.type) != TypeKind::handed_off;
+    };
+    BindingState next = states_[inference.state];
+    for (const auto& [parameter, bound] : inference.added) {
+        const auto position =
+            static_cast<std::uint32_t>(std::ranges::lower_bound(own, parameter) - own.begin());
+        const std::optional<Bound> before = versions_.find(next.version, position, depth);
+        next.fixed -= before && known(*before) ? 1U : 0U;
+        next.fixed += known(bound) ? 1U : 0U;
+        next.version = versions_.insert(next.version, position, depth, bound);
+    }
+    inference.added.clear();
+    inference.state = static_cast<std::uint32_t>(states_.size());
+    states_.push_back(next);
 }
 
 // An argument replaces what the expected result alone gave, and anything known replaces error and
@@ -308,13 +367,30 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
 void Walker::begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee) {
     const GenericSignature& signature = callee.generic->get();
     const auto arguments = syntax().list(call.args);
-    Inference inference{.signature = signature,
-                        .substituted = callee.substituted,
-                        .pending = {},
-                        .typed = 0,
-                        .solution = std::nullopt,
-                        .added = {},
-                        .mismatched = false};
+    std::vector<ExprId> generic;
+    for (std::uint32_t at = 0; at < arguments.size(); ++at) {
+        if (signature.generic[at]) {
+            generic.push_back(arguments[at]);
+        }
+    }
+    calls_.push_back(callee);
+    inferences_.push_back(Inference{.signature = signature,
+                                    .substituted = callee.substituted,
+                                    .arranged = false,
+                                    .pending = {},
+                                    .typed = 0,
+                                    .solution = std::nullopt,
+                                    .state = 0,
+                                    .added = {},
+                                    .mismatched = false});
+    resume(work);
+    push_sources(generic);
+}
+
+void Walker::arrange_generic_call(const ExprWork& work, const Call& call, Inference& inference,
+                                  const Callee& callee) {
+    const GenericSignature& signature = inference.signature;
+    const auto arguments = syntax().list(call.args);
     for (std::uint32_t at = 0; at < arguments.size(); ++at) {
         if (signature.generic[at] && !synthesizes(arguments[at])) {
             inference.pending.push_back(at);
@@ -332,8 +408,8 @@ void Walker::begin_generic_call(const ExprWork& work, const Call& call, const Ca
         }
         return Rank::context;
     });
+    inference.arranged = true;
 
-    calls_.push_back(callee);
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         if (!signature.generic[at]) {
@@ -342,20 +418,35 @@ void Walker::begin_generic_call(const ExprWork& work, const Call& call, const Ca
             push(arguments[at]);
         }
     }
-    inferences_.push_back(std::move(inference));
 }
 
+// What a value gives for a parameter type is found once for each state.
 void Walker::continue_generic_call(const ExprWork& work, const Call& call) {
     Inference& inference = inferences_.back();
     const Callee& callee = calls_.back();
+    if (!inference.arranged) {
+        arrange_generic_call(work, call, inference, callee);
+        return;
+    }
     const auto arguments = syntax().list(call.args);
     if (!inference.solution) {
         solve(work, call, inference, callee);
     } else {
         const std::uint32_t last = inference.pending[inference.typed - 1];
-        if (!unify(inference, callee.params[last], type_of(arguments[last]), Side::argument)) {
+        const TypeRef parameter = callee.params[last];
+        const TypeRef value = type_of(arguments[last]);
+        const auto [found, added] = matched_.try_emplace({inference.state, parameter, value});
+        if (added) {
+            const bool fits = unify(inference, parameter, value, Side::argument);
+            if (!inference.added.empty()) {
+                commit(inference);
+            }
+            found->second = Matched{.state = inference.state, .fits = fits};
+        }
+        inference.state = found->second.state;
+        if (!found->second.fits) {
             inference.mismatched = true;
-            report_argument(inference, callee.params[last], arguments[last]);
+            report_argument(inference, parameter, arguments[last]);
         }
     }
     if (inference.typed == inference.pending.size()) {
@@ -396,11 +487,12 @@ void Walker::solve(const ExprWork& work, const Call& call, Inference& inference,
             // A result that does not fit is reported by the place that expects the type.
             static_cast<void>(unify(inference, callee.result, *work.expected, Side::result));
         }
-        solution.bindings = std::exchange(inference.added, {});
-        solution.fixed = static_cast<std::size_t>(std::ranges::count_if(
-            solution.bindings | std::views::values,
-            [this](const Bound& bound) { return kind_of(bound.type) != TypeKind::handed_off; }));
+        // A state of its own even where nothing is bound: what follows from a state is found for
+        // one function, with its parameters of the receiver substituted or not.
+        commit(inference);
+        solution.state = inference.state;
     }
+    inference.state = solution.state;
     inference.solution = solution;
     for (const std::uint32_t position : solution.mismatched) {
         report_argument(inference, callee.params[position], arguments[position]);
@@ -412,23 +504,29 @@ void Walker::solve(const ExprWork& work, const Call& call, Inference& inference,
 // none. Inside a type that has other parts, what is unfixed is left to slice 6.
 std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef parameter,
                                         ExprId argument) {
-    const bool fixed = std::ranges::all_of(mentioned(parameter), [&](TypeRef part) {
-        return !is_own(inference.signature, part) || bound_to(inference, part).has_value();
-    });
-    if (!fixed) {
+    const auto [found, added] = asked_.try_emplace({inference.state, parameter});
+    if (added) {
+        const bool fixed = std::ranges::all_of(mentioned(parameter), [&](TypeRef part) {
+            return !is_own(inference.signature, part) || bound_to(inference, part).has_value();
+        });
+        found->second =
+            Asked{.fixed = fixed, .type = substitute(inference, parameter, Unbound::handed_off)};
+    }
+    if (!found->second.fixed) {
         const Source source = source_of(ExprRef{.module = body_.module, .expr = argument});
         if (source != Source::context || is_own(inference.signature, parameter)) {
             return std::nullopt;
         }
     }
-    return substitute(inference, parameter, Unbound::handed_off);
+    return found->second.type;
 }
 
 void Walker::report_argument(const Inference& inference, TypeRef parameter, ExprId argument) {
-    report(kTypeMismatch, span_of(argument),
-           std::format("expected `{}`, found `{}`",
-                       spell(substitute(inference, parameter, Unbound::kept)),
-                       spell(type_of(argument))));
+    const auto [found, added] = reported_.try_emplace({inference.state, parameter});
+    if (added) {
+        found->second = substitute(inference, parameter, Unbound::kept);
+    }
+    report_mismatch(kTypeMismatch, span_of(argument), found->second, type_of(argument));
 }
 
 void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
@@ -442,34 +540,8 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
                     span_of(arguments[at]), kTypeMismatch);
         }
     }
-    TypeRef result = generic_result(inference, callee.result);
-    // Name resolution cannot name a method of a receiver whose type it does not know, so nothing
-    // takes a call of one for a literal. Where only literals fix its result and nothing expects a
-    // type, their default is not set against an operand or given to a binding.
-    // The search starts from what the literals bound: the parameters of the result are as many as
-    // the signature is long, at every call.
-    const bool by_literals =
-        std::ranges::any_of(inference.added | std::views::keys, [&signature](TypeRef part) {
-            return std::ranges::binary_search(signature.in_result, part);
-        });
-    if (!work.expected && by_literals && kind_of(result) != TypeKind::error &&
-        source_of({.module = body_.module, .expr = work.expr}) == Source::itself) {
-        hand_off(span_of(work.expr), HandoffReason::generic_literal);
-        result = of(TypeKind::handed_off);
-    }
-    set_type(work.expr, result);
-
-    const Solution& solution = inference.solution->get();
-    std::size_t fixed = solution.fixed;
-    for (const auto& [parameter, bound] : inference.added) {
-        const auto solved = solution.bindings.find(parameter);
-        const bool counted = solved != solution.bindings.end() &&
-                             kind_of(solved->second.type) != TypeKind::handed_off;
-        if (!counted && kind_of(bound.type) != TypeKind::handed_off) {
-            ++fixed;
-        }
-    }
-    if (fixed < signature.own.size()) {
+    set_type(work.expr, generic_result(inference, callee.result));
+    if (states_[inference.state].fixed < signature.own.size()) {
         hand_off(span_of(work.expr), HandoffReason::unfixed_parameter);
     }
     calls_.pop_back();
@@ -483,24 +555,20 @@ TypeRef Walker::generic_result(Inference& inference, TypeRef declared) {
         return declared;
     }
     const GenericSignature& signature = inference.signature;
-    Solution& solution = inference.solution->get();
+    const Solution& solution = inference.solution->get();
     if (!signature.in_result.empty() && (inference.mismatched || !solution.mismatched.empty())) {
         return of(TypeKind::error);
     }
-    std::vector<std::pair<TypeRef, TypeRef>> key;
-    for (const auto& [parameter, bound] : inference.added) {
-        key.emplace_back(parameter, bound.type);
-    }
-    const auto [at, added] = solution.results.try_emplace(std::move(key));
+    const auto [found, added] = results_.try_emplace(inference.state);
     if (added) {
         const bool failed = std::ranges::any_of(signature.in_result, [&](TypeRef part) {
             const std::optional<Bound> bound = bound_to(inference, part);
             return bound && kind_of(bound->type) == TypeKind::error;
         });
-        at->second =
+        found->second =
             failed ? of(TypeKind::error) : substitute(inference, declared, Unbound::handed_off);
     }
-    return at->second;
+    return found->second;
 }
 
 }  // namespace nex::analysis::detail

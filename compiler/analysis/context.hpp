@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -64,6 +65,8 @@ inline constexpr std::array<BuiltinShape, 24> kBuiltinShapes{{
 struct Report {
     names::ModuleId module;
     Diagnostic diagnostic;
+    // A message of Context::mismatches, which the diagnostic takes if it is kept.
+    std::optional<std::reference_wrapper<const std::string>> shared{};
 };
 
 // It refers to the map, the package and the resolution, which must outlive it.
@@ -76,6 +79,8 @@ struct Context {
     Analysis result;
     DeclaredTypes declared;
     std::vector<Report> reports;  // in the order found
+    // Each "expected `A`, found `B`" by the two types: many reports say the same one.
+    std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches{};
 };
 
 // A context whose result has an empty table for each module.
@@ -104,6 +109,11 @@ struct Context {
 // An error at a span of a module. One at a signature place rejects the signatures.
 void report(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
             std::string message, Placement placement = Placement::other);
+
+// The same for a message that other reports have too, which is copied only into those that are
+// kept.
+void report_shared(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
+                   const std::string& message);
 
 // Moves the reports into the result, ordered by module and begin offset (then the order found) and
 // limited as Options says, with one NX0105 note at the first one left out. Orders the handoffs.

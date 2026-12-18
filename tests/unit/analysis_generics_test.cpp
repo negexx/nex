@@ -136,6 +136,33 @@ TEST(AnalysisGenerics, ThenByLiteralsAsAnyLiteral) {
         kGenerics);
 }
 
+// What is found for one call is used again only for one that gives the same types, and every call
+// that is wrong is reported.
+TEST(AnalysisGenerics, CallsOfOneFunctionDoNotAffectEachOther) {
+    EXPECT_EQ(type_errors("fn second<A, B>(a: A, b: B) -> B { return b }\n"
+                          "fn pick<T>(a: T, b: T) -> T { return a }\n"
+                          "fn unwrap<T>(x: Option<T>) {}\n"
+                          "fn f(x: u8, y: u16) {\n"
+                          "    _ = pick(x, 1) == x\n"
+                          "    _ = pick(y, 300) == y\n"
+                          "    _ = pick(x, 300)\n"  // line 7
+                          "    _ = second(x, 1) == y\n"
+                          "    _ = second(y, 1) == x\n"
+                          "    _ = second(x, true) == true\n"
+                          "    _ = second(x, 1) == true\n"  // line 11
+                          "    unwrap(3)\n"
+                          "    unwrap(3)\n"
+                          "    unwrap(.none)\n"
+                          "    unwrap(.some(x))\n"
+                          "    unwrap(3)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0403", "main", 7},
+                                     {"NX0401", "main", 11},
+                                     {"NX0401", "main", 12},
+                                     {"NX0401", "main", 13},
+                                     {"NX0401", "main", 16}}));
+}
+
 TEST(AnalysisGenerics, AnOperandBesideAGenericCall) {
     expect_rows(
         {
@@ -150,30 +177,68 @@ TEST(AnalysisGenerics, AnOperandBesideAGenericCall) {
         kGenerics);
 }
 
-// Name resolution cannot name a method of the result of a generic call, so nothing takes a call of
-// one for a literal. What only its literals fix is handed off, and not set against anything.
-TEST(AnalysisGenerics, LiteralsOfAMethodThatNameResolutionCannotNameAreHandedOff) {
+// Name resolution cannot name a method of the result of a generic call, nor of a local that has
+// its type from one. The checker knows the receiver, and the call is inferred as any other.
+TEST(AnalysisGenerics, AMethodThatNameResolutionCannotNameIsInferredAsAnyOther) {
     const std::string declarations{"struct W {\n"
                                    "    x: u8\n"
                                    "    fn one<U>(a: U) -> U { return a }\n"
                                    "}\n"
-                                   "fn id<T>(x: T) -> T { return x }\n"};
-    const auto body = [&declarations](std::string_view statement) {
-        return std::format("{}fn f(a: u8) {{\n    {}\n}}\n", declarations, statement);
+                                   "struct P { w: W }\n"
+                                   "fn id<T>(x: T) -> T { return x }\n"
+                                   "const kept = id(W { x: 1 })\n"};
+    const auto body = [&declarations](std::string_view statements) {
+        return std::format("{}fn f(a: u8) {{\n    let w = id(W {{ x: 1 }})\n"
+                           "    let p = id(P {{ w: W {{ x: 1 }} }})\n{}\n}}\n",
+                           declarations, statements);
     };
-    for (const std::string_view statement :
-         {"_ = id(W { x: 1 }).one(1) == a", "let v: u8 = id(W { x: 1 }).one(1) + 1",
-          "let y = id(W { x: 1 }).one(1)"}) {
-        SCOPED_TRACE(statement);
-        expect_handoffs(body(statement), {HandoffReason::generic_literal});
+    for (const std::string_view receiver :
+         {"w", "id(W { x: 1 })", "p.w", "id(P { w: W { x: 1 } }).w", "kept",
+          "id(id(W { x: 1 }).one(W { x: 1 }))", "(w)"}) {
+        SCOPED_TRACE(receiver);
+        const std::string call = std::format("{}.one(1)", receiver);
+        // The literal gives way to the other operand, the expected type or nothing (R1).
+        expect_handoffs(body(std::format("_ = {0} == a\n_ = a == {0}\nlet v: u8 = {0} + 1\n"
+                                         "let u: u8 = 1 + {0}\n_ = {0}\nprint({0})\n"
+                                         "for i in {0}..a {{}}",
+                                         call)),
+                        {});
+        for (const std::string_view statement : {"let y = {}", "var y = {} + 1"}) {
+            const std::string text = body(std::vformat(statement, std::make_format_args(call)));
+            SCOPED_TRACE(text);
+            const Typed typed = type_check({{.path = "main", .text = text}});
+            ASSERT_EQ(reported(typed).size(), 1U);
+            EXPECT_EQ(reported(typed).front().code, "NX0405");
+        }
     }
-    // The expected type, or a typed argument, fixes it.
-    for (const std::string_view statement :
-         {"_ = a == id(W { x: 1 }).one(1)", "let v: u8 = id(W { x: 1 }).one(1)",
-          "_ = id(W { x: 1 }).one(a) == a"}) {
-        SCOPED_TRACE(statement);
-        expect_handoffs(body(statement), {});
-    }
+    // expect is a name of test blocks only.
+    expect_handoffs(declarations + "test \"t\" {\n    let w = id(W { x: 1 })\n"
+                                   "    expect.equal(w.one(1), w.x)\n"
+                                   "    expect.equal(id(W { x: 1 }).one(1), w.x)\n}\n",
+                    {});
+}
+
+// A constant of another module is typed there before anything is asked of its initializer, so the
+// order of the modules does not matter.
+TEST(AnalysisGenerics, AConstantOfAModuleThatIsCheckedLaterIsInferredTheSameWay) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "import z.{kept}\nfn f(a: u8) {\n    _ = kept == a\n    _ = a == kept\n}\n"},
+         {.path = "z",
+          .text = "pub struct W {\n    x: u8\n    pub fn one<U>(a: U) -> U { return a }\n}\n"
+                  "fn id<T>(x: T) -> T { return x }\n"
+                  "pub const kept = id(W { x: 1 }).one(1)\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+}
+
+// Constants that name each other through such receivers: a receiver that is waited for is typed
+// once, so each of the two calls of make is handed off once.
+TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
+    expect_handoffs("struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
+                    "fn make<T, U, V>(t: T, u: U) -> U { return u }\n"
+                    "const a = make(b, W { x: 1 }).one(1)\n"
+                    "const b = make(a, W { x: 1 }).one(1)\n",
+                    {HandoffReason::unfixed_parameter, HandoffReason::unfixed_parameter});
 }
 
 TEST(AnalysisGenerics, AWrongCallIsOneMistake) {
