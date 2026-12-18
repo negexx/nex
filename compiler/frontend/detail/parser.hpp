@@ -244,7 +244,7 @@ private:
         return cursor_.eof_index() == cursor_.index() || ends_body_at_start();
     }
 
-    // Defined in parser.cpp.
+    // Defined in parser_items.cpp.
     [[nodiscard]] Parsed<DeclId> parse_item();
     [[nodiscard]] Parsed<DeclId> parse_plain_item(const Token& first);
     [[nodiscard]] Parsed<DeclId> parse_import(std::uint32_t begin, bool pub);
@@ -270,6 +270,8 @@ private:
     [[nodiscard]] Parsed<Attribute> parse_attribute();
     [[nodiscard]] Parsed<AttrArgListId> parse_attribute_arguments();
     [[nodiscard]] Parsed<AttrArg> parse_attribute_argument();
+
+    // Defined in parser.cpp.
     [[nodiscard]] Parsed<TypeHead> parse_type_head();
 
     // Consumes the separator of a list that is written as list_sep, a comma or a line break, and
