@@ -46,9 +46,9 @@
 // begins at the = that is left.
 #pragma once
 
-#include "frontend/detail/syntax_declarations.hpp"
-#include "frontend/detail/syntax_ids.hpp"
-#include "frontend/detail/syntax_nodes.hpp"
+#include "frontend/detail/syntax_declarations.hpp"  // IWYU pragma: export
+#include "frontend/detail/syntax_ids.hpp"           // IWYU pragma: export
+#include "frontend/detail/syntax_nodes.hpp"         // IWYU pragma: export
 #include "frontend/list_view.hpp"
 #include "frontend/tree_storage.hpp"
 #include "support/source_map.hpp"

@@ -1,12 +1,16 @@
 #include "frontend/parser.hpp"
 
 #include "frontend/detail/parser.hpp"
-#include "frontend/detail/parser_expressions.hpp"
-#include "frontend/detail/parser_items.hpp"
-#include "frontend/detail/parser_members.hpp"
-#include "frontend/detail/parser_patterns.hpp"
-#include "frontend/detail/parser_statements.hpp"
-#include "frontend/detail/parser_types.hpp"
+// The six area headers hold the definitions of the parser's members, which detail/parser.hpp
+// only declares: without them the program does not link. No name in this file comes from them,
+// so each is kept by hand.
+#include "frontend/detail/parser_expressions.hpp"  // IWYU pragma: keep
+#include "frontend/detail/parser_items.hpp"        // IWYU pragma: keep
+#include "frontend/detail/parser_members.hpp"      // IWYU pragma: keep
+#include "frontend/detail/parser_patterns.hpp"     // IWYU pragma: keep
+#include "frontend/detail/parser_state.hpp"
+#include "frontend/detail/parser_statements.hpp"  // IWYU pragma: keep
+#include "frontend/detail/parser_types.hpp"       // IWYU pragma: keep
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser_depth.hpp"

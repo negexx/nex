@@ -409,16 +409,17 @@ struct Nesting {
     bool opened = false;
     // A ";" before the body opens, outside parentheses: the signature is a declaration.
     bool declaration = false;
-
-    void read(char character) noexcept {
-        braces += character == '{' ? 1 : 0;
-        braces -= character == '}' ? 1 : 0;
-        parentheses += character == '(' ? 1 : 0;
-        parentheses -= character == ')' ? 1 : 0;
-        declaration = declaration || (!opened && parentheses == 0 && character == ';');
-        opened = opened || (parentheses == 0 && character == '{');
-    }
 };
+
+void read(Nesting& nesting, char character) noexcept {
+    nesting.braces += character == '{' ? 1 : 0;
+    nesting.braces -= character == '}' ? 1 : 0;
+    nesting.parentheses += character == '(' ? 1 : 0;
+    nesting.parentheses -= character == ')' ? 1 : 0;
+    nesting.declaration =
+        nesting.declaration || (!nesting.opened && nesting.parentheses == 0 && character == ';');
+    nesting.opened = nesting.opened || (nesting.parentheses == 0 && character == '{');
+}
 
 // Sets the last line of the body of the function: where the braces that it opened are closed.
 void find_body_end(std::span<const Parts> lines, Function& function,
@@ -426,7 +427,7 @@ void find_body_end(std::span<const Parts> lines, Function& function,
     Nesting nesting;
     for (std::size_t index = function.line - 1; index < lines.size(); ++index) {
         for (const char character : lines[index].code) {
-            nesting.read(character);
+            read(nesting, character);
             if (nesting.declaration) {
                 problems.push_back(
                     std::format("{} ({}): the suppression is on a declaration, not on a body",
@@ -914,20 +915,32 @@ TEST(DepthInventory, TheScanSeesTheSuppressionsAndTheGuardsThatAreThere) {
     return found;
 }
 
-TEST(DepthInventory, TheParserHasNoneOfTheConstructsTheScanCannotSee) {
-    // The calls and the lines that the scan is blind to: no lambda, no macro, no std::function, no
-    // block comment, no suppression with no check list. (A function pointer is not looked for: the
-    // call check would read the call through it as a call to nothing.)
+// The lines of the parser's files that the scan cannot see, and the files that cannot be read.
+[[nodiscard]] std::vector<std::string> blind_lines_of_the_parser() {
+    std::vector<std::string> found;
     for (const std::span<const std::string_view> files :
          {std::span<const std::string_view>{kGrammarFiles},
           std::span<const std::string_view>{kRecoveryFiles}}) {
         const std::optional<std::vector<Source>> sources = read_sources(files);
-        ASSERT_TRUE(sources.has_value());
+        if (!sources.has_value()) {
+            found.emplace_back("a file of the parser cannot be read");
+            continue;
+        }
         for (const Source& source : *sources) {
-            const std::vector<std::string> found = blind_lines_of(source.text);
-            EXPECT_TRUE(found.empty()) << source.name << '\n' << listing(found);
+            for (const std::string& line : blind_lines_of(source.text)) {
+                found.push_back(std::format("{}: {}", source.name, line));
+            }
         }
     }
+    return found;
+}
+
+TEST(DepthInventory, TheParserHasNoneOfTheConstructsTheScanCannotSee) {
+    // The calls and the lines that the scan is blind to: no lambda, no macro, no std::function, no
+    // block comment, no suppression with no check list. (A function pointer is not looked for: the
+    // call check would read the call through it as a call to nothing.)
+    const std::vector<std::string> found = blind_lines_of_the_parser();
+    EXPECT_TRUE(found.empty()) << listing(found);
     // The helpers see what they are for.
     EXPECT_EQ(blind_constructs_in("    auto f = [&] { return 1; };").size(), 1U);
     EXPECT_TRUE(blind_constructs_in("    // a [&] in a comment").empty());
@@ -1006,6 +1019,9 @@ TEST(DepthInventory, NoOtherFileOfTheCompilerOrTheToolsHoldsASuppressionOrAGuard
     }
     EXPECT_TRUE(traces.empty()) << listing(traces);
     EXPECT_GT(files, 15U);
+}
+
+TEST(DepthInventory, OnlyTheListedPathsMayHoldRecursion) {
     EXPECT_TRUE(may_recurse("compiler/frontend/parser.cpp"));
     EXPECT_FALSE(may_recurse("compiler/frontend/parser_recovery.cpp"));
     EXPECT_FALSE(may_recurse("compiler/frontend/detail/parser.cpp"));

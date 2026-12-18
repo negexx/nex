@@ -120,6 +120,9 @@ Amended by the user on 18 December 2026: two suppressions of
 `misc-anonymous-namespace-in-header` are allowed, one in `detail/parser.hpp` and one
 in `detail/parser_state.hpp`, so that the parser stays private to `parser.cpp`.
 With external linkage it was confirmed slower.
+Amended by the user on 18 December 2026: `parser.cpp` may also mark its six area
+includes `IWYU pragma: keep`, with the reason above them. They hold the member
+definitions and the file names nothing from them. Every check stays enabled.
 Leave support, the reference, corpus and diagnostic codes untouched.
 
 - Use the same input paths, working directory and bytes for both executables.
