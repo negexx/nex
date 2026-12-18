@@ -60,6 +60,9 @@ enum class TypeKind : std::uint8_t {
     generic_param,
 };
 
+// The most bytes of a type that spell writes before it cuts the text with "...".
+inline constexpr std::size_t kMaxSpelledLength = 200;
+
 // An index into a TypeTable.
 struct TypeRef {
     std::uint32_t index{};
@@ -84,7 +87,8 @@ public:
     TypeRef of(TypeKind kind);
     // The reference stays valid for as long as the table.
     [[nodiscard]] const TypeData& get(TypeRef type) const noexcept;
-    // As the reference writes it, for messages. Iterative.
+    // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
+    // parts spells each of them again, so the whole text can be exponentially long. Iterative.
     [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
 
 private:

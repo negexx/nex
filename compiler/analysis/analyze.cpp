@@ -2,6 +2,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
+#include "analysis/walker.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
@@ -18,6 +19,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
     // comptime assert is checked.
     if (!context.result.signatures_rejected) {
         detail::declare_constant_types(context);
+        detail::Walker{context}.check_package();
     }
     return detail::finish(std::move(context));
 }

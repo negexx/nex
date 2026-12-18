@@ -4,9 +4,15 @@
 # root compiler/.
 add_library(nex_analysis STATIC
     analyze.cpp
+    calls.cpp
     context.cpp
     declarations.cpp
+    expressions.cpp
     integer.cpp
-    types.cpp)
+    literals.cpp
+    sources.cpp
+    statements.cpp
+    types.cpp
+    walker.cpp)
 target_include_directories(nex_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_analysis PUBLIC nex_names nex_frontend nex_support nex_options)

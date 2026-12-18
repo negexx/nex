@@ -58,7 +58,7 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
     // A type to spell, or text to add. What is pushed last is taken first, so the parts of a type
     // are pushed from the end.
     std::vector<std::variant<TypeRef, std::string>> work{type};
-    while (!work.empty()) {
+    while (!work.empty() && spelled.size() <= kMaxSpelledLength) {
         const std::variant<TypeRef, std::string> next = std::move(work.back());
         work.pop_back();
         if (const auto* text = std::get_if<std::string>(&next)) {
@@ -88,6 +88,11 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
             work.emplace_back(std::string{", "});
         }
         work.pop_back();  // no separator before the first argument
+    }
+    if (spelled.size() > kMaxSpelledLength) {
+        constexpr std::string_view kCut{"..."};
+        spelled.resize(kMaxSpelledLength - kCut.size());
+        spelled += kCut;
     }
     return spelled;
 }

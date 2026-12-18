@@ -52,6 +52,11 @@ endfunction()
 # The declarations and the exact integers of the checker (slice 5, task 3).
 nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
 nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
+# The expression engine (slice 5, task 4). A sum and a chain of constants have 100,000 terms, so it
+# is slow.
+set(nex_frontend_test_labels slow)
+nex_add_analysis_test(analysis_expressions_test analysis_expressions_test.cpp)
+unset(nex_frontend_test_labels)
 
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)
