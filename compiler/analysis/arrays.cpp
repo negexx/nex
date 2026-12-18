@@ -17,7 +17,6 @@
 #include <limits>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <tuple>
 #include <variant>
@@ -153,14 +152,17 @@ void Walker::push_elements(std::span<const ArrayElement> elements, TypeRef eleme
     }
 }
 
-// The steps: 1 finishes a literal whose element was known from the start, 2 follows the element
-// that leads, and 3 finishes that one.
+// The steps: 1 finishes a literal whose element was known from the start or comes from literals, 2
+// follows the element that leads, and 3 finishes that one. An array of any length is not the type
+// of an element, so where one is asked for the elements give the type as where nothing is asked,
+// and each of them that leads is asked for it.
 void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
     const std::span<const ArrayElement> elements = syntax().list(literal.elements);
     std::optional<TypeRef> element = expected_element(work.expected);
+    const bool given = element && !is_open(*element);
     if (work.step == 0) {
-        if (!element) {
-            if (elements.empty()) {
+        if (!given) {
+            if (!element && elements.empty()) {
                 report(kCannotInfer, span_of(work.expr),
                        "`[]` needs an expected array or view type");
                 set_type(work.expr, of(TypeKind::error));
@@ -177,20 +179,20 @@ void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
             if (const std::optional<ArrayElement> lead = lead_element(elements)) {
                 work_.emplace_back(
                     ExprWork{.expr = work.expr, .step = 2, .expected = work.expected});
-                push(lead->value);
+                push(lead->value,
+                     element && lead->spread ? std::optional{any_length(*element)} : element);
                 return;
             }
-            element = literal_element(elements);
+            if (!element) {
+                element = literal_element(elements);
+            }
         }
         resume(work);
         push_elements(elements, *element);
         return;
     }
-    if (!element) {
-        const std::optional<ArrayElement> lead = lead_element(elements);
-        if (!lead) {
-            element = literal_element(elements);
-        } else {
+    if (!given) {
+        if (const std::optional<ArrayElement> lead = lead_element(elements)) {
             element = type_of(lead->value);
             const TypeKind kind = kind_of(*element);
             if (lead->spread && kind == TypeKind::array) {
@@ -198,6 +200,8 @@ void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
             } else if (lead->spread && !is_unknown(kind)) {
                 element = of(TypeKind::error);  // no array, which array_of reports
             }
+        } else if (!element) {
+            element = literal_element(elements);
         }
     }
     if (work.step == 2) {
@@ -206,6 +210,10 @@ void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
         return;
     }
     set_type(work.expr, array_of(work.expr, elements, *element));
+}
+
+bool Walker::is_open(TypeRef type) const noexcept {
+    return context_.get().result.types.openness(type) != Openness::closed;
 }
 
 // R5: a spread takes a fixed array and adds its length. The length of a literal does not depend on
@@ -219,6 +227,18 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         overflowed = overflowed || more > std::numeric_limits<std::uint64_t>::max() - length;
         length += more;
     };
+    // Where an array of any length is still asked for, no element is a literal of literals, so
+    // the first one gives the type that the others are checked against.
+    if (is_open(element)) {
+        if (elements.empty()) {
+            report(kCannotInfer, span_of(literal), "`[]` needs an expected array or view type");
+            return of(TypeKind::error);
+        }
+        element = type_of(elements.front().value);
+        if (elements.front().spread && kind_of(element) == TypeKind::array) {
+            element = data_of(element).arguments.front();
+        }
+    }
     for (const ArrayElement each : elements) {
         const TypeRef type = type_of(each.value);
         if (!each.spread) {
@@ -229,12 +249,8 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         const TypeData& data = data_of(type);
         if (data.kind == TypeKind::array) {
             require(data.arguments.front(), element, span_of(each.value), kTypeMismatch);
-            if (data.length) {
-                add(*data.length);
-            } else {
-                counted = false;
-                hand_off(span_of(each.value), HandoffReason::unfixed_parameter);
-            }
+            // No expression has an array of any length.
+            add(data.length.value_or(0));
         } else if (data.kind == TypeKind::handed_off) {
             counted = false;
         } else {
@@ -276,9 +292,16 @@ void Walker::expression(const ExprWork& work, const Index& index) {
         std::optional<TypeRef> base;
         if (work.expected && !synthesizes(index.base)) {
             const TypeKind kind = kind_of(*work.expected);
-            if (subscript.is_range && is_view_kind(kind)) {
-                base = any_length(data_of(*work.expected).arguments.front());
-            } else if (!subscript.is_range && !is_view_kind(kind) && kind != TypeKind::void_type) {
+            if (subscript.is_range) {
+                if (is_view_kind(kind)) {
+                    base = any_length(data_of(*work.expected).arguments.front());
+                } else if (is_open(*work.expected)) {
+                    base = work.expected;  // a range of arrays of any length is one of them
+                }
+            } else if (is_view_kind(kind)) {
+                // A view is formed from an array of the elements.
+                base = any_length(any_length(data_of(*work.expected).arguments.front()));
+            } else if (kind != TypeKind::void_type) {
                 base = any_length(*work.expected);
             }
         }
@@ -398,20 +421,22 @@ std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
 
 // ----- Copy types -----
 
+// What is found is kept for every part, so that a type is looked at once however many types hold
+// it.
 bool Walker::is_copy(TypeRef type) {
-    const auto [known, added] = copy_.try_emplace(type, true);
-    if (!added) {
-        return known->second;
+    if (const auto found = copy_.find(type); found != copy_.end()) {
+        return found->second;  // before the stack, which allocates
     }
     std::vector<TypeRef> stack{type};
-    std::set<TypeRef> seen;  // a type shares its parts
-    while (known->second && !stack.empty()) {
-        const TypeRef part = stack.back();
-        stack.pop_back();
-        if (!seen.insert(part).second) {
+    while (!stack.empty()) {
+        const TypeRef at = stack.back();
+        if (copy_.contains(at)) {
+            stack.pop_back();
             continue;
         }
-        const TypeData& data = data_of(part);
+        const TypeData& data = data_of(at);
+        bool copy = true;
+        bool waits = false;
         switch (data.kind) {
             case TypeKind::view_mut:
             case TypeKind::array:
@@ -419,20 +444,31 @@ bool Walker::is_copy(TypeRef type) {
             case TypeKind::string:
             case TypeKind::file:
             case TypeKind::structure:  // no struct is Copy until @derive(Copy) exists
-                known->second = false;
+                copy = false;
                 break;
             case TypeKind::enumeration:
-                known->second = data.symbol && payload_free(*data.symbol);
+                copy = data.symbol && payload_free(*data.symbol);
                 break;
             case TypeKind::option:
             case TypeKind::result:
-                stack.insert(stack.end(), data.arguments.begin(), data.arguments.end());
+                for (const TypeRef part : data.arguments) {
+                    if (const auto found = copy_.find(part); found != copy_.end()) {
+                        copy = copy && found->second;
+                    } else {
+                        stack.push_back(part);
+                        waits = true;
+                    }
+                }
                 break;
             default:
                 break;  // the scalars, void, str, View, the error types and what is not known
         }
+        if (!waits) {
+            copy_.emplace(at, copy);
+            stack.pop_back();
+        }
     }
-    return known->second;
+    return copy_.at(type);
 }
 
 void Walker::require_copy_element(TypeRef receiver, ExprId call) {

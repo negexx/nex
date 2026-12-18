@@ -79,6 +79,10 @@ struct TypeData {
     friend auto operator<=>(const TypeData&, const TypeData&) = default;
 };
 
+// Whether a type names an array of any length, which only an expected type does: a literal that
+// is indexed or spread is asked for one. hint: arrays and views alone lead to it.
+enum class Openness : std::uint8_t { closed, hint, mixed };
+
 // The interner. Numbers are given in the order of the first interning.
 class TypeTable {
 public:
@@ -87,6 +91,10 @@ public:
     TypeRef of(TypeKind kind);
     // The reference stays valid for as long as the table.
     [[nodiscard]] const TypeData& get(TypeRef type) const noexcept;
+
+    // Found when the type is interned.
+    [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
+
     // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
     // parts spells each of them again, so the whole text can be exponentially long. Iterative.
     [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
@@ -95,6 +103,7 @@ private:
     // A deque, so that interning a type invalidates no reference that get has given.
     std::deque<TypeData> types_;
     std::map<TypeData, TypeRef> refs_;
+    std::vector<Openness> openness_;  // by TypeRef
 };
 
 struct ExprInfo {

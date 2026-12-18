@@ -9,6 +9,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,12 +39,29 @@ namespace {
     return found == detail::kBuiltinShapes.end() ? std::string_view{} : found->name;
 }
 
+// An array or a view passes on what its element is. Another type with an array of any length among
+// its arguments is mixed.
+[[nodiscard]] Openness openness_of(const TypeData& data, std::span<const Openness> known) {
+    const auto of = [known](TypeRef part) { return known[part.index]; };
+    if (data.kind == TypeKind::array || data.kind == TypeKind::view ||
+        data.kind == TypeKind::view_mut) {
+        const Openness element = of(data.arguments.front());
+        const bool any_length = data.kind == TypeKind::array && !data.length;
+        return any_length && element == Openness::closed ? Openness::hint : element;
+    }
+    return std::ranges::all_of(data.arguments,
+                               [&of](TypeRef part) { return of(part) == Openness::closed; })
+               ? Openness::closed
+               : Openness::mixed;
+}
+
 }  // namespace
 
 TypeRef TypeTable::intern(TypeData data) {
     const TypeRef next{.index = static_cast<std::uint32_t>(types_.size())};
     const auto [at, added] = refs_.try_emplace(data, next);
     if (added) {
+        openness_.push_back(openness_of(data, openness_));
         types_.push_back(std::move(data));
     }
     return at->second;

@@ -291,4 +291,14 @@ TEST(AnalysisScaling, ManyGetsOfALongElement) {
               std::vector<Reported>{});
 }
 
+// A chain of types asked for one by one: what is found of a part is kept, not only of the whole.
+TEST(AnalysisScaling, ManyGetsOfManyElementTypes) {
+    std::string functions;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(functions),
+                       "fn g{0}(v: View<A{0}>) {{\n    _ = v.get(0)\n}}\n", at);
+    }
+    EXPECT_EQ(type_errors(long_type() + functions), std::vector<Reported>{});
+}
+
 }  // namespace

@@ -217,7 +217,7 @@ void Walker::commit(Inference& inference) {
     const std::vector<TypeRef>& own = inference.signature.get().own;
     const int depth = depth_of(own.size());
     const auto known = [this](const Bound& bound) {
-        return kind_of(bound.type) != TypeKind::handed_off;
+        return kind_of(bound.type) != TypeKind::handed_off && !is_open(bound.type);
     };
     BindingState next = states_[inference.state];
     for (const auto& [parameter, bound] : inference.added) {
@@ -239,7 +239,9 @@ bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) 
     const Context& context = context_;
     const bool from_result = side == Side::result;
     const std::optional<Bound> bound = bound_to(into, parameter);
-    if (!bound || (is_unknown(kind_of(bound->type)) && !is_unknown(kind_of(value)))) {
+    // An argument also replaces an array of any length, even with what is not known.
+    if (!bound || (is_unknown(kind_of(bound->type)) && !is_unknown(kind_of(value))) ||
+        (!from_result && is_open(bound->type))) {
         into.added.insert_or_assign(parameter, Bound{.type = value, .tentative = from_result});
         return true;
     }
@@ -322,10 +324,10 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
         const TypeData& data = data_of(at);
         TypeRef made = at;
         if (data.kind == TypeKind::generic_param) {
-            if (const std::optional<Bound> bound = bound_to(from, at)) {
+            const std::optional<Bound> bound = bound_to(from, at);
+            if (bound && (unbound == Unbound::hinted || !is_open(bound->type))) {
                 made = bound->type;
-            } else if (is_own(from.signature, at) ? unbound == Unbound::handed_off
-                                                  : from.substituted) {
+            } else if (is_own(from.signature, at) ? unbound != Unbound::kept : from.substituted) {
                 made = of(TypeKind::handed_off);
             }
         } else if (mentions_generic(at)) {
@@ -502,8 +504,13 @@ std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef para
         const bool fixed = std::ranges::all_of(mentioned(parameter), [&](TypeRef part) {
             return !is_own(inference.signature, part) || bound_to(inference, part).has_value();
         });
-        found->second =
-            Asked{.fixed = fixed, .type = substitute(inference, parameter, Unbound::handed_off)};
+        // An array of any length is asked for only where arrays and views lead to it.
+        TypeRef type = substitute(inference, parameter, Unbound::hinted);
+        const bool misplaced = context_.get().result.types.openness(type) == Openness::mixed;
+        if (misplaced) {
+            type = substitute(inference, parameter, Unbound::handed_off);
+        }
+        found->second = Asked{.fixed = fixed && !misplaced, .type = type};
     }
     if (!found->second.fixed) {
         const Source source = source_of(ExprRef{.module = body_.module, .expr = argument});

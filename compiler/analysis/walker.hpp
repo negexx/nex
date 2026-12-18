@@ -265,8 +265,10 @@ struct Inference {
 // type against the result.
 enum class Side : std::uint8_t { argument, result };
 
-// What substitute writes for a parameter of the function that is not bound.
-enum class Unbound : std::uint8_t { handed_off, kept };
+// What substitute writes for a parameter of the function that is not bound. A binding to an array
+// of any length, which only the expected result gives, stands only for hinted: else it is
+// written as no binding is.
+enum class Unbound : std::uint8_t { handed_off, kept, hinted };
 
 // What a call names: a function, a method or a case with a payload.
 struct Callee {
@@ -452,6 +454,8 @@ private:
     // The type of a literal whose elements are typed, each checked against the element.
     [[nodiscard]] TypeRef array_of(ExprId literal, std::span<const ArrayElement> elements,
                                    TypeRef element);
+    // Whether the type is, or holds, an array of any length, which only an expected type does.
+    [[nodiscard]] bool is_open(TypeRef type) const noexcept;
     // [element; _], an array of any length, which is what a spread is asked for.
     [[nodiscard]] TypeRef any_length(TypeRef element);
     // The type of an index or a range, whose base and bounds are typed.

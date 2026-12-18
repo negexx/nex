@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -541,6 +542,112 @@ TEST(AnalysisArrays, EveryPartHasItsType) {
     for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
         SCOPED_TRACE(index);
         EXPECT_TRUE(expressions[index].has_value());
+    }
+}
+
+constexpr std::string_view kHints{"fn take_view(v: View<u8>) {}\n"
+                                  "fn owned(take v: View<u8>) {}\n"
+                                  "fn id<T>(x: T) -> T { return x }\n"
+                                  "fn first<T>(v: View<T>) -> T { return first(v) }\n"
+                                  "fn pair<T>(x: T, y: T) -> T { return x }\n"
+                                  "fn make<T>() -> T { return make() }\n"
+                                  "struct Box<T> { v: T }\n"
+                                  "fn open<T>(b: Box<T>) -> T { return open(b) }\n"};
+
+// An index of a literal, and a spread, ask for elements of an array of any length. The literals
+// below them take what is asked of the elements, and each array has its own length.
+TEST(AnalysisArrays, WhatAnIndexOrASpreadAsksForReachesNestedLiterals) {
+    expect_rows(
+        {
+            {.statements = "let x: u8 = [[1, 2], [3, 4]][0][1]", .code = ""},
+            // The elements still agree with one another: their lengths differ here.
+            {.statements = "let x: u8 = [[], [[1]]][1][0][0]", .code = "NX0401"},
+            {.statements = "let x: u8 = [..[[], [[1]]][1]][0][0]", .code = "NX0401"},
+            {.statements = "let x: u8 = [[[1]]][0][0][0]", .code = ""},
+            {.statements = "let z: [u8; 3] = [..[[1, 2]][0], 3]", .code = ""},
+            {.statements = "take_view([[1, 2]][0][..])", .code = ""},
+            {.statements = "take_view([[1, 2], [3, 4]][0])", .code = ""},
+            {.statements = "take_view([[1, 2][..]][0])", .code = ""},
+            {.statements = "let v: View<u8> = [[1, 2]][0]", .code = ""},
+            {.statements = "let x: u8 = first([[1, 2]])[0]", .code = ""},
+            {.statements = "_ = [..first([[1, 2]])]", .code = ""},
+            {.statements = "let z: [u8; 2] = [..id([1, 2])]", .code = ""},
+            {.statements = "let x: u8 = pair([[1]], [[2]])[0][0]", .code = ""},
+            {.statements = "let z: [u8; 2] = [..make(), 1]", .code = ""},
+            {.statements = "let x: u8 = pair([[1]], [[2, 3]])[0][0]", .code = "NX0401"},
+            {.statements = "let x: u8 = [[1], [2, 3]][0][0]", .code = "NX0401"},
+            {.statements = "let z: [u8; 3] = [..[[1, 2]][0], 3, 4]", .code = "NX0401"},
+            {.statements = "owned([[1, 2]][0])", .code = "NX0401"},
+            {.statements = "let a: u16 = 1\nlet x: u8 = [[a]][0][0]", .code = "NX0401"},
+            {.statements = "let x: u8 = [[1, 300]][0][0]", .code = "NX0403"},
+            {.statements = "let x: u8 = [1, 2][0][0]", .code = "NX0404"},
+            {.statements = "let x: u8 = [][0][0]", .code = "NX0405"},
+            {.statements = "let x: u8 = [[]][0][0]", .code = "NX0406"},
+        },
+        kHints);
+}
+
+// The array of any length is only asked for: no message names it and no expression has it.
+TEST(AnalysisArrays, AnArrayOfAnyLengthIsNeverATypeOfTheProgram) {
+    constexpr std::array kStatements{
+        "let x: u8 = [[1, 2], [3, 4]][0][1]",
+        "let z: [u8; 3] = [..[[1, 2]][0], 3, 4]",
+        "let z: [u8; 2] = [..make(), 1]",
+        "_ = [..make(), 1]",
+        "let z: [u8; 2] = [..id(make())]",
+        "let x: u8 = first([[1, 2]])[0]",
+        "let z: [u8; 1] = [..open(Box { v: [1] })]",
+        "let x: u8 = [true][0][0]",
+        "let x: u8 = [.none][0][0]",
+        "let x: u8 = [id(.none)][0][0]",
+        "let x: u8 = first(true)[0]",
+        "let z: [u8; 2] = [..first([make()])]",
+    };
+    for (const std::string_view statements : kStatements) {
+        SCOPED_TRACE(statements);
+        const Typed typed = type_check(
+            {{.path = "main", .text = std::format("{}fn g() {{\n{}\n}}\n", kHints, statements)}});
+        const auto spelled = [&typed](nex::analysis::TypeRef type) {
+            return typed.analysis.types.spell(type, typed.checked.resolution);
+        };
+        for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
+            EXPECT_FALSE(diagnostic.message.contains("; _]")) << diagnostic.message;
+        }
+        for (const auto& info : typed.analysis.modules.front().expressions) {
+            if (!info) {
+                continue;
+            }
+            EXPECT_FALSE(spelled(info->type).contains("; _]")) << spelled(info->type);
+            if (info->converted) {
+                EXPECT_FALSE(spelled(*info->converted).contains("; _]"));
+                // Nor is a parameter of first, which is all that declares a T here.
+                EXPECT_FALSE(spelled(*info->converted).contains("<T>"));
+            }
+        }
+    }
+}
+
+// The view that an argument forms is recorded without a parameter of what is called: neither one of
+// the function nor one of the type of the receiver.
+TEST(AnalysisArrays, ARecordedViewDoesNotNameAParameterOfTheCallee) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "struct P<A, B> {\n    a: A,\n    b: B\n}\n"
+                                             "struct S<Receiver> {\n"
+                                             "    x: Receiver\n"
+                                             "    fn m<U>(v: View<P<Receiver, U>>) {}\n"
+                                             "}\n"
+                                             "fn of<Callee>(v: View<Callee>) {}\n"
+                                             "fn make<A>() -> P<A, u8> { return make() }\n"
+                                             "fn f(s: S<u16>) {\n"
+                                             "    of([])\n"
+                                             "    let p = make()\n"
+                                             "    s.m([p])\n"
+                                             "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    const std::vector<std::string> views = converted(typed);
+    EXPECT_EQ(views.size(), 2U);
+    for (const std::string& view : views) {
+        EXPECT_FALSE(view.contains("Callee") || view.contains("Receiver")) << view;
     }
 }
 
