@@ -308,14 +308,14 @@ private:
                                          std::span<const TypeId> type_args);
     [[nodiscard]] Parsed<TypeId> finish_array_type(std::uint32_t begin, TypeId element);
 
-    // Defined in parser.cpp.
+    // Defined in parser_expressions.cpp.
     [[nodiscard]] Parsed<ExprId> parse_expression(StructLiterals literals);
     [[nodiscard]] Parsed<ExprId> parse_binary(StructLiterals literals);
 
     // What the loop of parse_binary does next, after an operand.
     enum class BinaryStep : std::uint8_t { finished, failed, operator_waits, catch_waits };
 
-    // Defined in parser.cpp.
+    // Defined in parser_expressions.cpp.
     [[nodiscard]] BinaryStep binary_step(PendingOperators& pending, ExprId& operand,
                                          bool closed_by_block);
     [[nodiscard]] ExprId combine(const Pending& waiting, ExprId rhs);
@@ -352,6 +352,8 @@ private:
     [[nodiscard]] bool take_comma();
     [[nodiscard]] Parsed<ExprId> finish_array_literal(std::uint32_t begin,
                                                       std::span<const ArrayElement> elements);
+
+    // Defined in parser.cpp.
     [[nodiscard]] Parsed<ExprId> parse_match();
     [[nodiscard]] bool take_arm_separator();
     [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
