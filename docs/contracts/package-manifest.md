@@ -67,16 +67,19 @@ Every file under the source root whose name ends in `.nex` (lower case) is a sou
 
 **Links to directories.** The walk under the source root is the standard library's `recursive_directory_iterator` with its default options, so the result depends on the library the driver was built with. This is what the code does today, and it is not a promise of the contract. Two parts of it are open questions for the owner (E2).
 
+The rows with a junction were observed by running the driver on Windows junctions (made with `mklink /J`, which needs no privilege). The row with a symbolic link was not observed: creating one needs a privilege that the development machine lacks.
+
 | Where the link is | MSVC library (`msvc-*`, `clang-cl-*`) | libstdc++ (`gcc-*`) |
 |---|---|---|
-| A live directory link or junction under the source root | Not entered: no diagnostic, no module | Entered like a directory: its `.nex` files are modules, with the path of the link in their path |
-| A dangling one under the source root | Skipped, unless its name ends in `.nex`: then NX0001 at its path | The walk fails: one NX0001 at the source root, and no module is read |
-| The source root itself, or a folder of the manifest's `source` (`a` and `a/b` for `a/b`), live | Followed: its files are read as the package's, wherever they are, under the path `<path>/<source>/<file>` | The same |
-| The source root, dangling | NX0003 (the source root does not exist, or the directory is not a package) | NX0001 at the source root |
+| A live junction under the source root | Not entered: no diagnostic, no module | Entered like a directory (libstdc++ sees a junction as a directory): its `.nex` files are modules, with the path of the junction in their path |
+| A live directory symbolic link under the source root | Not entered, as `PackageCommand.DirectorySymlinkIsNotFollowed` expects; that test skips where the process may not create links, so it has not run here | Unverified. The test expects "not entered" with every library and has not run |
+| A dangling junction under the source root | Skipped, unless its name ends in `.nex`: then NX0001 at its path | The walk fails: one NX0001 at the source root, and no module is read |
+| The source root itself, or a folder of the manifest's `source` (`a` and `a/b` for `a/b`), a live junction | Followed: its files are read as the package's, wherever they are, under the path `<path>/<source>/<file>` | The same |
+| The source root, a dangling junction | NX0003 (the source root does not exist, or the directory is not a package) | NX0001 at the source root |
 
-Pinned by tests: a dangling `*.nex` link and a dangling `nex.toml` link (`nex_dangling_manifest` and `nex_dangling_source`, junctions, MSVC library builds only, and the two dangling link tests of `PackageCommand`, which skip where the process may not create symbolic links), and a live directory symbolic link under the source root (`PackageCommand.DirectorySymlinkIsNotFollowed`, the same skip). Nothing pins the junction rows of the other cases or the source-root rows: they were observed by running the driver.
+A directory symbolic link as the source root was not tried either. Pinned by tests: a dangling `*.nex` link and a dangling `nex.toml` link (`nex_dangling_manifest` and `nex_dangling_source`, junctions, MSVC library builds only, and the two dangling link tests of `PackageCommand`, which skip where the process may not create symbolic links). Nothing pins the other junction rows or the source-root rows.
 
-Open decision E2. "Directory symbolic links are not followed" holds only for a link under the source root, and only with the MSVC library. The preferred direction, which is not implemented, is to refuse a link used as the source root or as a folder of the `source` path with NX0003 at that path, and to give the walk the same result with every library. Until the owner rules, the table above is the behaviour.
+Open decision E2. "Directory symbolic links are not followed" holds only for a link under the source root, and only with the MSVC library (and, for a symbolic link, only as the unrun test expects). The preferred direction, which is not implemented, is to refuse a link used as the source root or as a folder of the `source` path with NX0003 at that path. Making the walk give the same result with every library is the researcher's recommendation, not a direction the owner has stated. Until the owner rules, the table above is the behaviour.
 
 The module path is the file's path from the source root without `.nex`, with `.` for `/`: `network/http.nex` is module `network.http`. Every segment must be an ASCII identifier that is not a keyword or a reserved word, and not `_`. A file whose path breaks this is NX0306, located at `<path>/<source>/<file>` with no range. Every such file is reported, together with the files that cannot be read, in byte order of their paths, and then the check stops before parsing.
 
