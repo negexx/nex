@@ -67,7 +67,7 @@ struct Request {
 };
 
 // The value of --max-errors: decimal digits only, of a number that std::size_t holds.
-[[nodiscard]] std::optional<std::size_t> count_of(std::string_view text) noexcept {
+[[nodiscard]] constexpr std::optional<std::size_t> count_of(std::string_view text) noexcept {
     std::size_t value = 0;
     const char* const end = std::to_address(text.end());
     const auto [stop, error] = std::from_chars(std::to_address(text.begin()), end, value);
@@ -76,6 +76,8 @@ struct Request {
     }
     return value;
 }
+
+static_assert(count_of("42") == 42U && !count_of("4x") && !count_of(""));
 
 // The value of --emit: the name of a printed form.
 [[nodiscard]] constexpr std::optional<Emit> emit_of(std::string_view text) noexcept {

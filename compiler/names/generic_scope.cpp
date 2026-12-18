@@ -46,7 +46,8 @@ TypeScope GenericScopes::open(TypeScope outer, std::vector<GenericName> declared
                          GenericFrameId{.index = static_cast<std::uint32_t>(frames_.size() - 1)}};
 }
 
-std::optional<SymbolId> GenericScopes::find(const TypeScope& scope, std::string_view name) const {
+std::optional<SymbolId> GenericScopes::find(const TypeScope& scope,
+                                            std::string_view name) const noexcept {
     ++work_.lookups;
     std::optional<GenericFrameId> at = scope.frame;
     while (at) {

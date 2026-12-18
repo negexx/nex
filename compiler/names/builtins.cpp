@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -115,13 +116,14 @@ std::span<const std::string_view> builtin_constraints() noexcept { return kConst
 
 std::span<const std::string_view> builtin_attributes() noexcept { return kAttributes; }
 
-const BuiltinMember* find_builtin_member(std::string_view type, std::string_view member) noexcept {
+std::optional<BuiltinMember> find_builtin_member(std::string_view type,
+                                                 std::string_view member) noexcept {
     const auto found = std::ranges::find(kTypes, type, &BuiltinType::name);
     if (found == kTypes.end()) {
-        return nullptr;
+        return std::nullopt;
     }
     const auto at = std::ranges::find(found->members, member, &BuiltinMember::name);
-    return at == found->members.end() ? nullptr : &*at;
+    return at == found->members.end() ? std::nullopt : std::optional{*at};
 }
 
 }  // namespace nex::names

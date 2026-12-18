@@ -126,8 +126,12 @@ void link_item(Context& context, Imports& imports, const Import& import, SymbolI
                SymbolId binding, Span item) {
     const std::string_view name = spelling(context, item);
     const ModuleMember member = module_member(context, from, name, import.module);
+    // The name is another import binding: the next step of a chain when it can be seen, and the
+    // use of a private import when it cannot.
+    const bool is_import = member.binding && symbol(context.result, *member.binding).kind ==
+                                                 SymbolKind::import_binding;
     if (member.access == Access::found && member.binding) {
-        if (symbol(context.result, *member.binding).kind == SymbolKind::import_binding) {
+        if (is_import) {
             imports.links[binding.index].next = *member.binding;
         } else {
             set_target(context, imports, binding, member.binding);
@@ -135,19 +139,19 @@ void link_item(Context& context, Imports& imports, const Import& import, SymbolI
         return;
     }
     set_target(context, imports, binding, std::nullopt);
-    const Pending missing{.kind = member.binding ? PendingKind::private_module_item
+    // A name that is bound but not visible from here is private. Otherwise the module has none.
+    const Pending refusal{.kind = member.binding ? PendingKind::private_module_item
                                                  : PendingKind::no_module_item,
                           .primary = item,
                           .owner = from,
                           .subject = member.binding.value_or(SymbolId{}),
                           .text = name};
-    if (member.binding &&
-        symbol(context.result, *member.binding).kind == SymbolKind::import_binding) {
+    if (is_import) {
         imports.private_imports.push_back(
-            PrivateImportUse{.module = import.module, .report = missing});
+            PrivateImportUse{.module = import.module, .report = refusal});
         return;
     }
-    report(context, import.module, missing);
+    report(context, import.module, refusal);
 }
 
 // The symbol of the binding at that position of an import, and whether its module's namespace holds

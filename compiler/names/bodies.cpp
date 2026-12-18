@@ -12,6 +12,7 @@
 #include "names/types.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -49,9 +50,9 @@ namespace {
     if (!field.parent) {
         return std::nullopt;
     }
-    const BuiltinMember* member =
+    const std::optional<BuiltinMember> member =
         find_builtin_member(symbol(context.result, *field.parent).name, field.name);
-    if (member == nullptr) {
+    if (!member) {
         return std::nullopt;
     }
     return builtin(context, member->result).transform([](SymbolId result) {
@@ -141,20 +142,21 @@ void set_function_types(Context& context, ModuleId module, FnId fn, const FnInfo
 
 // The body of a function or a method.
 void walk_function(Context& context, BodyFacts& facts, ModuleId module, FnId fn) {
-    const FnInfo* info = fn_info(context, module, fn);
-    if (info == nullptr) {
+    const std::optional<std::reference_wrapper<const FnInfo>> found = fn_info(context, module, fn);
+    if (!found) {
         return;  // a duplicate, which is not resolved
     }
-    set_function_types(context, module, fn, *info);
+    const FnInfo& info = *found;
+    set_function_types(context, module, fn, info);
     BodyWalker walker{context,
                       BodyContext{.module = module,
-                                  .types = info->types,
-                                  .self_type = info->self_type,
-                                  .self_value = info->self_value,
+                                  .types = info.types,
+                                  .self_type = info.self_type,
+                                  .self_value = info.self_value,
                                   .in_test = false,
                                   .placement = Placement::other},
                       facts};
-    walker.bind_parameters(info->params);
+    walker.bind_parameters(info.params);
     const FnBody& body = tree(context, module).fn(fn).body;
     if (const auto* block = std::get_if<StmtId>(&body)) {
         walker.walk_body(*block);

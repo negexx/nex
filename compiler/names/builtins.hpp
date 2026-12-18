@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -41,8 +42,9 @@ struct BuiltinFunction {
 [[nodiscard]] std::span<const std::string_view> builtin_constraints() noexcept;
 // The attributes that the first version knows.
 [[nodiscard]] std::span<const std::string_view> builtin_attributes() noexcept;
-// The field or method of a built-in type, both by name; nullptr when the table has none.
-[[nodiscard]] const BuiltinMember* find_builtin_member(std::string_view type,
-                                                       std::string_view member) noexcept;
+// The field or method of a built-in type, both by name; nullopt when the table has none. A member
+// is a few views and flags, so the result is a copy and keeps no pointer into the table.
+[[nodiscard]] std::optional<BuiltinMember> find_builtin_member(std::string_view type,
+                                                               std::string_view member) noexcept;
 
 }  // namespace nex::names

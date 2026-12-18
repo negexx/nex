@@ -18,7 +18,9 @@
 
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -130,11 +132,14 @@ using Related = std::vector<std::pair<std::string, std::uint64_t>>;
 }
 
 // A function as "<name>(<parameters>)<generics> type=<self type> self=<self symbol>".
-[[nodiscard]] std::string described(const detail::Context& context, const detail::FnInfo* info) {
-    if (info == nullptr) {
+[[nodiscard]] std::string
+described(const detail::Context& context,
+          std::optional<std::reference_wrapper<const detail::FnInfo>> function) {
+    if (!function) {
         return "none";
     }
-    const auto names = [&context](const std::vector<SymbolId>& ids) {
+    const detail::FnInfo& info = *function;
+    const auto names = [&context](std::span<const SymbolId> ids) {
         std::string all;
         for (const SymbolId id : ids) {
             all += all.empty() ? "" : ", ";
@@ -142,11 +147,11 @@ using Related = std::vector<std::pair<std::string, std::uint64_t>>;
         }
         return all;
     };
-    return std::format("{}({})<{}> type={} self={}{}", name_of(context, info->symbol),
-                       names(info->params),
-                       names(context.tables->generic_scopes.declared(info->types)),
-                       name_of(context, info->self_type), name_of(context, info->self_value),
-                       info->self_generic ? " generic" : "");
+    return std::format("{}({})<{}> type={} self={}{}", name_of(context, info.symbol),
+                       names(info.params),
+                       names(context.tables->generic_scopes.declared(info.types)),
+                       name_of(context, info.self_type), name_of(context, info.self_value),
+                       info.self_generic ? " generic" : "");
 }
 
 }  // namespace
@@ -500,8 +505,8 @@ TEST(NamesSignatures, FunctionInformationDescribesAMethodAndAFunction) {
 TEST(NamesSignatures, DuplicateMethodHasNoFunctionInformation) {
     const Checked checked = check_one("struct S {\n    fn f() { }\n    fn f() { }\n}\n");
     const detail::Context context = through_signatures(checked);
-    EXPECT_NE(detail::fn_info(context, ModuleId{}, nex::FnId{.index = 0}), nullptr);
-    EXPECT_EQ(detail::fn_info(context, ModuleId{}, nex::FnId{.index = 1}), nullptr);
+    EXPECT_TRUE(detail::fn_info(context, ModuleId{}, nex::FnId{.index = 0}).has_value());
+    EXPECT_FALSE(detail::fn_info(context, ModuleId{}, nex::FnId{.index = 1}).has_value());
 }
 
 // Impls of an alias with type arguments, of an array, of a plain struct and of an unknown type.

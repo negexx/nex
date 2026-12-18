@@ -61,9 +61,9 @@ struct Callable {
         }
         return Callable{.result = built_in_type(context, function->result), .throws = false};
     }
-    const BuiltinMember* member =
+    const std::optional<BuiltinMember> member =
         find_builtin_member(symbol(context.result, *callee.parent).name, callee.name);
-    if (member == nullptr) {
+    if (!member) {
         return std::nullopt;
     }
     return Callable{.result = built_in_type(context, member->result),
@@ -171,8 +171,9 @@ struct Callable {
 }
 
 // The path at the bottom of what gives an initializer its type: through parentheses, the bases of
-// members, the operands of "?" and the callees of calls.
-[[nodiscard]] const PathExpr* spine_path(const SyntaxTree& syntax, ExprId expr) noexcept {
+// members, the operands of "?" and the callees of calls. A path is one list handle, so it is
+// returned by value.
+[[nodiscard]] std::optional<Path> spine_path(const SyntaxTree& syntax, ExprId expr) noexcept {
     while (true) {
         const ExprData& data = syntax.expr(expr).data;
         if (const auto* paren = std::get_if<Paren>(&data)) {
@@ -183,8 +184,10 @@ struct Callable {
             expr = propagate->operand;
         } else if (const auto* call = std::get_if<Call>(&data)) {
             expr = call->callee;
+        } else if (const auto* path = std::get_if<PathExpr>(&data)) {
+            return path->path;
         } else {
-            return std::get_if<PathExpr>(&data);
+            return std::nullopt;
         }
     }
 }
@@ -245,11 +248,12 @@ struct Constant {
         if (constant.written->type) {
             continue;  // its type is written, so it needs no other constant
         }
-        const PathExpr* path = spine_path(tree(context, constant.module), constant.written->init);
-        if (path == nullptr) {
+        const std::optional<Path> path =
+            spine_path(tree(context, constant.module), constant.written->init);
+        if (!path) {
             continue;
         }
-        if (const auto other = constant_on(context, constant.module, path->path)) {
+        if (const auto other = constant_on(context, constant.module, *path)) {
             constant.needs = positions[other->index];
         }
     }

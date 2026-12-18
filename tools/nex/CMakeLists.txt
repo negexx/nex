@@ -1,7 +1,7 @@
 # The checker's logic lives in nex_cli, so that the unit tests call it without a process. It reads a
 # file or a package directory (package_load.cpp, which takes the manifest and module paths from
-# nex_names), parses it with nex_frontend and resolves its names with nex_names. main.cpp is the thin
-# process boundary. The platform-specific files are picked here rather than by a macro in the
+# nex_names), parses it with nex_frontend and resolves its names with nex_names. main.cpp is the
+# thin process boundary. The platform-specific files are picked here rather than by a macro in the
 # sources: Windows sets binary mode on the standard streams and converts a path argument from the
 # active code page, POSIX has no text mode and takes the bytes as the path. The path file is part of
 # nex_cli because nex_cli calls it, and check_command_test links nex_cli.

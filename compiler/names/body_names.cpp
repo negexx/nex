@@ -40,10 +40,13 @@ constexpr std::string_view kSelf{"self"};
     return is_type(kind) || kind == SymbolKind::module || kind == SymbolKind::constraint;
 }
 
-[[nodiscard]] std::optional<SymbolId> resolved_symbol(const Outcome& outcome) noexcept {
+[[nodiscard]] constexpr std::optional<SymbolId> resolved_symbol(const Outcome& outcome) noexcept {
     const auto* found = std::get_if<Resolved>(&outcome);
     return found != nullptr ? std::optional{found->symbol} : std::nullopt;
 }
+
+static_assert(resolved_symbol(Resolved{.symbol = {.index = 3}}) == SymbolId{.index = 3} &&
+              !resolved_symbol(Failed{}));
 
 }  // namespace
 

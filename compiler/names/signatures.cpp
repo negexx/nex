@@ -8,6 +8,7 @@
 #include "support/source_map.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -424,9 +425,10 @@ void resolve_signatures(Context& context) {
     }
 }
 
-const FnInfo* fn_info(const Context& context, ModuleId module, FnId fn) noexcept {
+std::optional<std::reference_wrapper<const FnInfo>> fn_info(const Context& context, ModuleId module,
+                                                            FnId fn) noexcept {
     const std::optional<FnInfo>& info = context.tables->functions[module.index][fn.index];
-    return info ? &*info : nullptr;
+    return info ? std::optional{std::cref(*info)} : std::nullopt;
 }
 
 std::span<const PendingLength> pending_lengths(const Context& context) noexcept {

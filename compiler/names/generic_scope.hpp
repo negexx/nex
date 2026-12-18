@@ -55,7 +55,8 @@ public:
     // The innermost generic parameter of that name: the frame of scope first, then the frames
     // around it. A search of each frame is a bisection, so its work grows with the logarithm of the
     // number of its names.
-    [[nodiscard]] std::optional<SymbolId> find(const TypeScope& scope, std::string_view name) const;
+    [[nodiscard]] std::optional<SymbolId> find(const TypeScope& scope,
+                                               std::string_view name) const noexcept;
 
     // Every generic parameter of the scope in the order written, the outermost frame first.
     [[nodiscard]] std::vector<SymbolId> declared(const TypeScope& scope) const;
@@ -75,7 +76,11 @@ private:
     };
 
     std::vector<Frame> frames_;
-    // Counted by find, which changes nothing else.
+    // Counted by find, which changes nothing else, so find stays const for every reader of the
+    // tables. It is not synchronized: a const call on one object from two threads would race on
+    // these counters. That cannot happen today, because the resolver is one thread (the project
+    // starts none), and the counters are a statistic that no result depends on. A parallel resolver
+    // must make them atomic or per thread first.
     mutable GenericWork work_;
 };
 

@@ -133,7 +133,9 @@ void add_built_ins(Context& context) {
     if (const auto* pending = std::get_if<Pending>(&report.what)) {
         return pending->primary.begin;
     }
-    const Span* span = std::get_if<Span>(&std::get<Diagnostic>(report.what).primary);
+    // A report is a Pending or a Diagnostic; get_if cannot throw, as std::get would.
+    const Diagnostic* diagnostic = std::get_if<Diagnostic>(&report.what);
+    const Span* span = diagnostic != nullptr ? std::get_if<Span>(&diagnostic->primary) : nullptr;
     return span != nullptr ? span->begin : 0;
 }
 
@@ -388,7 +390,10 @@ void report(Context& context, ModuleId module, const Pending& pending, Placement
 }
 
 std::string_view keep_module_path(Context& context, std::string path) {
-    return *context.tables->module_paths.insert(std::move(path)).first;
+    // A set node never moves, so the view stays valid as paths are added. Of equal paths the first
+    // is kept, and kept is its node whether or not this one was new.
+    const auto [kept, inserted] = context.tables->module_paths.insert(std::move(path));
+    return *kept;
 }
 
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,

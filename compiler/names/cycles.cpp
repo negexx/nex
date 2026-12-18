@@ -13,7 +13,6 @@
 #include <format>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -24,8 +23,6 @@
 namespace nex::names::detail {
 
 namespace {
-
-constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
 
 // An import of a package module, seen from the module that writes it.
 struct Arc {
@@ -51,10 +48,9 @@ using Graph = std::vector<std::vector<Arc>>;
 class ComponentSearch {
 public:
     explicit ComponentSearch(const Graph& graph)
-        : graph_{graph}, order_(graph.size(), kNone), low_(graph.size()),
-          component_of_(graph.size(), kNone) {
+        : graph_{graph}, order_(graph.size()), low_(graph.size()), component_of_(graph.size()) {
         for (std::uint32_t node = 0; node < graph.size(); ++node) {
-            if (order_[node] == kNone) {
+            if (!order_[node]) {
                 search(node);
             }
         }
@@ -65,8 +61,9 @@ public:
         return components_;
     }
 
-    // The index in components() of the component of each node.
-    [[nodiscard]] const std::vector<std::uint32_t>& component_of() const noexcept {
+    // The index in components() of the component of each node. The search has put every node in a
+    // component, so no entry is empty once the constructor has returned.
+    [[nodiscard]] const std::vector<std::optional<std::uint32_t>>& component_of() const noexcept {
         return component_of_;
     }
 
@@ -91,11 +88,11 @@ private:
             if (next_arc < graph_.get()[node].size()) {
                 ++calls_.back().next_arc;
                 const std::uint32_t to = graph_.get()[node][next_arc].to;
-                if (order_[to] == kNone) {
+                if (!order_[to]) {
                     enter(to);
-                } else if (component_of_[to] == kNone) {
+                } else if (!component_of_[to]) {
                     // Entered and in no component yet: it is still open.
-                    low_[node] = std::min(low_[node], order_[to]);
+                    low_[node] = std::min(low_[node], *order_[to]);
                 }
                 continue;
             }
@@ -104,7 +101,7 @@ private:
                 const std::uint32_t caller = calls_.back().node;
                 low_[caller] = std::min(low_[caller], low_[node]);
             }
-            if (low_[node] == order_[node]) {
+            if (low_[node] == *order_[node]) {
                 close(node);
             }
         }
@@ -114,19 +111,19 @@ private:
     void close(std::uint32_t root) {
         const auto index = static_cast<std::uint32_t>(components_.size());
         std::vector<std::uint32_t>& members = components_.emplace_back();
-        std::uint32_t member = kNone;
-        while (member != root) {
+        std::uint32_t member{};
+        do {
             member = open_.back();
             open_.pop_back();
             component_of_[member] = index;
             members.push_back(member);
-        }
+        } while (member != root);
     }
 
     std::reference_wrapper<const Graph> graph_;
-    std::vector<std::uint32_t> order_;
+    std::vector<std::optional<std::uint32_t>> order_;  // when the search entered the node
     std::vector<std::uint32_t> low_;
-    std::vector<std::uint32_t> component_of_;
+    std::vector<std::optional<std::uint32_t>> component_of_;
     std::vector<std::uint32_t> open_;
     std::vector<Call> calls_;
     std::vector<std::vector<std::uint32_t>> components_;
@@ -157,9 +154,10 @@ private:
 struct CycleSearch {
     Graph graph;
     std::vector<std::vector<std::uint32_t>> importers;
-    std::vector<std::uint32_t> component_of;
-    // The number of arcs from a module to the reported module of its component.
-    std::vector<std::uint32_t> distance;
+    std::vector<std::optional<std::uint32_t>> component_of;
+    // The number of arcs from a module to the reported module of its component, once measure has
+    // reached it.
+    std::vector<std::optional<std::uint32_t>> distance;
 };
 
 // Sets the distance of every module of the component of last: a breadth-first search against the
@@ -170,9 +168,8 @@ void measure(CycleSearch& search, std::uint32_t last) {
     for (std::size_t at = 0; at < queue.size(); ++at) {
         const std::uint32_t node = queue[at];
         for (const std::uint32_t from : search.importers[node]) {
-            if (search.component_of[from] == search.component_of[last] &&
-                search.distance[from] == kNone) {
-                search.distance[from] = search.distance[node] + 1;
+            if (search.component_of[from] == search.component_of[last] && !search.distance[from]) {
+                search.distance[from] = *search.distance[node] + 1;
                 queue.push_back(from);
             }
         }
@@ -187,7 +184,7 @@ void report_cycle(Context& context, CycleSearch& search, std::span<const std::ui
     const auto inside = [&search, last](const Arc& arc) {
         return search.component_of[arc.to] == search.component_of[last];
     };
-    const auto distance_after = [&search](const Arc& arc) { return search.distance[arc.to]; };
+    const auto distance_after = [&search](const Arc& arc) { return *search.distance[arc.to]; };
     const auto path_of = [&context](std::uint32_t module) -> const std::string& {
         return context.result.modules[module].path;
     };
@@ -203,7 +200,7 @@ void report_cycle(Context& context, CycleSearch& search, std::span<const std::ui
     std::uint32_t at = start.to;
     while (at != last) {
         const auto next = std::ranges::find_if(search.graph[at], [&](const Arc& arc) {
-            return inside(arc) && distance_after(arc) + 1 == search.distance[at];
+            return inside(arc) && distance_after(arc) + 1 == *search.distance[at];
         });
         related.push_back(RelatedLocation{.span = import_span(context, at, next->import),
                                           .message = "the cycle continues here"});
@@ -223,7 +220,7 @@ void report_cycles(Context& context) {
     const ComponentSearch found{search.graph};
     search.importers = importers_of(search.graph);
     search.component_of = found.component_of();
-    search.distance.assign(search.graph.size(), kNone);
+    search.distance.assign(search.graph.size(), std::nullopt);
     for (const std::vector<std::uint32_t>& component : found.components()) {
         if (component.size() > 1 || imports_itself(search.graph, component.front())) {
             report_cycle(context, search, component);

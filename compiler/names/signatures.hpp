@@ -8,6 +8,7 @@
 #include "names/types.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -24,7 +25,9 @@ struct FnInfo {
     TypeScope types;  // the generics of the enclosing type, then those of the function
     std::optional<SymbolId> self_type;   // the struct of the body, or the target base of the impl
     std::optional<SymbolId> self_value;  // the self symbol; set for a method with a receiver
-    bool self_generic{};                 // the target of the impl has type arguments
+    // The target of the impl has type arguments. No stage reads it: names_signature_test prints it
+    // to pin how each impl head was read, and the printed state expects it, so it stays.
+    bool self_generic{};
 };
 
 // An array length of a signature, which is resolved with the bodies.
@@ -37,8 +40,10 @@ struct PendingLength {
 
 void resolve_signatures(Context& context);
 
-// nullptr: not a function of the package, or a duplicate method, which is not resolved.
-[[nodiscard]] const FnInfo* fn_info(const Context& context, ModuleId module, FnId fn) noexcept;
+// nullopt: not a function of the package, or a duplicate method, which is not resolved. The
+// information stays in the tables, and a copy would copy the generic scope of the function.
+[[nodiscard]] std::optional<std::reference_wrapper<const FnInfo>>
+fn_info(const Context& context, ModuleId module, FnId fn) noexcept;
 
 [[nodiscard]] std::span<const PendingLength> pending_lengths(const Context& context) noexcept;
 

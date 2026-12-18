@@ -59,7 +59,7 @@ constexpr std::string_view kBadString =
 
 // A relative path with "/", with no empty, "." or ".." segment, and nothing that another system
 // reads as a separator or a drive.
-[[nodiscard]] bool is_source_path(std::string_view path) {
+[[nodiscard]] constexpr bool is_source_path(std::string_view path) noexcept {
     return !path.empty() && path.find_first_of("\\:") == std::string_view::npos &&
            std::ranges::all_of(std::views::split(path, '/'), [](const auto part) {
                const std::string_view segment{part};
@@ -67,8 +67,12 @@ constexpr std::string_view kBadString =
            });
 }
 
+// A call in a static_assert shows that the function is a constant expression under every compiler.
+static_assert(is_source_path("src/a") && !is_source_path("src/../a") && !is_source_path(""));
+
 // The value of a key: a basic string, then nothing but blanks and a comment.
-[[nodiscard]] std::expected<std::string_view, std::string_view> read_string(std::string_view text) {
+[[nodiscard]] constexpr std::expected<std::string_view, std::string_view>
+read_string(std::string_view text) noexcept {
     if (!text.starts_with('"')) {
         return std::unexpected{kBadString};
     }
@@ -87,6 +91,8 @@ constexpr std::string_view kBadString =
     }
     return value;
 }
+
+static_assert(read_string(R"("a" # name)") == "a" && !read_string("a") && !read_string(R"("a" b)"));
 
 // key = "value", with line starting at the key.
 [[nodiscard]] Problem read_key(std::string_view line, Draft& draft) {

@@ -33,6 +33,8 @@ const Symbol& symbol(const Resolution& resolution, SymbolId id) noexcept {
 
 Resolution resolve(const SourceMap& map, const Package& package, std::size_t max_diagnostics) {
     detail::Context context = detail::make_context(map, package);
+    // The stages in order. tests/unit/names_diagnostic_work.hpp (and names_generic_work.hpp, for
+    // the stages up to the bodies) replay them, so a change to the order is a change there.
     detail::collect_declarations(context);
     detail::resolve_imports(context);
     detail::report_cycles(context);
