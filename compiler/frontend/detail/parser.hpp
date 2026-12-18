@@ -365,7 +365,7 @@ private:
     [[nodiscard]] Parsed<Path> parse_context_case_path();
     [[nodiscard]] Parsed<PatternListId> parse_pattern_payload();
 
-    // Defined in parser.cpp.
+    // Defined in parser_statements.cpp.
     [[nodiscard]] Parsed<StmtId> parse_block();
     [[nodiscard]] StmtId finish_block(std::uint32_t begin, std::span<const StmtId> statements);
     [[nodiscard]] bool parse_block_step(Gathered<StmtId>& statements);
@@ -393,7 +393,7 @@ private:
         Token binding;
     };
 
-    // Defined in parser.cpp.
+    // Defined in parser_statements.cpp.
     [[nodiscard]] Parsed<ForHead> parse_for_head();
     [[nodiscard]] StmtId make_for(const ForHead& head, ExprId from, ExprId to, StmtId body);
     [[nodiscard]] Parsed<StmtId> parse_expression_statement(const Token& first);
