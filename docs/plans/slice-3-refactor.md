@@ -186,6 +186,11 @@ For isolated decisions use the immediately preceding accepted build, and at clos
 also compare to the retained `6662994` checkout. Confirm identical benchmark
 sources and workloads in both checkouts. Preserve raw runs outside the repository.
 
+Amended by the user on 18 December 2026: a timing row is a confirmed slowdown
+only when it is confirmed slower than both the preceding accepted build and the
+`6662994` checkout. A preceding build can be faster on a row by where its code
+landed, and losing that alone is not a slowdown. The other vetoes are unchanged.
+
 - For the nine rows below alternate A/B then B/A for ten pairs per Release preset.
   Use seven inner runs of the timing executable per side, separate count runs,
   and one fresh process per side per pair for working set. Report the median of
