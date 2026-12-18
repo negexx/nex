@@ -1,4 +1,6 @@
-// Structs, enums, interfaces and impls, with their members.
+// Structs, enums, interfaces and impls, with their members. Part of the parser: parser.cpp includes
+// it, and nothing else does.
+#pragma once
 
 #include "frontend/detail/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -14,7 +16,7 @@ namespace nex::detail {
 
 // At the keyword. The brace of the body stays on this line: a line break before it is the
 // syntax error that the reference lists, found by the caller's expect.
-Parsed<TypeHead> Parser::parse_type_head() {
+inline Parsed<TypeHead> Parser::parse_type_head() {
     cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name) {
@@ -40,7 +42,7 @@ Parsed<TypeHead> Parser::parse_type_head() {
 // word consumed for "static", "read", "edit" or "take" followed by "fn", and nothing for any
 // other token, which then is no method. A word that is not followed by "fn" is a name: a
 // field called take stays a field.
-std::optional<Receiver> Parser::take_receiver() {
+inline std::optional<Receiver> Parser::take_receiver() {
     const Token first = cursor_.peek();
     if (first.kind == Kind::kw_fn) {
         return Receiver::none;
@@ -56,7 +58,7 @@ std::optional<Receiver> Parser::take_receiver() {
 }
 
 // The receiver that a word is: "static", or "read", "edit" or "take" (names, spelled).
-std::optional<Receiver> Parser::receiver_of(const Token& token) const noexcept {
+inline std::optional<Receiver> Parser::receiver_of(const Token& token) const noexcept {
     if (token.kind == Kind::kw_static) {
         return Receiver::static_fn;
     }
@@ -74,7 +76,7 @@ std::optional<Receiver> Parser::receiver_of(const Token& token) const noexcept {
 }
 
 // struct_decl = [ "pub" ] "struct" IDENT [ generics ] [ ":" path ] struct_body. At "struct".
-Parsed<DeclId> Parser::parse_struct(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_struct(std::uint32_t begin, bool pub) {
     const Parsed<TypeHead> head = parse_type_head();
     if (!head) {
         return stop();
@@ -111,7 +113,7 @@ Parsed<DeclId> Parser::parse_struct(std::uint32_t begin, bool pub) {
 
 // struct_member = { attribute [ NL ] } ( field | method_decl ), with the attributes kept in the
 // node. field = [ "pub" ] IDENT ":" type [ "=" expr ].
-Parsed<MemberId> Parser::parse_struct_member() {
+inline Parsed<MemberId> Parser::parse_struct_member() {
     const std::uint32_t begin = cursor_.peek().begin;
     const Parsed<AttributeListId> attributes = parse_attributes();
     if (!attributes) {
@@ -154,8 +156,8 @@ Parsed<MemberId> Parser::parse_struct_member() {
 
 // A method of a struct or of an impl, after its receiver word: "fn" fn_sig fn_body. The pub is
 // that of the function.
-Parsed<MemberId> Parser::parse_method(std::uint32_t begin, AttributeListId attributes, bool pub,
-                                      Receiver receiver) {
+inline Parsed<MemberId> Parser::parse_method(std::uint32_t begin, AttributeListId attributes,
+                                             bool pub, Receiver receiver) {
     const Parsed<FnId> fn = parse_fn_declaration(pub);
     if (!fn) {
         return stop();
@@ -166,7 +168,7 @@ Parsed<MemberId> Parser::parse_method(std::uint32_t begin, AttributeListId attri
 }
 
 // enum_decl = [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] enum_body. At "enum".
-Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
     const Parsed<TypeHead> head = parse_type_head();
     if (!head || !expect(Kind::l_brace, "`{`")) {
         return stop();
@@ -198,7 +200,7 @@ Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
 }
 
 // enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
-Parsed<EnumCase> Parser::parse_enum_case() {
+inline Parsed<EnumCase> Parser::parse_enum_case() {
     const Parsed<Token> name = expect_name();
     if (!name) {
         return stop();
@@ -231,7 +233,7 @@ Parsed<EnumCase> Parser::parse_enum_case() {
 
 // interface_decl = [ "pub" ] "interface" IDENT "{" [ method_sig { list_sep method_sig }
 // [ list_sep ] ] "}". At "interface".
-Parsed<DeclId> Parser::parse_interface(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_interface(std::uint32_t begin, bool pub) {
     cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name || !expect(Kind::l_brace, "`{`")) {
@@ -264,7 +266,7 @@ Parsed<DeclId> Parser::parse_interface(std::uint32_t begin, bool pub) {
 
 // method_sig = [ receiver_mode ] "fn" fn_sig. There is no body: a "{" after it is not a
 // separator.
-Parsed<SigId> Parser::parse_method_sig() {
+inline Parsed<SigId> Parser::parse_method_sig() {
     const Token first = cursor_.peek();
     const std::optional<Receiver> receiver = take_receiver();
     if (!receiver) {
@@ -281,7 +283,7 @@ Parsed<SigId> Parser::parse_method_sig() {
 
 // impl_decl = "impl" path "for" type "{" [ method_decl { list_sep method_decl } [ list_sep ] ]
 // "}". At "impl".
-Parsed<DeclId> Parser::parse_impl(std::uint32_t begin) {
+inline Parsed<DeclId> Parser::parse_impl(std::uint32_t begin) {
     cursor_.advance();
     const Parsed<Path> path = parse_path(PathEnd::whole);
     if (!path || !expect(Kind::kw_for, "`for`")) {
@@ -318,7 +320,7 @@ Parsed<DeclId> Parser::parse_impl(std::uint32_t begin) {
 
 // method_decl = [ "pub" ] [ receiver_mode ] "fn" fn_sig fn_body, with no attribute: the
 // grammar gives an attribute to an item and to a struct member only.
-Parsed<MemberId> Parser::parse_impl_method() {
+inline Parsed<MemberId> Parser::parse_impl_method() {
     const Token first = cursor_.peek();
     const bool pub = first.kind == Kind::kw_pub;
     if (pub) {

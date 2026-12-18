@@ -1,4 +1,5 @@
-// Blocks and statements.
+// Blocks and statements. Part of the parser: parser.cpp includes it, and nothing else does.
+#pragma once
 
 #include "frontend/detail/parser.hpp"
 #include "frontend/parser_depth.hpp"
@@ -13,36 +14,12 @@
 
 namespace nex::detail {
 
-namespace {
-
-// The assignment operator that a token is, or nothing.
-[[nodiscard]] constexpr std::optional<AssignOp> assign_op_of(Kind kind) noexcept {
-    switch (kind) {
-        case Kind::equal:
-            return AssignOp::assign;
-        case Kind::plus_equal:
-            return AssignOp::add;
-        case Kind::minus_equal:
-            return AssignOp::subtract;
-        case Kind::star_equal:
-            return AssignOp::multiply;
-        case Kind::slash_equal:
-            return AssignOp::divide;
-        case Kind::percent_equal:
-            return AssignOp::remainder;
-        default:
-            return std::nullopt;
-    }
-}
-
-}  // namespace
-
 // ----- Statements -----
 
 // block = "{" [ statement { NL statement } ] "}". At "{". A block is a level of nesting, so the
 // guard of DepthSite::block is here, and a block in a block takes one more.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_block() {
+inline Parsed<StmtId> Parser::parse_block() {
     const DepthGuard guard{depth_, DepthSite::block};
     const Token open = cursor_.peek();
     if (guard.too_deep()) {
@@ -62,7 +39,7 @@ Parsed<StmtId> Parser::parse_block() {
 }
 
 // The "}" of a block and its node, which holds the statements gathered.
-StmtId Parser::finish_block(std::uint32_t begin, std::span<const StmtId> statements) {
+inline StmtId Parser::finish_block(std::uint32_t begin, std::span<const StmtId> statements) {
     cursor_.advance();
     return tree_.add(
         StmtNode{.span = range_from(begin),
@@ -74,7 +51,7 @@ StmtId Parser::finish_block(std::uint32_t begin, std::span<const StmtId> stateme
 // it, or the recovery from a statement that is wrong. False when the body ends here and the
 // failure goes on up (failure_ says how): the end of the file, or a token that starts an item.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-bool Parser::parse_block_step(Gathered<StmtId>& statements) {
+inline bool Parser::parse_block_step(Gathered<StmtId>& statements) {
     const Token first = cursor_.peek();
     if (first.kind == Kind::nl || at_body_end()) {
         return pass_block_step(first);
@@ -90,7 +67,7 @@ bool Parser::parse_block_step(Gathered<StmtId>& statements) {
 
 // A step of a block that holds no statement: a line break that no statement ends with is taken.
 // Where the body ends instead (the end of the file, an item), the step reports it and is false.
-bool Parser::pass_block_step(const Token& first) {
+inline bool Parser::pass_block_step(const Token& first) {
     if (first.kind == Kind::nl) {
         cursor_.advance();
         return true;
@@ -101,7 +78,7 @@ bool Parser::pass_block_step(const Token& first) {
 
 // The region that starts at a token, which the failed statement that starts there is rolled
 // back to.
-Parser::Region Parser::region_at(const Token& first) const {
+inline Parser::Region Parser::region_at(const Token& first) const {
     return Region{.first_index = cursor_.index(),
                   .begin = first.begin,
                   .mark = tree_.mark(),
@@ -111,8 +88,8 @@ Parser::Region Parser::region_at(const Token& first) const {
 // What follows a statement that was parsed: the statement is kept, and a line break or the
 // closing brace of the block must follow it. Anything else is recovered from a region that
 // starts at the token that follows the statement.
-bool Parser::end_statement(Gathered<StmtId>& statements, StmtId statement,
-                           std::uint64_t regions_before) {
+inline bool Parser::end_statement(Gathered<StmtId>& statements, StmtId statement,
+                                  std::uint64_t regions_before) {
     statements.push(statement);
     const Token next = cursor_.peek();
     if (next.kind == Kind::nl) {
@@ -128,7 +105,7 @@ bool Parser::end_statement(Gathered<StmtId>& statements, StmtId statement,
 
 // Recovers from a statement that failed: its region becomes an ErrorStmt in the block. False
 // when the failure ends the body instead, which no statement loop recovers from.
-bool Parser::recover_statement(Gathered<StmtId>& statements, const Region& region) {
+inline bool Parser::recover_statement(Gathered<StmtId>& statements, const Region& region) {
     if (failure_ == FailureKind::end_of_body) {
         return false;
     }
@@ -142,7 +119,7 @@ bool Parser::recover_statement(Gathered<StmtId>& statements, const Region& regio
 // decided by its first token.
 // A prefix operator cannot begin a statement, so it is rejected here.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_statement() {
+inline Parsed<StmtId> Parser::parse_statement() {
     const Token first = cursor_.peek();
     switch (first.kind) {
         case Kind::kw_let:
@@ -191,7 +168,7 @@ Parsed<StmtId> Parser::parse_statement() {
 
 // binding_stmt = ( "let" | "var" ) IDENT [ ":" type ] "=" expr. At "let" or "var".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_binding(const Token& first) {
+inline Parsed<StmtId> Parser::parse_binding(const Token& first) {
     cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name) {
@@ -215,7 +192,7 @@ Parsed<StmtId> Parser::parse_binding(const Token& first) {
 
 // The constant of a block: const_binding, as a statement. At "const".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_const_statement(std::uint32_t begin) {
+inline Parsed<StmtId> Parser::parse_const_statement(std::uint32_t begin) {
     const Parsed<ConstParts> parts = parse_const_binding();
     if (!parts) {
         return stop();
@@ -227,7 +204,7 @@ Parsed<StmtId> Parser::parse_const_statement(std::uint32_t begin) {
 
 // discard_stmt = "_" "=" expr. At "_".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_discard(const Token& first) {
+inline Parsed<StmtId> Parser::parse_discard(const Token& first) {
     cursor_.advance();
     if (!expect(Kind::equal, "`=`")) {
         return stop();
@@ -242,7 +219,7 @@ Parsed<StmtId> Parser::parse_discard(const Token& first) {
 // return_stmt = "return" [ expr ]. A bare return is followed by a line break or "}". At
 // "return".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_return(const Token& first) {
+inline Parsed<StmtId> Parser::parse_return(const Token& first) {
     cursor_.advance();
     const Kind next = cursor_.peek().kind;
     std::optional<ExprId> value;
@@ -258,7 +235,7 @@ Parsed<StmtId> Parser::parse_return(const Token& first) {
 
 // throw_stmt = "throw" expr. At "throw".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_throw(const Token& first) {
+inline Parsed<StmtId> Parser::parse_throw(const Token& first) {
     cursor_.advance();
     const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
     if (!value) {
@@ -277,7 +254,7 @@ Parsed<StmtId> Parser::parse_throw(const Token& first) {
 // level of nesting: the blocks do (a block in a block of the chain is nested, the next if of
 // the chain is not).
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_if() {
+inline Parsed<StmtId> Parser::parse_if() {
     Gathered<IfPart> chain{scratch_ifs_};
     std::optional<StmtId> last_else;
     while (true) {
@@ -305,7 +282,8 @@ Parsed<StmtId> Parser::parse_if() {
 
 // The If nodes of a chain, made from the last part back, each holding the next as its else, and
 // the first of them. The chain has at least one part.
-StmtId Parser::make_if_chain(std::span<const IfPart> chain, std::optional<StmtId> last_else) {
+inline StmtId Parser::make_if_chain(std::span<const IfPart> chain,
+                                    std::optional<StmtId> last_else) {
     std::optional<StmtId> link = last_else;
     StmtId outer;
     for (const IfPart& part : std::views::reverse(chain)) {
@@ -320,7 +298,7 @@ StmtId Parser::make_if_chain(std::span<const IfPart> chain, std::optional<StmtId
 
 // "if" expr block. At "if".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<IfPart> Parser::parse_if_part() {
+inline Parsed<IfPart> Parser::parse_if_part() {
     const Token keyword = cursor_.advance();
     const Parsed<ExprId> condition = parse_expression(StructLiterals::forbidden);
     if (!condition) {
@@ -335,7 +313,7 @@ Parsed<IfPart> Parser::parse_if_part() {
 
 // The block after "else" (an "else if" is read by the chain). At the token after "else".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_else_block() {
+inline Parsed<StmtId> Parser::parse_else_block() {
     const Token next = cursor_.peek();
     if (next.kind != Kind::l_brace) {
         return report(Problem::unexpected_token, next, "`if` or `{`");
@@ -346,7 +324,7 @@ Parsed<StmtId> Parser::parse_else_block() {
 // for_stmt = "for" ( IDENT | "_" ) "in" expr ".." expr block. At "for". The two expressions are
 // the head: a struct literal is forbidden in both.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_for() {
+inline Parsed<StmtId> Parser::parse_for() {
     const Parsed<ForHead> head = parse_for_head();
     if (!head) {
         return stop();
@@ -366,7 +344,7 @@ Parsed<StmtId> Parser::parse_for() {
     return make_for(*head, *from, *to, *body);
 }
 
-Parsed<Parser::ForHead> Parser::parse_for_head() {
+inline Parsed<Parser::ForHead> Parser::parse_for_head() {
     const Token keyword = cursor_.advance();
     const Token binding = cursor_.peek();
     if (binding.kind != Kind::ident && binding.kind != Kind::underscore &&
@@ -380,7 +358,7 @@ Parsed<Parser::ForHead> Parser::parse_for_head() {
     return ForHead{.begin = keyword.begin, .binding = binding};
 }
 
-StmtId Parser::make_for(const ForHead& head, ExprId from, ExprId to, StmtId body) {
+inline StmtId Parser::make_for(const ForHead& head, ExprId from, ExprId to, StmtId body) {
     return tree_.add(StmtNode{.span = range_from(head.begin),
                               .data = For{.binding = token_range(head.binding),
                                           .wildcard = head.binding.kind == Kind::underscore,
@@ -401,7 +379,7 @@ StmtId Parser::make_for(const ForHead& head, ExprId from, ExprId to, StmtId body
 // assignment to a non-place: the operand is unknown, and the lexer reported it. Its region is
 // skipped with no diagnostic.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<StmtId> Parser::parse_expression_statement(const Token& first) {
+inline Parsed<StmtId> Parser::parse_expression_statement(const Token& first) {
     const std::uint64_t error_operands_before = error_operands_;
     const Parsed<ExprId> expression = parse_expression(StructLiterals::allowed);
     if (!expression) {
@@ -422,7 +400,7 @@ Parsed<StmtId> Parser::parse_expression_statement(const Token& first) {
 
 // The assignment operator at the cursor, which the place before it must be a place for. False
 // after the report (or the silent failure) of a place that is not one.
-bool Parser::take_assignment_operator(ExprId place, std::uint64_t error_operands_before) {
+inline bool Parser::take_assignment_operator(ExprId place, std::uint64_t error_operands_before) {
     const Token op_token = cursor_.advance();
     if (is_place(place)) {
         return true;
@@ -433,15 +411,16 @@ bool Parser::take_assignment_operator(ExprId place, std::uint64_t error_operands
     return false;
 }
 
-StmtId Parser::make_assignment(std::uint32_t begin, ExprId place, AssignOp op, ExprId value) {
+inline StmtId Parser::make_assignment(std::uint32_t begin, ExprId place, AssignOp op,
+                                      ExprId value) {
     return tree_.add(StmtNode{.span = range_from(begin),
                               .data = Assignment{.place = place, .op = op, .value = value}});
 }
 
 // The end of a statement that is an expression and no assignment: a line break or "}" must
 // follow, and the expression must be a call.
-Parsed<StmtId> Parser::end_expression_statement(const Token& first, ExprId expression,
-                                                std::uint64_t error_operands_before) {
+inline Parsed<StmtId> Parser::end_expression_statement(const Token& first, ExprId expression,
+                                                       std::uint64_t error_operands_before) {
     const Token next = cursor_.peek();
     if (next.kind != Kind::nl && next.kind != Kind::r_brace) {
         return report(Problem::unexpected_token, next, "a line break or `}`");
@@ -457,7 +436,7 @@ Parsed<StmtId> Parser::end_expression_statement(const Token& first, ExprId expre
 
 // A place is a name (a path), a member or an index. A slice (a subscript with a range) is no
 // index.
-bool Parser::is_place(ExprId expression) const noexcept {
+inline bool Parser::is_place(ExprId expression) const noexcept {
     const ExprData& data = tree_.expr(expression).data;
     if (const auto* index = std::get_if<Index>(&data)) {
         return !index->subscript.is_range;
@@ -469,7 +448,7 @@ bool Parser::is_place(ExprId expression) const noexcept {
 // the "catch" are peeled one at a time down to the call, in a loop, so a long chain takes no
 // more stack than one link. A match stands alone only: the reference lists the forms of an
 // expression statement, and a match followed by "?" or "catch" is not one.
-bool Parser::is_call_statement(ExprId expression) const noexcept {
+inline bool Parser::is_call_statement(ExprId expression) const noexcept {
     if (std::holds_alternative<Match>(tree_.expr(expression).data)) {
         return true;
     }

@@ -1,4 +1,6 @@
 // Items: imports, type aliases, constants, functions, tests, compile-time asserts and attributes.
+// Part of the parser: parser.cpp includes it, and nothing else does.
+#pragma once
 
 #include "frontend/detail/parser.hpp"
 #include "frontend/syntax.hpp"
@@ -11,33 +13,13 @@
 
 namespace nex::detail {
 
-namespace {
-
-// What a function body may begin with, given the parts of its signature that came before it: the
-// message of a missing body lists the parts that could still come.
-[[nodiscard]] constexpr std::string_view body_expected(bool result, bool from,
-                                                       bool throws) noexcept {
-    if (throws) {
-        return "`{` or `=>`";
-    }
-    if (from) {
-        return "`throws`, `{` or `=>`";
-    }
-    if (result) {
-        return "`from`, `throws`, `{` or `=>`";
-    }
-    return "`->`, `throws`, `{` or `=>`";
-}
-
-}  // namespace
-
 // ----- Items -----
 
 // item = { attribute [ NL ] } ( import_decl | const_decl | type_decl | struct_decl | enum_decl
 //        | interface_decl | impl_decl | fn_decl | test_decl | comptime_assert ). The attributes
 // make an AttributedDecl that holds the declaration, and a declaration with none is itself the
 // item: the span of the wrapper begins at the first attribute.
-Parsed<DeclId> Parser::parse_item() {
+inline Parsed<DeclId> Parser::parse_item() {
     const Token first = cursor_.peek();
     if (first.kind != Kind::at) {
         return parse_plain_item(first);
@@ -57,7 +39,7 @@ Parsed<DeclId> Parser::parse_item() {
 // An item without attributes: [ "pub" ] ( import_decl | type_decl | const_decl | struct_decl |
 // enum_decl | interface_decl | fn_decl ) | impl_decl | test_decl | comptime_assert. A test, an
 // impl and a compile-time assert take no pub. first is the token that begins it.
-Parsed<DeclId> Parser::parse_plain_item(const Token& first) {
+inline Parsed<DeclId> Parser::parse_plain_item(const Token& first) {
     bool pub = false;
     Token head = first;
     if (first.kind == Kind::kw_pub) {
@@ -103,7 +85,7 @@ Parsed<DeclId> Parser::parse_plain_item(const Token& first) {
 }
 
 // import_decl = [ "pub" ] "import" path [ "as" IDENT | "." import_list ]. At "import".
-Parsed<DeclId> Parser::parse_import(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_import(std::uint32_t begin, bool pub) {
     cursor_.advance();
     const Parsed<Path> path = parse_path(PathEnd::before_import_list);
     if (!path) {
@@ -132,7 +114,7 @@ Parsed<DeclId> Parser::parse_import(std::uint32_t begin, bool pub) {
 }
 
 // import_list = "{" import_item { "," import_item } [ "," ] "}". The "." is consumed.
-Parsed<ImportList> Parser::parse_import_list() {
+inline Parsed<ImportList> Parser::parse_import_list() {
     if (!expect(Kind::l_brace, "`{`")) {
         return stop();
     }
@@ -172,7 +154,7 @@ Parsed<ImportList> Parser::parse_import_list() {
 }
 
 // type_decl = [ "pub" ] "type" IDENT "=" type. At "type".
-Parsed<DeclId> Parser::parse_type_alias(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_type_alias(std::uint32_t begin, bool pub) {
     cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name || !expect(Kind::equal, "`=`")) {
@@ -189,7 +171,7 @@ Parsed<DeclId> Parser::parse_type_alias(std::uint32_t begin, bool pub) {
 
 // [ ":" type ]: the optional type of a constant or a binding.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<std::optional<TypeId>> Parser::parse_annotation() {
+inline Parsed<std::optional<TypeId>> Parser::parse_annotation() {
     if (cursor_.peek().kind != Kind::colon) {
         return std::optional<TypeId>{};
     }
@@ -204,7 +186,7 @@ Parsed<std::optional<TypeId>> Parser::parse_annotation() {
 // const_binding = "const" IDENT [ ":" type ] "=" expr, without a pub. At "const". The item and
 // the statement share it.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<ConstParts> Parser::parse_const_binding() {
+inline Parsed<ConstParts> Parser::parse_const_binding() {
     cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name) {
@@ -222,7 +204,7 @@ Parsed<ConstParts> Parser::parse_const_binding() {
 }
 
 // const_decl = [ "pub" ] const_binding. At the token after pub, which is "const".
-Parsed<DeclId> Parser::parse_const(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_const(std::uint32_t begin, bool pub) {
     const Parsed<ConstParts> parts = parse_const_binding();
     if (!parts) {
         return stop();
@@ -237,7 +219,7 @@ Parsed<DeclId> Parser::parse_const(std::uint32_t begin, bool pub) {
 
 // fn_decl = [ "pub" ] "fn" fn_sig fn_body, as an item. At "fn" (or at the pub before it, which
 // begin is).
-Parsed<DeclId> Parser::parse_fn(std::uint32_t begin, bool pub) {
+inline Parsed<DeclId> Parser::parse_fn(std::uint32_t begin, bool pub) {
     const Parsed<FnId> fn = parse_fn_declaration(pub);
     if (!fn) {
         return stop();
@@ -246,7 +228,7 @@ Parsed<DeclId> Parser::parse_fn(std::uint32_t begin, bool pub) {
 }
 
 // "fn" fn_sig fn_body. At "fn". The item and the method of a struct or an impl share it.
-Parsed<FnId> Parser::parse_fn_declaration(bool pub) {
+inline Parsed<FnId> Parser::parse_fn_declaration(bool pub) {
     cursor_.advance();
     const Parsed<FnSignature> signature = parse_fn_signature();
     if (!signature) {
@@ -264,7 +246,7 @@ Parsed<FnId> Parser::parse_fn_declaration(bool pub) {
 // ")" ], after the "fn". A line break is allowed only before "->" and "throws", never before
 // the body. A function, a method and the method signature of an interface share it: the
 // signature ends where the body or the separator of a signature list would begin.
-Parsed<FnSignature> Parser::parse_fn_signature() {
+inline Parsed<FnSignature> Parser::parse_fn_signature() {
     const Parsed<Token> name = expect_name();
     if (!name) {
         return stop();
@@ -315,7 +297,7 @@ Parsed<FnSignature> Parser::parse_fn_signature() {
 // Consumes the token of a signature that is kind, when it comes next or after one line break
 // (the break is part of the signature then). Returns whether it did. Otherwise nothing is
 // consumed.
-bool Parser::take_signature_token(Kind kind) {
+inline bool Parser::take_signature_token(Kind kind) {
     if (cursor_.peek().kind == Kind::nl && cursor_.peek(1).kind == kind) {
         cursor_.advance();
     }
@@ -327,7 +309,7 @@ bool Parser::take_signature_token(Kind kind) {
 }
 
 // "from" ( IDENT | "self" ), after the result type. At "from".
-Parsed<FromClause> Parser::parse_from_clause() {
+inline Parsed<FromClause> Parser::parse_from_clause() {
     cursor_.advance();
     const Token name = cursor_.peek();
     if (name.kind == Kind::kw_self) {
@@ -343,7 +325,7 @@ Parsed<FromClause> Parser::parse_from_clause() {
 
 // fn_body = block | "=>" expr. The expected text names what could have come, for a body that
 // is missing.
-Parsed<FnBody> Parser::parse_fn_body(std::string_view expected) {
+inline Parsed<FnBody> Parser::parse_fn_body(std::string_view expected) {
     const Token token = cursor_.peek();
     if (token.kind == Kind::l_brace) {
         const Parsed<StmtId> block = parse_block();
@@ -365,7 +347,7 @@ Parsed<FnBody> Parser::parse_fn_body(std::string_view expected) {
 
 // generics = "<" generic_param { "," generic_param } [ "," ] ">", or nothing. At "<" or at the
 // token after the name.
-Parsed<GenericListId> Parser::parse_generics() {
+inline Parsed<GenericListId> Parser::parse_generics() {
     if (cursor_.peek().kind != Kind::less) {
         return GenericListId{};
     }
@@ -392,7 +374,7 @@ Parsed<GenericListId> Parser::parse_generics() {
 }
 
 // generic_param = IDENT [ ":" constraint { "+" constraint } ], constraint = path.
-Parsed<GenericParam> Parser::parse_generic_param() {
+inline Parsed<GenericParam> Parser::parse_generic_param() {
     const Parsed<Token> name = expect_name();
     if (!name) {
         return stop();
@@ -417,7 +399,7 @@ Parsed<GenericParam> Parser::parse_generic_param() {
 }
 
 // params = "(" [ param { "," param } [ "," ] ] ")". At "(".
-Parsed<ParamListId> Parser::parse_params() {
+inline Parsed<ParamListId> Parser::parse_params() {
     if (!expect(Kind::l_paren, "`(`")) {
         return stop();
     }
@@ -441,7 +423,7 @@ Parsed<ParamListId> Parser::parse_params() {
 
 // param = [ access_mode ] IDENT ":" type. A word is a mode only before a name, so a parameter
 // named read is still a name.
-Parsed<Param> Parser::parse_param() {
+inline Parsed<Param> Parser::parse_param() {
     AccessMode mode = AccessMode::implicit_read;
     const Token first = cursor_.peek();
     if (const std::optional<AccessMode> written = access_mode_of(first);
@@ -461,7 +443,7 @@ Parsed<Param> Parser::parse_param() {
 }
 
 // test_decl = "test" STRING_LIT block. At "test". The caller has seen the string after it.
-Parsed<DeclId> Parser::parse_test(std::uint32_t begin) {
+inline Parsed<DeclId> Parser::parse_test(std::uint32_t begin) {
     cursor_.advance();
     const Token name = cursor_.advance();
     const Parsed<StmtId> body = parse_block();
@@ -475,7 +457,7 @@ Parsed<DeclId> Parser::parse_test(std::uint32_t begin) {
 // comptime_assert = "comptime" "assert" "(" expr ")". At "comptime". Returns the condition. The
 // item and the statement share it.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<ExprId> Parser::parse_comptime_condition() {
+inline Parsed<ExprId> Parser::parse_comptime_condition() {
     cursor_.advance();
     const Token word = cursor_.peek();
     if (word.kind != Kind::ident || spelling(word) != "assert") {
@@ -493,7 +475,7 @@ Parsed<ExprId> Parser::parse_comptime_condition() {
 }
 
 // The compile-time assert as an item. At "comptime".
-Parsed<DeclId> Parser::parse_comptime_item(std::uint32_t begin) {
+inline Parsed<DeclId> Parser::parse_comptime_item(std::uint32_t begin) {
     const Parsed<ExprId> condition = parse_comptime_condition();
     if (!condition) {
         return stop();
@@ -507,7 +489,7 @@ Parsed<DeclId> Parser::parse_comptime_item(std::uint32_t begin) {
 // { attribute [ NL ] }: the attributes before an item or a member, as a list (empty when the
 // next token is no "@"). A line break may follow each attribute (the lexer emits one where the
 // attribute ends a line).
-Parsed<AttributeListId> Parser::parse_attributes() {
+inline Parsed<AttributeListId> Parser::parse_attributes() {
     Gathered<Attribute> attributes{scratch_attributes_};
     while (cursor_.peek().kind == Kind::at) {
         const Parsed<Attribute> attribute = parse_attribute();
@@ -524,7 +506,7 @@ Parsed<AttributeListId> Parser::parse_attributes() {
 
 // attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]. At "@". Any name
 // parses: resolution decides whether the attribute exists.
-Parsed<Attribute> Parser::parse_attribute() {
+inline Parsed<Attribute> Parser::parse_attribute() {
     const Token at = cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name) {
@@ -546,7 +528,7 @@ Parsed<Attribute> Parser::parse_attribute() {
 }
 
 // "(" [ attr_arg { "," attr_arg } [ "," ] ] ")". At "(".
-Parsed<AttrArgListId> Parser::parse_attribute_arguments() {
+inline Parsed<AttrArgListId> Parser::parse_attribute_arguments() {
     cursor_.advance();
     Gathered<AttrArg> args{scratch_attr_args_};
     while (cursor_.peek().kind != Kind::r_paren) {
@@ -567,7 +549,7 @@ Parsed<AttrArgListId> Parser::parse_attribute_arguments() {
 }
 
 // attr_arg = path | INT_LIT | STRING_LIT
-Parsed<AttrArg> Parser::parse_attribute_argument() {
+inline Parsed<AttrArg> Parser::parse_attribute_argument() {
     const Token first = cursor_.peek();
     switch (first.kind) {
         case Kind::int_lit:

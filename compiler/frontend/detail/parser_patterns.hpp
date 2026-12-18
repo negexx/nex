@@ -1,4 +1,5 @@
-// Match and patterns.
+// Match and patterns. Part of the parser: parser.cpp includes it, and nothing else does.
+#pragma once
 
 #include "frontend/detail/parser.hpp"
 #include "frontend/parser_depth.hpp"
@@ -19,7 +20,7 @@ namespace nex::detail {
 // loop, so a match of any number of arms opens no level of its own: the expressions and blocks
 // of the arms are the levels, and each takes its guard.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<ExprId> Parser::parse_match() {
+inline Parsed<ExprId> Parser::parse_match() {
     const std::uint32_t begin = cursor_.advance().begin;
     const Parsed<ExprId> scrutinee = parse_expression(StructLiterals::forbidden);
     if (!scrutinee || !consume(Kind::l_brace, "`{`")) {
@@ -45,7 +46,7 @@ Parsed<ExprId> Parser::parse_match() {
 
 // What follows an arm: a comma or a line break, which is consumed, or the "}" that ends the
 // match. False after the report of anything else.
-bool Parser::take_arm_separator() {
+inline bool Parser::take_arm_separator() {
     const Token separator = cursor_.peek();
     if (separator.kind == Kind::comma || separator.kind == Kind::nl) {
         cursor_.advance();
@@ -59,7 +60,8 @@ bool Parser::take_arm_separator() {
 }
 
 // The "}" of a match and its node, which holds the arms gathered.
-ExprId Parser::finish_match(std::uint32_t begin, ExprId scrutinee, std::span<const Arm> arms) {
+inline ExprId Parser::finish_match(std::uint32_t begin, ExprId scrutinee,
+                                   std::span<const Arm> arms) {
     cursor_.advance();
     return tree_.add(
         ExprNode{.span = range_from(begin),
@@ -69,7 +71,7 @@ ExprId Parser::finish_match(std::uint32_t begin, ExprId scrutinee, std::span<con
 // arm = pattern "=>" ( expr | block ). A block body is a BlockExpr. A struct literal is allowed
 // in the body: the body is not part of a head.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<Arm> Parser::parse_arm() {
+inline Parsed<Arm> Parser::parse_arm() {
     const Parsed<PatternId> pattern = parse_pattern();
     if (!pattern || !expect(Kind::fat_arrow, "`=>`")) {
         return stop();
@@ -87,7 +89,7 @@ Parsed<Arm> Parser::parse_arm() {
 // is the type or the module of a case. A pattern nested in the payload of a case is a level of
 // nesting, so the guard of DepthSite::pattern is here, the leaf of a nest included.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<PatternId> Parser::parse_pattern() {
+inline Parsed<PatternId> Parser::parse_pattern() {
     const DepthGuard guard{depth_, DepthSite::pattern};
     const Token first = cursor_.peek();
     if (guard.too_deep()) {
@@ -111,7 +113,7 @@ Parsed<PatternId> Parser::parse_pattern() {
 
 // The patterns that hold no other pattern: a wildcard, a binding, a malformed token (one
 // pattern, which the lexer reported) and a token that starts none. Out of the recursion.
-Parsed<PatternId> Parser::parse_leaf_pattern(const Token& first) {
+inline Parsed<PatternId> Parser::parse_leaf_pattern(const Token& first) {
     switch (first.kind) {
         case Kind::underscore:
             cursor_.advance();
@@ -131,7 +133,7 @@ Parsed<PatternId> Parser::parse_leaf_pattern(const Token& first) {
 // case_pattern = ( "." IDENT | IDENT "." path ) [ payload ], the payload being "(" [ pattern
 // { "," pattern } [ "," ] ] ")". At the "." or at the first name of the path.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<PatternId> Parser::parse_case_pattern(std::uint32_t begin) {
+inline Parsed<PatternId> Parser::parse_case_pattern(std::uint32_t begin) {
     const bool leading_dot = cursor_.peek().kind == Kind::dot;
     const Parsed<Path> path = leading_dot ? parse_context_case_path() : parse_path(PathEnd::whole);
     if (!path) {
@@ -154,7 +156,7 @@ Parsed<PatternId> Parser::parse_case_pattern(std::uint32_t begin) {
 }
 
 // The name after the dot of a contextual case, as a path of one segment. At ".".
-Parsed<Path> Parser::parse_context_case_path() {
+inline Parsed<Path> Parser::parse_context_case_path() {
     cursor_.advance();
     const Parsed<Token> name = expect_name();
     if (!name) {
@@ -167,7 +169,7 @@ Parsed<Path> Parser::parse_context_case_path() {
 
 // "(" [ pattern { "," pattern } [ "," ] ] ")". At "(". No patterns is an empty list.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<PatternListId> Parser::parse_pattern_payload() {
+inline Parsed<PatternListId> Parser::parse_pattern_payload() {
     cursor_.advance();
     Gathered<PatternId> payload{scratch_patterns_};
     while (cursor_.peek().kind != Kind::r_paren) {

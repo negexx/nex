@@ -1,4 +1,5 @@
-// Paths and types.
+// Paths and types. Part of the parser: parser.cpp includes it, and nothing else does.
+#pragma once
 
 #include "frontend/detail/parser.hpp"
 #include "frontend/parser_depth.hpp"
@@ -14,7 +15,7 @@ namespace nex::detail {
 // ----- Paths -----
 
 // path = IDENT { "." IDENT }
-Parsed<Path> Parser::parse_path(PathEnd end) {
+inline Parsed<Path> Parser::parse_path(PathEnd end) {
     const Parsed<Token> first = expect_name();
     if (!first) {
         return stop();
@@ -45,7 +46,7 @@ Parsed<Path> Parser::parse_path(PathEnd end) {
 // through it, so its guard counts the nesting of both. The array's remaining tokens are read by
 // finish_array_type, which does not recurse.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<TypeId> Parser::parse_type() {
+inline Parsed<TypeId> Parser::parse_type() {
     const DepthGuard guard{depth_, DepthSite::type};
     const Token first = cursor_.peek();
     if (guard.too_deep()) {
@@ -92,7 +93,7 @@ Parsed<TypeId> Parser::parse_type() {
 
 // The types that no name starts: a malformed token, which stands for one type, and every other
 // token, which is not the start of a type. Out of the recursion (see "Stack frames").
-Parsed<TypeId> Parser::parse_leaf_type(const Token& first) {
+inline Parsed<TypeId> Parser::parse_leaf_type(const Token& first) {
     if (first.kind == Kind::error) {
         cursor_.advance();
         return tree_.add(TypeNode{.span = token_range(first), .data = ErrorType{}});
@@ -101,8 +102,8 @@ Parsed<TypeId> Parser::parse_leaf_type(const Token& first) {
 }
 
 // The node of a named type with its arguments, which are the elements gathered so far.
-TypeId Parser::make_named_type(std::uint32_t begin, const Path& path,
-                               std::span<const TypeId> type_args) {
+inline TypeId Parser::make_named_type(std::uint32_t begin, const Path& path,
+                                      std::span<const TypeId> type_args) {
     return tree_.add(TypeNode{
         .span = range_from(begin),
         .data = NamedType{.path = path, .type_args = tree_.add_list<TypeArgKind>(type_args)}});
@@ -110,7 +111,7 @@ TypeId Parser::make_named_type(std::uint32_t begin, const Path& path,
 
 // The rest of an array type after its element: ";" expr "]".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
-Parsed<TypeId> Parser::finish_array_type(std::uint32_t begin, TypeId element) {
+inline Parsed<TypeId> Parser::finish_array_type(std::uint32_t begin, TypeId element) {
     if (!expect(Kind::semicolon, "`;`")) {
         return stop();
     }

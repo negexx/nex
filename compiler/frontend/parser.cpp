@@ -1,6 +1,12 @@
 #include "frontend/parser.hpp"
 
 #include "frontend/detail/parser.hpp"
+#include "frontend/detail/parser_expressions.hpp"
+#include "frontend/detail/parser_items.hpp"
+#include "frontend/detail/parser_members.hpp"
+#include "frontend/detail/parser_patterns.hpp"
+#include "frontend/detail/parser_statements.hpp"
+#include "frontend/detail/parser_types.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser_depth.hpp"
@@ -35,7 +41,7 @@ constexpr std::string_view kExpressionStatementMessage =
 
 // Parses the whole file: the items one after the other, each with the recovery of a syntax
 // error in it (recover_region), until the end of the file.
-Outcome Parser::run() {
+inline Outcome Parser::run() {
     while (parse_next_item()) {
     }
     const ParseStats stats{.cursor_steps = cursor_.steps(),
@@ -49,7 +55,7 @@ Outcome Parser::run() {
 // How a token reads in a message: the spelling of a keyword or punctuation token, the kind of
 // thing for a name or a literal. A malformed token (whose bytes may not be valid UTF-8) is
 // never described: no syntax diagnostic is made at one, its NX0101 is the diagnostic.
-std::string Parser::describe(const Token& token, bool item_start) const {
+inline std::string Parser::describe(const Token& token, bool item_start) const {
     switch (token.kind) {
         case Kind::ident:
             // `test` before a string starts an item, as a keyword does, where one ends a body.
@@ -73,8 +79,8 @@ std::string Parser::describe(const Token& token, bool item_start) const {
 // Everything else is recovered by skipping, so a keyword used as a name (`let fn = 3`,
 // `g(1 fn)`, `type: u8` on its own line) is a statement that is wrong, not a body that is not
 // closed.
-FailureKind Parser::failure_of(Problem problem, const Token& token,
-                               std::string_view expected) const noexcept {
+inline FailureKind Parser::failure_of(Problem problem, const Token& token,
+                                      std::string_view expected) const noexcept {
     if (token.kind == Kind::eof) {
         return FailureKind::end_of_body;
     }
@@ -86,7 +92,7 @@ FailureKind Parser::failure_of(Problem problem, const Token& token,
 
 // A failure with no diagnostic, for a region that a malformed token of the lexer started or
 // ruined: its NX0101 is the diagnostic.
-std::unexpected<Stop> Parser::fail_silently() {
+inline std::unexpected<Stop> Parser::fail_silently() {
     failure_ = FailureKind::skip;
     failed_body_ = body_;
     return stop();
@@ -94,7 +100,7 @@ std::unexpected<Stop> Parser::fail_silently() {
 
 // The failure of a body that is not closed where an item or the end of the file comes: at the
 // start of a statement or a member, or where an expression of the body cannot go on.
-std::unexpected<Stop> Parser::report_unclosed_body() {
+inline std::unexpected<Stop> Parser::report_unclosed_body() {
     const std::unexpected<Stop> failure =
         report(Problem::unexpected_token, cursor_.peek(), "`}`", true);
     failure_ = FailureKind::end_of_body;
@@ -105,8 +111,8 @@ std::unexpected<Stop> Parser::report_unclosed_body() {
 // unexpected_token, expected says what the grammar wanted there. Returns the failure to hand
 // up. No diagnostic is made at a malformed token (the lexer reported it), nor at the end of the
 // file when one is there already, so a region has at most one diagnostic.
-std::unexpected<Stop> Parser::report(Problem problem, const Token& token, std::string_view expected,
-                                     bool ends_body) {
+inline std::unexpected<Stop> Parser::report(Problem problem, const Token& token,
+                                            std::string_view expected, bool ends_body) {
     failure_ = failure_of(problem, token, expected);
     failed_body_ = body_;
     if (token.kind == Kind::error || (token.kind == Kind::eof && eof_reported_)) {
@@ -121,8 +127,8 @@ std::unexpected<Stop> Parser::report(Problem problem, const Token& token, std::s
 }
 
 // The diagnostic that report gives the list. failure_ is that of this problem.
-Diagnostic Parser::syntax_diagnostic(Problem problem, const Token& token, std::string_view expected,
-                                     bool ends_body) const {
+inline Diagnostic Parser::syntax_diagnostic(Problem problem, const Token& token,
+                                            std::string_view expected, bool ends_body) const {
     DiagnosticCode code = kUnexpectedToken;
     std::string message;
     switch (problem) {
@@ -166,7 +172,7 @@ Diagnostic Parser::syntax_diagnostic(Problem problem, const Token& token, std::s
 // the end of the file. An error region needs no line break before the item that follows it
 // (lenient_items_): the lexer's line breaks may be missing after a bracket that was left open
 // inside a brace, and an item start after a region is an item start.
-bool Parser::parse_next_item() {
+inline bool Parser::parse_next_item() {
     const Token first = cursor_.peek();
     if (first.kind == Kind::eof) {
         return false;
@@ -217,8 +223,8 @@ bool Parser::parse_next_item() {
 // that region has the diagnostic, and the token is the rest of the same mistake, as the `{`
 // after `if a == B { x: 1 }`, whose body the first error ended early. The end of the file is no
 // such token: it ends the body, and the body that it leaves open is reported.
-void Parser::report_separator(const Token& next, std::uint64_t regions_before,
-                              std::string_view wanted) {
+inline void Parser::report_separator(const Token& next, std::uint64_t regions_before,
+                                     std::string_view wanted) {
     if (error_regions_ != regions_before && next.kind != Kind::eof) {
         ++silent_regions_;
         static_cast<void>(fail_silently());
@@ -227,7 +233,7 @@ void Parser::report_separator(const Token& next, std::uint64_t regions_before,
     static_cast<void>(report(Problem::unexpected_token, next, wanted));
 }
 
-void Parser::add_error_item(const LocalSpan& span) {
+inline void Parser::add_error_item(const LocalSpan& span) {
     tree_.add_item(tree_.add(DeclNode{.span = span, .data = ErrorDecl{}}));
 }
 
@@ -237,7 +243,7 @@ void Parser::add_error_item(const LocalSpan& span) {
 // consumed. The region has its first token, which is not a line break, and the span ends at the
 // last of its tokens that is not a line break. After a region at the item level, the next item
 // needs no line break before it, and a line break that ends the region is taken here.
-LocalSpan Parser::recover_region(RegionKind kind, const Region& region) {
+inline LocalSpan Parser::recover_region(RegionKind kind, const Region& region) {
     rolled_back_ += tree_.rollback(region.mark);
     const std::size_t error_index = cursor_.index();
     std::size_t resume = error_index;

@@ -23,6 +23,9 @@
 #include <vector>
 
 namespace nex::detail {
+// Private to the one translation unit, parser.cpp: with external linkage the parser is slower.
+// NOLINTNEXTLINE(misc-anonymous-namespace-in-header): included by parser.cpp alone
+namespace {
 
 // A recursive descent parser for the grammar of the reference: the source file, imports, type
 // aliases, constants, functions, structs, enums, interfaces and impls (with their members, methods
@@ -244,7 +247,7 @@ private:
         return cursor_.eof_index() == cursor_.index() || ends_body_at_start();
     }
 
-    // Defined in parser_items.cpp.
+    // Defined in detail/parser_items.hpp.
     [[nodiscard]] Parsed<DeclId> parse_item();
     [[nodiscard]] Parsed<DeclId> parse_plain_item(const Token& first);
     [[nodiscard]] Parsed<DeclId> parse_import(std::uint32_t begin, bool pub);
@@ -271,7 +274,7 @@ private:
     [[nodiscard]] Parsed<AttrArgListId> parse_attribute_arguments();
     [[nodiscard]] Parsed<AttrArg> parse_attribute_argument();
 
-    // Defined in parser_members.cpp.
+    // Defined in detail/parser_members.hpp.
     [[nodiscard]] Parsed<TypeHead> parse_type_head();
 
     // Consumes the separator of a list that is written as list_sep, a comma or a line break, and
@@ -286,7 +289,7 @@ private:
         return true;
     }
 
-    // Defined in parser_members.cpp.
+    // Defined in detail/parser_members.hpp.
     [[nodiscard]] std::optional<Receiver> take_receiver();
     [[nodiscard]] std::optional<Receiver> receiver_of(const Token& token) const noexcept;
     [[nodiscard]] Parsed<DeclId> parse_struct(std::uint32_t begin, bool pub);
@@ -300,7 +303,7 @@ private:
     [[nodiscard]] Parsed<DeclId> parse_impl(std::uint32_t begin);
     [[nodiscard]] Parsed<MemberId> parse_impl_method();
 
-    // Defined in parser_types.cpp.
+    // Defined in detail/parser_types.hpp.
     [[nodiscard]] Parsed<Path> parse_path(PathEnd end);
     [[nodiscard]] Parsed<TypeId> parse_type();
     [[nodiscard]] Parsed<TypeId> parse_leaf_type(const Token& first);
@@ -308,14 +311,14 @@ private:
                                          std::span<const TypeId> type_args);
     [[nodiscard]] Parsed<TypeId> finish_array_type(std::uint32_t begin, TypeId element);
 
-    // Defined in parser_expressions.cpp.
+    // Defined in detail/parser_expressions.hpp.
     [[nodiscard]] Parsed<ExprId> parse_expression(StructLiterals literals);
     [[nodiscard]] Parsed<ExprId> parse_binary(StructLiterals literals);
 
     // What the loop of parse_binary does next, after an operand.
     enum class BinaryStep : std::uint8_t { finished, failed, operator_waits, catch_waits };
 
-    // Defined in parser_expressions.cpp.
+    // Defined in detail/parser_expressions.hpp.
     [[nodiscard]] BinaryStep binary_step(PendingOperators& pending, ExprId& operand,
                                          bool closed_by_block);
     [[nodiscard]] ExprId combine(const Pending& waiting, ExprId rhs);
@@ -353,7 +356,7 @@ private:
     [[nodiscard]] Parsed<ExprId> finish_array_literal(std::uint32_t begin,
                                                       std::span<const ArrayElement> elements);
 
-    // Defined in parser_patterns.cpp.
+    // Defined in detail/parser_patterns.hpp.
     [[nodiscard]] Parsed<ExprId> parse_match();
     [[nodiscard]] bool take_arm_separator();
     [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
@@ -365,7 +368,7 @@ private:
     [[nodiscard]] Parsed<Path> parse_context_case_path();
     [[nodiscard]] Parsed<PatternListId> parse_pattern_payload();
 
-    // Defined in parser_statements.cpp.
+    // Defined in detail/parser_statements.hpp.
     [[nodiscard]] Parsed<StmtId> parse_block();
     [[nodiscard]] StmtId finish_block(std::uint32_t begin, std::span<const StmtId> statements);
     [[nodiscard]] bool parse_block_step(Gathered<StmtId>& statements);
@@ -393,7 +396,7 @@ private:
         Token binding;
     };
 
-    // Defined in parser_statements.cpp.
+    // Defined in detail/parser_statements.hpp.
     [[nodiscard]] Parsed<ForHead> parse_for_head();
     [[nodiscard]] StmtId make_for(const ForHead& head, ExprId from, ExprId to, StmtId body);
     [[nodiscard]] Parsed<StmtId> parse_expression_statement(const Token& first);
@@ -453,4 +456,5 @@ private:
     std::uint64_t error_operands_ = 0;
 };
 
+}  // namespace
 }  // namespace nex::detail

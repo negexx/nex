@@ -116,6 +116,10 @@ moving on. Discard failed changes locally and keep their evidence.
 [corrected spec](../specs/2026-12-14-slice-3-lexer-parser.md#corrections-after-approval-16-december-2026)
 bind all steps. Keep C++23 with extensions off, existing strict flags, hardening
 and diagnostic policies. No LLVM, new suppression or exception for expected failure.
+Amended by the user on 18 December 2026: two suppressions of
+`misc-anonymous-namespace-in-header` are allowed, one in `detail/parser.hpp` and one
+in `detail/parser_state.hpp`, so that the parser stays private to `parser.cpp`.
+With external linkage it was confirmed slower.
 Leave support, the reference, corpus and diagnostic codes untouched.
 
 - Use the same input paths, working directory and bytes for both executables.
@@ -178,6 +182,10 @@ moved functions.
    difference or reproducible loss of more than one 4 KiB page of minimum margin
    per preset versus the starting point. Repeat borderline cases three times on
    each side and compare worst observed margins. Never increase the stack budget.
+   Amended by the user on 18 December 2026: the parser split may lose 8 KiB of
+   minimum margin on clang-cl Release (752 KiB left, from 760), where
+   `parse_expression` takes 32 more bytes a level because a callee is inlined
+   into it. The limit is unchanged for every other preset and change.
 
 ### Measurement rules fixed before experiments
 

@@ -21,6 +21,9 @@
 #include <vector>
 
 namespace nex::detail {
+// Private to the one translation unit, parser.cpp: with external linkage the parser is slower.
+// NOLINTNEXTLINE(misc-anonymous-namespace-in-header): included by parser.cpp alone
+namespace {
 
 using Kind = TokenKind;
 
@@ -306,4 +309,113 @@ struct Outcome {
     ParseStats stats;
 };
 
+// The literal kind of a token that is a literal, or nothing.
+[[nodiscard]] constexpr std::optional<LiteralKind> literal_kind(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::int_lit:
+            return LiteralKind::integer;
+        case Kind::float_lit:
+            return LiteralKind::floating;
+        case Kind::string_lit:
+            return LiteralKind::string;
+        case Kind::kw_true:
+            return LiteralKind::boolean_true;
+        case Kind::kw_false:
+            return LiteralKind::boolean_false;
+        default:
+            return std::nullopt;
+    }
+}
+
+// The infix operator that a token is, or nothing.
+[[nodiscard]] constexpr std::optional<Infix> infix_of(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::star:
+            return Infix{.level = Precedence::multiplicative, .op = BinaryOp::multiply};
+        case Kind::slash:
+            return Infix{.level = Precedence::multiplicative, .op = BinaryOp::divide};
+        case Kind::percent:
+            return Infix{.level = Precedence::multiplicative, .op = BinaryOp::remainder};
+        case Kind::plus:
+            return Infix{.level = Precedence::additive, .op = BinaryOp::add};
+        case Kind::minus:
+            return Infix{.level = Precedence::additive, .op = BinaryOp::subtract};
+        case Kind::kw_catch:
+            return Infix{.level = Precedence::fallback, .op = std::nullopt};
+        case Kind::equal_equal:
+            return Infix{.level = Precedence::comparison, .op = BinaryOp::equal};
+        case Kind::bang_equal:
+            return Infix{.level = Precedence::comparison, .op = BinaryOp::not_equal};
+        case Kind::less:
+            return Infix{.level = Precedence::comparison, .op = BinaryOp::less};
+        case Kind::less_equal:
+            return Infix{.level = Precedence::comparison, .op = BinaryOp::less_equal};
+        case Kind::greater:
+            return Infix{.level = Precedence::comparison, .op = BinaryOp::greater};
+        case Kind::greater_equal:
+            return Infix{.level = Precedence::comparison, .op = BinaryOp::greater_equal};
+        case Kind::amp_amp:
+            return Infix{.level = Precedence::conjunction, .op = BinaryOp::logical_and};
+        case Kind::pipe_pipe:
+            return Infix{.level = Precedence::disjunction, .op = BinaryOp::logical_or};
+        default:
+            return std::nullopt;
+    }
+}
+
+// The prefix operator that a token is, or nothing.
+[[nodiscard]] constexpr std::optional<UnaryOp> prefix_of(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::minus:
+            return UnaryOp::negate;
+        case Kind::bang:
+            return UnaryOp::logical_not;
+        default:
+            return std::nullopt;
+    }
+}
+
+// True for a token that continues an expression as a suffix of the one before it.
+[[nodiscard]] constexpr bool starts_suffix(Kind kind) noexcept {
+    return kind == Kind::l_paren || kind == Kind::l_bracket || kind == Kind::dot ||
+           kind == Kind::question;
+}
+
+// What a function body may begin with, given the parts of its signature that came before it: the
+// message of a missing body lists the parts that could still come.
+[[nodiscard]] constexpr std::string_view body_expected(bool result, bool from,
+                                                       bool throws) noexcept {
+    if (throws) {
+        return "`{` or `=>`";
+    }
+    if (from) {
+        return "`throws`, `{` or `=>`";
+    }
+    if (result) {
+        return "`from`, `throws`, `{` or `=>`";
+    }
+    return "`->`, `throws`, `{` or `=>`";
+}
+
+// The assignment operator that a token is, or nothing.
+[[nodiscard]] constexpr std::optional<AssignOp> assign_op_of(Kind kind) noexcept {
+    switch (kind) {
+        case Kind::equal:
+            return AssignOp::assign;
+        case Kind::plus_equal:
+            return AssignOp::add;
+        case Kind::minus_equal:
+            return AssignOp::subtract;
+        case Kind::star_equal:
+            return AssignOp::multiply;
+        case Kind::slash_equal:
+            return AssignOp::divide;
+        case Kind::percent_equal:
+            return AssignOp::remainder;
+        default:
+            return std::nullopt;
+    }
+}
+
+}  // namespace
 }  // namespace nex::detail
