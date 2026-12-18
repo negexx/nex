@@ -21,6 +21,12 @@ struct LoadedModule {
     FileId file;
 };
 
+// A source file under the source root: its path from there, with "/", as UTF-8, and the file.
+struct SourceEntry {
+    std::string relative;
+    std::filesystem::path file;
+};
+
 // A package as it was read. diagnostics holds what stage 1 reported, in order: the manifest's, or
 // else one for each source file that was not read, in byte order of its path inside the package.
 // When it is not empty, modules may be incomplete and nothing is to be parsed.
@@ -30,6 +36,14 @@ struct LoadedPackage {
     bool standalone{};
     std::vector<Diagnostic> diagnostics;
 };
+
+// The entries in byte order of their relative paths, whatever order the file system listed them in.
+// This is the order in which the files are read, and so the order of the diagnostics of the files
+// that are no module.
+[[nodiscard]] std::vector<SourceEntry> in_path_order(std::vector<SourceEntry> entries);
+
+// The modules in byte order of their module paths, whatever order they were read in.
+[[nodiscard]] std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules);
 
 // Reads the package in directory, which the argument names. The path of a diagnostic is the
 // path_inside the argument of the path inside the package with "/". A directory with neither

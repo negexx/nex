@@ -234,12 +234,6 @@ read_source(std::string_view path, const fs::path& file, std::uintmax_t limit, S
     return std::string(kDefaultSourceRoot);
 }
 
-// A source file under the source root: its path from there, with "/", as UTF-8, and the file.
-struct SourceEntry {
-    std::string relative;
-    fs::path file;
-};
-
 // Whether an entry with this name is read as a source file: the name ends in ".nex" and the entry
 // is a regular file, or a link whose target is gone, or what it is cannot be told. Reading either
 // of the last two reports why.
@@ -272,8 +266,7 @@ sources_under(const fs::path& root) {
     if (error) {
         return std::unexpected(error);
     }
-    std::ranges::sort(sources, {}, &SourceEntry::relative);
-    return sources;
+    return in_path_order(std::move(sources));
 }
 
 // Reads every source file under root, which a diagnostic shows as root_path, into the package.
@@ -304,7 +297,7 @@ void load_sources(LoadedPackage& package, std::string_view root_path, const fs::
         }
         package.modules.push_back(LoadedModule{.path = std::move(*module_path), .file = *id});
     }
-    std::ranges::sort(package.modules, {}, &LoadedModule::path);
+    package.modules = in_module_order(std::move(package.modules));
 }
 
 // Adds the one module of a standalone package, or the reason there is none.
@@ -320,6 +313,16 @@ void add_standalone_module(LoadedPackage& package, std::string_view argument,
 }
 
 }  // namespace
+
+std::vector<SourceEntry> in_path_order(std::vector<SourceEntry> entries) {
+    std::ranges::sort(entries, {}, &SourceEntry::relative);
+    return entries;
+}
+
+std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules) {
+    std::ranges::sort(modules, {}, &LoadedModule::path);
+    return modules;
+}
 
 LoadedPackage load_directory(std::string_view argument, const fs::path& directory,
                              std::uintmax_t limit) {

@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -489,7 +491,8 @@ TEST(PackageCommand, EmitWithABadManifestPrintsOnlyTheDiagnostic) {
         EXPECT_EQ(result.status, 1) << form;
         EXPECT_EQ(result.out, "") << form;
         EXPECT_TRUE(result.err.starts_with("error[NX0003]")) << form << ": " << result.err;
-        EXPECT_TRUE(result.err.contains(package.at("nex.toml"))) << form << ": " << result.err;
+        EXPECT_TRUE(result.err.contains(package.at("nex.toml") + ":3:"))
+            << form << ": " << result.err;
     }
 }
 
@@ -503,11 +506,17 @@ TEST(PackageCommand, EmitWithAMissingSourceRootAndAnInvalidModulePathPrintsOnlyT
     EXPECT_EQ(missing.status, 1);
     EXPECT_EQ(missing.out, "");
     EXPECT_TRUE(missing.err.starts_with("error[NX0003]")) << missing.err;
+    // The diagnostic is at the path of the source root, with no line.
+    EXPECT_TRUE(missing.err.contains(none.at("code"))) << missing.err;
+    EXPECT_FALSE(missing.err.contains(none.at("code") + ":")) << missing.err;
 
     const nex::CheckRun invalid = check_with({"--emit=interface"}, hyphen.root());
     EXPECT_EQ(invalid.status, 1);
     EXPECT_EQ(invalid.out, "");
     EXPECT_TRUE(invalid.err.starts_with("error[NX0306]")) << invalid.err;
+    // At the path of the file, which has no line to give.
+    EXPECT_TRUE(invalid.err.contains(hyphen.at("src/my-file.nex"))) << invalid.err;
+    EXPECT_FALSE(invalid.err.contains(hyphen.at("src/my-file.nex") + ":")) << invalid.err;
 }
 
 TEST(PackageCommand, EmitOnAFile) {
@@ -567,6 +576,9 @@ TEST(PackageCommand, OutputDoesNotDependOnTheOrderTheFileSystemLists) {
                   {.code = "NX0102", .path = package.at("src/a/z.nex"), .line = 1U}});
 }
 
+// A pin, not a test of a sort: the names stage sorts the modules again, so removing the sorts of
+// stage 1 does not fail it. The syntax-error test above and the tests of in_path_order and
+// in_module_order below are the ones that do.
 TEST(PackageCommand, PrintedFormsDoNotDependOnTheOrderTheFileSystemLists) {
     const Package package;
     for (const std::string_view name : {"src/a/z.nex", "src/a.nex", "src/B.nex", "src/_x.nex"}) {
@@ -594,6 +606,120 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
                   {.code = "NX0306", .path = package.at("src/_-2.nex"), .line = std::nullopt},
                   {.code = "NX0306", .path = package.at("src/a-b.nex"), .line = std::nullopt},
                   {.code = "NX0306", .path = package.at("src/a/c-d.nex"), .line = std::nullopt}});
+}
+
+// The sort steps of stage 1 on every order of their input. Whatever order a file system lists a
+// directory in, the entries reach these functions in it, so feeding them each permutation shows
+// what the listing cannot: that they sort. The names are chosen so that three orders differ: the
+// byte order below, the case-folded order of NTFS, and the order the entries are given in first.
+const std::vector<std::string> kEntriesInByteOrder{"B.nex",   "Z-1.nex", "_x.nex",
+                                                   "a-b.nex", "a.nex",   "a/z.nex"};
+
+[[nodiscard]] std::vector<nex::SourceEntry> entries_of(const std::vector<std::string>& names) {
+    std::vector<nex::SourceEntry> entries;
+    for (const std::string& name : names) {
+        entries.push_back(nex::SourceEntry{.relative = name, .file = fs::path{"root"} / name});
+    }
+    return entries;
+}
+
+[[nodiscard]] std::vector<std::string> relative_of(const std::vector<nex::SourceEntry>& entries) {
+    std::vector<std::string> names;
+    for (const nex::SourceEntry& entry : entries) {
+        names.push_back(entry.relative);
+        // A sort moves an entry as a whole: the file stays with its path.
+        EXPECT_EQ(entry.file, fs::path{"root"} / entry.relative);
+    }
+    return names;
+}
+
+TEST(PackageLoadOrder, EntriesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
+    std::vector<std::string> names = kEntriesInByteOrder;
+    std::size_t permutations = 0;
+    // The first permutation is the byte order, then every other, in lexicographic order, so the
+    // reversed order is the last.
+    do {
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(names))), kEntriesInByteOrder)
+            << "input " << permutations;
+        ++permutations;
+    } while (std::ranges::next_permutation(names).found);
+    EXPECT_EQ(permutations, 720U);
+}
+
+TEST(PackageLoadOrder, EntriesInTheOrderOfNtfsAndOfCreationAreSortedToo) {
+    // The case-folded order that NTFS lists these in: a directory before the file of its name,
+    // letters without their case, "_" before them.
+    const std::vector<std::string> ntfs{"_x.nex",  "a-b.nex", "a.nex",
+                                        "a/z.nex", "B.nex",   "Z-1.nex"};
+    const std::vector<std::string> creation{"a/z.nex", "a.nex",   "B.nex",
+                                            "_x.nex",  "Z-1.nex", "a-b.nex"};
+    std::vector<std::string> reversed_order = kEntriesInByteOrder;
+    std::ranges::reverse(reversed_order);
+    std::vector<std::string> rotated_order = kEntriesInByteOrder;
+    std::ranges::rotate(rotated_order, rotated_order.begin() + 2);
+    const std::vector<std::string> reversed = std::move(reversed_order);
+    const std::vector<std::string> rotated = std::move(rotated_order);
+
+    for (const std::vector<std::string>* given : {&ntfs, &creation, &reversed, &rotated}) {
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(*given))), kEntriesInByteOrder);
+    }
+    EXPECT_NE(ntfs, kEntriesInByteOrder);
+    EXPECT_NE(creation, kEntriesInByteOrder);
+}
+
+TEST(PackageLoadOrder, ALongListIsSortedFromReversedRotatedAndStridedOrders) {
+    // 101 names that are a permutation of 0..100 under three arrangements; 7 and 101 have no
+    // common factor, so the stride visits every one.
+    constexpr std::size_t kCount = 101;
+    std::vector<std::string> sorted;
+    for (std::size_t index = 0; index < kCount; ++index) {
+        sorted.push_back(std::format("m{:03}.nex", index));
+    }
+    std::vector<std::string> strided_order;
+    for (std::size_t index = 0; index < kCount; ++index) {
+        strided_order.push_back(sorted[(index * 7U) % kCount]);
+    }
+    const std::vector<std::string> strided = std::move(strided_order);
+    const std::vector<std::string> reversed{sorted.rbegin(), sorted.rend()};
+    std::vector<std::string> rotated_order = sorted;
+    std::ranges::rotate(rotated_order, rotated_order.begin() + 40);
+    const std::vector<std::string> rotated = std::move(rotated_order);
+
+    for (const std::vector<std::string>* given : {&strided, &reversed, &rotated}) {
+        EXPECT_NE(*given, sorted);
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(*given))), sorted);
+    }
+}
+
+[[nodiscard]] std::vector<nex::LoadedModule> modules_of(const std::vector<std::string>& paths) {
+    std::vector<nex::LoadedModule> modules;
+    for (std::size_t index = 0; index < paths.size(); ++index) {
+        modules.push_back(nex::LoadedModule{
+            .path = paths[index],
+            .file = nex::FileId{.index = static_cast<std::uint32_t>(index), .revision = 1}});
+    }
+    return modules;
+}
+
+// The module paths of the entries above, by the rules of module_path_of: "a/z.nex" is "a.z".
+const std::vector<std::string> kModulesInByteOrder{"B", "Z-1", "_x", "a", "a-b", "a.z"};
+
+TEST(PackageLoadOrder, ModulesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
+    std::vector<std::string> paths = kModulesInByteOrder;
+    std::size_t permutations = 0;
+    do {
+        const std::vector<nex::LoadedModule> sorted = nex::in_module_order(modules_of(paths));
+        ASSERT_EQ(sorted.size(), paths.size());
+        for (std::size_t index = 0; index < sorted.size(); ++index) {
+            EXPECT_EQ(sorted[index].path, kModulesInByteOrder[index]) << "input " << permutations;
+            // The file stays with its module: it was numbered by its place in the input.
+            const std::size_t given_at = static_cast<std::size_t>(
+                std::ranges::find(paths, sorted[index].path) - paths.begin());
+            EXPECT_EQ(sorted[index].file.index, given_at);
+        }
+        ++permutations;
+    } while (std::ranges::next_permutation(paths).found);
+    EXPECT_EQ(permutations, 720U);
 }
 
 // The module of one file checked on its own is named by the file, whatever its name is.
