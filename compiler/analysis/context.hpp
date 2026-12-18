@@ -15,8 +15,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nex::analysis::detail {
@@ -83,6 +85,21 @@ struct Context {
 [[nodiscard]] const SyntaxTree& tree(const Context& context, names::ModuleId module) noexcept;
 // The text of a span. It views the source map, so it stays valid for as long as the map.
 [[nodiscard]] std::string_view spelling(const Context& context, Span span) noexcept;
+
+// Whether the kind stands for a type that is not known here.
+[[nodiscard]] constexpr bool is_unknown(TypeKind kind) noexcept {
+    return kind == TypeKind::error || kind == TypeKind::handed_off;
+}
+
+// Whether the two are one type, where error and handed_off stand for any type at every depth (D2).
+// Iterative, and each pair of parts is compared once.
+[[nodiscard]] bool compatible(const TypeTable& types, TypeRef left, TypeRef right);
+
+// The elements of the value and of the view, where the view may be formed from the value: a view of
+// an array or a Buffer, and a ViewMut of a view or a str. Until the sites of a view are typed
+// (spec, Views, arrays and indexing), it is let through at every place.
+[[nodiscard]] std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types,
+                                                                       TypeRef value, TypeRef view);
 
 // An error at a span of a module. One at a signature place rejects the signatures.
 void report(Context& context, names::ModuleId module, DiagnosticCode code, Span at,

@@ -1,0 +1,453 @@
+// Generic calls and what is handed off to slice 6 (slice 5 spec, Handoffs to slice 6).
+#include "analysis/analysis.hpp"
+#include "analysis_fixture.hpp"
+#include "frontend/syntax.hpp"
+#include "names_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using analysis_fixture::codes_in_body;
+using analysis_fixture::type_check;
+using analysis_fixture::type_errors;
+using analysis_fixture::Typed;
+using names_fixture::Reported;
+using nex::analysis::HandoffReason;
+using nex::analysis::TypeKind;
+
+struct Row {
+    std::string_view statements;
+    std::string_view code;  // empty: clean
+};
+
+void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.statements);
+        const std::vector<std::string> expected =
+            row.code.empty() ? std::vector<std::string>{}
+                             : std::vector<std::string>{std::string{row.code}};
+        EXPECT_EQ(codes_in_body(declarations, row.statements), expected);
+    }
+}
+
+[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
+    std::vector<HandoffReason> all;
+    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
+        all.push_back(handoff.reason);
+    }
+    return all;
+}
+
+[[nodiscard]] std::vector<Reported> reported(const Typed& typed) {
+    return names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
+}
+
+// No diagnostic, and exactly these handoffs, in the order of the source.
+void expect_handoffs(const std::string& text, const std::vector<HandoffReason>& reasons) {
+    SCOPED_TRACE(text);
+    const Typed typed = type_check({{.path = "main", .text = text}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(handoff_reasons(typed), reasons);
+}
+
+constexpr std::string_view kGenerics{"fn id<T>(x: T) -> T { return x }\n"
+                                     "fn pick<T>(a: T, b: T) -> T { return a }\n"
+                                     "struct Point { x: u8 }\n"
+                                     "enum E { bad, worse(u8) }\n"
+                                     "fn wrap<T>(x: T) -> Option<T> { return .some(x) }\n"
+                                     "fn unwrap<T>(x: Option<T>) {}\n"
+                                     "fn make<T>() -> Option<T> { return .none }\n"
+                                     "fn bare<T>() -> T { return bare() }\n"
+                                     "fn take(o: Option<u8>) {}\n"};
+
+TEST(AnalysisGenerics, TheTableOfTheBrief) {
+    expect_rows(
+        {
+            {.statements = "let y: u8 = id(1)", .code = ""},
+            {.statements = "print(id(1))", .code = ""},
+            {.statements = "let p = id(Point { x: 1 })\nlet v: u8 = p.x", .code = ""},
+            {.statements = "let y = id(1)", .code = "NX0405"},
+            {.statements = "let a: u8 = 1\nlet n: usize = 2\n_ = pick(a, n)", .code = "NX0401"},
+        },
+        kGenerics);
+}
+
+TEST(AnalysisGenerics, ATypeParameterIsFixedByTypedArgumentsFirst) {
+    expect_rows(
+        {
+            {.statements = "let a: u8 = 1\nlet v: u8 = pick(1, a)", .code = ""},
+            {.statements = "let a: u8 = 1\nlet v: u8 = pick(a, id(1))", .code = ""},
+            {.statements = "let a: u8 = 1\nlet v: u16 = pick(a, a)", .code = "NX0401"},
+            {.statements = "let a: u8 = 1\n_ = pick(a, 300)", .code = "NX0403"},
+            {.statements = "let a: u8 = 1\nlet x: bool = pick(a, true)", .code = "NX0401"},
+            {.statements = "let a: u8 = 1\nlet x: u8 = pick(a, \"a\")", .code = "NX0401"},
+        },
+        kGenerics);
+}
+
+TEST(AnalysisGenerics, ThenByTheExpectedResult) {
+    expect_rows(
+        {
+            {.statements = "let v: u16 = pick(1, 2)", .code = ""},
+            {.statements = "let v: u8 = id(id(1))", .code = ""},
+            {.statements = "let o: Option<u8> = wrap(1)", .code = ""},
+            {.statements = "let o: Option<u8> = make()", .code = ""},
+            {.statements = "let o: Option<u8> = id(Option.some(1))", .code = ""},
+            {.statements = "let o: Option<u8> = id(.some(1))", .code = ""},
+            {.statements = "take(id(Option.none))", .code = ""},
+            {.statements = "let v: u8 = id(300)", .code = "NX0403"},
+            {.statements = "let v: bool = id(1)", .code = "NX0401"},
+            {.statements = "let v: u8 = id(2.5)", .code = "NX0401"},
+            {.statements = "let v: u8 = pick(1, 2.5)", .code = "NX0401"},
+            {.statements = "let v: u8 = make()", .code = "NX0401"},
+        },
+        kGenerics);
+}
+
+TEST(AnalysisGenerics, ThenByLiteralsAsAnyLiteral) {
+    expect_rows(
+        {
+            {.statements = "_ = id(1)", .code = ""},
+            {.statements = "_ = id(18446744073709551615)", .code = ""},
+            {.statements = "_ = pick(1, 18446744073709551615)", .code = ""},
+            {.statements = "_ = pick(18446744073709551615, -1)", .code = "NX0403"},
+            {.statements = "_ = pick(1, 2.5)", .code = "NX0401"},
+            {.statements = "let y = pick(1, 2)", .code = "NX0405"},
+            {.statements = "var y = id(1 + 2)", .code = "NX0405"},
+            {.statements = "let y = wrap(1)", .code = "NX0405"},
+            {.statements = "let y = id(id(1))", .code = "NX0405"},
+            {.statements = "let y = id(2.5)", .code = "NX0405"},
+            {.statements = "let y = id(\"a\")\nlet v: usize = y.len", .code = ""},
+            {.statements = "let y = id(Option.some(1))", .code = "NX0405"},
+            {.statements = "_ = id(.bad)", .code = "NX0405"},
+            {.statements = "_ = id(Option.none)", .code = "NX0405"},
+            {.statements = "_ = pick(Option.none, Option.some(1))", .code = ""},
+            {.statements = "_ = pick(.bad, E.bad)", .code = ""},
+        },
+        kGenerics);
+}
+
+TEST(AnalysisGenerics, AnOperandBesideAGenericCall) {
+    expect_rows(
+        {
+            {.statements = "let x: u8 = id(1) + 1", .code = ""},
+            {.statements = "let x: u8 = 1 + id(1)", .code = ""},
+            {.statements = "let a: u8 = 1\n_ = id(1) == a", .code = ""},
+            {.statements = "let a: u8 = 1\n_ = a == bare()", .code = ""},
+            {.statements = "let x: u8 = bare() + 1", .code = ""},
+            {.statements = "let x: u8 = pick(bare(), 1)", .code = ""},
+            {.statements = "_ = bare() + 1", .code = ""},
+        },
+        kGenerics);
+}
+
+// Name resolution cannot name a method of the result of a generic call, so nothing takes a call of
+// one for a literal. What only its literals fix is handed off, and not set against anything.
+TEST(AnalysisGenerics, LiteralsOfAMethodThatNameResolutionCannotNameAreHandedOff) {
+    const std::string declarations{"struct W {\n"
+                                   "    x: u8\n"
+                                   "    fn one<U>(a: U) -> U { return a }\n"
+                                   "}\n"
+                                   "fn id<T>(x: T) -> T { return x }\n"};
+    const auto body = [&declarations](std::string_view statement) {
+        return std::format("{}fn f(a: u8) {{\n    {}\n}}\n", declarations, statement);
+    };
+    for (const std::string_view statement :
+         {"_ = id(W { x: 1 }).one(1) == a", "let v: u8 = id(W { x: 1 }).one(1) + 1",
+          "let y = id(W { x: 1 }).one(1)"}) {
+        SCOPED_TRACE(statement);
+        expect_handoffs(body(statement), {HandoffReason::generic_literal});
+    }
+    // The expected type, or a typed argument, fixes it.
+    for (const std::string_view statement :
+         {"_ = a == id(W { x: 1 }).one(1)", "let v: u8 = id(W { x: 1 }).one(1)",
+          "_ = id(W { x: 1 }).one(a) == a"}) {
+        SCOPED_TRACE(statement);
+        expect_handoffs(body(statement), {});
+    }
+}
+
+TEST(AnalysisGenerics, AWrongCallIsOneMistake) {
+    expect_rows(
+        {
+            {.statements = "let v: u8 = id()", .code = "NX0401"},
+            {.statements = "let v: u8 = id(1, 2)", .code = "NX0401"},
+            {.statements = "let v = id(1, 2)", .code = "NX0401"},
+            {.statements = "_ = id", .code = "NX0401"},
+            {.statements = "unwrap(3)", .code = "NX0401"},
+            {.statements = "_ = id(Point { x: true })", .code = "NX0401"},
+        },
+        kGenerics);
+    // Both are mistakes: the count, and the field in an argument that nothing is checked against.
+    EXPECT_EQ(codes_in_body(kGenerics, "_ = id(Point { x: 1 }, Point { x: true })"),
+              (std::vector<std::string>{"NX0401", "NX0401"}));
+}
+
+// An argument that is wrong fixes nothing, and nothing more is said of the parameter it mentions.
+TEST(AnalysisGenerics, AnErrorTypeCausesNoSecondDiagnostic) {
+    expect_rows(
+        {
+            {.statements = "let v: u8 = id(\"a\".nope)", .code = "NX0301"},
+            {.statements = "let v = id(\"a\".nope)", .code = "NX0301"},
+            {.statements = "_ = pick(\"a\".nope, 300)", .code = "NX0301"},
+            {.statements = "_ = pick(\"a\".nope, Option.none)", .code = "NX0301"},
+            {.statements = "print(wrap(\"a\".nope))", .code = "NX0301"},
+            {.statements = "_ = pick(.bad, .bad)", .code = "NX0405"},
+        },
+        kGenerics);
+}
+
+// A parameter that nothing fixes leaves no mismatch behind where its type is used again.
+TEST(AnalysisGenerics, WhatIsUnfixedGoesWithEveryType) {
+    expect_handoffs(std::string{kGenerics} + "fn f() {\n    let o = make()\n    take(o)\n}\n",
+                    {HandoffReason::unfixed_parameter});
+    expect_handoffs(std::string{kGenerics} + "fn f() {\n    _ = bare() == bare()\n}\n",
+                    {HandoffReason::unfixed_parameter, HandoffReason::unfixed_parameter});
+}
+
+TEST(AnalysisGenerics, AGenericBodyIsHandedOffNotReported) {
+    expect_handoffs("fn g<T>(a: T, b: T) {\n    _ = a.foo\n    _ = a < b\n}\n",
+                    {HandoffReason::generic_member, HandoffReason::generic_operation});
+    expect_handoffs("fn g<T>(a: T) {\n    print(a)\n}\n", {HandoffReason::generic_operation});
+}
+
+TEST(AnalysisGenerics, TheFirstHandoffOfAPathCoversTheRest) {
+    expect_handoffs("fn g<T>(a: T) {\n    _ = a.b.c.d\n}\n", {HandoffReason::generic_member});
+    expect_handoffs("struct W<T> { a: T }\nfn g(w: W<u8>) {\n    _ = w.a.b.c\n}\n",
+                    {HandoffReason::generic_member});
+}
+
+TEST(AnalysisGenerics, ReturningALiteralForTIsNX0504) {
+    EXPECT_EQ(type_errors("fn f<T>(x: T) -> T { return 1 }\n"),
+              (std::vector<Reported>{{"NX0504", "main", 1}}));
+}
+
+// The return is what is wrong, whatever fixes the parameter of a call in it.
+TEST(AnalysisGenerics, AGenericCallThatReturnsTheWrongTypeIsNX0504) {
+    const std::string id{"fn id<T>(x: T) -> T { return x }\n"};
+    EXPECT_EQ(type_errors(id + "fn g() -> bool { return id(1) }\n"),
+              (std::vector<Reported>{{"NX0504", "main", 2}}));
+    EXPECT_EQ(type_errors(id + "fn g() {\n    return id(1)\n}\n"),
+              (std::vector<Reported>{{"NX0504", "main", 3}}));
+    EXPECT_EQ(type_errors(id + "fn g() -> u8 { return id(1) }\n"), std::vector<Reported>{});
+}
+
+TEST(AnalysisGenerics, AUserGenericStructIsHandedOff) {
+    expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n",
+                    {HandoffReason::generic_literal});
+    expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n",
+                    {HandoffReason::generic_member});
+}
+
+TEST(AnalysisGenerics, UnfixedParameterIsHandedOff) {
+    expect_handoffs("fn make<T>() -> Option<T> { return .none }\nfn f() {\n    _ = make()\n}\n",
+                    {HandoffReason::unfixed_parameter});
+    expect_handoffs("fn none<T>() {}\nfn f() {\n    none()\n}\n",
+                    {HandoffReason::unfixed_parameter});
+}
+
+TEST(AnalysisGenerics, InterfacesAreHandedOff) {
+    expect_handoffs("interface I { fn extra() -> u8 }\n"
+                    "struct P { x: u8 }\n"
+                    "impl I for P {\n    fn extra() -> bool { return true }\n}\n",
+                    {HandoffReason::unchecked_interface});
+    expect_handoffs("interface I { fn extra() -> u8 }\n"
+                    "struct P: I { x: u8 }\n",
+                    {HandoffReason::unchecked_interface});
+    expect_handoffs("interface I { fn extra() -> u8 }\n"
+                    "enum F: I { one }\n",
+                    {HandoffReason::unchecked_interface});
+    // One for an impl whose path names no interface, not two.
+    expect_handoffs("struct Q { x: u8 }\n"
+                    "struct P { x: u8 }\n"
+                    "impl Q for P {}\n",
+                    {HandoffReason::unchecked_interface});
+}
+
+TEST(AnalysisGenerics, AGenericParameterIsNoValue) {
+    EXPECT_EQ(type_errors("fn h<T>() {\n    _ = T\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 2}}));
+    EXPECT_EQ(type_errors("fn h<T>() {\n    T()\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 2}}));
+    EXPECT_EQ(type_errors("fn h<T>() {\n    print(T)\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 2}}));
+}
+
+TEST(AnalysisGenerics, AMemberOfAGenericParameterIsHandedOff) {
+    expect_handoffs("fn h<T>() {\n    _ = T.zzz\n}\n", {HandoffReason::generic_member});
+    expect_handoffs("fn h<T>() {\n    T.zzz(1)\n}\n", {HandoffReason::generic_member});
+    expect_handoffs("fn h<T>() {\n    _ = T.zzz.more\n}\n", {HandoffReason::generic_member});
+}
+
+TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsHandedOff) {
+    const std::string declarations{"interface I { static fn extra() -> u8 }\n"
+                                   "struct S<T> {}\n"
+                                   "impl I for S<u8> {\n"
+                                   "    static fn extra() -> u8 { return 0 }\n"
+                                   "}\n"};
+    // The one of the impl itself comes first.
+    expect_handoffs(declarations + "fn f() {\n    let v: u8 = S.extra()\n}\n",
+                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+    expect_handoffs(declarations + "fn f() {\n    _ = S.extra\n}\n",
+                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+}
+
+TEST(AnalysisGenerics, AMemberFromAnArrayImplIsHandedOff) {
+    expect_handoffs("interface I { fn m() }\n"
+                    "impl I for [u8; 2] {\n    fn m() {}\n}\n"
+                    "fn f(a: [u8; 2]) {\n    a.m()\n}\n",
+                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+}
+
+TEST(AnalysisGenerics, AMemberAfterACaseIsAnUnknownMember) {
+    const std::string declarations{"enum E { bad, worse(u8) }\n"
+                                   "interface I { fn show() -> u8 }\n"
+                                   "impl I for E {\n    fn show() -> u8 { return 0 }\n}\n"
+                                   "type F = E\n"};
+    expect_rows(
+        {
+            {.statements = "_ = E.bad.zzz", .code = "NX0301"},
+            {.statements = "E.bad.zzz()", .code = "NX0301"},
+            {.statements = "let e: u8 = E.bad.zzz", .code = "NX0301"},
+            {.statements = "_ = F.bad.zzz", .code = "NX0301"},
+            {.statements = "_ = E.bad.zzz.more", .code = "NX0301"},
+            {.statements = "_ = E.worse.zzz", .code = "NX0401"},
+            {.statements = "let v: u8 = E.bad.show()", .code = ""},
+            {.statements = "let v: u8 = F.bad.show()", .code = ""},
+            {.statements = "_ = E.bad.show(1)", .code = "NX0401"},
+            {.statements = "_ = E.bad.show", .code = "NX0401"},
+        },
+        declarations);
+}
+
+constexpr std::string_view kMethods{"struct W {\n"
+                                    "    x: u8\n"
+                                    "    fn two<U>(a: U, b: u8) -> U { return a }\n"
+                                    "    static fn one<U>(a: U) -> U { return a }\n"
+                                    "}\n"
+                                    "struct Box<K> {\n"
+                                    "    v: K\n"
+                                    "    fn put<U>(k: K, u: U) -> U { return u }\n"
+                                    "    static fn of<U>(k: K, u: U) -> U { return u }\n"
+                                    "    fn again(k: K) {\n"
+                                    "        let n: u8 = self.put(k, 1)\n"
+                                    "    }\n"
+                                    "}\n"};
+
+TEST(AnalysisGenerics, GenericMethodsInferAsFunctionsDo) {
+    const std::string declarations = std::string{kMethods} + "fn w() -> W { return W { x: 1 } }\n";
+    expect_rows(
+        {
+            {.statements = "let v: u16 = w().two(1, 2)", .code = ""},
+            {.statements = "let a = w()\nlet v: u16 = a.two(1, 2)", .code = ""},
+            {.statements = "let v: u16 = W.one(1)", .code = ""},
+            {.statements = "let v = W.one(1)", .code = "NX0405"},
+            {.statements = "let a = W { x: 1 }\nlet v = a.two(1, 2)", .code = "NX0405"},
+            {.statements = "_ = w().two(1, true)", .code = "NX0401"},
+            {.statements = "_ = w().two(1, Point { x: 1 })", .code = "NX0401"},
+            {.statements = "_ = w().two(1)", .code = "NX0401"},
+            {.statements = "_ = W.one(W { x: true })", .code = "NX0401"},
+        },
+        declarations + "struct Point { x: u8 }\n");
+}
+
+// The parameters of the receiver's type are not substituted here, and the method's own are
+// inferred.
+TEST(AnalysisGenerics, AGenericMethodOfAGenericStructIsPartlyHandedOff) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::string{kMethods} + "fn f(b: Box<u8>) {\n"
+                                                     "    let x: u16 = b.put(true, 2)\n"
+                                                     "    let y: u16 = Box.of(true, 2)\n"
+                                                     "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(handoff_reasons(typed), (std::vector<HandoffReason>{HandoffReason::generic_member,
+                                                                  HandoffReason::generic_member}));
+}
+
+TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
+    const std::string declarations{"fn first<T>(v: View<T>, x: T) -> T { return x }\n"
+                                   "fn pair<T>(x: T) -> [T; 2] { return pair(x) }\n"};
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Buffer<u8>, a: [u8; 4]) {\n"
+                                         "    let x: u8 = first(b, 1)\n"
+                                         "    let y: u8 = first(a, 1)\n"
+                                         "    let v: View<u8> = pair(1)\n"
+                                         "}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Buffer<u8>, n: usize) {\n"
+                                         "    _ = first(b, n)\n"
+                                         "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 4}}));
+    // Where the parameter is bound to a view already, an owner may still form one, as at a
+    // parameter that is written as a view.
+    EXPECT_EQ(type_errors("fn both<T>(a: T, b: T) {}\n"
+                          "fn f(v: View<u8>, a: [u8; 4], w: [u16; 4]) {\n"
+                          "    both(v, a)\n"
+                          "    both(v, w)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 4}}));
+}
+
+TEST(AnalysisGenerics, AGenericBodyCallsItselfAndOthers) {
+    EXPECT_EQ(type_errors("fn id<T>(x: T) -> T { return x }\n"
+                          "fn f<T>(x: T, n: u8) -> T {\n"
+                          "    let a: T = id(x)\n"
+                          "    let b: u8 = f(n, n)\n"
+                          "    return f(a, b)\n"
+                          "}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors("fn pick<T>(a: T, b: T) -> T { return a }\n"
+                          "fn f<U>(x: U, n: u8) {\n"
+                          "    _ = pick(x, n)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 3}}));
+}
+
+// A generic function that throws gives a Result of its type.
+TEST(AnalysisGenerics, AThrowingGenericFunctionGivesAResult) {
+    const std::string declarations{"enum E { bad }\n"
+                                   "fn risky<T>(x: T) -> T throws(E) { return x }\n"
+                                   "fn sink(r: Result<u8, E>) {}\n"};
+    expect_rows(
+        {
+            {.statements = "sink(risky(1))", .code = ""},
+            {.statements = "let r: Result<u8, E> = risky(1)", .code = ""},
+            {.statements = "let r = risky(1)", .code = "NX0405"},
+            {.statements = "let r: u8 = risky(1)", .code = "NX0401"},
+        },
+        declarations);
+}
+
+TEST(AnalysisGenerics, EveryArgumentOfAGenericCallHasItsType) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "fn pick<T>(a: T, b: T) -> T { return a }\n"
+                  "fn f() {\n    let y: u8 = pick((1), 1 + 2)\n    _ = pick(3, 4, 5)\n}\n"}});
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const auto& expressions = typed.analysis.modules.front().expressions;
+    for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
+        const nex::Span at = tree.span(tree.expr(nex::ExprId{.index = index}).span);
+        const std::string_view text =
+            typed.checked.map.text(at.file).value_or("").substr(at.begin, at.end - at.begin);
+        // The callee of a function has a target and no type.
+        if (text == "pick") {
+            continue;
+        }
+        ASSERT_TRUE(expressions[index]) << text;
+        const TypeKind kind = typed.analysis.types.get(expressions[index]->type).kind;
+        if (text == "1 + 2" || text == "(1)" || text == "pick((1), 1 + 2)") {
+            EXPECT_EQ(kind, TypeKind::u8) << text;
+        }
+    }
+}
+
+}  // namespace

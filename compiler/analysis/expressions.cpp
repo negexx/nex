@@ -210,7 +210,8 @@ void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
     set_type(work.expr, of(TypeKind::error));
 }
 
-// A case of an enum with no type parameters is a value too, where a member follows it.
+// A case of an enum with no type parameters is a value too, where a member follows it. The types
+// and modules before a value are passed over.
 std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const {
     const Context& context = context_;
     std::size_t index = 0;
@@ -222,6 +223,10 @@ std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const
         const names::Symbol& named = names::symbol(context.resolution, *symbol);
         switch (named.kind) {
             case SymbolKind::module:
+            case SymbolKind::struct_type:
+            case SymbolKind::enum_type:
+            case SymbolKind::type_alias:
+            case SymbolKind::builtin_type:
                 ++index;
                 continue;
             case SymbolKind::local:
@@ -313,16 +318,34 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
             infos[at] = SegmentInfo{.target = found->target,
                                     .type = found->method ? of(TypeKind::error) : found->type};
         }
+        // The handoff of a segment covers the segments after it: slice 6 looks them up once it
+        // has the type.
+        if (found && !found->method && kind_of(found->type) == TypeKind::handed_off &&
+            at + 1 < segments.size()) {
+            found = std::unexpected{of(TypeKind::handed_off)};
+        }
     }
     tables().paths.insert_or_assign(expr.index, std::move(infos));
     return found;
 }
 
-// The appendix lists what a built-in type has, so another name after one is no member (R13). A case
+// A type parameter is a type, so it is no value by itself, and what follows it is looked up with
+// the type that it stands for. So is a static member that only a generic impl supplies. The
+// appendix lists what a built-in type has, so another name after one is no member (R13). A case
 // with type parameters stands before a member only when nothing gives its type arguments. The
 // other reasons that reach here are of later checks.
 TypeRef Walker::unresolved_path(const SegmentList& segments) {
     const Context& context = context_;
+    if (deferred_reason(segments.front()) == names::DeferReason::generic_type) {
+        if (segments.size() == 1) {
+            report(kTypeMismatch, segments.front(),
+                   std::format("`{}` is a type parameter, not a value",
+                               spelling(context, segments.front())));
+            return of(TypeKind::error);
+        }
+        hand_off(segment_at(segments, 1), HandoffReason::generic_member);
+        return of(TypeKind::handed_off);
+    }
     std::optional<names::SymbolId> before;
     Span before_at{};
     for (const Span segment : segments) {
@@ -343,6 +366,9 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             }
             report(kCannotInfer, before_at,
                    std::format("nothing here gives the type arguments of `{}`", named.name));
+        } else if (deferred_reason(segment) == names::DeferReason::generic_type) {
+            hand_off(segment, HandoffReason::generic_impl_member);
+            return of(TypeKind::handed_off);
         } else if (deferred_reason(segment) == names::DeferReason::library_member) {
             std::optional<TypeRef> type;
             if (named.kind == SymbolKind::type_alias) {

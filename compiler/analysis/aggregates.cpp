@@ -112,9 +112,15 @@ bool Walker::depends(SymbolId declared, std::span<const TypeRef> types,
                      std::optional<TypeRef> result) {
     const auto [at, added] = dependent_.try_emplace(declared);
     if (added) {
-        at->second =
-            (result && mentions_generic(*result)) ||
-            std::ranges::any_of(types, [this](TypeRef type) { return mentions_generic(type); });
+        // What the method declares itself is inferred, and a case declares nothing.
+        const auto generic = generic_signature(declared);
+        const auto foreign = [this, &generic](TypeRef type) {
+            return mentions_generic(type) &&
+                   (!generic || std::ranges::any_of(mentioned(type), [&generic](TypeRef part) {
+                       return !std::ranges::binary_search(generic->get().own, part);
+                   }));
+        };
+        at->second = (result && foreign(*result)) || std::ranges::any_of(types, foreign);
     }
     return at->second;
 }

@@ -9,7 +9,9 @@
 #include "names/resolution.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -88,6 +90,18 @@ Source Walker::source_of(ExprRef root) {
             source = std::max(source, mark_of(part).source.value_or(Source::itself));
             wide = wide || mark_of(part).wide;
         }
+        if (!shape.groups.empty()) {
+            source = shape.base;
+            std::size_t begin = 0;
+            for (const std::size_t end : shape.groups) {
+                Source group = Source::integers;
+                for (const ExprRef part : std::span{shape.parts}.subspan(begin, end - begin)) {
+                    group = std::max(group, mark_of(part).source.value_or(Source::itself));
+                }
+                source = std::min(source, group);
+                begin = end;
+            }
+        }
         mark.source = source;
         mark.wide = wide && !shape.negated;
         stack.pop_back();
@@ -95,16 +109,20 @@ Source Walker::source_of(ExprRef root) {
     return mark_of(root).source.value_or(Source::itself);
 }
 
-Shape Walker::shape_of(ExprRef at) const {
+Shape Walker::shape_of(ExprRef at) {
     const Context& context = context_;
     const SyntaxTree& syntax_tree = tree(context, at.module);
     const ExprData& data = syntax_tree.expr(at.expr).data;
     const auto part = [at](ExprId expr) { return ExprRef{.module = at.module, .expr = expr}; };
-    const auto symbol_at = [&](Span segment) -> const names::Symbol* {
+    const auto id_at = [&](Span segment) -> std::optional<names::SymbolId> {
         const auto use =
             names::use_at(context.resolution.get().modules[at.module.index], segment.begin);
         const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
-        return found != nullptr ? &names::symbol(context.resolution, found->symbol) : nullptr;
+        return found != nullptr ? std::optional{found->symbol} : std::nullopt;
+    };
+    const auto symbol_at = [&](Span segment) -> const names::Symbol* {
+        const std::optional<names::SymbolId> id = id_at(segment);
+        return id ? &names::symbol(context.resolution, *id) : nullptr;
     };
     // What the last segment of a path names.
     const auto named_by = [&](const PathExpr& path) -> const names::Symbol* {
@@ -159,6 +177,17 @@ Shape Walker::shape_of(ExprRef at) const {
             if ((before == nullptr || before->kind != SymbolKind::type_alias) &&
                 arguments.size() == 1) {
                 shape.parts = {part(arguments.front())};
+            }
+        } else {
+            // A call of a generic function or method, when name resolution knows which.
+            std::optional<names::SymbolId> function;
+            if (path != nullptr) {
+                function = id_at(syntax_tree.list(path->path.segments).back());
+            } else if (const auto* access = std::get_if<Member>(&called)) {
+                function = id_at(syntax_tree.span(access->name));
+            }
+            if (function) {
+                generic_shape(shape, *function, at.module, syntax_tree.list(call->args));
             }
         }
     } else if (const auto* path = std::get_if<PathExpr>(&data)) {

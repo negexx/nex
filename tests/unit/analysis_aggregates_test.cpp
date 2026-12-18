@@ -482,8 +482,10 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                             "    _ = v.extra()\n"
                                             "}\n"}});
     EXPECT_EQ(reported(impl), std::vector<Reported>{});
+    // The impl itself is unchecked, and comes first.
     EXPECT_EQ(handoff_reasons(impl),
-              (std::vector<HandoffReason>{HandoffReason::generic_impl_member}));
+              (std::vector<HandoffReason>{HandoffReason::unchecked_interface,
+                                          HandoffReason::generic_impl_member}));
 }
 
 // A constraint that names no interface is left to slice 6.

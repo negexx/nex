@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -96,5 +98,55 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
     }
     return spelled;
 }
+
+namespace detail {
+
+bool compatible(const TypeTable& types, TypeRef left, TypeRef right) {
+    if (left == right) {
+        return true;  // before the stack, which allocates
+    }
+    std::vector<std::pair<TypeRef, TypeRef>> stack{{left, right}};
+    std::set<std::pair<TypeRef, TypeRef>> seen;
+    while (!stack.empty()) {
+        const auto [one, other] = stack.back();
+        stack.pop_back();
+        if (one == other || !seen.emplace(one, other).second) {
+            continue;
+        }
+        const TypeData& first = types.get(one);
+        const TypeData& second = types.get(other);
+        if (is_unknown(first.kind) || is_unknown(second.kind)) {
+            continue;
+        }
+        if (first.kind != second.kind || first.symbol != second.symbol ||
+            first.length != second.length || first.arguments.size() != second.arguments.size()) {
+            return false;
+        }
+        for (const auto& [part, against] : std::views::zip(first.arguments, second.arguments)) {
+            stack.emplace_back(part, against);
+        }
+    }
+    return true;
+}
+
+std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types, TypeRef value,
+                                                         TypeRef view) {
+    const TypeData& owner = types.get(value);
+    const TypeData& formed = types.get(view);
+    if (formed.kind != TypeKind::view && formed.kind != TypeKind::view_mut) {
+        return std::nullopt;
+    }
+    if (formed.kind == TypeKind::view_mut && owner.kind == TypeKind::str) {
+        return std::pair{types.of(TypeKind::u8), formed.arguments.front()};
+    }
+    const bool is_owner = owner.kind == TypeKind::array || owner.kind == TypeKind::buffer;
+    const bool is_reborrow = formed.kind == TypeKind::view_mut && owner.kind == TypeKind::view;
+    if (!is_owner && !is_reborrow) {
+        return std::nullopt;
+    }
+    return std::pair{owner.arguments.front(), formed.arguments.front()};
+}
+
+}  // namespace detail
 
 }  // namespace nex::analysis

@@ -28,21 +28,6 @@ namespace {
 using names::ModuleId;
 using names::SymbolKind;
 
-// Until the sites of a view are typed (spec, Views, arrays and indexing), what may form one is let
-// through: a view of an array or a Buffer, and a ViewMut of a view or a str.
-[[nodiscard]] bool may_form_view(const TypeTable& types, const TypeData& actual,
-                                 const TypeData& expected) noexcept {
-    if (expected.kind != TypeKind::view && expected.kind != TypeKind::view_mut) {
-        return false;
-    }
-    if (expected.kind == TypeKind::view_mut && actual.kind == TypeKind::str) {
-        return types.get(expected.arguments.front()).kind == TypeKind::u8;
-    }
-    const bool is_owner = actual.kind == TypeKind::array || actual.kind == TypeKind::buffer;
-    const bool is_reborrow = expected.kind == TypeKind::view_mut && actual.kind == TypeKind::view;
-    return (is_owner || is_reborrow) && actual.arguments == expected.arguments;
-}
-
 }  // namespace
 
 Walker::Walker(Context& context)
@@ -65,10 +50,11 @@ void Walker::check_package() {
         }
     }
     // Name resolution leaves a constraint that names no interface to the checker, which has no
-    // rule for it yet.
+    // rule for it yet. That of a conformance or an impl is recorded with it.
     for (const names::DeferredLookup& lookup : context.resolution.get().deferred) {
         if (std::holds_alternative<std::monostate>(lookup.node) &&
-            lookup.reason == names::DeferReason::wrong_kind) {
+            lookup.reason == names::DeferReason::wrong_kind &&
+            !unchecked_.contains({lookup.module.index, lookup.name.begin})) {
             Context& writable = context_;
             writable.result.handoffs.push_back(
                 Handoff{.module = lookup.module,
@@ -94,6 +80,9 @@ void Walker::check_item(ModuleId module, DeclId id) {
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
+        if (const auto& conformance = syntax_tree.struct_decl(*structure).conformance) {
+            unchecked(module, *conformance);
+        }
         const auto members = syntax_tree.list(syntax_tree.struct_decl(*structure).members);
         check_methods(members);
         for (const MemberId member : members) {
@@ -102,11 +91,24 @@ void Walker::check_item(ModuleId module, DeclId id) {
                 check_field_default(module, member, *field->default_value);
             }
         }
+    } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+        if (const auto& conformance = syntax_tree.enum_decl(*enumeration).conformance) {
+            unchecked(module, *conformance);
+        }
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
+        unchecked(module, syntax_tree.impl_decl(*impl).path);
         check_methods(syntax_tree.list(syntax_tree.impl_decl(*impl).methods));
     } else if (const auto* test = std::get_if<TestDecl>(&data)) {
         check_test(module, test->body);
     }
+}
+
+void Walker::unchecked(ModuleId module, const Path& interface) {
+    Context& context = context_;
+    const Span name = tree(context, module).list(interface.segments).back();
+    unchecked_.emplace(module.index, name.begin);
+    context.result.handoffs.push_back(
+        Handoff{.module = module, .at = name, .reason = HandoffReason::unchecked_interface});
 }
 
 // An unannotated constant may be typed already, where a use of it came first.
@@ -217,14 +219,13 @@ void Walker::push(ExprId expr, std::optional<TypeRef> expected) {
 void Walker::push(StmtId stmt) { work_.emplace_back(StmtWork{.stmt = stmt, .step = 0}); }
 
 void Walker::require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode code) {
-    const TypeTable& types = context_.get().result.types;
-    const TypeData& found = types.get(actual);
-    const TypeData& wanted = types.get(expected);
-    const auto goes_with_all = [](TypeKind kind) {
-        return kind == TypeKind::error || kind == TypeKind::handed_off;
-    };
-    if (actual == expected || goes_with_all(found.kind) || goes_with_all(wanted.kind) ||
-        may_form_view(types, found, wanted)) {
+    Context& context = context_;
+    TypeTable& types = context.result.types;
+    if (compatible(types, actual, expected)) {
+        return;
+    }
+    const auto elements = view_elements(types, actual, expected);
+    if (elements && compatible(types, elements->first, elements->second)) {
         return;
     }
     report(code, at, std::format("expected `{}`, found `{}`", spell(expected), spell(actual)));

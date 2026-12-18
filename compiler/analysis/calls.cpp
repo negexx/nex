@@ -145,7 +145,7 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
                 begin_checked_call(work, call, *function, callee.name);
                 return;
             }
-            break;  // a generic function, which needs inference
+            break;  // one with no signature
         case SymbolKind::method:
             if (callee.parent == context.queries.builtin(kExpect)) {
                 begin_expect_call(work, call, *symbol);
@@ -176,7 +176,8 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
         default:
             break;
     }
-    set_type(work.expr, of(TypeKind::error));
+    set_callee_type(call.callee, of(TypeKind::error));
+    skip_call(work, call, of(TypeKind::error));
 }
 
 void Walker::begin_member_call(const ExprWork& work, const Call& call, const Member& access) {
@@ -221,12 +222,14 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
     }
     std::optional<Callee> callee = callee_of(*method.target.symbol);
     if (!callee) {
-        set_type(work.expr, of(TypeKind::error));  // a generic method, which needs inference
+        skip_call(work, call, of(TypeKind::error));
         return;
     }
     if (substitutes(receiver) && depends(*method.target.symbol, callee->params, callee->result)) {
         callee->substituted = true;
-        callee->result = of(TypeKind::handed_off);
+        if (!callee->generic) {  // else what is substituted gives the result
+            callee->result = of(TypeKind::handed_off);
+        }
     }
     begin_checked_call(work, call, *callee,
                        names::symbol(context.resolution, *method.target.symbol).name);
@@ -272,7 +275,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         Target{.kind = TargetKind::method, .symbol = method, .builtin_member = {}, .type = {}});
     std::optional<Callee> callee = callee_of(method);
     if (!callee) {
-        set_type(work.expr, of(TypeKind::error));  // a generic method, or one with no body
+        skip_call(work, call, of(TypeKind::error));  // one with no body
         return;
     }
     const std::optional<TypeRef> own = declared_type(context, *owner);
@@ -280,7 +283,9 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         depends(method, callee->params, callee->result)) {
         hand_off(segments.back(), HandoffReason::generic_member);
         callee->substituted = true;
-        callee->result = of(TypeKind::handed_off);
+        if (!callee->generic) {  // else what is substituted gives the result
+            callee->result = of(TypeKind::handed_off);
+        }
     }
     begin_checked_call(work, call, *callee, named.name);
 }
@@ -431,7 +436,6 @@ void Walker::set_callee_type(ExprId callee, TypeRef type) {
 // A wrong number of arguments is one mistake, so then no argument is checked against a parameter.
 void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
                                 std::string_view name) {
-    set_type(work.expr, callee.result);
     const auto arguments = syntax().list(call.args);
     const bool counted = arguments.size() == callee.arity();
     if (!counted) {
@@ -439,7 +443,19 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
                std::format("`{}` takes {} argument{}, not {}", name, callee.arity(),
                            callee.arity() == 1 ? "" : "s", arguments.size()));
     }
-    calls_.push_back(callee);
+    if (counted && callee.generic) {
+        begin_generic_call(work, call, callee);
+        return;
+    }
+    Callee checked = callee;
+    if (checked.generic) {  // the count is wrong, so nothing is inferred
+        checked.result = checked.generic->get().in_result.empty()
+                             ? seen(checked.result, checked.substituted)
+                             : of(TypeKind::error);
+        checked.generic.reset();
+    }
+    set_type(work.expr, checked.result);
+    calls_.push_back(checked);
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         std::optional<TypeRef> expected;
@@ -466,6 +482,10 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
         return;
     }
     const Callee callee = calls_.back();
+    if (callee.generic) {
+        continue_generic_call(work, call);
+        return;
+    }
     const bool is_expect =
         callee.form == CallForm::expect_equal || callee.form == CallForm::expect_error;
     if (is_expect && work.step == 1) {
@@ -485,6 +505,10 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
             }
             break;
         case CallForm::print:
+            // What print takes of a type parameter is known with its constraints.
+            if (kind_of(type_of(arguments.front())) == TypeKind::generic_param) {
+                hand_off(span_of(arguments.front()), HandoffReason::generic_operation);
+            }
             if (!printable(type_of(arguments.front()))) {
                 report(kTypeMismatch, span_of(arguments.front()),
                        std::format(
@@ -576,7 +600,6 @@ void Walker::not_a_function(const ExprWork& work, const Call& call) {
     }
 }
 
-// A generic function or method needs inference, which is not typed yet.
 std::optional<Callee> Walker::callee_of(names::SymbolId function) {
     Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, function);
@@ -589,18 +612,6 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                       .result = of(TypeKind::void_type),
                       .substituted = false};
     }
-    const SyntaxTree& declaring = tree(context, *named.module);
-    std::optional<FnId> fn;
-    if (const auto* id = std::get_if<FnId>(&named.site)) {
-        fn = *id;
-    } else if (const auto* member = std::get_if<MemberId>(&named.site)) {
-        if (const auto* method = std::get_if<MethodDecl>(&declaring.member(*member).data)) {
-            fn = method->fn;
-        }
-    }
-    if (!fn || !declaring.list(declaring.fn(*fn).signature.generics).empty()) {
-        return std::nullopt;
-    }
     const auto types = fn_types(context, function);
     if (!types) {
         return std::nullopt;
@@ -610,7 +621,8 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                   .params = signature.params,
                   .result = signature.throws ? result_type(signature.result, *signature.throws)
                                              : signature.result,
-                  .substituted = false};
+                  .substituted = false,
+                  .generic = generic_signature(function)};
 }
 
 // What print takes. A generic parameter is left to slice 6, as every operation on one.

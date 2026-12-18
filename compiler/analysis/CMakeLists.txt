@@ -9,6 +9,7 @@ add_library(nex_analysis STATIC
     context.cpp
     declarations.cpp
     expressions.cpp
+    generics.cpp
     integer.cpp
     literals.cpp
     operators.cpp

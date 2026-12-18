@@ -44,6 +44,16 @@ constexpr std::size_t kSize = 100'000;
     return text;
 }
 
+// The parameters name0: type0, name1: type1 and so on, separated by commas.
+[[nodiscard]] std::string pairs(std::string_view name, std::string_view type) {
+    std::string text;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(text), "{}{}{}: {}{}", at == 0 ? "" : ", ", name, at,
+                       type, at);
+    }
+    return text;
+}
+
 // Every call lacks its arguments: the first are kept, and then a note says how many are left.
 TEST(AnalysisScaling, ManyCallsOfAFunctionWithManyParameters) {
     const Typed typed =
@@ -118,6 +128,63 @@ TEST(AnalysisScaling, ManyUsesOfAGenericCaseWithManyPayloadTypes) {
                                          "fn g() {{\n{}}}\n",
                                          payload, repeated("    take(.full())\n"))}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// A generic call costs no more for long signatures than its arguments: what a signature says of
+// its type parameters is found once, and so is what one set of argument types gives.
+TEST(AnalysisScaling, ManyCallsOfAGenericFunctionWithManyParameters) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("fn f<T>({}) {{}}\nfn g() {{\n{}}}\n",
+                                         numbered("p", ": T"), repeated("    f()\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// One call with every argument a literal: each is typed with what the ones before it fixed.
+TEST(AnalysisScaling, AGenericCallWithManyLiteralArguments) {
+    std::string zeros{"0"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        zeros += ", 0";
+    }
+    EXPECT_EQ(type_errors(std::format("fn one<T>({}) {{}}\nfn each<{}>({}) {{}}\n"
+                                      "fn g() {{\n    one({})\n    each({})\n}}\n",
+                                      numbered("p", ": T"), numbered("A", ""), pairs("p", "A"),
+                                      zeros, zeros)),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisScaling, ManyCallsOfAGenericFunctionWithManyTypeParameters) {
+    const std::string parameters = numbered("A", "");
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format(
+              "struct Many<{0}> {{}}\n"
+              "fn none<{0}>() {{}}\n"
+              "fn make<{0}>() -> Many<{0}> {{ return make() }}\n"
+              "fn g() {{\n{1}}}\n",
+              parameters,
+              repeated(
+                  "    none()\n    _ = make()\n    if true {\n        let m = make()\n    }\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(typed.analysis.handoffs.size(), 3 * kSize);
+}
+
+// The type that fixes every parameter is matched once, as an argument and as the expected result.
+TEST(AnalysisScaling, ManyGenericCallsThatFixManyTypeParameters) {
+    const std::string parameters = numbered("A", "");
+    std::string arguments{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        arguments += ", u8";
+    }
+    EXPECT_EQ(
+        type_errors(std::format(
+            "struct Many<{0}> {{}}\n"
+            "type Bytes = Many<{1}>\n"
+            "fn same<{0}>(m: Many<{0}>) -> Many<{0}> {{ return m }}\n"
+            "fn g(m: Bytes) {{\n{2}}}\n",
+            parameters, arguments,
+            repeated("    _ = same(m)\n    if true {\n        let v: Bytes = same(m)\n    }\n"))),
+        std::vector<Reported>{});
 }
 
 }  // namespace

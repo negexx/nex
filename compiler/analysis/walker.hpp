@@ -5,9 +5,10 @@
 //
 // walker.cpp has the stack, the bodies and the shared checks, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
-// the calls and conversions, aggregates.cpp members, cases and struct literals and statements.cpp
-// the statements. A node kind with no function of its own gets the error type, or does nothing as a
-// statement, and its parts are not walked. Internal to nex_analysis.
+// the calls and conversions, generics.cpp the inference of generic calls, aggregates.cpp members,
+// cases and struct literals and statements.cpp the statements. A node kind with no function of its
+// own gets the error type, or does nothing as a statement, and its parts are not walked. Internal
+// to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -18,12 +19,14 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -93,6 +96,10 @@ struct Operation {
 struct Shape {
     Source base{Source::itself};
     std::vector<ExprRef> parts;
+    // Of a generic call, the end of each group of parts. A group holds the arguments that fix one
+    // type parameter of the result: the source of the whole is that of the weakest group, or base
+    // when that is weaker, and of one group that of its strongest part.
+    std::vector<std::size_t> groups;
     bool wide{};     // a literal that is an integer beyond i64
     bool negated{};  // then a wide part does not make the whole wide
 };
@@ -118,6 +125,68 @@ enum class CallForm : std::uint8_t {
     return segments[static_cast<std::ptrdiff_t>(index)];
 }
 
+// What the signature of a generic function or method says of its own type parameters. Found once
+// for each.
+struct GenericSignature {
+    names::SymbolId symbol;
+    std::vector<TypeRef> own;        // the generic_param types that it declares, sorted
+    std::vector<bool> generic;       // by parameter: its type mentions one of them
+    std::vector<TypeRef> in_result;  // those that the result mentions
+    // For each of in_result, the positions of the parameters that mention it: each set once.
+    std::vector<std::vector<std::uint32_t>> groups;
+    bool result_unfixed{};  // one of in_result is mentioned by no parameter
+};
+
+// What a type parameter is bound to. One that the expected result alone gives is tentative: an
+// argument that does not fit it replaces it, so that the call gives what its argument is and the
+// place that expects something else reports that.
+struct Bound {
+    TypeRef type;
+    bool tentative{};
+};
+
+using Bindings = std::map<TypeRef, Bound>;  // by generic_param type
+
+// What the arguments that have a type of their own and the expected result give, found once for
+// each set of them: a call costs no more for long types.
+struct Solution {
+    Bindings bindings;
+    std::size_t fixed{};                    // of the parameters, those bound to a known type
+    std::vector<std::uint32_t> mismatched;  // the positions of the arguments that do not fit
+    // The result of the call, by what the other arguments add to the bindings.
+    std::map<std::vector<std::pair<TypeRef, TypeRef>>, TypeRef> results;
+};
+
+// What a solution is found for: the function, and what the call gives it before the literals.
+struct SolutionKey {
+    names::SymbolId callee;
+    bool substituted{};  // as for Callee
+    std::optional<TypeRef> expected;
+    // The position and type of each argument that has a type of its own and fixes a parameter.
+    std::vector<std::pair<std::uint32_t, TypeRef>> arguments;
+
+    friend auto operator<=>(const SolutionKey&, const SolutionKey&) = default;
+};
+
+// The inference of one call. The arguments that have no type of their own are typed one at a time,
+// so that each is asked for what the ones before it have fixed.
+struct Inference {
+    std::reference_wrapper<const GenericSignature> signature;
+    bool substituted{};                  // as for Callee
+    std::vector<std::uint32_t> pending;  // those arguments, in the order they are typed
+    std::size_t typed{};                 // of pending, those that are pushed
+    std::optional<std::reference_wrapper<Solution>> solution;  // once the others are typed
+    Bindings added;     // to the solution, by the pending arguments
+    bool mismatched{};  // a pending argument does not fit
+};
+
+// Which side of a call a type is matched for: an argument against its parameter, or the expected
+// type against the result.
+enum class Side : std::uint8_t { argument, result };
+
+// What substitute writes for a parameter of the function that is not bound.
+enum class Unbound : std::uint8_t { handed_off, kept };
+
 // What a call names: a function, a method or a case with a payload.
 struct Callee {
     CallForm form{};
@@ -128,6 +197,8 @@ struct Callee {
     // The generic parameters of the receiver's type are not substituted: a parameter that mentions
     // one is handed off.
     bool substituted{};
+    // Set for a generic function or method, whose params and result are as declared.
+    std::optional<std::reference_wrapper<const GenericSignature>> generic{};
 
     [[nodiscard]] std::size_t arity() const noexcept {
         if (form == CallForm::parameters) {
@@ -174,6 +245,8 @@ private:
     void check_function(names::ModuleId module, FnId fn);
     void check_field_default(names::ModuleId module, MemberId member, ExprId value);
     void check_test(names::ModuleId module, StmtId body);
+    // Hands off the conformance to an interface that a struct, an enum or an impl declares.
+    void unchecked(names::ModuleId module, const Path& interface);
 
     // The stack (walker.cpp).
     void run();
@@ -215,7 +288,7 @@ private:
     // False where the type can only come from the context, or from literals and untyped constants.
     [[nodiscard]] bool synthesizes(ExprId expr);
     [[nodiscard]] Source source_of(ExprRef root);
-    [[nodiscard]] Shape shape_of(ExprRef at) const;
+    [[nodiscard]] Shape shape_of(ExprRef at);
     [[nodiscard]] std::optional<ExprRef> unannotated_initializer(const names::Symbol& named) const;
     // What the initializer of an unannotated constant is asked for: an untyped kind when it is made
     // of literals and untyped constants.
@@ -308,11 +381,37 @@ private:
     // The scalar type that a call of this type name converts to; nullopt for any other type.
     [[nodiscard]] std::optional<TypeRef> conversion_target(names::SymbolId type);
     void not_a_function(const ExprWork& work, const Call& call);
-    // The function or method that the symbol declares; nullopt for what is not typed yet.
+    // The function or method that the symbol declares; nullopt for one with no signature.
     [[nodiscard]] std::optional<Callee> callee_of(names::SymbolId function);
     [[nodiscard]] bool printable(TypeRef type);
     // Whether no case of the enum has a payload. Found once for each enum.
     [[nodiscard]] bool payload_free(names::SymbolId enumeration);
+
+    // Generic calls (generics.cpp).
+    // The generic parameters that a type mentions, sorted. Found once for each type.
+    [[nodiscard]] const std::vector<TypeRef>& mentioned(TypeRef type);
+    // nullopt for what declares no type parameters of its own.
+    [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
+    generic_signature(names::SymbolId function);
+    // The source of a call of a generic function, where the arguments decide it.
+    void generic_shape(Shape& shape, names::SymbolId function, names::ModuleId module,
+                       std::span<const ExprId> arguments);
+    // Binds the parameters that pattern mentions to what stands at their places in value. False
+    // where value cannot be of pattern. error and handed_off go with every type.
+    [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side);
+    [[nodiscard]] bool bind(Inference& into, TypeRef parameter, TypeRef value, Side side);
+    // The type with what is bound in the place of each parameter. Iterative.
+    [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
+    void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee);
+    // After the arguments that are independent of each other, and after each of the others.
+    void continue_generic_call(const ExprWork& work, const Call& call);
+    void solve(const ExprWork& work, const Call& call, Inference& inference, const Callee& callee);
+    // What is asked of an argument that has no type of its own.
+    [[nodiscard]] std::optional<TypeRef> asked_of(const Inference& inference, TypeRef parameter,
+                                                  ExprId argument);
+    void report_argument(const Inference& inference, TypeRef parameter, ExprId argument);
+    void finish_generic_call(const ExprWork& work, const Call& call);
+    [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared);
 
     // Members, cases and struct literals (aggregates.cpp).
     void expression(const ExprWork& work, const Member& access);
@@ -331,7 +430,7 @@ private:
     [[nodiscard]] bool substitutes(TypeRef type) const;
     [[nodiscard]] bool mentions_generic(TypeRef type);
     // Whether one of the types that a method or a case declares, or the result of the method,
-    // mentions a generic parameter. Found once for each symbol.
+    // mentions a generic parameter that it does not declare itself. Found once for each symbol.
     [[nodiscard]] bool depends(names::SymbolId declared, std::span<const TypeRef> types,
                                std::optional<TypeRef> result = std::nullopt);
     // The type as it is declared, or handed_off where it needs a substitution.
@@ -399,6 +498,12 @@ private:
     std::map<std::tuple<std::uint32_t, TypeKind, std::optional<names::SymbolId>, std::string_view>,
              std::size_t>
         missing_;
+    std::map<TypeRef, std::vector<TypeRef>> mentioned_;
+    std::map<names::SymbolId, std::optional<GenericSignature>> generics_;
+    std::map<SolutionKey, Solution> solutions_;
+    std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
+    // The module and offset of each conformance that is handed off.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;
     TypeRef boolean_;  // the parameter list of assert
 };
 
