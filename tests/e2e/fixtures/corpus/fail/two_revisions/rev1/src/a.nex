@@ -1,0 +1,6 @@
+//! expect: NX0301 rev2/src/a.nex:2
+//! covers: fixture
+
+fn a() -> u32 {
+    return 1
+}

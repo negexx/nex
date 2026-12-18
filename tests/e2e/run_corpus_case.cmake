@@ -231,6 +231,11 @@ foreach(run IN LISTS runs)
             message(FATAL_ERROR "${run}: the code is ${found_code}, expected ${expect_code}\n"
                 "${document}")
         endif()
+        string(JSON found_severity GET "${document}" diagnostics 0 severity)
+        if(NOT found_severity STREQUAL "error")
+            message(FATAL_ERROR "${run}: the severity is ${found_severity}, expected error\n"
+                "${document}")
+        endif()
         string(JSON found_path GET "${document}" diagnostics 0 location path)
         if(NOT found_path STREQUAL named_path)
             message(FATAL_ERROR "${run}: the diagnostic is in ${found_path}, "

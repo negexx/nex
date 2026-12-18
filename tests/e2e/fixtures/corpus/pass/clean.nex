@@ -1,0 +1,6 @@
+//! expect: ok
+//! covers: fixture
+
+fn f() -> u32 {
+    return 1
+}

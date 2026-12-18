@@ -186,3 +186,125 @@ add_test(NAME nex_json_validate_expect_invalid_rejects_valid_document COMMAND ${
 add_test(NAME nex_json_validate_expect_invalid_rejects_missing_file COMMAND ${CMAKE_COMMAND}
     "-DCMD=${nex_validate_expect_invalid}|${nex_e2e_fixtures}/does_not_exist.json"
     -DEXPECT_STATUS=1 -P "${nex_status_script}")
+
+# Negative controls of the corpus runner (corrective work B1). A runner that
+# accepted everything would pass the corpus, so each control shows the runner failing, and for the
+# right reason.
+#
+# nex_corpus_double stands in for nex and for nex_syntax_dump. Each control runs the real
+# run_corpus_case.cmake on a case of a small corpus of fixtures (fixtures/corpus), with the double,
+# which says what a correct tool says (NEX_DOUBLE_REPORT) with one thing wrong (NEX_DOUBLE_MODE,
+# NEX_DOUBLE_DUMP_MODE). expect_failure.cmake requires that run to fail with exit status 1 and with
+# the message of that thing, so a control cannot pass because the runner broke for another reason.
+# The accepts tests run the same fixtures with the double and no fault, and with the real tools, so
+# that the fault is the only difference between a passing run and a failing one, and the fixtures
+# are what they say they are.
+add_executable(nex_corpus_double corpus_double.cpp)
+target_link_libraries(nex_corpus_double PRIVATE nex_options)
+
+set(nex_corpus_fixtures "${nex_e2e_fixtures}/corpus")
+set(nex_failure_script "${CMAKE_CURRENT_SOURCE_DIR}/expect_failure.cmake")
+set(nex_double "$<TARGET_FILE:nex_corpus_double>")
+
+# The command of the runner on a fixture case, with the given NEX and DUMP, as "|" joined arguments.
+function(nex_runner_command out name case nex dump)
+    string(JOIN "|" command
+        "${CMAKE_COMMAND}" "-DNEX=${nex}" "-DDUMP=${dump}"
+        "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
+        "-DCASE=${nex_corpus_fixtures}/${case}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${name}" -P "${nex_corpus_script}")
+    set(${out} "${command}" PARENT_SCOPE)
+endfunction()
+
+# The fixture cases: the case, then what the faithful double says of it (see corpus_double.cpp).
+set(nex_fixture_unresolved "fail/unresolved.nex" ",,NX0301,5")
+set(nex_fixture_directory "fail/directory_case" ",src/b.nex,NX0301,2")
+set(nex_fixture_revisions "fail/two_revisions" "rev2,src/a.nex,NX0301,2")
+set(nex_fixture_clean "pass/clean.nex" "")
+
+# A test that the runner accepts what a faithful double says of a case, and what the real tools say.
+foreach(nex_fixture IN ITEMS unresolved directory revisions clean)
+    list(GET nex_fixture_${nex_fixture} 0 nex_fixture_case)
+    list(GET nex_fixture_${nex_fixture} 1 nex_fixture_report)
+    set(nex_name nex_runner_accepts_faithful_${nex_fixture})
+    add_test(NAME ${nex_name} COMMAND ${CMAKE_COMMAND}
+        "-DNEX=${nex_double}" "-DDUMP=${nex_double}"
+        "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
+        "-DCASE=${nex_corpus_fixtures}/${nex_fixture_case}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${nex_name}" -P "${nex_corpus_script}")
+    set_tests_properties(${nex_name} PROPERTIES ENVIRONMENT
+        "NEX_DOUBLE_REPORT=${nex_fixture_report}")
+    set(nex_name nex_runner_accepts_real_${nex_fixture})
+    add_test(NAME ${nex_name} COMMAND ${CMAKE_COMMAND}
+        "-DNEX=$<TARGET_FILE:nex>" "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
+        "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
+        "-DCASE=${nex_corpus_fixtures}/${nex_fixture_case}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${nex_name}" -P "${nex_corpus_script}")
+endforeach()
+
+# A test that the runner rejects a fixture case, for a fault of the double:
+#   CASE    the fixture, one of the four above
+#   MODE    NEX_DOUBLE_MODE, DUMP_MODE NEX_DOUBLE_DUMP_MODE, ONLY NEX_DOUBLE_ONLY
+#   MESSAGE what the runner must say
+function(nex_add_runner_rejects name)
+    cmake_parse_arguments(R "" "CASE;MODE;DUMP_MODE;ONLY;MESSAGE" "" ${ARGN})
+    list(GET nex_fixture_${R_CASE} 0 case)
+    list(GET nex_fixture_${R_CASE} 1 report)
+    nex_runner_command(command "${name}" "${case}" "${nex_double}" "${nex_double}")
+    add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} "-DCMD=${command}"
+        "-DEXPECT_MESSAGE=${R_MESSAGE}" -P "${nex_failure_script}")
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT
+        "NEX_DOUBLE_REPORT=${report};NEX_DOUBLE_MODE=${R_MODE};NEX_DOUBLE_DUMP_MODE=${R_DUMP_MODE};\
+NEX_DOUBLE_ONLY=${R_ONLY};NEX_DOUBLE_COUNTER=${CMAKE_CURRENT_BINARY_DIR}/${name}.counter")
+endfunction()
+
+# What the checker says wrong, for an expected rejection (the case that reports a diagnostic) ...
+foreach(nex_fault IN ITEMS
+        "severity_warning|severity-warning|the severity is warning, expected error"
+        "severity_note|severity-note|the severity is note, expected error"
+        "missing_diagnostics|no-diagnostics|0 diagnostics, expected 1"
+        "extra_diagnostic|extra-diagnostic|2 diagnostics, expected 1"
+        "wrong_code|wrong-code|the code is NX0302, expected NX0301"
+        "wrong_file|wrong-path|the diagnostic is in"
+        "wrong_line|wrong-line|the diagnostic is on line 6, expected 5"
+        "exit_zero|status-0|nex check --json exits 0, expected 1"
+        "exit_two|status-2|nex check --json exits 2, expected 1"
+        "invalid_json|invalid-json|the JSON document is not valid"
+        "empty_output|empty-stdout|the JSON document is not valid"
+        "empty_object|empty-object|the JSON document is not valid"
+        "stderr|stderr|writes to standard error"
+        "nondeterministic|nondeterministic|the two runs differ in stdout")
+    string(REPLACE "|" ";" nex_fault "${nex_fault}")
+    list(GET nex_fault 0 nex_fault_name)
+    list(GET nex_fault 1 nex_fault_mode)
+    list(GET nex_fault 2 nex_fault_message)
+    nex_add_runner_rejects(nex_runner_rejects_${nex_fault_name} CASE unresolved
+        MODE ${nex_fault_mode} MESSAGE "${nex_fault_message}")
+endforeach()
+
+# ... for an expected acceptance (the case with no diagnostic) ...
+nex_add_runner_rejects(nex_runner_rejects_clean_case_with_a_diagnostic CASE clean
+    MODE wrong-code MESSAGE "1 diagnostics, expected none")
+nex_add_runner_rejects(nex_runner_rejects_clean_case_with_an_extra_diagnostic CASE clean
+    MODE extra-diagnostic MESSAGE "1 diagnostics, expected none")
+nex_add_runner_rejects(nex_runner_rejects_clean_case_that_exits_two CASE clean
+    MODE status-2 MESSAGE "nex check --json exits 2, expected 0")
+nex_add_runner_rejects(nex_runner_rejects_clean_case_with_invalid_json CASE clean
+    MODE invalid-json MESSAGE "the JSON document is not valid")
+
+# ... in one revision of a case of two (each revision, and no other, is the one that is wrong) ...
+nex_add_runner_rejects(nex_runner_rejects_first_revision_with_an_extra_diagnostic CASE revisions
+    MODE extra-diagnostic ONLY rev1 MESSAGE "rev1: 1 diagnostics, expected none")
+nex_add_runner_rejects(nex_runner_rejects_first_revision_with_invalid_json CASE revisions
+    MODE invalid-json ONLY rev1 MESSAGE "rev1: the JSON document is not valid")
+nex_add_runner_rejects(nex_runner_rejects_second_revision_with_a_warning CASE revisions
+    MODE severity-warning ONLY rev2 MESSAGE "rev2: the severity is warning, expected error")
+nex_add_runner_rejects(nex_runner_rejects_second_revision_without_its_diagnostic CASE revisions
+    MODE no-diagnostics ONLY rev2 MESSAGE "rev2: 0 diagnostics, expected 1")
+
+# ... in a case of a directory, whose diagnostic is in a file of it ...
+nex_add_runner_rejects(nex_runner_rejects_directory_case_wrong_file CASE directory
+    MODE wrong-path MESSAGE "the diagnostic is in")
+nex_add_runner_rejects(nex_runner_rejects_directory_case_warning CASE directory
+    MODE severity-warning MESSAGE "the severity is warning, expected error")
+

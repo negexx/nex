@@ -1,0 +1,6 @@
+//! expect: NX0301 line 5
+//! covers: fixture
+
+fn f() -> u32 {
+    return missing
+}
