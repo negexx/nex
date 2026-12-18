@@ -88,10 +88,31 @@ TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bod
 }
 
 // The last one pushed runs first.
-void Walker::push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site) {
+void Walker::push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
+                       bool returned) {
     for (const ArrayElement body : bodies | std::views::reverse) {
-        push(body.value, type, site);
+        push(body.value, type, site, returned);
     }
+}
+
+// The value of a returned match is wrong where its arms have one type that the result does not
+// take: the return reports that, once (reference, throw and return forms). Where an arm fits, or
+// two differ, each arm that does not fit is its own mistake.
+std::optional<TypeRef> Walker::wrong_arm_type(std::span<const ArrayElement> bodies,
+                                              TypeRef expected, ViewSite site) {
+    std::optional<TypeRef> common;
+    for (const ArrayElement body : bodies) {
+        const TypeRef actual = type_of(body.value);
+        if (is_unknown(kind_of(actual))) {
+            continue;
+        }
+        if (goes_with(actual, expected) || form_view(body.value, expected, site) ||
+            (common && *common != actual)) {
+            return std::nullopt;
+        }
+        common = actual;
+    }
+    return common;
 }
 
 // The steps: 1 types the patterns, 2 follows the arm that leads, and 3 checks every arm. An array
@@ -99,8 +120,11 @@ void Walker::push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewS
 // leads.
 void Walker::expression(const ExprWork& work, const Match& match) {
     const auto at_step = [&work](std::uint32_t step) {
-        return ExprWork{
-            .expr = work.expr, .step = step, .expected = work.expected, .site = work.site};
+        return ExprWork{.expr = work.expr,
+                        .step = step,
+                        .expected = work.expected,
+                        .site = work.site,
+                        .returned = work.returned};
     };
     if (work.step == 0) {
         resume(work);
@@ -117,7 +141,7 @@ void Walker::expression(const ExprWork& work, const Match& match) {
         }
         if (given) {
             work_.emplace_back(at_step(3));
-            push_arms(bodies, *work.expected, work.site);
+            push_arms(bodies, *work.expected, work.site, work.returned);
             return;
         }
         std::vector<ExprId> values;
@@ -130,18 +154,24 @@ void Walker::expression(const ExprWork& work, const Match& match) {
         }
         if (const std::optional<ExprId> lead = lead_arm(bodies)) {
             work_.emplace_back(at_step(2));
-            push(*lead, work.expected, work.site);
+            push(*lead, work.expected, work.site, work.returned);
             return;
         }
         work_.emplace_back(at_step(3));
-        push_arms(bodies, literal_element(bodies), work.site);
+        push_arms(bodies, literal_element(bodies), work.site, work.returned);
         return;
     }
     const TypeRef type = given ? *work.expected : arm_type(work, bodies);
     if (work.step == 2) {
         work_.emplace_back(at_step(3));
-        push_arms(bodies, type, work.site);  // the one that leads is typed already
+        push_arms(bodies, type, work.site, work.returned);  // the one that leads is typed already
         return;
+    }
+    if (work.returned && given) {
+        if (const std::optional<TypeRef> wrong = wrong_arm_type(bodies, type, work.site)) {
+            set_type(work.expr, *wrong);
+            return;
+        }
     }
     for (const ArrayElement body : bodies) {
         require_at(body.value, type, work.site, span_of(body.value), kTypeMismatch);

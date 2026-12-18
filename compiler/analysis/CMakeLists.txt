@@ -16,6 +16,7 @@ add_library(nex_analysis STATIC
     literals.cpp
     operators.cpp
     patterns.cpp
+    results.cpp
     sources.cpp
     statements.cpp
     types.cpp

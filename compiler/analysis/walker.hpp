@@ -7,9 +7,9 @@
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
 // the calls and conversions, generics.cpp the inference of generic calls, aggregates.cpp members,
 // cases and struct literals, arrays.cpp array literals, indexes and the forming of views,
-// patterns.cpp match and its patterns and statements.cpp the statements. A node kind with no
-// function of its own gets the error type, or does nothing as a statement, and its parts are not
-// walked. Internal to nex_analysis.
+// patterns.cpp match and its patterns, results.cpp ?, catch, throw and return, and statements.cpp
+// the other statements. A node kind with no function of its own gets the error type, or does
+// nothing as a statement, and its parts are not walked. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -52,11 +52,18 @@ enum class Source : std::uint8_t { integers, floats, context, itself };
     return op == multiply || op == divide || op == remainder || op == add || op == subtract;
 }
 
+// What is walked, which decides what return, ? and throw can do in it.
+enum class BodyKind : std::uint8_t { function, test, constant, field_default };
+
 // The body that the walk is inside.
 struct Body {
     names::ModuleId module;
     TypeRef result;                    // what return takes: void in a test and a constant
     std::optional<TypeRef> self_type;  // of the receiver, in a method that has one
+    std::optional<TypeRef> thrown{};   // E of throws(E)
+    // The error that ? returns with: E of throws(E), or of a Result that is written as the result.
+    std::optional<TypeRef> propagated{};
+    BodyKind kind{BodyKind::function};
 };
 
 // An expression of any module.
@@ -103,6 +110,7 @@ struct ExprWork {
     std::uint32_t step{};
     std::optional<TypeRef> expected;  // nullopt: it is synthesized
     ViewSite site{ViewSite::none};    // where a view can be formed from what it gives
+    bool returned{};  // its value is a returned one, through parentheses and match arms
 };
 
 struct StmtWork {
@@ -359,6 +367,8 @@ private:
     void check_item(names::ModuleId module, DeclId id);
     void check_constant(names::ModuleId module, DeclId id);
     void check_function(names::ModuleId module, FnId fn);
+    // NX0504 where a path reaches the } of a function body that needs a value.
+    void check_closing_brace(StmtId block);
     void check_field_default(names::ModuleId module, MemberId member, ExprId value);
     void check_test(names::ModuleId module, StmtId body);
     // Hands off the conformance to an interface that a struct, an enum or an impl declares.
@@ -374,7 +384,7 @@ private:
     void resume(const ExprWork& work);
     void resume(const StmtWork& work);
     void push(ExprId expr, std::optional<TypeRef> expected = std::nullopt,
-              ViewSite site = ViewSite::none);
+              ViewSite site = ViewSite::none, bool returned = false);
     void push(StmtId stmt);
 
     // The shared checks and lookups (walker.cpp).
@@ -662,7 +672,11 @@ private:
     // untyped constants alone give it.
     [[nodiscard]] std::optional<ExprId> lead_arm(std::span<const ArrayElement> bodies);
     [[nodiscard]] TypeRef arm_type(const ExprWork& work, std::span<const ArrayElement> bodies);
-    void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site);
+    // The one type of the arms of a returned match where the result takes none of them.
+    [[nodiscard]] std::optional<TypeRef> wrong_arm_type(std::span<const ArrayElement> bodies,
+                                                        TypeRef expected, ViewSite site);
+    void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
+                   bool returned);
     // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
     void bind_patterns(ExprId match);
     [[nodiscard]] TypeRef scrutinee_type(ExprId scrutinee, PatternTyping& typing);
@@ -676,14 +690,45 @@ private:
     // The number of cases of a declared enum.
     [[nodiscard]] std::uint32_t case_count(names::SymbolId enumeration) const;
 
-    // Statements (statements.cpp).
+    // Results, throw and return (results.cpp).
+    void expression(const ExprWork& work, const Propagate& propagate);
+    void expression(const ExprWork& work, const CatchExpr& node);
+    void statement(const StmtWork& work, const Throw& node);
+    void statement(const StmtWork& work, const Return& value);
+    // False where every way through the block ends in return or throw: a block with such a
+    // statement, an if with an else or a match statement whose branches all do. A for can be
+    // passed. It asks nothing of the types, and is found once for each statement.
+    [[nodiscard]] bool completes_normally(names::ModuleId module, StmtId block);
+    // .name, or a path whose last segment names a case, one that its enum does not have included.
+    [[nodiscard]] bool writes_case(names::ModuleId module, ExprId named) const;
+    // A call, through parentheses, of no case.
+    [[nodiscard]] bool calls_function(names::ModuleId module, ExprId expr) const;
+    // What is asked of the call before ? or catch, where a success is expected of the whole.
+    [[nodiscard]] std::optional<TypeRef>
+    asked_of_result(ExprId operand, std::optional<TypeRef> success, TypeRef failure);
+    [[nodiscard]] TypeRef propagated_type(ExprId expr, ExprId operand);
+    [[nodiscard]] std::pair<TypeRef, TypeRef> caught_types(ExprId caught);
+    // Records the type of the |name| of a catch.
+    void bind_error(ExprId expr, TypeRef type);
+    void check_handler_block(ExprId handler, StmtId block, TypeRef success);
+    void check_fallback(const ExprWork& work, ExprId fallback);
+    // An array literal of literals, which is static data.
+    [[nodiscard]] bool is_static_array(ExprId expr) const;
+    // What a thrown value names: the callee of a call, else the value itself.
+    [[nodiscard]] ExprId thrown_name(ExprId thrown) const noexcept;
+    [[nodiscard]] bool wrong_case(ExprId thrown, TypeRef failure);
+    void skip_thrown(ExprId thrown);
+    // False where the call is not of a thrown case; else its values are checked for the throw.
+    [[nodiscard]] bool check_thrown_case(ExprId call, const Callee& callee,
+                                         std::span<const ExprId> arguments);
+
+    // The other statements (statements.cpp).
     void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}
 
     void statement(const StmtWork& work, const Binding& binding);
     void statement(const StmtWork& work, const ConstStmt& constant);
     void statement(const StmtWork& work, const Discard& discard);
     void statement(const StmtWork& work, const Assignment& assignment);
-    void statement(const StmtWork& work, const Return& value);
     void statement(const StmtWork& work, const ExprStmt& statement);
     void statement(const StmtWork& work, const BlockStmt& block);
     void statement(const StmtWork& work, const If& branch);
@@ -725,6 +770,10 @@ private:
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;
+    // The span of the throw of each call of a case that is thrown, by module and ExprId.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
+    // By module and StmtId, of completes_normally.
+    std::vector<std::vector<std::optional<bool>>> completes_;
     TypeRef boolean_;  // the parameter list of assert
 };
 

@@ -346,4 +346,22 @@ TEST(AnalysisScaling, ASumOfManyMatchesWhoseBindingsAreReceivers) {
               std::vector<Reported>{});
 }
 
+// Whether a path ends is found once for each statement, however long the chain of else-ifs and
+// however deep the catch blocks.
+TEST(AnalysisScaling, ALongElseIfChainThatReturnsOnEveryPath) {
+    EXPECT_EQ(type_errors(std::format("fn g(c: bool) -> u8 {{\n    if c {{ return 1 }}{} else "
+                                      "{{ return 2 }}\n}}\n",
+                                      repeated(" else if c { return 1 }"))),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisScaling, ManyCatchBlocksAndPropagations) {
+    EXPECT_EQ(type_errors(
+                  std::format("enum E {{ bad }}\nfn f() -> u8 throws(E) {{ return 1 }}\n"
+                              "fn g(c: bool) throws(E) {{\n{}}}\n",
+                              repeated("    _ = f() catch { if c { return } else { throw .bad } }\n"
+                                       "    _ = f()?\n    if c { return }\n"))),
+              std::vector<Reported>{});
+}
+
 }  // namespace

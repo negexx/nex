@@ -510,6 +510,9 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
     switch (callee.form) {
         case CallForm::parameters:
+            if (check_thrown_case(work.expr, callee, arguments)) {
+                break;
+            }
             for (std::size_t at = 0; at < arguments.size(); ++at) {
                 const ExprId argument = arguments[at];
                 require_at(argument, seen(callee.params[at], callee.substituted),

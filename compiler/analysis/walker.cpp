@@ -36,6 +36,7 @@ Walker::Walker(Context& context)
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
+        completes_.emplace_back(parsed.tree.stmt_count());
     }
 }
 
@@ -119,7 +120,10 @@ void Walker::check_constant(ModuleId module, DeclId id) {
     if (!symbol || constant == nullptr) {
         return;
     }
-    body_ = Body{.module = module, .result = of(TypeKind::void_type), .self_type = std::nullopt};
+    body_ = Body{.module = module,
+                 .result = of(TypeKind::void_type),
+                 .self_type = std::nullopt,
+                 .kind = BodyKind::constant};
     const std::optional<TypeRef> declared = declared_type(context, *symbol);
     if (constant->type) {
         const TypeRef expected = declared.value_or(of(TypeKind::error));
@@ -143,20 +147,39 @@ void Walker::check_function(ModuleId module, FnId fn) {
         return;
     }
     const TypeRef result = types->get().result;
+    const std::optional<TypeRef> thrown = types->get().throws;
+    // ? returns an error: that of throws(E), else that of a Result which is the result.
+    std::optional<TypeRef> propagated = thrown;
+    if (!propagated && kind_of(result) == TypeKind::result) {
+        propagated = data_of(result).arguments.back();
+    }
     body_ = Body{.module = module,
                  .result = result,
                  .self_type = signature->self_value.and_then(
-                     [&context](names::SymbolId self) { return declared_type(context, self); })};
+                     [&context](names::SymbolId self) { return declared_type(context, self); }),
+                 .thrown = thrown,
+                 .propagated = propagated};
     const FnBody& body = tree(context, module).fn(fn).body;
     if (const auto* block = std::get_if<StmtId>(&body)) {
         push(*block);
         run();
+        check_closing_brace(*block);
     } else if (const auto* value = std::get_if<ExprId>(&body)) {
         // An expression body is the value of a return.
-        push(*value, result, ViewSite::value);
+        push(*value, result, ViewSite::value, true);
         run();
         require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
+}
+
+// A path that reaches the } of a function that returns a value returns none (NX0504).
+void Walker::check_closing_brace(StmtId block) {
+    if (kind_of(body_.result) == TypeKind::void_type || !completes_normally(body_.module, block)) {
+        return;
+    }
+    const Span braces = syntax().span(syntax().stmt(block).span);
+    report(kBadReturn, Span{.file = braces.file, .begin = braces.end - 1, .end = braces.end},
+           std::format("a path reaches this `}}` with no value of `{}`", spell(body_.result)));
 }
 
 void Walker::check_field_default(ModuleId module, MemberId member, ExprId value) {
@@ -165,7 +188,10 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     if (!symbol) {
         return;
     }
-    body_ = Body{.module = module, .result = of(TypeKind::void_type), .self_type = std::nullopt};
+    body_ = Body{.module = module,
+                 .result = of(TypeKind::void_type),
+                 .self_type = std::nullopt,
+                 .kind = BodyKind::field_default};
     const TypeRef expected = declared_type(context, *symbol).value_or(of(TypeKind::error));
     push(value, expected);
     run();
@@ -173,7 +199,10 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
 }
 
 void Walker::check_test(ModuleId module, StmtId body) {
-    body_ = Body{.module = module, .result = of(TypeKind::void_type), .self_type = std::nullopt};
+    body_ = Body{.module = module,
+                 .result = of(TypeKind::void_type),
+                 .self_type = std::nullopt,
+                 .kind = BodyKind::test};
     push(body);
     run();
 }
@@ -211,19 +240,23 @@ void Walker::step(const ConstantWork& work) {
 }
 
 void Walker::resume(const ExprWork& work) {
-    work_.emplace_back(ExprWork{
-        .expr = work.expr, .step = work.step + 1, .expected = work.expected, .site = work.site});
+    work_.emplace_back(ExprWork{.expr = work.expr,
+                                .step = work.step + 1,
+                                .expected = work.expected,
+                                .site = work.site,
+                                .returned = work.returned});
 }
 
 void Walker::resume(const StmtWork& work) {
     work_.emplace_back(StmtWork{.stmt = work.stmt, .step = work.step + 1});
 }
 
-void Walker::push(ExprId expr, std::optional<TypeRef> expected, ViewSite site) {
+void Walker::push(ExprId expr, std::optional<TypeRef> expected, ViewSite site, bool returned) {
     if (tables().expressions[expr.index]) {
         return;  // typed for a source already, with no expected type either way
     }
-    work_.emplace_back(ExprWork{.expr = expr, .step = 0, .expected = expected, .site = site});
+    work_.emplace_back(ExprWork{
+        .expr = expr, .step = 0, .expected = expected, .site = site, .returned = returned});
 }
 
 void Walker::push(StmtId stmt) { work_.emplace_back(StmtWork{.stmt = stmt, .step = 0}); }

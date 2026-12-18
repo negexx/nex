@@ -333,8 +333,8 @@ TEST(AnalysisExpressions, BlocksAreWalked) {
     });
 }
 
-// What is valid stays silent, and so does what is not typed yet (results).
-TEST(AnalysisExpressions, WhatIsNotTypedYetIsNotReported) {
+// What is valid stays silent.
+TEST(AnalysisExpressions, WhatIsValidIsNotReported) {
     expect_rows({
         {.statements = "let a: u8 = 1\nlet b: u8 = a + a", .code = ""},
         {.statements = "let p = Point { x: 1, y: 2 }\nlet v: u8 = p.x", .code = ""},
@@ -342,7 +342,7 @@ TEST(AnalysisExpressions, WhatIsNotTypedYetIsNotReported) {
         {.statements = "let e: E = .worse(1)", .code = ""},
         {.statements = "for i in 0..3 {\n    let k: usize = i\n}", .code = ""},
         {.statements = "let a: [u8; 1] = [1]\nlet v: View<u8> = a", .code = ""},
-        {.statements = "let x: u8 = fallible()?", .code = ""},
+        {.statements = "let x: u8 = fallible()?", .code = "NX0502"},  // f returns no Result
     });
 }
 

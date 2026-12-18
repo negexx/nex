@@ -130,7 +130,7 @@ TypeRef Walker::integer_type(Span at, std::string_view text, bool negated,
 void Walker::expression(const ExprWork& work, const Paren& paren) {
     if (work.step == 0) {
         resume(work);
-        push(paren.inner, work.expected, work.site);
+        push(paren.inner, work.expected, work.site, work.returned);
         return;
     }
     set_type(work.expr, type_of(paren.inner));
@@ -406,8 +406,10 @@ void Walker::enter_constant(names::SymbolId constant) {
     open_constants_[constant.index] = true;
     work_.emplace_back(
         ConstantWork{.constant = constant, .init = declaration->init, .resume = body_});
-    body_ =
-        Body{.module = *named.module, .result = of(TypeKind::void_type), .self_type = std::nullopt};
+    body_ = Body{.module = *named.module,
+                 .result = of(TypeKind::void_type),
+                 .self_type = std::nullopt,
+                 .kind = BodyKind::constant};
     // Where no source waits, the work pushed above goes on at once.
     push_sources(std::array{declaration->init});
 }

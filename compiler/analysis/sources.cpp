@@ -228,6 +228,16 @@ Shape Walker::shape_of(ExprRef at) {
         shape.parts = {part(index->base)};  // an element of a literal has the source of the literal
     } else if (std::holds_alternative<ContextCase>(data)) {
         shape.base = Source::context;
+    } else if (const auto* propagated = std::get_if<Propagate>(&data)) {
+        // The success of a generic call has the source that the call has. Any other result has a
+        // type of its own.
+        if (calls_function(at.module, propagated->operand)) {
+            shape.parts = {part(propagated->operand)};
+        }
+    } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
+        if (calls_function(at.module, caught->lhs)) {
+            shape.parts = {part(caught->lhs)};
+        }
     } else if (const auto* call = std::get_if<Call>(&data)) {
         ExprId callee = call->callee;
         while (const auto* inner = std::get_if<Paren>(&syntax_tree.expr(callee).data)) {

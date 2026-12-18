@@ -1,5 +1,5 @@
-// Bindings, constants of a block, discards, assignments, returns and the statements that hold
-// others, with their conditions and ranges. Throw is not typed yet.
+// Bindings, constants of a block, discards, assignments and the statements that hold others, with
+// their conditions and ranges. Return and throw are in results.cpp.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -113,19 +113,6 @@ void Walker::statement(const StmtWork& work, const Assignment& assignment) {
                                  .rhs = assignment.value,
                                  .at = syntax().span(syntax().stmt(work.stmt).span)});
     }
-}
-
-void Walker::statement(const StmtWork& work, const Return& value) {
-    if (!value.value) {
-        return;
-    }
-    if (work.step == 0) {
-        resume(work);
-        push(*value.value, body_.result, ViewSite::value);
-        return;
-    }
-    require_at(*value.value, body_.result, ViewSite::value,
-               syntax().span(syntax().stmt(work.stmt).span), kBadReturn);
 }
 
 void Walker::statement(const StmtWork& /*work*/, const BlockStmt& block) {

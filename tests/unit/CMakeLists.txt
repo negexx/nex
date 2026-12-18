@@ -67,6 +67,8 @@ nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).
 nex_add_analysis_test(analysis_match_test analysis_match_test.cpp)
+# throws, ?, throw, catch and the return forms (slice 5, task 10).
+nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout.
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
