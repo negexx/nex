@@ -61,7 +61,7 @@ Each library exposes a small C++ interface. Directory names below are proposed s
 | `nex_support` in `compiler/support/` | None | Own UTF-8 snapshots, file IDs, byte ranges, line maps and diagnostics. Render text or versioned JSON |
 | `nex_frontend` in `compiler/frontend/` | `nex_support` | Tokenize one file and parse it into a syntax tree of typed IDs, source ranges and syntax diagnostics (slice 3) |
 | `nex_names` in `compiler/names/` | `nex_frontend`, `nex_support` | Read a manifest from text. Resolve the parsed modules of a package into symbols, the outcome of each name use, deferred lookups, dependency edges and diagnostics (slice 4). Print the interface and the dependency graph. No file system access: the driver finds and reads the files |
-| `nex_analysis` in `compiler/analysis/` | `nex_frontend`, `nex_support` | Check types, constraints and patterns. Build control-flow graphs, track moves and borrows, validate every return and export checked origin summaries |
+| `nex_analysis` in `compiler/analysis/` | `nex_names`, `nex_frontend`, `nex_support` | Check types, constraints and patterns. Build control-flow graphs, track moves and borrows, validate every return and export checked origin summaries |
 | `nex_ir` in `compiler/ir/` | `nex_support` | Define typed instructions, blocks, target facts and source spans. Verify and print the representation |
 | `nex_lower` in `compiler/lower/` | `nex_analysis`, `nex_ir` | Convert checked bodies into Nex IR with cleanup edges, traps and concrete operations. Later emit reachable generic instances |
 | `nex_ir_eval` in `tests/ir/` | `nex_ir` | Interpret the supported subset in tests, recording results, traps and cleanup events |
