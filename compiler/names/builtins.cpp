@@ -10,43 +10,86 @@ namespace nex::names {
 
 namespace {
 
+// The types of the parameters, as BuiltinMember describes them.
+using Params = std::span<const std::string_view>;
+
+constexpr std::array<std::string_view, 1> kBool{"bool"};
+constexpr std::array<std::string_view, 1> kElement{"T"};
+constexpr std::array<std::string_view, 1> kStr{"str"};
+constexpr std::array<std::string_view, 1> kUsize{"usize"};
+constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
+
 [[nodiscard]] constexpr BuiltinMember field(std::string_view name,
                                             std::string_view result) noexcept {
-    return BuiltinMember{
-        .name = name, .method = false, .is_static = false, .result = result, .error = {}};
+    return BuiltinMember{.name = name,
+                         .method = false,
+                         .is_static = false,
+                         .result = result,
+                         .error = {},
+                         .element = {},
+                         .params = {}};
 }
 
 [[nodiscard]] constexpr BuiltinMember method(std::string_view name, std::string_view result,
+                                             Params params = {},
                                              std::string_view error = {}) noexcept {
-    return BuiltinMember{
-        .name = name, .method = true, .is_static = false, .result = result, .error = error};
+    return BuiltinMember{.name = name,
+                         .method = true,
+                         .is_static = false,
+                         .result = result,
+                         .error = error,
+                         .element = {},
+                         .params = params};
+}
+
+// A method whose result has an element: an Option or a View.
+[[nodiscard]] constexpr BuiltinMember method_of(std::string_view name, std::string_view result,
+                                                std::string_view element,
+                                                Params params = {}) noexcept {
+    return BuiltinMember{.name = name,
+                         .method = true,
+                         .is_static = false,
+                         .result = result,
+                         .error = {},
+                         .element = element,
+                         .params = params};
 }
 
 [[nodiscard]] constexpr BuiltinMember static_method(std::string_view name, std::string_view result,
+                                                    Params params,
                                                     std::string_view error) noexcept {
-    return BuiltinMember{
-        .name = name, .method = true, .is_static = true, .result = result, .error = error};
+    return BuiltinMember{.name = name,
+                         .method = true,
+                         .is_static = true,
+                         .result = result,
+                         .error = error,
+                         .element = {},
+                         .params = params};
 }
 
-constexpr std::array kStrMembers{field("len", "usize"), method("bytes", "View")};
+constexpr std::array kStrMembers{field("len", "usize"), method_of("bytes", "View", "u8")};
 
 // The members of View<T>, which the array type has too.
-constexpr std::array kViewMembers{field("len", "usize"), method("get", "Option")};
+constexpr std::array kViewMembers{field("len", "usize"), method_of("get", "Option", "T", kUsize)};
 
 constexpr std::array kViewMutMembers{field("len", "usize")};
 
 constexpr std::array kBufferMembers{
-    field("len", "usize"),           method("get", "Option"),
-    method("clear", "void"),         method("try_reserve", "void", "AllocError"),
-    method("push_reserved", "void"), method("try_push", "void", "AllocError"),
+    field("len", "usize"),
+    method_of("get", "Option", "T", kUsize),
+    method("clear", "void"),
+    method("try_reserve", "void", kUsize, "AllocError"),
+    method("push_reserved", "void", kElement),
+    method("try_push", "void", kElement, "AllocError"),
 };
 
 constexpr std::array kFileMembers{
-    static_method("open", "File", "IoError"),
-    method("close", "void", "IoError"),
+    static_method("open", "File", kStr, "IoError"),
+    method("close", "void", {}, "IoError"),
 };
 
-constexpr std::array kExpectMembers{method("error", "void"), method("equal", "void")};
+constexpr std::array kExpectMembers{method("error", "void", kResultAndError),
+                                    method("equal", "void")};
 
 constexpr std::array<std::string_view, 2> kOptionCases{"some", "none"};
 constexpr std::array<std::string_view, 2> kResultCases{"ok", "err"};
@@ -99,8 +142,8 @@ constexpr std::array kTypes{
 };
 
 constexpr std::array kFunctions{
-    BuiltinFunction{.name = "print", .result = "void"},
-    BuiltinFunction{.name = "assert", .result = "void"},
+    BuiltinFunction{.name = "print", .result = "void", .params = {}},
+    BuiltinFunction{.name = "assert", .result = "void", .params = kBool},
 };
 
 constexpr std::array<std::string_view, 2> kConstraints{"Copy", "Ordered"};

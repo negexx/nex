@@ -180,6 +180,16 @@ TEST(NamesBodies, DuplicateBindingIsRelatedToTheFirstAndStaysOutOfScope) {
     EXPECT_EQ(line_of(checked, resolved(checked, use_of(checked, "main", "n", 3))), 2U);
 }
 
+TEST(NamesBodies, AGenericParameterHidesAModuleItemInAnExpression) {
+    const auto checked = check_one("const T: u8 = 0\nfn f<T>(x: T) {\n    print(T)\n}\n");
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 3), DeferReason::generic_type);
+}
+
+TEST(NamesBodies, AParameterHidesAGenericParameterInAnExpression) {
+    const Checked checked = check_one("fn f<T>(T: u8) {\n    print(T)\n}\n");
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "T", 2)).kind, SymbolKind::param);
+}
+
 TEST(NamesBodies, LocalIsInScopeAfterItsInitializer) {
     EXPECT_EQ(reported(check_one("fn f() {\n    let x = x\n}\n")),
               Diagnostics{unresolved("main", 2)});

@@ -25,9 +25,6 @@ struct FnInfo {
     TypeScope types;  // the generics of the enclosing type, then those of the function
     std::optional<SymbolId> self_type;   // the struct of the body, or the target base of the impl
     std::optional<SymbolId> self_value;  // the self symbol; set for a method with a receiver
-    // The target of the impl has type arguments. No stage reads it: names_signature_test prints it
-    // to pin how each impl head was read, and the printed state expects it, so it stays.
-    bool self_generic{};
 };
 
 // An array length of a signature, which is resolved with the bodies.

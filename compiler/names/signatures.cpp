@@ -140,13 +140,12 @@ std::vector<SymbolId> resolve_signature(Context& context, ModuleId module,
 
 // The information of a function before its signature is read.
 [[nodiscard]] FnInfo function_info(SymbolId function, TypeScope types,
-                                   std::optional<SymbolId> self_type, bool self_generic) {
+                                   std::optional<SymbolId> self_type) {
     return FnInfo{.symbol = function,
                   .params = {},
                   .types = std::move(types),
                   .self_type = self_type,
-                  .self_value = std::nullopt,
-                  .self_generic = self_generic};
+                  .self_value = std::nullopt};
 }
 
 // A function, or a method, whose self is declared by the member receiver.
@@ -196,8 +195,7 @@ void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId i
             }
         } else if (const auto* method = std::get_if<MethodDecl>(&node.data)) {
             if (const auto own = live_member(context, type, module, SymbolKind::method, member)) {
-                resolve_method(context, module, member, *method,
-                               function_info(*own, scope, type, false));
+                resolve_method(context, module, member, *method, function_info(*own, scope, type));
             }
         }
     }
@@ -235,8 +233,7 @@ void resolve_interface(Context& context, ModuleId module, SymbolId type, Interfa
 // The target of an impl, with its aliases followed.
 struct ImplHead {
     std::optional<SymbolId> target;
-    bool takes_arguments{};  // the target has type arguments
-    bool generic{};          // the methods add nothing to a member namespace
+    bool generic{};  // the methods add nothing to a member namespace
 };
 
 [[nodiscard]] bool is_array(const Context& context, ModuleId module, TypeId node) {
@@ -269,7 +266,6 @@ struct ImplHead {
     // Of an alias, the end knows the arguments of every link.
     const bool arguments = has_type_arguments(context, module, written) || end->takes_arguments;
     return ImplHead{.target = end->type,
-                    .takes_arguments = arguments,
                     .generic = arguments || is_array(context, end->module, end->node)};
 }
 
@@ -312,8 +308,7 @@ void resolve_impl_method(Context& context, ModuleId module, const ImplHead& head
             return;
         }
     }
-    resolve_method(context, module, member, *method,
-                   function_info(id, TypeScope{}, head.target, head.takes_arguments));
+    resolve_method(context, module, member, *method, function_info(id, TypeScope{}, head.target));
 }
 
 void resolve_impl(Context& context, ModuleId module, ImplId id) {
@@ -371,8 +366,8 @@ void resolve_item(Context& context, ModuleId module, DeclId id, std::optional<Sy
         return;
     }
     if (const auto* fn = std::get_if<FnId>(&data)) {
-        resolve_function(context, module, *fn,
-                         function_info(*own, TypeScope{}, std::nullopt, false), std::nullopt);
+        resolve_function(context, module, *fn, function_info(*own, TypeScope{}, std::nullopt),
+                         std::nullopt);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         resolve_struct(context, module, *own, *structure);
     } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {

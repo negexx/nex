@@ -11,6 +11,7 @@
 #include <format>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,13 +48,15 @@ using Names = std::vector<std::string_view>;
 // The members of the type of that name, one line each: name, form, result and error.
 [[nodiscard]] std::vector<std::string> members_of(std::string_view type_name) {
     std::vector<std::string> lines;
-    for (const auto& [name, method, is_static, result, error] : type_named(type_name).members) {
+    for (const nex::names::BuiltinMember& member : type_named(type_name).members) {
         std::string_view form = "field";
-        if (method) {
-            form = is_static ? "static" : "method";
+        if (member.method) {
+            form = member.is_static ? "static" : "method";
         }
-        lines.push_back(error.empty() ? std::format("{} {} {}", name, form, result)
-                                      : std::format("{} {} {} {}", name, form, result, error));
+        lines.push_back(
+            member.error.empty()
+                ? std::format("{} {} {}", member.name, form, member.result)
+                : std::format("{} {} {} {}", member.name, form, member.result, member.error));
     }
     return lines;
 }
@@ -64,10 +67,21 @@ using Names = std::vector<std::string_view>;
 
 [[nodiscard]] std::vector<std::string> function_lines() {
     std::vector<std::string> lines;
-    for (const auto& [name, result] : nex::names::builtin_functions()) {
-        lines.push_back(std::format("{} {}", name, result));
+    for (const nex::names::BuiltinFunction& function : nex::names::builtin_functions()) {
+        lines.push_back(std::format("{} {}", function.name, function.result));
     }
     return lines;
+}
+
+// A member or a function as "<name> <result>[<element>](<parameter>, ...)".
+[[nodiscard]] std::string row_line(std::string_view name, std::string_view result,
+                                   std::string_view element,
+                                   std::span<const std::string_view> params) {
+    std::string types;
+    for (const std::string_view param : params) {
+        types += std::format("{}{}", types.empty() ? "" : ", ", param);
+    }
+    return std::format("{} {}[{}]({})", name, result, element, types);
 }
 
 // The names of the symbols of one kind, in symbol order.
@@ -130,6 +144,53 @@ TEST(NamesBuiltins, FunctionsConstraintsAndAttributesAreThoseOfTheAppendix) {
               (Names{"Copy", "Ordered"}));
     EXPECT_EQ(nex::names::builtin_attributes() | std::ranges::to<Names>(),
               (Names{"repr", "export"}));
+}
+
+TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
+    struct Row {
+        std::string_view name;  // "<type>.<member>", or a function
+        std::string_view result;
+        std::string_view element;
+        Names params;
+    };
+
+    const std::vector<Row> expected{
+        {.name = "str.len", .result = "usize", .element = "", .params = {}},
+        {.name = "str.bytes", .result = "View", .element = "u8", .params = {}},
+        {.name = "View.len", .result = "usize", .element = "", .params = {}},
+        {.name = "View.get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "ViewMut.len", .result = "usize", .element = "", .params = {}},
+        {.name = "Buffer.len", .result = "usize", .element = "", .params = {}},
+        {.name = "Buffer.get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "Buffer.clear", .result = "void", .element = "", .params = {}},
+        {.name = "Buffer.try_reserve", .result = "void", .element = "", .params = {"usize"}},
+        {.name = "Buffer.push_reserved", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Buffer.try_push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "File.open", .result = "File", .element = "", .params = {"str"}},
+        {.name = "File.close", .result = "void", .element = "", .params = {}},
+        {.name = "[T; n].len", .result = "usize", .element = "", .params = {}},
+        {.name = "[T; n].get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "expect.error", .result = "void", .element = "", .params = {"Result", "E"}},
+        {.name = "expect.equal", .result = "void", .element = "", .params = {}},
+        {.name = "print", .result = "void", .element = "", .params = {}},
+        {.name = "assert", .result = "void", .element = "", .params = {"bool"}},
+    };
+
+    std::vector<std::string> expected_lines;
+    for (const auto& [name, result, element, params] : expected) {
+        expected_lines.push_back(row_line(name, result, element, params));
+    }
+    std::vector<std::string> lines;
+    for (const BuiltinType& type : nex::names::builtin_types()) {
+        for (const nex::names::BuiltinMember& member : type.members) {
+            lines.push_back(row_line(std::format("{}.{}", type.name, member.name), member.result,
+                                     member.element, member.params));
+        }
+    }
+    for (const nex::names::BuiltinFunction& function : nex::names::builtin_functions()) {
+        lines.push_back(row_line(function.name, function.result, "", function.params));
+    }
+    EXPECT_EQ(lines, expected_lines);
 }
 
 TEST(NamesBuiltins, EmptyPackageHasEveryBuiltinSymbolAndNoDiagnostic) {
