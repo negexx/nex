@@ -300,13 +300,15 @@ private:
     [[nodiscard]] Parsed<DeclId> parse_impl(std::uint32_t begin);
     [[nodiscard]] Parsed<MemberId> parse_impl_method();
 
-    // Defined in parser.cpp.
+    // Defined in parser_types.cpp.
     [[nodiscard]] Parsed<Path> parse_path(PathEnd end);
     [[nodiscard]] Parsed<TypeId> parse_type();
     [[nodiscard]] Parsed<TypeId> parse_leaf_type(const Token& first);
     [[nodiscard]] TypeId make_named_type(std::uint32_t begin, const Path& path,
                                          std::span<const TypeId> type_args);
     [[nodiscard]] Parsed<TypeId> finish_array_type(std::uint32_t begin, TypeId element);
+
+    // Defined in parser.cpp.
     [[nodiscard]] Parsed<ExprId> parse_expression(StructLiterals literals);
     [[nodiscard]] Parsed<ExprId> parse_binary(StructLiterals literals);
 
