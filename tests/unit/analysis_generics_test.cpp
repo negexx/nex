@@ -485,7 +485,7 @@ TEST(AnalysisGenerics, AThrowingGenericFunctionGivesAResult) {
     expect_rows(
         {
             {.statements = "sink(risky(1))", .code = ""},
-            {.statements = "let r: Result<u8, E> = risky(1)", .code = ""},
+            {.statements = "let r: Result<u8, E> = risky(1)\n_ = r", .code = ""},
             {.statements = "let r = risky(1)", .code = "NX0405"},
             {.statements = "let r: u8 = risky(1)", .code = "NX0401"},
         },

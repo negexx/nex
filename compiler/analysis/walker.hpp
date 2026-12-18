@@ -9,7 +9,8 @@
 // cases and struct literals, arrays.cpp array literals, indexes and the forming of views,
 // patterns.cpp match and its patterns, results.cpp ?, catch, throw and return, and statements.cpp
 // the other statements. A node kind with no function of its own gets the error type, or does
-// nothing as a statement, and its parts are not walked. Internal to nex_analysis.
+// nothing as a statement, and its parts are not walked. Once a body is typed, handling.cpp checks
+// that its results are handled. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"

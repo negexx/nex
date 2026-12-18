@@ -69,6 +69,11 @@ nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 nex_add_analysis_test(analysis_match_test analysis_match_test.cpp)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
+# Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
+# each enclosing loop would run past the timeout.
+add_executable(analysis_handling_test analysis_handling_test.cpp)
+target_link_libraries(analysis_handling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_handling_test PROPERTIES TIMEOUT 60)
 # Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout.
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)

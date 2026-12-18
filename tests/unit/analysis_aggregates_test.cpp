@@ -133,10 +133,11 @@ TEST(AnalysisAggregates, ACaseWithNoPayloadIsNotCalled) {
             {.statements = "let o: Option<u8> = Option.none()", .code = "NX0401"},
             {.statements = "_ = Option.none()", .code = "NX0401"},
             {.statements = "let a: u8 = Option.none()", .code = "NX0401"},
-            {.statements = "let r: Result<void, E> = .ok()\nlet s: Result<void, E> = .ok",
+            {.statements =
+                 "let r: Result<void, E> = .ok()\nlet s: Result<void, E> = .ok\n_ = r\n_ = s",
              .code = ""},
             {.statements = "let r: Result<void, E> = Result.ok()\n"
-                           "let s: Result<void, E> = Result.ok",
+                           "let s: Result<void, E> = Result.ok\n_ = r\n_ = s",
              .code = ""},
         },
         kDecls);
@@ -148,10 +149,10 @@ TEST(AnalysisAggregates, OptionAndResultCases) {
             {.statements = "let o: Option<u8> = .some(1)\nlet p: Option<u8> = .none", .code = ""},
             {.statements = "let o: Option<u8> = Option.some(1)", .code = ""},
             {.statements = "let o: Option<u8> = Option.none", .code = ""},
-            {.statements = "let r: Result<u8, E> = .ok(1)", .code = ""},
-            {.statements = "let r: Result<u8, E> = .err(.bad)", .code = ""},
-            {.statements = "let r: Result<u8, E> = Result.err(E.worse(1))", .code = ""},
-            {.statements = "let r: Result<void, E> = .ok()", .code = ""},
+            {.statements = "let r: Result<u8, E> = .ok(1)\n_ = r", .code = ""},
+            {.statements = "let r: Result<u8, E> = .err(.bad)\n_ = r", .code = ""},
+            {.statements = "let r: Result<u8, E> = Result.err(E.worse(1))\n_ = r", .code = ""},
+            {.statements = "let r: Result<void, E> = .ok()\n_ = r", .code = ""},
             {.statements = "_ = Option.some(1)", .code = ""},
             {.statements = "let o = Option.some(E.bad)\nlet p: Option<E> = o", .code = ""},
             {.statements = "let o = Option.some(1)", .code = "NX0405"},
@@ -178,7 +179,7 @@ TEST(AnalysisAggregates, ACaseThroughAnAliasHasItsArguments) {
         {
             {.statements = "let o = Maybe.none\nlet p: Option<u8> = o", .code = ""},
             {.statements = "let o = Maybe.some(1)\nlet p: Option<u8> = o", .code = ""},
-            {.statements = "let r = Outcome.ok(1)\nlet p: Result<u8, E> = r", .code = ""},
+            {.statements = "let r = Outcome.ok(1)\nlet p: Result<u8, E> = r\n_ = p", .code = ""},
             {.statements = "let e = Other.worse(1)\nlet f: E = e", .code = ""},
         },
         std::string{kDecls} +

@@ -172,7 +172,7 @@ TEST(AnalysisExpressions, ACallOfAPlainFunctionIsChecked) {
             {.statements = "_ = two(256, true)", .code = "NX0403"},
             {.statements = "none()", .code = ""},
             {.statements = "(none)()", .code = ""},
-            {.statements = "let r: Result<u8, E> = fallible()", .code = ""},
+            {.statements = "let r: Result<u8, E> = fallible()\n_ = r", .code = ""},
             {.statements = "let x: u8 = fallible()", .code = "NX0401"},
             {.statements = "let a: u8 = 1\na()", .code = "NX0401"},
             {.statements = "none()()", .code = "NX0401"},

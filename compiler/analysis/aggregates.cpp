@@ -203,7 +203,7 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
 std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span name) {
     const Context& context = context_;
     const TypeKind kind = kind_of(receiver);
-    // A member of a result is reported with the unhandled result, which is not checked yet.
+    // A member of a result is reported by the check of result handling (handling.cpp).
     if (kind == TypeKind::error || kind == TypeKind::result) {
         return std::unexpected{of(TypeKind::error)};
     }

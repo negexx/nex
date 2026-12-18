@@ -5,6 +5,7 @@
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
+#include "analysis/handling.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
@@ -170,6 +171,14 @@ void Walker::check_function(ModuleId module, FnId fn) {
         run();
         require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
+    std::vector<names::SymbolId> owned;  // the take parameters that hold a Result
+    for (std::size_t at = 0; at < signature->params.size(); ++at) {
+        if (types->get().modes[at] == AccessMode::take &&
+            kind_of(types->get().params[at]) == TypeKind::result) {
+            owned.push_back(signature->params[at]);
+        }
+    }
+    check_handling(context_, module, body, owned);
 }
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).
@@ -196,6 +205,7 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     push(value, expected);
     run();
     require(type_of(value), expected, span_of(value), kTypeMismatch);
+    check_handling(context_, module, FnBody{value});
 }
 
 void Walker::check_test(ModuleId module, StmtId body) {
@@ -205,6 +215,7 @@ void Walker::check_test(ModuleId module, StmtId body) {
                  .kind = BodyKind::test};
     push(body);
     run();
+    check_handling(context_, module, FnBody{body});
 }
 
 void Walker::run() {

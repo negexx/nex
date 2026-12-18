@@ -364,4 +364,98 @@ TEST(AnalysisScaling, ManyCatchBlocksAndPropagations) {
               std::vector<Reported>{});
 }
 
+// What fallible functions the tests of result handling call.
+constexpr std::string_view kFallible{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
+
+// The lines made by writing the number of each into the pattern.
+[[nodiscard]] std::string numbered_lines(std::size_t count, std::string_view pattern) {
+    std::string text;
+    for (std::size_t at = 0; at < count; ++at) {
+        std::vformat_to(std::back_inserter(text), pattern, std::make_format_args(at));
+        text += '\n';
+    }
+    return text;
+}
+
+// Each arm of a long chain handles one result, so each is dropped on the other paths.
+TEST(AnalysisScaling, ManyResultsAcrossALongElseIfChain) {
+    std::string chain{"    if c { }"};
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(chain), " else if c {{ _ = r{} }}", at);
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("{}fn g(c: bool) {{\n{}{}\n}}\n", kFallible,
+                                         numbered_lines(kSize, "    let r{0} = f()"), chain)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// The result goes down one binding in each iteration, so to walk the loop again until nothing
+// changes would take as many rounds as there are bindings.
+TEST(AnalysisScaling, AResultCarriedRoundALoopThroughManyBindings) {
+    std::string moves;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(moves), "        a{} = a{}\n", at, at + 1);
+    }
+    EXPECT_EQ(type_errors(std::format("{}fn g() {{\n{}{}    for i in 0..2 {{\n{}        a{} = f()\n"
+                                      "    }}\n{}}}\n",
+                                      kFallible, numbered_lines(kSize + 1, "    var a{0} = f()"),
+                                      numbered_lines(kSize + 1, "    _ = a{0}"), moves, kSize,
+                                      numbered_lines(kSize + 1, "    _ = a{0}"))),
+              (std::vector<Reported>{
+                  {.code = "NX0501", .module = "main", .line = 3 + 2 * (kSize + 1) + 2}}));
+}
+
+// A return looks only at what it has not seen, not at every result in scope.
+TEST(AnalysisScaling, ManyReturnsWithManyUnhandledResults) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format(
+              "{}fn g(c: bool, {}) {{\n{}{}}}\n", kFallible, numbered("take p", ": Result<u8, E>"),
+              numbered_lines(kSize, "    let r{0} = f()"), repeated("    if c { return }\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// A loop costs what it may give a result to, not all that is in scope or that it handles.
+TEST(AnalysisScaling, ManyLoopsAmongManyResults) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("{}fn g() {{\n{}{}}}\n", kFallible,
+                              numbered_lines(kSize, "    var r{0} = f()"),
+                              numbered_lines(kSize, "    for i in 0..1 {{ _ = r{0} }}"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// Nesting as deep as the parser allows: a change is carried out of a block only where the paths
+// then differ from before it.
+TEST(AnalysisScaling, ManyResultsHandledDeepInNestedBlocks) {
+    constexpr std::size_t kNests = 200;
+    std::string open;
+    std::string close;
+    for (std::size_t at = 0; at < kNests; ++at) {
+        open += at % 2 == 0 ? "    if c {\n" : "    for i in 0..1 {\n";
+        close += "    }\n";
+    }
+    EXPECT_EQ(type_errors(std::format("{}fn g(c: bool) {{\n{}{}{}{}{}}}\n", kFallible,
+                                      numbered_lines(kSize, "    var r{0} = f()"), open,
+                                      numbered_lines(kSize, "    _ = r{0}\n    r{0} = f()"), close,
+                                      numbered_lines(kSize, "    _ = r{0}"))),
+              std::vector<Reported>{});
+}
+
+// The right operand of each && is a path of its own.
+TEST(AnalysisScaling, ALongChainOfOperatorsThatHandleResults) {
+    std::string chain{"true"};
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(chain), " && (r{} catch false)", at);
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("enum E {{ bad }}\nfn f() -> bool throws(E) {{ return true }}\n"
+                              "fn g() {{\n{}    _ = {}\n}}\n",
+                              numbered_lines(kSize, "    let r{0} = f()"), chain)}});
+    // Each is handled on one of two paths only.
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
 }  // namespace

@@ -12,6 +12,7 @@ add_library(nex_analysis STATIC
     exhaustiveness.cpp
     expressions.cpp
     generics.cpp
+    handling.cpp
     integer.cpp
     literals.cpp
     operators.cpp
