@@ -29,6 +29,26 @@ using names::SymbolKind;
 // How a statement completes, by the statements that it holds.
 enum class Ending : std::uint8_t { always, never, if_all, if_any };
 
+// The value that a statement takes as it is, so that a match there is run with the statement.
+[[nodiscard]] std::optional<ExprId> value_of(const StmtData& data) noexcept {
+    if (const auto* statement = std::get_if<ExprStmt>(&data)) {
+        return statement->expr;
+    }
+    if (const auto* discard = std::get_if<Discard>(&data)) {
+        return discard->expr;
+    }
+    if (const auto* binding = std::get_if<Binding>(&data)) {
+        return binding->init;
+    }
+    if (const auto* constant = std::get_if<ConstStmt>(&data)) {
+        return constant->init;
+    }
+    if (const auto* assignment = std::get_if<Assignment>(&data)) {
+        return assignment->value;
+    }
+    return std::nullopt;
+}
+
 // A match completes when one of its arms does: a block when its statements do, another match when
 // one of its arms does, and any other expression always. Appends the blocks of the arms to parts.
 [[nodiscard]] Ending match_ending(const SyntaxTree& syntax, ExprId expr,
@@ -68,9 +88,10 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
         parts.push_back(*branch->else_branch);
         return Ending::if_any;
     }
-    // Only a match that stands as a statement ends a path.
-    if (const auto* statement = std::get_if<ExprStmt>(&data)) {
-        return match_ending(syntax, statement->expr, parts);
+    // A match ends a path where every arm does. One inside a larger expression is not looked for:
+    // such a match has no value, which no operator or parameter of a concrete type takes.
+    if (const std::optional<ExprId> value = value_of(data)) {
+        return match_ending(syntax, *value, parts);
     }
     return Ending::always;
 }
@@ -238,7 +259,11 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         return;
     }
     if (work.step == 1) {
-        const auto [success, failure] = caught_types(node.lhs);
+        const auto [given, failure] = caught_types(node.lhs);
+        // Where what is expected is wrong already, as after NX0405, the success is a guess from
+        // literals: nothing is checked against it.
+        const bool guessed = work.expected && kind_of(*work.expected) == TypeKind::error;
+        const TypeRef success = guessed ? of(TypeKind::error) : given;
         set_type(work.expr, success);
         if (node.capture) {
             bind_error(work.expr, failure);
@@ -298,14 +323,11 @@ void Walker::check_handler_block(ExprId handler, StmtId block, TypeRef success) 
         std::format("the block has no value of `{}`: it must `return` or `throw`", spell(success)));
 }
 
-// A fallback has the success type, and passes the site of a view through. An array of literals is
-// static data, which is a view wherever a view is the success.
+// A fallback has the success type, and passes the site of a view through.
 void Walker::check_fallback(const ExprWork& work, ExprId fallback) {
     const TypeRef success = type_of(work.expr);
     const TypeRef actual = type_of(fallback);
-    const bool static_view = kind_of(success) == TypeKind::view && is_static_array(fallback);
-    if (goes_with(actual, success) ||
-        form_view(fallback, success, static_view ? ViewSite::value : work.site)) {
+    if (goes_with(actual, success) || form_view(fallback, success, work.site)) {
         return;
     }
     report_mismatch(kTypeMismatch, span_of(fallback), success, actual);
@@ -313,19 +335,6 @@ void Walker::check_fallback(const ExprWork& work, ExprId fallback) {
     if (work.expected && !goes_with(success, *work.expected)) {
         set_type(work.expr, of(TypeKind::error));
     }
-}
-
-bool Walker::is_static_array(ExprId expr) const {
-    const auto* array = std::get_if<ArrayLiteral>(&syntax().expr(without_parentheses(expr)).data);
-    return array != nullptr &&
-           std::ranges::all_of(syntax().list(array->elements), [this](const ArrayElement element) {
-               ExprId value = without_parentheses(element.value);
-               const auto* unary = std::get_if<Unary>(&syntax().expr(value).data);
-               if (unary != nullptr && unary->op == UnaryOp::negate) {
-                   value = without_parentheses(unary->operand);
-               }
-               return !element.spread && std::holds_alternative<Literal>(syntax().expr(value).data);
-           });
 }
 
 // ----- throw -----

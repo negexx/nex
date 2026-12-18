@@ -352,6 +352,25 @@ TEST(AnalysisResults, APathEndsInReturnOrThrow) {
          {.function = "fn f() -> u8 {\n_ = g() catch { return 1 }\n}", .code = "NX0504"}});
 }
 
+// A match ends a path wherever its value goes when the statement is run, if every arm ends one.
+TEST(AnalysisResults, AMatchWhoseArmsAllReturnEndsAPath) {
+    const std::string_view arms{"match x {\n.bad => { return 1 }\n.worse(n) => { return n }\n}"};
+    for (const std::string_view before : {"_ = ", "let y = ", "var y = (", "var y = w()\ny = "}) {
+        const std::string_view after = before == "var y = (" ? ")" : "";
+        SCOPED_TRACE(before);
+        const Typed typed = checked_main(std::format(
+            "{}fn w() {{}}\nfn f(x: E) -> u8 {{\n{}{}{}\n}}\n", kDecls, before, arms, after));
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    }
+    expect_rows({{.function = "fn f(x: E) -> u8 {\n_ = match x {\n.bad => { return 1 }\n"
+                              ".worse(n) => { print(n) }\n}\n}",
+                  .code = "NX0504"},
+                 {.function = "fn f(x: E) -> u8 {\n_ = match x {\n.bad => { return 1 }\n"
+                              ".worse(n) => match x {\n.bad => { return 2 }\n"
+                              ".worse(m) => { return m }\n}\n}\n}",
+                  .code = ""}});
+}
+
 TEST(AnalysisResults, TheClosingBraceIsReported) {
     EXPECT_EQ(
         type_errors(std::format("{}fn f(c: bool) -> u8 {{\nif c {{\nreturn 1\n}}\n}}\n", kDecls)),
@@ -437,8 +456,7 @@ TEST(AnalysisResults, AWrongFallbackIsOneReport) {
                  {.function = "fn f() { let x: str = g() catch 1 }", .code = "NX0401"}});
 }
 
-// A catch fallback passes the view site through, and an array literal of literals is static data,
-// which is a view wherever a view is the success.
+// A catch fallback passes the view site through.
 TEST(AnalysisResults, AFallbackFormsItsView) {
     const std::string_view decls{"enum E { bad }\n"
                                  "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"
@@ -455,25 +473,64 @@ TEST(AnalysisResults, AFallbackFormsItsView) {
     EXPECT_EQ(converted(typed),
               (std::vector<std::string>{"[]: View<u8>", "[1]: View<u8>", "o: View<u8>",
                                         "o: View<u8>", "o: View<u8>"}));
+}
+
+// An unannotated let or var initializer is a site of a view like an annotated one, and a match arm
+// and a catch fallback pass it through. What is no fallback and no arm keeps its own type.
+TEST(AnalysisResults, AnUnannotatedInitializerIsASiteOfAView) {
+    const std::string_view decls{"enum E { bad }\n"
+                                 "enum C { a, b }\n"
+                                 "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"};
+    const Typed typed =
+        checked_main(std::format("{}fn f(c: C, a: View<u8>, o: [u8; 2]) {{\n"
+                                 "let none = pick(a) catch []\n"
+                                 "var some = (pick(a) catch (o))\n"
+                                 "let each = pick(a) catch |e| match e {{ .bad => [] }}\n"
+                                 "let arm = match c {{ .a => a, .b => o }}\n"
+                                 "let owner = o\n"
+                                 "}}\n",
+                                 decls));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(converted(typed), (std::vector<std::string>{"[]: View<u8>", "(o): View<u8>",
+                                                          "[]: View<u8>", "o: View<u8>"}));
     expect_rows(
-        {{.function = "fn f(a: View<u8>, o: [u8; 2]) { let x = pick(a) catch o }",
-          .code = "NX0401"},
-         {.function = "fn f(a: View<u8>, n: u8) { let x = pick(a) catch [n] }", .code = "NX0401"}},
+        {{.function = "fn f(a: View<u8>, n: u8) { let x = pick(a) catch [n] }", .code = ""},
+         {.function = "fn f(a: View<u8>) { let x = pick(a) catch [-1] }", .code = "NX0403"},
+         {.function = "fn f(a: View<u8>) { let x = pick(a) catch [true] }", .code = "NX0401"}},
         decls);
 }
 
-// A literal fallback for a view is static data at every site, a parameter of any mode included.
-TEST(AnalysisResults, AStaticFallbackIsAViewAtEverySite) {
+// What is no site: a discard, an assignment, a take parameter, a field and a payload.
+TEST(AnalysisResults, AFallbackFormsNoViewAwayFromASite) {
     const std::string_view decls{"enum E { bad }\n"
+                                 "struct P { v: View<u8> }\n"
+                                 "enum W { w(View<u8>) }\n"
                                  "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"
-                                 "fn look(a: View<u8>) {}\n"
                                  "fn keep(take a: View<u8>) {}\n"};
-    expect_rows({{.function = "fn f(a: View<u8>) { look(pick(a) catch []) }", .code = ""},
-                 {.function = "fn f(a: View<u8>) { keep(pick(a) catch [1, 2]) }", .code = ""},
-                 {.function = "fn f(a: View<i8>) -> u8 {\nreturn 0\n}\nfn g(a: View<u8>) { _ = "
-                              "pick(a) catch [-1] }",
-                  .code = "NX0403"}},
-                decls);
+    expect_rows(
+        {{.function = "fn f(a: View<u8>) { _ = pick(a) catch [] }", .code = "NX0401"},
+         {.function = "fn f(a: View<u8>) { var v = a\nv = pick(a) catch [] }", .code = "NX0401"},
+         {.function = "fn f(a: View<u8>) { keep(pick(a) catch [1, 2]) }", .code = "NX0401"},
+         {.function = "fn f(a: View<u8>) { let p = P { v: pick(a) catch [] } }", .code = "NX0401"},
+         {.function = "fn f(a: View<u8>) { let w: W = .w(pick(a) catch []) }", .code = "NX0401"},
+         {.function = "fn f(a: View<u8>, o: [u8; 2]) { _ = pick(a) catch o }", .code = "NX0401"}},
+        decls);
+}
+
+// After NX0405 what a generic call gives is a guess, which nothing is checked against.
+TEST(AnalysisResults, AGuessedSuccessIsOneReport) {
+    const std::string_view decls{"enum E { bad }\n"
+                                 "fn wrap<T>(x: T) -> T throws(E) { return x }\n"};
+    expect_rows(
+        {{.function = "fn f(a: u8) { let x = wrap(1) catch a }", .code = "NX0405"},
+         {.function = "fn f() { let x = wrap(1) catch true }", .code = "NX0405"},
+         {.function = "fn f() { var x = (wrap(1) catch {}) }", .code = "NX0405"},
+         {.function = "fn f(a: u8) { let x = wrap(1) catch a\nlet y: bool = x }", .code = "NX0405"},
+         {.function = "fn f(e: E, a: u8) { let x = match e { .bad => wrap(1) catch a } }",
+          .code = "NX0405"},
+         // Where nothing is bound, the literal is i64, and that is what the fallback is not.
+         {.function = "fn f() { _ = wrap(1) catch true }", .code = "NX0401"}},
+        decls);
 }
 
 // The new paths, the refused ones included, leave no expression without a type or a target.

@@ -712,8 +712,6 @@ private:
     void bind_error(ExprId expr, TypeRef type);
     void check_handler_block(ExprId handler, StmtId block, TypeRef success);
     void check_fallback(const ExprWork& work, ExprId fallback);
-    // An array literal of literals, which is static data.
-    [[nodiscard]] bool is_static_array(ExprId expr) const;
     // What a thrown value names: the callee of a call, else the value itself.
     [[nodiscard]] ExprId thrown_name(ExprId thrown) const noexcept;
     [[nodiscard]] bool wrong_case(ExprId thrown, TypeRef failure);

@@ -59,7 +59,7 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
         return;
     }
     // A const is no site of a view.
-    const ViewSite site = annotated && !constant ? ViewSite::value : ViewSite::none;
+    const ViewSite site = constant ? ViewSite::none : ViewSite::value;
     if (work.step == 0) {
         std::optional<TypeRef> expected = annotated;
         if (!expected && constant) {
