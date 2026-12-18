@@ -130,7 +130,7 @@ TypeRef Walker::integer_type(Span at, std::string_view text, bool negated,
 void Walker::expression(const ExprWork& work, const Paren& paren) {
     if (work.step == 0) {
         resume(work);
-        push(paren.inner, work.expected);
+        push(paren.inner, work.expected, work.site);
         return;
     }
     set_type(work.expr, type_of(paren.inner));
@@ -371,14 +371,7 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             hand_off(segment, HandoffReason::generic_impl_member);
             return of(TypeKind::handed_off);
         } else if (deferred_reason(segment) == names::DeferReason::library_member) {
-            std::optional<TypeRef> type;
-            if (named.kind == SymbolKind::type_alias) {
-                type = declared_type(context, *before);
-            } else if (const auto shape =
-                           std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
-                       shape != kBuiltinShapes.end()) {
-                type = of(shape->kind);
-            }
+            const std::optional<TypeRef> type = library_type(*before);
             if (type && kind_of(*type) != TypeKind::error) {
                 missing_member(*type, segment);
             }
@@ -386,6 +379,16 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
         break;
     }
     return of(TypeKind::error);
+}
+
+std::optional<TypeRef> Walker::library_type(names::SymbolId type) {
+    const Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, type);
+    if (named.kind == SymbolKind::type_alias) {
+        return declared_type(context, type);
+    }
+    const auto shape = std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
+    return shape == kBuiltinShapes.end() ? std::nullopt : std::optional{of(shape->kind)};
 }
 
 // Leaves the initializer as the next item, in the body of the constant's module.

@@ -301,4 +301,49 @@ TEST(AnalysisScaling, ManyGetsOfManyElementTypes) {
     EXPECT_EQ(type_errors(long_type() + functions), std::vector<Reported>{});
 }
 
+// The arms c0, c1 and so on, each with the same value.
+[[nodiscard]] std::string arms_of_cases(std::string_view value) {
+    std::string arms;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(arms), "        .c{} => {},\n", at, value);
+    }
+    return arms;
+}
+
+// Every case is named: one row for each, which is the work limit and not over it. Each arm forms a
+// view of its own.
+TEST(AnalysisScaling, AMatchNamingEveryCaseOfAnEnumWithManyCases) {
+    EXPECT_EQ(type_errors(std::format("{}enum E {{ {} }}\nfn g(e: E, a: [Long; 1]) {{\n"
+                                      "    let v: View<Long> = match e {{\n{}    }}\n}}\n",
+                                      long_type(), numbered("c", ""), arms_of_cases("a"))),
+              std::vector<Reported>{});
+}
+
+// A match costs what its arms cost, not what the enum of its scrutinee holds.
+TEST(AnalysisScaling, ManyMatchesOnAnEnumWithManyCases) {
+    std::string uses;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(uses), "    _ = match e {{ .c{} => 1, _ => 2 }}\n", at);
+    }
+    EXPECT_EQ(
+        type_errors(std::format("enum E {{ {} }}\nfn g(e: E) {{\n{}}}\n", numbered("c", ""), uses)),
+        std::vector<Reported>{});
+}
+
+// Where nothing is expected, the sources of the arms are found once, with the patterns bound
+// before.
+TEST(AnalysisScaling, ASumOfManyMatchesWhoseBindingsAreReceivers) {
+    constexpr std::string_view kTerm{"match x { .one(p) => p.n(), _ => 0 }"};
+    std::string sum{kTerm};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        sum += " + ";
+        sum += kTerm;
+    }
+    EXPECT_EQ(type_errors(std::format("struct P {{\n    fn n() -> u8 {{ return 1 }}\n}}\n"
+                                      "enum C {{ one(P), none }}\n"
+                                      "fn g(x: C, a: u8) {{\n    _ = {} + a\n}}\n",
+                                      sum)),
+              std::vector<Reported>{});
+}
+
 }  // namespace

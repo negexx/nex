@@ -35,13 +35,6 @@ using names::SymbolKind;
 // The built-in array type, which no type position names.
 constexpr std::string_view kArray{"[T; n]"};
 
-// The kinds that .case can name a case of, though AllocError and IoError describe none.
-[[nodiscard]] constexpr bool has_cases(TypeKind kind) noexcept {
-    using enum TypeKind;
-    return kind == enumeration || kind == option || kind == result || kind == alloc_error ||
-           kind == io_error;
-}
-
 [[nodiscard]] const BuiltinShape* shape_named(std::string_view name) noexcept {
     const auto found = std::ranges::find(kBuiltinShapes, name, &BuiltinShape::name);
     return found == kBuiltinShapes.end() ? nullptr : &*found;

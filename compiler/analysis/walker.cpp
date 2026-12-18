@@ -153,7 +153,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
         run();
     } else if (const auto* value = std::get_if<ExprId>(&body)) {
         // An expression body is the value of a return.
-        push(*value, result);
+        push(*value, result, ViewSite::value);
         run();
         require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
@@ -211,19 +211,19 @@ void Walker::step(const ConstantWork& work) {
 }
 
 void Walker::resume(const ExprWork& work) {
-    work_.emplace_back(
-        ExprWork{.expr = work.expr, .step = work.step + 1, .expected = work.expected});
+    work_.emplace_back(ExprWork{
+        .expr = work.expr, .step = work.step + 1, .expected = work.expected, .site = work.site});
 }
 
 void Walker::resume(const StmtWork& work) {
     work_.emplace_back(StmtWork{.stmt = work.stmt, .step = work.step + 1});
 }
 
-void Walker::push(ExprId expr, std::optional<TypeRef> expected) {
+void Walker::push(ExprId expr, std::optional<TypeRef> expected, ViewSite site) {
     if (tables().expressions[expr.index]) {
-        return;  // a receiver that a source waited for, which has no expected type either way
+        return;  // typed for a source already, with no expected type either way
     }
-    work_.emplace_back(ExprWork{.expr = expr, .step = 0, .expected = expected});
+    work_.emplace_back(ExprWork{.expr = expr, .step = 0, .expected = expected, .site = site});
 }
 
 void Walker::push(StmtId stmt) { work_.emplace_back(StmtWork{.stmt = stmt, .step = 0}); }

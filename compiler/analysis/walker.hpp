@@ -6,12 +6,14 @@
 // walker.cpp has the stack, the bodies and the shared checks, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
 // the calls and conversions, generics.cpp the inference of generic calls, aggregates.cpp members,
-// cases and struct literals, arrays.cpp array literals, indexes and the forming of views and
-// statements.cpp the statements. A node kind with no function of its own gets the error type, or
-// does nothing as a statement, and its parts are not walked. Internal to nex_analysis.
+// cases and struct literals, arrays.cpp array literals, indexes and the forming of views,
+// patterns.cpp match and its patterns and statements.cpp the statements. A node kind with no
+// function of its own gets the error type, or does nothing as a statement, and its parts are not
+// walked. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/exhaustiveness.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/builtins.hpp"
@@ -63,77 +65,6 @@ struct ExprRef {
     ExprId expr;
 };
 
-struct ExprWork {
-    ExprId expr;
-    std::uint32_t step{};
-    std::optional<TypeRef> expected;  // nullopt: it is synthesized
-};
-
-struct StmtWork {
-    StmtId stmt;
-    std::uint32_t step{};
-};
-
-// After the initializer of a constant that is typed on demand: it takes that type, and the walk
-// goes back to the body that it was in.
-struct ConstantWork {
-    names::SymbolId constant;
-    ExprId init;
-    Body resume;
-    bool pushed{};  // the initializer is, once the sources in it can be found
-};
-
-// Finds the sources of expressions before they are asked for. What one cannot be found without is
-// typed first: the receiver of a method call that name resolution does not name, which has its
-// type from a generic call, or a module constant that is such a receiver.
-struct SourcesWork {
-    std::vector<ExprRef> stack;  // what is left to look at
-};
-
-using Work = std::variant<ExprWork, StmtWork, ConstantWork, SourcesWork>;
-
-// What a source waits for: a receiver in the module of the body, or a constant.
-using SourceWait = std::variant<ExprId, names::SymbolId>;
-
-// An operator between two operands: a binary expression, or a compound assignment.
-struct Operation {
-    BinaryOp op{};
-    TokenKind token{};  // as it is written, such as += for a compound assignment
-    ExprId lhs;
-    ExprId rhs;
-    Span at;  // of the expression or the statement, for a handoff
-};
-
-// The source of an expression that has no parts, and the parts that decide it otherwise.
-struct Shape {
-    Source base{Source::itself};
-    std::vector<ExprRef> parts;
-    // Of a generic call, the end of each group of parts. A group holds the arguments that fix one
-    // type parameter of the result: the source of the whole is that of the weakest group, or base
-    // when that is weaker, and of one group that of its strongest part.
-    std::vector<std::size_t> groups;
-    bool wide{};                      // a literal that is an integer beyond i64
-    bool negated{};                   // then a wide part does not make the whole wide
-    std::optional<SourceWait> waits;  // what must be typed before the parts are known
-};
-
-// What synthesizes has found of one expression.
-struct SourceMark {
-    std::optional<Source> source;
-    bool open{};    // its parts are being found
-    bool waited{};  // a receiver that a source waited for: with no type yet, it is being typed
-    bool wide{};    // an integer literal in it is beyond i64: literals that nothing types are u64
-};
-
-// How the arguments of a call are checked.
-enum class CallForm : std::uint8_t {
-    parameters,    // each against its parameter
-    print,         // one argument, which is synthesized
-    wraps,         // Option.some with no T to take: Option of the type of its argument
-    expect_equal,  // two integers or two bool values
-    expect_error,  // a Result, and then a value of its error type
-};
-
 // The places where a view can be formed from an owner, and what view each forms (spec, Views,
 // arrays and indexing).
 enum class ViewSite : std::uint8_t {
@@ -166,6 +97,106 @@ enum class ViewSite : std::uint8_t {
     }
     return modes[at] == AccessMode::edit ? ViewSite::edit_parameter : ViewSite::read_parameter;
 }
+
+struct ExprWork {
+    ExprId expr;
+    std::uint32_t step{};
+    std::optional<TypeRef> expected;  // nullopt: it is synthesized
+    ViewSite site{ViewSite::none};    // where a view can be formed from what it gives
+};
+
+struct StmtWork {
+    StmtId stmt;
+    std::uint32_t step{};
+};
+
+// After the initializer of a constant that is typed on demand: it takes that type, and the walk
+// goes back to the body that it was in.
+struct ConstantWork {
+    names::SymbolId constant;
+    ExprId init;
+    Body resume;
+    bool pushed{};  // the initializer is, once the sources in it can be found
+};
+
+// Finds the sources of expressions before they are asked for. What one cannot be found without is
+// typed first: the receiver of a method call that name resolution does not name, which has its
+// type from a generic call, a module constant that is such a receiver, or the scrutinee of a
+// match, whose bindings are needed in its arms.
+struct SourcesWork {
+    std::vector<ExprRef> stack;  // what is left to look at
+};
+
+using Work = std::variant<ExprWork, StmtWork, ConstantWork, SourcesWork>;
+
+// What a source waits for: a receiver or a scrutinee in the module of the body, or a constant.
+using SourceWait = std::variant<ExprId, names::SymbolId>;
+
+// An operator between two operands: a binary expression, or a compound assignment.
+struct Operation {
+    BinaryOp op{};
+    TokenKind token{};  // as it is written, such as += for a compound assignment
+    ExprId lhs;
+    ExprId rhs;
+    Span at;  // of the expression or the statement, for a handoff
+};
+
+// The source of an expression that has no parts, and the parts that decide it otherwise.
+struct Shape {
+    Source base{Source::itself};
+    std::vector<ExprRef> parts;
+    // Of a generic call, the end of each group of parts. A group holds the arguments that fix one
+    // type parameter of the result: the source of the whole is that of the weakest group, or base
+    // when that is weaker, and of one group that of its strongest part.
+    std::vector<std::size_t> groups;
+    bool wide{};                      // a literal that is an integer beyond i64
+    bool negated{};                   // then a wide part does not make the whole wide
+    bool array{};                     // an array literal with elements
+    bool passes_array{};              // a match or parentheses: an array where a part is one
+    std::optional<SourceWait> waits;  // what must be typed before the parts are known
+    std::optional<ExprId> binds;      // a match whose patterns are bound before the parts are
+};
+
+// What synthesizes has found of one expression.
+struct SourceMark {
+    std::optional<Source> source;
+    bool open{};            // its parts are being found
+    bool waited{};          // a source waited for it: with no type yet, it is being typed
+    bool wide{};            // an integer literal in it is beyond i64: literals that nothing types
+                            // are u64
+    bool array{};           // an array literal with elements, or a match of one
+    bool patterns_bound{};  // of a match
+};
+
+// The patterns of a match, as they are typed.
+struct PatternTyping {
+    std::vector<PatternShape> shapes;
+    bool checkable{true};  // false after a mistake or a handoff: no case is then missing
+};
+
+// A pattern that is to be matched against a type, and its shape.
+struct PatternItem {
+    PatternId pattern;
+    TypeRef type;
+    std::uint32_t shape{};
+};
+
+// The kinds that .case can name a case of, though AllocError and IoError describe none. They are
+// what a match takes (R6).
+[[nodiscard]] constexpr bool has_cases(TypeKind kind) noexcept {
+    using enum TypeKind;
+    return kind == enumeration || kind == option || kind == result || kind == alloc_error ||
+           kind == io_error;
+}
+
+// How the arguments of a call are checked.
+enum class CallForm : std::uint8_t {
+    parameters,    // each against its parameter
+    print,         // one argument, which is synthesized
+    wraps,         // Option.some with no T to take: Option of the type of its argument
+    expect_equal,  // two integers or two bool values
+    expect_error,  // a Result, and then a value of its error type
+};
 
 // The segment at a position of a path.
 [[nodiscard]] inline Span segment_at(const SegmentList& segments, std::size_t index) noexcept {
@@ -342,7 +373,8 @@ private:
     // Puts the node back at its next step. What is pushed after it runs before it, the last first.
     void resume(const ExprWork& work);
     void resume(const StmtWork& work);
-    void push(ExprId expr, std::optional<TypeRef> expected = std::nullopt);
+    void push(ExprId expr, std::optional<TypeRef> expected = std::nullopt,
+              ViewSite site = ViewSite::none);
     void push(StmtId stmt);
 
     // The shared checks and lookups (walker.cpp).
@@ -427,6 +459,9 @@ private:
     // What a path that did not resolve gives: NX0301 for a member of a built-in type name that the
     // appendix does not describe (R13).
     [[nodiscard]] TypeRef unresolved_path(const SegmentList& segments);
+    // The built-in type, or the type of the alias, whose members the appendix describes; nullopt
+    // for another symbol.
+    [[nodiscard]] std::optional<TypeRef> library_type(names::SymbolId type);
     void enter_constant(names::SymbolId constant);
     // The expected type, where a literal or untyped constant of that class can take it.
     [[nodiscard]] std::optional<TypeRef> taken(std::optional<TypeRef> expected,
@@ -552,6 +587,7 @@ private:
     [[nodiscard]] bool bind(Inference& into, TypeRef parameter, TypeRef value, Side side);
     // The type with what is bound in the place of each parameter. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
+    [[nodiscard]] ViewSite view_parameter_site(const Callee& callee, std::size_t at) const noexcept;
     void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee);
     // After the arguments that are independent of each other, and after each of the others.
     void continue_generic_call(const ExprWork& work, const Call& call);
@@ -618,6 +654,27 @@ private:
     [[nodiscard]] bool has_default(names::SymbolId field) const;
     // The fields with no default, in source order. Found once for each struct.
     [[nodiscard]] const std::vector<names::SymbolId>& required_fields(names::SymbolId structure);
+
+    // Matches (patterns.cpp).
+    void expression(const ExprWork& work, const Match& match);
+    void expression(const ExprWork& work, const BlockExpr& block);
+    // The arm whose type the others take when nothing is expected; nullopt where literals and
+    // untyped constants alone give it.
+    [[nodiscard]] std::optional<ExprId> lead_arm(std::span<const ArrayElement> bodies);
+    [[nodiscard]] TypeRef arm_type(const ExprWork& work, std::span<const ArrayElement> bodies);
+    void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site);
+    // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
+    void bind_patterns(ExprId match);
+    [[nodiscard]] TypeRef scrutinee_type(ExprId scrutinee, PatternTyping& typing);
+    [[nodiscard]] std::uint32_t type_pattern(PatternId pattern, TypeRef type,
+                                             PatternTyping& typing);
+    void bind_pattern(PatternId pattern, TypeRef type);
+    void case_pattern(const PatternItem& item, const CasePattern& node,
+                      std::vector<PatternItem>& stack, PatternTyping& typing);
+    [[nodiscard]] std::expected<CaseUse, TypeRef> pattern_case(const CasePattern& node,
+                                                               TypeRef type);
+    // The number of cases of a declared enum.
+    [[nodiscard]] std::uint32_t case_count(names::SymbolId enumeration) const;
 
     // Statements (statements.cpp).
     void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}

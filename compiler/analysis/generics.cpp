@@ -406,11 +406,19 @@ void Walker::arrange_generic_call(const ExprWork& work, const Call& call, Infere
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         if (!signature.generic[at]) {
-            push(arguments[at], seen(callee.params[at], callee.substituted));
+            push(arguments[at], seen(callee.params[at], callee.substituted),
+                 parameter_site(callee.modes, at));
         } else if (synthesizes(arguments[at])) {
-            push(arguments[at]);
+            push(arguments[at], std::nullopt, view_parameter_site(callee, at));
         }
     }
+}
+
+// The site of an argument of a generic function, where its parameter is written as a view: a match
+// that is such an argument forms the view in its arms even where nothing is expected of it.
+ViewSite Walker::view_parameter_site(const Callee& callee, std::size_t at) const noexcept {
+    const ViewSite site = parameter_site(callee.modes, at);
+    return may_form(site, kind_of(callee.params[at])) ? site : ViewSite::none;
 }
 
 // What a value gives for a parameter type is found once for each state.
@@ -451,7 +459,7 @@ void Walker::continue_generic_call(const ExprWork& work, const Call& call) {
     const std::optional<TypeRef> expected =
         asked_of(inference, callee.params[next], arguments[next]);
     resume(work);
-    push(arguments[next], expected);
+    push(arguments[next], expected, view_parameter_site(callee, next));
 }
 
 // void is not taken from the expected type: a call that stands where nothing is returned says

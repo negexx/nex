@@ -1,0 +1,547 @@
+// match, its patterns, its arms and exhaustiveness (slice 5 spec, Calls, literals and patterns; R6
+// and R7).
+#include "analysis/analysis.hpp"
+#include "analysis_fixture.hpp"
+#include "frontend/syntax.hpp"
+#include "names/resolution.hpp"
+#include "names_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using analysis_fixture::type_check;
+using analysis_fixture::type_errors;
+using analysis_fixture::Typed;
+using names_fixture::Reported;
+using nex::analysis::HandoffReason;
+
+constexpr std::string_view kDecls{"enum C { a, b, c(u8) }\n"
+                                  "enum E { bad }\n"};
+
+struct Row {
+    std::string_view statements;
+    std::string_view code;  // empty: clean
+};
+
+// The codes of the diagnostics of each row, as the body of a function with the parameters of the
+// brief.
+void expect_rows(const std::vector<Row>& rows, std::string_view declarations = kDecls) {
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.statements);
+        const std::vector<Reported> errors = type_errors(std::format(
+            "{}fn f(x: C, o: Option<C>, n: u8) {{\n{}\n}}\n", declarations, row.statements));
+        std::vector<std::string> codes;
+        for (const Reported& reported : errors) {
+            codes.push_back(reported.code);
+        }
+        const std::vector<std::string> expected =
+            row.code.empty() ? std::vector<std::string>{}
+                             : std::vector<std::string>{std::string{row.code}};
+        EXPECT_EQ(codes, expected);
+    }
+}
+
+[[nodiscard]] std::vector<Reported> reported(const Typed& typed) {
+    return names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
+}
+
+[[nodiscard]] std::vector<Reported> one_in_main(std::string code, std::uint64_t line) {
+    return {{.code = std::move(code), .module = "main", .line = line}};
+}
+
+[[nodiscard]] Typed checked_main(std::string text) {
+    return type_check({{.path = "main", .text = std::move(text)}});
+}
+
+// The names of the cases that the patterns of the first module name, in PatternId order.
+[[nodiscard]] std::vector<std::string> pattern_cases(const Typed& typed) {
+    std::vector<std::string> all;
+    for (const std::optional<nex::analysis::Target>& target :
+         typed.analysis.modules.front().patterns) {
+        if (!target) {
+            continue;
+        }
+        EXPECT_EQ(target->kind, nex::analysis::TargetKind::enum_case);
+        all.push_back(
+            target->symbol
+                ? std::string{nex::names::symbol(typed.checked.resolution, *target->symbol).name}
+                : std::string{target->builtin_member});
+    }
+    return all;
+}
+
+// The types of the expressions of the first module that are written as `source`, spelled.
+[[nodiscard]] std::vector<std::string> types_of(const Typed& typed, std::string_view source) {
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const auto text = typed.checked.map.text(tree.file()).value_or(std::string_view{});
+    std::vector<std::string> all;
+    std::uint32_t index = 0;
+    for (const std::optional<nex::analysis::ExprInfo>& info :
+         typed.analysis.modules.front().expressions) {
+        const nex::ExprId expr{.index = index++};
+        const nex::Span at = tree.span(tree.expr(expr).span);
+        if (info && text.substr(at.begin, at.end - at.begin) == source) {
+            all.push_back(typed.analysis.types.spell(info->type, typed.checked.resolution));
+        }
+    }
+    return all;
+}
+
+// "<source>: <type>" for every expression of the first module that records a view formed from it.
+[[nodiscard]] std::vector<std::string> converted(const Typed& typed) {
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const auto text = typed.checked.map.text(tree.file()).value_or(std::string_view{});
+    std::vector<std::string> all;
+    std::uint32_t index = 0;
+    for (const std::optional<nex::analysis::ExprInfo>& info :
+         typed.analysis.modules.front().expressions) {
+        const nex::ExprId expr{.index = index++};
+        if (info && info->converted) {
+            const nex::Span at = tree.span(tree.expr(expr).span);
+            all.push_back(std::format(
+                "{}: {}", text.substr(at.begin, at.end - at.begin),
+                typed.analysis.types.spell(*info->converted, typed.checked.resolution)));
+        }
+    }
+    return all;
+}
+
+// The types of the pattern bindings of the first module, spelled, in PatternId order.
+[[nodiscard]] std::vector<std::string> binding_types(const Typed& typed) {
+    std::vector<std::string> all;
+    for (const auto& [site, type] : typed.analysis.modules.front().bindings) {
+        if (std::holds_alternative<nex::PatternId>(site)) {
+            all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
+        }
+    }
+    return all;
+}
+
+[[nodiscard]] std::vector<HandoffReason> handoffs(const Typed& typed) {
+    std::vector<HandoffReason> all;
+    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
+        all.push_back(handoff.reason);
+    }
+    return all;
+}
+
+// The names name0, name1 and so on, separated by commas.
+[[nodiscard]] std::string numbered(std::string_view name, std::size_t count) {
+    std::string text;
+    for (std::size_t at = 0; at < count; ++at) {
+        std::format_to(std::back_inserter(text), "{}{}{}", at == 0 ? "" : ", ", name, at);
+    }
+    return text;
+}
+
+// One arm for each of the cases c0, c1 and so on.
+[[nodiscard]] std::string arms(std::size_t count) {
+    std::string text;
+    for (std::size_t at = 0; at < count; ++at) {
+        std::format_to(std::back_inserter(text), "        .c{} => 1,\n", at);
+    }
+    return text;
+}
+
+// ----- The table of the brief -----
+
+TEST(AnalysisMatch, AnUncoveredCaseIsNX0402) {
+    expect_rows({
+        {.statements = "_ = match x { .a => 1, .b => 2 }", .code = "NX0402"},
+        {.statements = "_ = match o { .some(.a) => 1, .some(.b) => 2, .none => 0 }",
+         .code = "NX0402"},
+    });
+}
+
+TEST(AnalysisMatch, ACoveringMatchIsClean) {
+    expect_rows({
+        {.statements = "_ = match x { .a => 1, .b => 2, .c(v) => v }", .code = ""},
+        {.statements = "_ = match x { C.a => 1, _ => 2 }", .code = ""},
+        {.statements = "_ = match o { .some(.a) => 1, .some(y) => 2, .none => 0 }", .code = ""},
+    });
+}
+
+TEST(AnalysisMatch, ACaseThatDoesNotExistIsNX0301) {
+    expect_rows({{.statements = "_ = match x { .d => 1, _ => 2 }", .code = "NX0301"}});
+}
+
+TEST(AnalysisMatch, AWrongPatternOrArmIsNX0401) {
+    expect_rows({
+        {.statements = "_ = match x { .c => 1, _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match x { .a(v) => 1, _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match n { _ => 1 }", .code = "NX0401"},
+        {.statements = "_ = match x { .a => 1, _ => true }", .code = "NX0401"},
+        {.statements = "_ = match x { E.bad => 1, _ => 2 }", .code = "NX0401"},
+    });
+}
+
+TEST(AnalysisMatch, TheReportsSitAtTheMatchAndAtTheArm) {
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: C) {{\n    _ = match x {{\n        .a => 1,\n"
+                                      "        .b => 2,\n    }}\n}}\n",
+                                      kDecls)),
+              one_in_main("NX0402", 4));
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: C) {{\n    _ = match x {{\n        .a => 1,\n"
+                                      "        .d => 2,\n        _ => 3,\n    }}\n}}\n",
+                                      kDecls)),
+              one_in_main("NX0301", 6));
+}
+
+// ----- What the patterns record -----
+
+TEST(AnalysisMatch, CasePatternsRecordTheirCase) {
+    const Typed typed = checked_main(std::format(
+        "{}fn f(o: Option<C>) {{\n    _ = match o {{ .some(.c(v)) => v, _ => 0 }}\n}}\n", kDecls));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    // In PatternId order: the parser makes a payload pattern before the pattern that holds it.
+    EXPECT_EQ(pattern_cases(typed), (std::vector<std::string>{"c", "some"}));
+    EXPECT_EQ(binding_types(typed), std::vector<std::string>{"u8"});
+    EXPECT_EQ(types_of(typed, "v"), std::vector<std::string>{"u8"});
+}
+
+TEST(AnalysisMatch, BindingsTakeTheTypeOfTheirPosition) {
+    const Typed typed =
+        checked_main(std::format("{}fn f(o: Option<Result<u16, E>>) {{\n    _ = match o {{\n"
+                                 "        .some(.ok(v)) => v,\n        .some(other) => 0,\n"
+                                 "        all => 1,\n    }}\n}}\n",
+                                 kDecls));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(binding_types(typed),
+              (std::vector<std::string>{"u16", "Result<u16, E>", "Option<Result<u16, E>>"}));
+}
+
+// A member of a binding is looked up with the type of the binding, wherever the match stands.
+TEST(AnalysisMatch, AMemberOfABindingIsResolved) {
+    constexpr std::string_view declarations{"struct P { n: u8\n    fn twice() -> u8 { return 2 }\n"
+                                            "    fn maybe() -> Option<u8> { return .none }\n"
+                                            "}\n"
+                                            "enum C { one(P), none }\n"};
+    for (const std::string_view statements :
+         {"_ = match x { .one(p) => p.n, .none => 0 }",
+          "let y = match x { .one(p) => p.twice(), .none => 0 }\n    let z: u8 = y",
+          "_ = n == match x { .one(p) => p.twice(), .none => 0 }",
+          "_ = match x { .one(p) => p.twice(), .none => 0 } + n",
+          "_ = match x { .one(p) => match p.maybe() { .some(v) => v, _ => p.n }, "
+          ".none => 0 } + n"}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(type_errors(std::format("{}fn f(x: C, n: u8) {{\n    {}\n}}\n", declarations,
+                                          statements)),
+                  std::vector<Reported>{});
+    }
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: C) {{\n    _ = match x {{ .one(p) => p.zzz(), "
+                                      "_ => 0 }}\n}}\n",
+                                      declarations)),
+              one_in_main("NX0301", 7));
+}
+
+// ----- Arms -----
+
+TEST(AnalysisMatch, ArmsTakeTheExpectedType) {
+    const Typed typed = checked_main(std::format(
+        "{}fn f(x: C) {{\n    let r: u8 = match x {{ .a => 1, _ => 2 }}\n}}\n", kDecls));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(types_of(typed, "1"), std::vector<std::string>{"u8"});
+    EXPECT_EQ(types_of(typed, "2"), std::vector<std::string>{"u8"});
+    EXPECT_EQ(types_of(typed, "match x { .a => 1, _ => 2 }"), std::vector<std::string>{"u8"});
+}
+
+// The arm that has a type of its own is typed first, whatever its place.
+TEST(AnalysisMatch, ArmsOfOneTypeInEitherOrder) {
+    expect_rows({
+        {.statements = "let r: u8 = match x { .a => 1, _ => n }", .code = ""},
+        {.statements = "let r = match x { .a => 1, _ => n }\n    let s: u8 = r", .code = ""},
+        {.statements = "let r = match x { .a => .a, _ => x }", .code = ""},
+        {.statements = "_ = n == match x { .a => 1, _ => 2 }", .code = ""},
+        {.statements = "_ = match x { .a => 1, .b => 2, _ => 3 }", .code = ""},
+        {.statements = "let r = match x { .a => 1, _ => 2 }", .code = "NX0405"},
+        {.statements = "let r = match x { .a => .a, _ => .b }", .code = "NX0405"},
+        {.statements = "let r = match x { .a => [1], _ => [2] }", .code = "NX0405"},
+        {.statements = "_ = match x { .a => [1], _ => [2] }", .code = ""},
+        {.statements = "_ = match x { .a => [1], _ => match o { _ => [2] } }", .code = ""},
+        {.statements = "_ = match x { .a => match o { _ => [1] }, _ => match o { _ => [2] } }",
+         .code = ""},
+        {.statements = "_ = [match x { _ => [1] }, match x { _ => [2] }]", .code = ""},
+        {.statements = "_ = match x { .a => 1, _ => 2.5 }", .code = "NX0401"},
+    });
+}
+
+TEST(AnalysisMatch, ABlockArmIsVoid) {
+    expect_rows({
+        {.statements = "match x { .a => { print(1) }, _ => print(2) }", .code = ""},
+        {.statements = "match x { .a => { return }, _ => { } }", .code = ""},
+        {.statements = "match x { .a => 1, _ => { } }", .code = "NX0401"},
+        {.statements = "match x { .a => { }, _ => n }", .code = "NX0401"},
+        {.statements = "let r: u8 = match x { .a => { }, _ => 1 }", .code = "NX0401"},
+        {.statements = "match x { .a => { let y: u8 = true }, _ => { } }", .code = "NX0401"},
+    });
+}
+
+TEST(AnalysisMatch, EveryPartOfAnArmHasItsType) {
+    const Typed typed =
+        checked_main(std::format("{}fn f(x: C) {{\n    match x {{\n"
+                                 "        .c(v) => {{ let w = v + 1 }},\n        _ => print(2),\n"
+                                 "    }}\n}}\n",
+                                 kDecls));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(types_of(typed, "x"), std::vector<std::string>{"C"});
+    EXPECT_EQ(types_of(typed, "v + 1"), std::vector<std::string>{"u8"});
+    EXPECT_EQ(types_of(typed, "1"), std::vector<std::string>{"u8"});
+    EXPECT_EQ(types_of(typed, "{ let w = v + 1 }"), std::vector<std::string>{"void"});
+    EXPECT_EQ(types_of(typed, "print(2)"), std::vector<std::string>{"void"});
+    EXPECT_EQ(types_of(typed, "2"), std::vector<std::string>{"i64"});
+}
+
+// ----- The scrutinee -----
+
+TEST(AnalysisMatch, TheScrutineeIsAnEnumAnOptionOrAResult) {
+    expect_rows({
+        {.statements = "_ = match 1 { _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match \"a\" { s => 2 }", .code = "NX0401"},
+        {.statements = "_ = match n { .a => 1, _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match .a { _ => 2 }", .code = "NX0405"},
+        {.statements = "_ = match Option.some(n) { .some(v) => v, .none => 0 }", .code = ""},
+        {.statements = "_ = match Option.some(n) { .some(v) => v }", .code = "NX0402"},
+        {.statements = "match x { }", .code = "NX0402"},
+    });
+}
+
+TEST(AnalysisMatch, AnErrorTypeOfTheLibraryIsAnEnumWithNoCaseNamed) {
+    EXPECT_EQ(type_errors("fn f(e: AllocError) {\n    _ = match e { _ => 1 }\n}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors("fn f(e: AllocError) {\n    _ = match e { other => 1 }\n}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors("fn f(e: AllocError) {\n    _ = match e { .oops => 1, _ => 2 }\n}\n"),
+              one_in_main("NX0301", 2));
+    EXPECT_EQ(type_errors("fn f(e: AllocError) {\n    match e { }\n}\n"), one_in_main("NX0402", 2));
+}
+
+// ----- Cases by path -----
+
+TEST(AnalysisMatch, APathNamesACaseOfTheScrutinee) {
+    expect_rows({
+        {.statements = "_ = match o { Option.some(C.a) => 1, Option.none => 2, _ => 3 }",
+         .code = ""},
+        {.statements = "_ = match o { Option.some(v) => 1, Option.none => 2 }", .code = ""},
+        {.statements = "_ = match o { Result.ok(v) => 1, _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match o { C.a => 1, _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match x { Option.other => 1, _ => 2 }", .code = "NX0301"},
+        {.statements = "_ = match x { u8.max => 1, _ => 2 }", .code = "NX0301"},
+        {.statements = "_ = match x { .c(.a) => 1, _ => 2 }", .code = "NX0401"},
+        {.statements = "_ = match x { .c(.a(.b)) => 1, _ => 2 }", .code = "NX0401"},
+    });
+}
+
+TEST(AnalysisMatch, AnAliasGivesTheTypeArgumentsOfItsCase) {
+    constexpr std::string_view declarations{"enum C { a, b, c(u8) }\n"
+                                            "type Small = Option<u8>\n"
+                                            "type Cases = Option<C>\n"
+                                            "type Again = C\n"};
+    expect_rows(
+        {
+            {.statements = "_ = match o { Cases.some(v) => 1, Cases.none => 2 }", .code = ""},
+            {.statements = "_ = match o { Small.some(v) => 1, _ => 2 }", .code = "NX0401"},
+            {.statements = "_ = match x { Again.a => 1, _ => 2 }", .code = ""},
+        },
+        declarations);
+}
+
+// ----- Exhaustiveness -----
+
+TEST(AnalysisMatch, ANestedCaseCoversOnlyThatCase) {
+    constexpr std::string_view declarations{"enum C { a, b, c(u8) }\n"
+                                            "enum D { short_input, bad }\n"
+                                            "enum P { pair(C, C), one }\n"};
+    expect_rows(
+        {
+            {.statements = "let r: Option<Result<u8, D>> = .none\n"
+                           "_ = match r { .some(.ok(v)) => v, .none => 0 }",
+             .code = "NX0402"},
+            {.statements = "let r: Option<Result<u8, D>> = .none\n"
+                           "_ = match r { .some(.ok(v)) => v, .some(.err(_)) => 1, .none => 0 }",
+             .code = ""},
+            {.statements = "let p: P = .one\n_ = match p { .pair(.a, _) => 1, "
+                           ".pair(_, .a) => 2, .pair(.b, .b) => 3, .pair(.c(v), .b) => v, "
+                           ".one => 0 }",
+             .code = "NX0402"},
+            {.statements = "let p: P = .one\n_ = match p { .pair(.a, _) => 1, "
+                           ".pair(_, .a) => 2, .pair(.b, .b) => 3, .pair(.c(v), .b) => v, "
+                           ".pair(_, .c(_)) => 4, .one => 0 }",
+             .code = ""},
+            {.statements = "let r: Result<void, D> = .ok()\n"
+                           "_ = match r { .ok() => 0, .err(e) => 1 }",
+             .code = ""},
+            {.statements = "let r: Result<void, D> = .ok()\n_ = match r { .ok => 0, .err(_) => 1 }",
+             .code = ""},
+            {.statements = "let r: Result<void, D> = .ok()\n_ = match r { .err(_) => 1 }",
+             .code = "NX0402"},
+            {.statements = "let r: Result<void, D> = .ok()\n_ = match r { .ok(v) => 1, _ => 2 }",
+             .code = "NX0401"},
+        },
+        declarations);
+}
+
+TEST(AnalysisMatch, AnUnreachableArmIsAccepted) {
+    expect_rows({
+        {.statements = "_ = match x { .a => 1, .a => 2, .b => 3, .c(_) => 4 }", .code = ""},
+        {.statements = "_ = match x { _ => 1, .a => 2 }", .code = ""},
+    });
+}
+
+// ----- Generic types -----
+
+TEST(AnalysisMatch, WhatDependsOnATypeParameterIsHandedOff) {
+    const Typed typed = checked_main("fn f<T>(x: Option<T>, y: T) {\n"
+                                     "    match x { .some(v) => { }, .none => { } }\n"
+                                     "    match x { .some(.a) => { }, .none => { } }\n"
+                                     "    match y { _ => { } }\n"
+                                     "}\n");
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(handoffs(typed), (std::vector<HandoffReason>{HandoffReason::generic_literal,
+                                                           HandoffReason::generic_operation}));
+}
+
+TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
+    constexpr std::string_view declarations{"enum Box<T> { full(T), empty }\n"};
+    const Typed typed = checked_main(
+        std::format("{}fn f(b: Box<u8>) {{\n    _ = match b {{ .full(v) => 1, .empty => 0 }}\n}}\n",
+                    declarations));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(binding_types(typed), std::vector<std::string>{"<handed off>"});
+    EXPECT_EQ(handoffs(typed), std::vector<HandoffReason>{HandoffReason::generic_literal});
+    EXPECT_EQ(
+        type_errors(std::format("{}fn f(b: Box<u8>) {{\n    _ = match b {{ .full(v) => 1 }}\n}}\n",
+                                declarations)),
+        one_in_main("NX0402", 3));
+}
+
+// ----- Views -----
+
+constexpr std::string_view kViews{"enum C { a, b, c(u8) }\n"
+                                  "struct Holder { data: View<u8> }\n"
+                                  "fn take_view(v: View<u8>) {}\n"
+                                  "fn edit_view(edit v: ViewMut<u8>) {}\n"
+                                  "fn first<T>(v: View<T>) -> Option<T> { return .none }\n"
+                                  "fn same<T>(x: T, y: T) {}\n"
+                                  "fn fill<T>(edit v: ViewMut<T>) {}\n"};
+
+[[nodiscard]] Typed viewed(std::string_view statements) {
+    return checked_main(
+        std::format("{}fn f(x: C, p: [u8; 1], q: [u8; 2]) {{\n{}\n}}\n", kViews, statements));
+}
+
+TEST(AnalysisMatch, AnArmFormsTheViewOfItsSite) {
+    for (const std::string_view statements :
+         {"let v: View<u8> = match x { .a => p, _ => q }", "take_view(match x { .a => p, _ => q })",
+          "take_view((match x { .a => (p), _ => q }))", "first(match x { .a => p, _ => q })",
+          "let v: View<u8> = match x { .a => match x { .b => p, _ => q }, _ => q }"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed = viewed(statements);
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        const std::vector<std::string> all = converted(typed);
+        EXPECT_EQ(all.size(), statements.contains(".b => p") ? 3U : 2U);
+        EXPECT_TRUE(std::ranges::all_of(
+            all, [](const std::string& each) { return each.ends_with(": View<u8>"); }));
+    }
+}
+
+TEST(AnalysisMatch, AReturnedArmFormsAView) {
+    const Typed typed = checked_main("fn f(x: Option<u8>, take p: View<u8>) -> View<u8> {\n"
+                                     "    let q: [u8; 2] = [1, 2]\n"
+                                     "    return match x { .some(v) => q, .none => p }\n"
+                                     "}\n");
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(converted(typed), std::vector<std::string>{"q: View<u8>"});
+}
+
+TEST(AnalysisMatch, AnArmOfNoSiteFormsNoView) {
+    EXPECT_EQ(viewed("var a = p\nvar b = q\nedit_view(match x { .a => a, _ => b })")
+                  .analysis.diagnostics.size(),
+              0U);
+    for (const std::string_view statements :
+         {"_ = Holder { data: match x { .a => p, _ => p } }", "let v = match x { .a => p, _ => q }",
+          "same(p, match x { .a => p, _ => q })"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed = viewed(statements);
+        ASSERT_FALSE(typed.analysis.diagnostics.empty());
+        EXPECT_EQ(reported(typed).front().code, "NX0401");
+        EXPECT_EQ(converted(typed), std::vector<std::string>{});
+    }
+}
+
+// A generic view parameter has nothing to ask of the match: each arm still forms the view.
+TEST(AnalysisMatch, AnArmOfAGenericViewParameterFormsItsView) {
+    struct Case {
+        std::string_view statements;
+        std::vector<std::string> converted;
+    };
+
+    const std::vector<Case> cases{
+        {.statements = "var a = p\nvar b = q\nfill(match x { .a => a, _ => b })",
+         .converted = {"a: ViewMut<u8>", "b: ViewMut<u8>"}},
+        // The first p is the initializer of v, and the second the arm.
+        {.statements = "let v: View<u8> = p\nfirst(match x { .a => p, _ => v })",
+         .converted = {"p: View<u8>", "p: View<u8>"}},
+        {.statements = "let v: View<u8> = p\nfirst(match x { .a => v, _ => p })",
+         .converted = {"p: View<u8>", "p: View<u8>"}},
+    };
+    for (const Case& each : cases) {
+        SCOPED_TRACE(each.statements);
+        const Typed typed = viewed(each.statements);
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        EXPECT_EQ(converted(typed), each.converted);
+    }
+    EXPECT_EQ(viewed("first(match x { .a => [1], _ => [2, 3] })").analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(viewed("take_view(match x { .a => [1], _ => [2, 3] })").analysis.diagnostics.size(),
+              0U);
+}
+
+// ----- The limit -----
+
+TEST(AnalysisMatch, AHugeMatchHitsTheLimit) {
+    const std::string text = std::format("enum B {{ {} }}\nfn f(x: B) {{\n    _ = match x {{\n"
+                                         "{}    }}\n}}\n",
+                                         numbered("c", 20), arms(20));
+    nex::analysis::Options options;
+    options.match_work_limit = 10;
+    EXPECT_EQ(reported(type_check({{.path = "main", .text = text}}, options)),
+              one_in_main("NX0408", 3));
+    options.match_work_limit = 20;
+    EXPECT_EQ(reported(type_check({{.path = "main", .text = text}}, options)),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisMatch, AWideMatchIsLinear) {
+    constexpr std::size_t kCases = 10'000;
+    EXPECT_EQ(type_errors(std::format("enum B {{ {} }}\nfn f(x: B) {{\n    _ = match x {{\n"
+                                      "{}    }}\n}}\n",
+                                      numbered("c", kCases), arms(kCases))),
+              std::vector<Reported>{});
+}
+
+// A wildcard that stands for many payload values, or many cases, is not expanded value by value.
+TEST(AnalysisMatch, AWildcardCoversAWidePayloadAtOnce) {
+    constexpr std::size_t kValues = 200'000;
+    std::string types{"u8"};
+    std::string wildcards{"_"};
+    for (std::size_t at = 1; at < kValues; ++at) {
+        types += ", u8";
+        wildcards += ", _";
+    }
+    EXPECT_EQ(type_errors(std::format("enum B {{ full({}), empty }}\nfn f(x: B) {{\n"
+                                      "    _ = match x {{ .full({}) => 1, .empty => 0 }}\n}}\n",
+                                      types, wildcards)),
+              std::vector<Reported>{});
+}
+
+}  // namespace

@@ -75,6 +75,11 @@ std::optional<TypeRef> Walker::expected_element(std::optional<TypeRef> expected)
 }
 
 bool Walker::leads_as_literal(ArrayElement element) const {
+    // A match is one where an arm of it is, which the sources have found.
+    const ExprId value = without_parentheses(element.value);
+    if (std::holds_alternative<Match>(syntax().expr(value).data)) {
+        return !element.spread && sources_[body_.module.index][value.index].array;
+    }
     const auto literal_at = [this](ExprId expr) {
         return std::get_if<ArrayLiteral>(&syntax().expr(without_parentheses(expr)).data);
     };
@@ -177,8 +182,8 @@ void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
                 return;
             }
             if (const std::optional<ArrayElement> lead = lead_element(elements)) {
-                work_.emplace_back(
-                    ExprWork{.expr = work.expr, .step = 2, .expected = work.expected});
+                work_.emplace_back(ExprWork{
+                    .expr = work.expr, .step = 2, .expected = work.expected, .site = work.site});
                 push(lead->value,
                      element && lead->spread ? std::optional{any_length(*element)} : element);
                 return;

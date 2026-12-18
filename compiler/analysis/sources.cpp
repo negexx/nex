@@ -117,6 +117,9 @@ std::optional<SourceWait> Walker::find_sources(std::vector<ExprRef>& stack, bool
         if (wait && shape.waits) {
             return shape.waits;
         }
+        if (shape.binds) {
+            bind_patterns(*shape.binds);
+        }
         if (!mark.open) {
             mark.open = true;
             bool waits = false;
@@ -134,9 +137,11 @@ std::optional<SourceWait> Walker::find_sources(std::vector<ExprRef>& stack, bool
         // part counts as a value with a type of its own.
         Source source = shape.parts.empty() ? shape.base : Source::integers;
         bool wide = shape.wide;
+        bool array = shape.array;
         for (const ExprRef part : shape.parts) {
             source = std::max(source, mark_of(part).source.value_or(Source::itself));
             wide = wide || mark_of(part).wide;
+            array = array || (shape.passes_array && mark_of(part).array);
         }
         if (!shape.groups.empty()) {
             source = shape.base;
@@ -152,6 +157,7 @@ std::optional<SourceWait> Walker::find_sources(std::vector<ExprRef>& stack, bool
         }
         mark.source = source;
         mark.wide = wide && !shape.negated;
+        mark.array = array;
         stack.pop_back();
     }
     return std::nullopt;
@@ -188,6 +194,21 @@ Shape Walker::shape_of(ExprRef at) {
         }
     } else if (const auto* paren = std::get_if<Paren>(&data)) {
         shape.parts = {part(paren->inner)};
+        shape.passes_array = true;
+    } else if (const auto* match = std::get_if<Match>(&data)) {
+        // The arms have one type, so they decide as operands do. The bindings in them have types
+        // once the scrutinee is typed. One in another module is typed there already.
+        if (at.module == body_.module) {
+            if (context.result.modules[at.module.index].expressions[match->scrutinee.index]) {
+                shape.binds = at.expr;
+            } else if (!sources_[at.module.index][match->scrutinee.index].waited) {
+                shape.waits = match->scrutinee;
+            }
+        }
+        for (const Arm arm : syntax_tree.list(match->arms)) {
+            shape.parts.push_back(part(arm.body));
+        }
+        shape.passes_array = true;
     } else if (const auto* unary = std::get_if<Unary>(&data)) {
         if (unary->op == UnaryOp::negate) {
             shape.parts = {part(unary->operand)};
@@ -202,6 +223,7 @@ Shape Walker::shape_of(ExprRef at) {
         for (const ArrayElement element : syntax_tree.list(array->elements)) {
             shape.parts.push_back(part(element.value));
         }
+        shape.array = !shape.parts.empty();
     } else if (const auto* index = std::get_if<Index>(&data)) {
         shape.parts = {part(index->base)};  // an element of a literal has the source of the literal
     } else if (std::holds_alternative<ContextCase>(data)) {

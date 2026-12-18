@@ -9,11 +9,13 @@ add_library(nex_analysis STATIC
     calls.cpp
     context.cpp
     declarations.cpp
+    exhaustiveness.cpp
     expressions.cpp
     generics.cpp
     integer.cpp
     literals.cpp
     operators.cpp
+    patterns.cpp
     sources.cpp
     statements.cpp
     types.cpp

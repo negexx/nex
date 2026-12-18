@@ -1,0 +1,28 @@
+// Whether the arms of a match cover every value: the usual specialization of a pattern matrix, on
+// an explicit stack, which stops at the first case that no row covers. It knows nothing of types: a
+// column is split by the cases that its patterns name. Internal to nex_analysis.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace nex::analysis::detail {
+
+// A pattern as the search sees it. A wildcard and a binding have no constructor.
+struct PatternShape {
+    std::optional<std::uint32_t> constructor;  // the position of the case in its enum
+    std::uint32_t constructors{};              // the cases of that enum
+    std::vector<std::uint32_t> payload;        // the shapes of the payload patterns
+};
+
+enum class Coverage : std::uint8_t { complete, missing, over_limit };
+
+// arms holds the shape of the pattern of each arm, in order. One unit of work is one row that is
+// placed in a specialized matrix, and more than limit of them gives over_limit. The patterns of one
+// position are of one enum, and each case pattern has a payload shape for each of its values.
+[[nodiscard]] Coverage coverage(std::vector<PatternShape> shapes,
+                                const std::vector<std::uint32_t>& arms, std::uint64_t limit);
+
+}  // namespace nex::analysis::detail

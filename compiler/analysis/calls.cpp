@@ -468,12 +468,14 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         std::optional<TypeRef> expected;
+        ViewSite site = ViewSite::none;
         if (!counted) {
             expected = of(TypeKind::error);
         } else if (callee.form == CallForm::parameters) {
             expected = seen(callee.params[at], callee.substituted);
+            site = parameter_site(callee.modes, at);
         }
-        push(arguments[at], expected);
+        push(arguments[at], expected, site);
     }
 }
 
