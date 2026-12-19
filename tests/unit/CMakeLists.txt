@@ -65,6 +65,8 @@ target_link_libraries(analysis_expressions_test PRIVATE nex_analysis nex_options
 gtest_discover_tests(analysis_expressions_test TEST_FILTER "${nex_slow_expressions}"
     PROPERTIES LABELS slow)
 gtest_discover_tests(analysis_expressions_test TEST_FILTER "-${nex_slow_expressions}")
+# The hash map of the memos of the checker.
+nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 # The arrays that hold type arguments, and the lists of a TypeTable that are made of them.
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
 # Generic calls and the handoffs to slice 6 (slice 5, task 7).

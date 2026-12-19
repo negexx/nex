@@ -432,7 +432,7 @@ void expect_distinct_instances(const Typed& typed) {
 // Every call gives an instance of its own, of as many type arguments as the function has
 // parameters. The instances share the lists of their arguments, so a call costs no more for many
 // parameters.
-TEST(AnalysisScaling, DISABLED_ManyCallsThatEachGiveAnotherInstanceWithManyArguments) {
+TEST(AnalysisScaling, ManyCallsThatEachGiveAnotherInstanceWithManyArguments) {
     const std::string parameters = numbered("A", "");
     std::string calls;
     for (std::size_t at = 0; at < kSize; ++at) {
@@ -484,7 +484,7 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatEachGiveAnotherInstanceWithManyArgum
 // it binds, not what the instance holds. Of the nine forms only the fifth is a mistake. W goes
 // with each instance: its first argument is an array whose length is left to slice 6, and
 // <handed off> goes with u8.
-TEST(AnalysisScaling, DISABLED_ManyCallsThatUseInstancesWithManyArguments) {
+TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
     constexpr std::size_t kParameters = 20'000;
     const std::string a = numbered("A", "", kParameters);
     const std::string b = numbered("B", "", kParameters);

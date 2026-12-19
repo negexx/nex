@@ -149,11 +149,11 @@ public:
     // Whether the type, or a type of the list, is a generic parameter or holds one. Found when it
     // is made.
     [[nodiscard]] bool mentions_generic(TypeRef type) const noexcept {
-        return generic_types_[type.index];
+        return generic_types_[type.index] != 0;
     }
 
     [[nodiscard]] bool mentions_generic(ListRef list) const noexcept {
-        return generic_lists_[list.index];
+        return generic_lists_[list.index] != 0;
     }
 
     // Whether the two are one type, where error and handed_off stand for any type at every depth
@@ -166,7 +166,7 @@ public:
 
     // Whether the type is that of a constant made of literals: an untyped kind, or an array or an
     // Option of such a type. Found when the type is interned.
-    [[nodiscard]] bool is_untyped(TypeRef type) const noexcept { return untyped_[type.index]; }
+    [[nodiscard]] bool is_untyped(TypeRef type) const noexcept { return untyped_[type.index] != 0; }
 
     // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
     // parts spells each of them again, so the whole text can be exponentially long. Iterative.
@@ -179,14 +179,15 @@ private:
     // A deque, so that interning a type invalidates no reference that get has given.
     std::deque<TypeData> types_;
     std::map<TypeData, TypeRef> refs_;
-    PersistentArrays arguments_;       // of TypeRef indexes
-    std::vector<Openness> openness_;   // by TypeRef
-    std::vector<bool> untyped_;        // by TypeRef
-    std::vector<bool> generic_types_;  // by TypeRef
+    PersistentArrays arguments_;      // of TypeRef indexes
+    std::vector<Openness> openness_;  // by TypeRef
+    // The flags are bytes: a std::vector<bool> is slow to read in a debug standard library.
+    std::vector<std::uint8_t> untyped_;        // by TypeRef
+    std::vector<std::uint8_t> generic_types_;  // by TypeRef
     // By list node, that of the empty list first: whether each type in it is closed, and whether
     // one of them mentions a generic parameter.
-    std::vector<bool> closed_lists_{true};
-    std::vector<bool> generic_lists_{false};
+    std::vector<std::uint8_t> closed_lists_{1};
+    std::vector<std::uint8_t> generic_lists_{0};
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
 };
 

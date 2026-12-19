@@ -174,6 +174,20 @@ TEST(PersistentArrays, RestrictKeepsWhereTheMaskIsNotZero) {
     EXPECT_EQ(kept, arrays.set(arrays.set(none, 2, 3), 599, 600));
 }
 
+// An array with few elements that are not 0 is restricted by their places: the result is the
+// array itself where all are kept, and else the one of those that are.
+TEST(PersistentArrays, ASparseArrayIsRestrictedByThePlacesOfItsElements) {
+    PersistentArrays arrays;
+    const ArrayRef none = arrays.filled(5'000, 0);
+    const ArrayRef sparse = arrays.set(arrays.set(arrays.set(none, 3, 7), 300, 8), 4'999, 9);
+    const ArrayRef all_three = arrays.set(arrays.set(arrays.set(none, 3, 1), 300, 1), 4'999, 1);
+    const ArrayRef two = arrays.set(arrays.set(none, 3, 1), 4'999, 1);
+    const ArrayRef others = arrays.set(arrays.set(none, 4, 1), 301, 1);
+    EXPECT_EQ(arrays.restrict(sparse, all_three), sparse);
+    EXPECT_EQ(arrays.restrict(sparse, others), none);
+    EXPECT_EQ(arrays.restrict(sparse, two), arrays.set(arrays.set(none, 3, 7), 4'999, 9));
+}
+
 // The first 256 are kept whole: their node is taken as it is.
 TEST(PersistentArrays, RestrictTakesAPartThatTheMaskKeepsWholeAsItIs) {
     PersistentArrays arrays;
@@ -209,6 +223,29 @@ TEST(PersistentArrays, APairOfArraysIsRestrictedOnce) {
     }
     EXPECT_EQ(arrays.count(), count);
     EXPECT_EQ(arrays.node(kept).nonzero, kLength / 2);
+}
+
+// A walk that goes down one child at most costs no more to make again than to look up, so
+// nothing is kept for it: a mask of one block, and one of two blocks that lie apart.
+TEST(PersistentArrays, APairIsKeptOnlyWhereTheWalkBranches) {
+    constexpr std::uint32_t kLength = 100'000;
+    PersistentArrays arrays;
+    const ArrayRef made = arrays.make(counting(kLength));
+    std::vector<std::uint32_t> one_block(kLength, 0);
+    std::fill_n(one_block.begin() + 70'000, 8, 1U);
+    const ArrayRef few = arrays.make(one_block);
+    const ArrayRef kept = arrays.restrict(made, few);
+    EXPECT_EQ(arrays.node(kept).nonzero, 8U);
+    EXPECT_EQ(arrays.at(kept, 70'007), 70'008U);
+    EXPECT_EQ(arrays.at(kept, 70'008), 0U);
+    EXPECT_EQ(arrays.restrict(made, few), kept);
+    EXPECT_EQ(arrays.restrictions(), 0U);
+
+    std::vector<std::uint32_t> two_blocks = one_block;
+    std::fill_n(two_blocks.begin() + 100, 8, 1U);
+    const ArrayRef apart = arrays.make(two_blocks);
+    EXPECT_EQ(arrays.node(arrays.restrict(made, apart)).nonzero, 16U);
+    EXPECT_EQ(arrays.restrictions(), 1U);
 }
 
 // combine is asked where both arrays hold an element, the same one included, and a merge says

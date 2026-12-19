@@ -61,17 +61,18 @@ TypeRef TypeTable::intern(TypeData data) {
         const bool any_length = data.kind == TypeKind::array && !data.length && !data.open_length;
         openness_.push_back(any_length && element == Openness::closed ? Openness::hint : element);
     } else {
-        openness_.push_back(closed_lists_[data.arguments.index] ? Openness::closed
-                                                                : Openness::mixed);
+        openness_.push_back(closed_lists_[data.arguments.index] != 0 ? Openness::closed
+                                                                     : Openness::mixed);
     }
     // An option that names no argument, as a bare type name does, wraps nothing.
     const bool wraps = (data.kind == TypeKind::array || data.kind == TypeKind::option) &&
                        data.arguments != ListRef{};
-    untyped_.push_back(data.kind == TypeKind::untyped_integer ||
-                       data.kind == TypeKind::untyped_float ||
-                       (wraps && untyped_[argument(next, 0).index]));
-    generic_types_.push_back(data.kind == TypeKind::generic_param ||
-                             generic_lists_[data.arguments.index]);
+    const bool untyped = data.kind == TypeKind::untyped_integer ||
+                         data.kind == TypeKind::untyped_float ||
+                         (wraps && is_untyped(argument(next, 0)));
+    untyped_.push_back(static_cast<std::uint8_t>(untyped));
+    const bool generic = data.kind == TypeKind::generic_param || mentions_generic(data.arguments);
+    generic_types_.push_back(static_cast<std::uint8_t>(generic));
     return next;
 }
 
@@ -103,12 +104,14 @@ void TypeTable::note_lists() {
             arguments_.node(ArrayRef{.index = static_cast<std::uint32_t>(at)});
         const std::span items = std::span{node.items}.first(node.count);
         const bool types = node.height == 0;
-        closed_lists_.push_back(std::ranges::all_of(items, [this, types](std::uint32_t item) {
-            return types ? openness_[item] == Openness::closed : closed_lists_[item];
-        }));
-        generic_lists_.push_back(std::ranges::any_of(items, [this, types](std::uint32_t item) {
-            return types ? generic_types_[item] : generic_lists_[item];
-        }));
+        const bool closed = std::ranges::all_of(items, [this, types](std::uint32_t item) {
+            return types ? openness_[item] == Openness::closed : closed_lists_[item] != 0;
+        });
+        closed_lists_.push_back(static_cast<std::uint8_t>(closed));
+        const bool generic = std::ranges::any_of(items, [this, types](std::uint32_t item) {
+            return types ? generic_types_[item] != 0 : generic_lists_[item] != 0;
+        });
+        generic_lists_.push_back(static_cast<std::uint8_t>(generic));
     }
 }
 

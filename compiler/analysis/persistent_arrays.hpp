@@ -5,13 +5,14 @@
 // them. Nothing recurses, and the numbers are given in the order of creation.
 #pragma once
 
+#include "analysis/flat_map.hpp"
+
 #include <algorithm>
 #include <array>
 #include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -44,7 +45,7 @@ struct Merged {
 };
 
 // The merges made with one combine, by the two arrays in their order.
-using MergeMemo = std::map<std::pair<ArrayRef, ArrayRef>, Merged>;
+using MergeMemo = FlatMap<2, Merged>;  // by the numbers of the two
 
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and unordered_set allocate on move
 class PersistentArrays {
@@ -80,6 +81,9 @@ public:
     // The nodes made so far, the empty array's among them: the numbers in use are those below it.
     [[nodiscard]] std::size_t count() const noexcept { return nodes_->size(); }
 
+    // The pairs of nodes that restrict has kept.
+    [[nodiscard]] std::size_t restrictions() const noexcept { return restricted_.size(); }
+
     // Merges arrays of one length, at least one, in one pass. Where one alone has an element that
     // is not 0, the result takes it, and where several do, combine(earlier, later) of them in the
     // order of the arrays. A part that all but one array hold as 0 is taken as it is.
@@ -96,7 +100,9 @@ public:
     [[nodiscard]] Merged merge(ArrayRef first, ArrayRef second, MergeMemo& memo, Combine combine);
 
     // The array where the mask, of the same length, is not 0, and 0 elsewhere. A part that the mask
-    // keeps whole is taken as it is, and each other pair of nodes is restricted once.
+    // keeps whole is taken as it is, and a part with at most kFanout elements that are not 0 is
+    // found by their places. A pair of nodes is kept where its walk goes down into several
+    // children, so it is made once; any other costs O(kFanout * height) to make again.
     [[nodiscard]] ArrayRef restrict(ArrayRef array, ArrayRef mask);
 
 private:
@@ -128,12 +134,24 @@ private:
         std::size_t next{};  // the items found
     };
 
+    // restrict of the two nodes where one of them decides it, where the array holds few elements
+    // or where the pair has been restricted; else nullopt.
+    [[nodiscard]] std::optional<ArrayRef> restrict_directly(ArrayRef array, ArrayRef mask);
+    // restrict for an array with at most kFanout elements that are not 0: they are looked up in
+    // the mask one by one. Nothing is kept of the pair, whose walk costs no more than what it
+    // holds.
+    [[nodiscard]] ArrayRef restrict_sparse(ArrayRef array, ArrayRef mask);
+    // The place and the value of the element that is not 0 after so many of them.
+    [[nodiscard]] std::pair<std::size_t, std::uint32_t>
+    element_after(ArrayRef array, std::size_t skipped) const noexcept;
+
     // The result where no more than one of the arrays has anything, and else a frame for them.
     [[nodiscard]] std::optional<ArrayRef> open_merge(std::vector<ArrayRef> arrays,
                                                      std::vector<Merging>& stack) const;
-    // The arrays under the item at the place of each of these.
-    [[nodiscard]] std::vector<ArrayRef> children_at(std::span<const ArrayRef> arrays,
-                                                    std::size_t at) const;
+    // open_merge of the arrays under the item at this place of each of these.
+    [[nodiscard]] std::optional<ArrayRef> open_children(std::span<const ArrayRef> arrays,
+                                                        std::size_t at,
+                                                        std::vector<Merging>& stack) const;
 
     // The items of a frame over leaves, place by place.
     template <class Combine>
@@ -142,8 +160,8 @@ private:
     // Held apart, so that moving the store moves no node that the set reads.
     std::unique_ptr<std::vector<Node>> nodes_;
     std::unordered_set<std::uint32_t, Hash, Equal> interned_;
-    std::map<std::pair<std::size_t, std::uint32_t>, ArrayRef> filled_;  // by size and element
-    std::map<std::pair<ArrayRef, ArrayRef>, ArrayRef> restricted_;      // by array and mask
+    FlatMap<2, ArrayRef> filled_;      // by size and element
+    FlatMap<2, ArrayRef> restricted_;  // by array and mask
 };
 
 template <class Combine>
@@ -174,8 +192,7 @@ ArrayRef PersistentArrays::merge(std::span<const ArrayRef> arrays, Combine combi
         const std::uint8_t height = node(frame.arrays.front()).height;
         const std::size_t count = node(frame.arrays.front()).count;
         if (height > 0 && frame.next < count) {
-            found =
-                open_merge(children_at(frame.arrays, frame.next), stack);  // may move the frames
+            found = open_children(frame.arrays, frame.next, stack);  // may move the frames
             continue;
         }
         if (height == 0) {
@@ -200,6 +217,7 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
     };
 
     std::vector<Frame> stack;
+    stack.reserve(node(first).height + std::size_t{1});
     // The result where one side has nothing or the pair has been merged, and else a frame.
     const auto open = [this, &stack, &memo](ArrayRef one, ArrayRef other) -> std::optional<Merged> {
         if (node(other).nonzero == 0) {
@@ -208,8 +226,8 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         if (node(one).nonzero == 0) {
             return Merged{.array = other};
         }
-        if (const auto known = memo.find({one, other}); known != memo.end()) {
-            return known->second;
+        if (const std::optional<Merged> known = memo.find({one.index, other.index})) {
+            return known;
         }
         stack.push_back(Frame{.first = one, .second = other});
         return std::nullopt;
@@ -246,7 +264,7 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         }
         found = Merged{.array = stored(height, std::span{frame.items}.first(count)),
                        .fits = frame.fits};
-        memo.emplace(std::pair{frame.first, frame.second}, *found);
+        memo.insert({frame.first.index, frame.second.index}, *found);
         stack.pop_back();
     }
     return found.value_or(Merged{});

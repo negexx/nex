@@ -16,6 +16,19 @@
 
 namespace nex::analysis::detail {
 
+namespace {
+
+// What tells apart the keys of a memo beside their parts: whether the callee is substituted, which
+// of the parts are lists, and the value of the enum that the memo is by.
+[[nodiscard]] constexpr std::uint32_t flags_of(bool substituted, bool first_list, bool second_list,
+                                               std::uint32_t rest) noexcept {
+    return static_cast<std::uint32_t>(substituted) |
+           (static_cast<std::uint32_t>(first_list) << 1U) |
+           (static_cast<std::uint32_t>(second_list) << 2U) | (rest << 3U);
+}
+
+}  // namespace
+
 bool Walker::mentions_generic(Part part) const noexcept {
     return part.list ? type_table().mentions_generic(ListRef{.index = part.index})
                      : type_table().mentions_generic(TypeRef{.index = part.index});
@@ -24,6 +37,10 @@ bool Walker::mentions_generic(Part part) const noexcept {
 // A list mentions what its items do, and names a parameter twice where one item does or two
 // mention the same one.
 Mentions Walker::mentions(const GenericSignature& signature, Part part) {
+    // Most parts that are asked about are known.
+    if (const auto found = mentions_.find({signature.symbol, part}); found != mentions_.end()) {
+        return found->second;
+    }
     const ArrayRef none = bindings_.filled(signature.own.size(), 0);
     // What is known of a part without a walk: that of a part with no generic parameter, and that
     // of one that has been looked at.
@@ -132,7 +149,9 @@ Fragment Walker::fragment(const Inference& into, TypeRef pattern, TypeRef value,
     TypeTable& types = type_table();
     const ArrayRef none = bindings_.filled(signature.own.size(), 0);
     const auto key = [&signature, &into, side](const Pair& pair) {
-        return std::tuple{signature.symbol, into.substituted, side, pair.wanted, pair.found};
+        const std::uint32_t flags =
+            flags_of(into.substituted, pair.wanted.list, pair.found.list, std::to_underlying(side));
+        return std::array{signature.symbol.index, flags, pair.wanted.index, pair.found.index};
     };
     // What a pair gives where no walk is needed for it: a part with no generic parameter binds
     // nothing against itself and fits, and a pair that has been matched is not matched again.
@@ -140,8 +159,7 @@ Fragment Walker::fragment(const Inference& into, TypeRef pattern, TypeRef value,
         if (pair.wanted == pair.found && !mentions_generic(pair.wanted)) {
             return Fragment{.bound = none, .fits = true};
         }
-        const auto found = fragments_.find(key(pair));
-        return found == fragments_.end() ? std::nullopt : std::optional{found->second};
+        return fragments_.find(key(pair));
     };
 
     const Pair root{.wanted = part_of(pattern), .found = part_of(value)};
@@ -169,13 +187,14 @@ Fragment Walker::fragment(const Inference& into, TypeRef pattern, TypeRef value,
         } else {
             const ListNode wanted = types.list_node(ListRef{.index = pair.wanted.index});
             const ListNode found = types.list_node(ListRef{.index = pair.found.index});
-            std::vector<ArrayRef> items;
+            std::array<ArrayRef, kFanout> items{};
+            std::size_t count = 0;
             bool fits = true;
             bool waits = false;
             for (std::size_t at = 0; at < wanted.count; ++at) {
                 const Pair next{.wanted = part_at(wanted, at), .found = part_at(found, at)};
                 if (const std::optional<Fragment> under = known(next)) {
-                    items.push_back(under->bound);
+                    std::span{items}[count++] = under->bound;
                     fits = fits && under->fits;
                 } else {
                     stack.push_back(next);
@@ -186,13 +205,26 @@ Fragment Walker::fragment(const Inference& into, TypeRef pattern, TypeRef value,
                 continue;
             }
             const ArrayRef bound = bindings_.merge(
-                items, [](std::uint32_t first, std::uint32_t /*second*/) { return first; });
+                std::span{items}.first(count),
+                [](std::uint32_t first, std::uint32_t /*second*/) { return first; });
             made = Fragment{.bound = bound, .fits = fits};
         }
-        fragments_.emplace(key(pair), *made);
+        fragments_.insert(key(pair), *made);
         stack.pop_back();
     }
     return known(root).value_or(Fragment{.bound = none, .fits = true});
+}
+
+const std::vector<ArrayRef>& Walker::item_positions(const GenericSignature& signature,
+                                                    ListRef list) {
+    const auto [at, added] = item_positions_.try_emplace({signature.symbol, list});
+    if (added) {
+        const ListNode node = type_table().list_node(list);
+        for (std::size_t item = 0; item < node.count; ++item) {
+            at->second.push_back(mentions(signature, part_at(node, item)).positions);
+        }
+    }
+    return at->second;
 }
 
 TypeRef Walker::substituted_parameter(const Inference& from, TypeRef parameter, ArrayRef bound,
@@ -218,11 +250,14 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
     const GenericSignature& signature = from.signature;
     TypeTable& types = type_table();
     const auto key = [&signature, &from, unbound](const Item& item) {
-        return std::tuple{signature.symbol, from.substituted, unbound, item.part, item.bound};
+        const std::uint32_t flags =
+            flags_of(from.substituted, item.part.list, false, std::to_underlying(unbound));
+        return std::array{signature.symbol.index, flags, item.part.index, item.bound.index};
     };
     const auto parameter = [this](Part part) {
         return !part.list && kind_of(TypeRef{.index = part.index}) == TypeKind::generic_param;
     };
+    const ArrayRef none = bindings_.filled(signature.own.size(), 0);
     // What stands for the part, where no walk is needed for it.
     const auto known = [&](const Item& item) -> std::optional<std::uint32_t> {
         if (!mentions_generic(item.part)) {
@@ -233,8 +268,7 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
                                          unbound)
                 .index;
         }
-        const auto found = substitutions_.find(key(item));
-        return found == substitutions_.end() ? std::nullopt : std::optional{found->second};
+        return substitutions_.find(key(item));
     };
     // The item of a part under one whose bindings are bound. A parameter reads them as they are.
     const auto under = [&](Part part, ArrayRef bound) {
@@ -264,14 +298,43 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
                 continue;
             }
             data.arguments = ListRef{.index = *made};
-            substitutions_.emplace(key(item), types.intern(data).index);
+            substitutions_.insert(key(item), types.intern(data).index);
         } else {
-            const ListNode node = types.list_node(ListRef{.index = item.part.index});
+            // An item that binds nothing gives what it gives where the whole list binds nothing,
+            // which is found once: a list with few bindings is walked only where they are.
+            std::optional<ListNode> unchanged;
+            if (bindings_.node(item.bound).nonzero != 0) {
+                const Item without{.part = item.part, .bound = none};
+                const std::optional<std::uint32_t> made = known(without);
+                if (!made) {
+                    stack.push_back(without);
+                    continue;
+                }
+                unchanged = types.list_node(ListRef{.index = *made});
+            }
+            const ListRef list{.index = item.part.index};
+            const ListNode node = types.list_node(list);
+            const std::vector<ArrayRef>& positions = item_positions(signature, list);
             std::array<std::uint32_t, kFanout> items = node.items;
             bool waits = false;
             for (std::size_t at = 0; at < node.count; ++at) {
-                const Item next = under(part_at(node, at), item.bound);
-                if (const std::optional<std::uint32_t> made = known(next)) {
+                const Part part = part_at(node, at);
+                if (!mentions_generic(part)) {
+                    continue;
+                }
+                Item next{.part = part, .bound = item.bound};
+                bool binds_nothing = false;
+                if (parameter(part)) {
+                    const TypeRef named{.index = part.index};
+                    binds_nothing = !is_own(signature, named) ||
+                                    bindings_.at(item.bound, position_of(signature, named)) == 0;
+                } else {
+                    next.bound = bindings_.restrict(item.bound, positions[at]);
+                    binds_nothing = bindings_.node(next.bound).nonzero == 0;
+                }
+                if (unchanged && binds_nothing) {
+                    items[at] = unchanged->items[at];
+                } else if (const std::optional<std::uint32_t> made = known(next)) {
                     items[at] = *made;
                 } else {
                     stack.push_back(next);
@@ -284,7 +347,7 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
             const std::uint32_t made =
                 items == node.items ? item.part.index
                                     : types.rebuilt(node, std::span{items}.first(node.count)).index;
-            substitutions_.emplace(key(item), made);
+            substitutions_.insert(key(item), made);
         }
         stack.pop_back();
     }

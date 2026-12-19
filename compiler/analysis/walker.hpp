@@ -19,6 +19,7 @@
 #include "analysis/constants.hpp"
 #include "analysis/context.hpp"
 #include "analysis/exhaustiveness.hpp"
+#include "analysis/flat_map.hpp"
 #include "analysis/needs.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "frontend/syntax.hpp"
@@ -736,6 +737,9 @@ private:
     [[nodiscard]] bool mentions_generic(Part part) const noexcept;
     // The parameters of the signature that the part mentions, found once for each. Iterative.
     [[nodiscard]] Mentions mentions(const GenericSignature& signature, Part part);
+    // The positions that each item of a node of a declared list mentions, found once for it.
+    [[nodiscard]] const std::vector<ArrayRef>& item_positions(const GenericSignature& signature,
+                                                              ListRef list);
     // What a parameter is written as, where bound holds what the state binds at its position.
     [[nodiscard]] TypeRef substituted_parameter(const Inference& from, TypeRef parameter,
                                                 ArrayRef bound, Unbound unbound);
@@ -928,13 +932,13 @@ private:
     // By function, substituted, state and parameter.
     std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, Asked> asked_;
     std::map<std::pair<names::SymbolId, Part>, Mentions> mentions_;
+    std::map<std::pair<names::SymbolId, ListRef>, std::vector<ArrayRef>> item_positions_;
     // By function, substituted, side, part of the pattern and part of the value.
-    std::map<std::tuple<names::SymbolId, bool, Side, Part, Part>, Fragment> fragments_;
+    FlatMap<4, Fragment> fragments_;
     std::array<MergeMemo, 2> merged_;  // by Side, of the fragments that are merged into a state
     // By function, substituted, how the unbound are written, part and what is bound of the
     // parameters that it mentions: the index of the type or list that is made.
-    std::map<std::tuple<names::SymbolId, bool, Unbound, Part, ArrayRef>, std::uint32_t>
-        substitutions_;
+    FlatMap<4, std::uint32_t> substitutions_;
     // The argument that some, ok or err holds, by the type and whether it is the last one. The
     // payload of a CaseUse views it.
     std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;

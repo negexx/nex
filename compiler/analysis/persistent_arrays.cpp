@@ -94,9 +94,10 @@ ArrayRef PersistentArrays::filled(std::size_t size, std::uint32_t element) {
     if (size == 0) {
         return {};
     }
-    const auto [at, added] = filled_.try_emplace({size, element});
-    if (!added) {
-        return at->second;
+    // A node counts its elements in 32 bits, so the size of an array fits in one.
+    const std::array<std::uint32_t, 2> key{static_cast<std::uint32_t>(size), element};
+    if (const std::optional<ArrayRef> found = filled_.find(key)) {
+        return *found;
     }
     std::uint8_t height = 0;
     while (size > span_of_item(height + std::size_t{1})) {
@@ -133,8 +134,9 @@ ArrayRef PersistentArrays::filled(std::size_t size, std::uint32_t element) {
             full = stored(level, items);
         }
     }
-    at->second = rest.value_or(ArrayRef{});
-    return at->second;
+    const ArrayRef made = rest.value_or(ArrayRef{});
+    filled_.insert(key, made);
+    return made;
 }
 
 std::uint32_t PersistentArrays::at(ArrayRef array, std::size_t position) const noexcept {
@@ -151,6 +153,7 @@ std::uint32_t PersistentArrays::at(ArrayRef array, std::size_t position) const n
 ArrayRef PersistentArrays::set(ArrayRef array, std::size_t position, std::uint32_t element) {
     // The nodes on the way down, each with the item that leads on.
     std::vector<std::pair<Node, std::size_t>> path;
+    path.reserve(node(array).height + std::size_t{1});
     ArrayRef next = array;
     std::size_t left = position;
     while (true) {
@@ -184,41 +187,111 @@ std::optional<ArrayRef> PersistentArrays::open_merge(std::vector<ArrayRef> array
     return std::nullopt;
 }
 
-std::vector<ArrayRef> PersistentArrays::children_at(std::span<const ArrayRef> arrays,
-                                                    std::size_t at) const {
+std::optional<ArrayRef> PersistentArrays::open_children(std::span<const ArrayRef> arrays,
+                                                        std::size_t at,
+                                                        std::vector<Merging>& stack) const {
+    const auto child = [this, at](ArrayRef part) {
+        return ArrayRef{.index = std::span{node(part).items}[at]};
+    };
+    const auto has_elements = [this, &child](ArrayRef part) {
+        return node(child(part)).nonzero != 0;
+    };
+    const auto first = std::ranges::find_if(arrays, has_elements);
+    if (first == arrays.end()) {
+        return child(arrays.front());  // of zeros, as every other of them
+    }
+    const auto second = std::find_if(std::next(first), arrays.end(), has_elements);
+    if (second == arrays.end()) {
+        return child(*first);
+    }
     std::vector<ArrayRef> children;
     children.reserve(arrays.size());
-    for (const ArrayRef part : arrays) {
-        children.push_back(ArrayRef{.index = std::span{node(part).items}[at]});
+    children.push_back(child(*first));
+    for (auto part = second; part != arrays.end(); ++part) {
+        if (has_elements(*part)) {
+            children.push_back(child(*part));
+        }
     }
-    return children;
+    stack.push_back(Merging{.arrays = std::move(children)});
+    return std::nullopt;
+}
+
+std::pair<std::size_t, std::uint32_t>
+PersistentArrays::element_after(ArrayRef array, std::size_t skipped) const noexcept {
+    const Node* found = &node(array);
+    std::size_t left = skipped;
+    std::size_t place = 0;
+    std::size_t item = 0;
+    while (found->height > 0) {
+        const Node* child = &node(ArrayRef{.index = std::span{found->items}[item]});
+        if (left >= child->nonzero) {
+            left -= child->nonzero;
+            ++item;
+            continue;
+        }
+        place += item * span_of_item(found->height);
+        found = child;
+        item = 0;
+    }
+    while (std::span{found->items}[item] == 0 || left > 0) {
+        left -= std::span{found->items}[item] == 0 ? 0U : 1U;
+        ++item;
+    }
+    return {place + item, std::span{found->items}[item]};
+}
+
+ArrayRef PersistentArrays::restrict_sparse(ArrayRef array, ArrayRef mask) {
+    const std::size_t held = node(array).nonzero;
+    std::array<std::pair<std::size_t, std::uint32_t>, kFanout> kept{};  // places and elements
+    std::size_t count = 0;
+    for (std::size_t skipped = 0; skipped < held; ++skipped) {
+        const auto [place, element] = element_after(array, skipped);
+        if (at(mask, place) != 0) {
+            std::span{kept}[count++] = {place, element};
+        }
+    }
+    if (count == held) {
+        return array;
+    }
+    ArrayRef made = filled(node(array).size, 0);
+    for (const auto& [place, element] : std::span{kept}.first(count)) {
+        made = set(made, place, element);
+    }
+    return made;
+}
+
+std::optional<ArrayRef> PersistentArrays::restrict_directly(ArrayRef array, ArrayRef mask) {
+    const std::uint32_t size = node(array).size;
+    if (node(array).nonzero == 0 || node(mask).nonzero == size) {
+        return array;
+    }
+    if (node(mask).nonzero == 0) {
+        return mask;  // of the same length, so it is the array of as many zeros
+    }
+    if (node(array).nonzero <= kFanout) {
+        return restrict_sparse(array, mask);
+    }
+    return restricted_.find({array.index, mask.index});
 }
 
 ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
+    if (const std::optional<ArrayRef> found = restrict_directly(array, mask)) {
+        return *found;
+    }
+
     struct Frame {
         ArrayRef array;
         ArrayRef mask;
         std::array<std::uint32_t, kFanout> items{};
-        std::size_t next{};  // the items found
+        std::size_t next{};    // the items found
+        std::size_t walked{};  // the items that had to be gone down into
     };
 
+    // At most one frame for each height.
     std::vector<Frame> stack;
-    // The result where the whole of one of the two decides it, and else a frame.
-    const auto open = [this, &stack](ArrayRef of, ArrayRef by) -> std::optional<ArrayRef> {
-        const std::uint32_t size = node(of).size;
-        if (node(of).nonzero == 0 || node(by).nonzero == size) {
-            return of;
-        }
-        if (node(by).nonzero == 0) {
-            return filled(size, 0);
-        }
-        if (const auto known = restricted_.find({of, by}); known != restricted_.end()) {
-            return known->second;
-        }
-        stack.push_back(Frame{.array = of, .mask = by});
-        return std::nullopt;
-    };
-    std::optional<ArrayRef> found = open(array, mask);
+    stack.reserve(node(array).height + std::size_t{1});
+    stack.push_back(Frame{.array = array, .mask = mask});
+    std::optional<ArrayRef> found;
     while (!stack.empty()) {
         Frame& frame = stack.back();
         if (found) {
@@ -230,7 +303,11 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
         if (height > 0 && frame.next < count) {
             const ArrayRef of{.index = node(frame.array).items.at(frame.next)};
             const ArrayRef by{.index = node(frame.mask).items.at(frame.next)};
-            found = open(of, by);  // may move the frames
+            found = restrict_directly(of, by);
+            if (!found) {
+                ++frame.walked;
+                stack.push_back(Frame{.array = of, .mask = by});  // may move the frames
+            }
             continue;
         }
         if (height == 0) {
@@ -240,7 +317,9 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
             }
         }
         found = stored(height, std::span{frame.items}.first(count));
-        restricted_.emplace(std::pair{frame.array, frame.mask}, *found);
+        if (frame.walked > 1) {
+            restricted_.insert({frame.array.index, frame.mask.index}, *found);
+        }
         stack.pop_back();
     }
     return found.value_or(ArrayRef{});
