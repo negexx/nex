@@ -103,15 +103,17 @@ struct ListNode {
     std::uint8_t height{};
     std::uint8_t count{};  // the items in use
     std::array<std::uint32_t, kFanout> items{};
-
-    [[nodiscard]] TypeRef value(std::size_t at) const noexcept {  // at height 0
-        return TypeRef{.index = items[at]};
-    }
-
-    [[nodiscard]] ListRef child(std::size_t at) const noexcept {  // above height 0
-        return ListRef{.index = items[at]};
-    }
 };
+
+// The type at a place of a node of height 0.
+[[nodiscard]] inline TypeRef value_at(const ListNode& node, std::size_t at) noexcept {
+    return TypeRef{.index = std::span{node.items}[at]};
+}
+
+// The list at a place of a node above height 0.
+[[nodiscard]] inline ListRef child_at(const ListNode& node, std::size_t at) noexcept {
+    return ListRef{.index = std::span{node.items}[at]};
+}
 
 // The interner. Numbers of types and of list nodes are given in the order of their first
 // interning.

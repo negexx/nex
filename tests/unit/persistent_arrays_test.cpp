@@ -10,9 +10,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <numeric>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -33,7 +34,7 @@ constexpr std::array<std::uint32_t, 8> kLengths{0, 1, 15, 16, 17, 256, 257, 4'09
 // 1, 2, 3 and so on.
 [[nodiscard]] std::vector<std::uint32_t> counting(std::uint32_t length) {
     std::vector<std::uint32_t> elements(length);
-    std::iota(elements.begin(), elements.end(), 1U);
+    std::ranges::iota(elements, 1U);
     return elements;
 }
 
@@ -57,31 +58,41 @@ constexpr std::uint32_t joined(std::uint32_t earlier, std::uint32_t later) noexc
     return (earlier * 100) + later;
 }
 
+// An array made at once is the one that is set element by element.
+void expect_one_handle(std::uint32_t length) {
+    PersistentArrays arrays;
+    const std::vector<std::uint32_t> elements = counting(length);
+    const ArrayRef made = arrays.make(elements);
+    ArrayRef set = arrays.filled(length, 0);
+    for (std::size_t at = 0; at < length; ++at) {
+        set = arrays.set(set, at, elements[at]);
+    }
+    EXPECT_EQ(made, set);
+    EXPECT_EQ(made, arrays.make(elements));
+    EXPECT_EQ(elements_of(arrays, made), elements);
+    EXPECT_EQ(arrays.node(made).size, length);
+    EXPECT_EQ(arrays.node(made).nonzero, length);
+}
+
+// A filled array is the one of its elements, and costs at most one node of each kind at each
+// height.
+void expect_the_filled_one(std::uint32_t length) {
+    PersistentArrays arrays;
+    const std::vector<std::uint32_t> sevens(length, 7);
+    const std::size_t before = arrays.count();
+    const ArrayRef filled = arrays.filled(length, 7);
+    const std::size_t after = arrays.count();
+    EXPECT_LE(after - before, 8U);
+    EXPECT_EQ(filled, arrays.make(sevens));
+    EXPECT_EQ(arrays.count(), after);
+    EXPECT_EQ(elements_of(arrays, filled), sevens);
+}
+
 TEST(PersistentArrays, EqualArraysHaveOneHandleHoweverTheyWereBuilt) {
     for (const std::uint32_t length : kLengths) {
         SCOPED_TRACE(length);
-        PersistentArrays arrays;
-        const std::vector<std::uint32_t> elements = counting(length);
-        const ArrayRef made = arrays.make(elements);
-        ArrayRef set = arrays.filled(length, 0);
-        for (std::size_t at = 0; at < length; ++at) {
-            set = arrays.set(set, at, elements[at]);
-        }
-        EXPECT_EQ(made, set);
-        EXPECT_EQ(made, arrays.make(elements));
-        EXPECT_EQ(elements_of(arrays, made), elements);
-        EXPECT_EQ(arrays.node(made).size, length);
-        EXPECT_EQ(arrays.node(made).nonzero, length);
-
-        const std::vector<std::uint32_t> sevens(length, 7);
-        const std::size_t before = arrays.count();
-        const ArrayRef filled = arrays.filled(length, 7);
-        const std::size_t after = arrays.count();
-        EXPECT_EQ(filled, arrays.make(sevens));
-        EXPECT_EQ(arrays.count(), after);
-        // At most one node of each kind at each height.
-        EXPECT_LE(after - before, 8U);
-        EXPECT_EQ(elements_of(arrays, filled), sevens);
+        expect_one_handle(length);
+        expect_the_filled_one(length);
     }
 }
 
@@ -158,9 +169,13 @@ TEST(PersistentArrays, RestrictKeepsWhereTheMaskIsNotZero) {
     const ArrayRef mask = arrays.set(arrays.set(none, 2, 1), 599, 1);
     const ArrayRef kept = arrays.restrict(made, mask);
     EXPECT_EQ(kept, arrays.set(arrays.set(none, 2, 3), 599, 600));
+}
 
-    // The first 256 are kept whole: their node is taken as it is.
-    ArrayRef head = none;
+// The first 256 are kept whole: their node is taken as it is.
+TEST(PersistentArrays, RestrictTakesAPartThatTheMaskKeepsWholeAsItIs) {
+    PersistentArrays arrays;
+    const ArrayRef made = arrays.make(counting(600));
+    ArrayRef head = arrays.filled(600, 0);
     for (std::size_t at = 0; at < 256; ++at) {
         head = arrays.set(head, at, 1);
     }
@@ -211,12 +226,12 @@ TEST(TypeTableLists, AListIsRebuiltNodeByNode) {
     EXPECT_EQ(root.size, 300U);
     ASSERT_EQ(root.height, 2);
     ASSERT_EQ(root.count, 2);
-    const ListNode second = types.list_node(root.child(1));
+    const ListNode second = types.list_node(child_at(root, 1));
     EXPECT_EQ(second.size, 44U);
     ASSERT_EQ(second.count, 3);
-    const ListNode leaf = types.list_node(second.child(0));
+    const ListNode leaf = types.list_node(child_at(second, 0));
     ASSERT_EQ(leaf.count, 16);
-    EXPECT_EQ(leaf.value(15), u8);
+    EXPECT_EQ(value_at(leaf, 15), u8);
     const std::size_t lists = types.lists();
     EXPECT_EQ(types.rebuilt(root, std::span{root.items}.first(root.count)), list);
     EXPECT_EQ(types.lists(), lists);
@@ -276,18 +291,31 @@ TEST(TypeTableLists, ListsGoTogetherPartByPart) {
     const TypeRef outer = instance(types, {written, u8});
     const TypeRef outer_open = instance(types, {open, u8});
     const TypeRef outer_other = instance(types, {other, u8});
+
+    struct Case {
+        TypeRef left;
+        TypeRef right;
+        bool fits{};
+    };
+
+    const std::vector<Case> cases{
+        {.left = outer, .right = outer_other, .fits = false},
+        {.left = written, .right = other, .fits = false},
+        {.left = other, .right = written, .fits = false},
+        {.left = written, .right = open, .fits = true},
+        {.left = open, .right = written, .fits = true},
+        {.left = other, .right = open, .fits = true},
+        {.left = outer, .right = outer_open, .fits = true},
+        {.left = outer_other, .right = outer_open, .fits = true},
+        {.left = written, .right = u8, .fits = false},
+        {.left = written, .right = instance(types, {u8, u8}), .fits = false},
+    };
     // Asked twice, since the second answer is the one that was kept.
     for (int time = 0; time < 2; ++time) {
-        EXPECT_FALSE(types.compatible(outer, outer_other));
-        EXPECT_FALSE(types.compatible(written, other));
-        EXPECT_FALSE(types.compatible(other, written));
-        EXPECT_TRUE(types.compatible(written, open));
-        EXPECT_TRUE(types.compatible(open, written));
-        EXPECT_TRUE(types.compatible(other, open));
-        EXPECT_TRUE(types.compatible(outer, outer_open));
-        EXPECT_TRUE(types.compatible(outer_other, outer_open));
-        EXPECT_FALSE(types.compatible(written, u8));
-        EXPECT_FALSE(types.compatible(written, instance(types, {u8, u8})));
+        for (const Case& each : cases) {
+            EXPECT_EQ(types.compatible(each.left, each.right), each.fits)
+                << each.left.index << ' ' << each.right.index;
+        }
     }
 }
 
@@ -317,12 +345,16 @@ TEST(TypeTableLists, ATypeIsSpelledThroughTheNodesOfItsList) {
     std::vector<TypeRef> arguments(20, u8);
     arguments[16] = made(TypeKind::result, {u8, u16});
     arguments[19] = u16;
+    std::vector<std::string_view> names(arguments.size(), "u8");
+    names[16] = "Result<u8, u16>";
+    names[19] = "u16";
     std::string expected{"Option<"};
-    for (std::size_t at = 0; at < arguments.size(); ++at) {
-        expected += at == 0 ? "" : ", ";
-        expected += at == 16 ? "Result<u8, u16>" : (at == 19 ? "u16" : "u8");
+    for (const std::string_view name : names) {
+        expected += name;
+        expected += ", ";
     }
-    expected += ">";
+    expected.resize(expected.size() - 2);
+    expected += '>';
     EXPECT_EQ(types.spell(made(TypeKind::option, arguments), resolution), expected);
 
     std::string cut{"Option<u8"};

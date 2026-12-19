@@ -3,6 +3,7 @@
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -665,6 +666,37 @@ TEST(AnalysisGenerics, AReceiverThatIsNotSubstitutedIsInferredApart) {
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 4}}));
 }
 
+// Every diagnostic says that it expected the type and found it, where both are cut to the same
+// text.
+void expect_both_spelled(const Typed& typed, std::string spelled) {
+    spelled.resize(nex::analysis::kMaxSpelledLength - 3);
+    spelled += "...";
+    const std::string message = std::format("expected `{0}`, found `{0}`", spelled);
+    for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
+        EXPECT_EQ(diagnostic.message, message);
+    }
+}
+
+// The first let of the program, which has three annotated ones, records the type of its
+// annotation for the call that it takes.
+void expect_the_written_type_of_the_first_let(const Typed& typed) {
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const nex::analysis::ModuleTypes& tables = typed.analysis.modules.front();
+    std::size_t lets = 0;
+    for (const auto& [site, written] : tables.bindings) {
+        const auto* stmt = std::get_if<nex::StmtId>(&site);
+        if (stmt == nullptr || lets++ > 0) {
+            continue;
+        }
+        const auto* let = std::get_if<nex::Binding>(&tree.stmt(*stmt).data);
+        ASSERT_NE(let, nullptr);
+        const auto& init = tables.expressions[let->init.index];
+        EXPECT_EQ(init.transform([](const nex::analysis::ExprInfo& info) { return info.type; }),
+                  written);
+    }
+    EXPECT_EQ(lets, 3U);
+}
+
 // Instances with many arguments: the one that a call makes is the type that is written out, and
 // two that differ in one argument, past the first 256, are two types.
 TEST(AnalysisGenerics, AnInstanceMadeByACallIsTheTypeWrittenOut) {
@@ -698,27 +730,9 @@ TEST(AnalysisGenerics, AnInstanceMadeByACallIsTheTypeWrittenOut) {
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 7},
                                      {.code = "NX0401", .module = "main", .line = 8}}));
     // The two types differ past the cut, so both are spelled alike.
-    std::string spelled = std::format("Many<{}>", bytes);
-    spelled.resize(nex::analysis::kMaxSpelledLength - 3);
-    spelled += "...";
-    for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
-        EXPECT_EQ(diagnostic.message, std::format("expected `{0}`, found `{0}`", spelled));
-    }
+    expect_both_spelled(typed, std::format("Many<{}>", bytes));
     // Where every argument is known, the type of a call is the very one of the annotation.
-    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
-    const nex::analysis::ModuleTypes& tables = typed.analysis.modules.front();
-    std::size_t lets = 0;
-    for (const auto& [site, written] : tables.bindings) {
-        const auto* stmt = std::get_if<nex::StmtId>(&site);
-        if (stmt == nullptr || lets++ > 0) {
-            continue;  // the first let is that of m, which takes what take(first(x)) gives
-        }
-        const auto* let = std::get_if<nex::Binding>(&tree.stmt(*stmt).data);
-        ASSERT_NE(let, nullptr);
-        ASSERT_TRUE(tables.expressions[let->init.index].has_value());
-        EXPECT_EQ(tables.expressions[let->init.index]->type, written);
-    }
-    EXPECT_EQ(lets, 3U);
+    expect_the_written_type_of_the_first_let(typed);
 }
 
 }  // namespace

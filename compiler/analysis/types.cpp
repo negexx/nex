@@ -2,6 +2,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/context.hpp"
 #include "analysis/literals.hpp"
+#include "analysis/persistent_arrays.hpp"
 #include "names/resolution.hpp"
 
 #include <algorithm>
@@ -130,12 +131,12 @@ std::vector<TypeRef> TypeTable::arguments(TypeRef type) const {
         left.pop_back();
         if (node.height == 0) {
             for (std::size_t at = 0; at < node.count; ++at) {
-                found.push_back(node.value(at));
+                found.push_back(value_at(node, at));
             }
             continue;
         }
         for (std::size_t at = node.count; at-- > 0;) {
-            left.push_back(node.child(at));
+            left.push_back(child_at(node, at));
         }
     }
     return found;
@@ -196,8 +197,8 @@ bool TypeTable::compatible(TypeRef left, TypeRef right) {
             continue;
         }
         const std::size_t at = pair.next++;  // the last use of pair, which the walk may move
-        fits = one.height == 0 ? meet(one.value(at), other.value(at))
-                               : enter(one.child(at), other.child(at));
+        fits = one.height == 0 ? meet(value_at(one, at), value_at(other, at))
+                               : enter(child_at(one, at), child_at(other, at));
     }
     for (const Pair& pair : path) {
         compatible_lists_.emplace(std::pair{pair.one, pair.other}, false);
@@ -230,13 +231,13 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
                 work.emplace_back(Rest{.list = rest->list, .at = rest->at + 1});
             }
             if (node.height > 0) {
-                work.emplace_back(Rest{.list = node.child(rest->at)});
+                work.emplace_back(Rest{.list = child_at(node, rest->at)});
                 continue;
             }
             if (!spelled.ends_with('<')) {
                 spelled += ", ";
             }
-            work.emplace_back(node.value(rest->at));
+            work.emplace_back(value_at(node, rest->at));
             continue;
         }
         const TypeRef at = *std::get_if<TypeRef>(&next);

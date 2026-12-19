@@ -6,6 +6,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
+#include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -355,7 +356,7 @@ constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
     EXPECT_TRUE(peak.has_value());
     EXPECT_LE(peak.value_or(0), kInstanceMemoryLimit);
     const std::string seconds = std::format("{:.1f}", taken.count());
-    const std::string mebibytes = std::format("{}", peak.value_or(0) / (1024 * 1024));
+    const std::string mebibytes = std::format("{}", peak.value_or(0) / (std::size_t{1024} * 1024));
     testing::Test::RecordProperty("type_check_seconds", seconds);
     testing::Test::RecordProperty("peak_mebibytes", mebibytes);
     std::println("type_check: {} s, peak: {} MiB", seconds, mebibytes);
@@ -368,9 +369,9 @@ constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
     const nex::analysis::ModuleTypes& tables = typed.analysis.modules.front();
     std::vector<nex::analysis::TypeRef> found;
     for (std::uint32_t id = 0; id < tree.expr_count(); ++id) {
-        if (std::holds_alternative<nex::Call>(tree.expr(nex::ExprId{.index = id}).data) &&
-            tables.expressions[id]) {
-            found.push_back(tables.expressions[id]->type);
+        const auto& info = tables.expressions[id];
+        if (std::holds_alternative<nex::Call>(tree.expr(nex::ExprId{.index = id}).data) && info) {
+            found.push_back(info->type);
         }
     }
     return found;
@@ -392,31 +393,39 @@ constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
         if (left.height == 0) {
             return true;
         }
-        one = left.child(0);
-        other = right.child(0);
+        one = nex::analysis::child_at(left, 0);
+        other = nex::analysis::child_at(right, 0);
     }
 }
 
-// The call of c{at} gives an instance with [u8; at + 1] first, and each call one of its own: the
-// other arguments are those of the first instance.
+// The type is [u8; length].
+void expect_bytes(const nex::analysis::TypeTable& types, nex::analysis::TypeRef type,
+                  std::size_t length) {
+    ASSERT_EQ(types.get(type).kind, nex::analysis::TypeKind::array);
+    ASSERT_EQ(types.get(type).length, length);
+    ASSERT_EQ(types.get(types.argument(type, 0)).kind, nex::analysis::TypeKind::u8);
+}
+
+// The instance of the call of c{at}: it has [u8; at + 1] first, and the other arguments of the
+// first instance.
+void expect_instance(const nex::analysis::TypeTable& types, nex::analysis::TypeRef instance,
+                     std::size_t at, nex::analysis::TypeRef first) {
+    ASSERT_EQ(types.arity(instance), kSize);
+    expect_bytes(types, types.argument(instance, 0), at + 1);
+    for (const std::size_t position : {std::size_t{1}, kSize / 2, kSize - 1}) {
+        ASSERT_EQ(types.argument(instance, position), types.argument(first, position));
+    }
+    ASSERT_TRUE(at == 0 || differ_in_first_alone(types, types.get(instance).arguments,
+                                                 types.get(first).arguments));
+}
+
+// Each call gives an instance of its own.
 void expect_distinct_instances(const Typed& typed) {
-    using nex::analysis::TypeKind;
-    const nex::analysis::TypeTable& types = typed.analysis.types;
     const std::vector<nex::analysis::TypeRef> instances = types_of_calls(typed);
     ASSERT_EQ(instances.size(), kSize);
     EXPECT_EQ(std::set(instances.begin(), instances.end()).size(), kSize);
-    const nex::analysis::TypeRef first = instances.front();
-    for (std::size_t at = 0; at < kSize; ++at) {
-        ASSERT_EQ(types.arity(instances[at]), kSize);
-        const nex::analysis::TypeRef own = types.argument(instances[at], 0);
-        ASSERT_EQ(types.get(own).kind, TypeKind::array);
-        ASSERT_EQ(types.get(own).length, at + 1);
-        ASSERT_EQ(types.get(types.argument(own, 0)).kind, TypeKind::u8);
-        for (const std::size_t position : {std::size_t{1}, kSize / 2, kSize - 1}) {
-            ASSERT_EQ(types.argument(instances[at], position), types.argument(first, position));
-        }
-        ASSERT_TRUE(at == 0 || differ_in_first_alone(types, types.get(instances[at]).arguments,
-                                                     types.get(first).arguments));
+    for (std::size_t at = 0; at < kSize && !testing::Test::HasFatalFailure(); ++at) {
+        expect_instance(typed.analysis.types, instances[at], at, instances.front());
     }
 }
 

@@ -14,6 +14,7 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>

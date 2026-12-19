@@ -30,6 +30,7 @@ struct ArrayRef {
     friend auto operator<=>(const ArrayRef&, const ArrayRef&) = default;
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and unordered_set allocate on move
 class PersistentArrays {
 public:
     // One node of an array: elements at height 0, the numbers of its children above it.
@@ -76,15 +77,43 @@ public:
 
 private:
     // The set holds the numbers of the nodes, each of which it reads where they are stored.
-    struct Hash {
-        const std::vector<Node>* nodes;
+    class Hash {
+    public:
+        explicit Hash(const std::vector<Node>& nodes) noexcept : nodes_{&nodes} {}
+
         [[nodiscard]] std::size_t operator()(std::uint32_t at) const noexcept;
+
+    private:
+        const std::vector<Node>* nodes_;
     };
 
-    struct Equal {
-        const std::vector<Node>* nodes;
+    class Equal {
+    public:
+        explicit Equal(const std::vector<Node>& nodes) noexcept : nodes_{&nodes} {}
+
         [[nodiscard]] bool operator()(std::uint32_t one, std::uint32_t other) const noexcept;
+
+    private:
+        const std::vector<Node>* nodes_;
     };
+
+    // The parts of a merge that is under way, at most one for each height.
+    struct Merging {
+        std::vector<ArrayRef> arrays;  // those with an element that is not 0, two or more
+        std::array<std::uint32_t, kFanout> items{};
+        std::size_t next{};  // the items found
+    };
+
+    // The result where no more than one of the arrays has anything, and else a frame for them.
+    [[nodiscard]] std::optional<ArrayRef> open_merge(std::vector<ArrayRef> arrays,
+                                                     std::vector<Merging>& stack) const;
+    // The arrays under the item at the place of each of these.
+    [[nodiscard]] std::vector<ArrayRef> children_at(std::span<const ArrayRef> arrays,
+                                                    std::size_t at) const;
+
+    // The items of a frame over leaves, place by place.
+    template <class Combine>
+    void combine_elements(Merging& frame, std::size_t count, Combine& combine) const;
 
     // Held apart, so that moving the store moves no node that the set reads.
     std::unique_ptr<std::vector<Node>> nodes_;
@@ -93,55 +122,39 @@ private:
 };
 
 template <class Combine>
+void PersistentArrays::combine_elements(Merging& frame, std::size_t count, Combine& combine) const {
+    for (std::size_t at = 0; at < count; ++at) {
+        std::uint32_t merged = 0;
+        for (const ArrayRef part : frame.arrays) {
+            const std::uint32_t element = std::span{node(part).items}[at];
+            if (element != 0) {
+                merged = merged == 0 ? element : combine(merged, element);
+            }
+        }
+        std::span{frame.items}[at] = merged;
+    }
+}
+
+template <class Combine>
     requires std::invocable<Combine&, std::uint32_t, std::uint32_t>
 ArrayRef PersistentArrays::merge(std::span<const ArrayRef> arrays, Combine combine) {
-    // The parts under way, at most one for each height.
-    struct Frame {
-        std::vector<ArrayRef> arrays;  // those with an element that is not 0, two or more
-        std::array<std::uint32_t, kFanout> items{};
-        std::size_t next{};  // the items found
-    };
-
-    std::vector<Frame> stack;
-    // The result for the arrays where no more than one of them has anything, and else a frame.
-    const auto open = [this, &stack](std::vector<ArrayRef> parts) -> std::optional<ArrayRef> {
-        const ArrayRef first = parts.front();
-        std::erase_if(parts, [this](ArrayRef part) { return node(part).nonzero == 0; });
-        if (parts.size() < 2) {
-            return parts.empty() ? first : parts.front();
-        }
-        stack.push_back(Frame{.arrays = std::move(parts)});
-        return std::nullopt;
-    };
-    std::optional<ArrayRef> found = open({arrays.begin(), arrays.end()});
+    std::vector<Merging> stack;
+    std::optional<ArrayRef> found = open_merge({arrays.begin(), arrays.end()}, stack);
     while (!stack.empty()) {
-        Frame& frame = stack.back();
+        Merging& frame = stack.back();
         if (found) {
-            frame.items.at(frame.next++) = found->index;
+            std::span{frame.items}[frame.next++] = found->index;
             found.reset();
         }
         const std::uint8_t height = node(frame.arrays.front()).height;
         const std::size_t count = node(frame.arrays.front()).count;
         if (height > 0 && frame.next < count) {
-            std::vector<ArrayRef> children;
-            children.reserve(frame.arrays.size());
-            for (const ArrayRef part : frame.arrays) {
-                children.push_back(ArrayRef{.index = node(part).items.at(frame.next)});
-            }
-            found = open(std::move(children));  // may move the frames
+            found =
+                open_merge(children_at(frame.arrays, frame.next), stack);  // may move the frames
             continue;
         }
         if (height == 0) {
-            for (std::size_t at = 0; at < count; ++at) {
-                std::uint32_t merged = 0;
-                for (const ArrayRef part : frame.arrays) {
-                    const std::uint32_t element = node(part).items.at(at);
-                    if (element != 0) {
-                        merged = merged == 0 ? element : combine(merged, element);
-                    }
-                }
-                frame.items.at(at) = merged;
-            }
+            combine_elements(frame, count, combine);
         }
         found = stored(height, std::span{frame.items}.first(count));
         stack.pop_back();

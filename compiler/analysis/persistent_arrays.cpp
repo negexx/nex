@@ -27,7 +27,7 @@ constexpr auto kBits = static_cast<std::size_t>(std::bit_width(kFanout - 1));
 }  // namespace
 
 std::size_t PersistentArrays::Hash::operator()(std::uint32_t at) const noexcept {
-    const Node& node = (*nodes)[at];
+    const Node& node = (*nodes_)[at];
     std::size_t hash = (std::size_t{node.height} << 8U) | node.count;
     for (const std::uint32_t item : std::span{node.items}.first(node.count)) {
         hash ^= item + std::size_t{0x9e3779b97f4a7c15} + (hash << 6U) + (hash >> 2U);
@@ -36,12 +36,11 @@ std::size_t PersistentArrays::Hash::operator()(std::uint32_t at) const noexcept 
 }
 
 bool PersistentArrays::Equal::operator()(std::uint32_t one, std::uint32_t other) const noexcept {
-    return (*nodes)[one] == (*nodes)[other];
+    return (*nodes_)[one] == (*nodes_)[other];
 }
 
 PersistentArrays::PersistentArrays()
-    : nodes_{std::make_unique<std::vector<Node>>()},
-      interned_{0, Hash{.nodes = nodes_.get()}, Equal{.nodes = nodes_.get()}} {
+    : nodes_{std::make_unique<std::vector<Node>>()}, interned_{0, Hash{*nodes_}, Equal{*nodes_}} {
     static_cast<void>(stored(0, {}));  // the empty array is number 0
 }
 
@@ -81,8 +80,8 @@ ArrayRef PersistentArrays::make(std::span<const std::uint32_t> elements) {
     for (std::uint8_t height = 1; level.size() > 1; ++height) {
         std::vector<std::uint32_t> above;
         for (std::size_t from = 0; from < level.size(); from += kFanout) {
-            const std::span group{level.begin() + static_cast<std::ptrdiff_t>(from),
-                                  std::min(kFanout, level.size() - from)};
+            const auto group =
+                std::span{level}.subspan(from, std::min(kFanout, level.size() - from));
             above.push_back(group.size() == 1 ? group.front() : stored(height, group).index);
         }
         level = std::move(above);
@@ -143,10 +142,10 @@ std::uint32_t PersistentArrays::at(ArrayRef array, std::size_t position) const n
     std::size_t left = position;
     while (found->height > 0) {
         const std::size_t below = span_of_item(found->height);
-        found = &node(ArrayRef{.index = found->items[left / below]});
+        found = &node(ArrayRef{.index = std::span{found->items}[left / below]});
         left %= below;
     }
-    return found->items[left];
+    return std::span{found->items}[left];
 }
 
 ArrayRef PersistentArrays::set(ArrayRef array, std::size_t position, std::uint32_t element) {
@@ -172,6 +171,27 @@ ArrayRef PersistentArrays::set(ArrayRef array, std::size_t position, std::uint32
         item = made.index;
     }
     return made;
+}
+
+std::optional<ArrayRef> PersistentArrays::open_merge(std::vector<ArrayRef> arrays,
+                                                     std::vector<Merging>& stack) const {
+    const ArrayRef first = arrays.front();
+    std::erase_if(arrays, [this](ArrayRef part) { return node(part).nonzero == 0; });
+    if (arrays.size() < 2) {
+        return arrays.empty() ? first : arrays.front();
+    }
+    stack.push_back(Merging{.arrays = std::move(arrays)});
+    return std::nullopt;
+}
+
+std::vector<ArrayRef> PersistentArrays::children_at(std::span<const ArrayRef> arrays,
+                                                    std::size_t at) const {
+    std::vector<ArrayRef> children;
+    children.reserve(arrays.size());
+    for (const ArrayRef part : arrays) {
+        children.push_back(ArrayRef{.index = std::span{node(part).items}[at]});
+    }
+    return children;
 }
 
 ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
