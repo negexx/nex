@@ -99,7 +99,7 @@ void Needs::index_units() {
     }
 }
 
-void Needs::arcs(NeedNode node, std::vector<NeedNode>& out) {
+void Needs::arcs(NeedNode node, std::vector<NeedArc>& out) {
     index_declarations();
     index_units();
     const Context& context = context_;
@@ -114,7 +114,14 @@ void Needs::arcs(NeedNode node, std::vector<NeedNode>& out) {
                 type_arcs(site->module, *site->annotation, out);
                 expected = written_form(site->module, *site->annotation);
             }
-            expression_arcs(site->module, site->init, expected, out);
+            expression_arcs(site->module, site->init, expected, false, out);
+            return;
+        }
+        case NeedKind::constant_type: {
+            const auto site = constant_site(context, SymbolId{.index = node.id});
+            if (site && site->annotation) {
+                type_arcs(site->module, *site->annotation, out);
+            }
             return;
         }
         case NeedKind::field_default: {
@@ -124,7 +131,8 @@ void Needs::arcs(NeedNode node, std::vector<NeedNode>& out) {
                 return;
             }
             unit_arcs(symbol, out);
-            expression_arcs(site->module, site->value, written_form(site->module, site->type), out);
+            expression_arcs(site->module, site->value, written_form(site->module, site->type),
+                            false, out);
             return;
         }
         case NeedKind::length_unit: {
@@ -154,7 +162,9 @@ void Needs::typing(SymbolId symbol, std::vector<NeedNode>& out) {
     if (constant_site(context_, symbol)) {
         out.push_back(NeedNode{.kind = NeedKind::constant, .id = symbol.index});
     } else {
-        unit_arcs(symbol, out);
+        std::vector<NeedArc> units;
+        unit_arcs(symbol, units);
+        std::ranges::transform(units, std::back_inserter(out), &NeedArc::to);
     }
 }
 
@@ -316,7 +326,7 @@ void Needs::find_forms(ModuleId module, Span range) {
     };
     std::vector<SymbolId> stack;
     named_in(module, range, stack);
-    std::vector<NeedNode> unused;
+    std::vector<NeedArc> unused;
     while (!stack.empty()) {
         const SymbolId constant = stack.back();
         if (constants_.contains(constant)) {
@@ -341,28 +351,59 @@ void Needs::find_forms(ModuleId module, Span range) {
     }
 }
 
-// A constant needs every constant that its source names.
-void Needs::constant_arcs(ModuleId module, Span range, std::vector<NeedNode>& out) const {
+// A constant needs every constant that its source names. Where the constant that is named has a
+// type of its own, the naming one needs that type, and the value only if it reads it.
+void Needs::constant_arcs(ModuleId module, Span range, bool length, std::vector<NeedArc>& out) {
     const Context& context = context_;
     for (const names::NameUse& use : uses_within(context, module, range)) {
         const auto* found = std::get_if<names::Resolved>(&use.outcome);
-        if (found != nullptr &&
-            names::symbol(context.resolution, found->symbol).kind == SymbolKind::constant) {
-            out.push_back(NeedNode{.kind = NeedKind::constant, .id = found->symbol.index});
+        if (found == nullptr ||
+            names::symbol(context.resolution, found->symbol).kind != SymbolKind::constant) {
+            continue;
         }
+        const std::uint32_t id = found->symbol.index;
+        const std::optional<ConstantSite> site =
+            length ? std::nullopt : constant_site(context, found->symbol);
+        const bool typed_apart = site && site->annotation &&
+                                 !evaluates_length(found->symbol, site->module, *site->annotation);
+        if (typed_apart) {
+            out.push_back(NeedArc{.to = {.kind = NeedKind::constant_type, .id = id}});
+        }
+        out.push_back(NeedArc{.to = {.kind = NeedKind::constant, .id = id}, .soft = typed_apart});
     }
 }
 
-void Needs::expression_arcs(ModuleId module, ExprId expr, FormId expected,
-                            std::vector<NeedNode>& out) {
+// Kept for each constant, which many may name.
+bool Needs::evaluates_length(SymbolId constant, ModuleId module, TypeId type) {
+    const auto [kept, added] = evaluated_annotations_.try_emplace(constant, false);
+    if (!added) {
+        return kept->second;
+    }
+    const SyntaxTree& syntax = tree(context_, module);
+    std::vector<TypeId> work{type};
+    while (!work.empty() && !kept->second) {
+        const auto& data = syntax.type(work.back()).data;
+        work.pop_back();
+        if (const auto* array = std::get_if<ArrayType>(&data)) {
+            kept->second = !is_literal_length(syntax, array->length);
+            work.push_back(array->element);
+        } else if (const auto* named = std::get_if<NamedType>(&data)) {
+            std::ranges::copy(syntax.list(named->type_args), std::back_inserter(work));
+        }
+    }
+    return kept->second;
+}
+
+void Needs::expression_arcs(ModuleId module, ExprId expr, FormId expected, bool length,
+                            std::vector<NeedArc>& out) {
     const SyntaxTree& syntax = tree(context_, module);
     const Span range = syntax.span(syntax.expr(expr).span);
-    constant_arcs(module, range, out);
+    constant_arcs(module, range, length, out);
     find_forms(module, range);
     static_cast<void>(walk(module, expr, expected, out));
 }
 
-void Needs::type_arcs(ModuleId module, TypeId type, std::vector<NeedNode>& out) {
+void Needs::type_arcs(ModuleId module, TypeId type, std::vector<NeedArc>& out) {
     const Context& context = context_;
     const SyntaxTree& syntax = tree(context, module);
     std::vector<TypeId> work{type};
@@ -372,7 +413,7 @@ void Needs::type_arcs(ModuleId module, TypeId type, std::vector<NeedNode>& out) 
         const auto& data = syntax.type(next).data;
         if (const auto* array = std::get_if<ArrayType>(&data)) {
             if (!is_literal_length(syntax, array->length)) {
-                expression_arcs(module, array->length, 0, out);
+                expression_arcs(module, array->length, 0, true, out);
             }
             work.push_back(array->element);
         } else if (const auto* named = std::get_if<NamedType>(&data)) {
@@ -385,16 +426,16 @@ void Needs::type_arcs(ModuleId module, TypeId type, std::vector<NeedNode>& out) 
     }
 }
 
-void Needs::unit_arcs(SymbolId owner, std::vector<NeedNode>& out) const {
+void Needs::unit_arcs(SymbolId owner, std::vector<NeedArc>& out) const {
     if (const auto found = units_.find(owner); found != units_.end()) {
         for (const std::uint32_t unit : found->second) {
-            out.push_back(NeedNode{.kind = NeedKind::length_unit, .id = unit});
+            out.push_back(NeedArc{.to = {.kind = NeedKind::length_unit, .id = unit}});
         }
     }
 }
 
 Needs::FormId Needs::walk(ModuleId module, ExprId root, FormId expected,
-                          std::vector<NeedNode>& out) {
+                          std::vector<NeedArc>& out) {
     Walk walk{.module = module, .frames = {}, .forms = {}, .out = out};
     push(walk, root, expected);
     while (!walk.frames.empty()) {
@@ -617,7 +658,7 @@ void Needs::step_index(Walk& walk, const Index& index) {
 
 // The segment that names a value, then a member of it for each segment. Before it are modules and
 // types.
-Needs::FormId Needs::path_form(ModuleId module, const Path& path, std::vector<NeedNode>& out) {
+Needs::FormId Needs::path_form(ModuleId module, const Path& path, std::vector<NeedArc>& out) {
     const Context& context = context_;
     const SyntaxTree& syntax = tree(context, module);
     std::optional<SymbolId> type_head;
@@ -677,7 +718,7 @@ Needs::FormId Needs::path_form(ModuleId module, const Path& path, std::vector<Ne
     return result;
 }
 
-Needs::FormId Needs::named_member(SymbolId symbol, std::vector<NeedNode>& out) {
+Needs::FormId Needs::named_member(SymbolId symbol, std::vector<NeedArc>& out) {
     const Context& context = context_;
     const SymbolKind kind = names::symbol(context.resolution, symbol).kind;
     if (kind == SymbolKind::enum_case) {
@@ -691,7 +732,7 @@ Needs::FormId Needs::named_member(SymbolId symbol, std::vector<NeedNode>& out) {
     return 0;
 }
 
-Needs::FormId Needs::member_form(FormId base, std::string_view name, std::vector<NeedNode>& out) {
+Needs::FormId Needs::member_form(FormId base, std::string_view name, std::vector<NeedArc>& out) {
     const Context& context = context_;
     const Form owner = form(base);
     if ((owner.kind != FormKind::structure && owner.kind != FormKind::enumeration) ||
@@ -790,19 +831,18 @@ const Needs::Defaults& Needs::defaults_of(SymbolId structure) {
 }
 
 void Needs::emit_default(SymbolId structure, const Defaults& defaults, std::uint32_t place,
-                         std::vector<NeedNode>& out) {
-    if (place >= defaults.size) {
-        out.push_back(NeedNode{.kind = NeedKind::field_default,
-                               .id = defaults.fields[place - defaults.size].index});
-    } else {
-        out.push_back(
-            NeedNode{.kind = NeedKind::default_range, .id = structure.index, .at = place});
-    }
+                         std::vector<NeedArc>& out) {
+    const NeedNode node =
+        place >= defaults.size
+            ? NeedNode{.kind = NeedKind::field_default,
+                       .id = defaults.fields[place - defaults.size].index}
+            : NeedNode{.kind = NeedKind::default_range, .id = structure.index, .at = place};
+    out.push_back(NeedArc{.to = node, .soft = true});
 }
 
 // The runs of the defaulted fields between those that are given, each covered by nodes of the tree.
 void Needs::left_defaults(SymbolId structure, std::span<const SymbolId> given,
-                          std::vector<NeedNode>& out) {
+                          std::vector<NeedArc>& out) {
     const Defaults& defaults = defaults_of(structure);
     std::vector<std::uint32_t> places;
     for (const SymbolId field : given) {

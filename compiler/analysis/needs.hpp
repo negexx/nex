@@ -1,10 +1,15 @@
 // What has to be typed before what: the module constants, the field defaults and the written types
 // of declarations that hold an array length that is evaluated, and the arcs between them (spec,
-// Constants; R12). The arcs follow what typing reads, as far as the syntax and the declarations
-// show it: a literal needs the fields that it gives and the defaults that it leaves to be, and a
-// member needs the field of the type that its base has by the declarations. A type that is only
-// named is not needed. They say what to type first; a need that they leave out, typing finds
-// (requirements.cpp). Internal to nex_analysis.
+// Constants; R12). The arcs follow what typing and evaluation may read, as far as the syntax and
+// the declarations show it: a literal needs the fields that it gives and the defaults that it leaves
+// to be, and a member needs the field of the type that its base has by the declarations. A type that
+// is only named is not needed. They say what to type first; a need that they leave out, typing
+// finds (requirements.cpp). Internal to nex_analysis.
+//
+// An arc is hard where typing the node reads what it reaches. It is soft where only the value is
+// read, and only if the evaluation gets there: the right side of && and ||, and a default that a
+// literal leaves to be, may never be. A cycle of hard arcs is NX0701; one that a soft arc closes is
+// reported by the evaluation, where it happens (constants.cpp).
 #pragma once
 
 #include "frontend/syntax.hpp"
@@ -72,8 +77,15 @@ struct DefaultSite {
                                                       names::SymbolId symbol);
 
 // A default_range stands for the defaults of a run of the fields of a struct, so that a literal
-// that leaves many of them costs what it writes.
-enum class NeedKind : std::uint8_t { constant, field_default, length_unit, default_range };
+// that leaves many of them costs what it writes. A constant_type stands for the type that a
+// constant's annotation writes, for one that names the constant and needs only that.
+enum class NeedKind : std::uint8_t {
+    constant,
+    constant_type,
+    field_default,
+    length_unit,
+    default_range
+};
 
 struct NeedNode {
     NeedKind kind{};
@@ -83,7 +95,13 @@ struct NeedNode {
     friend auto operator<=>(const NeedNode&, const NeedNode&) = default;
 };
 
-// The arcs that only typing has shown, each a node and what it needs.
+// An arc from a node to what it needs.
+struct NeedArc {
+    NeedNode to;
+    bool soft{};
+};
+
+// The arcs that only typing has shown, each a node and what it needs. All are hard.
 using Learned = std::set<std::pair<NeedNode, NeedNode>>;
 
 // Reads the syntax and name resolution only, so it can be asked before anything is typed. Every
@@ -93,7 +111,7 @@ public:
     explicit Needs(const Context& context) : context_{context} {}
 
     // Adds to out what the node needs.
-    void arcs(NeedNode node, std::vector<NeedNode>& out);
+    void arcs(NeedNode node, std::vector<NeedArc>& out);
     // Adds to out what types the symbol: the constant, or the units of a field, alias, case or
     // function.
     void typing(names::SymbolId symbol, std::vector<NeedNode>& out);
@@ -147,7 +165,7 @@ private:
         names::ModuleId module;
         std::vector<Frame> frames;
         std::vector<FormId> forms;  // of the frames that are done, not yet taken
-        std::reference_wrapper<std::vector<NeedNode>> out;
+        std::reference_wrapper<std::vector<NeedArc>> out;
     };
 
     void index_declarations();
@@ -171,16 +189,21 @@ private:
     // Finds the forms of the constants that the range names, which a walk of it reads. A constant
     // of a cycle has none.
     void find_forms(names::ModuleId module, Span range);
-    void constant_arcs(names::ModuleId module, Span range, std::vector<NeedNode>& out) const;
+    // The arcs to the constants that the range names. All are hard where the range is a length,
+    // which is evaluated as it is typed.
+    void constant_arcs(names::ModuleId module, Span range, bool length, std::vector<NeedArc>& out);
+    // Whether the written type itself has a length that is evaluated where it is typed.
+    [[nodiscard]] bool evaluates_length(names::SymbolId constant, names::ModuleId module,
+                                        TypeId type);
     // The needs of an expression, and of the lengths of a written type.
-    void expression_arcs(names::ModuleId module, ExprId expr, FormId expected,
-                         std::vector<NeedNode>& out);
-    void type_arcs(names::ModuleId module, TypeId type, std::vector<NeedNode>& out);
+    void expression_arcs(names::ModuleId module, ExprId expr, FormId expected, bool length,
+                         std::vector<NeedArc>& out);
+    void type_arcs(names::ModuleId module, TypeId type, std::vector<NeedArc>& out);
     // The units of the field, alias, case or function.
-    void unit_arcs(names::SymbolId owner, std::vector<NeedNode>& out) const;
+    void unit_arcs(names::SymbolId owner, std::vector<NeedArc>& out) const;
 
     [[nodiscard]] FormId walk(names::ModuleId module, ExprId root, FormId expected,
-                              std::vector<NeedNode>& out);
+                              std::vector<NeedArc>& out);
     void step(Walk& walk);
     void step_literal(Walk& walk, const StructLiteral& literal);
     void step_array(Walk& walk, const ArrayLiteral& array);
@@ -195,26 +218,26 @@ private:
 
     [[nodiscard]] std::optional<names::SymbolId> resolved(names::ModuleId module, Span name) const;
     [[nodiscard]] FormId path_form(names::ModuleId module, const Path& path,
-                                   std::vector<NeedNode>& out);
-    [[nodiscard]] FormId member_form(FormId base, std::string_view name,
-                                     std::vector<NeedNode>& out);
+                                   std::vector<NeedArc>& out);
+    [[nodiscard]] FormId member_form(FormId base, std::string_view name, std::vector<NeedArc>& out);
     // A member of the type as a segment or a case names it: a case or a method.
-    [[nodiscard]] FormId named_member(names::SymbolId symbol, std::vector<NeedNode>& out);
+    [[nodiscard]] FormId named_member(names::SymbolId symbol, std::vector<NeedArc>& out);
     // What the arguments of a call of the form are asked to be, and what it gives.
     [[nodiscard]] std::vector<FormId> parameters(FormId callee);
     [[nodiscard]] FormId result_of(FormId callee, std::span<const FormId> arguments);
 
     // The arcs to the defaults that a literal of the struct with these fields leaves to be.
     void left_defaults(names::SymbolId structure, std::span<const names::SymbolId> given,
-                       std::vector<NeedNode>& out);
+                       std::vector<NeedArc>& out);
     [[nodiscard]] const Defaults& defaults_of(names::SymbolId structure);
     static void emit_default(names::SymbolId structure, const Defaults& defaults,
-                             std::uint32_t place, std::vector<NeedNode>& out);
+                             std::uint32_t place, std::vector<NeedArc>& out);
 
     std::reference_wrapper<const Context> context_;
     std::vector<Form> forms_{Form{}};
     std::map<std::pair<std::uint32_t, std::uint32_t>, FormId> written_;  // by module and TypeId
     std::map<names::SymbolId, FormId> constants_;
+    std::map<names::SymbolId, bool> evaluated_annotations_;  // of evaluates_length
     std::set<names::SymbolId> open_;  // constants whose form is being found
     std::map<names::SymbolId, Defaults> defaults_;
 

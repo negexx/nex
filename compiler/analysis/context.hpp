@@ -81,6 +81,8 @@ struct EarlyReads {
     std::vector<bool> unchecked;         // by SymbolId: a field default that is not typed yet
     std::vector<names::SymbolId> types;  // read while pending
     std::vector<names::SymbolId> defaults;  // read while unchecked
+    // With such a read in an evaluation: a constant or a default, and what its value then read.
+    std::vector<std::pair<names::SymbolId, names::SymbolId>> values;
 };
 
 // What the typing of a component of the needs writes, so that it can be typed again where it read
@@ -119,9 +121,12 @@ struct Context {
     Written written{};
 };
 
-// Notes a read of the type of the symbol.
+// Notes a read of the type of the symbol. A constant that is being typed and has a type already, as
+// its annotation gives it, has nothing more to type for that.
 inline void note_read(const Context& context, names::SymbolId symbol) {
-    if (context.early.pending[symbol.index] != 0) {
+    if (context.early.pending[symbol.index] != 0 &&
+        (!context.declared.symbols[symbol.index] ||
+         names::symbol(context.resolution, symbol).kind != names::SymbolKind::constant)) {
         context.early.types.push_back(symbol);
     }
 }

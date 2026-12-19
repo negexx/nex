@@ -347,10 +347,17 @@ struct BuiltinSignature {
     TypeRef result;
 };
 
+// A part of a component of needs that is typed together: a member, or those on a cycle of what
+// typing needs, which is then broken.
+struct NeedGroup {
+    std::vector<NeedNode> members;
+    bool broken{};
+};
+
 // Tarjan's stacks over the graph of needs: the nodes in the order reached, which numbers them.
 struct NeedSearch {
     struct Reached {
-        std::vector<NeedNode> arcs;
+        std::vector<NeedArc> arcs;
         std::size_t next{};
         std::uint32_t lowest{};
     };
@@ -451,19 +458,21 @@ private:
     // Types and evaluates what the nodes need, and they, where no one has yet.
     void require_needs(std::span<const NeedNode> roots);
     // What the declarations and the typing so far say that the node needs.
-    [[nodiscard]] std::vector<NeedNode> arcs_of(NeedNode node);
+    [[nodiscard]] std::vector<NeedArc> arcs_of(NeedNode node);
     // Types the component whose first node is at. False where it missed a need, which is then an
     // arc of that node, and its nodes stay open.
     [[nodiscard]] bool type_component(NeedSearch& search, std::uint32_t at);
-    [[nodiscard]] std::vector<NeedNode> process_component(std::span<const NeedNode> members,
-                                                          bool cyclic);
+    // Types the groups of a component in their order, and then evaluates its constants.
+    [[nodiscard]] std::vector<NeedNode> process_component(std::span<const NeedGroup> groups);
+    void evaluate_constants(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
+                            std::vector<NeedNode>& missed);
+    // Says whether the nodes are still to be typed, for the reads that are early.
+    void set_pending(std::span<const NeedNode> members, bool pending);
     // Gives the constants of a cycle what their annotations say.
     void declare_broken(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
                         std::vector<NeedNode>& missed);
     // Types the node; evaluated says whether a constant is evaluated too.
     void type_node(NeedNode node, bool evaluated);
-    // Notes that the nodes are typed.
-    void finish_nodes(std::span<const NeedNode> members);
     // Undoes enough of what typing the nodes wrote that they can be typed again.
     void forget(std::span<const NeedNode> members);
     void check_constant(names::SymbolId constant, bool evaluated);
@@ -525,9 +534,10 @@ private:
     // What a path that did not resolve gives: NX0301 for a member of a built-in type name that the
     // appendix does not describe (R13).
     [[nodiscard]] TypeRef unresolved_path(const SegmentList& segments);
-    // The built-in type, or the type of the alias, whose members the appendix describes; nullopt
-    // for another symbol.
-    [[nodiscard]] std::optional<TypeRef> library_type(names::SymbolId type);
+    // NX0301 for a member that the appendix does not describe, of a built-in type named as it is or
+    // through an alias (R13). A built-in type that takes type arguments is no type without them, so
+    // none is made: its name stands for it.
+    void missing_library_member(names::SymbolId type, Span name);
     // The expected type, where a literal or untyped constant of that class can take it.
     [[nodiscard]] std::optional<TypeRef> taken(std::optional<TypeRef> expected,
                                                bool floating) const noexcept;
@@ -566,7 +576,7 @@ private:
     void check_bounds(TypeRef base, const Index& index);
     // The value of a bound that is constant: an integer literal or a constant name.
     [[nodiscard]] std::optional<std::uint64_t> constant_bound(std::optional<ExprId> bound,
-                                                              bool from_end) const;
+                                                              bool from_end);
     // Reference, Copy types. What is not known here counts as Copy. Iterative.
     [[nodiscard]] bool is_copy(TypeRef type);
     // get needs a Copy element (NX0401); one that is a type parameter is left to slice 6.
@@ -703,6 +713,9 @@ private:
                                                             const names::BuiltinMember& member);
     // NX0301, once for each module, type and name, at the first in the source order.
     void missing_member(TypeRef type, Span name);
+    // Whether this use of a missing member is the one to report. The caller then reports it at once.
+    [[nodiscard]] bool first_missing(TypeKind kind, std::optional<names::SymbolId> symbol,
+                                     Span name);
     // The case that .name names where expected is asked for.
     [[nodiscard]] std::expected<CaseUse, TypeRef> context_case(std::optional<TypeRef> expected,
                                                                Span name);

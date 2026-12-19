@@ -234,20 +234,44 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
 }
 
 void Walker::missing_member(TypeRef type, Span name) {
-    Context& context = context_;
     const TypeData& data = data_of(type);
-    const std::string_view text = spelling(context, name);
-    const auto [at, added] = missing_.try_emplace(
-        std::tuple{body_.module.index, data.kind, data.symbol, text}, context.reports.size());
-    if (added) {
-        report(kUnresolvedName, name, std::format("`{}` has no member `{}`", spell(type), text));
+    if (first_missing(data.kind, data.symbol, name)) {
+        report(kUnresolvedName, name,
+               std::format("`{}` has no member `{}`", spell(type), spelling(context_, name)));
+    }
+}
+
+void Walker::missing_library_member(names::SymbolId type, Span name) {
+    const Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, type);
+    if (named.kind == names::SymbolKind::type_alias) {
+        const std::optional<TypeRef> written = declared_type(context, type);
+        if (written && kind_of(*written) != TypeKind::error) {
+            missing_member(*written, name);
+        }
         return;
+    }
+    const auto shape = std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
+    if (shape != kBuiltinShapes.end() && first_missing(shape->kind, std::nullopt, name)) {
+        report(kUnresolvedName, name,
+               std::format("`{}` has no member `{}`", named.name, spelling(context, name)));
+    }
+}
+
+bool Walker::first_missing(TypeKind kind, std::optional<names::SymbolId> symbol, Span name) {
+    Context& context = context_;
+    const auto [at, added] = missing_.try_emplace(
+        std::tuple{body_.module.index, kind, symbol, spelling(context, name)},
+        context.reports.size());
+    if (added) {
+        return true;  // the report is made next, at this index
     }
     // The walk is not in source order everywhere: the first use in the source keeps the report.
     Location& first = context.reports[at->second].diagnostic.primary;
     if (const Span* span = std::get_if<Span>(&first); span != nullptr && name.begin < span->begin) {
         first = name;
     }
+    return false;
 }
 
 // ----- Members -----

@@ -601,7 +601,7 @@ std::optional<TypeRef> Walker::conversion_target(names::SymbolId type) {
         target = declared_type(context, type);
     } else if (const auto found =
                    std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
-               found != kBuiltinShapes.end()) {
+               found != kBuiltinShapes.end() && found->arguments == 0) {
         target = of(found->kind);
     }
     return target && is_scalar(kind_of(*target)) ? target : std::nullopt;

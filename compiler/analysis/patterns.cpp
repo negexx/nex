@@ -351,10 +351,7 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
         // A built-in type has the cases that the appendix describes (R13). Any other reason is a
         // path through a type parameter.
         if (before && deferred_reason(name) == names::DeferReason::library_member) {
-            const std::optional<TypeRef> owner = library_type(*before);
-            if (owner && kind_of(*owner) != TypeKind::error) {
-                missing_member(*owner, name);
-            }
+            missing_library_member(*before, name);
             return std::unexpected{of(TypeKind::error)};
         }
         hand_off(at, HandoffReason::generic_member);

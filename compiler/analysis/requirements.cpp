@@ -1,10 +1,13 @@
 // Required constants: the module constants, the field defaults and the lengths of declarations,
 // typed and evaluated in the order that they need each other, then array lengths and comptime
 // assert (spec, Constants; R12). needs.hpp says the order, and typing corrects it: what is read
-// before it is typed becomes a need, and all is typed again (analyze.cpp). The walk of the graph of
-// needs is iterative, so a chain of constants costs no depth.
+// before it is typed becomes a need, and all is typed again (analyze.cpp). A component of needs is
+// typed in the order of its hard arcs, and its constants are evaluated afterwards, so that only an
+// evaluation that reads itself is a cycle there. The walk of the graph of needs is iterative, so a
+// chain of constants costs no depth.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/components.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
@@ -24,7 +27,9 @@
 #include <format>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <tuple>
@@ -114,8 +119,92 @@ void add_field_defaults(const Context& context, ModuleId module, StructId struct
     return roots;
 }
 
+// The lengths first, whose types the others are checked against.
+[[nodiscard]] constexpr int typing_rank(NeedKind kind) noexcept {
+    switch (kind) {
+        case NeedKind::length_unit:
+            return 0;
+        case NeedKind::constant_type:
+            return 1;
+        case NeedKind::constant:
+            return 2;
+        default:
+            return 3;
+    }
+}
+
+// The places of the members that are preferred first: lengths, then constants, each in diagnostic
+// order. An evaluation starts at a length, so what it reaches is typed before it where it can be.
+[[nodiscard]] std::vector<std::uint32_t> preferred_order(const Context& context,
+                                                         std::span<const NeedNode> members) {
+    using Key = std::tuple<int, std::uint32_t, std::size_t, std::uint32_t>;
+    std::vector<Key> keys;
+    keys.reserve(members.size());
+    for (std::uint32_t at = 0; at < members.size(); ++at) {
+        const std::optional<CyclePlace> place = cycle_place(context, members[at]);
+        keys.emplace_back(typing_rank(members[at].kind), place ? place->module.index : 0,
+                          place ? place->at.begin : 0, at);
+    }
+    std::ranges::sort(keys);
+    std::vector<std::uint32_t> order;
+    order.reserve(keys.size());
+    std::ranges::transform(keys, std::back_inserter(order),
+                           [](const Key& key) { return std::get<3>(key); });
+    return order;
+}
+
+// The arcs among the members, which order numbers; only the hard ones where hard says so.
+[[nodiscard]] Graph graph_of(std::span<const NeedNode> members,
+                             std::span<const std::vector<NeedArc>* const> arcs,
+                             std::span<const std::uint32_t> order, bool hard) {
+    std::map<NeedNode, std::uint32_t> numbers;
+    for (std::uint32_t at = 0; at < order.size(); ++at) {
+        numbers.emplace(members[order[at]], at);
+    }
+    Graph graph(order.size());
+    for (std::uint32_t at = 0; at < order.size(); ++at) {
+        for (const NeedArc& arc : *arcs[order[at]]) {
+            if (const auto found = numbers.find(arc.to);
+                found != numbers.end() && !(hard && arc.soft)) {
+                graph[at].push_back(found->second);
+            }
+        }
+    }
+    return graph;
+}
+
+// The members of a component in groups, each after those that typing it reads. Among those with no
+// such order, what is reached through soft arcs comes first: the search over all arcs lists a
+// node after what it reaches, as far as the arcs have no cycle.
+[[nodiscard]] std::vector<NeedGroup>
+typing_order(const Context& context, std::span<const NeedNode> members,
+             std::span<const std::vector<NeedArc>* const> arcs) {
+    const std::vector<std::uint32_t> preferred = preferred_order(context, members);
+    std::vector<std::uint32_t> order;
+    order.reserve(members.size());
+    for (const std::vector<std::uint32_t>& component :
+         strongly_connected(graph_of(members, arcs, preferred, false))) {
+        for (const std::uint32_t at : component) {
+            order.push_back(preferred[at]);
+        }
+    }
+    const Graph hard = graph_of(members, arcs, order, true);
+    std::vector<NeedGroup> groups;
+    for (const std::vector<std::uint32_t>& component : strongly_connected(hard)) {
+        NeedGroup& group = groups.emplace_back();
+        group.broken = is_cycle(hard, component);
+        group.members.reserve(component.size());
+        for (const std::uint32_t at : component) {
+            group.members.push_back(members[order[at]]);
+        }
+        std::ranges::stable_sort(group.members, {},
+                                 [](NeedNode node) { return typing_rank(node.kind); });
+    }
+    return groups;
+}
+
 // Numbers the node and puts it on both stacks.
-void enter(NeedSearch& search, NeedNode node, std::vector<NeedNode> arcs) {
+void enter(NeedSearch& search, NeedNode node, std::vector<NeedArc> arcs) {
     const auto number = static_cast<std::uint32_t>(search.nodes.size());
     search.numbers.emplace(node, number);
     search.nodes.push_back(node);
@@ -204,13 +293,13 @@ void Walker::resolve_lengths() {
     require_needs(roots);
 }
 
-std::vector<NeedNode> Walker::arcs_of(NeedNode node) {
-    std::vector<NeedNode> arcs;
+std::vector<NeedArc> Walker::arcs_of(NeedNode node) {
+    std::vector<NeedArc> arcs;
     needs_.arcs(node, arcs);
     // And what typing has shown that it needs.
     for (auto arc = learned_.get().lower_bound({node, NeedNode{}});
          arc != learned_.get().end() && arc->first == node; ++arc) {
-        arcs.push_back(arc->second);
+        arcs.push_back(NeedArc{.to = arc->second});
     }
     return arcs;
 }
@@ -224,6 +313,7 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
     Context& context = context_;
     context.early.types.clear();
     context.early.defaults.clear();
+    context.early.values.clear();
 
     NeedSearch search;
     for (const NeedNode root : roots) {
@@ -234,7 +324,7 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
             const std::uint32_t at = search.path.back();
             NeedSearch::Reached& top = search.reached[at];
             if (top.next < top.arcs.size()) {
-                const NeedNode needed = top.arcs[top.next++];
+                const NeedNode needed = top.arcs[top.next++].to;
                 if (typed_.contains(needed)) {
                     continue;
                 }
@@ -256,14 +346,15 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
 bool Walker::type_component(NeedSearch& search, std::uint32_t at) {
     const auto first = std::ranges::lower_bound(search.open, at);
     std::vector<NeedNode> members;
+    std::vector<const std::vector<NeedArc>*> arcs;
     for (auto member = first; member != search.open.end(); ++member) {
         members.push_back(search.nodes[*member]);
+        arcs.push_back(&search.reached[*member].arcs);
     }
-    std::vector<NeedNode>& arcs = search.reached[at].arcs;
-    const bool cyclic = members.size() > 1 || std::ranges::contains(arcs, search.nodes[at]);
-    const std::vector<NeedNode> missed = process_component(members, cyclic);
+    const std::vector<NeedNode> missed = process_component(typing_order(context_, members, arcs));
     if (!missed.empty()) {
-        std::ranges::copy(missed, std::back_inserter(arcs));
+        std::ranges::transform(missed, std::back_inserter(search.reached[at].arcs),
+                               [](NeedNode node) { return NeedArc{.to = node}; });
         return false;
     }
     search.open.erase(first, search.open.end());
@@ -271,46 +362,78 @@ bool Walker::type_component(NeedSearch& search, std::uint32_t at) {
 }
 
 // R12: a cycle of constants is NX0701 once, at the initializer of the first constant on it in
-// diagnostic order; a cycle of lengths with no constant, at its first length. Its constants have
-// no value, and one without annotation has no type, so that nothing else says it. A cycle of
-// defaults alone is none: a default is evaluated only where a constant reads it.
+// diagnostic order; a cycle of lengths with no constant, at its first length. Here are the cycles
+// of what typing needs: their constants have no value, and one without annotation has no type, so
+// that nothing else says it. A cycle of values is one only where the evaluation reads it, which
+// reports it. A cycle of defaults alone is none: a default is evaluated only where a constant reads
+// it.
 //
-// Where the typing read what was not typed and is not of the component, it gives that, and what it
+// Where the typing read what was not typed and is not of a broken group, it gives that, and what it
 // wrote is forgotten: the component is to be typed again.
-std::vector<NeedNode> Walker::process_component(std::span<const NeedNode> members, bool cyclic) {
+std::vector<NeedNode> Walker::process_component(std::span<const NeedGroup> groups) {
     Context& context = context_;
     context.written.expressions.clear();
     context.written.types.clear();
     context.written.defaults.clear();
     std::vector<NeedNode> missed;
-    const CyclePlaces places = cycle_places(context, members, cyclic);
-    const bool broken = places.constant || places.length;
+    std::vector<NeedNode> members;
     // A read of one of a cycle by another shows no need that is not known.
     std::set<NeedNode> cycle;
-    if (cyclic) {
-        cycle.insert(members.begin(), members.end());
+    for (const NeedGroup& group : groups) {
+        members.insert(members.end(), group.members.begin(), group.members.end());
+        if (group.broken) {
+            cycle.insert(group.members.begin(), group.members.end());
+        }
     }
-    report_cycle(context, places);
-    if (broken) {
-        declare_broken(members, cycle, missed);
-    }
-    // The lengths first, whose types the others are checked against.
-    for (const NeedKind kind :
-         {NeedKind::length_unit, NeedKind::constant, NeedKind::field_default}) {
-        for (const NeedNode node : members) {
-            if (node.kind == kind) {
-                type_node(node, !broken);
-                note_missed(node, cycle, missed);
+    // A cycle of lengths and defaults alone is said at a constant of the component where it has
+    // one: that constant is what reads them.
+    std::optional<CyclePlace> reader = cycle_places(context, members, true).constant;
+    for (const NeedGroup& group : groups) {
+        if (group.broken) {
+            CyclePlaces places = cycle_places(context, group.members, true);
+            if (!places.constant && places.length) {
+                places.constant = std::exchange(reader, std::nullopt);
             }
+            report_cycle(context, places);
+            declare_broken(group.members, cycle, missed);
+        }
+        for (const NeedNode node : group.members) {
+            type_node(node, !group.broken);
+            note_missed(node, cycle, missed);
         }
     }
     if (missed.empty()) {
-        finish_nodes(members);
+        evaluate_constants(members, cycle, missed);
+    }
+    if (missed.empty()) {
+        typed_.insert(members.begin(), members.end());
     } else {
         forget(members);
         missed_ = true;  // and the try is dropped, with all that it reported
     }
     return missed;
+}
+
+// Each when it is first read, or else here, in diagnostic order.
+void Walker::evaluate_constants(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
+                                std::vector<NeedNode>& missed) {
+    std::vector<CyclePlace> constants;
+    for (const NeedNode node : members) {
+        const std::optional<CyclePlace> place =
+            node.kind == NeedKind::constant ? cycle_place(context_, node) : std::nullopt;
+        if (place) {
+            constants.push_back(*place);
+        }
+    }
+    std::ranges::sort(constants, comes_before);
+    set_pending(members, false);
+    for (const CyclePlace& constant : constants) {
+        evaluator_.force(SymbolId{.index = constant.node.id});
+        note_missed(constant.node, cycle, missed);
+    }
+    if (!missed.empty()) {
+        set_pending(members, true);
+    }
 }
 
 void Walker::declare_broken(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
@@ -337,29 +460,36 @@ void Walker::type_node(NeedNode node, bool evaluated) {
         resolve_unit(context, context.units[node.id]);
     } else if (node.kind == NeedKind::constant) {
         check_constant(SymbolId{.index = node.id}, evaluated);
+    } else if (node.kind == NeedKind::constant_type) {
+        const auto site = constant_site(context, SymbolId{.index = node.id});
+        if (site && site->annotation) {
+            context.declared.symbols[node.id] =
+                type_of_written(context, site->module, *site->annotation, Placement::other);
+        }
     } else if (const auto site = default_site(context, SymbolId{.index = node.id})) {
         check_field_default(site->module, site->member, site->value);
     }
 }
 
-void Walker::finish_nodes(std::span<const NeedNode> members) {
+void Walker::set_pending(std::span<const NeedNode> members, bool pending) {
     Context& context = context_;
+    const auto count = [pending](std::uint32_t& left) { pending ? ++left : --left; };
     for (const NeedNode node : members) {
-        typed_.insert(node);
         switch (node.kind) {
             case NeedKind::constant:
-                --context.early.pending[node.id];
+                count(context.early.pending[node.id]);
                 break;
             case NeedKind::field_default:
-                context.early.unchecked[node.id] = false;
+                context.early.unchecked[node.id] = pending;
                 break;
             case NeedKind::length_unit:
                 if (const auto& owner = context.units[node.id].owner) {
-                    --context.early.pending[owner->index];
+                    count(context.early.pending[owner->index]);
                 }
                 break;
+            case NeedKind::constant_type:
             case NeedKind::default_range:
-                break;  // which types nothing
+                break;  // which type no constant and no default
         }
     }
 }
@@ -385,6 +515,9 @@ void Walker::forget(std::span<const NeedNode> members) {
         if (node.kind == NeedKind::constant) {
             context.declared.symbols[node.id].reset();
             evaluator_.forget(SymbolId{.index = node.id});
+        } else if (node.kind == NeedKind::constant_type &&
+                   !typed_.contains(NeedNode{.kind = NeedKind::constant, .id = node.id})) {
+            context.declared.symbols[node.id].reset();
         }
     }
 }
@@ -404,8 +537,19 @@ void Walker::note_missed(NeedNode reader, const std::set<NeedNode>& cycle,
     for (const SymbolId symbol : early.defaults) {
         read.push_back(NeedNode{.kind = NeedKind::field_default, .id = symbol.index});
     }
+    // What led an evaluation to such a read needs what it read, from the next try on.
+    const auto node_of = [&context](SymbolId symbol) {
+        const bool field =
+            names::symbol(context.resolution, symbol).kind == names::SymbolKind::field;
+        return NeedNode{.kind = field ? NeedKind::field_default : NeedKind::constant,
+                        .id = symbol.index};
+    };
+    for (const auto& [from, to] : early.values) {
+        learned_.get().emplace(node_of(from), node_of(to));
+    }
     early.types.clear();
     early.defaults.clear();
+    early.values.clear();
     for (const NeedNode node : read) {
         // One that is typed already was not missed. The next try has the arc from the start.
         if (!typed_.contains(node) && !cycle.contains(node)) {
@@ -450,8 +594,8 @@ void Walker::check_constant(SymbolId constant, bool evaluated) {
     }
     check_handling(context_, site->module, FnBody{site->init});
     const bool sound = evaluated && reports == context.reports.size();
-    evaluator_.define(constant, site->module, sound ? std::optional{site->init} : std::nullopt,
-                      declared.value_or(of(TypeKind::error)));
+    evaluator_.declare(constant, site->module, sound ? std::optional{site->init} : std::nullopt,
+                       declared.value_or(of(TypeKind::error)));
 }
 
 std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, ExprId length,

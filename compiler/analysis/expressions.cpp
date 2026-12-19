@@ -368,24 +368,11 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             hand_off(segment, HandoffReason::generic_impl_member);
             return of(TypeKind::handed_off);
         } else if (deferred_reason(segment) == names::DeferReason::library_member) {
-            const std::optional<TypeRef> type = library_type(*before);
-            if (type && kind_of(*type) != TypeKind::error) {
-                missing_member(*type, segment);
-            }
+            missing_library_member(*before, segment);
         }
         break;
     }
     return of(TypeKind::error);
-}
-
-std::optional<TypeRef> Walker::library_type(names::SymbolId type) {
-    const Context& context = context_;
-    const names::Symbol& named = names::symbol(context.resolution, type);
-    if (named.kind == SymbolKind::type_alias) {
-        return declared_type(context, type);
-    }
-    const auto shape = std::ranges::find(kBuiltinShapes, named.name, &BuiltinShape::name);
-    return shape == kBuiltinShapes.end() ? std::nullopt : std::optional{of(shape->kind)};
 }
 
 }  // namespace nex::analysis::detail

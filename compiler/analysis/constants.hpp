@@ -43,13 +43,18 @@ public:
     // through constants and fields.
     [[nodiscard]] bool left_open() const noexcept { return left_open_; }
 
-    // Evaluates and keeps the value of a module constant or of a const of a block, whose
-    // initializer init is; none where it is not to be evaluated.
-    void define(names::SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
-                TypeRef expected);
+    // Says what gives a module constant or a const of a block its value: init, or nothing where it
+    // is not to be evaluated. It is evaluated when it is first read, or forced.
+    void declare(names::SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
+                 TypeRef expected);
+    // Evaluates what a constant is declared with, where that is not done. One that reads itself on
+    // the way is in a cycle: NX0701.
+    void force(names::SymbolId constant);
     // Drops what is known of the value of a constant or a default, to evaluate it again.
     void forget(names::SymbolId symbol) noexcept;
-    [[nodiscard]] std::optional<ValueId> value_of(names::SymbolId constant) const noexcept;
+    // The value of a constant, which is evaluated here if it is not yet. Not while another
+    // evaluation is under way.
+    [[nodiscard]] std::optional<ValueId> value_of(names::SymbolId constant);
 
     // The value of an integer that fits u64.
     [[nodiscard]] std::optional<std::uint64_t> as_unsigned(ValueId value) const noexcept;
@@ -85,21 +90,38 @@ private:
     // monostate: a string, which no operator takes.
     using Value = std::variant<std::monostate, ExactInteger, double, bool, Elements, Fields, Case>;
 
-    // An expression that is being evaluated. step counts what is done of it. field is set for the
-    // default of a field, whose value it defines.
+    // An expression that is being evaluated. step counts what is done of it. defines is set for the
+    // initializer of a constant and for the default of a field, whose value it gives.
     struct Frame {
         names::ModuleId module;
         ExprId expr;
         std::uint32_t step{};
-        std::optional<names::SymbolId> field = std::nullopt;
+        std::optional<names::SymbolId> defines = std::nullopt;
     };
     enum class State : std::uint8_t { untried, evaluating, done };
+
+    // The initializer of a constant and the type that its value has.
+    struct Definition {
+        names::ModuleId module;
+        ExprId init;
+        TypeRef expected;
+    };
 
     struct Slot {
         std::optional<ValueId> value;
         State state{State::untried};
         bool left_open{};  // there is no value because it reads what is handed off
+        std::optional<Definition> definition = std::nullopt;  // of a constant
     };
+
+    // Evaluates from root on. False: it failed, and what was being defined has no value.
+    [[nodiscard]] bool run(const Frame& root);
+    // Whether the value is of the kind that is expected, where that is a bool or an integer.
+    [[nodiscard]] bool is_of(ValueId value, TypeRef expected) const noexcept;
+    // Keeps as missed what an evaluation reads before it is typed, and what led it there.
+    void note_early(names::SymbolId read);
+    // NX0701 where a value is read that is being evaluated: the frames from its own on are a cycle.
+    void in_cycle(names::SymbolId read);
 
     void step(const Frame& frame);
     void literal(const Frame& frame, const Literal& node);

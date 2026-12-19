@@ -500,6 +500,30 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                           HandoffReason::generic_impl_member}));
 }
 
+// R13 for a built-in type that takes type arguments, which its bare name does not give: the name
+// stands for it, as a value, as a callee and as a pattern.
+TEST(AnalysisAggregates, AMissingMemberOfABareTypeName) {
+    for (const std::string_view name : {"View", "ViewMut", "Buffer", "Option", "Result"}) {
+        SCOPED_TRACE(name);
+        for (const std::string_view use :
+             {"_ = {0}.missing", "_ = {0}.missing()", "_ = {0}.missing(1)",
+              "let e: E = .bad\nmatch e {{ {0}.missing => {{}}, _ => {{}} }}",
+              "let e: E = .bad\nmatch e {{ {0}.missing(x) => {{}}, _ => {{}} }}"}) {
+            SCOPED_TRACE(use);
+            EXPECT_EQ(codes_in_body(kDecls, std::vformat(use, std::make_format_args(name))),
+                      std::vector<std::string>{"NX0301"});
+        }
+    }
+    // Once for each type and name, and each type name is its own type.
+    EXPECT_EQ(codes_in_body(kDecls, "_ = View.missing\n_ = View.missing()"),
+              std::vector<std::string>{"NX0301"});
+    EXPECT_EQ(codes_in_body(kDecls, "_ = View.missing\n_ = ViewMut.missing"),
+              (std::vector<std::string>{"NX0301", "NX0301"}));
+    EXPECT_EQ(codes_in_body("type V = View<u8>\nenum E { bad }\n",
+                            "_ = V.missing\nlet e: E = .bad\nmatch e { V.other => {}, _ => {} }"),
+              (std::vector<std::string>{"NX0301", "NX0301"}));
+}
+
 // A constraint that names no interface is left to slice 6.
 TEST(AnalysisAggregates, AConstraintThatIsNoInterfaceIsHandedOff) {
     const Typed typed =

@@ -635,6 +635,65 @@ TEST(AnalysisConstants, AndAndOrShortCircuit) {
     });
 }
 
+// A default is a constant only where the evaluation reads its field: one that nothing reads closes
+// no cycle, whatever it names.
+TEST(AnalysisConstants, ADefaultThatIsNotReadIsNoCycle) {
+    const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
+    expect_in_every_order(
+        {"struct S { x: usize = n, y: usize }", "const n: usize = S { y: 1 }.y"},
+        "comptime assert(n == 1)\n", clean);
+    expect_in_every_order({"struct S { x: usize = n, y: usize }", "const n = S { y: 1 }.y"},
+                          "comptime assert(n == 1)\n", clean);
+    expect_in_every_order({"struct S { x: usize = n, y: usize }", "const s = S { y: 2 }",
+                           "const n: usize = s.y"},
+                          "comptime assert(n == 2)\n", clean);
+    expect_in_every_order({"struct S { x: usize = n, y: usize }",
+                           "const n: usize = S { y: 1 }.y", "struct T { a: [u8; n] }"},
+                          "fn f(t: T) {\n    let v: [u8; 1] = t.a\n}\n", clean);
+    // The default that is not read needs the type that holds the length that reads the constant.
+    expect_in_every_order({"const k: usize = S { y: 3 }.y", "struct S { x: usize = z.len, y: usize }",
+                           "const z: [u8; k] = [0, 0, 0]"},
+                          "comptime assert(z.len == 3)\n", clean);
+    // One that is read is in the cycle.
+    expect_in_every_order({"struct S { x: usize = n, y: usize }", "const n: usize = S { y: 1 }.x"},
+                          "", [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", line_of(lines, "const n"));
+                          });
+    // Read by the evaluation of a length, through constants: at the constant whose value reads it.
+    expect_in_every_order(
+        {"struct T { n: usize = S { b: [] }.b.len, m: u8 }", "const k = T { m: 0 }",
+         "const j: usize = k.n", "struct S { b: [u8; j] }"},
+        "", [](std::span<const std::string_view> lines) {
+            return one_in_main("NX0701", line_of(lines, "const j"));
+        });
+}
+
+// The operand that && or || skips is typed and is a constant form, but it is not evaluated, so
+// naming a constant there closes no cycle. A type that needs itself is one all the same.
+TEST(AnalysisConstants, ASkippedOperandIsNoCycle) {
+    const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
+    const auto first = [](std::span<const std::string_view>) { return one_in_main("NX0701", 1); };
+    expect_in_every_order({"const n: bool = true || n"}, "comptime assert(n)\n", clean);
+    expect_in_every_order({"const n: bool = false && n"}, "comptime assert(!n)\n", clean);
+    expect_in_every_order({"const a: bool = true || b", "const b: bool = false && a"},
+                          "comptime assert(a && !b)\n", clean);
+    // What decides is a value, not a literal.
+    expect_in_every_order({"const c: bool = true", "const n: bool = c || n"},
+                          "comptime assert(n)\n", clean);
+    // An operand that is evaluated is in the cycle.
+    expect_in_every_order({"const n: bool = false || n"}, "comptime assert(n)\n", first);
+    expect_in_every_order({"const n: bool = true && n"}, "", first);
+    expect_in_every_order({"const a: bool = false || b", "const b: bool = true && a"}, "", first);
+    // Two cycles through one constant are reported once.
+    expect_in_every_order({"const a: usize = b + c", "const b: usize = a", "const c: usize = a"}, "",
+                          [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", std::min(line_of(lines, "const a"),
+                                                                    line_of(lines, "const b")));
+                          });
+    // The type of a constant with no annotation needs its initializer, skipped or not.
+    expect_in_every_order({"const n = true || n"}, "", first);
+}
+
 // A constant index is a literal or the name of a const: a field of the same name is none.
 TEST(AnalysisConstants, AFieldIsNoConstantIndex) {
     expect_rows({

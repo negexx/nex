@@ -129,7 +129,22 @@ Evaluator::Evaluator(Context& context)
     : context_{context}, slots_(context.resolution.get().symbols.size()) {}
 
 std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, TypeRef expected) {
-    root_ = Frame{.module = module, .expr = expr};
+    if (!run(Frame{.module = module, .expr = expr})) {
+        return std::nullopt;
+    }
+    const ValueId value = results_.back();
+    return is_of(value, expected) ? std::optional{value} : std::nullopt;
+}
+
+// A value of another kind is a mistake that typing reports.
+bool Evaluator::is_of(ValueId value, TypeRef expected) const noexcept {
+    const TypeKind kind = kind_of(expected);
+    return (kind != TypeKind::boolean || std::holds_alternative<bool>(get(value))) &&
+           (!is_integer(kind) || std::holds_alternative<ExactInteger>(get(value)));
+}
+
+bool Evaluator::run(const Frame& root) {
+    root_ = root;
     frames_.assign(1, root_);
     results_.clear();
     failed_ = false;
@@ -138,38 +153,55 @@ std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, 
         const Frame frame = frames_.back();
         step(frame);
     }
-    if (failed_) {
-        // A default that was on the way has no value, and is not reported again.
-        for (const Frame& frame : frames_) {
-            if (frame.field) {
-                slots_[frame.field->index] =
-                    Slot{.value = std::nullopt, .state = State::done, .left_open = left_open_};
-            }
+    if (!failed_) {
+        return true;
+    }
+    // What was on the way has no value, and is not reported again.
+    for (const Frame& frame : frames_) {
+        if (frame.defines) {
+            slots_[frame.defines->index] =
+                Slot{.value = std::nullopt, .state = State::done, .left_open = left_open_};
         }
-        return std::nullopt;
     }
-    const ValueId value = results_.back();
-    const TypeKind kind = kind_of(expected);
-    if ((kind == TypeKind::boolean && !std::holds_alternative<bool>(get(value))) ||
-        (is_integer(kind) && !std::holds_alternative<ExactInteger>(get(value)))) {
-        return std::nullopt;  // a mistake that typing reports
-    }
-    return value;
+    return false;
 }
 
-void Evaluator::define(SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
-                       TypeRef expected) {
-    const std::optional<ValueId> value =
-        init ? evaluate(module, *init, expected) : std::optional<ValueId>{};
-    slots_[constant.index] =
-        Slot{.value = value, .state = State::done, .left_open = init && left_open_};
+void Evaluator::declare(SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
+                        TypeRef expected) {
+    Slot slot;
+    if (init) {
+        slot.definition = Definition{.module = module, .init = *init, .expected = expected};
+    } else {
+        slot.state = State::done;
+    }
+    slots_[constant.index] = slot;
+}
+
+void Evaluator::force(SymbolId constant) {
+    Slot& slot = slots_[constant.index];
+    if (slot.state != State::untried || !slot.definition) {
+        return;
+    }
+    const Definition at = *slot.definition;
+    slot.state = State::evaluating;
+    // A failure leaves no value, and is said where it happened.
+    static_cast<void>(run(Frame{.module = at.module, .expr = at.init, .defines = constant}));
 }
 
 void Evaluator::forget(SymbolId symbol) noexcept { slots_[symbol.index] = Slot{}; }
 
 // A field has a slot too, for its default: it is no constant.
-std::optional<ValueId> Evaluator::value_of(SymbolId constant) const noexcept {
-    return names_constant(constant) ? slots_[constant.index].value : std::nullopt;
+std::optional<ValueId> Evaluator::value_of(SymbolId constant) {
+    if (!names_constant(constant)) {
+        return std::nullopt;
+    }
+    force(constant);
+    const Slot& slot = slots_[constant.index];
+    Context& context = context_;
+    if (slot.state == State::untried && context.early.pending[constant.index] != 0) {
+        context.early.types.push_back(constant);  // typed first in the next try
+    }
+    return slot.value;
 }
 
 bool Evaluator::names_constant(SymbolId symbol) const noexcept {
@@ -645,12 +677,71 @@ std::optional<ValueId> Evaluator::named_value(const Target& target) {
         not_constant();
         return std::nullopt;
     }
-    const std::optional<ValueId> value = value_of(*target.symbol);
-    if (!value) {
-        left_open_ = slots_[target.symbol->index].left_open;
+    Slot& slot = slots_[target.symbol->index];
+    if (slot.state == State::evaluating) {
+        in_cycle(*target.symbol);
+        return std::nullopt;
+    }
+    if (slot.state == State::untried) {
+        if (const std::optional<Definition> at = slot.definition) {
+            slot.state = State::evaluating;  // first, and then what reads it looks again
+            frames_.push_back(
+                Frame{.module = at->module, .expr = at->init, .defines = target.symbol});
+            return std::nullopt;
+        }
+        if (context.early.pending[target.symbol->index] != 0) {
+            note_early(*target.symbol);
+        }
+        fail();
+        return std::nullopt;
+    }
+    if (!slot.value) {
+        left_open_ = slot.left_open;
         fail();
     }
-    return value;
+    return slot.value;
+}
+
+void Evaluator::note_early(SymbolId read) {
+    Context& context = context_;
+    (names_constant(read) ? context.early.types : context.early.defaults).push_back(read);
+    std::optional<SymbolId> reader;
+    for (const Frame& frame : frames_) {
+        if (!frame.defines) {
+            continue;
+        }
+        if (reader) {
+            context.early.values.emplace_back(*reader, *frame.defines);
+        }
+        reader = frame.defines;
+    }
+    if (reader) {
+        context.early.values.emplace_back(*reader, read);
+    }
+}
+
+// R12: the first constant of the cycle in diagnostic order says it. A cycle of defaults alone is
+// none of constants, and what reads it is what is not constant.
+void Evaluator::in_cycle(SymbolId read) {
+    const Context& context = context_;
+    const auto first = std::ranges::find(frames_, std::optional{read}, &Frame::defines);
+    const Frame* found = nullptr;
+    const auto place = [this](const Frame& frame) {
+        return std::pair{frame.module.index, span_of(frame.module, frame.expr).begin};
+    };
+    for (const Frame& frame : std::ranges::subrange{first, frames_.end()}) {
+        if (frame.defines && names_constant(*frame.defines) &&
+            (found == nullptr || place(frame) < place(*found))) {
+            found = &frame;
+        }
+    }
+    if (found == nullptr) {
+        not_constant();
+        return;
+    }
+    report(found->module, kNotConstant, span_of(found->module, found->expr),
+           std::format("`{}` is in a cycle of constants",
+                       names::symbol(context.resolution, *found->defines).name));
 }
 
 std::optional<ValueId> Evaluator::member_value(ValueId base, const std::optional<Target>& target) {
@@ -682,13 +773,13 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
     }
     const Context& context = context_;
     if (context.early.unchecked[field.index]) {
-        context.early.defaults.push_back(field);  // typed first in the next try
+        note_early(field);  // typed first in the next try
         fail();
         return std::nullopt;
     }
     const Slot& slot = slots_[field.index];
     if (slot.state == State::evaluating) {
-        not_constant();
+        in_cycle(field);
         return std::nullopt;
     }
     const names::Symbol& named = names::symbol(context.resolution, field);
@@ -709,7 +800,7 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
     Context& writable = context_;
     writable.written.defaults.push_back(field);
     slots_[field.index].state = State::evaluating;
-    frames_.push_back(Frame{.module = *home, .expr = *initial, .field = field});
+    frames_.push_back(Frame{.module = *home, .expr = *initial, .defines = field});
     return std::nullopt;
 }
 
@@ -873,8 +964,8 @@ void Evaluator::await(std::span<const ExprId> children) {
     }
 }
 
-// A value of f32 is rounded to it. The value of the default of a field is kept for the field, and
-// the frame that reads it then looks again.
+// A value of f32 is rounded to it. The value of a constant or of the default of a field is kept for
+// it, and the frame that reads it then looks again.
 void Evaluator::finish(const Frame& frame, ValueId value, std::size_t children) {
     if (const auto* number = std::get_if<double>(&get(value));
         number != nullptr && kind_of(type_of(frame)) == TypeKind::f32 &&
@@ -883,8 +974,13 @@ void Evaluator::finish(const Frame& frame, ValueId value, std::size_t children) 
     }
     results_.resize(results_.size() - children);
     frames_.pop_back();
-    if (frame.field) {
-        slots_[frame.field->index] = Slot{.value = value, .state = State::done};
+    if (frame.defines) {
+        Slot& slot = slots_[frame.defines->index];
+        std::optional<ValueId> kept = value;
+        if (slot.definition && !is_of(value, slot.definition->expected)) {
+            kept.reset();  // a mistake that typing reports
+        }
+        slot = Slot{.value = kept, .state = State::done};
         return;
     }
     results_.push_back(value);
@@ -899,8 +995,14 @@ ValueId Evaluator::add(Value value) {
     return ValueId{.index = static_cast<std::uint32_t>(values_.size() - 1)};
 }
 
+// Said at the initializer of the constant that is being evaluated, or else at what was asked for.
 void Evaluator::not_constant() {
-    report(root_.module, kNotConstant, span_of(root_.module, root_.expr),
+    const auto reversed = frames_ | std::views::reverse;
+    const auto found = std::ranges::find_if(reversed, [this](const Frame& frame) {
+        return frame.defines && names_constant(*frame.defines);
+    });
+    const Frame& at = found == reversed.end() ? root_ : *found;
+    report(at.module, kNotConstant, span_of(at.module, at.expr),
            "this is not a compile-time constant");
 }
 
