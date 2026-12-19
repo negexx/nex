@@ -44,6 +44,7 @@ namespace {
     // getenv is deprecated under cl, and the warning set makes that an error.
     char* raw = nullptr;
     std::size_t size = 0;
+    // NOLINTNEXTLINE(misc-include-cleaner): its only header, <stdlib.h>, is rejected as deprecated
     if (_dupenv_s(&raw, &size, name) != 0 || raw == nullptr) {
         return {};
     }
