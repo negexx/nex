@@ -737,6 +737,7 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
             result = array_type(context, module, *array, placement);
         }
         typed[step.type.index] = result;
+        context.written.types.emplace_back(module, step.type);
     }
     return typed[type.index].value_or(context.result.types.of(TypeKind::error));
 }

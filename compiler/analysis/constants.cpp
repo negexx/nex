@@ -156,6 +156,8 @@ void Evaluator::define(SymbolId constant, std::optional<ValueId> value) {
     slots_[constant.index] = Slot{.value = value, .state = State::done};
 }
 
+void Evaluator::forget(SymbolId symbol) noexcept { slots_[symbol.index] = Slot{}; }
+
 // A field has a slot too, for its default: it is no constant.
 std::optional<ValueId> Evaluator::value_of(SymbolId constant) const noexcept {
     return names_constant(constant) ? slots_[constant.index].value : std::nullopt;
@@ -680,6 +682,8 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
         }
         return slot.value;
     }
+    Context& writable = context_;
+    writable.written.defaults.push_back(field);
     slots_[field.index].state = State::evaluating;
     frames_.push_back(
         Frame{.module = *named.module, .expr = *declared->default_value, .field = field});

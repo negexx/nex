@@ -747,6 +747,60 @@ TEST(AnalysisConstants, WhatIsNoConstantIsCheckedTheSameInEveryOrder) {
     }
 }
 
+// The lines of a program whose lengths each show a need that only typing sees, once the one before
+// it is typed: a constant reads its own enum's payload, and the next one a field that its length
+// waits for. With wrong, the last payload has one element too many.
+[[nodiscard]] std::vector<std::string> missed_chain(std::size_t links, bool wrong) {
+    std::vector<std::string> lines;
+    for (std::size_t at = 1; at < links; ++at) {
+        lines.push_back(std::format("struct T{} {{ e: [E{}; d{}.len] }}", at, at + 1, at));
+    }
+    lines.push_back(std::format("struct Z {{ a: [u8; d{}.len] }}", links));
+    lines.emplace_back("const d1 = [E1.z, .one([0, 0])]");
+    for (std::size_t at = 1; at < links; ++at) {
+        lines.push_back(
+            std::format("const d{0} = [T{1} {{ e: [E{0}.z, E{0}.z] }}.e[0], .one([0, {2}0])]",
+                        at + 1, at, wrong && at + 1 == links ? "0, " : ""));
+    }
+    for (std::size_t at = 1; at <= links; ++at) {
+        lines.push_back(std::format("enum E{} {{ z, one([u8; two]) }}", at));
+    }
+    lines.emplace_back("const two: usize = 2");
+    return lines;
+}
+
+[[nodiscard]] std::string joined(std::span<const std::string> lines) {
+    std::string text;
+    for (const std::string& line : lines) {
+        text += line;
+        text += '\n';
+    }
+    return text;
+}
+
+// A missed need costs what the item that missed it costs: a long chain of them is checked in time.
+TEST(AnalysisConstants, ALongChainOfMissedNeedsIsChecked) {
+    EXPECT_EQ(type_errors(joined(missed_chain(1'000, false))), std::vector<Reported>{});
+    const std::vector<std::string> wrong = missed_chain(1'000, true);
+    const auto last = std::ranges::find_if(
+        wrong, [](const std::string& line) { return line.starts_with("const d1000 "); });
+    EXPECT_EQ(type_errors(joined(wrong)),
+              one_in_main("NX0401", static_cast<std::uint64_t>(last - wrong.begin()) + 1));
+}
+
+// The short chain, as written and from the last line to the first.
+TEST(AnalysisConstants, MissedNeedsAreFoundInAnyOrder) {
+    std::vector<std::string> lines = missed_chain(4, false);
+    for (int turn = 0; turn < 2; ++turn) {
+        for (std::size_t first = 0; first < lines.size(); ++first) {
+            std::ranges::rotate(lines, lines.begin() + 1);
+            SCOPED_TRACE(joined(lines));
+            ASSERT_EQ(type_errors(joined(lines)), std::vector<Reported>{});
+        }
+        std::ranges::reverse(lines);
+    }
+}
+
 // A literal costs what it writes, however many defaults it leaves to be.
 TEST(AnalysisConstants, ManyDefaultsThatLiteralsLeaveAreCheap) {
     constexpr std::size_t kLength = 6'000;

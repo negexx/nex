@@ -82,6 +82,14 @@ struct EarlyReads {
     std::vector<names::SymbolId> defaults;  // read while unchecked
 };
 
+// What the typing of a component of the needs writes, so that it can be typed again where it read
+// what was not typed yet (requirements.cpp).
+struct Written {
+    std::vector<std::pair<names::ModuleId, ExprId>> expressions;  // that have a type
+    std::vector<std::pair<names::ModuleId, TypeId>> types;        // written types that have one
+    std::vector<names::SymbolId> defaults;                        // fields that are evaluated
+};
+
 // It refers to the map, the package and the resolution, which must outlive it.
 struct Context {
     std::reference_wrapper<const SourceMap> map;
@@ -105,6 +113,7 @@ struct Context {
     // The first length that has no value: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length{};
     mutable EarlyReads early{};  // a read of a const Context notes itself
+    Written written{};
 };
 
 // Notes a read of the type of the symbol.

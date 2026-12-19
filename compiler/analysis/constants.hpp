@@ -40,6 +40,8 @@ public:
                                                   TypeRef expected);
     // The value of a module constant or of a const of a block, once it is evaluated.
     void define(names::SymbolId constant, std::optional<ValueId> value);
+    // Drops what is known of the value of a constant or a default, to evaluate it again.
+    void forget(names::SymbolId symbol) noexcept;
     [[nodiscard]] std::optional<ValueId> value_of(names::SymbolId constant) const noexcept;
 
     // The value of an integer that fits u64.

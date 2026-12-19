@@ -15,7 +15,6 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
-#include "analysis/components.hpp"
 #include "analysis/constants.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/needs.hpp"
@@ -427,12 +426,17 @@ private:
     // Constants and lengths, in the order that they need each other (requirements.cpp).
     // Notes that no constant and no default is typed yet.
     void await_constants();
-    // What the reader read before it was typed it needs, unless they are typed as one cycle.
-    void note_missed(NeedNode reader, const std::set<NeedNode>& cycle);
+    // Adds to missed what the reader read before it was typed, and needs for that.
+    void note_missed(NeedNode reader, const std::set<NeedNode>& cycle,
+                     std::vector<NeedNode>& missed);
     // Types and evaluates what the nodes need, and they, where no one has yet.
     void require_needs(std::span<const NeedNode> roots);
-    void process_component(const Graph& graph, std::span<const std::uint32_t> component,
-                           std::span<const NeedNode> nodes);
+    [[nodiscard]] std::vector<NeedNode> process_component(std::span<const NeedNode> members,
+                                                          bool cyclic);
+    // Notes that the nodes are typed.
+    void finish_nodes(std::span<const NeedNode> members);
+    // Undoes enough of what typing the nodes wrote that they can be typed again.
+    void forget(std::span<const NeedNode> members);
     void check_constant(names::SymbolId constant, bool evaluated);
     // Puts the array lengths of an annotation that are not typed before the work; false where
     // there are none.
@@ -759,7 +763,6 @@ private:
     std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
     Evaluator evaluator_;
     Needs needs_;
-    std::set<NeedNode> done_;  // typed, or about to be
     std::set<NeedNode> typed_;
     std::reference_wrapper<Learned> learned_;
     bool missed_{};

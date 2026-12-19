@@ -328,6 +328,8 @@ TypeRef Walker::type_of(ExprId expr) {
 
 void Walker::set_type(ExprId expr, TypeRef type) {
     tables().expressions[expr.index] = ExprInfo{.type = type, .converted = std::nullopt};
+    Context& context = context_;
+    context.written.expressions.emplace_back(body_.module, expr);
 }
 
 std::optional<names::SymbolId> Walker::resolved(Span name) const noexcept {
