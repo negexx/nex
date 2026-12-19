@@ -7,6 +7,7 @@
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
 #include "names/declared_types.hpp"
+#include "names/generic_scope.hpp"
 #include "names/local_scopes.hpp"
 #include "names/pending.hpp"
 #include "names/resolution.hpp"

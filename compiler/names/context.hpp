@@ -69,6 +69,9 @@ struct KnownType {
 
 // The namespaces, the index of the declarations and what stage 5 leaves for the later ones. No map
 // or set here is iterated for output.
+// Module paths that stay where they are, so that a view of one stays valid.
+using ModulePaths = std::set<std::string, std::less<>>;
+
 struct Tables {
     std::map<DeclarationKey, SymbolId> declarations;
     std::vector<NameTable> module_names;  // by ModuleId::index
@@ -92,7 +95,7 @@ struct Tables {
     // The report that holds each missing name of a module, by its index in Context::reports.
     std::map<std::pair<ModuleId, Missing>, std::size_t> missing_reports;
     // The module paths that the missing names view: a path is joined from its segments.
-    std::set<std::string, std::less<>> module_paths;
+    ModulePaths module_paths;
 };
 
 struct Context {
@@ -139,8 +142,8 @@ void report(Context& context, ModuleId module, Diagnostic diagnostic,
             Placement placement = Placement::other);
 void report(Context& context, ModuleId module, const Pending& pending,
             Placement placement = Placement::other);
-// The path of a module as a stable view: the context keeps one copy of each path that it is given.
-[[nodiscard]] std::string_view keep_module_path(Context& context, std::string path);
+// The path of a module as a stable view: the store keeps one copy of each path that it is given.
+[[nodiscard]] std::string_view keep_module_path(ModulePaths& paths, std::string path);
 // NX0303 at the name of second, related at the name of first when first has one (a built-in has
 // none). second must have a name span.
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,

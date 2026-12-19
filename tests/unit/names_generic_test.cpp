@@ -70,7 +70,7 @@ constexpr std::array<std::string_view, 6> kGenericNames{
 
 // Both uses of the name and both members have the outcome that a generic parameter gives them.
 void expect_deferred_uses(const Checked& checked, std::string_view name, std::size_t parameters,
-                          const std::string& label) {
+                          std::string_view label) {
     // The declaration, the parameters, then the two uses in the body.
     const std::size_t first = parameters + 1;
     EXPECT_EQ(deferred_reason(checked, "main", name, first), DeferReason::generic_type) << label;

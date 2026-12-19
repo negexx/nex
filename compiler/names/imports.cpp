@@ -17,7 +17,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -110,7 +109,7 @@ struct Import {
                    .primary = whole,
                    .owner = {},
                    .subject = {},
-                   .text = keep_module_path(context, name)});
+                   .text = keep_module_path(context.tables->module_paths, name)});
     return std::nullopt;
 }
 
