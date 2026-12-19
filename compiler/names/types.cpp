@@ -28,13 +28,6 @@ namespace nex::names::detail {
 
 namespace {
 
-// The kinds of symbol that a type position may name.
-[[nodiscard]] constexpr bool is_type(SymbolKind kind) noexcept {
-    using enum SymbolKind;
-    return kind == struct_type || kind == enum_type || kind == type_alias || kind == interface ||
-           kind == builtin_type || kind == generic_param;
-}
-
 // Whether the name is a local, a parameter or a field that is visible by its bare name.
 [[nodiscard]] bool is_value(const Context& context, const ValueScope& values,
                             std::string_view name) {
@@ -57,14 +50,10 @@ namespace {
         return *generic;
     }
     if (const std::optional<SymbolId> binding = module_binding(context, module, text)) {
-        const Symbol& bound = symbol(context.result, *binding);
-        if (bound.kind != SymbolKind::import_binding) {
-            return *binding;
+        if (const std::optional<SymbolId> declaration = bound_declaration(context, *binding)) {
+            return *declaration;
         }
-        if (!bound.target) {
-            return std::unexpected{std::nullopt};
-        }
-        return *bound.target;
+        return std::unexpected{std::nullopt};
     }
     if (const std::optional<SymbolId> built_in = prelude(context, text, false)) {
         return *built_in;

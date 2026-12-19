@@ -12,6 +12,20 @@
 
 namespace nex::names::detail {
 
+// The symbols that a type position may name.
+[[nodiscard]] constexpr bool is_type(SymbolKind kind) noexcept {
+    using enum SymbolKind;
+    return kind == struct_type || kind == enum_type || kind == interface || kind == type_alias ||
+           kind == builtin_type || kind == generic_param;
+}
+
+static_assert(is_type(SymbolKind::type_alias) && !is_type(SymbolKind::module) &&
+              !is_type(SymbolKind::constraint));
+
+// What a binding of a module's namespace stands for: itself, or what an import binding leads to;
+// nullopt when that import failed.
+[[nodiscard]] std::optional<SymbolId> bound_declaration(const Context& context, SymbolId binding);
+
 // A symbol seen from a module: built-ins, the same module, or pub.
 [[nodiscard]] bool is_visible(const Context& context, SymbolId symbol, ModuleId from) noexcept;
 

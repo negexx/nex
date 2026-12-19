@@ -28,13 +28,6 @@ namespace {
 
 constexpr std::string_view kSelf{"self"};
 
-// A symbol that a type position may hold.
-[[nodiscard]] constexpr bool is_type(SymbolKind kind) noexcept {
-    using enum SymbolKind;
-    return kind == struct_type || kind == enum_type || kind == interface || kind == type_alias ||
-           kind == builtin_type || kind == generic_param;
-}
-
 // A symbol that is no value by itself: a type, a module or a constraint.
 [[nodiscard]] constexpr bool is_no_value(SymbolKind kind) noexcept {
     return is_type(kind) || kind == SymbolKind::module || kind == SymbolKind::constraint;
@@ -102,14 +95,10 @@ Outcome BodyWalker::first_name(Span name) {
         return visible_member(*member, name);
     }
     if (const std::optional<SymbolId> binding = module_binding(context, body_.module, text)) {
-        const Symbol& bound = symbol(context.result, *binding);
-        if (bound.kind != SymbolKind::import_binding) {
-            return Resolved{*binding};
+        if (const std::optional<SymbolId> declaration = bound_declaration(context, *binding)) {
+            return Resolved{*declaration};
         }
-        if (!bound.target) {
-            return Failed{};
-        }
-        return Resolved{*bound.target};
+        return Failed{};
     }
     if (const std::optional<SymbolId> built_in = prelude(context, text, body_.in_test)) {
         return Resolved{*built_in};

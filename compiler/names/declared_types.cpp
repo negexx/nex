@@ -256,8 +256,8 @@ struct Callable {
     const auto segments = tree(context, module).list(path.segments);
     std::optional<SymbolId> at =
         module_binding(context, module, spelling(context, segments.front()));
-    if (at && symbol(context.result, *at).kind == SymbolKind::import_binding) {
-        at = symbol(context.result, *at).target;
+    if (at) {
+        at = bound_declaration(context, *at);
     }
     for (const Span name : segments | std::views::drop(1)) {
         if (!at || symbol(context.result, *at).kind != SymbolKind::module) {
@@ -324,8 +324,7 @@ struct Constant {
     if (!binding) {
         return prelude(context, name, false);
     }
-    const Symbol& bound = symbol(context.result, *binding);
-    return bound.kind == SymbolKind::import_binding ? bound.target : binding;
+    return bound_declaration(context, *binding);
 }
 
 // The member of a value that the walk would resolve at a use from the module.
