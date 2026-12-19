@@ -123,6 +123,9 @@ With external linkage it was confirmed slower.
 Amended by the user on 18 December 2026: `parser.cpp` may also mark its six area
 includes `IWYU pragma: keep`, with the reason above them. They hold the member
 definitions and the file names nothing from them. Every check stays enabled.
+Amended by the user on 19 December 2026: `syntax.hpp` may mark its three
+`detail/syntax_*.hpp` includes `IWYU pragma: export`, so that users of the tree
+keep including `syntax.hpp` alone.
 Leave support, the reference, corpus and diagnostic codes untouched.
 
 - Use the same input paths, working directory and bytes for both executables.
