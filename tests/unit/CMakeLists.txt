@@ -78,12 +78,13 @@ nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 add_executable(analysis_handling_test analysis_handling_test.cpp)
 target_link_libraries(analysis_handling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
 gtest_discover_tests(analysis_handling_test PROPERTIES TIMEOUT 60)
-# Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout. A
-# Debug build by cl takes twice the time of one by clang-cl for the same linear work, up to 80 s for
-# a test, so cl has a longer timeout; the clang-cl presets keep the close bound.
+# Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout. The
+# longest tests take up to about 40 s in a Debug build by clang-cl while other tests and builds run,
+# so 60 s left too little margin and the timeout is 120 s. A Debug build by cl takes twice the time
+# for the same linear work, up to 80 s for a test, so cl has a longer timeout still.
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
-set(nex_scaling_timeout 60)
+set(nex_scaling_timeout 120)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     set(nex_scaling_timeout 180)
 endif()
