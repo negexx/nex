@@ -73,6 +73,8 @@ TypeRef TypeTable::intern(TypeData data) {
     untyped_.push_back(static_cast<std::uint8_t>(untyped));
     const bool generic = data.kind == TypeKind::generic_param || mentions_generic(data.arguments);
     generic_types_.push_back(static_cast<std::uint8_t>(generic));
+    const bool open = data.open_length || open_length_lists_[data.arguments.index] != 0;
+    open_lengths_.push_back(static_cast<std::uint8_t>(open));
     return next;
 }
 
@@ -112,6 +114,10 @@ void TypeTable::note_lists() {
             return types ? generic_types_[item] != 0 : generic_lists_[item] != 0;
         });
         generic_lists_.push_back(static_cast<std::uint8_t>(generic));
+        const bool open = std::ranges::any_of(items, [this, types](std::uint32_t item) {
+            return types ? open_lengths_[item] != 0 : open_length_lists_[item] != 0;
+        });
+        open_length_lists_.push_back(static_cast<std::uint8_t>(open));
     }
 }
 
@@ -207,6 +213,106 @@ bool TypeTable::compatible(TypeRef left, TypeRef right) {
         compatible_lists_.emplace(std::pair{pair.one, pair.other}, false);
     }
     return fits;
+}
+
+std::optional<TypeRef> TypeTable::lengthened(TypeRef type, TypeRef known) const {
+    if (!has_open_length(type) || type == known) {
+        return type;
+    }
+    const TypeData& data = get(type);
+    const TypeData& other = get(known);
+    // Where one of them is error or handed_off, or a view is formed, there is nothing to take.
+    if (data.kind != other.kind || data.symbol != other.symbol || arity(type) != arity(known)) {
+        return type;
+    }
+    const auto found = lengthened_types_.find({type, known});
+    return found == lengthened_types_.end() ? std::nullopt : std::optional{found->second};
+}
+
+std::optional<ListRef> TypeTable::lengthened(ListRef list, ListRef known) const {
+    if (open_length_lists_[list.index] == 0 || list == known) {
+        return list;
+    }
+    const auto found = lengthened_lists_.find({list, known});
+    return found == lengthened_lists_.end() ? std::nullopt : std::optional{found->second};
+}
+
+void TypeTable::lengthen_type(TypeRef type, TypeRef known, std::vector<Lengthening>& waiting) {
+    TypeData data = get(type);
+    const TypeData& other = get(known);
+    const std::optional<ListRef> arguments = lengthened(data.arguments, other.arguments);
+    if (!arguments) {
+        waiting.push_back(
+            {.type = data.arguments.index, .known = other.arguments.index, .list = true});
+        return;
+    }
+    data.arguments = *arguments;
+    if (data.open_length && !other.open_length && other.length) {
+        data.length = other.length;
+        data.open_length = false;
+    }
+    lengthened_types_.emplace(std::pair{type, known}, intern(data));
+}
+
+void TypeTable::lengthen_list(ListRef list, ListRef known, std::vector<Lengthening>& waiting) {
+    // The two are of one size, and so of one shape.
+    const ListNode node = list_node(list);
+    const ListNode other = list_node(known);
+    std::array<std::uint32_t, kFanout> items = node.items;
+    bool waits = false;
+    for (std::size_t at = 0; at < node.count; ++at) {
+        std::optional<std::uint32_t> joined;
+        if (node.height == 0) {
+            if (const auto type = lengthened(value_at(node, at), value_at(other, at))) {
+                joined = type->index;
+            }
+        } else if (const auto under = lengthened(child_at(node, at), child_at(other, at))) {
+            joined = under->index;
+        }
+        if (joined) {
+            items.at(at) = *joined;
+        } else {
+            waiting.push_back({.type = std::span{node.items}[at],
+                               .known = std::span{other.items}[at],
+                               .list = node.height != 0});
+            waits = true;
+        }
+    }
+    if (waits) {
+        return;
+    }
+    const ListRef made =
+        items == node.items ? list : rebuilt(node, std::span{items}.first(node.count));
+    lengthened_lists_.emplace(std::pair{list, known}, made);
+}
+
+TypeRef TypeTable::with_lengths(TypeRef type, TypeRef known) {
+    if (const std::optional<TypeRef> found = lengthened(type, known)) {
+        return *found;
+    }
+    std::vector<Lengthening> stack{{.type = type.index, .known = known.index, .list = false}};
+    while (!stack.empty()) {
+        const Lengthening next = stack.back();
+        const std::size_t before = stack.size();
+        if (next.list) {
+            const ListRef list{.index = next.type};
+            const ListRef with{.index = next.known};
+            if (!lengthened(list, with)) {
+                lengthen_list(list, with, stack);
+            }
+        } else {
+            const TypeRef one{.index = next.type};
+            const TypeRef with{.index = next.known};
+            if (!lengthened(one, with)) {
+                lengthen_type(one, with, stack);
+            }
+        }
+        // Nothing was added, so the pair is joined.
+        if (stack.size() == before) {
+            stack.pop_back();
+        }
+    }
+    return lengthened(type, known).value_or(type);
 }
 
 std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) const {

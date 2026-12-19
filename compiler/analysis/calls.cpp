@@ -521,6 +521,7 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
                 require_at(argument, seen(callee.params[at], callee.substituted),
                            parameter_site(callee.modes, at), span_of(argument), kTypeMismatch);
             }
+            join_case_lengths(work.expr, arguments);
             break;
         case CallForm::print:
             // What print takes of a type parameter is known with its constraints.
@@ -541,6 +542,31 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
         case CallForm::expect_error:
             finish_expect(call, callee.form);
             break;
+    }
+}
+
+// Option.some, ok and err can take their type from what is expected, which may leave a length to
+// slice 6 where the value knows it.
+void Walker::join_case_lengths(ExprId call, std::span<const ExprId> arguments) {
+    const std::optional<Target>& target = tables().targets[call.index];
+    const TypeRef type = type_of(call);
+    const TypeKind kind = kind_of(type);
+    if (!target || target->kind != TargetKind::enum_case || !target->symbol ||
+        (kind != TypeKind::option && kind != TypeKind::result) ||
+        !type_table().has_open_length(type)) {
+        return;
+    }
+    const Context& context = context_;
+    const bool is_error = names::symbol(context.resolution, *target->symbol).name == "err";
+    const std::size_t at = is_error ? 1 : 0;
+    TypeRef payload = type_table().argument(type, at);
+    join_lengths(payload, type_of(arguments.front()));
+    std::vector<TypeRef> types = type_table().arguments(type);
+    types.at(at) = payload;
+    TypeData joined = data_of(type);
+    joined.arguments = type_table().list(types);
+    if (std::optional<ExprInfo>& info = tables().expressions[call.index]) {
+        info->type = type_table().intern(joined);
     }
 }
 

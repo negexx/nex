@@ -175,10 +175,12 @@ void Walker::expression(const ExprWork& work, const Match& match) {
             return;
         }
     }
+    TypeRef joined = type;
     for (const ArrayElement body : bodies) {
-        require_at(body.value, type, work.site, span_of(body.value), kTypeMismatch);
+        require_at(body.value, joined, work.site, span_of(body.value), kTypeMismatch);
+        join_lengths(joined, type_of(body.value));
     }
-    set_type(work.expr, type);
+    set_type(work.expr, joined);
 }
 
 // ----- Patterns -----

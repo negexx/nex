@@ -493,6 +493,10 @@ private:
     // D1 and D2: reports the code at the span when a value of actual cannot be where expected is
     // asked for. error and handed_off go with every type.
     void require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode code);
+    // Where values are joined into one type, takes into joined the lengths that actual knows and
+    // joined leaves to slice 6, where actual goes with joined, as such or as a view of it. Those
+    // that follow are then compared with them, so their order does not matter.
+    void join_lengths(TypeRef& joined, TypeRef actual);
     // require() at a place that can form a view from the value, which then records it (arrays.cpp).
     void require_at(ExprId value, TypeRef expected, ViewSite site, Span at, DiagnosticCode code);
     // Records the view that is formed from an owner for a place of the expected type; false where
@@ -700,6 +704,9 @@ private:
     void skip_call(const ExprWork& work, const Call& call, TypeRef type);
     void finish_call(const ExprWork& work, const Call& call);
     void finish_wraps(const ExprWork& work, const Call& call);
+    // Takes into the type of a call that makes an Option or a Result the lengths that its value
+    // knows and the type leaves to slice 6.
+    void join_case_lengths(ExprId call, std::span<const ExprId> arguments);
     // The second argument of expect, once the first is typed.
     void continue_expect(const ExprWork& work, const Call& call, CallForm form);
     void finish_expect(const Call& call, CallForm form);

@@ -236,6 +236,23 @@ void Walker::require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode c
     }
 }
 
+void Walker::join_lengths(TypeRef& joined, TypeRef actual) {
+    TypeTable& types = type_table();
+    if (!types.has_open_length(joined)) {
+        return;
+    }
+    if (const auto elements = view_elements(types, actual, joined)) {
+        if (goes_with(elements->first, elements->second)) {
+            TypeData view = types.get(joined);
+            view.arguments =
+                types.list(std::array{types.with_lengths(elements->second, elements->first)});
+            joined = types.intern(view);
+        }
+    } else if (goes_with(actual, joined)) {
+        joined = types.with_lengths(joined, actual);
+    }
+}
+
 // error and handed_off go with every type. A view is formed only at its sites, through require_at.
 bool Walker::goes_with(TypeRef actual, TypeRef expected) {
     if (actual == expected || is_unknown(kind_of(actual)) || is_unknown(kind_of(expected))) {

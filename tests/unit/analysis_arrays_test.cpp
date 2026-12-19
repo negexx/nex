@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <format>
@@ -660,6 +661,123 @@ TEST(AnalysisArrays, ARecordedViewDoesNotNameAParameterOfTheCallee) {
     EXPECT_EQ(views.size(), 2U);
     for (const std::string& view : views) {
         EXPECT_FALSE(view.contains("Callee") || view.contains("Receiver")) << view;
+    }
+}
+
+// b.value is left to slice 6, so the arrays of kOpen are of a length that is not known. x is 2 long
+// and y is 3, so no length goes with both.
+constexpr std::string_view kOpen{"struct B<T> { value: usize }\n"
+                                 "const b = B { value: 3 }\n"
+                                 "const d = B { value: 4 }\n"
+                                 "struct Two<A, C> {\n    a: A,\n    c: C\n}\n"
+                                 "enum K { one, two, three }\n"
+                                 "enum E { e }\n"
+                                 "fn mk() -> [u8; b.value] throws(E) { return mk()? }\n"
+                                 "fn same<T>(x: T, y: T, z: T) -> T { return x }\n"
+                                 "fn views<T>(x: View<T>, y: View<T>, z: View<T>) {}\n"
+                                 "fn view<T>(x: View<T>) {}\n"};
+
+// The diagnostics of the statement, in a function of values of open and of known lengths.
+[[nodiscard]] std::vector<Reported> with_open_lengths(std::string_view statement) {
+    return type_errors(std::format("{}fn f(a: [u8; b.value], c: [u8; d.value], x: [u8; 2], "
+                                   "y: [u8; 3], p: [[u8; b.value]; 2], q: [[u8; 2]; 2], "
+                                   "r: [[u8; 3]; 2], m: Two<[u8; b.value], [u8; 2]>, "
+                                   "n: Two<[u8; 2], [u8; b.value]>, "
+                                   "o: Two<[u8; 3], [u8; b.value]>, oa: Option<[u8; b.value]>, "
+                                   "ra: Result<[u8; b.value], E>, k: K) {{\n{}\n}}\n",
+                                   kOpen, statement));
+}
+
+// The pattern with its three {} filled with the parts in every order: each is one NX0401.
+void expect_one_mismatch_in_every_order(std::string_view pattern,
+                                        std::array<std::string_view, 3> parts) {
+    std::ranges::sort(parts);
+    for (bool more = true; more; more = std::ranges::next_permutation(parts).found) {
+        const std::string statement =
+            std::vformat(pattern, std::make_format_args(parts[0], parts[1], parts[2]));
+        SCOPED_TRACE(statement);
+        const std::vector<Reported> found = with_open_lengths(statement);
+        ASSERT_EQ(found.size(), 1U);
+        EXPECT_EQ(found.front().code, "NX0401");
+    }
+}
+
+TEST(AnalysisArrays, TwoKnownLengthsNeverMeetInAnArrayAfterAnOpenOne) {
+    expect_one_mismatch_in_every_order("let z = [{}, {}, {}]", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [{}, {}, {}]", {"p", "q", "r"});
+    expect_one_mismatch_in_every_order("let z = [[{}], [{}], [{}]]", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [[{}, a], [{}, a], [{}, a]]", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [..[{}], ..[{}], ..[{}]]", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [..{}, ..{}, ..{}]", {"p", "q", "r"});
+    expect_one_mismatch_in_every_order("let z = [{}, {}, {}]", {"m", "n", "o"});
+    expect_one_mismatch_in_every_order("let z = [{}, {}, {}]", {"mk() catch y", "x", "a"});
+    expect_one_mismatch_in_every_order("let z: [[u8; b.value]; 3] = [{}, {}, {}]", {"a", "x", "y"});
+}
+
+TEST(AnalysisArrays, TwoKnownLengthsNeverMeetInTheArmsOfAMatchAfterAnOpenOne) {
+    constexpr std::string_view kArms{"let z = match k {{ .one => {}, .two => {}, .three => {} }}"};
+    expect_one_mismatch_in_every_order(kArms, {"a", "x", "y"});
+    expect_one_mismatch_in_every_order(kArms, {"p", "q", "r"});
+    expect_one_mismatch_in_every_order(
+        "let z: [u8; b.value] = match k {{ .one => {}, .two => {}, .three => {} }}",
+        {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("view(match k {{ .one => {}, .two => {}, .three => {} }})",
+                                       {"p", "q", "r"});
+}
+
+TEST(AnalysisArrays, TwoKnownLengthsNeverBindOneTypeParameterAfterAnOpenOne) {
+    expect_one_mismatch_in_every_order("_ = same({}, {}, {})", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("_ = same({}, {}, {})", {"p", "q", "r"});
+    expect_one_mismatch_in_every_order("_ = same({}, {}, {})", {"m", "n", "o"});
+    expect_one_mismatch_in_every_order("let z: [u8; b.value] = same({}, {}, {})", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("views({}, {}, {})", {"p", "q", "r"});
+    expect_one_mismatch_in_every_order("let z = [same(a, {}, a), {}, {}]", {"x", "y", "a"});
+}
+
+// Option.some, ok and err take their type from what is expected, and it takes the lengths that
+// their values know.
+TEST(AnalysisArrays, TwoKnownLengthsNeverMeetInAnOptionOrAResultAfterAnOpenOne) {
+    expect_one_mismatch_in_every_order(
+        "let z = [Option.some({}), Option.some({}), Option.some({})]", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order(
+        "let z = [Option.some(Option.some({})), Option.some(Option.some({})), "
+        "Option.some(Option.some({}))]",
+        {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [oa, .some({}), .some({}), .some({})]",
+                                       {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [ra, .ok({}), .ok({}), .ok({})]", {"a", "x", "y"});
+    expect_one_mismatch_in_every_order("let z = [same(oa, .some({}), .some({})), Option.some({})]",
+                                       {"a", "x", "y"});
+    expect_one_mismatch_in_every_order(
+        "let z = match k {{ .one => Option.some({}), .two => Option.some({}), "
+        ".three => Option.some({}) }}",
+        {"a", "x", "y"});
+    expect_one_mismatch_in_every_order(
+        "let z: Option<[u8; b.value]> = match k {{ .one => .some({}), .two => .some({}), "
+        ".three => .some({}) }}",
+        {"a", "x", "y"});
+}
+
+// One known length goes with any that are open, in whatever order, and what was open is then of
+// that length.
+TEST(AnalysisArrays, OneKnownLengthGoesWithTheOpenOnes) {
+    for (const std::string_view statement :
+         {"let z = [a, c, x]", "let z = [x, a, c]", "let z = [a, x, a, x]", "let z = [a, c, a]",
+          "let z = [[a, x], [x, a]]", "let z = [..[a], ..[x], ..[c]]", "let z = [m, n]",
+          "let z = match k { .one => a, .two => x, .three => c }", "let z = same(a, x, c)",
+          "let z = same(x, c, a)", "views(p, q, p)", "let z = [mk() catch x, x]",
+          "let z = [Option.some(a), Option.some(x), oa]", "let z = [ra, .ok(x), .err(E.e)]",
+          "let z = [oa, .some(x), .none, .some(c)]"}) {
+        SCOPED_TRACE(statement);
+        EXPECT_EQ(with_open_lengths(statement), std::vector<Reported>{});
+    }
+    for (const std::string_view statement :
+         {"let z: [u8; 3] = same(a, x, c)", "let z: [u8; 3] = [a, x][0]",
+          "let z: [u8; 3] = match k { .one => a, .two => x, .three => c }[0]"}) {
+        SCOPED_TRACE(statement);
+        const std::vector<Reported> found = with_open_lengths(statement);
+        ASSERT_EQ(found.size(), 1U);
+        EXPECT_EQ(found.front().code, "NX0401");
     }
 }
 

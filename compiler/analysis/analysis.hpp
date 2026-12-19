@@ -161,6 +161,18 @@ public:
     // and the answer for each other pair of list nodes is kept. Iterative.
     [[nodiscard]] bool compatible(TypeRef left, TypeRef right);
 
+    // Whether a length that is left to slice 6 is in the type, at any depth. Found when the type is
+    // interned.
+    [[nodiscard]] bool has_open_length(TypeRef type) const noexcept {
+        return open_lengths_[type.index] != 0;
+    }
+
+    // type, with each length that it leaves to slice 6 replaced by the one that known has at the
+    // same place, where known has one. known goes with type, so no other part of the two differs
+    // but where one of them is error or handed_off. Where types are joined, each one is then
+    // compared with every length that those before it know, and not only with the first of them.
+    [[nodiscard]] TypeRef with_lengths(TypeRef type, TypeRef known);
+
     // Found when the type is interned.
     [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
 
@@ -173,8 +185,23 @@ public:
     [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
 
 private:
+    // A pair of types, or of list nodes, that with_lengths has yet to join.
+    struct Lengthening {
+        std::uint32_t type{};
+        std::uint32_t known{};
+        bool list{};
+    };
+
     // Records what each list node that has been made since the last call holds.
     void note_lists();
+
+    // What with_lengths gives where nothing under the pair is walked, or was walked already.
+    [[nodiscard]] std::optional<TypeRef> lengthened(TypeRef type, TypeRef known) const;
+    [[nodiscard]] std::optional<ListRef> lengthened(ListRef list, ListRef known) const;
+    // The join of a pair from what is under it; where something under it is not joined yet, that
+    // is added to waiting.
+    void lengthen_type(TypeRef type, TypeRef known, std::vector<Lengthening>& waiting);
+    void lengthen_list(ListRef list, ListRef known, std::vector<Lengthening>& waiting);
 
     // A deque, so that interning a type invalidates no reference that get has given.
     std::deque<TypeData> types_;
@@ -184,11 +211,16 @@ private:
     // The flags are bytes: a std::vector<bool> is slow to read in a debug standard library.
     std::vector<std::uint8_t> untyped_;        // by TypeRef
     std::vector<std::uint8_t> generic_types_;  // by TypeRef
-    // By list node, that of the empty list first: whether each type in it is closed, and whether
-    // one of them mentions a generic parameter.
+    std::vector<std::uint8_t> open_lengths_;   // by TypeRef
+    // By list node, that of the empty list first: whether each type in it is closed, whether one
+    // of them mentions a generic parameter, and whether one has a length left to slice 6.
     std::vector<std::uint8_t> closed_lists_{1};
     std::vector<std::uint8_t> generic_lists_{0};
+    std::vector<std::uint8_t> open_length_lists_{0};
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
+    // Of with_lengths.
+    std::map<std::pair<TypeRef, TypeRef>, TypeRef> lengthened_types_;
+    std::map<std::pair<ListRef, ListRef>, ListRef> lengthened_lists_;
 };
 
 struct ExprInfo {

@@ -284,6 +284,11 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         check_handler_block(node.handler, block->block, type_of(work.expr));
     } else {
         check_fallback(work, node.handler);
+        TypeRef joined = type_of(work.expr);
+        join_lengths(joined, type_of(node.handler));
+        if (std::optional<ExprInfo>& info = tables().expressions[work.expr.index]) {
+            info->type = joined;
+        }
     }
 }
 

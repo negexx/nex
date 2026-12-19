@@ -255,9 +255,15 @@ Combined Walker::combine(std::uint32_t bound, std::uint32_t added, Side side) {
         return Combined{.element = bound, .fits = true};
     }
     const bool fits = type_table().compatible(value.type, old.type);
+    // The bound of those that fit knows each length that one of them knows.
+    const TypeRef joined = fits ? type_table().with_lengths(old.type, value.type) : old.type;
     if (old.tentative) {
-        const Bound made{.type = fits ? old.type : value.type, .tentative = false};
+        const Bound made{.type = fits ? joined : value.type, .tentative = false};
         return Combined{.element = element_of(made), .fits = true};
+    }
+    if (joined != old.type) {
+        return Combined{.element = element_of(Bound{.type = joined, .tentative = false}),
+                        .fits = true};
     }
     return Combined{.element = bound, .fits = fits};
 }
