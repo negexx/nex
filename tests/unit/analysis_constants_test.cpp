@@ -1075,6 +1075,43 @@ TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
     }
 }
 
+// What typing finds wrong in a length is said once, by it: the length is not said again when it is
+// evaluated.
+TEST(AnalysisConstants, AMistakeInALengthIsSaidOnce) {
+    constexpr std::string_view kArray{"const a: [usize; 1] = [1]\n"};
+    for (const std::string_view length :
+         {"a[1]", "(a[1])", "a.len + a[1]", "[a[1]].len", "(a[1] - 1) * 2"}) {
+        for (const std::string_view use :
+             {"fn f(x: [u8; {}]) {{}}", "struct S {{ x: [u8; {}] }}", "type T = [u8; {}]",
+              "const c: [u8; {}] = [1]", "fn f() {{ let x: [u8; {}] = [1] }}",
+              "fn f() {{ let x: Option<[u8; {}]> = .none }}",
+              "fn f() {{ const x: [u8; {}] = [1] }}"}) {
+            const std::string text =
+                std::format("{}{}\n", kArray, std::vformat(use, std::make_format_args(length)));
+            SCOPED_TRACE(text);
+            EXPECT_EQ(type_errors(text), one_in_main("NX0406", 2));
+        }
+    }
+    // Two indexes are two mistakes, and each is said once.
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: [u8; a[1] + a[2]]) {{}}\n", kArray)).size(), 2);
+    EXPECT_EQ(
+        type_errors(std::format("{}fn f() {{ let x: [u8; a[1] + a[2]] = [1] }}\n", kArray)).size(),
+        2);
+    expect_rows({
+        {.source = "const a: [usize; 1] = [1]\nfn f(x: [u8; a[true]]) {}\n",
+         .code = "NX0406",
+         .line = 2},
+        {.source = "fn f(x: [u8; .z]) {}\n", .code = "NX0405"},
+        {.source = "fn f(x: [u8; 1 == 1]) {}\n", .code = "NX0401"},
+        {.source = "fn f() { let x: [u8; .z] = [1] }\n", .code = "NX0405"},
+        {.source = "fn f() { let x: [u8; 1 == 1] = [1] }\n", .code = "NX0401"},
+        // A comptime assert that typing refuses is not evaluated.
+        {.source = "const a: [usize; 1] = [1]\ncomptime assert(a[1] == 0)\n",
+         .code = "NX0406",
+         .line = 2},
+    });
+}
+
 // Each constant is evaluated once, in the order of what it needs, without recursion.
 TEST(AnalysisConstants, LongChainsOfConstantsAreEvaluated) {
     constexpr std::size_t kLength = 100'000;

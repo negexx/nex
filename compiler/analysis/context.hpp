@@ -118,6 +118,8 @@ struct Context {
     // The arms of a match that no value reaches, by module and the ExprId of their body: they are on
     // no path (results.cpp, handling.cpp). An arm of a match that is not judged is none of them.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;
+    // The lengths that a body typed with a mistake, by module and ExprId: they are not evaluated.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> mistyped_lengths;
     // The first length that has no value and is not handed off: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length;
     mutable EarlyReads early{};  // a read of a const Context notes itself

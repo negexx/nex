@@ -119,6 +119,12 @@ struct StmtWork {
     std::size_t reports{};  // those before the statement: of a const and a comptime assert
 };
 
+// Types an array length of an annotation, and notes whether that found a mistake.
+struct LengthWork {
+    ExprId length;
+    std::optional<std::size_t> reports;  // those before it: nullopt until it begins
+};
+
 // Finds the sources of expressions before they are asked for. What one cannot be found without is
 // typed first: the receiver of a method call that name resolution does not name, which has its
 // type from a generic call, or the scrutinee of a match, whose bindings are needed in its arms.
@@ -126,7 +132,7 @@ struct SourcesWork {
     std::vector<ExprRef> stack;  // what is left to look at
 };
 
-using Work = std::variant<ExprWork, StmtWork, SourcesWork>;
+using Work = std::variant<ExprWork, StmtWork, SourcesWork, LengthWork>;
 
 // An operator between two operands: a binary expression, or a compound assignment.
 struct Operation {
@@ -418,6 +424,7 @@ private:
     void step(const ExprWork& work);
     void step(const StmtWork& work);
     void step(SourcesWork& work);
+    void step(const LengthWork& work);
     // Puts the node back at its next step. What is pushed after it runs before it, the last first.
     void resume(const ExprWork& work);
     void resume(const StmtWork& work);

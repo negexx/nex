@@ -619,7 +619,10 @@ std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, Exp
     check_handling(context_, module, FnBody{length});
     std::optional<std::uint64_t> result;
     bool left_open = false;
-    if (goes_with(type, of(TypeKind::usize))) {
+    // One whose typing reported is not evaluated, so that the mistake is reported once.
+    const bool sound = reports == context.reports.size() &&
+                       !context.mistyped_lengths.contains({module.index, length.index});
+    if (sound && goes_with(type, of(TypeKind::usize))) {
         if (const auto value = evaluator_.evaluate(module, length, of(TypeKind::usize))) {
             result = evaluator_.as_unsigned(*value);
         } else {
@@ -668,9 +671,19 @@ bool Walker::awaits_lengths(const StmtWork& work, TypeId written) {
     }
     work_.emplace_back(work);
     for (const ExprId length : lengths) {
-        push(length, of(TypeKind::usize));
+        work_.emplace_back(LengthWork{.length = length, .reports = std::nullopt});
     }
     return true;
+}
+
+void Walker::step(const LengthWork& work) {
+    Context& context = context_;
+    if (!work.reports) {
+        work_.emplace_back(LengthWork{.length = work.length, .reports = context.reports.size()});
+        push(work.length, of(TypeKind::usize));
+    } else if (*work.reports != context.reports.size()) {
+        context.mistyped_lengths.emplace(body_.module.index, work.length.index);
+    }
 }
 
 void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asserted) {
