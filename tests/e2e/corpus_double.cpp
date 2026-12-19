@@ -20,6 +20,7 @@
 //   NEX_DOUBLE_COUNTER a file that counts the runs, which both nondeterministic modes need: what
 //                      they print names the run.
 // With no mode the double is faithful: it says exactly what a correct tool says.
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -33,6 +34,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
+
+#ifdef _MSC_VER
+// The C header declares _dupenv_s, which no header of C++ does.
+extern "C" {
+#include <stdlib.h>
+}
+#endif
 
 namespace {
 
@@ -115,103 +124,170 @@ struct Diagnostic {
     return runs;
 }
 
-[[nodiscard]] int run_checker(std::string_view path) {
-    const std::string report = environment("NEX_DOUBLE_REPORT");
-    const std::string mode = environment("NEX_DOUBLE_MODE");
-    const std::string only = environment("NEX_DOUBLE_ONLY");
-    const auto ends_with = [&](std::string_view suffix) { return path.ends_with(suffix); };
-    const bool mutate = !mode.empty() && ends_with(only);
+// The whole text as a line number.
+[[nodiscard]] std::optional<std::size_t> line_number(std::string_view text) {
+    std::size_t line = 0;
+    const char* const last = std::to_address(text.end());
+    const auto [stop, error] = std::from_chars(std::to_address(text.begin()), last, line);
+    if (error != std::errc{} || stop != last) {
+        return std::nullopt;
+    }
+    return line;
+}
 
-    std::string diagnostics;
-    int status = 0;
+// What a faithful double says of one run: whether it reports, and the diagnostic, whose path is the
+// run's when it reports nothing.
+struct Verdict {
     Diagnostic diagnostic;
-    if (!report.empty() && ends_with(field(report, 0).value_or(std::string{}))) {
-        const std::string file = field(report, 1).value_or(std::string{});
-        diagnostic.code = field(report, 2).value_or(std::string{});
-        diagnostic.line = std::stoul(field(report, 3).value_or("1"));
-        diagnostic.path = file.empty() ? std::string{path} : std::format("{}/{}", path, file);
-        status = 1;
-    } else {
-        diagnostic.path = std::string{path};
-    }
-    const bool reports = status == 1;
-    if (reports) {
-        diagnostics = render(diagnostic);
-    }
+    bool reports{};
+};
 
-    std::string output;
-    if (!mutate) {
-        output = document(diagnostics);
-    } else if (mode == "severity-warning" || mode == "severity-note") {
+// The verdict that NEX_DOUBLE_REPORT gives a run on path; nullopt for a line that is no number.
+[[nodiscard]] std::optional<Verdict> verdict_of(std::string_view report, std::string_view path) {
+    Verdict verdict{.diagnostic = {.path = std::string{path}}, .reports = false};
+    if (report.empty() || !path.ends_with(field(report, 0).value_or(std::string{}))) {
+        return verdict;
+    }
+    const std::string file = field(report, 1).value_or(std::string{});
+    const std::optional<std::size_t> line = line_number(field(report, 3).value_or("1"));
+    if (!line) {
+        return std::nullopt;
+    }
+    verdict.diagnostic.code = field(report, 2).value_or(std::string{});
+    verdict.diagnostic.line = *line;
+    if (!file.empty()) {
+        verdict.diagnostic.path = std::format("{}/{}", path, file);
+    }
+    verdict.reports = true;
+    return verdict;
+}
+
+// The diagnostics of the faithful document.
+[[nodiscard]] std::string faithful(const Verdict& verdict) {
+    return verdict.reports ? render(verdict.diagnostic) : std::string{};
+}
+
+// The diagnostics with one thing wrong in them; nullopt for a mode that changes something else.
+[[nodiscard]] std::optional<std::string> wrong_diagnostics(std::string_view mode, Verdict verdict) {
+    Diagnostic& diagnostic = verdict.diagnostic;
+    if (mode == "severity-warning" || mode == "severity-note") {
         diagnostic.severity = mode == "severity-warning" ? "warning" : "note";
-        output = document(reports ? render(diagnostic) : diagnostics);
-    } else if (mode == "no-diagnostics") {
-        output = document("");
-    } else if (mode == "extra-diagnostic") {
+        return faithful(verdict);
+    }
+    if (mode == "no-diagnostics") {
+        return std::string{};
+    }
+    if (mode == "extra-diagnostic") {
         Diagnostic extra = diagnostic;
         extra.message = "an extra diagnostic";
-        output = document(reports ? diagnostics + ", " + render(extra) : render(extra));
-    } else if (mode == "wrong-code") {
-        diagnostic.code = reports ? "NX0302" : "NX0301";
-        output = document(render(diagnostic));
-    } else if (mode == "wrong-path") {
+        return verdict.reports ? faithful(verdict) + ", " + render(extra) : render(extra);
+    }
+    if (mode == "wrong-code") {
+        diagnostic.code = verdict.reports ? "NX0302" : "NX0301";
+        return render(diagnostic);
+    }
+    if (mode == "wrong-path") {
         diagnostic.path += "/elsewhere.nex";
-        output = document(render(diagnostic));
-    } else if (mode == "wrong-line") {
+        return render(diagnostic);
+    }
+    if (mode == "wrong-line") {
         diagnostic.line += 1;
-        output = document(render(diagnostic));
-    } else if (mode == "status-0") {
-        status = 0;
-        output = document(diagnostics);
-    } else if (mode == "status-2") {
-        status = 2;
-        output = document(diagnostics);
-    } else if (mode == "invalid-json") {
-        output = R"({"schema_version": 1, "diagnostics": [)";
-    } else if (mode == "empty-stdout") {
-        output.clear();
-    } else if (mode == "empty-object") {
-        output = "{}\n";
-    } else if (mode == "stderr") {
-        output = document(diagnostics);
+        return render(diagnostic);
+    }
+    return std::nullopt;
+}
+
+// What a run of the checker writes to standard output, and the status it exits with.
+struct Answer {
+    std::string output;
+    int status{};
+};
+
+// The answer with one thing wrong outside the diagnostics; nullopt for a mode that is not one of
+// these. stderr and nondeterministic have their effect here.
+[[nodiscard]] std::optional<Answer> wrong_answer(std::string_view mode, Verdict verdict) {
+    const int status = verdict.reports ? 1 : 0;
+    if (mode == "status-0" || mode == "status-2") {
+        return Answer{.output = document(faithful(verdict)), .status = mode == "status-0" ? 0 : 2};
+    }
+    if (mode == "invalid-json") {
+        return Answer{.output = R"({"schema_version": 1, "diagnostics": [)", .status = status};
+    }
+    if (mode == "empty-stdout") {
+        return Answer{.output = {}, .status = status};
+    }
+    if (mode == "empty-object") {
+        return Answer{.output = "{}\n", .status = status};
+    }
+    if (mode == "stderr") {
         std::println(std::cerr, "nex: an unexpected message");
-    } else if (mode == "nondeterministic") {
-        diagnostic.message = std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
-        output = document(reports ? render(diagnostic) : diagnostics);
-    } else {
+        return Answer{.output = document(faithful(verdict)), .status = status};
+    }
+    if (mode == "nondeterministic") {
+        verdict.diagnostic.message =
+            std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
+        return Answer{.output = document(faithful(verdict)), .status = status};
+    }
+    return std::nullopt;
+}
+
+// The faithful answer, or the one that the mode makes wrong; nullopt for an unknown mode.
+[[nodiscard]] std::optional<Answer> answer_of(std::string_view mode, const Verdict& verdict) {
+    const int status = verdict.reports ? 1 : 0;
+    if (mode.empty()) {
+        return Answer{.output = document(faithful(verdict)), .status = status};
+    }
+    if (const std::optional<std::string> diagnostics = wrong_diagnostics(mode, verdict)) {
+        return Answer{.output = document(*diagnostics), .status = status};
+    }
+    return wrong_answer(mode, verdict);
+}
+
+[[nodiscard]] int run_checker(std::string_view path) {
+    const std::string mode = environment("NEX_DOUBLE_MODE");
+    const std::string only = environment("NEX_DOUBLE_ONLY");
+    const std::optional<Verdict> verdict = verdict_of(environment("NEX_DOUBLE_REPORT"), path);
+    if (!verdict) {
+        std::println(std::cerr, "corpus_double: the line of NEX_DOUBLE_REPORT is not a number");
+        return 64;
+    }
+    const std::string_view applied = path.ends_with(only) ? std::string_view{mode} : "";
+    const std::optional<Answer> answer = answer_of(applied, *verdict);
+    if (!answer) {
         std::println(std::cerr, "corpus_double: unknown mode {}", mode);
         return 64;
     }
-    std::cout << output;
-    return status;
+    std::print("{}", answer->output);
+    return answer->status;
 }
 
 [[nodiscard]] int run_dump() {
+    constexpr std::string_view kTree{
+        "tree file=0:1 items=1 decls=1 stmts=0 exprs=0 types=0 patterns=0\n"};
     const std::string mode = environment("NEX_DOUBLE_DUMP_MODE");
     if (mode.empty()) {
-        std::cout << "tree file=0:1 items=1 decls=1 stmts=0 exprs=0 types=0 patterns=0\n";
+        std::print("{}", kTree);
         return 0;
     }
     if (mode == "empty-stdout") {
         return 0;
     }
     if (mode == "blank") {
-        std::cout << "\n\n";
+        std::print("\n\n");
         return 0;
     }
     if (mode == "unrelated") {
-        std::cout << "this is not a tree\n";
+        std::print("this is not a tree\n");
         return 0;
     }
     if (mode == "status-1") {
-        std::cout << "tree file=0:1 items=1 decls=1 stmts=0 exprs=0 types=0 patterns=0\n";
+        std::print("{}", kTree);
         return 1;
     }
     if (mode == "nondeterministic") {
         // Still a tree, so only the difference between the two runs gives it away.
-        std::cout << std::format(
-            "tree file=0:1 items={} decls=1 stmts=0 exprs=0 types=0 patterns=0\n",
-            next_run(environment("NEX_DOUBLE_COUNTER")));
+        std::print("tree file=0:1 items={} decls=1 stmts=0 exprs=0 types=0 patterns=0\n",
+                   next_run(environment("NEX_DOUBLE_COUNTER")));
         return 0;
     }
     std::println(std::cerr, "corpus_double: unknown mode {}", mode);
