@@ -759,3 +759,102 @@ TEST(NamesDeclaredTypes, GenericImplOfABuiltinTypeWithArgumentsKnowsItsMembers) 
     EXPECT_EQ(reported(bare), Diagnostics{});
     EXPECT_EQ(owner_of(bare, "len"), "View");
 }
+
+// ----- The declared result of an interface signature -----
+
+TEST(NamesDeclaredTypes, ResultOfAStaticSignatureIsKnownAsOfAFunction) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "interface I {\n"
+                                      "    static fn make() -> S\n"
+                                      "}\n"
+                                      "fn make() -> S {\n"
+                                      "    return S { n: 1 }\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    let v1 = I.make().nope\n"
+                                      "    let v2 = make().gone\n"
+                                      "    let v3 = I.make().n\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(11), unresolved(12)}));
+    EXPECT_EQ(owner_of(checked, "n", 2), "S");
+}
+
+TEST(NamesDeclaredTypes, ResultOfAStaticSignatureKeepsTheVisibilityOfItsFields) {
+    const Checked checked = check({{.path = "a",
+                                    .text = "pub struct S {\n"
+                                            "    n: u8,\n"
+                                            "}\n"
+                                            "pub interface I {\n"
+                                            "    static fn make() -> S\n"
+                                            "}\n"},
+                                   {.path = "main",
+                                    .text = "import a.{I}\n"
+                                            "fn f() {\n"
+                                            "    let v4 = I.make().n\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{private_item(3)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    const auto& related = checked.resolution.diagnostics.front().related;
+    ASSERT_EQ(related.size(), 1U);
+    EXPECT_EQ(checked.map.locate(related.front().span.file, related.front().span.begin)->line, 2U);
+}
+
+TEST(NamesDeclaredTypes, ResultOfAThrowingStaticSignature) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    oops,\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "interface I {\n"
+                                      "    static fn make() -> S throws(E)\n"
+                                      "}\n"
+                                      "fn f() throws(E) {\n"
+                                      "    let v5 = I.make()?.nope\n"
+                                      "    let v6 = I.make().gone\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved(11)});
+    EXPECT_EQ(deferred_reason(checked, "main", "gone"), DeferReason::result_value);
+}
+
+TEST(NamesDeclaredTypes, VoidAndAliasedResultsOfStaticSignatures) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "type T = S\n"
+                                      "interface I {\n"
+                                      "    static fn go()\n"
+                                      "    static fn make() -> T\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    let v7 = I.go().nope\n"
+                                      "    let v8 = I.make().gone\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(10), unresolved(11)}));
+}
+
+// Nothing substitutes a generic parameter, so the T of a signature stays as unknown as before.
+// That a call gives a Result is known from the written result, so only that changes.
+TEST(NamesDeclaredTypes, GenericResultOfAStaticSignatureStaysUnknown) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    oops,\n"
+                                      "}\n"
+                                      "interface I {\n"
+                                      "    static fn make<T>() -> T\n"
+                                      "    static fn wrap<T>() -> Result<T, E>\n"
+                                      "    static fn risk<T>() -> T throws(E)\n"
+                                      "}\n"
+                                      "fn f() throws(E) {\n"
+                                      "    let v9 = I.make().a\n"
+                                      "    let v10 = I.wrap()?.b\n"
+                                      "    let v11 = I.risk()?.c\n"
+                                      "    let v12 = I.wrap().d\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "a"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "b"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "c"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "d"), DeferReason::result_value);
+}

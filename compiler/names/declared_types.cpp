@@ -83,6 +83,52 @@ struct Callable {
     return std::nullopt;
 }
 
+// The signature of a function, of a method with a body or of a method of an interface, in the
+// module of the symbol; null for a symbol that has none.
+[[nodiscard]] const FnSignature* signature_of(const SyntaxTree& syntax,
+                                              const Symbol& callee) noexcept {
+    if (const auto* sig = std::get_if<SigId>(&callee.site)) {
+        return &syntax.sig(*sig).data.signature;
+    }
+    const std::optional<FnId> fn = function_of(syntax, callee);
+    return fn ? &syntax.fn(*fn).signature : nullptr;
+}
+
+// T of a value whose type is written as Result<T, E>.
+[[nodiscard]] std::optional<KnownType> success_type(const Context& context,
+                                                    const KnownType& value) {
+    if (!value.written || value.type != builtin(context, kResult)) {
+        return std::nullopt;
+    }
+    const auto [module, node] = *value.written;
+    const SyntaxTree& syntax = tree(context, module);
+    const auto* named = std::get_if<NamedType>(&syntax.type(node).data);
+    if (named == nullptr || syntax.list(named->type_args).empty()) {
+        return std::nullopt;
+    }
+    return type_of_written(context, module, syntax.list(named->type_args).front());
+}
+
+// What the result of an interface signature says of a value. Nothing substitutes a generic
+// parameter there, so a T stays unknown, both as the result and as the value of a Result.
+[[nodiscard]] std::optional<KnownType> without_generics(const Context& context,
+                                                        std::optional<KnownType> result) {
+    const auto is_generic = [&context](const std::optional<KnownType>& type) {
+        return type && symbol(context.result, type->type).kind == SymbolKind::generic_param;
+    };
+    if (is_generic(result)) {
+        return std::nullopt;
+    }
+    if (result) {
+        const std::optional<KnownType> success = success_type(context, *result);
+        // A Result in a Result could hold a T further down, or lead back to itself.
+        if (is_generic(success) || (success && success->type == result->type)) {
+            result->written.reset();
+        }
+    }
+    return result;
+}
+
 // nullopt for a symbol that is no function and no method.
 [[nodiscard]] std::optional<Callable> callable(const Context& context, SymbolId callee) {
     const Symbol& named = symbol(context.result, callee);
@@ -93,15 +139,17 @@ struct Callable {
         return built_in_callable(context, named);
     }
     const SyntaxTree& syntax = tree(context, *named.module);
-    const std::optional<FnId> fn = function_of(syntax, named);
-    if (!fn) {
+    const FnSignature* signature = signature_of(syntax, named);
+    if (signature == nullptr) {
         return std::nullopt;
     }
-    const FnSignature& signature = syntax.fn(*fn).signature;
-    return Callable{.result = signature.result
-                                  ? type_of_written(context, *named.module, *signature.result)
-                                  : built_in_type(context, kVoid),
-                    .throws = signature.throws.has_value()};
+    std::optional<KnownType> result =
+        signature->result ? type_of_written(context, *named.module, *signature->result)
+                          : built_in_type(context, kVoid);
+    if (std::holds_alternative<SigId>(named.site)) {
+        result = without_generics(context, result);
+    }
+    return Callable{.result = result, .throws = signature->throws.has_value()};
 }
 
 // The function or method that a call names, when the walk resolved its callee to one.
@@ -128,21 +176,6 @@ struct Callable {
         return std::nullopt;
     }
     return function->throws ? built_in_type(context, kResult) : function->result;
-}
-
-// T of a value whose type is written as Result<T, E>.
-[[nodiscard]] std::optional<KnownType> success_type(const Context& context,
-                                                    const KnownType& value) {
-    if (!value.written || value.type != builtin(context, kResult)) {
-        return std::nullopt;
-    }
-    const auto [module, node] = *value.written;
-    const SyntaxTree& syntax = tree(context, module);
-    const auto* named = std::get_if<NamedType>(&syntax.type(node).data);
-    if (named == nullptr || syntax.list(named->type_args).empty()) {
-        return std::nullopt;
-    }
-    return type_of_written(context, module, syntax.list(named->type_args).front());
 }
 
 [[nodiscard]] std::optional<KnownType> propagated_type(const Context& context, ModuleId module,
