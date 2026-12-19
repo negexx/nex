@@ -518,6 +518,19 @@ constexpr std::string_view kImpls{"interface I { }\n"
                                   "impl I for Box {\n    fn plain() { }\n}\n"
                                   "impl I for Missing {\n    fn lost() { }\n}\n"};
 
+// An array is not yet a type with its own member names (a limitation until slice 5), and no two
+// arrays are one type: the same method twice, on one array or on two, and a method named like a
+// built-in member, are all left alone.
+TEST(NamesSignatures, ArrayImplsStayOutsideTheMemberNamespace) {
+    const Checked checked = check_one("interface I { }\n"
+                                      "interface J { }\n"
+                                      "impl I for [u8; 4] {\n    fn show() { }\n}\n"
+                                      "impl J for [u8; 4] {\n    fn show() { }\n}\n"
+                                      "impl I for [u8; 8] {\n    fn show() { }\n}\n"
+                                      "impl I for [u16; 4] {\n    fn len() { }\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+}
+
 TEST(NamesSignatures, ImplTargetsAreTheirBaseTypes) {
     const Checked checked = check_one(std::string{kImpls});
     const detail::Context context = through_signatures(checked);

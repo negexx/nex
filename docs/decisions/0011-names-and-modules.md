@@ -6,13 +6,9 @@ This record fixes the decisions that slice 4 took inside the approved [spec](../
 
 ## Departures from the spec
 
-Each one is a place where the code does something other than what the approved spec says or implies. The four labelled E3 and E4a to E4c are open questions for the owner. Until the owner rules, the code keeps the behaviour described, and no ruling is assumed. The labels are those of the owner's review.
+Each one is a place where the code does something other than what the approved spec says or implies. The four that the owner was asked about (E3, E4a to E4c) are ruled below, and the spec now says what was ruled.
 
-- **E3. The table of built-in names has no receiver modes, no parameter modes and no parameter types.** The spec says that the declared results and modes are those of the appendix. The table (`compiler/names/builtins.hpp`) stores the member names, whether a member is `static`, its result name and its error type, and nothing else. No code reads a mode or a parameter type, because none is stored. Question: complete this data in slice 4 (data only, with a table-driven test, and no checking), or defer it and amend the spec's sentence? Consequence of deferring: slice 5 must add parameter types and generic results, and slice 8 must add modes (`take` on `File.close`, `edit` on the `Buffer` mutators) and origins, so two later slices edit one table.
-- **E4a. A member of a value of interface type is deferred (`unknown_receiver`)**, although the type is known, so a misspelled member of such a value is not reported in slice 4. An interface named as a type (`I.name`) has type member lookup since the corrective changes (decision 11, D7). Question: is an interface name a value type at all? The reference uses interfaces only as constraints and conformances, and never defines one as the type of a value. Consequence of keeping the deferral: slice 5 must report each such member or the wrong-kind annotation.
-- **E4c. An `impl` for an array type stays outside the member namespace**, as one with type arguments does (decision 5). The spec exempts only targets with type arguments, and the reference ([duplicate declarations](../language/reference.md#duplicate-declarations)) already says "or is an array type". Question: amend the spec to match the reference, or put a concrete array such as `[u8; 4]` into the namespace, which makes two `show` methods for it NX0303? Consequence of keeping it: a duplicate method, or a clash with a built-in member such as `len`, on a literal-length array goes unreported.
-
-These two departures stand as recorded, and accepting this record accepts them:
+Two departures stand as recorded, and accepting this record accepts them:
 
 - Some inferred constants stay without a known type, although the spec's list gives them one (decision 8).
 - The separators at the end of the path argument are not repeated in the path of a diagnostic (decision 10).
@@ -24,6 +20,10 @@ These two departures stand as recorded, and accepting this record accepts them:
 
 ## Owner's rulings (19 December 2026)
 
+- **C6. The `throw` exception.** It covers the thrown path, or one call of it, with or without parentheses. A further call does not pass it on, so the inner member is NX0301.
+- **E3. Built-in signatures.** The table (`compiler/names/builtins.hpp`) holds the member names, whether a member is `static`, the result name and the error type, and no receiver mode, parameter mode or parameter type. Slice 5 adds the parameter types and slice 8 the access modes, each with its first consumer. So two later slices edit this one table.
+- **E4a. Values of interface type.** Their members stay deferred (`unknown_receiver`) until slice 5 decides whether an interface is a value type. Until then a misspelled member of such a value is not reported, and slice 5 must report it or the annotation.
+- **E4c. Array `impl`s.** An array target stays outside the member namespace, so a duplicate method, or a clash with a built-in member such as `len`, is not reported. This is a temporary limitation, until slice 5 defines when two array types are the same one. Distinct arrays are never merged into one built-in identity.
 - **E4b. Generic shadowing.** A generic parameter shadows a package type in expression qualification as it does in a type position. Locals, parameters and receiver fields still come first. It never becomes a value, and what depends on it is deferred. The precedence is in decision 4.
 - **E1. NX0306 in the corpus.** A directory case writes `expect: NX0306 <path>`, which requires exactly one error, that path, a `null` range and exit status 1. The [conformance corpus contract](../contracts/conformance-corpus.md#expected-outcome) has the form. The driver did not change.
 - **E2. Links.** The package argument may be a link. No folder of the source path, default or configured, may be a symbolic link or a junction to a directory or to nothing: NX0003 at that folder. A link to a directory under the source root is skipped. Links to regular files stay legal, and dangling and I/O failures keep their own diagnostics. The result is the same with every standard library, the platform code stays in the driver, and no race-proof confinement is claimed. The [package manifest contract](../contracts/package-manifest.md#module-paths) has the table.
@@ -177,7 +177,7 @@ The path of a diagnostic in a package is the argument without the `/` and `\` at
 | D4 | A constraint, a conformance or the interface of an `impl` must name an interface or a built-in constraint. Another kind is deferred (`wrong_kind`), an absent name is NX0301 |
 | D5 | Struct literal paths and case-pattern paths are type positions. A generic parameter there is deferred (`generic_type`). A literal path that is no struct is deferred (`wrong_kind`) |
 | D6 | On a built-in type name, a static member and a case resolve, a described instance member (`str.len`) is NX0301, and an undescribed member is deferred (`library_member`) |
-| D7 | A repeated signature name in an interface is NX0303. A value of interface type defers its members (an open question, above; E4a); an interface named as a type receiver (`I.name`) has its signatures as members like any other type: a `static fn` resolves, any other name is NX0301 |
+| D7 | A repeated signature name in an interface is NX0303. A value of interface type defers its members (ruling E4a); an interface named as a type receiver (`I.name`) has its signatures as members like any other type: a `static fn` resolves, any other name is NX0301 |
 | D8 | A duplicate binding stays out of its namespace and is not resolved further. A duplicate import still adds its edge |
 | D9 | A diagnostic is a signature diagnostic when it is in a parameter, result or `throws` type of a function, method or interface signature, in the name or type of a struct field, or in a payload type of an enum case. Names of functions, generic parameters, constraints, attributes and field defaults are not |
 | D10 | Order: the diagnostics of reading first (the manifest, then source files in byte order of their path in the package), then modules by module path, then by start offset, ties in the order found |

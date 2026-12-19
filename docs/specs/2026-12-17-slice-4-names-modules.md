@@ -108,7 +108,7 @@ The name in a `from` clause is not resolved: what it may name is an ownership ru
 
 - **Module namespace**, one for all: functions, structs, enums, aliases, interfaces, constants and import bindings. A second binding of a name is NX0303 at the second in source order. `test`, `impl` and `comptime assert` bind nothing.
 - **Member namespace of a type**, one for all: fields, cases, methods of the body and methods of every `impl` for it in the package. A second is NX0303; across files, the second is the later one in diagnostic order. An `impl` for a built-in type adds its methods to that type.
-- An `impl` whose target has type arguments, such as `Box<u8>` or `View<f32>`, stays outside that namespace: two instantiations may each have a `show`. Its methods are not checked for duplicates, and a member that only such an `impl` supplies is deferred (slice 6).
+- An `impl` whose target has type arguments, such as `Box<u8>` or `View<f32>`, or is an array type, such as `[u8; 4]`, stays outside that namespace: two instantiations, or two array types, may each have a `show`. Its methods are not checked for duplicates, and a member that only such an `impl` supplies is deferred (slice 6). For arrays this is a temporary limitation: slice 5 defines when two array types are the same one, and until then no two are merged into one built-in type.
 - Two parameters, or two generic parameters, with one name are NX0303. So are two bindings of one name in one pattern.
 - **Blocks.** Parameters share the function body's outermost scope. A `let`, `var` or `const` that repeats a name of its own block is NX0303. A nested block may shadow. A local is in scope after its initializer. A `for` variable, a `catch` capture and the bindings of a match arm enclose their block or arm expression, so the block may shadow them.
 
@@ -181,6 +181,7 @@ Everything else is unknown: literals, operators, indexing and slicing, `catch`, 
 
 - A call of a `throws` function without `?` has a `Result`. A member of a `Result` value is deferred, because slice 5 reports the unhandled result better.
 - A generic parameter is unknown. Type arguments are never substituted, except to read `T` from a written `Result<T, E>`.
+- The members of a value whose declared type is an interface are deferred (unknown receiver), known and misspelled ones alike: slice 5 decides whether an interface is a type of values. An interface named as a type (`I.name`) has the lookup of any type.
 - Aliases are followed. A cyclic alias or constant gives unknown (slice 5 reports it).
 
 ## Deferred lookups
@@ -205,7 +206,7 @@ From the reference's [appendix](../language/reference.md#appendix-stub-declarati
 | `expect` | `error()`, `equal()`, in `test` blocks only |
 | `std.fs.File` | `static open(str) -> File throws(IoError)`, `take close() throws(IoError)` |
 
-The declared results and modes are those of the appendix. An unknown member of a built-in **value** is NX0301. An unknown member of a built-in **type name** (`u32.max`, `str.from_utf8`) is deferred, because the library slices define them. `File` and `IoError` need their import.
+The declared results and error types are those of the appendix, and they are all the table holds beside the member names and whether a member is `static`. Parameter types and access modes are deferred: slice 5 adds the parameter types and slice 8 the modes and origins, each when something first reads them. An unknown member of a built-in **value** is NX0301. An unknown member of a built-in **type name** (`u32.max`, `str.from_utf8`) is deferred, because the library slices define them. `File` and `IoError` need their import.
 
 ## Diagnostics
 

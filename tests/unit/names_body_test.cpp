@@ -667,6 +667,30 @@ TEST(NamesBodies, InterfaceValueMembersStayDeferred) {
     EXPECT_EQ(deferred_reason(checked, "main", "nope"), DeferReason::unknown_receiver);
 }
 
+// Whether an interface is a type of values is for slice 5 to say. Until then, however a value of
+// that type is reached, its members are deferred and none is reported.
+TEST(NamesBodies, MembersOfAnInterfaceTypedFieldResultAndLocalStayDeferred) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    held: I,\n"
+                                      "}\n"
+                                      "fn give(x: I) -> I {\n"
+                                      "    return x\n"
+                                      "}\n"
+                                      "fn f(s: S, x: I) {\n"
+                                      "    s.held.nope()\n"
+                                      "    give(x).gone()\n"
+                                      "    let local: I = x\n"
+                                      "    local.missing()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    for (const std::string_view name : {"nope", "gone", "missing"}) {
+        EXPECT_EQ(deferred_reason(checked, "main", name), DeferReason::unknown_receiver) << name;
+    }
+}
+
 TEST(NamesBodies, PrivateStaticMethodOfAnotherModuleIsNx0302) {
     const Checked checked = check({{.path = "main",
                                     .text = "import s.{S}\n"
