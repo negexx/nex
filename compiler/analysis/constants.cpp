@@ -827,7 +827,7 @@ std::optional<ValueId> Evaluator::member_value(ValueId base, TypeRef base_type,
             return std::nullopt;
         }
         if (const auto* elements = std::get_if<Elements>(&get(base))) {
-            const std::uint64_t length = elements->parts.empty() ? 0 : elements->parts.back().end;
+            const std::uint64_t length = length_of(*elements);
             return add(Value{ExactInteger::parse(std::to_string(length)).value_or(ExactInteger{})});
         }
     }
@@ -945,6 +945,8 @@ void Evaluator::array(const Frame& frame, const ArrayLiteral& node) {
     Elements result;
     result.parts.reserve(elements.size());
     std::uint64_t length = 0;
+    std::optional<std::pair<ValueId, std::uint64_t>> longest;  // spread, and where it starts
+    std::uint64_t most = 0;                                    // the length of that
     const std::size_t first = results_.size() - elements.size();
     for (std::size_t at = 0; at < elements.size(); ++at) {
         const ValueId value = results_[first + at];
@@ -955,16 +957,73 @@ void Evaluator::array(const Frame& frame, const ArrayLiteral& node) {
                 fail();
                 return;
             }
-            count = spread->parts.empty() ? 0 : spread->parts.back().end;
+            count = length_of(*spread);
         }
         if (count > std::numeric_limits<std::uint64_t>::max() - length) {
             fail();  // typing reports the length
             return;
         }
+        if (elements[at].spread && count > most) {
+            longest.emplace(value, length);
+            most = count;
+        }
         length += count;
         result.parts.push_back(Part{.value = value, .end = length, .spread = elements[at].spread});
     }
+    if (longest) {
+        link(result, longest->first, longest->second);
+    }
     finish(frame, Value{std::move(result)}, elements.size());
+}
+
+std::uint64_t Evaluator::length_of(const Elements& array) noexcept {
+    return array.parts.empty() ? 0 : array.parts.back().end;
+}
+
+const Evaluator::Elements& Evaluator::elements_of(ValueId value) const noexcept {
+    return *std::get_if<Elements>(&get(value));
+}
+
+// The jump goes twice as far as that of the next where the next two jumps are of one length, and
+// else to the next.
+void Evaluator::link(Elements& made, ValueId longest, std::uint64_t start) const noexcept {
+    const Elements& next = elements_of(longest);
+    const ValueId first = next.jump.value_or(longest);
+    const Elements& once = elements_of(first);
+    const ValueId second = once.jump.value_or(first);
+    const bool even = next.depth - once.depth == once.depth - elements_of(second).depth;
+    made.longest = longest;
+    made.jump = even ? second : longest;
+    made.before = start + next.before;
+    made.depth = next.depth + 1;
+}
+
+ValueId Evaluator::element_at(const Elements& array, std::uint64_t at) const noexcept {
+    const Elements* top = &array;
+    while (true) {
+        // Those of the chain from top that hold the element come first: the last of them is found.
+        const auto holds = [top, at](const Elements& down) {
+            const std::uint64_t start = top->before - down.before;
+            return start <= at && at - start < length_of(down);
+        };
+        const Elements* last = top;
+        while (last->longest && last->jump) {
+            if (const Elements& far = elements_of(*last->jump); holds(far)) {
+                last = &far;
+            } else if (const Elements& next = elements_of(*last->longest); holds(next)) {
+                last = &next;
+            } else {
+                break;
+            }
+        }
+        at -= top->before - last->before;
+        const auto part = std::ranges::upper_bound(last->parts, at, {}, &Part::end);
+        if (!part->spread) {
+            return part->value;
+        }
+        at -= part == last->parts.begin() ? 0 : std::prev(part)->end;
+        top = &elements_of(part->value);
+    }
 }
 
 void Evaluator::structure(const Frame& frame, const StructLiteral& node) {
@@ -1016,7 +1075,7 @@ void Evaluator::element(const Frame& frame, const Index& node) {
         fail();
         return;
     }
-    const std::uint64_t length = elements->parts.empty() ? 0 : elements->parts.back().end;
+    const std::uint64_t length = length_of(*elements);
     const bool from_end = subscript.lower_from_end;
     const bool outside = from_end ? *index == 0 || *index > length : *index >= length;
     // Where the length is left open, an index from the end or past the elements waits for it.
@@ -1031,16 +1090,7 @@ void Evaluator::element(const Frame& frame, const Index& node) {
                std::format("outside an array of length {}", length));
         return;
     }
-    std::uint64_t at = from_end ? length - *index : *index;
-    while (true) {
-        const auto part = std::ranges::upper_bound(elements->parts, at, {}, &Part::end);
-        if (!part->spread) {
-            finish(frame, part->value, 2);
-            return;
-        }
-        at -= part == elements->parts.begin() ? 0 : std::prev(part)->end;
-        elements = std::get_if<Elements>(&get(part->value));
-    }
+    finish(frame, element_at(*elements, from_end ? length - *index : *index), 2);
 }
 
 void Evaluator::await(std::span<const ExprId> children) {

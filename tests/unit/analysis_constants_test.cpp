@@ -423,6 +423,55 @@ TEST(AnalysisConstants, AChainOfSpreadConstantsIsChecked) {
     EXPECT_EQ(type_errors(text + body + "}\n"), std::vector<Reported>{});
 }
 
+// The arrays a0, a1 and so on, each of spreads of earlier ones and of new numbers in an order that
+// a fixed sequence picks, and an assert for each of their elements, from either end.
+TEST(AnalysisConstants, EveryElementThroughManySpreadsIsTheOneThatWasSpread) {
+    std::vector<std::vector<std::uint32_t>> arrays{{}};
+    std::string text{"const a0: [u64; 0] = []\n"};
+    std::uint32_t state = 1;
+    std::uint32_t number = 0;
+    const auto pick = [&state](std::size_t below) {
+        state = (state * 75U) % 65537U;
+        return state % below;
+    };
+    for (std::size_t at = 1; at <= 40; ++at) {
+        std::vector<std::uint32_t> made;
+        std::string elements;
+        for (std::size_t part = 0; part < 4; ++part) {
+            if (part > 0) {
+                elements += ", ";
+            }
+            // Mostly the array before, so that the chains are long, and it can come twice.
+            const std::size_t kind = pick(4);
+            if (kind == 0) {
+                elements += std::to_string(number);
+                made.push_back(number++);
+                continue;
+            }
+            const std::size_t from = kind == 1 ? pick(at) : at - 1;
+            const std::vector<std::uint32_t>& spread = arrays[from];
+            if (made.size() + spread.size() > 60) {
+                elements += "..a0";
+                continue;
+            }
+            std::format_to(std::back_inserter(elements), "..a{}", from);
+            made.insert(made.end(), spread.begin(), spread.end());
+        }
+        std::format_to(std::back_inserter(text), "const a{}: [u64; {}] = [{}]\n", at, made.size(),
+                       elements);
+        arrays.push_back(std::move(made));
+    }
+    for (std::size_t at = 1; at < arrays.size(); ++at) {
+        const std::size_t size = arrays[at].size();
+        for (std::size_t index = 0; index < size; ++index) {
+            std::format_to(std::back_inserter(text),
+                           "comptime assert(a{0}[{1}] == {2})\ncomptime assert(a{0}[^{3}] == {2})\n",
+                           at, index, arrays[at][index], size - index);
+        }
+    }
+    EXPECT_EQ(type_errors(text), std::vector<Reported>{});
+}
+
 // A declaration with a computed length comes after what the length needs, wherever that is
 // written.
 TEST(AnalysisConstants, ADeclarationIsTypedAfterWhatItsLengthsNeed) {

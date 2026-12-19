@@ -268,6 +268,32 @@ TEST(AnalysisScaling, ManyCallsInDefaultsOfACaseWithManyEvaluatedLengths) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// An index finds its element without a walk down the spreads that hold it.
+TEST(AnalysisScaling, ManyIndexesIntoALongChainOfSpreads) {
+    std::string constants{"const a0: [usize; 1] = [0]\n"};
+    std::string asserts;
+    for (std::size_t at = 1; at < kSize; ++at) {
+        std::format_to(std::back_inserter(constants), "const a{0}: [usize; {1}] = [..a{2}, {0}]\n",
+                       at, at + 1, at - 1);
+        std::format_to(std::back_inserter(asserts), "comptime assert(a{}[{}] == {})\n", kSize - 1,
+                       at, at);
+    }
+    EXPECT_EQ(type_errors(constants + asserts), std::vector<Reported>{});
+}
+
+// The same where each spread is last, and the chain has a short spread beside the long one.
+TEST(AnalysisScaling, ManyIndexesIntoALongChainOfSpreadsThatGrowsAtTheFront) {
+    std::string constants{"const two: [usize; 2] = [1, 2]\nconst a0: [usize; 1] = [0]\n"};
+    std::string asserts;
+    for (std::size_t at = 1; at < kSize; ++at) {
+        std::format_to(std::back_inserter(constants),
+                       "const a{0}: [usize; {1}] = [{0}, ..two, ..a{2}]\n", at, (3 * at) + 1, at - 1);
+        std::format_to(std::back_inserter(asserts), "comptime assert(a{}[{}] == {})\n", kSize - 1,
+                       3 * (kSize - 1 - at), at);
+    }
+    EXPECT_EQ(type_errors(constants + asserts), std::vector<Reported>{});
+}
+
 // Array literals of many elements and many spreads: each literal is looked at a few times only.
 TEST(AnalysisScaling, AnArrayLiteralOfManyElements) {
     const std::string zeros = repeated("0, ");

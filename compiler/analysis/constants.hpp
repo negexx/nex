@@ -73,8 +73,16 @@ private:
         bool spread{};
     };
 
+    // An index goes down the spreads that hold its element. The longest spread of an array, that
+    // of it and so on are a chain, with jump pointers (Myers, skew binary) that find the last of
+    // the chain that holds the element in O(log n). Any other spread is at most half as long as
+    // what holds it, so few chains are gone down.
     struct Elements {
         std::vector<Part> parts;
+        std::optional<ValueId> longest = std::nullopt;  // the longest spread, the next of the chain
+        std::optional<ValueId> jump = std::nullopt;     // further down the chain, with longest
+        std::uint64_t before{};  // the elements before those of the last of the chain
+        std::uint32_t depth{};   // the number of those that follow on the chain
     };
 
     // The fields that a struct literal gives, by symbol. The others have their defaults.
@@ -144,6 +152,13 @@ private:
     void array(const Frame& frame, const ArrayLiteral& node);
     void structure(const Frame& frame, const StructLiteral& node);
     void element(const Frame& frame, const Index& node);
+    // Puts the array on the chain of its longest spread, which starts at start in it.
+    void link(Elements& made, ValueId longest, std::uint64_t start) const noexcept;
+    // The element of the array at a position that is within it.
+    [[nodiscard]] ValueId element_at(const Elements& array, std::uint64_t at) const noexcept;
+    [[nodiscard]] static std::uint64_t length_of(const Elements& array) noexcept;
+    // Of a value that is an array.
+    [[nodiscard]] const Elements& elements_of(ValueId value) const noexcept;
     // The value of the head of a path.
     [[nodiscard]] std::optional<ValueId> named_value(const Target& target);
     // The member of a value that the target names. nullopt: failed, or the default of the field is
