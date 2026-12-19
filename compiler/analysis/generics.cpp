@@ -333,7 +333,9 @@ bool Walker::unify_leaves(Inference& into, TypeRef pattern, TypeRef value, Side 
     while (!stack.empty()) {
         const auto [wanted, found] = stack.back();
         stack.pop_back();
-        if (!seen.emplace(wanted, found).second) {
+        // A type with no generic parameter binds nothing against itself and fits.
+        if ((wanted == found && !type_table().mentions_generic(wanted)) ||
+            !seen.emplace(wanted, found).second) {
             continue;
         }
         if (is_own(signature, wanted)) {
