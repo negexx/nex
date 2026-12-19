@@ -48,7 +48,7 @@ enum class FlowKind : std::uint8_t {
     use,        // what var holds is handled
     overwrite,  // var is assigned over, at `at`
     scope_end,  // the scope of var ends
-    accessed,   // a member of var is accessed, which is the report of what it holds
+    accessed,   // a member of var is accessed, at `at`, which is the report of what it holds
     leave,      // return or the end of the body: every scope ends, at `at`
     stop,       // throw: the path ends, and nothing is checked
     fork,       // the paths part
@@ -78,10 +78,12 @@ struct Variable {
 // The bindings that each loop may give a result to, its inner loops included.
 using LoopVariables = std::vector<std::vector<std::uint32_t>>;
 
+enum class FindingKind : std::uint8_t { member, assigned_over, dropped };
+
 struct Finding {
     std::uint32_t var{};
     Span at;
-    bool assigned_over{};
+    FindingKind kind{};
 };
 
 // ----- What may be unhandled -----
@@ -93,7 +95,8 @@ public:
           slot_(variables.size(), kNone), unchecked_(variables.size(), false) {}
 
     void apply(const FlowOp& op);
-    // Once every operation is applied: one for each result that may be dropped unhandled.
+    // Once every operation is applied: one for each result that may be dropped unhandled, and one
+    // for each member access that is the first of a result, or of a variable that holds none.
     [[nodiscard]] std::vector<Finding> findings() const;
 
 private:
@@ -255,6 +258,8 @@ private:
     [[nodiscard]] bool counts(std::uint32_t var) const noexcept {
         return dead_.empty() || var >= dead_.back().floor;
     }
+    // By node: whether a result reaches it, reported or not.
+    [[nodiscard]] std::vector<bool> holding() const;
     void enter_dead(std::uint32_t floor);
     void end_dead();
     void enter_loop(std::uint32_t loop);
@@ -274,7 +279,7 @@ private:
     std::vector<Joined> joined_;  // of the open forks, those of the innermost last
     std::vector<Loop> open_loops_;
     std::vector<Dead> dead_;  // the open arms that no value reaches
-    std::vector<std::uint32_t> accessed_;
+    std::vector<Drop> accessed_;
     std::vector<Drop> overwritten_;
     std::vector<Drop> dropped_;
     bool reachable_{true};
@@ -308,7 +313,7 @@ void Unhandled::apply(const FlowOp& op) {
             set(op.var, kNothing);
             break;
         case accessed:
-            accessed_.push_back(held_[op.var]);
+            accessed_.push_back(Drop{.node = held_[op.var], .var = op.var, .at = op.at});
             break;
         case leave:
             leave_all(op.at);
@@ -452,8 +457,39 @@ void Unhandled::end_loop() {
     reachable_ = ended.reachable;
 }
 
+// The nodes are followed from each result to those that take what it holds, each once.
+std::vector<bool> Unhandled::holding() const {
+    std::vector<std::uint32_t> last(nodes_.size(), kNone);  // of the list of who takes from each
+    std::vector<Edge> takers;
+    takers.reserve(edges_.size());
+    std::vector<std::uint32_t> stack;
+    for (std::uint32_t node = 0; node < nodes_.size(); ++node) {
+        if (nodes_[node].result) {
+            stack.push_back(node);
+        }
+        for (std::uint32_t edge = nodes_[node].edges; edge != kNone; edge = edges_[edge].next) {
+            takers.push_back(Edge{.from = node, .next = last[edges_[edge].from]});
+            last[edges_[edge].from] = static_cast<std::uint32_t>(takers.size() - 1);
+        }
+    }
+    std::vector<bool> held(nodes_.size(), false);
+    while (!stack.empty()) {
+        const std::uint32_t node = stack.back();
+        stack.pop_back();
+        if (held[node]) {
+            continue;
+        }
+        held[node] = true;
+        for (std::uint32_t edge = last[node]; edge != kNone; edge = takers[edge].next) {
+            stack.push_back(takers[edge].from);
+        }
+    }
+    return held;
+}
+
 // A result is reported once: at a member, else where it is assigned over, else where it is first
-// dropped. A node that one search has been through leads to no result that is not reported.
+// dropped. A node that one search has been through leads to no result that is not reported. An
+// access of a variable that holds no result is reported where no access of it was before.
 std::vector<Finding> Unhandled::findings() const {
     std::vector<bool> searched(nodes_.size(), false);
     std::vector<std::uint32_t> stack;
@@ -475,18 +511,25 @@ std::vector<Finding> Unhandled::findings() const {
         return found;
     };
 
-    for (const std::uint32_t node : accessed_) {
-        static_cast<void>(unreported(node));
-    }
     std::vector<Finding> found;
+    const std::vector<bool> held = accessed_.empty() ? std::vector<bool>{} : holding();
+    std::vector<bool> reported(variables_.size(), false);  // an access of the variable is
+    for (const Drop& access : accessed_) {
+        if (held[access.node] ? unreported(access.node) : !reported[access.var]) {
+            reported[access.var] = true;
+            found.push_back(
+                Finding{.var = access.var, .at = access.at, .kind = FindingKind::member});
+        }
+    }
     for (const Drop& drop : overwritten_) {
         if (unreported(drop.node)) {
-            found.push_back(Finding{.var = drop.var, .at = drop.at, .assigned_over = true});
+            found.push_back(
+                Finding{.var = drop.var, .at = drop.at, .kind = FindingKind::assigned_over});
         }
     }
     for (const Drop& drop : dropped_) {
         if (unreported(drop.node)) {
-            found.push_back(Finding{.var = drop.var, .at = drop.at, .assigned_over = false});
+            found.push_back(Finding{.var = drop.var, .at = drop.at, .kind = FindingKind::dropped});
         }
     }
     return found;
@@ -574,7 +617,7 @@ private:
     void read_catch(ExprId expr, const CatchExpr& node, std::optional<std::uint32_t> into);
     void report(Span at, std::string message);
     void report_member(Span at);
-    // A member of a result that a local or parameter holds, reported once for each.
+    // A member of a result that a local or parameter holds, reported once for each result.
     void report_binding_member(names::SymbolId symbol, Span at);
 
     std::reference_wrapper<Context> context_;
@@ -720,8 +763,12 @@ void Collector::check(const FnBody& body, std::span<const names::SymbolId> owned
     }
     for (const Finding& finding : unhandled.findings()) {
         const std::string_view name = variables_[finding.var].name;
+        if (finding.kind == FindingKind::member) {
+            report_member(finding.at);
+            continue;
+        }
         report(finding.at,
-               finding.assigned_over
+               finding.kind == FindingKind::assigned_over
                    ? std::format("`{}` is assigned over, and its `Result` is not handled", name)
                    : std::format("the `Result` in `{}` is never handled", name));
     }
@@ -735,14 +782,13 @@ void Collector::report_member(Span at) {
     report(at, "a `Result` has no members: handle it with `?`, `match` or `catch`");
 }
 
-// An access that is not reported, for one was reported on the same binding, stands for no result.
+// What a variable holds is known on its paths, so its accesses are reported with them: once for
+// each result. A binding that is none, such as a read parameter, holds one result throughout.
 void Collector::report_binding_member(names::SymbolId symbol, Span at) {
-    if (!accessed_.insert(symbol).second) {
-        return;
-    }
-    report_member(at);
     if (const auto var = variable(symbol)) {
-        then(FlowKind::accessed, *var);
+        then(FlowKind::accessed, *var, 0, at);
+    } else if (accessed_.insert(symbol).second) {
+        report_member(at);
     }
 }
 

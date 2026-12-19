@@ -81,7 +81,6 @@ Slice 7 reads types and targets from the tables and needs no lookup of its own. 
 
 Known gaps of this version:
 
-- A member access on a second result held by one `var`, assigned after the first was reported, is reported at the `var` and not at the member, which departs from R11.
 - A `const` whose value holds a default that is not constant is accepted while no constant reads that field.
 - `nex check` accepts a `ViewMut<T>` formed from a literal, as it accepts one formed from a `View<T>` or `str`. Slice 8 must report each as NX0207.
 - Generic calls that differ in a typed argument's type, and constant expressions with many needs that typing alone finds, cost quadratic time. Both are in the [backlog](../backlog.md).

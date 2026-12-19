@@ -301,14 +301,45 @@ TEST(AnalysisHandling, AResultHasNoMember) {
         {.lines = {"let r = g()", "_ = r", "_ = r.value"}, .reported = {2}},
         // The second result of the var is its own.
         {.lines = {"var r = g()", "_ = r.value", "r = g()"}, .reported = {0, 1}},
-        // An access that is not reported stands for no result.
-        {.lines = {"var r = g()", "_ = r.value", "r = g()", "_ = r.value"}, .reported = {0, 1}},
+        // An access is reported once for each result that it may reach, and stands for it.
+        {.lines = {"var r = g()", "_ = r.value", "r = g()", "_ = r.value"}, .reported = {1, 3}},
+        {.lines = {"var r = g()", "_ = r.value", "r = g()", "_ = r.value", "_ = r"},
+         .reported = {1, 3}},
+        {.lines = {"var r = g()", "_ = r.value", "_ = r.value", "r.value = 1"}, .reported = {1}},
+        {.lines = {"var r = g()", "if c { _ = r.value }", "r = g()", "_ = r.value"},
+         .reported = {1, 3}},
+        {.lines = {"var r = g()", "r = g()", "_ = r.value"}, .reported = {1, 2}},
+        {.lines = {"var r = g()", "_ = r", "_ = r.value", "_ = r.value"}, .reported = {2}},
+        {.lines = {"var r = g()", "for i in 0..2 {", "_ = r.value", "}"}, .reported = {2}},
+        {.lines = {"var r = g()", "_ = r", "for i in 0..2 {", "_ = r.value", "r = g()", "_ = r",
+                   "}"},
+         .reported = {3}},
+        {.lines = {"var r = g()", "_ = r.value", "for i in 0..2 {", "_ = r.value", "r = g()",
+                   "_ = r.value", "}"},
+         .reported = {1, 3}},
+        {.lines = {"var r = g()", "_ = r.value", "if c { r = g() } else { r = g() }",
+                   "_ = r.value", "_ = r.value"},
+         .reported = {1, 3}},
     });
     expect_functions("fn f(r: Result<u8, E>) {\n_ = r.value\n_ = r.value\n}", {1});
     expect_functions("struct D {\nx: u8 = g().value\n}", {1});
 }
 
 // ----- What is not reported -----
+
+// One search of what reaches a variable serves all the accesses of it.
+TEST(AnalysisHandling, ManyAccessesOfManyResultsAreLinear) {
+    constexpr std::size_t kCount = 50'000;
+    std::string body{"var r = g()\n"};
+    for (std::size_t at = 0; at < kCount; ++at) {
+        body += "if c { r = g() }\n";
+    }
+    for (std::size_t at = 0; at < kCount; ++at) {
+        body += "_ = r.value\n";
+    }
+    EXPECT_EQ(type_errors(std::format("{}fn f(c: bool) {{\n{}}}\n", kDecls, body)),
+              unhandled_at({lines_of(kDecls) + 3 + kCount}));
+}
 
 TEST(AnalysisHandling, AMemberOfAResultInAConstantIsReported) {
     const std::string typed =
