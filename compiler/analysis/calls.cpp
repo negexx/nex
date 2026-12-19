@@ -551,7 +551,8 @@ void Walker::join_case_lengths(ExprId call, std::span<const ExprId> arguments) {
     const std::optional<Target>& target = tables().targets[call.index];
     const TypeRef type = type_of(call);
     const TypeKind kind = kind_of(type);
-    if (!target || target->kind != TargetKind::enum_case || !target->symbol ||
+    // ok() of a void success has no value.
+    if (arguments.empty() || !target || target->kind != TargetKind::enum_case || !target->symbol ||
         (kind != TypeKind::option && kind != TypeKind::result) ||
         !type_table().has_open_length(type)) {
         return;

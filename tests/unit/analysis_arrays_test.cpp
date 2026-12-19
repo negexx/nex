@@ -781,4 +781,16 @@ TEST(AnalysisArrays, OneKnownLengthGoesWithTheOpenOnes) {
     }
 }
 
+// ok() of a Result<void, E> has no value that could know a length of E.
+TEST(AnalysisArrays, AnOkWithoutAValueHasNoLengthToGive) {
+    const std::vector<Reported> found =
+        type_errors(std::format("{}fn takes(r: Result<void, [u8; b.value]>) {{\n"
+                                "    match r {{ .ok => {{}}, .err(e) => {{}} }}\n}}\n"
+                                "fn f() {{\n    takes(.ok())\n    takes(Result.ok())\n"
+                                "    let z: Result<void, [u8; b.value]> = .ok()\n"
+                                "    takes(z)\n}}\n",
+                                kOpen));
+    EXPECT_EQ(found, std::vector<Reported>{});
+}
+
 }  // namespace
