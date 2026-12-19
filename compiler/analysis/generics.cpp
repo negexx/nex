@@ -235,6 +235,7 @@ void Walker::commit(Inference& inference) {
         return kind_of(bound.type) != TypeKind::handed_off && !is_open(bound.type);
     };
     BindingState next = states_[inference.state];
+    const std::vector<TypeRef>& in_result = mentioned(calls_.back().result);
     for (const auto& [parameter, bound] : inference.added) {
         const auto position =
             static_cast<std::uint32_t>(std::ranges::lower_bound(own, parameter) - own.begin());
@@ -242,6 +243,12 @@ void Walker::commit(Inference& inference) {
         next.fixed -= before && known(*before) ? 1U : 0U;
         next.fixed += known(bound) ? 1U : 0U;
         next.version = versions_.insert(next.version, position, depth, bound);
+        if (std::ranges::binary_search(in_result, parameter)) {
+            const auto number = static_cast<std::uint32_t>(result_states_.size() + 1);
+            next.result =
+                result_states_.try_emplace({next.result, parameter, bound.type}, number)
+                    .first->second;
+        }
     }
     inference.added.clear();
     inference.state = static_cast<std::uint32_t>(states_.size());
@@ -611,7 +618,8 @@ TypeRef Walker::generic_result(Inference& inference, TypeRef declared) {
     if (!signature.in_result.empty() && refused) {
         return of(TypeKind::error);
     }
-    const auto [found, added] = results_.try_emplace(inference.state);
+    const auto [found, added] = results_.try_emplace(
+        {signature.symbol, declared, inference.substituted, states_[inference.state].result});
     if (added) {
         const bool failed = std::ranges::any_of(signature.in_result, [&](TypeRef part) {
             const std::optional<Bound> bound = bound_to(inference, part);

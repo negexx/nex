@@ -258,6 +258,9 @@ private:
 struct BindingState {
     std::uint32_t version{};  // of BindingVersions
     std::uint32_t fixed{};    // the parameters that are bound to a known type
+    // What is bound of the parameters that the result mentions, one number for each sequence of
+    // bindings, 0 for none: states that bind the same there give one result.
+    std::uint32_t result{};
 };
 
 // The state after a value is matched against a parameter type, and whether it fits.
@@ -866,7 +869,10 @@ private:
     std::map<std::tuple<std::uint32_t, TypeRef, TypeRef, ViewSite>, Matched> matched_;
     std::map<std::pair<std::uint32_t, TypeRef>, Asked> asked_;          // by state and parameter
     std::map<std::pair<std::uint32_t, TypeRef>, TypeRef> substituted_;  // as asked_
-    std::map<std::uint32_t, TypeRef> results_;                          // by the last state
+    // BindingState::result, by the one before, a parameter and the type that it is bound to.
+    std::map<std::tuple<std::uint32_t, TypeRef, TypeRef>, std::uint32_t> result_states_;
+    // By function, its result as declared, Callee::substituted and BindingState::result.
+    std::map<std::tuple<names::SymbolId, TypeRef, bool, std::uint32_t>, TypeRef> results_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;              // of goes_with
     std::map<TypeRef, bool> copy_;                                      // of is_copy
     TypedParts typed_parts_;                                            // of typed_as

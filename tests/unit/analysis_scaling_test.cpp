@@ -281,6 +281,22 @@ TEST(AnalysisScaling, ManyUsesOfNestedConstantsOfLiterals) {
               std::vector<Reported>{});
 }
 
+// The result of each call is the same type though no two calls bind the same: it is made once, for
+// what the calls bind of the parameters that it mentions.
+TEST(AnalysisScaling, ManyDistinctGenericCallsWithOneLongResult) {
+    const std::string parameters = numbered("A", "");
+    std::string calls;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(calls), "fn c{0}(x: [u8; {0}]) {{ _ = make(x) }}\n", at);
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("struct Many<{0}> {{}}\n"
+                              "fn make<{0}, B>(x: B) -> Many<{0}> {{ return make(x) }}\n{1}",
+                              parameters, calls)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+}
+
 // An index finds its element without a walk down the spreads that hold it.
 TEST(AnalysisScaling, ManyIndexesIntoALongChainOfSpreads) {
     std::string constants{"const a0: [usize; 1] = [0]\n"};
