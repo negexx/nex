@@ -57,6 +57,8 @@ enum class FlowKind : std::uint8_t {
     join,  // and those that continue meet
     loop,  // var is the number of the loop
     loop_end,
+    dead,  // an arm that no value reaches begins: the variables before var are not of its paths
+    dead_end,
 };
 
 struct FlowOp {
@@ -133,6 +135,14 @@ private:
         bool reachable{};
         std::uint32_t arms{};  // those that continue
         std::uint32_t started{};
+    };
+
+    // An arm that no value reaches.
+    struct Dead {
+        std::size_t seen{};   // of changes_
+        std::size_t noted{};  // of noted_: what follows was noted in the arm
+        std::uint32_t floor{};  // the variables from here on are the arm's own
+        bool reachable{};
     };
 
     struct Loop {
@@ -241,6 +251,12 @@ private:
 
     void end_arm();
     void meet();
+    // Whether the variable is of a path that is taken: any, outside an arm that no value reaches.
+    [[nodiscard]] bool counts(std::uint32_t var) const noexcept {
+        return dead_.empty() || var >= dead_.back().floor;
+    }
+    void enter_dead(std::uint32_t floor);
+    void end_dead();
     void enter_loop(std::uint32_t loop);
     void end_loop();
     void leave_all(Span at);
@@ -257,6 +273,7 @@ private:
     std::vector<Fork> forks_;
     std::vector<Joined> joined_;  // of the open forks, those of the innermost last
     std::vector<Loop> open_loops_;
+    std::vector<Dead> dead_;  // the open arms that no value reaches
     std::vector<std::uint32_t> accessed_;
     std::vector<Drop> overwritten_;
     std::vector<Drop> dropped_;
@@ -279,7 +296,7 @@ void Unhandled::apply(const FlowOp& op) {
             set(op.var, kNothing);
             break;
         case overwrite:
-            if (reachable_ && held_[op.var] != kNothing) {
+            if (reachable_ && counts(op.var) && held_[op.var] != kNothing) {
                 overwritten_.push_back(Drop{.node = held_[op.var], .var = op.var, .at = op.at});
             }
             break;
@@ -321,7 +338,33 @@ void Unhandled::apply(const FlowOp& op) {
         case loop_end:
             end_loop();
             break;
+        case dead:
+            enter_dead(op.var);
+            break;
+        case dead_end:
+            end_dead();
+            break;
     }
+}
+
+// What the arm declares is checked as anywhere else. What was held before it is neither dropped nor
+// assigned over in it, and nothing that it does is seen after it.
+void Unhandled::enter_dead(std::uint32_t floor) {
+    dead_.push_back(Dead{.seen = changes_.size(),
+                         .noted = noted_.size(),
+                         .floor = dead_.empty() ? floor : std::max(floor, dead_.back().floor),
+                         .reachable = reachable_});
+}
+
+void Unhandled::end_dead() {
+    const Dead ended = dead_.back();
+    dead_.pop_back();
+    while (noted_.size() > ended.noted) {
+        unchecked_[noted_.back()] = false;
+        noted_.pop_back();
+    }
+    undo(ended.seen);
+    reachable_ = ended.reachable;
 }
 
 // Every binding that may hold a result is in scope. One that a leave has seen is not looked at
@@ -330,14 +373,17 @@ void Unhandled::leave_all(Span at) {
     if (!reachable_) {
         return;
     }
-    for (const std::uint32_t var : noted_) {
+    // In an arm that no value reaches, only what was noted in it is looked at.
+    const std::size_t first = dead_.empty() ? 0 : dead_.back().noted;
+    for (std::size_t index = first; index < noted_.size(); ++index) {
+        const std::uint32_t var = noted_[index];
         unchecked_[var] = false;
-        if (held_[var] != kNothing) {
+        if (counts(var) && held_[var] != kNothing) {
             dropped_.push_back(
                 Drop{.node = held_[var], .var = var, .at = variables_[var].declared.value_or(at)});
         }
     }
-    noted_.clear();
+    noted_.resize(first);
     reachable_ = false;
 }
 
@@ -630,6 +676,8 @@ void Collector::emit(FlowOp op) {
         case arm:
         case arm_end:
         case join:
+        case dead:
+        case dead_end:
             break;
     }
     ops_.push_back(op);
@@ -945,15 +993,20 @@ void Collector::read_member(const Member& access) {
     then(access.base);
 }
 
-// Each arm is a path, and a match with none ends the path.
+// Each arm that a value reaches is a path, and a match with none ends the path. One that none
+// reaches is read apart from the paths. The variables that it declares are those from here on.
 void Collector::read_match(const Match& match, std::optional<std::uint32_t> into) {
+    const Context& context = context_;
     const SyntaxTree& syntax = syntax_;
+    const auto before = static_cast<std::uint32_t>(variables_.size());
     then(match.scrutinee);
     then(FlowKind::fork);
     for (const Arm arm : syntax.list(match.arms)) {
-        then(FlowKind::arm);
-        then(arm.body, into);
-        then(FlowKind::arm_end);
+        const bool unreached =
+            context.unreached_arms.contains({module_.index, arm.body.index});
+        then(unreached ? FlowKind::dead : FlowKind::arm, unreached ? before : 0);
+        then(arm.body, unreached ? std::nullopt : into);
+        then(unreached ? FlowKind::dead_end : FlowKind::arm_end);
     }
     then(FlowKind::join);
 }

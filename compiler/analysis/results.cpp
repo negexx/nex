@@ -49,10 +49,11 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
     return std::nullopt;
 }
 
-// A match completes when one of its arms does: a block when its statements do, another match when
-// one of its arms does, and any other expression always. Appends the blocks of the arms to parts.
-[[nodiscard]] Ending match_ending(const SyntaxTree& syntax, ExprId expr,
-                                  std::vector<StmtId>& parts) {
+// A match completes when one of its arms that a value reaches does: a block when its statements do,
+// another match when one of its arms does, and any other expression always. Appends the blocks of
+// those arms to parts.
+[[nodiscard]] Ending match_ending(const SyntaxTree& syntax, const Context& context,
+                                  names::ModuleId module, ExprId expr, std::vector<StmtId>& parts) {
     std::vector<ExprId> stack{expr};
     while (!stack.empty()) {
         const ExprData& data = syntax.expr(stack.back()).data;
@@ -61,7 +62,9 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
             stack.push_back(paren->inner);
         } else if (const auto* match = std::get_if<Match>(&data)) {
             for (const Arm arm : syntax.list(match->arms)) {
-                stack.push_back(arm.body);
+                if (!context.unreached_arms.contains({module.index, arm.body.index})) {
+                    stack.push_back(arm.body);
+                }
             }
         } else if (const auto* block = std::get_if<BlockExpr>(&data)) {
             parts.push_back(block->block);
@@ -73,7 +76,8 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
 }
 
 // Appends to parts the statements that decide how this one completes.
-[[nodiscard]] Ending ending_of(const SyntaxTree& syntax, StmtId at, std::vector<StmtId>& parts) {
+[[nodiscard]] Ending ending_of(const SyntaxTree& syntax, const Context& context,
+                               names::ModuleId module, StmtId at, std::vector<StmtId>& parts) {
     const StmtData& data = syntax.stmt(at).data;
     if (std::holds_alternative<Return>(data) || std::holds_alternative<Throw>(data)) {
         return Ending::never;
@@ -91,7 +95,7 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
     // A match ends a path where every arm does. One inside a larger expression is not looked for:
     // such a match has no value, which no operator or parameter of a concrete type takes.
     if (const std::optional<ExprId> value = value_of(data)) {
-        return match_ending(syntax, *value, parts);
+        return match_ending(syntax, context, module, *value, parts);
     }
     return Ending::always;
 }
@@ -110,7 +114,7 @@ bool Walker::completes_normally(names::ModuleId module, StmtId block) {
             continue;
         }
         parts.clear();
-        const Ending ending = ending_of(syntax_tree, at, parts);
+        const Ending ending = ending_of(syntax_tree, context_, module, at, parts);
         bool waits = false;
         for (const StmtId part : parts) {
             if (!known[part.index]) {

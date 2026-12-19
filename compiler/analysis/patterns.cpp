@@ -223,8 +223,8 @@ void Walker::bind_patterns(ExprId expr) {
         (data.kind == TypeKind::enumeration && data.symbol && case_count(*data.symbol) == 0)) {
         return;
     }
-    const Context& context = context_;
-    switch (coverage(std::move(typing.shapes), arms, context.options.match_work_limit)) {
+    Context& context = context_;
+    switch (coverage(typing.shapes, arms, context.options.match_work_limit)) {
         case Coverage::complete:
             break;
         case Coverage::missing:
@@ -234,7 +234,18 @@ void Walker::bind_patterns(ExprId expr) {
         case Coverage::over_limit:
             report(kMatchTooLarge, span_of(expr),
                    "the `match` is too large to check for missing cases, a limit of this compiler");
-            break;
+            return;  // and every arm is taken to be reached
+    }
+    const std::optional<std::vector<bool>> reached =
+        reached_arms(std::move(typing.shapes), arms, context.options.match_work_limit);
+    if (!reached) {
+        return;
+    }
+    const auto all = syntax().list(match->arms);
+    for (std::size_t at = 0; at < all.size(); ++at) {
+        if (!(*reached)[at]) {
+            context.unreached_arms.emplace(body_.module.index, all[at].body.index);
+        }
     }
 }
 

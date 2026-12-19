@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -35,14 +37,36 @@ struct Matrix {
     bool covered{};
 };
 
+// The rows of a matrix in the order of their arms, each with its arm. None follows one that covers
+// all that is left.
+struct Ranked {
+    std::vector<std::pair<Row, std::uint32_t>> rows;  // the row and its arm
+    std::uint32_t arity{};                            // the columns that its case adds
+    bool covered{};
+};
+
 class Search {
 public:
     Search(std::vector<PatternShape> shapes, std::uint64_t limit)
         : shapes_{std::move(shapes)}, limit_{limit} {}
 
     [[nodiscard]] Coverage run(const std::vector<std::uint32_t>& arms);
+    [[nodiscard]] std::optional<std::vector<bool>> reach(const std::vector<std::uint32_t>& arms);
 
 private:
+    // The row of each arm: one column, which holds its pattern.
+    [[nodiscard]] std::vector<Row> arm_rows(const std::vector<std::uint32_t>& arms);
+    // As split, for matrices whose rows keep their arms: every case that is named has a matrix, and
+    // a row with a wildcard goes to each, in its place.
+    [[nodiscard]] bool split_ranked(const Ranked& matrix, std::vector<Ranked>& stack);
+    [[nodiscard]] bool place(Ranked& into, Row row, std::uint32_t arm) {
+        if (into.covered) {
+            return true;
+        }
+        into.rows.emplace_back(row, arm);
+        into.covered = wild_from(row);
+        return ++units_ <= limit_;
+    }
     [[nodiscard]] bool wild_from(Row row) const noexcept { return !row || parts_[*row].wild; }
 
     // The shape of the first column of a row; nullopt for a wildcard of a run.
@@ -122,7 +146,7 @@ Row Search::wildcards(std::uint32_t count, Row next) {
     return static_cast<std::uint32_t>(parts_.size() - 1);
 }
 
-Coverage Search::run(const std::vector<std::uint32_t>& arms) {
+std::vector<Row> Search::arm_rows(const std::vector<std::uint32_t>& arms) {
     // Each arm is the one payload pattern of a shape of its own, and so a row of one column.
     const auto pattern_count = shapes_.size();
     for (const std::uint32_t arm : arms) {
@@ -137,10 +161,18 @@ Coverage Search::run(const std::vector<std::uint32_t>& arms) {
             });
         wild_at_.push_back(static_cast<std::uint32_t>(named.base() - shape.payload.begin()));
     }
+    std::vector<Row> rows;
+    rows.reserve(arms.size());
+    for (std::size_t owner = pattern_count; owner < shapes_.size(); ++owner) {
+        rows.push_back(payload(static_cast<std::uint32_t>(owner), 0, std::nullopt));
+    }
+    return rows;
+}
+
+Coverage Search::run(const std::vector<std::uint32_t>& arms) {
     Matrix first;
     first.rows.reserve(arms.size());
-    for (std::size_t owner = pattern_count; owner < shapes_.size(); ++owner) {
-        const Row row = payload(static_cast<std::uint32_t>(owner), 0, std::nullopt);
+    for (const Row row : arm_rows(arms)) {
         add(first, row, wild_from(row));
     }
 
@@ -159,6 +191,92 @@ Coverage Search::run(const std::vector<std::uint32_t>& arms) {
         }
     }
     return Coverage::complete;
+}
+
+// The first row of a matrix is reached where it names no case from there on, and where it is alone.
+// Else the matrix is split, and every value goes to one of the parts.
+std::optional<std::vector<bool>> Search::reach(const std::vector<std::uint32_t>& arms) {
+    std::vector<bool> reached(arms.size(), false);
+    Ranked first;
+    std::uint32_t arm = 0;
+    for (const Row row : arm_rows(arms)) {
+        if (!first.covered) {
+            first.rows.emplace_back(row, arm);
+            first.covered = wild_from(row);
+        }
+        ++arm;
+    }
+    std::vector<Ranked> stack;
+    stack.push_back(std::move(first));
+    while (!stack.empty()) {
+        const Ranked matrix = std::move(stack.back());
+        stack.pop_back();
+        if (matrix.rows.empty()) {
+            continue;  // no arm takes these values
+        }
+        const auto [row, taken] = matrix.rows.front();
+        if (matrix.rows.size() == 1 || wild_from(row)) {
+            reached[taken] = true;
+        } else if (!split_ranked(matrix, stack)) {
+            return std::nullopt;
+        }
+    }
+    return reached;
+}
+
+bool Search::split_ranked(const Ranked& matrix, std::vector<Ranked>& stack) {
+    const auto case_of = [this](std::uint32_t row) -> std::optional<std::uint32_t> {
+        const std::optional<std::uint32_t> shape = head(row);
+        return shape && shapes_[*shape].constructor ? shape : std::nullopt;
+    };
+    std::map<std::uint32_t, std::size_t> places;  // of each case that is named, by its position
+    std::vector<Ranked> split_into;
+    std::uint32_t total = 0;
+    // The first row has a column, and the rows are equally wide.
+    for (const auto& [row, arm] : matrix.rows) {
+        const std::optional<std::uint32_t> shape = case_of(*row);
+        if (!shape) {
+            continue;
+        }
+        const PatternShape& named = shapes_[*shape];
+        total = named.constructors;
+        if (places.try_emplace(*named.constructor, split_into.size()).second) {
+            split_into.push_back(Ranked{.rows = {},
+                                        .arity = static_cast<std::uint32_t>(named.payload.size()),
+                                        .covered = false});
+        }
+    }
+    // A case that no row names takes the rows with a wildcard alone.
+    std::optional<std::size_t> others;
+    if (total == 0 || places.size() < total) {
+        others = split_into.size();
+        split_into.emplace_back();
+    }
+    std::vector<std::size_t> open(places.size());
+    std::ranges::iota(open, std::size_t{0});
+    for (const auto& [row, arm] : matrix.rows) {
+        const std::optional<std::uint32_t> shape = case_of(*row);
+        const Row rest = tail(*row);
+        if (shape) {
+            Ranked& into = split_into[places.at(shapes_[*shape].constructor.value_or(0))];
+            if (!into.covered && !place(into, payload(*shape, 0, rest), arm)) {
+                return false;
+            }
+            continue;
+        }
+        if (others && !place(split_into[*others], rest, arm)) {
+            return false;
+        }
+        // A matrix that is covered is taken out once, so that no later row looks at it.
+        std::erase_if(open, [&split_into](std::size_t at) { return split_into[at].covered; });
+        for (const std::size_t at : open) {
+            if (!place(split_into[at], wildcards(split_into[at].arity, rest), arm)) {
+                return false;
+            }
+        }
+    }
+    std::ranges::move(split_into, std::back_inserter(stack));
+    return true;
 }
 
 std::vector<std::optional<std::uint32_t>>
@@ -248,6 +366,12 @@ bool Search::split(const std::vector<std::uint32_t>& rows) {
 Coverage coverage(std::vector<PatternShape> shapes, const std::vector<std::uint32_t>& arms,
                   std::uint64_t limit) {
     return Search{std::move(shapes), limit}.run(arms);
+}
+
+std::optional<std::vector<bool>> reached_arms(std::vector<PatternShape> shapes,
+                                              const std::vector<std::uint32_t>& arms,
+                                              std::uint64_t limit) {
+    return Search{std::move(shapes), limit}.reach(arms);
 }
 
 }  // namespace nex::analysis::detail

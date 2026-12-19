@@ -87,6 +87,7 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .units = {},
                     .pending = {},
                     .resolve_units = {},
+                    .unreached_arms = {},
                     .failed_length = {}};
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());

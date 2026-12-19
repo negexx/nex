@@ -407,6 +407,132 @@ TEST(AnalysisMatch, AnUnreachableArmIsAccepted) {
     });
 }
 
+// ----- Arms that no value reaches -----
+
+constexpr std::string_view kReached{"enum M { a, b }\n"
+                                    "enum N { w(M), z }\n"
+                                    "fn g() -> u8 throws(M) { return 0 }\n"};
+
+// The diagnostics of one function after the declarations, each at a line of `function` from 0.
+void expect_function(std::string_view function, const std::vector<std::string>& codes) {
+    SCOPED_TRACE(function);
+    std::vector<std::string> found;
+    for (const Reported& each : type_errors(std::format("{}{}\n", kReached, function))) {
+        found.push_back(each.code);
+    }
+    EXPECT_EQ(found, codes);
+}
+
+// An arm that the arms before it leave no value is on no path to the closing `}`.
+TEST(AnalysisMatch, AnArmThatNoValueReachesCompletesNoPath) {
+    for (const std::string_view arms : {
+             "_ => { return 1 }, .a => {}",
+             "other => { return 1 }, .a => {}",
+             ".a => { return 1 }, .a => {}, .b => { return 2 }",
+             ".a => { return 1 }, .b => { return 2 }, _ => {}",
+             ".b => { return 1 }, .a => { return 2 }, other => {}, .a => {}",
+         }) {
+        expect_function(std::format("fn f(m: M) -> u8 {{ match m {{ {} }} }}", arms), {});
+    }
+    for (const std::string_view arms : {
+             // A case, a payload case by case, and a nested case that a wildcard covered.
+             ".w(_) => { return 1 }, .z => { return 2 }, .w(.a) => {}",
+             ".w(.a) => { return 1 }, .w(.b) => { return 2 }, .w(n) => {}, .z => { return 3 }",
+             ".w(.a) => { return 1 }, .w(_) => { return 2 }, .w(.b) => {}, .z => { return 3 }",
+             ".w(.a) => { return 1 }, .w(.a) => {}, .w(.b) => { return 2 }, .z => { return 3 }",
+             ".w(.a) => { return 1 }, .z => { return 2 }, _ => { return 3 }, .w(.b) => {}",
+         }) {
+        expect_function(std::format("fn f(n: N) -> u8 {{ match n {{ {} }} }}", arms), {});
+    }
+    // An arm that a value reaches counts, also after others of its case.
+    expect_function("fn f(m: M) -> u8 { match m { .a => { return 1 }, _ => {} } }", {"NX0504"});
+    expect_function("fn f(n: N) -> u8 { match n { .w(.a) => { return 1 }, .w(_) => {}, "
+                    ".z => { return 2 } } }",
+                    {"NX0504"});
+    expect_function("fn f(n: N) -> u8 { match n { .w(.a) => { return 1 }, .z => { return 2 }, "
+                    "_ => {} } }",
+                    {"NX0504"});
+    // A match that is an arm, a value and in parentheses.
+    expect_function("fn f(m: M) -> u8 { match m { _ => match m { _ => { return 1 }, "
+                    ".a => {} }, .b => {} } }",
+                    {});
+    expect_function("fn f(m: M) -> u8 { _ = (match m { _ => { return 1 }, .a => {} }) }", {});
+}
+
+// Where the match is not judged, every arm is one that may be taken.
+TEST(AnalysisMatch, AnArmOfAMatchThatIsNotJudgedCounts) {
+    expect_function("fn f<T>(t: T) -> u8 { match t { _ => { return 1 }, .a => {} } }", {"NX0504"});
+    expect_function("fn f(m: M) -> u8 { match m { .nope => { return 1 }, _ => { return 2 }, "
+                    ".a => {} } }",
+                    {"NX0301", "NX0504"});
+}
+
+// A `catch` block returns or throws where every arm that may be taken does.
+TEST(AnalysisMatch, ACatchBlockNeedsNoArmThatNoValueReaches) {
+    expect_function("fn f(m: M) -> u8 {\n"
+                    "    let v = g() catch { match m { _ => { return 1 }, .a => {} } }\n"
+                    "    return v\n"
+                    "}",
+                    {});
+}
+
+// An arm that no value reaches is on no path of a result, and is checked for itself.
+TEST(AnalysisMatch, AnArmThatNoValueReachesDropsNoResult) {
+    constexpr std::string_view kTake{"fn f(m: M, take r: Result<u8, M>) {{ {} }}"};
+    const auto with = [kTake](std::string_view body) {
+        return std::vformat(kTake, std::make_format_args(body));
+    };
+    for (const std::string_view body : {
+             "match m { _ => { _ = r }, .a => {} }",
+             "match m { .a => { _ = r }, .b => { _ = r }, _ => {} }",
+             "match m { _ => { _ = r }, .a => { return } }",
+             "match m { _ => { _ = r }, .a => { let x: u8 = 1\n return } }",
+             "match m { _ => { _ = r }, .a => { r = g() } }",
+             "var s = g()\n match m { _ => {}, .a => { s = g() } }\n _ = s\n _ = r",
+             "match m { _ => { _ = r }, .a => match m { .a => {}, _ => { return } } }",
+             "_ = r\n let s = g()\n match m { _ => { _ = s }, .a => { return } }",
+         }) {
+        expect_function(with(body), {});
+    }
+    // What the arm that is taken leaves unhandled stays so, whatever a dead one does with it.
+    expect_function(with("match m { _ => {}, .a => { _ = r } }"), {"NX0501"});
+    expect_function(with("match m { .a => { _ = r }, _ => {}, .b => { _ = r } }"), {"NX0501"});
+    // The dead arm after a return in it, a leave of the body after it, and two dead arms.
+    expect_function(with("match m { _ => {}, .a => { return }, .b => { return } }"), {"NX0501"});
+    // What a dead arm binds or says is checked as ever.
+    expect_function(with("_ = r\n match m { _ => {}, .a => { let s = g() } }"), {"NX0501"});
+    expect_function(with("_ = r\n match m { _ => {}, .a => { let s = g()\n return } }"),
+                    {"NX0501"});
+    expect_function(with("_ = r\n match m { _ => {}, .a => { g() } }"), {"NX0501"});
+    expect_function(with("_ = r\n match m { _ => {}, .a => { let x: u8 = true } }"), {"NX0401"});
+    // A result that the dead arm moves out of the outer binding is bound there, and unhandled.
+    expect_function(with("match m { _ => { _ = r }, .a => { let s = r } }"), {"NX0501"});
+    expect_function(with("match m { _ => { _ = r }, .a => { let s = r\n _ = s } }"), {});
+}
+
+TEST(AnalysisMatch, ManyArmsAreJudgedInLinearTime) {
+    constexpr std::size_t kArms = 100'000;
+    std::string repeated;
+    for (std::size_t at = 0; at < kArms; ++at) {
+        repeated += "        .a => {},\n";
+    }
+    expect_function(std::format("fn f(m: M) -> u8 {{\n    match m {{\n        _ => {{ return 1 }},\n"
+                                "{}    }}\n}}",
+                                repeated),
+                    {});
+    // Each case named once, and a catch-all that none of them leaves a value.
+    constexpr std::size_t kCases = 50'000;
+    std::string named;
+    for (std::size_t at = 0; at < kCases; ++at) {
+        std::format_to(std::back_inserter(named), "        .c{} => {{ return }},\n", at);
+    }
+    EXPECT_EQ(type_errors(std::format(
+                  "enum B {{ {} }}\nfn f(x: B, take r: Result<u8, B>) {{\n    _ = r\n"
+                  "    match x {{\n{}        _ => {{ let s: u8 = 1 }}\n    }}\n}}\n",
+                  numbered("c", kCases), named)),
+              std::vector<Reported>{});
+}
+
 // ----- Generic types -----
 
 TEST(AnalysisMatch, WhatDependsOnATypeParameterIsHandedOff) {

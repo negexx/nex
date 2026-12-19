@@ -126,7 +126,7 @@ The [reference](../language/reference.md) decides. This section fixes the direct
 ### Results, `throw` and `return`
 
 - A call of a `throws(E)` function without `?` has type `Result<T, E>`.
-- `?`, `throw` and the return forms follow [errors, results and discarded values](../language/reference.md#errors-results-and-discarded-values) (NX0502, NX0503, NX0504). A path reaches the closing `}` unless every way through ends in `return` or `throw`: a block, an `if` with an `else`, or a `match` whose arms all do. A `for` can always be passed.
+- `?`, `throw` and the return forms follow [errors, results and discarded values](../language/reference.md#errors-results-and-discarded-values) (NX0502, NX0503, NX0504). A path reaches the closing `}` unless every way through ends in `return` or `throw`: a block, an `if` with an `else`, or a `match` whose arms that can be taken all do (an arm that the arms before it leave no value cannot; owner, 19 December 2026). A `for` can always be passed.
 - `catch` needs a `Result` (else NX0401). A fallback expression has the success type (NX0401). `|name|` binds the error.
 - **R9.** A `catch` block is accepted when it cannot complete normally (it returns or throws on every path) or when the success type is `void`. Otherwise it is NX0401, because a block has no value. This gives the explicit conversion of an owned result that the backlog asks for:
 

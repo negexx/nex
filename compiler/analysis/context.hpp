@@ -115,6 +115,9 @@ struct Context {
     std::vector<LengthUnit> units;
     std::set<std::pair<std::uint32_t, std::uint32_t>> pending;
     std::function<void()> resolve_units;
+    // The arms of a match that no value reaches, by module and the ExprId of their body: they are on
+    // no path (results.cpp, handling.cpp). An arm of a match that is not judged is none of them.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;
     // The first length that has no value and is not handed off: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length;
     mutable EarlyReads early{};  // a read of a const Context notes itself
