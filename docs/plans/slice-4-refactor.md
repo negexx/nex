@@ -1,6 +1,21 @@
 # Slice 4 refactor plan
 
-**Status** — Awaiting approval
+**Status** — In progress (approved 18 December 2026). The acceptance criteria below are unchanged; progress and evidence are in the [execution record](../reviews/slice-4-refactor-results.md).
+
+## Progress
+
+| Steps | State |
+|---|---|
+| 0, comparison harness | Done |
+| 1 to 5, correctness | Done |
+| 6 (C6) and 7 (C3, E2) | Not implemented: waiting for the owner's ruling |
+| 8 to 15, with 10b and 10c | Done |
+| Decisions isolated from implementation | Evidence and a recommendation recorded; nothing changed |
+| 16 to 25 | Waiting for slice 3 to be merged into `main` |
+
+The per-step performance guard of steps 8 to 15 was measured for the block as a whole; see the [execution record](../reviews/slice-4-refactor-results.md#measurements).
+
+## Scope and baseline
 
 Baseline `1382f22` against `main` at `6662994`. See the [audit and Release measurements](../reviews/slice-4-audit.md). This is a proposal only. The numbers below are proposed acceptance thresholds, not forecasts. ADR 0011 remains proposed.
 
