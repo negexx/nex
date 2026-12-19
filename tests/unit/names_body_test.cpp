@@ -851,6 +851,38 @@ TEST(NamesBodies, ThrowOfAStaticFnResolvesIt) {
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "make", 2)).kind, SymbolKind::method);
 }
 
+// Only the thrown path, and one call of it, may name a case that does not exist (NX0503, slice 5),
+// with parentheses or without. A further call does not pass that on to the path inside.
+TEST(NamesBodies, TheThrowExceptionReachesOneCallAndNoFurther) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    a,\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    throw E.one\n"
+                                      "    throw (E.two)\n"
+                                      "    throw E.three()\n"
+                                      "    throw (E.four)()\n"
+                                      "    throw (E.five())\n"
+                                      "    throw E.call1()()\n"
+                                      "    throw (E.call2())()\n"
+                                      "    throw ((E.call3()))(E.a)\n"
+                                      "    throw E.call4()()()\n"
+                                      "    throw E.six(E.argument)\n"
+                                      "    throw E.a()()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("main", 10), unresolved("main", 11), unresolved("main", 12),
+                           unresolved("main", 13), unresolved("main", 14)}));
+    for (const std::string_view excused : {"one", "two", "three", "four", "five", "six"}) {
+        EXPECT_EQ(deferred_reason(checked, "main", excused), DeferReason::later_rule) << excused;
+    }
+    for (const std::string_view nested : {"call1", "call2", "call3", "call4"}) {
+        EXPECT_TRUE(
+            std::holds_alternative<nex::names::Failed>(use_of(checked, "main", nested).outcome))
+            << nested;
+    }
+}
+
 TEST(NamesBodies, CasePatterns) {
     const Checked checked = check_one(std::string{kLookup} + "fn f(l: Lookup) -> u8 {\n"
                                                              "    return match l {\n"

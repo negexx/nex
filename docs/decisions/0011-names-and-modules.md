@@ -144,7 +144,7 @@ Everything else is unknown, an `Enum.case` value included. Type arguments are ne
 | `result_value` | A member of a `Result` value, also from a `throws` call without `?`. Slice 5 reports the unhandled result better |
 | `wrong_kind` | A module, type or constraint used as a value, a constraint that names no interface or constraint, a struct literal of something that is no struct |
 | `library_member` | An undescribed member of a built-in type name, such as `u32.max` |
-| `later_rule` | An unknown case under `throw` (NX0503), an unknown field of a struct literal (NX0407), a literal of a cyclic alias |
+| `later_rule` | An unknown case in the thrown path, or in one call of it (NX0503), an unknown field of a struct literal (NX0407), a literal of a cyclic alias |
 
 An unknown member of a built-in **value** is NX0301. An attribute other than `repr` and `export` is NX0301. The name in a `from` clause is not looked up (slice 8).
 

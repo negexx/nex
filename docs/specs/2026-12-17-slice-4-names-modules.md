@@ -140,7 +140,7 @@ A name of the wrong kind in an expression (a module or a type used as a value) i
 
 Two unknown names belong to a later rule and are deferred, not NX0301:
 
-- an unknown case that is the operand of `throw`, which is NX0503 (slice 5)
+- an unknown case in the path that is the operand of `throw`, or in the path of one call that is the operand, with or without parentheses, which is NX0503 (slice 5). A further call does not pass this on: in `throw E.missing()()` the name is NX0301
 - an unknown field in a struct literal, which is NX0407, as a repeated one is (slice 5)
 
 A known field of a literal still resolves, so a private one is NX0302.

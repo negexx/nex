@@ -49,7 +49,7 @@ private:
     // Where an expression stands.
     struct Role {
         bool callee{};  // of a call
-        bool thrown{};  // the operand of a throw, or the callee of it
+        bool thrown{};  // the operand of a throw, or the callee of that operand
     };
 
     struct EnterExpr {
