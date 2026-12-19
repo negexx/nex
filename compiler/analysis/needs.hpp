@@ -192,9 +192,6 @@ private:
     // The arcs to the constants that the range names. All are hard where the range is a length,
     // which is evaluated as it is typed.
     void constant_arcs(names::ModuleId module, Span range, bool length, std::vector<NeedArc>& out);
-    // Whether the written type itself has a length that is evaluated where it is typed.
-    [[nodiscard]] bool evaluates_length(names::SymbolId constant, names::ModuleId module,
-                                        TypeId type);
     // The needs of an expression, and of the lengths of a written type.
     void expression_arcs(names::ModuleId module, ExprId expr, FormId expected, bool length,
                          std::vector<NeedArc>& out);
@@ -237,7 +234,6 @@ private:
     std::vector<Form> forms_{Form{}};
     std::map<std::pair<std::uint32_t, std::uint32_t>, FormId> written_;  // by module and TypeId
     std::map<names::SymbolId, FormId> constants_;
-    std::map<names::SymbolId, bool> evaluated_annotations_;  // of evaluates_length
     std::set<names::SymbolId> open_;                         // constants whose form is being found
     std::map<names::SymbolId, Defaults> defaults_;
 

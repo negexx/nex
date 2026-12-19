@@ -364,34 +364,12 @@ void Needs::constant_arcs(ModuleId module, Span range, bool length, std::vector<
         const std::uint32_t id = found->symbol.index;
         const std::optional<ConstantSite> site =
             length ? std::nullopt : constant_site(context, found->symbol);
-        const bool typed_apart = site && site->annotation &&
-                                 !evaluates_length(found->symbol, site->module, *site->annotation);
+        const bool typed_apart = site && site->annotation;
         if (typed_apart) {
             out.push_back(NeedArc{.to = {.kind = NeedKind::constant_type, .id = id}});
         }
         out.push_back(NeedArc{.to = {.kind = NeedKind::constant, .id = id}, .soft = typed_apart});
     }
-}
-
-// Kept for each constant, which many may name.
-bool Needs::evaluates_length(SymbolId constant, ModuleId module, TypeId type) {
-    const auto [kept, added] = evaluated_annotations_.try_emplace(constant, false);
-    if (!added) {
-        return kept->second;
-    }
-    const SyntaxTree& syntax = tree(context_, module);
-    std::vector<TypeId> work{type};
-    while (!work.empty() && !kept->second) {
-        const auto& data = syntax.type(work.back()).data;
-        work.pop_back();
-        if (const auto* array = std::get_if<ArrayType>(&data)) {
-            kept->second = !is_literal_length(syntax, array->length);
-            work.push_back(array->element);
-        } else if (const auto* named = std::get_if<NamedType>(&data)) {
-            std::ranges::copy(syntax.list(named->type_args), std::back_inserter(work));
-        }
-    }
-    return kept->second;
 }
 
 void Needs::expression_arcs(ModuleId module, ExprId expr, FormId expected, bool length,

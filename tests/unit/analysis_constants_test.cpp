@@ -735,6 +735,33 @@ TEST(AnalysisConstants, ADefaultThatALengthReadsInItsOwnCycleOfNeedsIsTypedFirst
         });
 }
 
+// A length that is computed leaves a skipped operand as it is: the annotation is typed apart from
+// the initializer. A length that needs the value or the type that holds it is a cycle all the same.
+TEST(AnalysisConstants, ASkippedOperandUnderAComputedLengthIsNoCycle) {
+    const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
+    const auto at_a = [](std::span<const std::string_view> lines) {
+        return one_in_main("NX0701", line_of(lines, "const a"));
+    };
+    expect_in_every_order({"const k: usize = 1", "const a: [bool; k] = [true || a[0]]"},
+                          "comptime assert(a[0])\n", clean);
+    expect_in_every_order({"struct A { v: usize = B { flag: true || m, n: 0 }.n }",
+                           "struct B { flag: bool, n: usize }", "const z: [u8; A { }.v] = []",
+                           "const m: bool = z.len == 0"},
+                          "comptime assert(m)\n", clean);
+    expect_in_every_order({"const k: usize = 1", "const a: [bool; k] = [false || a[0]]"}, "", at_a);
+    expect_in_every_order({"const a: [u8; a.len] = []"}, "", at_a);
+    expect_in_every_order({"struct A { v: usize = a.len }", "const a: [u8; A { }.v] = []"}, "",
+                          at_a);
+    expect_in_every_order({"struct A { v: usize = a[0] }", "const a: [usize; A { }.v] = [1]"}, "",
+                          at_a);
+    expect_in_every_order(
+        {"struct A { v: usize = b }", "const a: [u8; A { }.v] = []", "const b: usize = a.len"}, "",
+        [](std::span<const std::string_view> lines) {
+            return one_in_main("NX0701",
+                               std::min(line_of(lines, "const a"), line_of(lines, "const b")));
+        });
+}
+
 // A constant index is a literal or the name of a const: a field of the same name is none.
 TEST(AnalysisConstants, AFieldIsNoConstantIndex) {
     expect_rows({

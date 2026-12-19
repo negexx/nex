@@ -56,16 +56,23 @@ struct CyclePlace {
            std::tuple{right.module.index, right.at.begin};
 }
 
-// The initializer of a constant, or the length of a unit; nullopt for another node.
+// The initializer of a constant, or the length of a unit; nullopt for another node. The type of a
+// constant whose annotation evaluates a length stands for the constant: a cycle of its length
+// alone is one of the constant.
 [[nodiscard]] std::optional<CyclePlace> cycle_place(const Context& context, NeedNode node) {
-    if (node.kind == NeedKind::constant) {
+    if (node.kind == NeedKind::constant || node.kind == NeedKind::constant_type) {
         const auto site = constant_site(context, SymbolId{.index = node.id});
         if (!site) {
             return std::nullopt;
         }
         const SyntaxTree& syntax = tree(context, site->module);
-        return CyclePlace{
-            .module = site->module, .at = syntax.span(syntax.expr(site->init).span), .node = node};
+        if (node.kind == NeedKind::constant_type &&
+            !(site->annotation && first_length(syntax, *site->annotation))) {
+            return std::nullopt;
+        }
+        return CyclePlace{.module = site->module,
+                          .at = syntax.span(syntax.expr(site->init).span),
+                          .node = {.kind = NeedKind::constant, .id = node.id}};
     }
     if (node.kind != NeedKind::length_unit) {
         return std::nullopt;
@@ -272,7 +279,7 @@ struct CyclePlaces {
             continue;
         }
         std::optional<CyclePlace>& first =
-            node.kind == NeedKind::constant ? found.constant : found.length;
+            place->node.kind == NeedKind::constant ? found.constant : found.length;
         if (!first || comes_before(*place, *first)) {
             first = place;
         }
