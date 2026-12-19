@@ -126,7 +126,7 @@ struct Context {
     mutable EarlyReads early{};  // a read of a const Context notes itself
     Written written{};
     // The constants that a report of a cycle of needs has named, by SymbolId: each is said once.
-    std::set<std::uint32_t> said_cycles{};
+    std::set<std::uint32_t> said_cycles;
 };
 
 // Notes a read of the type of the symbol. A constant that is being typed and has a type already, as

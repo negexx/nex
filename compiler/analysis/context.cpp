@@ -89,7 +89,8 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .resolve_units = {},
                     .unreached_arms = {},
                     .mistyped_lengths = {},
-                    .failed_length = {}};
+                    .failed_length = {},
+                    .said_cycles = {}};
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());
     for (const names::ParsedModule& parsed : package.modules) {
