@@ -1,6 +1,6 @@
 //! expect: NX0401 line 9
 //! covers: rule.catch-fallback-type
-// Reference: catch with a fallback value (a u8 is not the success type, View<u8>).
+// Reference: catch with a fallback value (the literal 0 is not the success type, View<u8>).
 
 enum ReadError { empty }
 

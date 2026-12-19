@@ -169,7 +169,7 @@ The checker returns them as a list of places with a reason, and a test asserts t
 
 | Slice 5 does | Slice 6 does |
 |---|---|
-| Treats a generic parameter `T` as its own type, so `return 1` for a result `T` is NX0401 | Checks operators, conditions, methods and static members on `T` against constraints |
+| Treats a generic parameter `T` as its own type, so `return 1` for a result `T` is NX0504 | Checks operators, conditions, methods and static members on `T` against constraints |
 | Infers `T` of a generic function and substitutes it in the result: from typed arguments first, then from the expected result type; if only untyped literals fix it, as for any literal (NX0405 or R1). Two types for one `T` are NX0401 | Checks constraints (NX0601) and view type arguments (NX0602), and lists instances |
 | Marks as handed off: fields, cases and literals that depend on the parameters of a user-declared generic struct or enum, members that only a generic or array `impl` supplies, and a `T` that no argument fixes | Substitutes user-declared generic types and brings generic `impl` methods into lookup |
 | Leaves conformances and interfaces unchecked | Checks them |

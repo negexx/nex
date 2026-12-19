@@ -108,7 +108,7 @@ The name in a `from` clause is not resolved: what it may name is an ownership ru
 
 - **Module namespace**, one for all: functions, structs, enums, aliases, interfaces, constants and import bindings. A second binding of a name is NX0303 at the second in source order. `test`, `impl` and `comptime assert` bind nothing.
 - **Member namespace of a type**, one for all: fields, cases, methods of the body and methods of every `impl` for it in the package. A second is NX0303; across files, the second is the later one in diagnostic order. An `impl` for a built-in type adds its methods to that type.
-- An `impl` whose target has type arguments, such as `Box<u8>` or `View<f32>`, stays outside that namespace: two instantiations may each have a `show`. Its methods are not checked for duplicates, and a member that only such an `impl` supplies is deferred (slice 6).
+- An `impl` whose target has type arguments, such as `Box<u8>` or `View<f32>`, or is an array type, stays outside that namespace: two instantiations may each have a `show`. Its methods are not checked for duplicates, and a member that only such an `impl` supplies is deferred (slice 6).
 - Two parameters, or two generic parameters, with one name are NX0303. So are two bindings of one name in one pattern.
 - **Blocks.** Parameters share the function body's outermost scope. A `let`, `var` or `const` that repeats a name of its own block is NX0303. A nested block may shadow. A local is in scope after its initializer. A `for` variable, a `catch` capture and the bindings of a match arm enclose their block or arm expression, so the block may shadow them.
 
@@ -202,7 +202,7 @@ From the reference's [appendix](../language/reference.md#appendix-stub-declarati
 | `expect` | `error()`, `equal()`, in `test` blocks only |
 | `std.fs.File` | `static open(str) -> File throws(IoError)`, `take close() throws(IoError)` |
 
-The declared results and modes are those of the appendix. An unknown member of a built-in **value** is NX0301. An unknown member of a built-in **type name** (`u32.max`, `str.from_utf8`) is deferred, because the library slices define them. `File` and `IoError` need their import.
+The declared results are those of the appendix. Slice 5 adds the parameter types and the generic results to the table, and slice 8 adds the modes and origins ([slice 5 spec](2026-12-18-slice-5-types.md#proposed-rulings-for-adr-0011)). An unknown member of a built-in **value** is NX0301. An unknown member of a built-in **type name** (`u32.max`, `str.from_utf8`) is deferred, because the library slices define them. `File` and `IoError` need their import.
 
 ## Diagnostics
 

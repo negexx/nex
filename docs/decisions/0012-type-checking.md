@@ -1,0 +1,84 @@
+# 0012 · Type checking
+
+**Proposed** · 19 December 2026 · Slice 5, type checking. Nothing here binds the project until the owner accepts it.
+
+This record fixes the decisions that slice 5 took inside the approved [spec](../specs/2026-12-18-slice-5-types.md) and [plan](../plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. There is no generic constraint checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text. The spec's rules R14 and R15 still await the owner's review.
+
+## Context
+
+Slice 4 stops at names. A member of a value of unknown type is deferred, and a program with a type error exits 0. Slice 7 needs the type of every expression. Slice 6 needs to know what was left open for it.
+
+## Decision
+
+### 1. The checker is a library of its own
+
+`nex_analysis` in `compiler/analysis/` (namespace `nex::analysis`) links `nex_names`, `nex_frontend`, `nex_support` and `nex_options`, and nothing else. It never touches the file system. `compiler/frontend/` did not change. Typing is bidirectional and local: an expected type flows down, a synthesized type flows up, and nothing is unified over a whole function. No walk recurses on the input.
+
+The driver runs it after a resolution with no error, so `nex check` stops at the first stage that reports: reading, parsing, names, then types. Within types, a rejected signature stops before any body. Type diagnostics are ordered by module path and start offset, and `--max-errors` limits them once for the package.
+
+### 2. The lookup interface
+
+The checker asks `nex_names` and does not copy its rules. `names::Queries` (`compiler/names/queries.hpp`) answers read-only questions about a finished resolution: the member of a type, visibility from a module, the end of an alias chain, the symbol of a written type, the parameters and `self` of a function, the symbol declared at a site and the target of an `impl`. A use that slice 4 resolved is taken as it is. The built-in table gained parameter types.
+
+### 3. Side tables
+
+The syntax tree does not change. `Analysis` holds an interned `TypeTable`, so two types are the same exactly when their IDs are equal, and one `ModuleTypes` for each module, keyed by syntax IDs:
+
+| Table | Key | Holds |
+|---|---|---|
+| `expressions` | `ExprId` | The type, and the type it is converted to where a view is formed |
+| `targets` | `ExprId` of a call, member, case or literal | What it names |
+| `patterns` | `PatternId` | The case that a pattern names |
+| `paths` | `ExprId` of a path | The target and type of each segment |
+| `bindings` | `let`, `var`, `for`, pattern, `catch` or parameter | The type of the binding |
+
+It also holds the diagnostics, whether a signature was rejected, and the **handoffs**: the places left to slice 6, each with a module, a span and a reason (`generic_operation`, `generic_member`, `generic_impl_member`, `generic_literal`, `unfixed_parameter`, `unchecked_interface`). Two types say nothing: `error`, which is already reported, and `handed_off`.
+
+### 4. Decisions of the plan
+
+| # | Decision |
+|---|---|
+| D1 | Where a diagnostic sits: NX0401 at the argument, initializer, operand or operator that has the wrong type; NX0402 at `match`; NX0403 at the literal or conversion; NX0404 at the operator or the condition; NX0405 at the initializer or the `.case`; NX0406 at the index or bound; NX0407 at the named field, or at the literal for a missing one; NX0408 at `match`; NX0502 at `?`; NX0503 at `throw`; NX0504 at `return` or the closing `}`; NX0702 at the operator or initializer; NX0703 at `comptime`. |
+| D2 | `error` and `handed_off` are compatible with every type and never cause a diagnostic. |
+| D3 | Integer constants are exact, so `18446744073709551615 + 1 - 1` is a `u64` value. A magnitude over 4,096 bits is NX0702: a limit of this compiler, accepted by the project owner on 18 December 2026. |
+| D4 | An array constant is kept as its elements and spreads and is never expanded. A length that does not fit 64 bits is NX0702. |
+| D5 | The match work limit is 100,000; one unit is one pattern row examined during specialization. `Options` can lower it for tests. |
+| D6 | A signature diagnostic is one in a place of decision D9 of [ADR 0011](0011-names-and-modules.md) (a parameter, result or `throws` type, a struct field or an enum payload), an alias target, or a containment or alias cycle. After one, no body, module constant or `comptime assert` is checked. |
+| D7 | A struct or enum type carries its type arguments, so `Pair<u8>` and `Pair<u32>` are different types. Whatever needs substitution is handed off. |
+| D8 | Spec R14: a written type has exactly the type arguments its name takes. Otherwise NX0401 at the written type, and the type is `error`. Every written type goes through one function. |
+| D9 | Spec R15: constant `/` truncates toward zero and `%` takes the sign of the dividend. An untyped constant is checked only where it is used: a value that does not fit is NX0403 at the use. |
+
+### 5. NX0408, a `match` too large
+
+The search for a missing case is exponential on adversarial patterns. Past 100,000 units of work (D5) the `match` is reported with NX0408 and is not judged. It is a limit of this compiler, like NX0104, and not a rule of the language.
+
+### 6. Rulings made while building
+
+These are cases that the spec and the reference left open. Where one is a language rule, the [reference](../language/reference.md) now says it, labelled Draft.
+
+- **Containment through an alias (R8).** Aliases are transparent for containment. The declarations of a containment cycle are its structs and enums, so `type R = [S; 1]` with `struct S { x: R }` is reported at the field. "At the alias target" applies to alias cycles.
+- **A wrong return value for a generic `T`** is NX0504, as every wrong return value is.
+- **Cases that are no function.** `E.bad()`, `.none()` and `Option.none()` are NX0401, a call of something that is no function. For `Result<void, E>`, `.ok()` and an `.ok` with no parentheses are both accepted.
+- **View sites.** An unannotated `let` or `var` initializer is a site: `catch` fallbacks and `match` arms there may form a view, from static data or an owner, once the success value or an earlier typed arm has given the view type. `_ =`, assignment, `take` parameters, fields and payloads are not sites. So the order of arms matters there: `.some(_) => view, .none => owner` is accepted, and the reverse is NX0401.
+- **Results (R10).** Naming a result as a call argument handles it, even if a later argument returns, as in `two(r, g() catch { return })`. A value of a handed-off type that is bound to a declared `Result` binding carries the duty.
+- **Constant `&&` and `||`** short-circuit. The right operand is still typed and must be a constant form, but is not evaluated. A constant index outside an array is found by typing, so NX0406 applies in the skipped operand too.
+- **Literals and operands.** A literal array length over `u64` is NX0403. A negated literal is one value, so `-0` on an unsigned type is accepted. Operands of two different domains and a `for` bound that is no integer are NX0401. A call of a type that is no scalar, such as `str(s)`, is NX0401.
+- **Order of constants and lengths.** There is one need graph over constants, lengths and field defaults, built from the syntax and typed one strongly connected set at a time, needs first. Typing is the authority on what is needed. Where it reads something that is not typed yet, that becomes a need, what read it is typed again once it is, and the whole try is then dropped with all that it found. The next try has the need from the start. The first try that misses nothing is the result. A cycle of constants is one NX0701 at the initializer of its first constant in diagnostic order, and a cycle of lengths alone is one at its first length. A cycle of field defaults alone is no diagnostic until a constant reads it.
+- **Field defaults.** A default is always type-checked. It has to be a constant only where constant evaluation reads that field: `const d: S = S { }` is accepted when a default of `S` calls a function, and reading that field of `d` in a constant is NX0701. An overflow in a default that no constant reads is not reported.
+- **`comptime assert`** of a condition that is not `bool` is NX0404.
+
+### 7. What slice 6 has to know
+
+- `first([])`, where nothing fixes `T`, is handed off as `unfixed_parameter`. Slice 6 must turn it into an error.
+- Exhaustiveness for generic payloads that wrap `T` is not checked. With `enum Box<T> { full(Option<T>), empty }`, a `match` on a `Box<u8>` whose only arm is `.full(.some(v))` is accepted: a case pattern on a handed-off payload leaves the whole `match` unjudged. The handoff entries point at the pattern, not at the `match`.
+- `Handoff::at` is the name of a member or case that is looked up, and spans from the type parameter to that name where the path goes through a type parameter. For the other reasons it is what is left open: an expression, a call or the name of an interface.
+
+## Consequences
+
+Slice 7 reads types and targets from the tables and needs no lookup of its own. Slice 6 starts from the handoffs. Name resolution changed for the rulings proposed for [ADR 0011](0011-names-and-modules.md): generic parameters are searched before the module namespace in expressions, `FnInfo::self_generic` is gone, and the built-in table has parameter types. That record stays proposed.
+
+Known gaps of this version:
+
+- A member access on a second result held by one `var`, assigned after the first was reported, is reported at the `var` and not at the member, which departs from R11.
+- A `const` whose value holds a default that is not constant is accepted while no constant reads that field.
+- Generic calls that differ in a typed argument's type, and constant expressions with many needs that typing alone finds, cost quadratic time. Both are in the [backlog](../backlog.md).

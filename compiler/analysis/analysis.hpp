@@ -169,6 +169,9 @@ enum class HandoffReason : std::uint8_t {
 
 struct Handoff {
     names::ModuleId module;
+    // Of a member or a case that is looked up, its name alone; where the path goes through a type
+    // parameter, from that parameter to the name. Of the rest, what is left open: an expression, a
+    // call or the name of an interface.
     Span at;
     HandoffReason reason{};
 };
