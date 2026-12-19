@@ -199,11 +199,15 @@ array_length(Context& context, ModuleId module, ExprId length, Placement placeme
     if (types.get(element).kind == TypeKind::error) {
         return types.of(TypeKind::error);
     }
-    if (!length) {
+    if (!length && length.error() != TypeKind::handed_off) {
         return types.of(length.error());
     }
-    return types.intern(
-        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = *length, .symbol = {}});
+    // One whose length is left open is still an array of its elements.
+    return types.intern(TypeData{.kind = TypeKind::array,
+                                 .arguments = {element},
+                                 .length = length ? std::optional{*length} : std::nullopt,
+                                 .symbol = {},
+                                 .open_length = !length});
 }
 
 // ----- Declarations -----

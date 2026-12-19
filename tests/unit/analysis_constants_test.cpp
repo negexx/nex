@@ -919,7 +919,7 @@ TEST(AnalysisConstants, WhatReadsAHandedOffValueIsHandedOff) {
         {.source = "const d: [u8; b.value] = [1, 2]\nconst e: usize = d.len\n"
                    "fn f(a: [u8; e]) {}",
          .at = {"b.value", "e"}},
-        {.source = "fn f() {\n    let a: [u8; b.value] = [1, 2]\n    let c: [u8; a.len] = [1]\n}",
+        {.source = "fn f() {\n    const a: [u8; b.value] = [1, 2]\n    let c: [u8; a.len] = [1]\n}",
          .at = {"b.value", "a.len"}},
         {.source = "struct S { n: usize }\nconst s: S = S { n: b.value }\n"
                    "comptime assert(s.n == 4)",
@@ -943,6 +943,75 @@ TEST(AnalysisConstants, WhatReadsAHandedOffValueIsHandedOff) {
                   std::vector<Reported>{});
         EXPECT_EQ(unevaluated(typed), row.at);
     }
+}
+
+// An array whose length is left to slice 6 is an array all the same: what does not depend on the
+// length is checked, and only what does is deferred.
+TEST(AnalysisConstants, AnArrayOfAnOpenLengthIsStillAnArray) {
+    constexpr std::string_view kOpen{"struct Box<T> { value: T }\n"
+                                     "const b: Box<usize> = Box { value: 3 }\n"
+                                     "fn view(v: View<u8>) {}\n"
+                                     "fn flags(v: View<bool>) {}\n"
+                                     "fn same<T>(x: T, y: T) {}\n"
+                                     "fn head<T>(x: [T; 2]) -> T { return x[0] }\n"};
+    const auto check = [kOpen](std::string_view text, const std::vector<std::string>& codes) {
+        SCOPED_TRACE(text);
+        std::vector<std::string> found;
+        for (const Reported& each : type_errors(std::format("{}{}\n", kOpen, text))) {
+            found.push_back(each.code);
+        }
+        EXPECT_EQ(found, codes);
+    };
+
+    // Containment.
+    check("struct A { a: [A; b.value] }", {"NX0401"});
+    check("struct A { a: [[A; 2]; b.value] }", {"NX0401"});
+    check("struct A { a: Option<[A; b.value]> }", {"NX0401"});
+    check("struct A { x: [B; b.value] }\nstruct B { y: A }", {"NX0401"});
+    check("struct A { a: [u8; b.value] }", {});
+    // The elements.
+    check("const a: [u8; b.value] = [1,300]", {"NX0403"});
+    check("const a: [u8; b.value] = [1, true]", {"NX0401"});
+    check("const a: [[u8; b.value]; 2] = [[1], [300]]", {"NX0403"});
+    check("fn f() { let a: [u8; b.value] = [1, true] }", {"NX0401"});
+    // Indexing, ranges, spreads and len.
+    check("fn f(a: [u8; b.value]) { let x: bool = a[0] }", {"NX0401"});
+    check("fn f(a: [[u8; b.value]; 2]) { let x: bool = a[1][0] }", {"NX0401"});
+    check("fn f(a: [u8; b.value]) { let x: bool = a.len }", {"NX0401"});
+    check("fn f(a: [u8; b.value]) { _ = a[true] }", {"NX0406"});
+    check("fn f(a: [u8; b.value]) { let x: View<bool> = a[0..1] }", {"NX0401"});
+    check("fn f(a: [u8; b.value]) {\n _ = a[100]\n _ = a[^100]\n _ = a[9..100]\n"
+          " for i in 0..a.len { _ = a[i] } }",
+          {});
+    check("fn f(a: [u8; b.value]) { let y: [u8; 7] = [..a, true] }", {"NX0401"});
+    check("fn f(a: [u8; b.value]) {\n let y: [u8; 7] = [..a, 1]\n let z: [u8; 0] = [..a, ..a]\n"
+          " let w = [..a, 2]\n let n: u8 = w[50] }",
+          {});
+    // Views.
+    check("fn f(a: [u8; b.value]) { view(a)\n let v: View<u8> = a\n view(a[1..]) }", {});
+    check("fn f(a: [u8; b.value]) { flags(a) }", {"NX0401"});
+    // Two lengths, one open or both, are compatible where the elements are one type.
+    check("fn f(a: [u8; b.value], c: [u8; b.value + 1]) {\n var x = a\n x = c\n x = [1, 2]\n"
+          " let y: [u8; 3] = a\n let z: [u8; b.value] = y\n same(a, y)\n same(y, a)\n"
+          " _ = [a, c, y]\n _ = [y, a]\n let n: u8 = head(a) }",
+          {});
+    check("fn f(a: [u8; b.value]) { let y: [i8; 3] = a }", {"NX0401"});
+    check("fn f(a: [u8; b.value], y: [i8; 3]) { let z: [i8; b.value] = a }", {"NX0401"});
+    check("fn f(a: [u8; b.value], y: [i8; 3]) { same(a, y) }", {"NX0401"});
+    check("fn f(a: [u8; b.value]) { let x: bool = head(a) }", {"NX0401"});
+    check("fn head2<T>(x: [T; b.value], y: T) {}\nfn f(a: [u8; 9]) { head2(a, true) }",
+          {"NX0401"});
+    check("fn head2<T>(x: [T; b.value], y: T) {}\nfn f(a: [u8; 9]) { head2(a, 1) }", {});
+    // In constants, len and what counts from the end wait for slice 6, and so does a bound that
+    // only the length could decide.
+    check("const c: [u8; b.value] = [1, 2]\nconst d: [u8; 2] = c\ncomptime assert(c.len == 9)\n"
+          "comptime assert(c[5] == 0)\ncomptime assert(c[^1] == 9)",
+          {});
+    check("const c: [u8; b.value] = [1, 2]\ncomptime assert(c[1] == 9)", {"NX0703"});
+    check("const c: [[u8; b.value]; 1] = [[1]]\ncomptime assert(c[0].len == 9)", {});
+    check("struct S { list: [u8; b.value] }\nconst s: S = S { list: [1] }\n"
+          "comptime assert(s.list.len == 9)",
+          {});
 }
 
 // Each constant is evaluated once, in the order of what it needs, without recursion.

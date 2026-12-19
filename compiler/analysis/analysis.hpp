@@ -75,6 +75,7 @@ struct TypeData {
     std::vector<TypeRef> arguments;         // element; success then error; generic arguments
     std::optional<std::uint64_t> length;    // array
     std::optional<names::SymbolId> symbol;  // structure, enumeration, generic_param
+    bool open_length{};                     // array: its length is left to slice 6, and unknown
 
     friend auto operator<=>(const TypeData&, const TypeData&) = default;
 };

@@ -245,6 +245,7 @@ bool Walker::is_open(TypeRef type) const noexcept {
 TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements, TypeRef element) {
     std::uint64_t length = 0;
     bool counted = true;
+    bool open = false;  // the length of a spread is left to slice 6, and so is that of the whole
     bool overflowed = false;
     bool failed = false;
     const auto add = [&length, &overflowed](std::uint64_t more) {
@@ -275,6 +276,7 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         if (data.kind == TypeKind::array) {
             require(data.arguments.front(), element, span_of(each.value), kTypeMismatch);
             // No expression has an array of any length.
+            open = open || data.open_length;
             add(data.length.value_or(0));
         } else if (data.kind == TypeKind::handed_off) {
             counted = false;
@@ -292,13 +294,17 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
     if (!counted) {
         return of(TypeKind::handed_off);
     }
-    if (overflowed) {
+    if (overflowed && !open) {
         report(kConstantOverflow, span_of(literal), "the array length does not fit `usize`");
         return of(TypeKind::error);
     }
     Context& context = context_;
     return context.result.types.intern(
-        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = length, .symbol = {}});
+        TypeData{.kind = TypeKind::array,
+                 .arguments = {element},
+                 .length = open ? std::nullopt : std::optional{length},
+                 .symbol = {},
+                 .open_length = open});
 }
 
 // ----- Indexes and ranges -----

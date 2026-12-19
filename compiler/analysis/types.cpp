@@ -47,7 +47,7 @@ namespace {
     if (data.kind == TypeKind::array || data.kind == TypeKind::view ||
         data.kind == TypeKind::view_mut) {
         const Openness element = of(data.arguments.front());
-        const bool any_length = data.kind == TypeKind::array && !data.length;
+        const bool any_length = data.kind == TypeKind::array && !data.length && !data.open_length;
         return any_length && element == Openness::closed ? Openness::hint : element;
     }
     return std::ranges::all_of(data.arguments,
@@ -143,8 +143,11 @@ bool compatible(const TypeTable& types, TypeRef left, TypeRef right) {
         if (is_unknown(first.kind) || is_unknown(second.kind)) {
             continue;
         }
+        // A length that is left to slice 6 may be any.
+        const bool open = first.open_length || second.open_length;
         if (first.kind != second.kind || first.symbol != second.symbol ||
-            first.length != second.length || first.arguments.size() != second.arguments.size()) {
+            (!open && first.length != second.length) ||
+            first.arguments.size() != second.arguments.size()) {
             return false;
         }
         for (const auto& [part, against] : std::views::zip(first.arguments, second.arguments)) {

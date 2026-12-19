@@ -329,7 +329,7 @@ bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, V
             continue;
         }
         if (expected.kind != actual.kind || expected.symbol != actual.symbol ||
-            (expected.length != actual.length && actual.length) ||
+            (expected.length != actual.length && actual.length && !expected.open_length) ||
             expected.arguments.size() != actual.arguments.size()) {
             fits = fits && is_unknown(expected.kind);
             continue;

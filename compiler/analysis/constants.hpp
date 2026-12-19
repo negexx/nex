@@ -146,7 +146,11 @@ private:
     [[nodiscard]] std::optional<ValueId> named_value(const Target& target);
     // The member of a value that the target names. nullopt: failed, or the default of the field is
     // being evaluated first.
-    [[nodiscard]] std::optional<ValueId> member_value(ValueId base,
+    // Whether the type is an array whose length is left to slice 6: what depends on the length of a
+    // value of it is left open, though the value has its elements.
+    [[nodiscard]] bool open_length(TypeRef type) const noexcept;
+    // base_type is that of what has the member.
+    [[nodiscard]] std::optional<ValueId> member_value(ValueId base, TypeRef base_type,
                                                       const std::optional<Target>& target);
     [[nodiscard]] std::optional<ValueId> field_value(ValueId base, names::SymbolId field);
     [[nodiscard]] std::optional<ValueId> integer_operation(const Frame& frame, const Binary& node,
