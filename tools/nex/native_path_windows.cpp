@@ -13,13 +13,21 @@
 // The headers that declare what is used. They come after windows.h, which sets the target
 // architecture macros that they cannot do without.
 #include <errhandlingapi.h>
+#include <fileapi.h>
+#include <handleapi.h>
+#include <minwinbase.h>
+#include <minwindef.h>
 #include <stringapiset.h>
+#include <winbase.h>
+#include <winerror.h>
 #include <winnls.h>
+#include <winnt.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,6 +41,27 @@ namespace {
 // The error of the last failed Windows API call on this thread.
 [[nodiscard]] std::error_code last_windows_error() {
     return std::error_code{static_cast<int>(GetLastError()), std::system_category()};
+}
+
+// Whether an error of a query means that the path names nothing.
+[[nodiscard]] bool names_nothing(const std::error_code& error) noexcept {
+    return std::cmp_equal(error.value(), ERROR_FILE_NOT_FOUND) ||
+           std::cmp_equal(error.value(), ERROR_PATH_NOT_FOUND);
+}
+
+using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
+
+// A handle that can ask about a file or a directory and do nothing else: of the link itself with
+// FILE_FLAG_OPEN_REPARSE_POINT in flags, else of what it leads to.
+[[nodiscard]] std::expected<Handle, std::error_code>
+open_to_query(const std::filesystem::path& path, DWORD flags) {
+    auto* const handle =
+        CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | flags, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return std::unexpected(last_windows_error());
+    }
+    return Handle{handle, &CloseHandle};
 }
 
 }  // namespace
@@ -89,6 +118,50 @@ std::string utf8_path_text(const std::filesystem::path& path) {
     }
     std::ranges::replace(text, '\\', '/');
     return text;
+}
+
+std::expected<bool, std::error_code> is_link(const std::filesystem::path& path) {
+    // The cheap question first: nearly every path is no reparse point.
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const std::error_code error = last_windows_error();
+        if (names_nothing(error)) {
+            return false;
+        }
+        return std::unexpected(error);
+    }
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+        return false;
+    }
+    const std::expected<Handle, std::error_code> link =
+        open_to_query(path, FILE_FLAG_OPEN_REPARSE_POINT);
+    if (!link) {
+        return std::unexpected(link.error());
+    }
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (GetFileInformationByHandleEx(link->get(), FileAttributeTagInfo, &tag, sizeof tag) == 0) {
+        return std::unexpected(last_windows_error());
+    }
+    // Only these stand for another path. A cloud placeholder is a reparse point too.
+    return tag.ReparseTag == IO_REPARSE_TAG_SYMLINK || tag.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT;
+}
+
+std::expected<std::filesystem::file_type, std::error_code>
+type_behind_link(const std::filesystem::path& path) {
+    const std::expected<Handle, std::error_code> target = open_to_query(path, 0);
+    if (!target) {
+        if (names_nothing(target.error())) {
+            return std::filesystem::file_type::not_found;
+        }
+        return std::unexpected(target.error());
+    }
+    FILE_BASIC_INFO basic{};
+    if (GetFileInformationByHandleEx(target->get(), FileBasicInfo, &basic, sizeof basic) == 0) {
+        return std::unexpected(last_windows_error());
+    }
+    return (basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+               ? std::filesystem::file_type::directory
+               : std::filesystem::file_type::regular;
 }
 
 }  // namespace nex

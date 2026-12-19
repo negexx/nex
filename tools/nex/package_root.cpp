@@ -2,6 +2,7 @@
 
 #include "names/manifest.hpp"
 #include "names/name_codes.hpp"
+#include "nex/native_path.hpp"
 #include "nex/package_load.hpp"
 #include "nex/source_input.hpp"
 #include "support/diagnostic.hpp"
@@ -53,6 +54,43 @@ constexpr std::string_view kDefaultSourceRoot{"src"};
     return fs::exists(fs::symlink_status(path, error));
 }
 
+// Whether the path is a link whose target is gone. A link that cannot be told is not one here: the
+// walk over the source path reports it.
+[[nodiscard]] bool is_dangling_link(const fs::path& path) {
+    return is_link(path).value_or(false) && type_at(path) == fs::file_type::not_found;
+}
+
+// The diagnostic for the first component of the source path, from the package directory, that is a
+// link to a directory or to nothing: the source root is not reached through one. The argument
+// itself may be a link.
+[[nodiscard]] std::optional<Diagnostic>
+linked_component(std::string_view argument, const fs::path& directory, std::string_view source) {
+    fs::path path = directory;
+    for (const auto part : std::views::split(source, '/')) {
+        path /= utf8_path(std::string_view{part});
+        const std::string shown =
+            path_inside(argument, std::string_view{source.begin(), part.end()});
+        const std::expected<bool, std::error_code> link = is_link(path);
+        if (!link) {
+            return cannot_read(shown, link.error().message());
+        }
+        if (!*link) {
+            continue;
+        }
+        const std::expected<fs::file_type, std::error_code> type = type_behind_link(path);
+        if (!type) {
+            return cannot_read(shown, type.error().message());
+        }
+        if (*type == fs::file_type::not_found) {
+            return bad_package(shown, "source root does not exist");
+        }
+        if (*type == fs::file_type::directory) {
+            return bad_package(shown, "source path goes through a linked directory");
+        }
+    }
+    return std::nullopt;
+}
+
 // The source root of the package, relative to its directory: what nex.toml says, which is read into
 // the map, or src for a directory with no nex.toml that has one.
 [[nodiscard]] std::expected<std::string, Diagnostic> source_root_of(std::string_view argument,
@@ -87,7 +125,9 @@ constexpr std::string_view kDefaultSourceRoot{"src"};
         return std::unexpected(
             cannot_read(path_inside(argument, kDefaultSourceRoot), source_type.error().message()));
     }
-    if (*source_type != fs::file_type::directory) {
+    // A src/ that is a link to nothing is a source path, which linked_component reports.
+    if (*source_type != fs::file_type::directory &&
+        !is_dangling_link(directory / kDefaultSourceRoot)) {
         return std::unexpected(bad_package(
             argument,
             std::format("{} is not a package: it has neither nex.toml nor src/", argument)));
@@ -104,6 +144,9 @@ std::expected<SourceRoot, Diagnostic> find_source_root(std::string_view argument
         source_root_of(argument, directory, limit, map);
     if (!source) {
         return std::unexpected(source.error());
+    }
+    if (std::optional<Diagnostic> linked = linked_component(argument, directory, *source)) {
+        return std::unexpected(std::move(*linked));
     }
     SourceRoot root{.path = directory / utf8_path(*source),
                     .shown = path_inside(argument, *source)};

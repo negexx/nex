@@ -258,4 +258,4 @@ ADR 0011 records what this spec decides where the reference is silent: the resol
 
 ## Left to the builder
 
-Data structures, the file split in `compiler/names/`, message wording, test file layout, how the driver walks directories (symbolic links to directories are not followed).
+Data structures, the file split in `compiler/names/`, message wording, test file layout, how the driver walks directories (links: see the [package manifest contract](../contracts/package-manifest.md#module-paths)).

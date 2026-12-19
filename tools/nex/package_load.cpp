@@ -33,9 +33,16 @@ constexpr std::string_view kSourceExtension{".nex"};
 // Whether an entry with this name is read as a source file: the name ends in ".nex" and the entry
 // is a regular file, or a link whose target is gone, or what it is cannot be told. Reading either
 // of the last two reports why.
-[[nodiscard]] bool is_source_entry(const fs::directory_entry& entry, std::string_view relative) {
+[[nodiscard]] bool is_source_entry(const fs::directory_entry& entry, std::string_view relative,
+                                   bool link) {
     if (!relative.ends_with(kSourceExtension)) {
         return false;
+    }
+    // A link to a file is a source file, and so is one that leads nowhere or cannot be followed,
+    // which reading reports. A link to a directory is skipped.
+    if (link) {
+        const std::expected<fs::file_type, std::error_code> type = type_behind_link(entry.path());
+        return !type || *type == fs::file_type::regular || *type == fs::file_type::not_found;
     }
     std::error_code error;
     const fs::file_status status = entry.status(error);
@@ -46,7 +53,7 @@ constexpr std::string_view kSourceExtension{".nex"};
 }
 
 // The source files under root, in byte order of their paths from it, or the reason the walk failed.
-// The walk does not follow directory symbolic links.
+// The walk goes into no link to a directory: no symbolic link and no junction.
 [[nodiscard]] std::expected<std::vector<SourceEntry>, std::error_code>
 sources_under(const fs::path& root) {
     std::vector<SourceEntry> sources;
@@ -54,8 +61,16 @@ sources_under(const fs::path& root) {
     // The iterator advances with increment, because ++ throws.
     for (fs::recursive_directory_iterator entry{root, error};
          !error && entry != fs::recursive_directory_iterator{}; entry.increment(error)) {
+        const std::expected<bool, std::error_code> link = is_link(entry->path());
+        if (!link) {
+            return std::unexpected(link.error());
+        }
+        // The MSVC library goes into no link by itself. libstdc++ on Windows goes into a junction.
+        if (*link) {
+            entry.disable_recursion_pending();
+        }
         std::string relative = utf8_path_text(entry->path().lexically_relative(root));
-        if (is_source_entry(*entry, relative)) {
+        if (is_source_entry(*entry, relative, *link)) {
             sources.push_back(SourceEntry{.relative = std::move(relative), .file = entry->path()});
         }
     }

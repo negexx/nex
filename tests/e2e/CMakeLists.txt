@@ -91,10 +91,10 @@ else()
     message(STATUS "nex_check_accented_* skipped: Windows only")
 endif()
 
-# A dangling link in a package is reported, not skipped. A directory junction needs no privilege,
-# so this runs where the symbolic link tests of package_command_test skip. It is for the MSVC
-# library only: MinGW's libstdc++ sees a junction as a directory, not as a link.
-if(MSVC)
+# Linked directories in a package (package-manifest contract, links). A directory junction needs no
+# privilege, so these run where the symbolic link tests of package_command_test skip.
+if(WIN32)
+    # A dangling link in a package is reported, not skipped.
     foreach(nex_dangling_case IN ITEMS "manifest|nex.toml|NX0003" "source|src/gone.nex|NX0001")
         string(REPLACE "|" ";" nex_dangling_case "${nex_dangling_case}")
         list(GET nex_dangling_case 0 nex_dangling_name)
@@ -106,6 +106,16 @@ if(MSVC)
             "-DLINK=${nex_dangling_link}"
             "-DEXPECT_CODE=${nex_dangling_code}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/run_dangling_link.cmake")
+    endforeach()
+
+    foreach(nex_linked_case IN ITEMS default_root configured_root first_component middle_component
+            argument below_root cycle_below_root dangling_root dangling_component
+            dangling_below_root cycle_root cycle_source denied_folder)
+        add_test(NAME nex_linked_${nex_linked_case} COMMAND ${CMAKE_COMMAND}
+            "-DNEX=$<TARGET_FILE:nex>"
+            "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_linked_${nex_linked_case}"
+            "-DCASE=${nex_linked_case}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/run_linked_dirs.cmake")
     endforeach()
 endif()
 

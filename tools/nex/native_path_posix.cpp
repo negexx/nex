@@ -17,4 +17,26 @@ std::string_view without_drive(std::string_view path) noexcept { return path; }
 
 std::string utf8_path_text(const std::filesystem::path& path) { return path.generic_string(); }
 
+std::expected<bool, std::error_code> is_link(const std::filesystem::path& path) {
+    std::error_code error;
+    const std::filesystem::file_status status = std::filesystem::symlink_status(path, error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return false;
+    }
+    if (error) {
+        return std::unexpected(error);
+    }
+    return status.type() == std::filesystem::file_type::symlink;
+}
+
+std::expected<std::filesystem::file_type, std::error_code>
+type_behind_link(const std::filesystem::path& path) {
+    std::error_code error;
+    const std::filesystem::file_status status = std::filesystem::status(path, error);
+    if (error && status.type() != std::filesystem::file_type::not_found) {
+        return std::unexpected(error);
+    }
+    return status.type();
+}
+
 }  // namespace nex

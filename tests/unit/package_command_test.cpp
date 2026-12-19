@@ -272,6 +272,64 @@ TEST(PackageCommand, DirectorySymlinkIsNotFollowed) {
     expect_clean(check(package));
 }
 
+// The rules for linked folders, with symbolic links. The e2e tests nex_linked_* check them with
+// junctions, which need no privilege.
+TEST(PackageCommand, ASymlinkedFolderOfTheSourcePathIsNx0003) {
+    const Package package;
+    package.put("nex.toml", "[package]\nname = \"p\"\nsource = \"a/b\"\n");
+    const fs::path outside{package.beside("outside")};
+    ASSERT_TRUE(fs::create_directories(outside / "b"));
+    write_bytes_at(outside / "b" / "x.nex", kSyntaxError);
+    std::error_code error;
+    fs::create_directory_symlink(outside, fs::path{package.at("a")}, error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0003", .path = package.at("a"), .line = std::nullopt}});
+}
+
+TEST(PackageCommand, ADanglingSymlinkAsTheSourceRootIsNx0003) {
+    const Package package;
+    std::error_code error;
+    fs::create_directory_symlink(fs::path{package.beside("gone")}, fs::path{package.at("src")},
+                                 error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0003", .path = package.at("src"), .line = std::nullopt}});
+}
+
+TEST(PackageCommand, ASymlinkCycleUnderTheSourceRootIsNotEntered) {
+    const Package package;
+    package.put("src/a.nex", "const a = 1\n");
+    std::error_code error;
+    fs::create_directory_symlink(fs::path{package.at("src")}, fs::path{package.at("src/loop")},
+                                 error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_clean(check(package));
+}
+
+TEST(PackageCommand, ASymlinkToASourceFileIsRead) {
+    const Package package;
+    package.put("src/a.nex", "const a = 1\n");
+    const fs::path outside{package.beside("outside.nex")};
+    write_bytes_at(outside, kSyntaxError);
+    std::error_code error;
+    fs::create_symlink(outside, fs::path{package.at("src/b.nex")}, error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package), {{.code = "NX0102", .path = package.at("src/b.nex"), .line = 1U}});
+}
+
 // The e2e tests nex_dangling_* check the same two with a directory junction, which needs no
 // privilege on Windows. They are registered for the MSVC library only.
 TEST(PackageCommand, DanglingManifestLinkIsNx0003AtItsPath) {
