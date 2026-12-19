@@ -7,8 +7,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -646,6 +648,47 @@ TEST(AnalysisGenerics, AConstantOfLiteralCasesIsTypedInEitherOrder) {
               std::vector<std::string>{"NX0405"});
     EXPECT_EQ(codes_in_body(kSources, "const c = 1\nlet y = [c]"),
               std::vector<std::string>{"NX0405"});
+}
+
+// Instances with many arguments: the one that a call makes is the type that is written out, and
+// two that differ in one argument, past the first 256, are two types.
+TEST(AnalysisGenerics, AnInstanceMadeByACallIsTheTypeWrittenOut) {
+    constexpr std::size_t kParameters = 300;
+    constexpr std::size_t kOther = 257;
+    std::string a;
+    std::string b;
+    std::string bytes;
+    std::string other;
+    for (std::size_t at = 0; at < kParameters; ++at) {
+        const std::string_view comma = at == 0 ? "" : ", ";
+        const std::string_view element = at == 0 ? "[u8; 3]" : "u8";
+        std::format_to(std::back_inserter(a), "{}A{}", comma, at);
+        std::format_to(std::back_inserter(b), "{}B{}", comma, at);
+        std::format_to(std::back_inserter(bytes), "{}{}", comma, element);
+        std::format_to(std::back_inserter(other), "{}{}", comma, at == kOther ? "i32" : element);
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("struct Many<{0}> {{}}\n"
+                                         "fn first<{0}>(x: A0) -> Many<{0}> {{ return first(x) }}\n"
+                                         "fn take<{1}>(m: Many<{1}>) -> Many<{1}> {{ return m }}\n"
+                                         "type Other = Many<{3}>\n"
+                                         "fn g(x: [u8; 3]) {{\n"
+                                         "    let m: Many<{2}> = take(first(x))\n"
+                                         "    let n: Other = m\n"
+                                         "    let k: Other = take(m)\n"
+                                         "}}\n",
+                                         a, b, bytes, other)}});
+    EXPECT_EQ(reported(typed),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 7},
+                                     {.code = "NX0401", .module = "main", .line = 8}}));
+    // The two types differ past the cut, so both are spelled alike.
+    std::string spelled = std::format("Many<{}>", bytes);
+    spelled.resize(nex::analysis::kMaxSpelledLength - 3);
+    spelled += "...";
+    for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
+        EXPECT_EQ(diagnostic.message, std::format("expected `{0}`, found `{0}`", spelled));
+    }
 }
 
 }  // namespace

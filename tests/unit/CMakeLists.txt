@@ -84,6 +84,10 @@ gtest_discover_tests(analysis_handling_test PROPERTIES TIMEOUT 60)
 # for the same linear work, up to 80 s for a test, so cl has a longer timeout still.
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+# For <windows.h>, which its peak of memory needs: no min and max macros, and no more than is used.
+if(WIN32)
+    target_compile_definitions(analysis_scaling_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 set(nex_scaling_timeout 120)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     set(nex_scaling_timeout 180)

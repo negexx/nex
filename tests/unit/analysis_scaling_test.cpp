@@ -10,11 +10,34 @@
 
 #include <gtest/gtest.h>
 
+#ifdef _WIN32
+#ifdef _MSC_VER
+#pragma warning(push)
+// C4668 is an error under /w14668, and the Windows SDK headers use undefined macros in #if
+#pragma warning(disable : 4668)
+#endif
+// NOLINTNEXTLINE(misc-include-cleaner): windows.h sets the architecture the headers below need
+#include <windows.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+// The headers that declare what is used. They come after windows.h, which sets the target
+// architecture macros that they cannot do without.
+#include <processthreadsapi.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
+
+#include <chrono>
 #include <cstddef>
 #include <format>
 #include <iterator>
+#include <optional>
+#include <print>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -36,9 +59,10 @@ constexpr std::size_t kSize = 100'000;
 }
 
 // The names name0, name1 and so on, each followed by suffix, separated by commas.
-[[nodiscard]] std::string numbered(std::string_view name, std::string_view suffix) {
+[[nodiscard]] std::string numbered(std::string_view name, std::string_view suffix,
+                                   std::size_t count = kSize) {
     std::string text;
-    for (std::size_t at = 0; at < kSize; ++at) {
+    for (std::size_t at = 0; at < count; ++at) {
         std::format_to(std::back_inserter(text), "{}{}{}{}", at == 0 ? "" : ", ", name, at, suffix);
     }
     return text;
@@ -294,6 +318,120 @@ TEST(AnalysisScaling, ManyDistinctGenericCallsWithOneLongResult) {
                               "fn make<{0}, B>(x: B) -> Many<{0}> {{ return make(x) }}\n{1}",
                               parameters, calls)}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+}
+
+// The most memory that the process has committed, in bytes. CTest runs each discovered test in a
+// process of its own, so in one test the peak is that of the test.
+[[nodiscard]] std::optional<std::size_t> peak_memory() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)) == 0) {
+        return std::nullopt;
+    }
+    return counters.PeakPagefileUsage;
+#else
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(usage.ru_maxrss) * 1024;
+#endif
+}
+
+// The bound on the peak memory of the tests of instances with many type arguments.
+constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
+
+// Type checks the program, and records how long that took and the peak memory, which it bounds.
+[[nodiscard]] Typed measured_check(std::string text) {
+    const auto started = std::chrono::steady_clock::now();
+    Typed typed = type_check({{.path = "main", .text = std::move(text)}});
+    const std::chrono::duration<double> taken = std::chrono::steady_clock::now() - started;
+    const std::optional<std::size_t> peak = peak_memory();
+    EXPECT_TRUE(peak.has_value());
+    EXPECT_LE(peak.value_or(0), kInstanceMemoryLimit);
+    const std::string seconds = std::format("{:.1f}", taken.count());
+    const std::string mebibytes = std::format("{}", peak.value_or(0) / (1024 * 1024));
+    testing::Test::RecordProperty("type_check_seconds", seconds);
+    testing::Test::RecordProperty("peak_mebibytes", mebibytes);
+    std::println("type_check: {} s, peak: {} MiB", seconds, mebibytes);
+    return typed;
+}
+
+// Every call gives an instance of its own, of as many type arguments as the function has
+// parameters. The instances share the lists of their arguments, so a call costs no more for many
+// parameters.
+TEST(AnalysisScaling, DISABLED_ManyCallsThatEachGiveAnotherInstanceWithManyArguments) {
+    const std::string parameters = numbered("A", "");
+    std::string calls;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(calls), "fn c{}(x: [u8; {}]) {{ _ = make(x) }}\n", at,
+                       at + 1);
+    }
+    const Typed typed = measured_check(std::format(
+        "struct Many<{0}> {{}}\nfn make<{0}>(x: A0) -> Many<{0}> {{ return Many {{ }} }}\n{1}",
+        parameters, calls));
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    // The literal in the body of make, and the unfixed parameters of each call.
+    EXPECT_EQ(typed.analysis.handoffs.size(), kSize + 1);
+    EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kSize) + 100);
+}
+
+// The function c{at}, which uses the instance that a call gives in one of seven ways.
+[[nodiscard]] std::string use_of_an_instance(std::size_t at) {
+    const std::string x = std::format("x: [u8; {}]", at + 1);
+    const std::string y = std::format("y: [u16; {}]", at + 1);
+    switch (at % 7) {
+        case 0:  // a parameter in another position
+            return std::format("fn c{}({}) {{ _ = middle(x) }}\n", at, x);
+        case 1:  // several bound parameters
+            return std::format("fn c{}({}, {}) {{ _ = ends(x, y) }}\n", at, x, y);
+        case 2:  // nested occurrences
+            return std::format("fn c{}({}) {{ _ = nested(x) }}\n", at, x);
+        case 3:  // a result passed to a generic call
+            return std::format("fn c{}({}) {{ _ = take(first(x)) }}\n", at, x);
+        case 4:  // assignment and comparison: a mismatch, which is spelled
+            return std::format("fn c{}({}, {}) {{\n    var m = first(x)\n    m = first(y)\n}}\n",
+                               at, x, y);
+        case 5:  // member access
+            return std::format("fn c{}({}) -> usize {{ return first(x).f.len }}\n", at, x);
+        default:  // match
+            return std::format(
+                "fn c{}({}) -> usize {{ return match pick(x) {{ .a(v) => v.len, .b => 0 }} }}\n",
+                at, x);
+    }
+}
+
+// Calls that give instances with many arguments, and what is then done with them: each costs what
+// it binds, not what the instance holds. Of the seven forms only the assignment is a mistake.
+TEST(AnalysisScaling, DISABLED_ManyCallsThatUseInstancesWithManyArguments) {
+    constexpr std::size_t kParameters = 20'000;
+    const std::string a = numbered("A", "", kParameters);
+    const std::string b = numbered("B", "", kParameters);
+    std::string nested{"Option<A1>, [A2; 3]"};
+    for (std::size_t at = 2; at < kParameters; ++at) {
+        std::format_to(std::back_inserter(nested), ", A{}", at);
+    }
+    std::string text =
+        std::format("struct Many<{0}> {{ f: A0 }}\n"
+                    "enum Pick<{0}> {{ a(A0), b }}\n"
+                    "fn first<{0}>(x: A0) -> Many<{0}> {{ return first(x) }}\n"
+                    "fn middle<{0}>(x: A{1}) -> Many<{0}> {{ return middle(x) }}\n"
+                    "fn ends<{0}>(x: A0, y: A{2}) -> Many<{0}> {{ return ends(x, y) }}\n"
+                    "fn nested<{0}>(x: A1) -> Many<{3}> {{ return nested(x) }}\n"
+                    "fn take<{4}>(m: Many<{4}>) -> Many<{4}> {{ return m }}\n"
+                    "fn pick<{0}>(x: A0) -> Pick<{0}> {{ return pick(x) }}\n",
+                    a, kParameters / 2, kParameters - 1, nested, b);
+    for (std::size_t at = 0; at < kSize; ++at) {
+        text += use_of_an_instance(at);
+    }
+    const Typed typed = measured_check(std::move(text));
+    // One NX0401 for each function of the fifth form, of which the first are kept.
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+    // One in the body of nested, and then by form: one for each call of the first three forms, two
+    // for the next two and three for the last two, 13 in each seven functions.
+    static_assert(kSize % 7 == 5);
+    EXPECT_EQ(typed.analysis.handoffs.size(), 1 + (13 * (kSize / 7)) + (1 + 1 + 1 + 2 + 2));
+    EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
 }
 
 // An index finds its element without a walk down the spreads that hold it.
