@@ -83,4 +83,5 @@ Known gaps of this version:
 
 - A `const` whose value holds a default that is not constant is accepted while no constant reads that field.
 - `nex check` accepts a `ViewMut<T>` formed from a literal, as it accepts one formed from a `View<T>` or `str`. Slice 8 must report each as NX0207.
+- An untyped float constant is held as `f64` and rounded again for `f32`, so at an exact `f32` rounding tie it can differ from the same literal written directly as `f32`: after `const n = 3.4028235677973366e38`, `const y: f32 = n` is NX0403, while the literal is accepted.
 - Generic calls that differ in a typed argument's type, and constant expressions with many needs that typing alone finds, cost quadratic time. Both are in the [backlog](../backlog.md).
