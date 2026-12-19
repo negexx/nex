@@ -16,6 +16,7 @@ add_library(nex_names STATIC
     local_scopes.cpp
     lookup.cpp
     manifest.cpp
+    messages.cpp
     package.cpp
     render.cpp
     resolve.cpp

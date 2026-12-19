@@ -17,7 +17,7 @@
 
 namespace nex::names::detail {
 
-// Each kind has one message, which `format_pending` (context.cpp) writes. The comments name the
+// Each kind has one message, which `format_pending` (messages.cpp) writes. The comments name the
 // fields that it reads.
 enum class PendingKind : std::uint8_t {
     // NX0301 about a name that does not exist. The first group has the place of the name in
