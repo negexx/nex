@@ -184,7 +184,7 @@ void add_built_ins(Context& context) {
     using enum PendingKind;
     const std::string_view text = pending.text;
     const Span at = pending.primary;
-    const auto owner = [&context, &pending]() -> const std::string& {
+    const auto owner = [&context, &pending] -> const std::string& {
         return symbol(context.result, pending.owner).name;
     };
     switch (pending.kind) {
@@ -263,7 +263,7 @@ void order_diagnostics(Context& context, std::size_t max_diagnostics) {
     std::optional<Location> first_left_out;
     for (Report& report : context.reports) {
         if (max_diagnostics == kNoDiagnosticLimit || diagnostics.size() < max_diagnostics) {
-            if (auto* pending = std::get_if<Pending>(&report.what)) {
+            if (const auto* pending = std::get_if<Pending>(&report.what)) {
                 diagnostics.push_back(format_pending(context, *pending));
             } else {
                 diagnostics.push_back(std::move(std::get<Diagnostic>(report.what)));
@@ -392,7 +392,7 @@ void report(Context& context, ModuleId module, const Pending& pending, Placement
 std::string_view keep_module_path(Context& context, std::string path) {
     // A set node never moves, so the view stays valid as paths are added. Of equal paths the first
     // is kept, and kept is its node whether or not this one was new.
-    const auto [kept, inserted] = context.tables->module_paths.insert(std::move(path));
+    const auto [kept, inserted] = tables_of(context).module_paths.insert(std::move(path));
     return *kept;
 }
 

@@ -2,6 +2,7 @@
 
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
+#include "names/generic_scope.hpp"
 #include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/types.hpp"
@@ -143,7 +144,7 @@ std::vector<SymbolId> resolve_signature(Context& context, ModuleId module,
                                    std::optional<SymbolId> self_type, bool self_generic) {
     return FnInfo{.symbol = function,
                   .params = {},
-                  .types = std::move(types),
+                  .types = types,
                   .self_type = self_type,
                   .self_value = std::nullopt,
                   .self_generic = self_generic};
