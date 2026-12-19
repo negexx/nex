@@ -63,6 +63,14 @@ std::expected<std::filesystem::path, std::error_code> native_path(std::string_vi
     return std::filesystem::path{std::move(wide)};
 }
 
+// The letter of a drive is ASCII, and no lead byte of a double-byte code page is.
+std::string_view without_drive(std::string_view path) noexcept {
+    const bool has_drive =
+        path.size() >= 2 && path[1] == ':' &&
+        ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z'));
+    return has_drive ? path.substr(2) : path;
+}
+
 std::string utf8_path_text(const std::filesystem::path& path) {
     const std::wstring& wide = path.native();
     // A path is at most 32,767 units, so the int that the API takes holds its length.

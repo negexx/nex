@@ -382,8 +382,9 @@ std::string path_inside(std::string_view folder, std::string_view relative) {
 }
 
 std::string standalone_module_path(std::string_view path) {
+    const std::string_view file = without_drive(path);
     // With no separator, npos + 1 is 0.
-    const std::string_view name = path.substr(path.find_last_of("/\\") + 1);
+    const std::string_view name = file.substr(file.find_last_of("/\\") + 1);
     const std::size_t dot = name.find_last_of('.');
     // With no dot, dot is npos, so the whole name is kept, as it is when the dot is first.
     return std::string(name.substr(0, dot == 0 ? std::string_view::npos : dot));

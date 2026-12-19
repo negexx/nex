@@ -736,6 +736,71 @@ TEST(PackageCommand, StandaloneModulePathIsTheFileStem) {
     EXPECT_EQ(nex::standalone_module_path("dir.x/my-file.txt"), "my-file");
 }
 
+// A drive-relative argument names a file in the current directory of its drive, so the drive is no
+// part of the file name. On other systems a colon is a character like any other.
+TEST(PackageCommand, StandaloneModulePathLeavesTheDriveOut) {
+    if constexpr (fs::path::preferred_separator == '\\') {
+        EXPECT_EQ(nex::standalone_module_path("C:stem.nex"), "stem");
+        EXPECT_EQ(nex::standalone_module_path("c:a.b.nex"), "a.b");
+        EXPECT_EQ(nex::standalone_module_path("C:.nex"), ".nex");
+        EXPECT_EQ(nex::standalone_module_path(R"(C:dir\stem.nex)"), "stem");
+        EXPECT_EQ(nex::standalone_module_path("C:dir/stem.nex"), "stem");
+    } else {
+        EXPECT_EQ(nex::standalone_module_path("C:stem.nex"), "C:stem");
+    }
+    EXPECT_EQ(nex::standalone_module_path(R"(C:\dir\stem.nex)"), "stem");
+    EXPECT_EQ(nex::standalone_module_path("ab:stem.nex"), "ab:stem");
+    EXPECT_EQ(nex::standalone_module_path("1:stem.nex"), "1:stem");
+}
+
+// Puts the working directory back when a test that moved it ends.
+class WorkingDirectory {
+public:
+    explicit WorkingDirectory(const fs::path& to) : previous_{fs::current_path()} {
+        fs::current_path(to);
+    }
+
+    ~WorkingDirectory() {
+        std::error_code error;
+        fs::current_path(previous_, error);
+    }
+
+    WorkingDirectory(const WorkingDirectory&) = delete;
+    WorkingDirectory& operator=(const WorkingDirectory&) = delete;
+    WorkingDirectory(WorkingDirectory&&) = delete;
+    WorkingDirectory& operator=(WorkingDirectory&&) = delete;
+
+private:
+    fs::path previous_;
+};
+
+// "C:stem.nex" names the file of that name in the current directory of drive C. The diagnostic
+// path stays the argument as it was typed.
+TEST(PackageCommand, DriveRelativeFileIsTheModuleOfItsStem) {
+    if constexpr (fs::path::preferred_separator != '\\') {
+        GTEST_SKIP() << "a drive is a part of a Windows path";
+    }
+    const TempDirectory directory;
+    write_bytes(directory.file("stem.nex"), "pub const x = 1\n");
+    write_bytes(directory.file("bad.nex"), kSyntaxError);
+    const fs::path here{directory.file("")};
+    const std::string drive = here.root_name().string();
+    ASSERT_FALSE(drive.empty());
+    const WorkingDirectory moved{here};
+
+    const std::string relative = drive + "stem.nex";
+    const nex::CheckRun typed = check_with({"--emit=interface"}, relative);
+    const nex::CheckRun dotted = check_with({"--emit=interface"}, R"(.\stem.nex)");
+    EXPECT_EQ(typed.status, dotted.status);
+    EXPECT_EQ(typed.out, dotted.out);
+    EXPECT_TRUE(typed.out.starts_with("module stem\n")) << typed.out;
+    EXPECT_EQ(typed.err, "");
+
+    const nex::CheckRun broken = check_with({"--json"}, drive + "bad.nex");
+    EXPECT_EQ(found_in(broken.out),
+              (std::vector<Found>{{.code = "NX0102", .path = drive + "bad.nex", .line = 1U}}));
+}
+
 }  // namespace
 
 // A separator at the end of the argument, as tab completion adds one, is not doubled.

@@ -19,6 +19,11 @@ namespace nex {
 [[nodiscard]] std::expected<std::filesystem::path, std::error_code>
 native_path(std::string_view path);
 
+// The argument without the drive that a Windows path may start with, as in "C:stem.nex", which is
+// no part of a file name. The bytes after it are unchanged. On POSIX a colon is a character like
+// any other, so the argument is returned as it is.
+[[nodiscard]] std::string_view without_drive(std::string_view path) noexcept;
+
 // The path as UTF-8 text with '/' between its parts, without the active code page and without
 // failing: std::filesystem's own conversions throw on Windows for a name that they cannot carry.
 // On Windows a surrogate with no pair is U+FFFD. On POSIX the bytes of the path are the text.
