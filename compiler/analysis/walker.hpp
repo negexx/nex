@@ -457,6 +457,7 @@ private:
     [[nodiscard]] ExprId without_parentheses(ExprId expr) const noexcept;
     [[nodiscard]] TypeRef of(TypeKind kind);
     [[nodiscard]] const TypeData& data_of(TypeRef type) const noexcept;
+    [[nodiscard]] TypeTable& type_table() const noexcept;
     [[nodiscard]] TypeKind kind_of(TypeRef type) const noexcept;
     [[nodiscard]] std::string spell(TypeRef type) const;
     [[nodiscard]] TypeRef type_of(ExprId expr);  // error before it is typed
@@ -725,7 +726,6 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
     // A generic struct or enum that is not the one of its own declaration.
     [[nodiscard]] bool substitutes(TypeRef type) const;
-    [[nodiscard]] bool mentions_generic(TypeRef type);
     // Whether one of the types that a method or a case declares, or the result of the method,
     // mentions a generic parameter that it does not declare itself. Found once for each symbol.
     [[nodiscard]] bool depends(names::SymbolId declared, std::span<const TypeRef> types,
@@ -851,9 +851,8 @@ private:
     std::set<NeedNode> typed_;
     std::reference_wrapper<Learned> learned_;
     bool missed_{};
-    std::vector<std::optional<bool>> payload_free_;      // by SymbolId, of an enum that is printed
-    std::vector<std::optional<bool>> generic_mentions_;  // by TypeRef
-    std::map<names::SymbolId, bool> dependent_;          // of a method or a case
+    std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
+    std::map<names::SymbolId, bool> dependent_;      // of a method or a case
     std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
     // The report of each missing member, by module, type and name.
@@ -873,6 +872,9 @@ private:
     std::map<std::tuple<std::uint32_t, TypeRef, TypeRef>, std::uint32_t> result_states_;
     // By function, its result as declared, Callee::substituted and BindingState::result.
     std::map<std::tuple<names::SymbolId, TypeRef, bool, std::uint32_t>, TypeRef> results_;
+    // The argument that some, ok or err holds, by the type and whether it is the last one. The
+    // payload of a CaseUse views it.
+    std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
     std::map<TypeRef, bool> copy_;                          // of is_copy
     TypedParts typed_parts_;                                // of typed_as

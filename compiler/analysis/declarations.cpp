@@ -126,13 +126,13 @@ using names::SymbolKind;
     }
     if (shape) {
         return types.intern(TypeData{
-            .kind = shape->kind, .arguments = std::move(arguments), .length = {}, .symbol = {}});
+            .kind = shape->kind, .arguments = types.list(arguments), .length = {}, .symbol = {}});
     }
     if (is_nominal) {
         const TypeKind kind =
             written.kind == SymbolKind::struct_type ? TypeKind::structure : TypeKind::enumeration;
         return types.intern(
-            TypeData{.kind = kind, .arguments = std::move(arguments), .length = {}, .symbol = id});
+            TypeData{.kind = kind, .arguments = types.list(arguments), .length = {}, .symbol = id});
     }
     if (written.kind == SymbolKind::generic_param) {
         return types.intern(
@@ -204,7 +204,7 @@ array_length(Context& context, ModuleId module, ExprId length, Placement placeme
     }
     // One whose length is left open is still an array of its elements.
     return types.intern(TypeData{.kind = TypeKind::array,
-                                 .arguments = {element},
+                                 .arguments = types.list(std::array{element}),
                                  .length = length ? std::optional{*length} : std::nullopt,
                                  .symbol = {},
                                  .open_length = !length});
@@ -394,8 +394,9 @@ void declare_function(Context& context, ModuleId module, FnId fn, std::optional<
         arguments.push_back(context.result.types.intern(TypeData{
             .kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = generic}));
     }
+    const ListRef list = context.result.types.list(arguments);
     return context.result.types.intern(
-        TypeData{.kind = kind, .arguments = std::move(arguments), .length = {}, .symbol = symbol});
+        TypeData{.kind = kind, .arguments = list, .length = {}, .symbol = symbol});
 }
 
 void declare_struct(Context& context, ModuleId module, StructId id,
@@ -480,9 +481,9 @@ public:
         : types_{types}, instances_(nominals.size()) {
         for (std::uint32_t declaration = 0; declaration < nominals.size(); ++declaration) {
             declarations_.emplace(nominals[declaration].symbol, declaration);
-            const TypeData& self = types.get(nominals[declaration].self);
-            for (std::size_t index = 0; index < self.arguments.size(); ++index) {
-                parameters_.emplace(self.arguments[index], Parameter{declaration, index});
+            const std::vector<TypeRef> own = types.arguments(nominals[declaration].self);
+            for (std::size_t index = 0; index < own.size(); ++index) {
+                parameters_.emplace(own[index], Parameter{declaration, index});
             }
         }
         for (std::uint32_t declaration = 0; declaration < nominals.size(); ++declaration) {
@@ -548,8 +549,9 @@ private:
             if (named) {
                 instances_[*named].push_back(type);
             }
-            for (std::size_t index = 0; index < data.arguments.size(); ++index) {
-                Node& part = reach(data.arguments[index]);
+            const std::vector<TypeRef> arguments = types_.get().arguments(type);
+            for (std::size_t index = 0; index < arguments.size(); ++index) {
+                Node& part = reach(arguments[index]);
                 if (named) {
                     part.users.push_back(
                         User{.type = type, .argument_of = Parameter{*named, index}});
@@ -591,7 +593,7 @@ private:
     // A parameter that is now held by value: every instance holds what its argument does.
     void pass_arguments(Parameter parameter) {
         for (const TypeRef instance : instances_[parameter.first]) {
-            const TypeRef argument = types_.get().get(instance).arguments[parameter.second];
+            const TypeRef argument = types_.get().argument(instance, parameter.second);
             for (const TypeRef held : found_.at(argument).holds) {
                 add(instance, held);
             }
@@ -661,9 +663,10 @@ private:
                     break;
                 }
                 graph_[node].push_back(*named);
-                for (std::size_t index = 0; index < data.arguments.size(); ++index) {
+                const std::vector<TypeRef> arguments = types_.get().arguments(type);
+                for (std::size_t index = 0; index < arguments.size(); ++index) {
                     if (held_.holds(*named, index)) {
-                        add_arc(node, data.arguments[index]);
+                        add_arc(node, arguments[index]);
                     }
                 }
                 break;
@@ -671,7 +674,7 @@ private:
             case TypeKind::array:
             case TypeKind::option:
             case TypeKind::result:
-                for (const TypeRef part : data.arguments) {
+                for (const TypeRef part : types_.get().arguments(type)) {
                     add_arc(node, part);
                 }
                 break;

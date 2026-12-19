@@ -79,10 +79,12 @@ TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bod
     if (!holds || (!read && work.site != ViewSite::edit_parameter)) {
         return type;
     }
-    const TypeRef element = data.kind == TypeKind::str ? of(TypeKind::u8) : data.arguments.front();
+    const TypeRef element =
+        data.kind == TypeKind::str ? of(TypeKind::u8) : type_table().argument(type, 0);
     Context& context = context_;
+    const ListRef list = context.result.types.list(std::array{element});
     return context.result.types.intern(TypeData{.kind = read ? TypeKind::view : TypeKind::view_mut,
-                                                .arguments = {element},
+                                                .arguments = list,
                                                 .length = {},
                                                 .symbol = {}});
 }

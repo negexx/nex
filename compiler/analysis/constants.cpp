@@ -303,8 +303,8 @@ bool Evaluator::fits_itself(const FitKey& key, std::vector<FitKey>& parts) const
     const TypeData& data = context.result.types.get(wanted);
     const Value& held = get(ValueId{.index = at});
     if (const auto* elements = std::get_if<Elements>(&held)) {
-        if (spliced || (data.kind == TypeKind::array && !data.arguments.empty())) {
-            const TypeRef element = spliced ? wanted : data.arguments.front();
+        if (spliced || (data.kind == TypeKind::array && data.arguments != ListRef{})) {
+            const TypeRef element = spliced ? wanted : context.result.types.argument(wanted, 0);
             for (const Part& part : elements->parts) {
                 parts.emplace_back(part.value.index, element, part.spread);
             }
@@ -314,9 +314,10 @@ bool Evaluator::fits_itself(const FitKey& key, std::vector<FitKey>& parts) const
     } else if (const auto* number = std::get_if<double>(&held)) {
         return data.kind != TypeKind::f32 || !std::isinf(to_single(*number));
     } else if (const auto* enum_case = std::get_if<Case>(&held);
-               enum_case != nullptr && data.kind == TypeKind::option && !data.arguments.empty() &&
-               !enum_case->payload.empty()) {
-        parts.emplace_back(enum_case->payload.front().index, data.arguments.front(), false);
+               enum_case != nullptr && data.kind == TypeKind::option &&
+               data.arguments != ListRef{} && !enum_case->payload.empty()) {
+        parts.emplace_back(enum_case->payload.front().index,
+                           context.result.types.argument(wanted, 0), false);
     }
     return true;
 }

@@ -1,5 +1,7 @@
 // The hash-consed arrays that hold type arguments: one handle for one content, however it was
-// built, and what an operation adds to the store.
+// built, and what an operation adds to the store. Then the argument lists of a TypeTable, which are
+// such arrays.
+#include "analysis/analysis.hpp"
 #include "analysis/persistent_arrays.hpp"
 
 #include <gtest/gtest.h>
@@ -13,7 +15,14 @@
 namespace {
 
 using nex::analysis::ArrayRef;
+using nex::analysis::ListNode;
+using nex::analysis::ListRef;
+using nex::analysis::Openness;
 using nex::analysis::PersistentArrays;
+using nex::analysis::TypeData;
+using nex::analysis::TypeKind;
+using nex::analysis::TypeRef;
+using nex::analysis::TypeTable;
 
 // Around the sizes at which the height changes: 16, 256 and 4,096.
 constexpr std::array<std::uint32_t, 8> kLengths{0, 1, 15, 16, 17, 256, 257, 4'097};
@@ -159,6 +168,94 @@ TEST(PersistentArrays, RestrictKeepsWhereTheMaskIsNotZero) {
     std::vector<std::uint32_t> expected(600, 0);
     std::iota(expected.begin(), expected.begin() + 256, 1U);
     EXPECT_EQ(elements_of(arrays, front), expected);
+}
+
+// A structure type with these arguments.
+[[nodiscard]] TypeRef instance(TypeTable& types, const std::vector<TypeRef>& arguments) {
+    return types.intern(TypeData{.kind = TypeKind::structure,
+                                 .arguments = types.list(arguments),
+                                 .length = {},
+                                 .symbol = {}});
+}
+
+TEST(TypeTableLists, TheArgumentsOfATypeAreReadByPosition) {
+    TypeTable types;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    const TypeRef handed = types.of(TypeKind::handed_off);
+    std::vector<TypeRef> arguments(300, handed);
+    arguments[0] = u8;
+    arguments[299] = u8;
+    const TypeRef many = instance(types, arguments);
+    EXPECT_EQ(instance(types, arguments), many);
+    EXPECT_EQ(types.arity(many), 300U);
+    EXPECT_EQ(types.argument(many, 0), u8);
+    EXPECT_EQ(types.argument(many, 298), handed);
+    EXPECT_EQ(types.argument(many, 299), u8);
+    EXPECT_EQ(types.arguments(many), arguments);
+    EXPECT_EQ(types.arity(u8), 0U);
+    EXPECT_EQ(types.arguments(u8), std::vector<TypeRef>{});
+    EXPECT_EQ(types.list({}), ListRef{});
+    EXPECT_EQ(types.get(u8).arguments, ListRef{});
+}
+
+TEST(TypeTableLists, AListIsRebuiltNodeByNode) {
+    TypeTable types;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    const TypeRef u16 = types.of(TypeKind::u16);
+    std::vector<TypeRef> arguments(300, u8);
+    const ListRef list = types.list(arguments);
+    const ListNode root = types.list_node(list);
+    EXPECT_EQ(root.size, 300U);
+    ASSERT_EQ(root.height, 2);
+    ASSERT_EQ(root.count, 2);
+    const ListNode second = types.list_node(root.child(1));
+    EXPECT_EQ(second.size, 44U);
+    ASSERT_EQ(second.count, 3);
+    const ListNode leaf = types.list_node(second.child(0));
+    ASSERT_EQ(leaf.count, 16);
+    EXPECT_EQ(leaf.value(15), u8);
+    const std::size_t lists = types.lists();
+    EXPECT_EQ(types.rebuilt(root, std::span{root.items}.first(root.count)), list);
+    EXPECT_EQ(types.lists(), lists);
+
+    // Argument 256 is changed, and the path to it rebuilt from its leaf up.
+    std::array<std::uint32_t, nex::analysis::kFanout> items = leaf.items;
+    items[0] = u16.index;
+    const ListRef changed_leaf = types.rebuilt(leaf, items);
+    items = second.items;
+    items[0] = changed_leaf.index;
+    const ListRef changed_second = types.rebuilt(second, std::span{items}.first(second.count));
+    items = root.items;
+    items[1] = changed_second.index;
+    const ListRef changed = types.rebuilt(root, std::span{items}.first(root.count));
+    EXPECT_EQ(types.lists(), lists + 3);
+    arguments[256] = u16;
+    EXPECT_EQ(types.list(arguments), changed);
+    EXPECT_EQ(types.lists(), lists + 3);
+}
+
+// Whether a type mentions a generic parameter, or an array of any length, is found for each list
+// node as it is made.
+TEST(TypeTableLists, WhatAListHoldsIsKnownOfTheType) {
+    TypeTable types;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    const TypeRef parameter = types.intern(
+        TypeData{.kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = {}});
+    const TypeRef any_length = types.intern(TypeData{.kind = TypeKind::array,
+                                                     .arguments = types.list(std::array{u8}),
+                                                     .length = {},
+                                                     .symbol = {}});
+    EXPECT_TRUE(types.mentions_generic(parameter));
+    std::vector<TypeRef> arguments(300, u8);
+    const TypeRef plain = instance(types, arguments);
+    EXPECT_FALSE(types.mentions_generic(plain));
+    EXPECT_FALSE(types.mentions_generic(types.get(plain).arguments));
+    EXPECT_EQ(types.openness(plain), Openness::closed);
+    arguments[299] = parameter;
+    EXPECT_TRUE(types.mentions_generic(instance(types, arguments)));
+    arguments[299] = any_length;
+    EXPECT_EQ(types.openness(instance(types, arguments)), Openness::mixed);
+    EXPECT_EQ(types.openness(any_length), Openness::hint);
 }
 
 }  // namespace

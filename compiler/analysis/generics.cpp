@@ -74,14 +74,15 @@ const std::vector<TypeRef>& Walker::mentioned(TypeRef type) {
     while (!stack.empty()) {
         const TypeRef part = stack.back();
         stack.pop_back();
-        if (!mentions_generic(part) || !seen.insert(part).second) {
+        if (!type_table().mentions_generic(part) || !seen.insert(part).second) {
             continue;
         }
         const TypeData& data = data_of(part);
         if (data.kind == TypeKind::generic_param) {
             at->second.push_back(part);
         }
-        stack.insert(stack.end(), data.arguments.begin(), data.arguments.end());
+        const std::vector<TypeRef> arguments = type_table().arguments(part);
+        stack.insert(stack.end(), arguments.begin(), arguments.end());
     }
     std::ranges::sort(at->second);
     return at->second;
@@ -336,12 +337,14 @@ bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, V
         }
         if (expected.kind != actual.kind || expected.symbol != actual.symbol ||
             (expected.length != actual.length && actual.length && !expected.open_length) ||
-            expected.arguments.size() != actual.arguments.size()) {
+            type_table().arity(wanted) != type_table().arity(found)) {
             fits = fits && is_unknown(expected.kind);
             continue;
         }
-        for (const auto& [part, against] : std::views::zip(expected.arguments, actual.arguments)) {
-            stack.emplace_back(part, against);
+        const std::vector<TypeRef> parts = type_table().arguments(wanted);
+        const std::vector<TypeRef> against = type_table().arguments(found);
+        for (const auto& [part, with] : std::views::zip(parts, against)) {
+            stack.emplace_back(part, with);
         }
     }
     return fits;
@@ -366,9 +369,10 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
             } else if (is_own(from.signature, at) ? unbound != Unbound::kept : from.substituted) {
                 made = of(TypeKind::handed_off);
             }
-        } else if (mentions_generic(at)) {
+        } else if (type_table().mentions_generic(at)) {
             bool waits = false;
-            for (const TypeRef part : data.arguments) {
+            std::vector<TypeRef> parts = type_table().arguments(at);
+            for (const TypeRef part : parts) {
                 if (!done.contains(part)) {
                     stack.push_back(part);
                     waits = true;
@@ -377,11 +381,12 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
             if (waits) {
                 continue;
             }
-            TypeData substituted = data;
-            for (TypeRef& part : substituted.arguments) {
+            for (TypeRef& part : parts) {
                 part = done.at(part);
             }
-            made = context.result.types.intern(std::move(substituted));
+            TypeData substituted = data;
+            substituted.arguments = context.result.types.list(parts);
+            made = context.result.types.intern(substituted);
         }
         done.emplace(at, made);
         stack.pop_back();
@@ -608,7 +613,7 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
 // error where an argument does not fit, or has no type, and the result depends on it: then the
 // mistake is reported already. A parameter that nothing fixed makes its part handed_off.
 TypeRef Walker::generic_result(Inference& inference, TypeRef declared) {
-    if (!mentions_generic(declared)) {
+    if (!type_table().mentions_generic(declared)) {
         return declared;
     }
     const GenericSignature& signature = inference.signature;

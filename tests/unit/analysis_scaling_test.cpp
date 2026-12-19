@@ -29,6 +29,7 @@
 #include <sys/resource.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include <optional>
 #include <print>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -374,26 +376,47 @@ constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
     return found;
 }
 
+// Whether the two lists, of one shape, differ at position 0 and nowhere else. Equal parts are one
+// node, so only the path to that position is looked at.
+[[nodiscard]] bool differ_in_first_alone(const nex::analysis::TypeTable& types,
+                                         nex::analysis::ListRef one, nex::analysis::ListRef other) {
+    while (true) {
+        const nex::analysis::ListNode left = types.list_node(one);
+        const nex::analysis::ListNode right = types.list_node(other);
+        if (left.size != right.size || left.height != right.height || left.count != right.count ||
+            left.items[0] == right.items[0] ||
+            !std::ranges::equal(std::span{left.items}.subspan(1),
+                                std::span{right.items}.subspan(1))) {
+            return false;
+        }
+        if (left.height == 0) {
+            return true;
+        }
+        one = left.child(0);
+        other = right.child(0);
+    }
+}
+
 // The call of c{at} gives an instance with [u8; at + 1] first, and each call one of its own: the
 // other arguments are those of the first instance.
 void expect_distinct_instances(const Typed& typed) {
-    using nex::analysis::TypeData;
     using nex::analysis::TypeKind;
     const nex::analysis::TypeTable& types = typed.analysis.types;
     const std::vector<nex::analysis::TypeRef> instances = types_of_calls(typed);
     ASSERT_EQ(instances.size(), kSize);
     EXPECT_EQ(std::set(instances.begin(), instances.end()).size(), kSize);
-    const TypeData& first = types.get(instances.front());
+    const nex::analysis::TypeRef first = instances.front();
     for (std::size_t at = 0; at < kSize; ++at) {
-        const TypeData& instance = types.get(instances[at]);
-        ASSERT_EQ(instance.arguments.size(), kSize);
-        const TypeData& own = types.get(instance.arguments.front());
-        ASSERT_EQ(own.kind, TypeKind::array);
-        ASSERT_EQ(own.length, at + 1);
-        ASSERT_EQ(types.get(own.arguments.front()).kind, TypeKind::u8);
+        ASSERT_EQ(types.arity(instances[at]), kSize);
+        const nex::analysis::TypeRef own = types.argument(instances[at], 0);
+        ASSERT_EQ(types.get(own).kind, TypeKind::array);
+        ASSERT_EQ(types.get(own).length, at + 1);
+        ASSERT_EQ(types.get(types.argument(own, 0)).kind, TypeKind::u8);
         for (const std::size_t position : {std::size_t{1}, kSize / 2, kSize - 1}) {
-            ASSERT_EQ(instance.arguments[position], first.arguments[position]);
+            ASSERT_EQ(types.argument(instances[at], position), types.argument(first, position));
         }
+        ASSERT_TRUE(at == 0 || differ_in_first_alone(types, types.get(instances[at]).arguments,
+                                                     types.get(first).arguments));
     }
 }
 
@@ -413,6 +436,7 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatEachGiveAnotherInstanceWithManyArgum
     EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
     // The literal in the body of make, and the unfixed parameters of each call.
     EXPECT_EQ(typed.analysis.handoffs.size(), kSize + 1);
+    EXPECT_LE(typed.analysis.types.lists(), 16 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kSize) + 100);
     expect_distinct_instances(typed);
 }
@@ -486,6 +510,7 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatUseInstancesWithManyArguments) {
     // form, 1, 1, 1, 2, 2, 3, 3, 2 and 1, which is 16 in each nine functions.
     static_assert(kSize % 9 == 1);
     EXPECT_EQ(typed.analysis.handoffs.size(), 4 + (16 * (kSize / 9)) + 1);
+    EXPECT_LE(typed.analysis.types.lists(), 64 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
 }
 

@@ -281,8 +281,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         return;
     }
     const std::optional<TypeRef> own = declared_type(context, *owner);
-    if (own && !data_of(*own).arguments.empty() &&
-        depends(method, callee->params, callee->result)) {
+    if (own && type_table().arity(*own) != 0 && depends(method, callee->params, callee->result)) {
         hand_off(segments.back(), HandoffReason::generic_member);
         callee->substituted = true;
         if (!callee->generic) {  // else what is substituted gives the result
@@ -378,7 +377,7 @@ void Walker::continue_expect(const ExprWork& work, const Call& call, CallForm fo
     const TypeKind kind = kind_of(actual);
     TypeRef expected = actual;  // error or handed_off
     if (kind == TypeKind::result) {
-        expected = data_of(actual).arguments.back();
+        expected = type_table().argument(actual, 1);
     } else if (kind != TypeKind::error && kind != TypeKind::handed_off) {
         report(kTypeMismatch, span_of(arguments.front()),
                std::format("`expect.error` takes a result, not `{}`", spell(actual)));
@@ -395,7 +394,7 @@ void Walker::finish_expect(const Call& call, CallForm form) {
     const TypeRef second = type_of(arguments.back());
     if (form == CallForm::expect_error) {
         if (kind_of(first) == TypeKind::result) {
-            require(second, data_of(first).arguments.back(), span_of(arguments.back()),
+            require(second, type_table().argument(first, 1), span_of(arguments.back()),
                     kTypeMismatch);
         }
         return;
@@ -551,7 +550,10 @@ void Walker::finish_wraps(const ExprWork& work, const Call& call) {
     if (kind_of(type) != TypeKind::error && kind_of(type) != TypeKind::handed_off) {
         Context& context = context_;
         type = context.result.types.intern(
-            TypeData{.kind = TypeKind::option, .arguments = {type}, .length = {}, .symbol = {}});
+            TypeData{.kind = TypeKind::option,
+                     .arguments = context.result.types.list(std::array{type}),
+                     .length = {},
+                     .symbol = {}});
     }
     set_type(work.expr, type);
     set_callee_type(call.callee, type);

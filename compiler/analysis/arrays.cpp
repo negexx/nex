@@ -72,7 +72,7 @@ std::optional<TypeRef> Walker::expected_element(std::optional<TypeRef> expected)
     }
     const TypeKind kind = kind_of(*expected);
     if (kind == TypeKind::array || is_view_kind(kind)) {
-        return data_of(*expected).arguments.front();
+        return type_table().argument(*expected, 0);
     }
     return is_unknown(kind) || is_untyped_kind(kind) ? expected : std::nullopt;
 }
@@ -154,7 +154,10 @@ TypeRef Walker::literal_element(std::span<const ArrayElement> elements) {
 TypeRef Walker::any_length(TypeRef element) {
     Context& context = context_;
     return context.result.types.intern(
-        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = {}, .symbol = {}});
+        TypeData{.kind = TypeKind::array,
+                 .arguments = context.result.types.list(std::array{element}),
+                 .length = {},
+                 .symbol = {}});
 }
 
 // A spread is asked for an array of the element, of any length. The last one pushed runs first.
@@ -220,7 +223,7 @@ void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
             element = type_of(lead->value);
             const TypeKind kind = kind_of(*element);
             if (lead->spread && kind == TypeKind::array) {
-                element = data_of(*element).arguments.front();
+                element = type_table().argument(*element, 0);
             } else if (lead->spread && !is_unknown(kind)) {
                 element = of(TypeKind::error);  // no array, which array_of reports
             }
@@ -262,7 +265,7 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         }
         element = type_of(elements.front().value);
         if (elements.front().spread && kind_of(element) == TypeKind::array) {
-            element = data_of(element).arguments.front();
+            element = type_table().argument(element, 0);
         }
     }
     for (const ArrayElement each : elements) {
@@ -274,7 +277,7 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         }
         const TypeData& data = data_of(type);
         if (data.kind == TypeKind::array) {
-            require(data.arguments.front(), element, span_of(each.value), kTypeMismatch);
+            require(type_table().argument(type, 0), element, span_of(each.value), kTypeMismatch);
             // No expression has an array of any length.
             open = open || data.open_length;
             add(data.length.value_or(0));
@@ -301,7 +304,7 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
     Context& context = context_;
     return context.result.types.intern(
         TypeData{.kind = TypeKind::array,
-                 .arguments = {element},
+                 .arguments = context.result.types.list(std::array{element}),
                  .length = open ? std::nullopt : std::optional{length},
                  .symbol = {},
                  .open_length = open});
@@ -323,13 +326,13 @@ void Walker::expression(const ExprWork& work, const Index& index) {
             const TypeKind kind = kind_of(*work.expected);
             if (subscript.is_range) {
                 if (is_view_kind(kind)) {
-                    base = any_length(data_of(*work.expected).arguments.front());
+                    base = any_length(type_table().argument(*work.expected, 0));
                 } else if (is_open(*work.expected)) {
                     base = work.expected;  // a range of arrays of any length is one of them
                 }
             } else if (is_view_kind(kind)) {
                 // A view is formed from an array of the elements.
-                base = any_length(any_length(data_of(*work.expected).arguments.front()));
+                base = any_length(any_length(type_table().argument(*work.expected, 0)));
             } else if (kind != TypeKind::void_type) {
                 base = any_length(*work.expected);
             }
@@ -384,14 +387,15 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
     }
     check_bounds(base, index);
     if (!range) {
-        return data.arguments.front();
+        return type_table().argument(base, 0);
     }
     if (data.kind == TypeKind::view_mut) {
         return base;  // slice 8 rejects one from a read parameter
     }
     Context& context = context_;
-    return context.result.types.intern(TypeData{
-        .kind = TypeKind::view, .arguments = {data.arguments.front()}, .length = {}, .symbol = {}});
+    const ListRef element = context.result.types.list(std::array{type_table().argument(base, 0)});
+    return context.result.types.intern(
+        TypeData{.kind = TypeKind::view, .arguments = element, .length = {}, .symbol = {}});
 }
 
 // Every bound is a usize. Constant ones of a fixed array are within it and, from the start, in
@@ -505,7 +509,9 @@ bool Walker::is_copy(TypeRef type) {
                 break;
             case TypeKind::option:
             case TypeKind::result:
-                for (const TypeRef part : data.arguments) {
+                // An Option and a Result have at most two.
+                for (std::size_t index = 0; index < type_table().arity(at); ++index) {
+                    const TypeRef part = type_table().argument(at, index);
                     if (const auto found = copy_.find(part); found != copy_.end()) {
                         copy = copy && found->second;
                     } else {
@@ -526,18 +532,17 @@ bool Walker::is_copy(TypeRef type) {
 }
 
 void Walker::require_copy_element(TypeRef receiver, ExprId call) {
-    const std::vector<TypeRef>& arguments = data_of(receiver).arguments;
-    if (arguments.empty()) {
+    if (type_table().arity(receiver) == 0) {
         return;
     }
-    const TypeRef element = arguments.front();
+    const TypeRef element = type_table().argument(receiver, 0);
     const TypeKind kind = kind_of(element);
     if (!is_copy(element)) {
         report(kTypeMismatch, span_of(call),
                std::format("`get` needs a `Copy` element, and `{}` is not", spell(element)));
     } else if (kind == TypeKind::generic_param ||
                ((kind == TypeKind::option || kind == TypeKind::result) &&
-                mentions_generic(element))) {
+                type_table().mentions_generic(element))) {
         hand_off(span_of(call), HandoffReason::generic_operation);
     }
 }

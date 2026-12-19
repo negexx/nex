@@ -123,7 +123,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
     // ? returns an error: that of throws(E), else that of a Result which is the result.
     std::optional<TypeRef> propagated = thrown;
     if (!propagated && kind_of(result) == TypeKind::result) {
-        propagated = data_of(result).arguments.back();
+        propagated = context.result.types.argument(result, 1);
     }
     body_ = Body{.module = module,
                  .result = result,
@@ -292,13 +292,21 @@ const TypeData& Walker::data_of(TypeRef type) const noexcept {
     return context.result.types.get(type);
 }
 
+TypeTable& Walker::type_table() const noexcept {
+    Context& context = context_;
+    return context.result.types;
+}
+
 TypeRef Walker::result_type(TypeRef success, TypeRef failure) {
     if (kind_of(success) == TypeKind::error || kind_of(failure) == TypeKind::error) {
         return of(TypeKind::error);
     }
     Context& context = context_;
-    return context.result.types.intern(TypeData{
-        .kind = TypeKind::result, .arguments = {success, failure}, .length = {}, .symbol = {}});
+    return context.result.types.intern(
+        TypeData{.kind = TypeKind::result,
+                 .arguments = context.result.types.list(std::array{success, failure}),
+                 .length = {},
+                 .symbol = {}});
 }
 
 std::optional<names::DeferReason> Walker::deferred_reason(Span name) const noexcept {

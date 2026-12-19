@@ -467,12 +467,13 @@ struct Program {
                          TypeKind kind) {
     std::vector<nex::analysis::TypeRef> left{type};
     while (!left.empty()) {
-        const nex::analysis::TypeData& data = types.get(left.back());
+        const nex::analysis::TypeRef at = left.back();
         left.pop_back();
-        if (data.kind == kind) {
+        if (types.get(at).kind == kind) {
             return true;
         }
-        left.insert(left.end(), data.arguments.begin(), data.arguments.end());
+        const std::vector<nex::analysis::TypeRef> arguments = types.arguments(at);
+        left.insert(left.end(), arguments.begin(), arguments.end());
     }
     return false;
 }

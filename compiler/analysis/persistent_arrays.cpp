@@ -17,7 +17,7 @@ namespace nex::analysis {
 namespace {
 
 // The bits of a position that one height takes.
-constexpr std::size_t kBits = std::bit_width(kFanout - 1);
+constexpr auto kBits = static_cast<std::size_t>(std::bit_width(kFanout - 1));
 
 // The elements under an item of a node at the height.
 [[nodiscard]] constexpr std::size_t span_of_item(std::size_t height) noexcept {

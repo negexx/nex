@@ -53,6 +53,10 @@ public:
     // A copy of the path to the position. O(kFanout * height).
     [[nodiscard]] ArrayRef set(ArrayRef array, std::size_t position, std::uint32_t element);
 
+    // The array whose node has these items: elements at height 0, and above it the numbers of
+    // arrays of the sizes that the shape asks there.
+    [[nodiscard]] ArrayRef stored(std::uint8_t height, std::span<const std::uint32_t> items);
+
     // The reference is valid until the next call that adds a node.
     [[nodiscard]] const Node& node(ArrayRef array) const noexcept { return (*nodes_)[array.index]; }
 
@@ -81,9 +85,6 @@ private:
         const std::vector<Node>* nodes;
         [[nodiscard]] bool operator()(std::uint32_t one, std::uint32_t other) const noexcept;
     };
-
-    // The array whose node has these items: elements, or the numbers of its children.
-    [[nodiscard]] ArrayRef stored(std::uint8_t height, std::span<const std::uint32_t> items);
 
     // Held apart, so that moving the store moves no node that the set reads.
     std::unique_ptr<std::vector<Node>> nodes_;

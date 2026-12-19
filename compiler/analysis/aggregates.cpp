@@ -13,6 +13,7 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -62,44 +63,8 @@ std::optional<SymbolId> Walker::owner_of(TypeRef type) const {
 bool Walker::substitutes(TypeRef type) const {
     const Context& context = context_;
     const TypeData& data = data_of(type);
-    return data.symbol && !data.arguments.empty() && declared_type(context, *data.symbol) != type;
-}
-
-// A type shares its parts, so each is looked at once.
-bool Walker::mentions_generic(TypeRef type) {
-    const auto known = [this](TypeRef at) -> std::optional<bool>& {
-        if (at.index >= generic_mentions_.size()) {
-            generic_mentions_.resize(at.index + std::size_t{1});
-        }
-        return generic_mentions_[at.index];
-    };
-    if (const std::optional<bool> mentions = known(type)) {
-        return *mentions;  // before the stack, which allocates
-    }
-    std::vector<TypeRef> stack{type};
-    while (!stack.empty()) {
-        const TypeRef at = stack.back();
-        if (known(at)) {
-            stack.pop_back();
-            continue;
-        }
-        const TypeData& data = data_of(at);
-        bool found = data.kind == TypeKind::generic_param;
-        bool waits = false;
-        for (const TypeRef part : data.arguments) {
-            if (const std::optional<bool> mentions = known(part)) {
-                found = found || *mentions;
-            } else {
-                stack.push_back(part);
-                waits = true;
-            }
-        }
-        if (!waits) {
-            known(at) = found;
-            stack.pop_back();
-        }
-    }
-    return known(type).value_or(false);
+    return data.symbol && data.arguments != ListRef{} &&
+           declared_type(context, *data.symbol) != type;
 }
 
 bool Walker::depends(SymbolId declared, std::span<const TypeRef> types,
@@ -109,7 +74,7 @@ bool Walker::depends(SymbolId declared, std::span<const TypeRef> types,
         // What the method declares itself is inferred, and a case declares nothing.
         const auto generic = generic_signature(declared);
         const auto foreign = [this, &generic](TypeRef type) {
-            return mentions_generic(type) &&
+            return type_table().mentions_generic(type) &&
                    (!generic || std::ranges::any_of(mentioned(type), [&generic](TypeRef part) {
                        return !std::ranges::binary_search(generic->get().own, part);
                    }));
@@ -120,7 +85,8 @@ bool Walker::depends(SymbolId declared, std::span<const TypeRef> types,
 }
 
 TypeRef Walker::seen(TypeRef declared, bool substituted) {
-    return substituted && mentions_generic(declared) ? of(TypeKind::handed_off) : declared;
+    return substituted && type_table().mentions_generic(declared) ? of(TypeKind::handed_off)
+                                                                  : declared;
 }
 
 // In the built-in table, T is the element of the receiver and a result with an element is made of
@@ -132,22 +98,23 @@ const BuiltinSignature& Walker::builtin_signature(TypeRef receiver,
         return at->second;
     }
     const auto named = [this, receiver](std::string_view name) {
-        const std::vector<TypeRef>& arguments = data_of(receiver).arguments;
         if (name == "T") {
-            return arguments.empty() ? of(TypeKind::error) : arguments.front();
+            return type_table().arity(receiver) == 0 ? of(TypeKind::error)
+                                                     : type_table().argument(receiver, 0);
         }
         const BuiltinShape* shape = shape_named(name);
         return of(shape == nullptr ? TypeKind::error : shape->kind);
     };
     Context& context = context_;
     const BuiltinShape* made = shape_named(member.result);
-    TypeRef result =
-        made != nullptr && !member.element.empty()
-            ? context.result.types.intern(TypeData{.kind = made->kind,
-                                                   .arguments = {named(member.element)},
-                                                   .length = {},
-                                                   .symbol = {}})
-            : named(member.result);
+    TypeRef result{};
+    if (made != nullptr && !member.element.empty()) {
+        const ListRef element = context.result.types.list(std::array{named(member.element)});
+        result = context.result.types.intern(
+            TypeData{.kind = made->kind, .arguments = element, .length = {}, .symbol = {}});
+    } else {
+        result = named(member.result);
+    }
     if (!member.error.empty()) {
         result = result_type(result, named(member.error));
     }
@@ -188,7 +155,7 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
     bool dependent = false;
     if (!method) {
         type = declared_type(context, *found).value_or(type);
-        dependent = substitutes(receiver) && mentions_generic(type);
+        dependent = substitutes(receiver) && type_table().mentions_generic(type);
     } else if (const std::optional<Callee> callee = callee_of(*found)) {
         type = callee->result;
         dependent = substitutes(receiver) && depends(*found, callee->params, callee->result);
@@ -313,11 +280,15 @@ CaseUse Walker::case_of(TypeRef type, SymbolId name) {
     }
     // some and ok hold the first argument of the type and err the last; none holds nothing, and
     // neither does a case of void.
-    const std::span<const TypeRef> arguments{data_of(type).arguments};
-    if (!arguments.empty() && named.name != "none") {
-        use.payload = named.name == "err" ? arguments.last(1) : arguments.first(1);
-        if (kind_of(use.payload.front()) == TypeKind::void_type) {
-            use.payload = {};
+    const std::size_t arity = type_table().arity(type);
+    if (arity != 0 && named.name != "none") {
+        const bool last = named.name == "err";
+        const auto [at, added] = case_arguments_.try_emplace({type, last});
+        if (added) {
+            at->second = type_table().argument(type, last ? arity - 1 : 0);
+        }
+        if (kind_of(at->second) != TypeKind::void_type) {
+            use.payload = std::span{&at->second, 1};
         }
     }
     return use;
@@ -382,7 +353,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
         known = declared_type(context, *before);
     } else if (expected && owner_of(*expected) == named.parent) {
         known = expected;
-    } else if (own && data_of(*own).arguments.empty()) {
+    } else if (own && type_table().arity(*own) == 0) {
         known = own;
     }
     if (known) {
@@ -431,10 +402,10 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
     }
     // Another type is expected: whoever expects it reports this type, with no argument known.
     const bool is_option = named.name == "none";
-    std::vector<TypeRef> arguments(is_option ? 1 : 2, of(TypeKind::error));
+    const std::vector<TypeRef> arguments(is_option ? 1 : 2, of(TypeKind::error));
     return case_of(context.result.types.intern(
                        TypeData{.kind = is_option ? TypeKind::option : TypeKind::result,
-                                .arguments = std::move(arguments),
+                                .arguments = context.result.types.list(arguments),
                                 .length = {},
                                 .symbol = {}}),
                    name);
@@ -566,7 +537,7 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
     }
 
     TypeRef type = *own;
-    const bool generic = !data_of(*own).arguments.empty();
+    const bool generic = type_table().arity(*own) != 0;
     const std::optional<SymbolId> named = resolved(last);
     if (named && names::symbol(context.resolution, *named).kind == SymbolKind::type_alias) {
         type = declared_type(context, *named).value_or(of(TypeKind::error));
@@ -623,7 +594,7 @@ void Walker::finish_literal(const ExprWork& work, const StructLiteral& literal) 
     if (!structure || !own) {
         return;
     }
-    const bool substituted = !data_of(*own).arguments.empty() && type_of(work.expr) != *own;
+    const bool substituted = type_table().arity(*own) != 0 && type_of(work.expr) != *own;
     const FieldInitList fields = syntax().list(literal.fields);
     const std::vector<std::optional<SymbolId>> initialized = initialized_fields(*structure, fields);
     for (std::size_t index = 0; index < fields.size(); ++index) {

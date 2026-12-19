@@ -231,7 +231,7 @@ std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const
             case SymbolKind::enum_case:
                 if (index + 1 < segments.size() && named.module && named.parent) {
                     const auto own = declared_type(context, *named.parent);
-                    if (own && data_of(*own).arguments.empty()) {
+                    if (own && type_table().arity(*own) == 0) {
                         return index;
                     }
                 }

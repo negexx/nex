@@ -200,8 +200,11 @@ std::optional<TypeRef> Walker::asked_of_result(ExprId operand, std::optional<Typ
     }
     Context& context = context_;
     // result_type would give error for a failure that is not known.
-    return context.result.types.intern(TypeData{
-        .kind = TypeKind::result, .arguments = {*success, failure}, .length = {}, .symbol = {}});
+    return context.result.types.intern(
+        TypeData{.kind = TypeKind::result,
+                 .arguments = context.result.types.list(std::array{*success, failure}),
+                 .length = {},
+                 .symbol = {}});
 }
 
 // ----- ? -----
@@ -237,8 +240,8 @@ TypeRef Walker::propagated_type(ExprId expr, ExprId operand) {
         }
         return of(TypeKind::error);
     }
-    const TypeRef success = data_of(type).arguments.front();
-    const TypeRef failure = data_of(type).arguments.back();
+    const TypeRef success = type_table().argument(type, 0);
+    const TypeRef failure = type_table().argument(type, 1);
     if (!reports || body_.kind == BodyKind::test) {
         return success;
     }
@@ -288,7 +291,7 @@ std::pair<TypeRef, TypeRef> Walker::caught_types(ExprId caught) {
     const TypeRef type = type_of(caught);
     const TypeKind kind = kind_of(type);
     if (kind == TypeKind::result) {
-        return {data_of(type).arguments.front(), data_of(type).arguments.back()};
+        return {type_table().argument(type, 0), type_table().argument(type, 1)};
     }
     if (is_unknown(kind)) {
         return {type, type};

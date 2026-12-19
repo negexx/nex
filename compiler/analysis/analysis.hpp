@@ -3,6 +3,7 @@
 // The tables are keyed by syntax IDs, and the trees are not changed.
 #pragma once
 
+#include "analysis/persistent_arrays.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -10,12 +11,14 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -70,9 +73,17 @@ struct TypeRef {
     friend auto operator<=>(const TypeRef&, const TypeRef&) = default;
 };
 
+// The type arguments of a type: a list in its TypeTable. Equal lists have one handle, and the
+// default is the empty one.
+struct ListRef {
+    std::uint32_t index{};
+
+    friend auto operator<=>(const ListRef&, const ListRef&) = default;
+};
+
 struct TypeData {
     TypeKind kind{TypeKind::error};
-    std::vector<TypeRef> arguments;         // element; success then error; generic arguments
+    ListRef arguments;                      // element; success then error; generic arguments
     std::optional<std::uint64_t> length;    // array
     std::optional<names::SymbolId> symbol;  // structure, enumeration, generic_param
     bool open_length{};                     // array: its length is left to slice 6, and unknown
@@ -84,18 +95,63 @@ struct TypeData {
 // is indexed or spread is asked for one. hint: arrays and views alone lead to it.
 enum class Openness : std::uint8_t { closed, hint, mixed };
 
-// The interner. Numbers are given in the order of the first interning.
+// One node of an argument list: types at height 0, above it the lists that it is made of. A list
+// of up to kFanout types is one node, and lists that are equal in a part share the node of it.
+struct ListNode {
+    std::uint32_t size{};  // the types of the list
+    std::uint8_t height{};
+    std::uint8_t count{};  // the items in use
+    std::array<std::uint32_t, kFanout> items{};
+
+    [[nodiscard]] TypeRef value(std::size_t at) const noexcept {  // at height 0
+        return TypeRef{.index = items[at]};
+    }
+
+    [[nodiscard]] ListRef child(std::size_t at) const noexcept {  // above height 0
+        return ListRef{.index = items[at]};
+    }
+};
+
+// The interner. Numbers of types and of list nodes are given in the order of their first
+// interning.
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 class TypeTable {
 public:
     TypeRef intern(TypeData data);
     // The type of a kind that needs nothing else, such as a scalar or error.
     TypeRef of(TypeKind kind);
+    // The list of these types. O(arguments).
+    ListRef list(std::span<const TypeRef> arguments);
+    // A node of the shape of like with other items, for a walk that rebuilds a list node by node:
+    // the items are types at height 0, and above it lists of the sizes of those of like.
+    ListRef rebuilt(const ListNode& like, std::span<const std::uint32_t> items);
+
     // The reference stays valid for as long as the table.
     [[nodiscard]] const TypeData& get(TypeRef type) const noexcept;
 
     // The numbers in use are those below it.
     [[nodiscard]] std::size_t size() const noexcept { return types_.size(); }
+
+    // The list nodes, that of the empty list among them.
+    [[nodiscard]] std::size_t lists() const noexcept { return arguments_.count(); }
+
+    [[nodiscard]] std::size_t arity(TypeRef type) const noexcept;
+    // O(log arity).
+    [[nodiscard]] TypeRef argument(TypeRef type, std::size_t at) const noexcept;
+    // All of them, in O(arity): for declared types, the dump and the tests, never per instance.
+    [[nodiscard]] std::vector<TypeRef> arguments(TypeRef type) const;
+    // For work over many instances: what is kept by ListRef is found once for a shared part.
+    [[nodiscard]] ListNode list_node(ListRef list) const noexcept;
+
+    // Whether the type, or a type of the list, is a generic parameter or holds one. Found when it
+    // is made.
+    [[nodiscard]] bool mentions_generic(TypeRef type) const noexcept {
+        return generic_types_[type.index];
+    }
+
+    [[nodiscard]] bool mentions_generic(ListRef list) const noexcept {
+        return generic_lists_[list.index];
+    }
 
     // Found when the type is interned.
     [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
@@ -109,11 +165,20 @@ public:
     [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
 
 private:
+    // Records what each list node that has been made since the last call holds.
+    void note_lists();
+
     // A deque, so that interning a type invalidates no reference that get has given.
     std::deque<TypeData> types_;
     std::map<TypeData, TypeRef> refs_;
-    std::vector<Openness> openness_;  // by TypeRef
-    std::vector<bool> untyped_;       // by TypeRef
+    PersistentArrays arguments_;       // of TypeRef indexes
+    std::vector<Openness> openness_;   // by TypeRef
+    std::vector<bool> untyped_;        // by TypeRef
+    std::vector<bool> generic_types_;  // by TypeRef
+    // By list node, that of the empty list first: whether each type in it is closed, and whether
+    // one of them mentions a generic parameter.
+    std::vector<bool> closed_lists_{true};
+    std::vector<bool> generic_lists_{false};
 };
 
 struct ExprInfo {

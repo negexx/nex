@@ -138,7 +138,8 @@ namespace analysis_fixture {
     return text;
 }
 
-// The whole type, where TypeTable::spell cuts it and names two types of one name alike.
+// The whole type, where TypeTable::spell cuts it and names two types of one name alike. Not for
+// scaling inputs: it writes every argument of every instance, and a shared part each time.
 [[nodiscard]] inline std::string dump_type(const nex::analysis::TypeTable& types,
                                            const nex::names::Resolution& resolution,
                                            nex::analysis::TypeRef type) {
@@ -151,12 +152,14 @@ namespace analysis_fixture {
             out += *text;
             continue;
         }
-        const nex::analysis::TypeData& data = types.get(std::get<nex::analysis::TypeRef>(next));
+        const nex::analysis::TypeRef at = std::get<nex::analysis::TypeRef>(next);
+        const nex::analysis::TypeData& data = types.get(at);
         out += kind_name(data.kind);
         if (data.symbol) {
             out += " " + dump_symbol(resolution, *data.symbol);
         }
-        if (data.arguments.empty() && !data.length) {
+        const std::vector<nex::analysis::TypeRef> arguments = types.arguments(at);
+        if (arguments.empty() && !data.length) {
             continue;
         }
         // What is pushed last is written first.
@@ -165,9 +168,9 @@ namespace analysis_fixture {
         if (data.length) {
             left.emplace_back(std::format("; {}", *data.length));
         }
-        for (std::size_t at = data.arguments.size(); at > 0; --at) {
-            left.emplace_back(data.arguments[at - 1]);
-            if (at > 1) {
+        for (std::size_t index = arguments.size(); index > 0; --index) {
+            left.emplace_back(arguments[index - 1]);
+            if (index > 1) {
                 left.emplace_back(std::string{", "});
             }
         }
