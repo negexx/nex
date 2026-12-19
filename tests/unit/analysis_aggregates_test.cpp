@@ -500,6 +500,31 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                           HandoffReason::generic_impl_member}));
 }
 
+// A call through an interface name: no implementation is named, so what it gives and whether its
+// arguments fit are left to slice 6, and the arguments are checked for themselves.
+TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
+    constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
+    for (const std::string_view statements :
+         {"let b: bool = I.f()", "_ = I.f()", "_ = I.f(123)", "_ = I.f().missing",
+          "let n: u8 = I.f() + 1", "_ = I.f([], .none, .some(1), [1])",
+          "for i in 0..2 { _ = I.f()[i] }"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed = type_check(
+            {{.path = "main",
+              .text = std::format("{}fn g() {{\n{}\n}}\n", kInterface, statements)}});
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        const std::vector<HandoffReason> handed = handoff_reasons(typed);
+        ASSERT_FALSE(handed.empty());
+        EXPECT_EQ(handed.front(), HandoffReason::unchecked_interface);
+    }
+    EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(View.missing)"),
+              std::vector<std::string>{"NX0301"});
+    EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(u8(1) + true)"),
+              std::vector<std::string>{"NX0404"});
+    EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(\"s\"[true])"),
+              std::vector<std::string>{"NX0404"});
+}
+
 // R13 for a built-in type that takes type arguments, which its bare name does not give: the name
 // stands for it, as a value, as a callee and as a pattern.
 TEST(AnalysisAggregates, AMissingMemberOfABareTypeName) {

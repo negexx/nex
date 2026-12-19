@@ -275,7 +275,9 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         Target{.kind = TargetKind::method, .symbol = method, .builtin_member = {}, .type = {}});
     std::optional<Callee> callee = callee_of(method);
     if (!callee) {
-        skip_call(work, call, of(TypeKind::error));  // one with no body
+        // One with no body: a signature of an interface, which names no implementation.
+        hand_off(segments.back(), HandoffReason::unchecked_interface);
+        skip_call(work, call, of(TypeKind::handed_off));
         return;
     }
     const std::optional<TypeRef> own = declared_type(context, *owner);
