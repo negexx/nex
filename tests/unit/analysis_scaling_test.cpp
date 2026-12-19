@@ -35,6 +35,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <print>
@@ -398,12 +399,12 @@ constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
     }
 }
 
-// The type is [u8; length].
-void expect_bytes(const nex::analysis::TypeTable& types, nex::analysis::TypeRef type,
-                  std::size_t length) {
+// The type is [element; length].
+void expect_array(const nex::analysis::TypeTable& types, nex::analysis::TypeRef type,
+                  nex::analysis::TypeKind element, std::size_t length) {
     ASSERT_EQ(types.get(type).kind, nex::analysis::TypeKind::array);
     ASSERT_EQ(types.get(type).length, length);
-    ASSERT_EQ(types.get(types.argument(type, 0)).kind, nex::analysis::TypeKind::u8);
+    ASSERT_EQ(types.get(types.argument(type, 0)).kind, element);
 }
 
 // The instance of the call of c{at}: it has [u8; at + 1] first, and the other arguments of the
@@ -411,7 +412,7 @@ void expect_bytes(const nex::analysis::TypeTable& types, nex::analysis::TypeRef 
 void expect_instance(const nex::analysis::TypeTable& types, nex::analysis::TypeRef instance,
                      std::size_t at, nex::analysis::TypeRef first) {
     ASSERT_EQ(types.arity(instance), kSize);
-    expect_bytes(types, types.argument(instance, 0), at + 1);
+    expect_array(types, types.argument(instance, 0), nex::analysis::TypeKind::u8, at + 1);
     for (const std::size_t position : {std::size_t{1}, kSize / 2, kSize - 1}) {
         ASSERT_EQ(types.argument(instance, position), types.argument(first, position));
     }
@@ -480,12 +481,102 @@ TEST(AnalysisScaling, ManyCallsThatEachGiveAnotherInstanceWithManyArguments) {
     }
 }
 
+// The type parameters of the functions of the uses of an instance.
+constexpr std::size_t kUsedParameters = 20'000;
+
+// A position of an instance that an argument binds, to [element; at + 1] in c{at}.
+struct Given {
+    std::size_t position;
+    nex::analysis::TypeKind element;
+};
+
+// Of the positions that are looked at, those given hold their arrays, and the others are left to
+// slice 6.
+void expect_given(const nex::analysis::TypeTable& types, nex::analysis::TypeRef instance,
+                  std::size_t at, std::initializer_list<Given> given) {
+    ASSERT_EQ(types.arity(instance), kUsedParameters);
+    for (const std::size_t position :
+         {std::size_t{0}, std::size_t{1}, kUsedParameters / 2, kUsedParameters - 1}) {
+        const nex::analysis::TypeRef argument = types.argument(instance, position);
+        const auto* found = std::ranges::find(given, position, &Given::position);
+        if (found == given.end()) {
+            ASSERT_EQ(types.get(argument).kind, nex::analysis::TypeKind::handed_off);
+        } else {
+            expect_array(types, argument, found->element, at + 1);
+        }
+    }
+}
+
+// The instance of nested: Option<A1> and [A2; 3] before A2 and what follows, and x is A1.
+void expect_nested(const nex::analysis::TypeTable& types, nex::analysis::TypeRef instance,
+                   std::size_t at) {
+    ASSERT_EQ(types.arity(instance), kUsedParameters);
+    const nex::analysis::TypeRef option = types.argument(instance, 0);
+    ASSERT_EQ(types.get(option).kind, nex::analysis::TypeKind::option);
+    expect_array(types, types.argument(option, 0), nex::analysis::TypeKind::u8, at + 1);
+    expect_array(types, types.argument(instance, 1), nex::analysis::TypeKind::handed_off, 3);
+    ASSERT_EQ(types.get(types.argument(instance, kUsedParameters - 1)).kind,
+              nex::analysis::TypeKind::handed_off);
+}
+
+// The types of the calls of c{at}, in the order of their expressions.
+void expect_use(const nex::analysis::TypeTable& types,
+                std::span<const nex::analysis::TypeRef> calls, std::size_t at) {
+    using nex::analysis::TypeKind;
+    const Given first{.position = 0, .element = TypeKind::u8};
+    switch (at % 9) {
+        case 0:
+            expect_given(types, calls[0], at,
+                         {{.position = kUsedParameters / 2, .element = TypeKind::u8}});
+            break;
+        case 1:
+            expect_given(types, calls[0], at,
+                         {first, {.position = kUsedParameters - 1, .element = TypeKind::u16}});
+            break;
+        case 2:
+            expect_nested(types, calls[0], at);
+            break;
+        case 3:  // first and take give the one instance
+        case 7:
+            ASSERT_EQ(calls[0], calls[1]);
+            expect_given(types, calls[0], at, {first});
+            break;
+        case 4:
+            expect_given(types, calls[0], at, {first});
+            expect_given(types, calls[1], at, {{.position = 0, .element = TypeKind::u16}});
+            break;
+        default:
+            expect_given(types, calls[0], at, {first});
+            break;
+    }
+}
+
+// The instances of the uses are those of their forms, and no two uses share one.
+void expect_instances_of_uses(const Typed& typed) {
+    const std::vector<nex::analysis::TypeRef> calls = types_of_calls(typed);
+    std::set<nex::analysis::TypeRef> seen;
+    std::size_t instances = 0;
+    std::size_t next = 5;  // after the calls of the declarations
+    for (std::size_t at = 0; at < kSize && !testing::Test::HasFatalFailure(); ++at) {
+        const std::size_t form = at % 9;
+        const std::size_t count = form == 3 || form == 4 || form == 7 ? 2 : 1;
+        ASSERT_LE(next + count, calls.size());
+        const auto of_use = std::span{calls}.subspan(next, count);
+        expect_use(typed.analysis.types, of_use, at);
+        seen.insert(of_use.begin(), of_use.end());
+        instances += form == 4 ? 2 : 1;
+        next += count;
+    }
+    ASSERT_EQ(next, calls.size());
+    EXPECT_EQ(seen.size(), instances);
+}
+
 // Calls that give instances with many arguments, and what is then done with them: each costs what
 // it binds, not what the instance holds. Of the nine forms only the fifth is a mistake. W goes
 // with each instance: its first argument is an array whose length is left to slice 6, and
 // <handed off> goes with u8.
 TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
-    constexpr std::size_t kParameters = 20'000;
+    constexpr std::size_t kParameters = kUsedParameters;
     const std::string a = numbered("A", "", kParameters);
     const std::string b = numbered("B", "", kParameters);
     std::string nested{"Option<A1>, [A2; 3]"};
@@ -521,6 +612,7 @@ TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
     EXPECT_EQ(typed.analysis.handoffs.size(), 4 + (16 * (kSize / 9)) + 1);
     EXPECT_LE(typed.analysis.types.lists(), 64 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
+    expect_instances_of_uses(typed);
 }
 
 // An index finds its element without a walk down the spreads that hold it.
