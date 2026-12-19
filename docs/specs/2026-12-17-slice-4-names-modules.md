@@ -118,8 +118,11 @@ The name in a `from` clause is not resolved: what it may name is an ownership ru
 
 1. locals and parameters, innermost first
 2. in a method with a receiver, the **fields** of that type
-3. the module's declarations and import bindings
-4. the prelude
+3. the generic parameters in scope
+4. the module's declarations and import bindings
+5. the prelude
+
+A generic parameter shadows a declaration, an import or a built-in of the same name, as in a type position. It is not a value: a use of it, and whatever is named after it, is deferred until slice 6.
 
 No match is NX0301. A method is not found by a bare name: write `self.name()`, and the diagnostic's help says so. A `static fn` has no receiver, so a field name there is NX0301, and so is `self` outside a method.
 

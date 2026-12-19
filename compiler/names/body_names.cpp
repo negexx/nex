@@ -79,8 +79,9 @@ Outcome BodyWalker::visible_member(SymbolId member, Span name) {
     return detail::visible_member(context, body_.module, member, name, body_.placement);
 }
 
-// Locals, then the fields of the self type, the module namespace and the prelude. A generic
-// parameter is no value, but it is a name that exists.
+// Locals and parameters, then the fields of the self type, the generic parameters in scope, the
+// module namespace and the prelude. A generic parameter shadows what the last two hold, as in a
+// type position. It is no value, so it resolves to nothing, and its members wait for slice 6.
 Outcome BodyWalker::first_name(Span name) {
     const Context& context = context_;
     const std::string_view text = spelling(context, name);
@@ -94,6 +95,9 @@ Outcome BodyWalker::first_name(Span name) {
     if (member && symbol(context.result, *member).kind == SymbolKind::field) {
         return visible_member(*member, name);
     }
+    if (is_generic(text)) {
+        return Deferred{DeferReason::generic_type};
+    }
     if (const std::optional<SymbolId> binding = module_binding(context, body_.module, text)) {
         if (const std::optional<SymbolId> declaration = bound_declaration(context, *binding)) {
             return Resolved{*declaration};
@@ -102,9 +106,6 @@ Outcome BodyWalker::first_name(Span name) {
     }
     if (const std::optional<SymbolId> built_in = prelude(context, text, body_.in_test)) {
         return Resolved{*built_in};
-    }
-    if (is_generic(text)) {
-        return Deferred{DeferReason::generic_type};
     }
     // The fields of an unknown self type are unknown, and the name may be one of them.
     if (body_.self_value && !body_.self_type) {

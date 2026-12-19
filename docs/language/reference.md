@@ -294,7 +294,7 @@ Resolve the left side of `.` first. A type selects associated members such as `F
 
 ### Unqualified lookup
 
-Search the nearest lexical bindings first, then the implicit receiver in a method, then module declarations and explicit imports, then the small prelude. The implicit receiver offers its **fields** only. A method is not found by a bare name: write `self.name()`. A `static fn` has no receiver. A name in a type position is searched in the generic parameters, then module declarations and imports, then the prelude, and locals and fields do not hide it. Conflicting imports are rejected (NX0303) and reported at the second import (see [duplicate declarations](#duplicate-declarations)). A parameter named `count` wins over the field, so use `self.count` when both are needed. A contextual case like `.get` needs a known enum.
+Search the nearest lexical bindings first, then the implicit receiver in a method, then the generic parameters in scope, then module declarations and explicit imports, then the small prelude. The implicit receiver offers its **fields** only. A method is not found by a bare name: write `self.name()`. A `static fn` has no receiver. A name in a type position is searched in the generic parameters, then module declarations and imports, then the prelude, and locals and fields do not hide it. Conflicting imports are rejected (NX0303) and reported at the second import (see [duplicate declarations](#duplicate-declarations)). A parameter named `count` wins over the field, so use `self.count` when both are needed. A contextual case like `.get` needs a known enum.
 
 ### Argument-dependent lookup
 

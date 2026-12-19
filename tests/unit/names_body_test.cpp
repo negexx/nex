@@ -947,6 +947,71 @@ TEST(NamesBodies, GenericParameterInAnExpressionIsDeferred) {
     EXPECT_EQ(deferred_reason(checked, "main", "make"), DeferReason::unknown_receiver);
 }
 
+// A generic parameter shadows a package type, an import and the prelude in an expression, as it
+// does in a type position. It is no value, so nothing resolves to it, and what follows is deferred.
+TEST(NamesBodies, AGenericParameterShadowsAPackageTypeInAnExpression) {
+    const Checked checked = check_one("struct T {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "fn f<T>(x: [u8; T.size]) {\n"
+                                      "    let v = T\n"
+                                      "    let a = T.nope\n"
+                                      "    T.more.deeper()\n"
+                                      "    let b = v.field\n"
+                                      "}\n"
+                                      "fn g() {\n"
+                                      "    let c = T.nope\n"
+                                      "}\n");
+    // Only where no generic parameter has the name is it the struct.
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 11)});
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 2), DeferReason::generic_type);  // the length
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 3), DeferReason::generic_type);  // the value
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 4), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "more"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "deeper"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "field"), DeferReason::unknown_receiver);
+}
+
+TEST(NamesBodies, AGenericParameterShadowsAnImportAndThePrelude) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import other.{Item}\n"
+                                            "fn f<Item, print, other>() {\n"
+                                            "    let a = Item.nope\n"
+                                            "    let b = print.nope\n"
+                                            "    let c = other.nope\n"
+                                            "}\n"},
+                                   {.path = "other", .text = "pub struct Item {\n}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    for (const std::string_view name : {"Item", "print", "other"}) {
+        EXPECT_EQ(deferred_reason(checked, "main", name, name == "print" ? 1 : 2),
+                  DeferReason::generic_type)
+            << name;
+    }
+}
+
+// Locals, parameters and the fields of the receiver come before a generic parameter.
+TEST(NamesBodies, LocalsAndReceiverFieldsComeBeforeAGenericParameter) {
+    const Checked checked = check_one("struct S<F> {\n"
+                                      "    F: u8,\n"
+                                      "    fn get() {\n"
+                                      "        print(F)\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "fn f<L, P>(P: u8) {\n"
+                                      "    print(P)\n"
+                                      "    if true {\n"
+                                      "        let L = 1\n"
+                                      "        print(L)\n"
+                                      "    }\n"
+                                      "    L.zero()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "F", 2)).kind, SymbolKind::field);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "P", 2)).kind, SymbolKind::param);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "L", 2)).kind, SymbolKind::local);
+    EXPECT_EQ(deferred_reason(checked, "main", "L", 3), DeferReason::generic_type);
+}
+
 TEST(NamesBodies, GenericParameterInASignatureLengthOrADefaultIsDeferred) {
     const Checked checked = check_one("fn f<T>(a: [u8; T.size]) {\n"
                                       "}\n"
