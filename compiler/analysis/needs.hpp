@@ -77,19 +77,22 @@ struct DefaultSite {
                                                       names::SymbolId symbol);
 
 // A default_range stands for the defaults of a run of the fields of a struct, so that a literal
-// that leaves many of them costs what it writes. A constant_type stands for the type that a
-// constant's annotation writes, for one that names the constant and needs only that.
+// that leaves many of them costs what it writes. A unit_group stands for the units of an owner
+// that has several, such as a signature, so that each that takes it costs one arc. A constant_type
+// stands for the type that a constant's annotation writes, for one that names the constant and
+// needs only that.
 enum class NeedKind : std::uint8_t {
     constant,
     constant_type,
     field_default,
     length_unit,
-    default_range
+    default_range,
+    unit_group
 };
 
 struct NeedNode {
     NeedKind kind{};
-    std::uint32_t id{};  // the SymbolId, or the place of a unit in Context::units
+    std::uint32_t id{};  // the SymbolId, of a unit_group its owner, or a place in Context::units
     std::uint32_t at{};  // of a default_range: its place in the tree over the struct's defaults
 
     friend auto operator<=>(const NeedNode&, const NeedNode&) = default;
@@ -196,7 +199,7 @@ private:
     void expression_arcs(names::ModuleId module, ExprId expr, FormId expected, bool length,
                          std::vector<NeedArc>& out);
     void type_arcs(names::ModuleId module, TypeId type, std::vector<NeedArc>& out);
-    // The units of the field, alias, case or function.
+    // The units of the field, alias, case or function: the one, or the unit_group of several.
     void unit_arcs(names::SymbolId owner, std::vector<NeedArc>& out) const;
 
     [[nodiscard]] FormId walk(names::ModuleId module, ExprId root, FormId expected,
@@ -219,8 +222,9 @@ private:
     [[nodiscard]] FormId member_form(FormId base, std::string_view name, std::vector<NeedArc>& out);
     // A member of the type as a segment or a case names it: a case or a method.
     [[nodiscard]] FormId named_member(names::SymbolId symbol, std::vector<NeedArc>& out);
-    // What the arguments of a call of the form are asked to be, and what it gives.
-    [[nodiscard]] std::vector<FormId> parameters(FormId callee);
+    // What the first count arguments of a call of the form are asked to be, as far as it has
+    // parameters for them, and what the call gives.
+    [[nodiscard]] std::vector<FormId> parameters(FormId callee, std::size_t count);
     [[nodiscard]] FormId result_of(FormId callee, std::span<const FormId> arguments);
 
     // The arcs to the defaults that a literal of the struct with these fields leaves to be.

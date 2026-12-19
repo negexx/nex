@@ -235,6 +235,39 @@ TEST(AnalysisScaling, ManyGenericMethodsOfReceiversThatNameResolutionCannotName)
               std::vector<Reported>{});
 }
 
+// A default that calls needs what the signature needs, its evaluated lengths among them: that is
+// one node of the needs, whoever calls, and only the parameters that an argument is given for are
+// looked at.
+TEST(AnalysisScaling, ManyCallsInDefaultsOfAFunctionWithManyEvaluatedLengths) {
+    std::string fields;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(fields), "{}x{}: u8 = f()", at == 0 ? "" : ", ", at);
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("const k: usize = 1\n"
+                              "fn f({}) -> u8 {{ return 1 }}\n"
+                              "struct S {{ {} }}\n",
+                              numbered("p", ": [u8; k]"), fields)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+TEST(AnalysisScaling, ManyCallsInDefaultsOfACaseWithManyEvaluatedLengths) {
+    std::string payload{"[u8; k]"};
+    std::string fields;
+    for (std::size_t at = 1; at < kSize; ++at) {
+        payload += ", [u8; k]";
+    }
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(fields), "{}x{}: E = E.c()", at == 0 ? "" : ", ", at);
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("const k: usize = 1\nenum E {{ c({}) }}\nstruct S {{ {} }}\n", payload,
+                              fields)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
 // Array literals of many elements and many spreads: each literal is looked at a few times only.
 TEST(AnalysisScaling, AnArrayLiteralOfManyElements) {
     const std::string zeros = repeated("0, ");

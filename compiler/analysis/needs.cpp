@@ -140,6 +140,11 @@ void Needs::arcs(NeedNode node, std::vector<NeedArc>& out) {
             type_arcs(unit.module, unit.type, out);
             return;
         }
+        case NeedKind::unit_group:
+            for (const std::uint32_t unit : units_[SymbolId{.index = node.id}]) {
+                out.push_back(NeedArc{.to = {.kind = NeedKind::length_unit, .id = unit}});
+            }
+            return;
         case NeedKind::default_range: {
             const SymbolId structure{.index = node.id};
             const Defaults& defaults = defaults_of(structure);
@@ -405,11 +410,14 @@ void Needs::type_arcs(ModuleId module, TypeId type, std::vector<NeedArc>& out) {
 }
 
 void Needs::unit_arcs(SymbolId owner, std::vector<NeedArc>& out) const {
-    if (const auto found = units_.find(owner); found != units_.end()) {
-        for (const std::uint32_t unit : found->second) {
-            out.push_back(NeedArc{.to = {.kind = NeedKind::length_unit, .id = unit}});
-        }
+    const auto found = units_.find(owner);
+    if (found == units_.end()) {
+        return;
     }
+    out.push_back(NeedArc{
+        .to = found->second.size() == 1
+                  ? NeedNode{.kind = NeedKind::length_unit, .id = found->second.front()}
+                  : NeedNode{.kind = NeedKind::unit_group, .id = owner.index}});
 }
 
 Needs::FormId Needs::walk(ModuleId module, ExprId root, FormId expected,
@@ -600,7 +608,7 @@ void Needs::step_call(Walk& walk, const Call& call) {
     }
     if (frame.step == 1) {
         ++walk.frames.back().step;
-        const std::vector<FormId> wanted = parameters(walk.forms.back());
+        const std::vector<FormId> wanted = parameters(walk.forms.back(), arguments.size());
         for (std::size_t at = arguments.size(); at > 0; --at) {
             push(walk, arguments[at - 1], at <= wanted.size() ? wanted[at - 1] : 0);
         }
@@ -734,7 +742,7 @@ Needs::FormId Needs::member_form(FormId base, std::string_view name, std::vector
     return field != nullptr ? written_form(*named.module, field->type) : 0;
 }
 
-std::vector<Needs::FormId> Needs::parameters(FormId callee) {
+std::vector<Needs::FormId> Needs::parameters(FormId callee, std::size_t count) {
     const Context& context = context_;
     const Form found = form(callee);
     std::vector<FormId> wanted;
@@ -742,15 +750,17 @@ std::vector<Needs::FormId> Needs::parameters(FormId callee) {
         wanted.push_back(found.element);
     } else if (found.kind == FormKind::constructor && found.symbol) {
         if (const auto payload = payloads_.find(*found.symbol); payload != payloads_.end()) {
-            for (const TypeId type : payload->second.second) {
-                wanted.push_back(written_form(payload->second.first, type));
+            const std::vector<TypeId>& types = payload->second.second;
+            for (std::size_t at = 0; at < std::min(count, types.size()); ++at) {
+                wanted.push_back(written_form(payload->second.first, types[at]));
             }
         }
     } else if (found.kind == FormKind::function && found.symbol) {
         if (const auto function = functions_.find(*found.symbol); function != functions_.end()) {
             const auto [module, fn] = function->second;
             const SyntaxTree& syntax = tree(context, module);
-            for (const Param param : syntax.list(syntax.fn(fn).signature.params)) {
+            for (const Param param :
+                 syntax.list(syntax.fn(fn).signature.params) | std::views::take(count)) {
                 wanted.push_back(written_form(module, param.type));
             }
         }

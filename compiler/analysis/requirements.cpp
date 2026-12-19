@@ -504,8 +504,10 @@ void Walker::type_node(NeedNode node, bool evaluated) {
             context.declared.symbols[node.id] =
                 type_of_written(context, site->module, *site->annotation, Placement::other);
         }
-    } else if (const auto site = default_site(context, SymbolId{.index = node.id})) {
-        check_field_default(site->module, site->member, site->value);
+    } else if (node.kind == NeedKind::field_default) {
+        if (const auto site = default_site(context, SymbolId{.index = node.id})) {
+            check_field_default(site->module, site->member, site->value);
+        }
     }
 }
 
@@ -527,6 +529,7 @@ void Walker::set_pending(std::span<const NeedNode> members, bool pending) {
                 break;
             case NeedKind::constant_type:
             case NeedKind::default_range:
+            case NeedKind::unit_group:
                 break;  // which type no constant and no default
         }
     }
