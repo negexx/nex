@@ -1014,6 +1014,67 @@ TEST(AnalysisConstants, AnArrayOfAnOpenLengthIsStillAnArray) {
           {});
 }
 
+// What is no constant form is none whatever its type, and a type that is left to slice 6 says
+// nothing about it. The forms that are permitted wait for slice 6 with no diagnostic.
+TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
+    constexpr std::string_view kOpen{"struct Box<T> { value: T }\n"
+                                     "const b: Box<usize> = Box { value: 3 }\n"
+                                     "enum C<T> { one(T), none }\n"
+                                     "struct S { n: usize }\n"
+                                     "fn id<T>(x: T) -> T { return x }\n"
+                                     "fn helper() -> usize { return 1 }\n"};
+    const auto check = [kOpen](std::string_view text, const std::vector<std::string>& codes) {
+        SCOPED_TRACE(text);
+        std::vector<std::string> found;
+        for (const Reported& each : type_errors(std::format("{}{}\n", kOpen, text))) {
+            found.push_back(each.code);
+        }
+        EXPECT_EQ(found, codes);
+    };
+    for (const std::string_view text : {
+             "const n = id(b.value)",
+             "const n: usize = id(b.value)",
+             "const n = b.value.method()",
+             "const n = [id(b.value)]",
+             "const n = S { n: id(b.value) }",
+             "const n = Option.some(id(b.value))",
+             "const n = C.one(id(b.value))",
+             "const n = b.value + helper()",
+             "const n = helper() + b.value",
+             "const n: usize = usize(b.value) + helper()",
+             "const o = b.value\nconst n = o + helper()",
+             "const n = id(b.value)\nconst m = n + 1\nfn f(a: [u8; m]) {}",
+             "const n: bool = true || id(b.value) == 1",
+             "comptime assert(id(b.value) == 1)",
+             "comptime assert(b.value == helper())",
+             "fn f(a: [u8; id(b.value)]) {}",
+             "fn f() { const n = id(b.value) }",
+             "struct D { n: usize = id(b.value) }\nconst d: D = D { }\nconst m = d.n",
+             "struct D { n: usize = b.value + helper() }\nconst d: D = D { }\nconst m = d.n",
+             "fn f<T>(x: T) { const n = T.new() }",
+         }) {
+        check(text, {"NX0701"});
+    }
+    for (const std::string_view text : {
+             "const n = b.value",
+             "const n = (b.value) + 1",
+             "const n = u8(b.value)",
+             "const n = !(b.value == 1)",
+             "const n = [b.value, 1]",
+             "const n = S { n: b.value }",
+             "const n = Option.some(b.value)",
+             "const n: Option<usize> = .some(b.value)",
+             "const n = C.one(b.value)",
+             "const n: C<usize> = .one(b.value)",
+             "const n: C<Option<u8>> = .one(Option.some(1))",
+             "const n = b.value\nconst m = n + 1\nfn f(a: [u8; m]) {}",
+             "const a = [b.value]\nconst n = a[0] + a.len",
+             "struct D { n: usize = id(b.value) }\nconst d: D = D { n: 1 }\nconst m = d.n",
+         }) {
+        check(text, {});
+    }
+}
+
 // Each constant is evaluated once, in the order of what it needs, without recursion.
 TEST(AnalysisConstants, LongChainsOfConstantsAreEvaluated) {
     constexpr std::size_t kLength = 100'000;

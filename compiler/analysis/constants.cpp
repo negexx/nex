@@ -170,7 +170,24 @@ bool Evaluator::run(const Frame& root) {
                 Slot{.value = std::nullopt, .state = State::done, .left_open = left_open_};
         }
     }
+    if (left_open_) {
+        check_open_forms();
+    }
     return false;
+}
+
+// A value that is left to slice 6 stops the evaluation, but what is no constant form is one all the
+// same, wherever it stands: in what was asked for and in each initializer on the way to the value,
+// the innermost first.
+void Evaluator::check_open_forms() {
+    for (std::size_t at = frames_.size(); at-- > 0;) {
+        if (at != 0 && !frames_[at].defines) {
+            continue;
+        }
+        const Frame initializer = frames_[at];
+        frames_.resize(at + 1);  // where not_constant says it
+        check_form(initializer.module, initializer.expr);
+    }
 }
 
 void Evaluator::declare(SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
@@ -493,10 +510,34 @@ void Evaluator::check_form(names::ModuleId module, ExprId root) {
         const ExprId expr = stack.back();
         stack.pop_back();
         if (!is_constant_form(module, expr, stack)) {
+            left_open_ = false;  // said here, so nothing is handed off for it
             not_constant();
             return;
         }
     }
+}
+
+// Whether a callee with no target can be a case with its values: .case, or a path that names one. A
+// case whose type arguments are left open has none.
+bool Evaluator::names_case(names::ModuleId module, ExprId callee) const {
+    const Context& context = context_;
+    const SyntaxTree& tree_of = syntax(module);
+    while (const auto* paren = std::get_if<Paren>(&tree_of.expr(callee).data)) {
+        callee = paren->inner;
+    }
+    const ExprData& data = tree_of.expr(callee).data;
+    if (std::holds_alternative<ContextCase>(data)) {
+        return true;
+    }
+    const auto* path = std::get_if<PathExpr>(&data);
+    if (path == nullptr) {
+        return false;
+    }
+    const Span last = tree_of.list(path->path.segments).back();
+    const auto use = names::use_at(context.resolution.get().modules[module.index], last.begin);
+    const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
+    return found != nullptr && names::symbol(context.resolution, found->symbol).kind ==
+                                   names::SymbolKind::enum_case;
 }
 
 bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
@@ -521,8 +562,10 @@ bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
         return !target || is_constant_member(*target);
     } else if (const auto* called = std::get_if<Call>(&data)) {
         std::ranges::copy(tree_of.list(called->args), std::back_inserter(parts));
-        return !target || target->kind == TargetKind::conversion ||
-               target->kind == TargetKind::enum_case;
+        // A function or a method is called, whatever its type, known or not.
+        return target ? target->kind == TargetKind::conversion ||
+                            target->kind == TargetKind::enum_case
+                      : names_case(module, called->callee);
     } else if (const auto* list = std::get_if<ArrayLiteral>(&data)) {
         for (const ArrayElement element : tree_of.list(list->elements)) {
             parts.push_back(element.value);

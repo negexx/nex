@@ -129,6 +129,8 @@ private:
     void binary(const Frame& frame, const Binary& node);
     void short_circuit(const Frame& frame, const Binary& node);
     void check_form(names::ModuleId module, ExprId root);
+    void check_open_forms();
+    [[nodiscard]] bool names_case(names::ModuleId module, ExprId callee) const;
     // Whether the node may stand in a constant; adds to parts those of it that must too.
     [[nodiscard]] bool is_constant_form(names::ModuleId module, ExprId expr,
                                         std::vector<ExprId>& parts) const;
