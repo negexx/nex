@@ -33,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -115,42 +116,28 @@ struct Diagnostic {
     return runs;
 }
 
-[[nodiscard]] int run_checker(std::string_view path) {
-    const std::string report = environment("NEX_DOUBLE_REPORT");
-    const std::string mode = environment("NEX_DOUBLE_MODE");
-    const std::string only = environment("NEX_DOUBLE_ONLY");
-    const auto ends_with = [&](std::string_view suffix) { return path.ends_with(suffix); };
-    const bool mutate = !mode.empty() && ends_with(only);
-
-    std::string diagnostics;
-    int status = 0;
-    Diagnostic diagnostic;
-    if (!report.empty() && ends_with(field(report, 0).value_or(std::string{}))) {
-        const std::string file = field(report, 1).value_or(std::string{});
-        diagnostic.code = field(report, 2).value_or(std::string{});
-        diagnostic.line = std::stoul(field(report, 3).value_or("1"));
-        diagnostic.path = file.empty() ? std::string{path} : std::format("{}/{}", path, file);
-        status = 1;
-    } else {
-        diagnostic.path = std::string{path};
-    }
-    const bool reports = status == 1;
-    if (reports) {
-        diagnostics = render(diagnostic);
-    }
-
+// What one run of the checker says: its stdout and its exit status.
+struct Answer {
     std::string output;
-    if (!mutate) {
-        output = document(diagnostics);
-    } else if (mode == "severity-warning" || mode == "severity-note") {
+    int status = 0;
+};
+
+// The answer with one thing wrong, as the mode says, or nullopt for a mode that does not exist. A
+// status of 1 says that `diagnostics` is `diagnostic`, rendered; it is empty otherwise.
+[[nodiscard]] std::optional<Answer> mutated(std::string_view mode, Diagnostic diagnostic,
+                                            std::string_view diagnostics, int status) {
+    const bool reports = status == 1;
+    std::string output;
+    if (mode == "severity-warning" || mode == "severity-note") {
         diagnostic.severity = mode == "severity-warning" ? "warning" : "note";
-        output = document(reports ? render(diagnostic) : diagnostics);
+        output = document(reports ? render(diagnostic) : std::string{diagnostics});
     } else if (mode == "no-diagnostics") {
         output = document("");
     } else if (mode == "extra-diagnostic") {
         Diagnostic extra = diagnostic;
         extra.message = "an extra diagnostic";
-        output = document(reports ? diagnostics + ", " + render(extra) : render(extra));
+        output =
+            document(reports ? std::format("{}, {}", diagnostics, render(extra)) : render(extra));
     } else if (mode == "wrong-code") {
         diagnostic.code = reports ? "NX0302" : "NX0301";
         output = document(render(diagnostic));
@@ -177,13 +164,45 @@ struct Diagnostic {
         std::println(std::cerr, "nex: an unexpected message");
     } else if (mode == "nondeterministic") {
         diagnostic.message = std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
-        output = document(reports ? render(diagnostic) : diagnostics);
+        output = document(reports ? render(diagnostic) : std::string{diagnostics});
     } else {
+        return std::nullopt;
+    }
+    return Answer{.output = std::move(output), .status = status};
+}
+
+[[nodiscard]] int run_checker(std::string_view path) {
+    const std::string report = environment("NEX_DOUBLE_REPORT");
+    const std::string mode = environment("NEX_DOUBLE_MODE");
+    const std::string only = environment("NEX_DOUBLE_ONLY");
+    const auto ends_with = [&](std::string_view suffix) { return path.ends_with(suffix); };
+    const bool mutate = !mode.empty() && ends_with(only);
+
+    std::string diagnostics;
+    int status = 0;
+    Diagnostic diagnostic;
+    if (!report.empty() && ends_with(field(report, 0).value_or(std::string{}))) {
+        const std::string file = field(report, 1).value_or(std::string{});
+        diagnostic.code = field(report, 2).value_or(std::string{});
+        diagnostic.line = std::stoul(field(report, 3).value_or("1"));
+        diagnostic.path = file.empty() ? std::string{path} : std::format("{}/{}", path, file);
+        status = 1;
+    } else {
+        diagnostic.path = std::string{path};
+    }
+    if (status == 1) {
+        diagnostics = render(diagnostic);
+    }
+
+    const std::optional<Answer> answer =
+        mutate ? mutated(mode, diagnostic, diagnostics, status)
+               : Answer{.output = document(diagnostics), .status = status};
+    if (!answer) {
         std::println(std::cerr, "corpus_double: unknown mode {}", mode);
         return 64;
     }
-    std::cout << output;
-    return status;
+    std::cout << answer->output;
+    return answer->status;
 }
 
 [[nodiscard]] int run_dump() {
