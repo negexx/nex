@@ -70,8 +70,4 @@ struct LoadedPackage {
 // its end, "/" and relative. A root ("/", "C:\") keeps its one separator.
 [[nodiscard]] std::string path_inside(std::string_view folder, std::string_view relative);
 
-// The NX0001 diagnostic for a file that cannot be read, with the reason: the system's, or a fixed
-// text of nex.
-[[nodiscard]] Diagnostic cannot_read(std::string_view path, std::string_view reason);
-
 }  // namespace nex

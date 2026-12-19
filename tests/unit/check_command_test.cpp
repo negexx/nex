@@ -4,6 +4,7 @@
 // file that large is created.
 #include "nex/check.hpp"
 #include "nex/native_path.hpp"
+#include "nex/source_input.hpp"
 #include "parse_document.hpp"
 #include "support/diagnostic.hpp"
 #include "support/utf8.hpp"
