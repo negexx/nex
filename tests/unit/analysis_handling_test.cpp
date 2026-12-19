@@ -310,6 +310,12 @@ TEST(AnalysisHandling, AResultHasNoMember) {
          .reported = {1, 3}},
         {.lines = {"var r = g()", "r = g()", "_ = r.value"}, .reported = {1, 2}},
         {.lines = {"var r = g()", "_ = r", "_ = r.value", "_ = r.value"}, .reported = {2}},
+        // Also one that was handled before the access.
+        {.lines = {"var r = g()", "_ = r.value", "r = g()", "_ = r", "_ = r.value"},
+         .reported = {1, 4}},
+        {.lines = {"var r = g()", "_ = r", "_ = r.value", "r = g()", "_ = r", "_ = r.value",
+                   "_ = r.value"},
+         .reported = {2, 5}},
         {.lines = {"var r = g()", "for i in 0..2 {", "_ = r.value", "}"}, .reported = {2}},
         {.lines = {"var r = g()", "_ = r", "for i in 0..2 {", "_ = r.value", "r = g()", "_ = r",
                    "}"},

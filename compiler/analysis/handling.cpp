@@ -25,6 +25,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <span>
@@ -92,11 +93,16 @@ class Unhandled {
 public:
     Unhandled(std::span<const Variable> variables, const LoopVariables& loops)
         : variables_{variables}, loops_{loops}, held_(variables.size(), kNothing),
-          slot_(variables.size(), kNone), unchecked_(variables.size(), false) {}
+          latest_(variables.size()), slot_(variables.size(), kNone),
+          unchecked_(variables.size(), false),
+          count_{static_cast<std::uint32_t>(variables.size())} {
+        std::ranges::iota(latest_, std::uint32_t{0});
+    }
 
     void apply(const FlowOp& op);
     // Once every operation is applied: one for each result that may be dropped unhandled, and one
-    // for each member access that is the first of a result, or of a variable that holds none.
+    // for each member access that is the first of a result, or, where the variable holds none that
+    // is unhandled, the first since it was last given one.
     [[nodiscard]] std::vector<Finding> findings() const;
 
 private:
@@ -157,6 +163,15 @@ private:
     struct Drop {
         std::uint32_t node;
         std::uint32_t var;
+        Span at;
+    };
+
+    // given numbers what the variable was last given where it is accessed: what it held at first,
+    // and then each new one.
+    struct Access {
+        std::uint32_t node;
+        std::uint32_t var;
+        std::uint32_t given;
         Span at;
     };
 
@@ -270,9 +285,10 @@ private:
 
     std::span<const Variable> variables_;
     std::reference_wrapper<const LoopVariables> loops_;
-    std::vector<std::uint32_t> held_;  // the node of each variable
-    std::vector<std::uint32_t> slot_;  // of each variable: its last entry in joined_
-    std::vector<bool> unchecked_;      // whether it is in noted_
+    std::vector<std::uint32_t> held_;    // the node of each variable
+    std::vector<std::uint32_t> latest_;  // of each variable: the number of what it was last given
+    std::vector<std::uint32_t> slot_;    // of each variable: its last entry in joined_
+    std::vector<bool> unchecked_;        // whether it is in noted_
     std::vector<std::uint32_t> noted_;
     std::vector<Node> nodes_{Node{}};
     std::vector<Edge> edges_;
@@ -281,9 +297,10 @@ private:
     std::vector<Joined> joined_;  // of the open forks, those of the innermost last
     std::vector<Loop> open_loops_;
     std::vector<Dead> dead_;  // the open arms that no value reaches
-    std::vector<Drop> accessed_;
+    std::vector<Access> accessed_;
     std::vector<Drop> overwritten_;
     std::vector<Drop> dropped_;
+    std::uint32_t count_;  // of the numbers that are given out
     bool reachable_{true};
 };
 
@@ -291,10 +308,12 @@ void Unhandled::apply(const FlowOp& op) {
     using enum FlowKind;
     switch (op.kind) {
         case gen:
+            latest_[op.var] = count_++;
             set(op.var, new_node(true));
             break;
         case move: {
             const std::uint32_t moved = held_[op.from];
+            latest_[op.var] = count_++;
             set(op.from, kNothing);
             set(op.var, moved);
             break;
@@ -315,7 +334,8 @@ void Unhandled::apply(const FlowOp& op) {
             set(op.var, kNothing);
             break;
         case accessed:
-            accessed_.push_back(Drop{.node = held_[op.var], .var = op.var, .at = op.at});
+            accessed_.push_back(Access{
+                .node = held_[op.var], .var = op.var, .given = latest_[op.var], .at = op.at});
             break;
         case leave:
             leave_all(op.at);
@@ -491,7 +511,8 @@ std::vector<bool> Unhandled::holding() const {
 
 // A result is reported once: at a member, else where it is assigned over, else where it is first
 // dropped. A node that one search has been through leads to no result that is not reported. An
-// access of a variable that holds no result is reported where no access of it was before.
+// access of a variable that holds no result, such as one that was handled, is reported where no
+// access was before of what the variable was last given.
 std::vector<Finding> Unhandled::findings() const {
     std::vector<bool> searched(nodes_.size(), false);
     std::vector<std::uint32_t> stack;
@@ -515,10 +536,10 @@ std::vector<Finding> Unhandled::findings() const {
 
     std::vector<Finding> found;
     const std::vector<bool> held = accessed_.empty() ? std::vector<bool>{} : holding();
-    std::vector<bool> reported(variables_.size(), false);  // an access of the variable is
-    for (const Drop& access : accessed_) {
-        if (held[access.node] ? unreported(access.node) : !reported[access.var]) {
-            reported[access.var] = true;
+    std::vector<bool> reported(count_, false);  // an access of what was given is
+    for (const Access& access : accessed_) {
+        if (held[access.node] ? unreported(access.node) : !reported[access.given]) {
+            reported[access.given] = true;
             found.push_back(
                 Finding{.var = access.var, .at = access.at, .kind = FindingKind::member});
         }
