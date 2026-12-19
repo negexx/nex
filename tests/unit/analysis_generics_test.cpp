@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -650,6 +651,20 @@ TEST(AnalysisGenerics, AConstantOfLiteralCasesIsTypedInEitherOrder) {
               std::vector<std::string>{"NX0405"});
 }
 
+// The binding states of two calls can be equal though one substitutes the parameters of the
+// receiver and the other does not: what is found for a state is then kept for each apart.
+TEST(AnalysisGenerics, AReceiverThatIsNotSubstitutedIsInferredApart) {
+    constexpr std::string_view kInside{"struct Box<T> {\n"
+                                       "    fn join<U>(x: Result<T, U>) {}\n"
+                                       "    fn f() { self.join(.ok(1)) }\n"
+                                       "}\n"};
+    constexpr std::string_view kOutside{"fn g(b: Box<u8>) { b.join(.ok(1)) }\n"};
+    EXPECT_EQ(type_errors(std::format("{}{}", kInside, kOutside)),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+    EXPECT_EQ(type_errors(std::format("{}{}", kOutside, kInside)),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 4}}));
+}
+
 // Instances with many arguments: the one that a call makes is the type that is written out, and
 // two that differ in one argument, past the first 256, are two types.
 TEST(AnalysisGenerics, AnInstanceMadeByACallIsTheTypeWrittenOut) {
@@ -689,6 +704,21 @@ TEST(AnalysisGenerics, AnInstanceMadeByACallIsTheTypeWrittenOut) {
     for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
         EXPECT_EQ(diagnostic.message, std::format("expected `{0}`, found `{0}`", spelled));
     }
+    // Where every argument is known, the type of a call is the very one of the annotation.
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const nex::analysis::ModuleTypes& tables = typed.analysis.modules.front();
+    std::size_t lets = 0;
+    for (const auto& [site, written] : tables.bindings) {
+        const auto* stmt = std::get_if<nex::StmtId>(&site);
+        if (stmt == nullptr || lets++ > 0) {
+            continue;  // the first let is that of m, which takes what take(first(x)) gives
+        }
+        const auto* let = std::get_if<nex::Binding>(&tree.stmt(*stmt).data);
+        ASSERT_NE(let, nullptr);
+        ASSERT_TRUE(tables.expressions[let->init.index].has_value());
+        EXPECT_EQ(tables.expressions[let->init.index]->type, written);
+    }
+    EXPECT_EQ(lets, 3U);
 }
 
 }  // namespace

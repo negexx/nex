@@ -31,13 +31,16 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <iterator>
 #include <optional>
 #include <print>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -357,6 +360,43 @@ constexpr std::size_t kInstanceMemoryLimit = std::size_t{1536} * 1024 * 1024;
     return typed;
 }
 
+// The types recorded for the calls of the only module, in the order of their expressions.
+[[nodiscard]] std::vector<nex::analysis::TypeRef> types_of_calls(const Typed& typed) {
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const nex::analysis::ModuleTypes& tables = typed.analysis.modules.front();
+    std::vector<nex::analysis::TypeRef> found;
+    for (std::uint32_t id = 0; id < tree.expr_count(); ++id) {
+        if (std::holds_alternative<nex::Call>(tree.expr(nex::ExprId{.index = id}).data) &&
+            tables.expressions[id]) {
+            found.push_back(tables.expressions[id]->type);
+        }
+    }
+    return found;
+}
+
+// The call of c{at} gives an instance with [u8; at + 1] first, and each call one of its own: the
+// other arguments are those of the first instance.
+void expect_distinct_instances(const Typed& typed) {
+    using nex::analysis::TypeData;
+    using nex::analysis::TypeKind;
+    const nex::analysis::TypeTable& types = typed.analysis.types;
+    const std::vector<nex::analysis::TypeRef> instances = types_of_calls(typed);
+    ASSERT_EQ(instances.size(), kSize);
+    EXPECT_EQ(std::set(instances.begin(), instances.end()).size(), kSize);
+    const TypeData& first = types.get(instances.front());
+    for (std::size_t at = 0; at < kSize; ++at) {
+        const TypeData& instance = types.get(instances[at]);
+        ASSERT_EQ(instance.arguments.size(), kSize);
+        const TypeData& own = types.get(instance.arguments.front());
+        ASSERT_EQ(own.kind, TypeKind::array);
+        ASSERT_EQ(own.length, at + 1);
+        ASSERT_EQ(types.get(own.arguments.front()).kind, TypeKind::u8);
+        for (const std::size_t position : {std::size_t{1}, kSize / 2, kSize - 1}) {
+            ASSERT_EQ(instance.arguments[position], first.arguments[position]);
+        }
+    }
+}
+
 // Every call gives an instance of its own, of as many type arguments as the function has
 // parameters. The instances share the lists of their arguments, so a call costs no more for many
 // parameters.
@@ -374,13 +414,14 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatEachGiveAnotherInstanceWithManyArgum
     // The literal in the body of make, and the unfixed parameters of each call.
     EXPECT_EQ(typed.analysis.handoffs.size(), kSize + 1);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kSize) + 100);
+    expect_distinct_instances(typed);
 }
 
-// The function c{at}, which uses the instance that a call gives in one of seven ways.
+// The function c{at}, which uses the instance that a call gives in one of nine ways.
 [[nodiscard]] std::string use_of_an_instance(std::size_t at) {
     const std::string x = std::format("x: [u8; {}]", at + 1);
     const std::string y = std::format("y: [u16; {}]", at + 1);
-    switch (at % 7) {
+    switch (at % 9) {
         case 0:  // a parameter in another position
             return std::format("fn c{}({}) {{ _ = middle(x) }}\n", at, x);
         case 1:  // several bound parameters
@@ -394,15 +435,22 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatEachGiveAnotherInstanceWithManyArgum
                                at, x, y);
         case 5:  // member access
             return std::format("fn c{}({}) -> usize {{ return first(x).f.len }}\n", at, x);
-        default:  // match
+        case 6:  // match
             return std::format(
                 "fn c{}({}) -> usize {{ return match pick(x) {{ .a(v) => v.len, .b => 0 }} }}\n",
                 at, x);
+        case 7:  // bindings of every parameter from both the argument and the expected type
+            return std::format("fn c{}({}) {{\n    var m = first(x)\n    m = take(m)\n}}\n", at, x);
+        default:  // compatible lists that differ almost everywhere
+            return std::format("fn c{}({}) {{\n    let v = first(x)\n    let w: W = v\n}}\n", at,
+                               x);
     }
 }
 
 // Calls that give instances with many arguments, and what is then done with them: each costs what
-// it binds, not what the instance holds. Of the seven forms only the assignment is a mistake.
+// it binds, not what the instance holds. Of the nine forms only the fifth is a mistake. W goes
+// with each instance: its first argument is an array whose length is left to slice 6, and
+// <handed off> goes with u8.
 TEST(AnalysisScaling, DISABLED_ManyCallsThatUseInstancesWithManyArguments) {
     constexpr std::size_t kParameters = 20'000;
     const std::string a = numbered("A", "", kParameters);
@@ -410,6 +458,10 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatUseInstancesWithManyArguments) {
     std::string nested{"Option<A1>, [A2; 3]"};
     for (std::size_t at = 2; at < kParameters; ++at) {
         std::format_to(std::back_inserter(nested), ", A{}", at);
+    }
+    std::string any{"[u8; open.n]"};
+    for (std::size_t at = 1; at < kParameters; ++at) {
+        any += ", u8";
     }
     std::string text =
         std::format("struct Many<{0}> {{ f: A0 }}\n"
@@ -419,18 +471,21 @@ TEST(AnalysisScaling, DISABLED_ManyCallsThatUseInstancesWithManyArguments) {
                     "fn ends<{0}>(x: A0, y: A{2}) -> Many<{0}> {{ return ends(x, y) }}\n"
                     "fn nested<{0}>(x: A1) -> Many<{3}> {{ return nested(x) }}\n"
                     "fn take<{4}>(m: Many<{4}>) -> Many<{4}> {{ return m }}\n"
-                    "fn pick<{0}>(x: A0) -> Pick<{0}> {{ return pick(x) }}\n",
-                    a, kParameters / 2, kParameters - 1, nested, b);
+                    "fn pick<{0}>(x: A0) -> Pick<{0}> {{ return pick(x) }}\n"
+                    "struct Open<T> {{ n: T }}\n"
+                    "const open: Open<usize> = Open {{ n: 1 }}\n"
+                    "type W = Many<{5}>\n",
+                    a, kParameters / 2, kParameters - 1, nested, b, any);
     for (std::size_t at = 0; at < kSize; ++at) {
         text += use_of_an_instance(at);
     }
     const Typed typed = measured_check(std::move(text));
     // One NX0401 for each function of the fifth form, of which the first are kept.
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
-    // One in the body of nested, and then by form: one for each call of the first three forms, two
-    // for the next two and three for the last two, 13 in each seven functions.
-    static_assert(kSize % 7 == 5);
-    EXPECT_EQ(typed.analysis.handoffs.size(), 1 + (13 * (kSize / 7)) + (1 + 1 + 1 + 2 + 2));
+    // Four in the declarations: the body of nested, and the literal and the length of open. Then by
+    // form, 1, 1, 1, 2, 2, 3, 3, 2 and 1, which is 16 in each nine functions.
+    static_assert(kSize % 9 == 1);
+    EXPECT_EQ(typed.analysis.handoffs.size(), 4 + (16 * (kSize / 9)) + 1);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
 }
 
