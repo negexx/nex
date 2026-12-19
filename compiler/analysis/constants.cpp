@@ -536,8 +536,8 @@ bool Evaluator::names_case(names::ModuleId module, ExprId callee) const {
     const Span last = tree_of.list(path->path.segments).back();
     const auto use = names::use_at(context.resolution.get().modules[module.index], last.begin);
     const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
-    return found != nullptr && names::symbol(context.resolution, found->symbol).kind ==
-                                   names::SymbolKind::enum_case;
+    return found != nullptr &&
+           names::symbol(context.resolution, found->symbol).kind == names::SymbolKind::enum_case;
 }
 
 bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
@@ -563,9 +563,9 @@ bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
     } else if (const auto* called = std::get_if<Call>(&data)) {
         std::ranges::copy(tree_of.list(called->args), std::back_inserter(parts));
         // A function or a method is called, whatever its type, known or not.
-        return target ? target->kind == TargetKind::conversion ||
-                            target->kind == TargetKind::enum_case
-                      : names_case(module, called->callee);
+        return target
+                   ? target->kind == TargetKind::conversion || target->kind == TargetKind::enum_case
+                   : names_case(module, called->callee);
     } else if (const auto* list = std::get_if<ArrayLiteral>(&data)) {
         for (const ArrayElement element : tree_of.list(list->elements)) {
             parts.push_back(element.value);
@@ -706,8 +706,8 @@ void Evaluator::path(const Frame& frame) {
         finish(frame, value, 1);
         return;
     }
-    if (const std::optional<ValueId> value = member_value(
-            results_.back(), segments[at - 1].type, segments[at].target)) {
+    if (const std::optional<ValueId> value =
+            member_value(results_.back(), segments[at - 1].type, segments[at].target)) {
         results_.back() = *value;
         ++frames_.back().step;
     }
@@ -780,6 +780,7 @@ void Evaluator::in_cycle(SymbolId read) {
     const Context& context = context_;
     const auto first = std::ranges::find(frames_, std::optional{read}, &Frame::defines);
     const Frame* found = nullptr;
+    names::SymbolId defined{};  // by it
     const auto place = [this](const Frame& frame) {
         return std::pair{frame.module.index, span_of(frame.module, frame.expr).begin};
     };
@@ -787,6 +788,7 @@ void Evaluator::in_cycle(SymbolId read) {
         if (frame.defines && names_constant(*frame.defines) &&
             (found == nullptr || place(frame) < place(*found))) {
             found = &frame;
+            defined = *frame.defines;
         }
     }
     if (found == nullptr) {
@@ -795,7 +797,7 @@ void Evaluator::in_cycle(SymbolId read) {
     }
     report(found->module, kNotConstant, span_of(found->module, found->expr),
            std::format("`{}` is in a cycle of constants",
-                       names::symbol(context.resolution, *found->defines).name));
+                       names::symbol(context.resolution, defined).name));
 }
 
 bool Evaluator::open_length(TypeRef type) const noexcept {

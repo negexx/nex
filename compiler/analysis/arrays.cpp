@@ -444,8 +444,7 @@ void Walker::check_bounds(TypeRef base, const Index& index) {
     }
 }
 
-std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
-                                                    bool from_end) {
+std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound, bool from_end) {
     if (!bound || from_end) {
         return std::nullopt;
     }

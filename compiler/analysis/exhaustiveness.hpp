@@ -29,8 +29,8 @@ enum class Coverage : std::uint8_t { complete, missing, over_limit };
 // By arm: whether some value matches it and no arm before it. Work is counted as for coverage, and
 // nullopt is past the limit. A case that is not named costs more here than there, where the rows
 // that name the others are not looked at.
-[[nodiscard]] std::optional<std::vector<bool>>
-reached_arms(std::vector<PatternShape> shapes, const std::vector<std::uint32_t>& arms,
-             std::uint64_t limit);
+[[nodiscard]] std::optional<std::vector<bool>> reached_arms(std::vector<PatternShape> shapes,
+                                                            const std::vector<std::uint32_t>& arms,
+                                                            std::uint64_t limit);
 
 }  // namespace nex::analysis::detail

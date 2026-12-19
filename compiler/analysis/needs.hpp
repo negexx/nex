@@ -1,10 +1,10 @@
 // What has to be typed before what: the module constants, the field defaults and the written types
 // of declarations that hold an array length that is evaluated, and the arcs between them (spec,
 // Constants; R12). The arcs follow what typing and evaluation may read, as far as the syntax and
-// the declarations show it: a literal needs the fields that it gives and the defaults that it leaves
-// to be, and a member needs the field of the type that its base has by the declarations. A type that
-// is only named is not needed. They say what to type first; a need that they leave out, typing
-// finds (requirements.cpp). Internal to nex_analysis.
+// the declarations show it: a literal needs the fields that it gives and the defaults that it
+// leaves to be, and a member needs the field of the type that its base has by the declarations. A
+// type that is only named is not needed. They say what to type first; a need that they leave out,
+// typing finds (requirements.cpp). Internal to nex_analysis.
 //
 // An arc is hard where typing the node reads what it reaches. It is soft where only the value is
 // read, and only if the evaluation gets there: the right side of && and ||, and a default that a
@@ -238,7 +238,7 @@ private:
     std::map<std::pair<std::uint32_t, std::uint32_t>, FormId> written_;  // by module and TypeId
     std::map<names::SymbolId, FormId> constants_;
     std::map<names::SymbolId, bool> evaluated_annotations_;  // of evaluates_length
-    std::set<names::SymbolId> open_;  // constants whose form is being found
+    std::set<names::SymbolId> open_;                         // constants whose form is being found
     std::map<names::SymbolId, Defaults> defaults_;
 
     bool declarations_indexed_{};

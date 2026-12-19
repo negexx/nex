@@ -509,14 +509,19 @@ TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
           "let n: u8 = I.f() + 1", "_ = I.f([], .none, .some(1), [1])",
           "for i in 0..2 { _ = I.f()[i] }"}) {
         SCOPED_TRACE(statements);
-        const Typed typed = type_check(
-            {{.path = "main",
-              .text = std::format("{}fn g() {{\n{}\n}}\n", kInterface, statements)}});
+        const Typed typed =
+            type_check({{.path = "main",
+                         .text = std::format("{}fn g() {{\n{}\n}}\n", kInterface, statements)}});
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
         const std::vector<HandoffReason> handed = handoff_reasons(typed);
         ASSERT_FALSE(handed.empty());
         EXPECT_EQ(handed.front(), HandoffReason::unchecked_interface);
     }
+}
+
+// The arguments of such a call have their own mistakes.
+TEST(AnalysisAggregates, TheArgumentsOfAStaticCallThroughAnInterfaceAreChecked) {
+    constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(View.missing)"),
               std::vector<std::string>{"NX0301"});
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(u8(1) + true)"),

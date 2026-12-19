@@ -639,19 +639,19 @@ TEST(AnalysisConstants, AndAndOrShortCircuit) {
 // no cycle, whatever it names.
 TEST(AnalysisConstants, ADefaultThatIsNotReadIsNoCycle) {
     const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
-    expect_in_every_order(
-        {"struct S { x: usize = n, y: usize }", "const n: usize = S { y: 1 }.y"},
-        "comptime assert(n == 1)\n", clean);
+    expect_in_every_order({"struct S { x: usize = n, y: usize }", "const n: usize = S { y: 1 }.y"},
+                          "comptime assert(n == 1)\n", clean);
     expect_in_every_order({"struct S { x: usize = n, y: usize }", "const n = S { y: 1 }.y"},
                           "comptime assert(n == 1)\n", clean);
-    expect_in_every_order({"struct S { x: usize = n, y: usize }", "const s = S { y: 2 }",
-                           "const n: usize = s.y"},
-                          "comptime assert(n == 2)\n", clean);
-    expect_in_every_order({"struct S { x: usize = n, y: usize }",
-                           "const n: usize = S { y: 1 }.y", "struct T { a: [u8; n] }"},
+    expect_in_every_order(
+        {"struct S { x: usize = n, y: usize }", "const s = S { y: 2 }", "const n: usize = s.y"},
+        "comptime assert(n == 2)\n", clean);
+    expect_in_every_order({"struct S { x: usize = n, y: usize }", "const n: usize = S { y: 1 }.y",
+                           "struct T { a: [u8; n] }"},
                           "fn f(t: T) {\n    let v: [u8; 1] = t.a\n}\n", clean);
     // The default that is not read needs the type that holds the length that reads the constant.
-    expect_in_every_order({"const k: usize = S { y: 3 }.y", "struct S { x: usize = z.len, y: usize }",
+    expect_in_every_order({"const k: usize = S { y: 3 }.y",
+                           "struct S { x: usize = z.len, y: usize }",
                            "const z: [u8; k] = [0, 0, 0]"},
                           "comptime assert(z.len == 3)\n", clean);
     // One that is read is in the cycle.
@@ -660,12 +660,12 @@ TEST(AnalysisConstants, ADefaultThatIsNotReadIsNoCycle) {
                               return one_in_main("NX0701", line_of(lines, "const n"));
                           });
     // Read by the evaluation of a length, through constants: at the constant whose value reads it.
-    expect_in_every_order(
-        {"struct T { n: usize = S { b: [] }.b.len, m: u8 }", "const k = T { m: 0 }",
-         "const j: usize = k.n", "struct S { b: [u8; j] }"},
-        "", [](std::span<const std::string_view> lines) {
-            return one_in_main("NX0701", line_of(lines, "const j"));
-        });
+    expect_in_every_order({"struct T { n: usize = S { b: [] }.b.len, m: u8 }",
+                           "const k = T { m: 0 }", "const j: usize = k.n",
+                           "struct S { b: [u8; j] }"},
+                          "", [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", line_of(lines, "const j"));
+                          });
 }
 
 // The operand that && or || skips is typed and is a constant form, but it is not evaluated, so
@@ -685,8 +685,8 @@ TEST(AnalysisConstants, ASkippedOperandIsNoCycle) {
     expect_in_every_order({"const n: bool = true && n"}, "", first);
     expect_in_every_order({"const a: bool = false || b", "const b: bool = true && a"}, "", first);
     // Two cycles through one constant are reported once.
-    expect_in_every_order({"const a: usize = b + c", "const b: usize = a", "const c: usize = a"}, "",
-                          [](std::span<const std::string_view> lines) {
+    expect_in_every_order({"const a: usize = b + c", "const b: usize = a", "const c: usize = a"},
+                          "", [](std::span<const std::string_view> lines) {
                               return one_in_main("NX0701", std::min(line_of(lines, "const a"),
                                                                     line_of(lines, "const b")));
                           });
@@ -999,8 +999,7 @@ TEST(AnalysisConstants, AnArrayOfAnOpenLengthIsStillAnArray) {
     check("fn f(a: [u8; b.value], y: [i8; 3]) { let z: [i8; b.value] = a }", {"NX0401"});
     check("fn f(a: [u8; b.value], y: [i8; 3]) { same(a, y) }", {"NX0401"});
     check("fn f(a: [u8; b.value]) { let x: bool = head(a) }", {"NX0401"});
-    check("fn head2<T>(x: [T; b.value], y: T) {}\nfn f(a: [u8; 9]) { head2(a, true) }",
-          {"NX0401"});
+    check("fn head2<T>(x: [T; b.value], y: T) {}\nfn f(a: [u8; 9]) { head2(a, true) }", {"NX0401"});
     check("fn head2<T>(x: [T; b.value], y: T) {}\nfn f(a: [u8; 9]) { head2(a, 1) }", {});
     // In constants, len and what counts from the end wait for slice 6, and so does a bound that
     // only the length could decide.
@@ -1148,8 +1147,8 @@ TEST(AnalysisConstants, ALongConstantExpressionIsEvaluated) {
 TEST(AnalysisConstants, ANegatedIntegerPastTheLimitIsReported) {
     const std::string most = std::format("0x{}", std::string(1'024, 'F'));
     const std::string over = std::format("0x1{}", std::string(1'024, '0'));
-    for (const std::string_view form : {"{0}", "-{0}", "-({0})", "-((({0})))", "(-({0}))",
-                                        "-(-{0})", "1 - -{0} + 1"}) {
+    for (const std::string_view form :
+         {"{0}", "-{0}", "-({0})", "-((({0})))", "(-({0}))", "-(-{0})", "1 - -{0} + 1"}) {
         SCOPED_TRACE(form);
         const auto source = [form](const std::string& literal) {
             const std::string value = std::vformat(form, std::make_format_args(literal));
@@ -1157,9 +1156,8 @@ TEST(AnalysisConstants, ANegatedIntegerPastTheLimitIsReported) {
         };
         EXPECT_EQ(type_errors(source(over)), one_in_main("NX0702", 1));
         // Past the limit only by what the form adds.
-        const std::vector<Reported> expected = form.starts_with('1')
-                                                   ? one_in_main("NX0702", 1)
-                                                   : std::vector<Reported>{};
+        const std::vector<Reported> expected =
+            form.starts_with('1') ? one_in_main("NX0702", 1) : std::vector<Reported>{};
         EXPECT_EQ(type_errors(source(most)), expected);
     }
     // In a length and in a condition, and where the type is written.
@@ -1204,8 +1202,7 @@ TEST(AnalysisConstants, AFloatIsRoundedToItsType) {
          .code = "NX0403",
          .line = 2},
         {.source = "const x: f32 = 3.4028235677973367e38\n", .code = "NX0403"},
-        {.source = "const x: f32 = 340282356779733661637539395458142568448.0\n",
-         .code = "NX0403"},
+        {.source = "const x: f32 = 340282356779733661637539395458142568448.0\n", .code = "NX0403"},
         // A tie goes to the even value: 2^24 + 1 in f32.
         {.source = "const n = 16777217.0\nconst x: f32 = n\ncomptime assert(x == 16777216.0)\n",
          .code = ""},

@@ -534,9 +534,8 @@ constexpr std::string_view kSources{"enum E { a, b }\n"
 
 // The two values as the elements of an array, the arms of a match and the arguments of pick, in
 // both orders, each as the initializer of what the text before them binds.
-[[nodiscard]] std::vector<std::string> one_type_forms(std::string_view binder,
-                                                      std::string_view first,
-                                                      std::string_view second) {
+[[nodiscard]] std::vector<std::string>
+one_type_forms(std::string_view binder, std::string_view first, std::string_view second) {
     std::vector<std::string> forms;
     for (const bool reversed : {false, true}) {
         const std::string_view left = reversed ? second : first;
@@ -544,8 +543,8 @@ constexpr std::string_view kSources{"enum E { a, b }\n"
         // What is bound is used, so that one of a Result type is not dropped.
         const std::string_view used = binder == "_" ? "" : "\n_ = x";
         forms.push_back(std::format("{} = [{}, {}]{}", binder, left, right, used));
-        forms.push_back(std::format("let e: E = .a\n{} = match e {{ .a => {}, .b => {} }}{}", binder,
-                                    left, right, used));
+        forms.push_back(std::format("let e: E = .a\n{} = match e {{ .a => {}, .b => {} }}{}",
+                                    binder, left, right, used));
         forms.push_back(std::format("{} = pick({}, {}){}", binder, left, right, used));
     }
     return forms;
@@ -562,9 +561,9 @@ void expect_forms(std::string_view binder, std::string_view first, std::string_v
 // An alias before a case gives its type arguments, so the case needs no context.
 TEST(AnalysisGenerics, ACaseThatAnAliasQualifiesNeedsNoContext) {
     const std::vector<std::pair<std::string_view, std::string_view>> pairs{
-        {".some(1)", "O.none"},  {".some(1)", "P.none"},     {".some(1)", "O.some(2)"},
-        {".none", "O.some(1)"},  {".ok(1)", "R.err(.a)"},    {".err(.a)", "Q.ok(1)"},
-        {".ok(1)", "R.ok(2)"},   {"Option.none", "P.some(1)"}};
+        {".some(1)", "O.none"}, {".some(1)", "P.none"},      {".some(1)", "O.some(2)"},
+        {".none", "O.some(1)"}, {".ok(1)", "R.err(.a)"},     {".err(.a)", "Q.ok(1)"},
+        {".ok(1)", "R.ok(2)"},  {"Option.none", "P.some(1)"}};
     for (const auto& [first, second] : pairs) {
         expect_forms("let x", first, second, {});
     }
@@ -617,9 +616,9 @@ TEST(AnalysisGenerics, AWrappedLiteralIsNotAskedToBeAScalar) {
         SCOPED_TRACE(statements);
         const std::vector<std::string> codes = codes_in_body(kDecls, statements);
         // ? has no error type to return in this body.
-        const std::vector<std::string> expected =
-            statements.contains('?') ? std::vector<std::string>{"NX0502"}
-                                     : std::vector<std::string>{};
+        const std::vector<std::string> expected = statements.contains('?')
+                                                      ? std::vector<std::string>{"NX0502"}
+                                                      : std::vector<std::string>{};
         EXPECT_EQ(codes, expected);
     }
     // Where something is bound, it has no type of its own.
@@ -636,9 +635,9 @@ TEST(AnalysisGenerics, AConstantOfLiteralCasesIsTypedInEitherOrder) {
     for (const std::string_view value :
          {"[Option.some(1), Option.none]", "[Option.none, Option.some(1)]"}) {
         SCOPED_TRACE(value);
-        EXPECT_EQ(codes_in_body(kSources,
-                                std::format("const c = {}\nlet y = c\nlet z = [c, c]", value)),
-                  std::vector<std::string>{});
+        EXPECT_EQ(
+            codes_in_body(kSources, std::format("const c = {}\nlet y = c\nlet z = [c, c]", value)),
+            std::vector<std::string>{});
         EXPECT_EQ(type_errors(std::format("const c = {}\nfn f() {{ let y = c }}\n", value)),
                   std::vector<Reported>{});
     }

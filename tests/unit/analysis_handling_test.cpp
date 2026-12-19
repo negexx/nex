@@ -317,8 +317,8 @@ TEST(AnalysisHandling, AResultHasNoMember) {
         {.lines = {"var r = g()", "_ = r.value", "for i in 0..2 {", "_ = r.value", "r = g()",
                    "_ = r.value", "}"},
          .reported = {1, 3}},
-        {.lines = {"var r = g()", "_ = r.value", "if c { r = g() } else { r = g() }",
-                   "_ = r.value", "_ = r.value"},
+        {.lines = {"var r = g()", "_ = r.value", "if c { r = g() } else { r = g() }", "_ = r.value",
+                   "_ = r.value"},
          .reported = {1, 3}},
     });
     expect_functions("fn f(r: Result<u8, E>) {\n_ = r.value\n_ = r.value\n}", {1});

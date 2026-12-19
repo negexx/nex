@@ -269,9 +269,9 @@ namespace analysis_fixture {
                                       const nex::analysis::Analysis& analysis) {
     std::string out;
     for (std::uint32_t id = 0; id < analysis.types.size(); ++id) {
-        out += std::format(
-            "type {} {}\n", id,
-            dump_type(analysis.types, resolution, nex::analysis::TypeRef{.index = id}));
+        out +=
+            std::format("type {} {}\n", id,
+                        dump_type(analysis.types, resolution, nex::analysis::TypeRef{.index = id}));
     }
     for (std::size_t index = 0; index < analysis.modules.size(); ++index) {
         out += dump_module(package, resolution, analysis, index);

@@ -59,6 +59,7 @@ private:
     // As split, for matrices whose rows keep their arms: every case that is named has a matrix, and
     // a row with a wildcard goes to each, in its place.
     [[nodiscard]] bool split_ranked(const Ranked& matrix, std::vector<Ranked>& stack);
+
     [[nodiscard]] bool place(Ranked& into, Row row, std::uint32_t arm) {
         if (into.covered) {
             return true;
@@ -67,6 +68,7 @@ private:
         into.covered = wild_from(row);
         return ++units_ <= limit_;
     }
+
     [[nodiscard]] bool wild_from(Row row) const noexcept { return !row || parts_[*row].wild; }
 
     // The shape of the first column of a row; nullopt for a wildcard of a run.
@@ -225,22 +227,22 @@ std::optional<std::vector<bool>> Search::reach(const std::vector<std::uint32_t>&
 }
 
 bool Search::split_ranked(const Ranked& matrix, std::vector<Ranked>& stack) {
-    const auto case_of = [this](std::uint32_t row) -> std::optional<std::uint32_t> {
-        const std::optional<std::uint32_t> shape = head(row);
+    // The first row has a column, and the rows are equally wide, so each has a first column.
+    const auto case_of = [this](Row row) -> std::optional<std::uint32_t> {
+        const std::optional<std::uint32_t> shape = head(row.value_or(0));
         return shape && shapes_[*shape].constructor ? shape : std::nullopt;
     };
     std::map<std::uint32_t, std::size_t> places;  // of each case that is named, by its position
     std::vector<Ranked> split_into;
     std::uint32_t total = 0;
-    // The first row has a column, and the rows are equally wide.
     for (const auto& [row, arm] : matrix.rows) {
-        const std::optional<std::uint32_t> shape = case_of(*row);
+        const std::optional<std::uint32_t> shape = case_of(row);
         if (!shape) {
             continue;
         }
         const PatternShape& named = shapes_[*shape];
         total = named.constructors;
-        if (places.try_emplace(*named.constructor, split_into.size()).second) {
+        if (places.try_emplace(named.constructor.value_or(0), split_into.size()).second) {
             split_into.push_back(Ranked{.rows = {},
                                         .arity = static_cast<std::uint32_t>(named.payload.size()),
                                         .covered = false});
@@ -255,8 +257,8 @@ bool Search::split_ranked(const Ranked& matrix, std::vector<Ranked>& stack) {
     std::vector<std::size_t> open(places.size());
     std::ranges::iota(open, std::size_t{0});
     for (const auto& [row, arm] : matrix.rows) {
-        const std::optional<std::uint32_t> shape = case_of(*row);
-        const Row rest = tail(*row);
+        const std::optional<std::uint32_t> shape = case_of(row);
+        const Row rest = tail(row.value_or(0));
         if (shape) {
             Ranked& into = split_into[places.at(shapes_[*shape].constructor.value_or(0))];
             if (!into.covered && !place(into, payload(*shape, 0, rest), arm)) {

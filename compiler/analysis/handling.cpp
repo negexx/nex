@@ -142,8 +142,8 @@ private:
 
     // An arm that no value reaches.
     struct Dead {
-        std::size_t seen{};   // of changes_
-        std::size_t noted{};  // of noted_: what follows was noted in the arm
+        std::size_t seen{};     // of changes_
+        std::size_t noted{};    // of noted_: what follows was noted in the arm
         std::uint32_t floor{};  // the variables from here on are the arm's own
         bool reachable{};
     };
@@ -254,10 +254,12 @@ private:
 
     void end_arm();
     void meet();
+
     // Whether the variable is of a path that is taken: any, outside an arm that no value reaches.
     [[nodiscard]] bool counts(std::uint32_t var) const noexcept {
         return dead_.empty() || var >= dead_.back().floor;
     }
+
     // By node: whether a result reaches it, reported or not.
     [[nodiscard]] std::vector<bool> holding() const;
     void enter_dead(std::uint32_t floor);
@@ -1048,8 +1050,7 @@ void Collector::read_match(const Match& match, std::optional<std::uint32_t> into
     then(match.scrutinee);
     then(FlowKind::fork);
     for (const Arm arm : syntax.list(match.arms)) {
-        const bool unreached =
-            context.unreached_arms.contains({module_.index, arm.body.index});
+        const bool unreached = context.unreached_arms.contains({module_.index, arm.body.index});
         then(unreached ? FlowKind::dead : FlowKind::arm, unreached ? before : 0);
         then(arm.body, unreached ? std::nullopt : into);
         then(unreached ? FlowKind::dead_end : FlowKind::arm_end);

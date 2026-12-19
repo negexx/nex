@@ -27,7 +27,6 @@
 #include <format>
 #include <iterator>
 #include <map>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <set>

@@ -80,11 +80,9 @@ struct Combined {
     Combined all{.source = shape.base, .literals = false};
     std::size_t begin = 0;
     for (const std::size_t end : shape.groups) {
-        const Combined group =
-            combined(std::span{shape.parts}.subspan(begin, end - begin), marks);
+        const Combined group = combined(std::span{shape.parts}.subspan(begin, end - begin), marks);
         all.source = std::min(all.source, group.source);
-        all.literals =
-            all.literals || (group.source != Source::itself && group.literals);
+        all.literals = all.literals || (group.source != Source::itself && group.literals);
         begin = end;
     }
     return all;
@@ -112,10 +110,10 @@ void decide(const Shape& shape, const SourceMarks& marks, SourceMark& mark) {
     mark.literals = of_literals(all.source) || (all.source == Source::context && all.literals);
     mark.wide = shape.constant_wide.value_or(wide) && !shape.negated;
     mark.array = array;
-    mark.wraps = !shape.unwraps &&
-                 (shape.wraps || std::ranges::any_of(shape.parts, [&marks](ExprRef part) {
-                      return mark_in(marks, part).wraps;
-                  }));
+    mark.wraps =
+        !shape.unwraps && (shape.wraps || std::ranges::any_of(shape.parts, [&marks](ExprRef part) {
+                               return mark_in(marks, part).wraps;
+                           }));
 }
 
 [[nodiscard]] std::optional<names::SymbolId> resolved_in(const Context& context,
@@ -140,9 +138,8 @@ void decide(const Shape& shape, const SourceMarks& marks, SourceMark& mark) {
 bool given_by_alias(const Context& context, names::ModuleId module, const PathExpr& path) {
     const auto segments = tree(context, module).list(path.path.segments);
     const names::Symbol* before =
-        segments.size() > 1
-            ? symbol_in(context, module, segment_at(segments, segments.size() - 2))
-            : nullptr;
+        segments.size() > 1 ? symbol_in(context, module, segment_at(segments, segments.size() - 2))
+                            : nullptr;
     return before != nullptr && before->kind == SymbolKind::type_alias;
 }
 

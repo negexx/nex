@@ -733,7 +733,8 @@ private:
                                                             const names::BuiltinMember& member);
     // NX0301, once for each module, type and name, at the first in the source order.
     void missing_member(TypeRef type, Span name);
-    // Whether this use of a missing member is the one to report. The caller then reports it at once.
+    // Whether this use of a missing member is the one to report. The caller then reports it at
+    // once.
     [[nodiscard]] bool first_missing(TypeKind kind, std::optional<names::SymbolId> symbol,
                                      Span name);
     // The case that .name names where expected is asked for.

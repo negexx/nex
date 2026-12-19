@@ -516,21 +516,22 @@ TEST(AnalysisMatch, ManyArmsAreJudgedInLinearTime) {
     for (std::size_t at = 0; at < kArms; ++at) {
         repeated += "        .a => {},\n";
     }
-    expect_function(std::format("fn f(m: M) -> u8 {{\n    match m {{\n        _ => {{ return 1 }},\n"
-                                "{}    }}\n}}",
-                                repeated),
-                    {});
+    expect_function(
+        std::format("fn f(m: M) -> u8 {{\n    match m {{\n        _ => {{ return 1 }},\n"
+                    "{}    }}\n}}",
+                    repeated),
+        {});
     // Each case named once, and a catch-all that none of them leaves a value.
     constexpr std::size_t kCases = 50'000;
     std::string named;
     for (std::size_t at = 0; at < kCases; ++at) {
         std::format_to(std::back_inserter(named), "        .c{} => {{ return }},\n", at);
     }
-    EXPECT_EQ(type_errors(std::format(
-                  "enum B {{ {} }}\nfn f(x: B, take r: Result<u8, B>) {{\n    _ = r\n"
-                  "    match x {{\n{}        _ => {{ let s: u8 = 1 }}\n    }}\n}}\n",
-                  numbered("c", kCases), named)),
-              std::vector<Reported>{});
+    EXPECT_EQ(
+        type_errors(std::format("enum B {{ {} }}\nfn f(x: B, take r: Result<u8, B>) {{\n    _ = r\n"
+                                "    match x {{\n{}        _ => {{ let s: u8 = 1 }}\n    }}\n}}\n",
+                                numbered("c", kCases), named)),
+        std::vector<Reported>{});
 }
 
 // ----- Generic types -----
@@ -649,7 +650,10 @@ TEST(AnalysisMatch, OnlyTheArmThatCannotBeTheViewIsReported) {
           "var a = p\nlet m: ViewMut<u8> = a\ntake_view(match x { .a => m, _ => p })",
           "first(match x { .a => \"s\", _ => p })", "take_view(match x { .a => \"s\", _ => p })"}) {
         SCOPED_TRACE(statements);
-        EXPECT_EQ(viewed(statements).analysis.diagnostics.size(), 1U);
+        // At the last statement, which follows kViews and the header of f.
+        const auto line = static_cast<std::uint32_t>(std::ranges::count(kViews, '\n') + 2 +
+                                                     std::ranges::count(statements, '\n'));
+        EXPECT_EQ(reported(viewed(statements)), one_in_main("NX0401", line));
     }
 }
 

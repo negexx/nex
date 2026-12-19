@@ -11,8 +11,6 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <expected>
 #include <format>
