@@ -177,6 +177,7 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
     };
 
     std::vector<std::string> expected_lines;
+    expected_lines.reserve(expected.size());
     for (const auto& [name, result, element, params] : expected) {
         expected_lines.push_back(row_line(name, result, element, params));
     }

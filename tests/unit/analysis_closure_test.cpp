@@ -6,7 +6,6 @@
 #include "analysis/analysis.hpp"
 #include "analysis_dump.hpp"
 #include "analysis_fixture.hpp"
-#include "file_text.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -49,6 +48,7 @@ using nex::analysis::TypeKind;
 
 // ----- The accepted programs -----
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Program {
     std::string name;
     Typed typed;
@@ -537,6 +537,7 @@ TEST(AnalysisClosure, TheDumpDoesNotDependOnModuleOrder) {
     std::size_t packages = 0;
     for (const Program& program : corpus()) {
         std::vector<Module> parts;
+        parts.reserve(program.typed.checked.package.modules.size());
         for (const nex::names::ParsedModule& parsed : program.typed.checked.package.modules) {
             parts.push_back(
                 Module{.path = parsed.path,

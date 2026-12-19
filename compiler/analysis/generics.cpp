@@ -14,6 +14,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -35,6 +36,25 @@ enum class Rank : std::uint8_t { floats, wide_integers, integers, context };
 // Whether the parameter is one that the function declares.
 [[nodiscard]] bool is_own(const GenericSignature& signature, TypeRef type) {
     return std::ranges::binary_search(signature.own, type);
+}
+
+// The declaration of a function or of a method.
+[[nodiscard]] std::optional<FnId> declaring_fn(const SyntaxTree& syntax,
+                                               const names::Symbol& named) {
+    if (const auto* id = std::get_if<FnId>(&named.site)) {
+        return *id;
+    }
+    if (const auto* member = std::get_if<MemberId>(&named.site)) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(*member).data)) {
+            return method->fn;
+        }
+    }
+    return std::nullopt;
+}
+
+// Which child of a node of BindingVersions leads to the position, at a level counted from 0.
+[[nodiscard]] std::size_t child_of(std::uint32_t position, int level) noexcept {
+    return (position >> static_cast<std::uint32_t>(level)) & 1U;
 }
 
 // The levels of BindingVersions for so many parameters: none for one.
@@ -70,7 +90,7 @@ const std::vector<TypeRef>& Walker::mentioned(TypeRef type) {
 std::optional<std::reference_wrapper<const GenericSignature>>
 Walker::generic_signature(names::SymbolId function) {
     const auto [at, added] = generics_.try_emplace(function);
-    const auto found = [&at]() -> std::optional<std::reference_wrapper<const GenericSignature>> {
+    const auto found = [&at] -> std::optional<std::reference_wrapper<const GenericSignature>> {
         if (!at->second) {
             return std::nullopt;
         }
@@ -83,14 +103,7 @@ Walker::generic_signature(names::SymbolId function) {
         return found();
     }
     const SyntaxTree& declaring = tree(context, *named.module);
-    std::optional<FnId> fn;
-    if (const auto* id = std::get_if<FnId>(&named.site)) {
-        fn = *id;
-    } else if (const auto* member = std::get_if<MemberId>(&named.site)) {
-        if (const auto* method = std::get_if<MethodDecl>(&declaring.member(*member).data)) {
-            fn = method->fn;
-        }
-    }
+    const std::optional<FnId> fn = declaring_fn(declaring, named);
     const auto types = fn_types(context, function);
     if (!fn || !types) {
         return found();
@@ -170,7 +183,7 @@ std::optional<Bound> BindingVersions::find(std::uint32_t version, std::uint32_t 
                                            int depth) const {
     std::uint32_t at = version;
     for (int level = depth; at != 0 && level-- > 0;) {
-        at = nodes_[at][(position >> level) & 1U];
+        at = nodes_[at].at(child_of(position, level));
     }
     if (at == 0) {
         return std::nullopt;
@@ -185,14 +198,14 @@ std::uint32_t BindingVersions::insert(std::uint32_t version, std::uint32_t posit
     std::uint32_t at = version;
     for (int level = depth; level-- > 0;) {
         path.push_back(at);
-        at = nodes_[at][(position >> level) & 1U];
+        at = nodes_[at].at(child_of(position, level));
     }
     bounds_.push_back(bound);
     auto child = static_cast<std::uint32_t>(bounds_.size());
     for (int level = 0; level < depth; ++level) {
         std::array<std::uint32_t, 2> node =
             nodes_[path[static_cast<std::size_t>(depth - 1 - level)]];
-        node[(position >> level) & 1U] = child;
+        node.at(child_of(position, level)) = child;
         child = static_cast<std::uint32_t>(nodes_.size());
         nodes_.push_back(node);
     }
@@ -257,21 +270,40 @@ bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) 
     return fits;
 }
 
-bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, ViewSite site) {
+std::pair<TypeRef, TypeRef> Walker::match_start(TypeRef pattern, TypeRef value, Side side,
+                                                ViewSite site) {
     Context& context = context_;
-    const GenericSignature& signature = into.signature;
-    std::vector<std::pair<TypeRef, TypeRef>> stack{{pattern, value}};
-    // A view that is formed where the whole argument or the whole result stands: the elements are
-    // matched. An argument forms one only at a site of a view.
+    TypeTable& types = context.result.types;
     if (side == Side::argument) {
         if (may_form(site, kind_of(pattern))) {
-            if (const auto elements = view_elements(context.result.types, value, pattern)) {
-                stack = {{elements->second, elements->first}};
+            if (const auto elements = view_elements(types, value, pattern)) {
+                return {elements->second, elements->first};
             }
         }
-    } else if (const auto elements = view_elements(context.result.types, pattern, value)) {
-        stack = {{elements->first, elements->second}};
+    } else {
+        // The pattern is what the call gives here, and the value what is expected of it.
+        const TypeRef given = pattern;
+        const TypeRef expected = value;
+        if (const auto elements = view_elements(types, given, expected)) {
+            return {elements->first, elements->second};
+        }
     }
+    return {pattern, value};
+}
+
+bool Walker::bind_mentioned(Inference& into, TypeRef wanted, TypeRef value, Side side) {
+    bool fits = true;
+    for (const TypeRef part : mentioned(wanted)) {
+        if (is_own(into.signature, part)) {
+            fits = bind(into, part, value, side) && fits;
+        }
+    }
+    return fits;
+}
+
+bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, ViewSite site) {
+    const GenericSignature& signature = into.signature;
+    std::vector<std::pair<TypeRef, TypeRef>> stack{match_start(pattern, value, side, site)};
     std::set<std::pair<TypeRef, TypeRef>> seen;
     bool fits = true;
     while (!stack.empty()) {
@@ -291,11 +323,7 @@ bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, V
         }
         const TypeData& actual = data_of(found);
         if (is_unknown(actual.kind)) {
-            for (const TypeRef part : mentioned(wanted)) {
-                if (is_own(signature, part)) {
-                    fits = bind(into, part, found, side) && fits;
-                }
-            }
+            fits = bind_mentioned(into, wanted, found, side) && fits;
             continue;
         }
         if (expected.kind != actual.kind || expected.symbol != actual.symbol ||
@@ -357,8 +385,8 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
 // mentions no type parameter against it, and one that has a type of its own as it is. The others
 // follow, floats first and the integers beyond i64 before the rest, so that literals take one type
 // together as the operands of an operator do (R1), and what only the context types comes last.
-void Walker::begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee) {
-    const GenericSignature& signature = callee.generic->get();
+void Walker::begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee,
+                                const GenericSignature& signature) {
     const auto arguments = syntax().list(call.args);
     std::vector<ExprId> generic;
     for (std::uint32_t at = 0; at < arguments.size(); ++at) {
@@ -574,8 +602,9 @@ TypeRef Walker::generic_result(Inference& inference, TypeRef declared) {
         return declared;
     }
     const GenericSignature& signature = inference.signature;
-    const Solution& solution = inference.solution->get();
-    if (!signature.in_result.empty() && (inference.mismatched || !solution.mismatched.empty())) {
+    const std::optional<std::reference_wrapper<Solution>>& solution = inference.solution;
+    const bool refused = inference.mismatched || (solution && !solution->get().mismatched.empty());
+    if (!signature.in_result.empty() && refused) {
         return of(TypeKind::error);
     }
     const auto [found, added] = results_.try_emplace(inference.state);

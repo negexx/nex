@@ -1,6 +1,5 @@
 // Every Result is handled (slice 5 spec, Results, throw and return; R10), and a Result has no
 // members (R11).
-#include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
 #include "names_fixture.hpp"
 
@@ -12,6 +11,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -31,7 +31,7 @@ constexpr std::string_view kDecls{"enum E { bad }\n"
 // The lines of a body, and those of them that have a diagnostic, counted from 0, in order.
 struct Row {
     std::vector<std::string_view> lines;
-    std::vector<std::size_t> reported{};
+    std::vector<std::size_t> reported;
 };
 
 [[nodiscard]] std::uint64_t lines_of(std::string_view text) {
@@ -40,6 +40,7 @@ struct Row {
 
 [[nodiscard]] std::vector<Reported> unhandled_at(const std::vector<std::uint64_t>& lines) {
     std::vector<Reported> all;
+    all.reserve(lines.size());
     for (const std::uint64_t line : lines) {
         all.push_back({.code = "NX0501", .module = "main", .line = line});
     }
@@ -56,6 +57,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view form = "") {
         SCOPED_TRACE(body);
         const std::uint64_t first = lines_of(kDecls) + 2;
         std::vector<std::uint64_t> expected;
+        expected.reserve(row.reported.size());
         for (const std::size_t line : row.reported) {
             expected.push_back(first + line);
         }
@@ -70,6 +72,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view form = "") {
 void expect_functions(std::string_view text, const std::vector<std::uint64_t>& reported) {
     SCOPED_TRACE(text);
     std::vector<std::uint64_t> expected;
+    expected.reserve(reported.size());
     for (const std::uint64_t line : reported) {
         expected.push_back(lines_of(kDecls) + 1 + line);
     }
@@ -94,7 +97,8 @@ TEST(AnalysisHandling, AnUnhandledResultThatIsAssignedOverIsReportedAtTheAssignm
         {.lines = {"var r = g()", "_ = r", "for i in 0..2 {", "r = g()", "}", "_ = r"},
          .reported = {3}},
         {.lines = {"var r = g()", "for i in 0..2 {", "r = g()", "_ = r", "}"}, .reported = {2}},
-        {.lines = {"var r = g()", "_ = r", "for i in 0..2 {", "r = g()", "_ = r", "}"}},
+        {.lines = {"var r = g()", "_ = r", "for i in 0..2 {", "r = g()", "_ = r", "}"},
+         .reported = {}},
     });
 }
 
@@ -113,21 +117,21 @@ TEST(AnalysisHandling, AMemberOfAResultIsItsOneReport) {
 
 TEST(AnalysisHandling, EveryWayToHandleAResult) {
     expect_rows({
-        {.lines = {"let r = g()", "_ = r"}},
-        {.lines = {"let r = g()", "use(r)"}},
-        {.lines = {"let r = g()", "_ = r catch 0"}},
-        {.lines = {"let r = g()", "if c { _ = r } else { _ = r }"}},
-        {.lines = {"let r = g()", "_ = match r { .ok(x) => x, .err(_) => 0 }"}},
+        {.lines = {"let r = g()", "_ = r"}, .reported = {}},
+        {.lines = {"let r = g()", "use(r)"}, .reported = {}},
+        {.lines = {"let r = g()", "_ = r catch 0"}, .reported = {}},
+        {.lines = {"let r = g()", "if c { _ = r } else { _ = r }"}, .reported = {}},
+        {.lines = {"let r = g()", "_ = match r { .ok(x) => x, .err(_) => 0 }"}, .reported = {}},
     });
 }
 
 TEST(AnalysisHandling, APathThatLeavesByPropagationChecksNothing) {
     expect_rows(
         {
-            {.lines = {"let r = g()", "_ = g()?", "_ = r"}},
-            {.lines = {"let r = g()", "throw .bad"}},
-            {.lines = {"let r = g()", "if c { throw .bad }", "_ = r"}},
-            {.lines = {"let r = g()", "_ = r?"}},
+            {.lines = {"let r = g()", "_ = g()?", "_ = r"}, .reported = {}},
+            {.lines = {"let r = g()", "throw .bad"}, .reported = {}},
+            {.lines = {"let r = g()", "if c { throw .bad }", "_ = r"}, .reported = {}},
+            {.lines = {"let r = g()", "_ = r?"}, .reported = {}},
         },
         "throws(E) ");
 }
@@ -167,24 +171,25 @@ TEST(AnalysisHandling, NestedLoopsSettle) {
 
 TEST(AnalysisHandling, AStoredResultIsHandled) {
     expect_rows({
-        {.lines = {"let r = g()", "_ = S { r: r }"}},
-        {.lines = {"let r = g()", "_ = [r]"}},
-        {.lines = {"let r = g()", "_ = W.w(r)"}},
-        {.lines = {"let r = g()", "let o = Option.some(r)"}},
-        {.lines = {"var s = S { r: g() }", "s.r = g()", "let r = g()", "s.r = r"}},
-        {.lines = {"var all = [g(), g()]", "all[0] = g()"}},
-        {.lines = {"let r = g()", "let n = print(match r { .ok(x) => x, .err(_) => 0 })"}},
+        {.lines = {"let r = g()", "_ = S { r: r }"}, .reported = {}},
+        {.lines = {"let r = g()", "_ = [r]"}, .reported = {}},
+        {.lines = {"let r = g()", "_ = W.w(r)"}, .reported = {}},
+        {.lines = {"let r = g()", "let o = Option.some(r)"}, .reported = {}},
+        {.lines = {"var s = S { r: g() }", "s.r = g()", "let r = g()", "s.r = r"}, .reported = {}},
+        {.lines = {"var all = [g(), g()]", "all[0] = g()"}, .reported = {}},
+        {.lines = {"let r = g()", "let n = print(match r { .ok(x) => x, .err(_) => 0 })"},
+         .reported = {}},
     });
 }
 
 TEST(AnalysisHandling, TheDutyMovesWithTheValue) {
     expect_rows({
         {.lines = {"let r = g()", "let s = (r)"}, .reported = {1}},
-        {.lines = {"let r = g()", "let s = (r)", "_ = s"}},
-        {.lines = {"var s = g()", "_ = s", "let r = g()", "s = r", "_ = s"}},
+        {.lines = {"let r = g()", "let s = (r)", "_ = s"}, .reported = {}},
+        {.lines = {"var s = g()", "_ = s", "let r = g()", "s = r", "_ = s"}, .reported = {}},
         {.lines = {"var s = g()", "_ = s", "let r = g()", "s = r"}, .reported = {0}},
-        {.lines = {"var r = g()", "r = r", "_ = r"}},
-        {.lines = {"let r = g()", "let s = match m { .a => r, .b => r }", "_ = s"}},
+        {.lines = {"var r = g()", "r = r", "_ = r"}, .reported = {}},
+        {.lines = {"let r = g()", "let s = match m { .a => r, .b => r }", "_ = s"}, .reported = {}},
         {.lines = {"let r = g()", "let s = match m { .a => r, .b => r }"}, .reported = {1}},
         // One path does not move it.
         {.lines = {"let r = g()", "let s = match m { .a => r, .b => g() }", "_ = s"},
@@ -194,7 +199,7 @@ TEST(AnalysisHandling, TheDutyMovesWithTheValue) {
         {.lines = {"let r = g()", "let s = hh() catch r"}, .reported = {0, 1}},
         {.lines = {"let s = hh() catch g()"}, .reported = {0}},
         // A copy of what has no duty has none, and a value from elsewhere has one.
-        {.lines = {"let r = g()", "_ = r", "let s = r"}},
+        {.lines = {"let r = g()", "_ = r", "let s = r"}, .reported = {}},
         {.lines = {"let x = S { r: g() }", "let s = x.r"}, .reported = {1}},
         {.lines = {"let s: Result<u8, E> = .ok(0)"}, .reported = {0}},
     });
@@ -215,7 +220,7 @@ TEST(AnalysisHandling, ABindingIsCheckedWhereItsScopeEnds) {
     expect_rows({
         {.lines = {"if c {", "let r = g()", "}"}, .reported = {1}},
         {.lines = {"for i in 0..2 {", "let r = g()", "}"}, .reported = {1}},
-        {.lines = {"for i in 0..2 {", "let r = g()", "_ = r", "}"}},
+        {.lines = {"for i in 0..2 {", "let r = g()", "_ = r", "}"}, .reported = {}},
         {.lines = {"match m {", ".a => {", "let r = g()", "}", ".b => {}", "}"}, .reported = {2}},
         {.lines = {"if c {", "} else if c {", "let r = g()", "}"}, .reported = {2}},
     });
@@ -223,20 +228,22 @@ TEST(AnalysisHandling, ABindingIsCheckedWhereItsScopeEnds) {
 
 TEST(AnalysisHandling, EveryPathThatContinuesIsJoined) {
     expect_rows({
-        {.lines = {"let r = g()", "if c { _ = r } else if c { _ = r } else { _ = r }"}},
+        {.lines = {"let r = g()", "if c { _ = r } else if c { _ = r } else { _ = r }"},
+         .reported = {}},
         {.lines = {"let r = g()", "if c { _ = r } else if c { _ = r }"}, .reported = {0}},
         {.lines = {"let r = g()", "if c { _ = r } else if c { return } else { _ = r }"},
          .reported = {0}},
-        {.lines = {"let r = g()", "if c { _ = r } else if b() catch false { _ = r }", "_ = r"}},
-        {.lines = {"let r = b()", "if r catch false { } else if c { }"}},
+        {.lines = {"let r = g()", "if c { _ = r } else if b() catch false { _ = r }", "_ = r"},
+         .reported = {}},
+        {.lines = {"let r = b()", "if r catch false { } else if c { }"}, .reported = {}},
         {.lines = {"let r = b()", "if c { } else if r catch false { }"}, .reported = {0}},
-        {.lines = {"let r = b()", "_ = c || (r catch false)", "_ = r"}},
+        {.lines = {"let r = b()", "_ = c || (r catch false)", "_ = r"}, .reported = {}},
         // A body that only takes a result may run no times.
         {.lines = {"let r = g()", "if c { for i in 0..1 { _ = r } } else { _ = r }"},
          .reported = {0}},
-        {.lines = {"let r = g()", "for i in 0..1 { _ = r }", "_ = r"}},
+        {.lines = {"let r = g()", "for i in 0..1 { _ = r }", "_ = r"}, .reported = {}},
         {.lines = {"var r = g()", "_ = r", "for i in 0..1 { r = g()\nreturn }"}, .reported = {0}},
-        {.lines = {"let r = g()", "match m { .a => { _ = r }, .b => { _ = r } }"}},
+        {.lines = {"let r = g()", "match m { .a => { _ = r }, .b => { _ = r } }"}, .reported = {}},
         {.lines = {"let r = g()", "match m { .a => { _ = r }, .b => {} }"}, .reported = {0}},
         {.lines = {"let r = g()", "let x = g() catch r.value"}, .reported = {1}},
         {.lines = {"let r = g()", "let x = g() catch (r catch 0)"}, .reported = {0}},
@@ -247,14 +254,17 @@ TEST(AnalysisHandling, APathThatReturnsIsCheckedThere) {
     expect_rows({
         {.lines = {"let r = g()", "let x = g() catch { return }", "_ = r"}, .reported = {0}},
         {.lines = {"let r = g()", "for i in 0..2 { return }", "_ = r"}, .reported = {0}},
-        {.lines = {"let r = g()", "for i in 0..2 { if c { _ = r\nreturn } }", "_ = r"}},
+        {.lines = {"let r = g()", "for i in 0..2 { if c { _ = r\nreturn } }", "_ = r"},
+         .reported = {}},
         {.lines = {"let r = g()", "_ = match m { .a => { return }, .b => { return } }"},
          .reported = {0}},
-        {.lines = {"let r = g()", "if c {", "_ = r", "return", "} else {", "_ = r", "}"}},
+        {.lines = {"let r = g()", "if c {", "_ = r", "return", "} else {", "_ = r", "}"},
+         .reported = {}},
         // No path reaches what follows, so nothing is checked there.
-        {.lines = {"return", "let r = g()"}},
-        {.lines = {"if c { return } else { return }", "let r = g()"}},
-        {.lines = {"match m { .a => { return }, .b => { return } }", "let r = g()"}},
+        {.lines = {"return", "let r = g()"}, .reported = {}},
+        {.lines = {"if c { return } else { return }", "let r = g()"}, .reported = {}},
+        {.lines = {"match m { .a => { return }, .b => { return } }", "let r = g()"},
+         .reported = {}},
     });
 }
 

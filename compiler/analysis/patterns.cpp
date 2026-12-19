@@ -273,7 +273,7 @@ void Walker::case_pattern(const PatternItem& item, const CasePattern& node,
                           std::vector<PatternItem>& stack, PatternTyping& typing) {
     const std::expected<CaseUse, TypeRef> use = pattern_case(node, item.type);
     const auto payload = syntax().list(node.payload);
-    TypeRef unknown = use ? of(TypeKind::error) : use.error();
+    const TypeRef unknown = use ? of(TypeKind::error) : use.error();
     bool matched = false;
     if (use) {
         const Context& context = context_;
@@ -285,7 +285,7 @@ void Walker::case_pattern(const PatternItem& item, const CasePattern& node,
         tables().patterns[item.pattern.index] =
             Target{.kind = TargetKind::enum_case,
                    .symbol = built_in ? std::nullopt : std::optional{use->symbol},
-                   .builtin_member = built_in ? kBuiltinCases[at] : std::string_view{},
+                   .builtin_member = built_in ? kBuiltinCases.at(at) : std::string_view{},
                    .type = {}};
         matched = payload.size() == use->payload.size();
         if (!matched) {

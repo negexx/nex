@@ -2,11 +2,13 @@
 // initializers of the unannotated constants that it names, memoized for the whole package.
 #include "analysis/analysis.hpp"
 #include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/literals.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
+#include "support/source_map.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -38,6 +40,66 @@ using names::SymbolKind;
         return Source::integers;
     }
     return kind == LiteralKind::floating ? Source::floats : Source::itself;
+}
+
+// The mark of one expression, by module.
+using SourceMarks = std::vector<std::vector<SourceMark>>;
+
+[[nodiscard]] const SourceMark& mark_in(const SourceMarks& marks, ExprRef at) {
+    return marks[at.module.index][at.expr.index];
+}
+
+// The source of the weakest group, or the base when that is weaker.
+[[nodiscard]] Source source_of_groups(const Shape& shape, const SourceMarks& marks) {
+    Source source = shape.base;
+    std::size_t begin = 0;
+    for (const std::size_t end : shape.groups) {
+        Source group = Source::integers;
+        for (const ExprRef part : std::span{shape.parts}.subspan(begin, end - begin)) {
+            group = std::max(group, mark_in(marks, part).source.value_or(Source::itself));
+        }
+        source = std::min(source, group);
+        begin = end;
+    }
+    return source;
+}
+
+// Leaves in the mark what the shape and the marks of its parts give. A part that is not found is
+// open: then constants name each other in a cycle, and it counts as a value with a type of its own.
+void decide(const Shape& shape, const SourceMarks& marks, SourceMark& mark) {
+    Source source = shape.parts.empty() ? shape.base : Source::integers;
+    bool wide = shape.wide;
+    bool array = shape.array;
+    for (const ExprRef part : shape.parts) {
+        source = std::max(source, mark_in(marks, part).source.value_or(Source::itself));
+        wide = wide || mark_in(marks, part).wide;
+        array = array || (shape.passes_array && mark_in(marks, part).array);
+    }
+    if (!shape.groups.empty()) {
+        source = source_of_groups(shape, marks);
+    }
+    mark.source = source;
+    mark.wide = shape.constant_wide.value_or(wide) && !shape.negated;
+    mark.array = array;
+}
+
+[[nodiscard]] std::optional<names::SymbolId> resolved_in(const Context& context,
+                                                         names::ModuleId module, Span segment) {
+    const auto use = names::use_at(context.resolution.get().modules[module.index], segment.begin);
+    const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
+    return found != nullptr ? std::optional{found->symbol} : std::nullopt;
+}
+
+[[nodiscard]] const names::Symbol* symbol_in(const Context& context, names::ModuleId module,
+                                             Span segment) {
+    const std::optional<names::SymbolId> id = resolved_in(context, module, segment);
+    return id ? &names::symbol(context.resolution, *id) : nullptr;
+}
+
+// What the last segment of a path names.
+[[nodiscard]] const names::Symbol* named_by(const Context& context, names::ModuleId module,
+                                            const PathExpr& path) {
+    return symbol_in(context, module, tree(context, module).list(path.path.segments).back());
 }
 
 }  // namespace
@@ -129,31 +191,7 @@ std::optional<ExprId> Walker::find_sources(std::vector<ExprRef>& stack, bool wai
                 continue;
             }
         }
-        // Every part is found, or is open: then constants name each other in a cycle, and such a
-        // part counts as a value with a type of its own.
-        Source source = shape.parts.empty() ? shape.base : Source::integers;
-        bool wide = shape.wide;
-        bool array = shape.array;
-        for (const ExprRef part : shape.parts) {
-            source = std::max(source, mark_of(part).source.value_or(Source::itself));
-            wide = wide || mark_of(part).wide;
-            array = array || (shape.passes_array && mark_of(part).array);
-        }
-        if (!shape.groups.empty()) {
-            source = shape.base;
-            std::size_t begin = 0;
-            for (const std::size_t end : shape.groups) {
-                Source group = Source::integers;
-                for (const ExprRef part : std::span{shape.parts}.subspan(begin, end - begin)) {
-                    group = std::max(group, mark_of(part).source.value_or(Source::itself));
-                }
-                source = std::min(source, group);
-                begin = end;
-            }
-        }
-        mark.source = source;
-        mark.wide = shape.constant_wide.value_or(wide) && !shape.negated;
-        mark.array = array;
+        decide(shape, sources_, mark);
         stack.pop_back();
     }
     return std::nullopt;
@@ -164,21 +202,6 @@ Shape Walker::shape_of(ExprRef at) {
     const SyntaxTree& syntax_tree = tree(context, at.module);
     const ExprData& data = syntax_tree.expr(at.expr).data;
     const auto part = [at](ExprId expr) { return ExprRef{.module = at.module, .expr = expr}; };
-    const auto id_at = [&](Span segment) -> std::optional<names::SymbolId> {
-        const auto use =
-            names::use_at(context.resolution.get().modules[at.module.index], segment.begin);
-        const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
-        return found != nullptr ? std::optional{found->symbol} : std::nullopt;
-    };
-    const auto symbol_at = [&](Span segment) -> const names::Symbol* {
-        const std::optional<names::SymbolId> id = id_at(segment);
-        return id ? &names::symbol(context.resolution, *id) : nullptr;
-    };
-    // What the last segment of a path names.
-    const auto named_by = [&](const PathExpr& path) -> const names::Symbol* {
-        return symbol_at(syntax_tree.list(path.path.segments).back());
-    };
-
     Shape shape;
     if (const auto* literal = std::get_if<Literal>(&data)) {
         shape.base = literal_source(literal->kind);
@@ -192,19 +215,7 @@ Shape Walker::shape_of(ExprRef at) {
         shape.parts = {part(paren->inner)};
         shape.passes_array = true;
     } else if (const auto* match = std::get_if<Match>(&data)) {
-        // The arms have one type, so they decide as operands do. The bindings in them have types
-        // once the scrutinee is typed. One in another module is typed there already.
-        if (at.module == body_.module) {
-            if (context.result.modules[at.module.index].expressions[match->scrutinee.index]) {
-                shape.binds = at.expr;
-            } else if (!sources_[at.module.index][match->scrutinee.index].waited) {
-                shape.waits = match->scrutinee;
-            }
-        }
-        for (const Arm arm : syntax_tree.list(match->arms)) {
-            shape.parts.push_back(part(arm.body));
-        }
-        shape.passes_array = true;
+        match_shape(shape, at, *match);
     } else if (const auto* unary = std::get_if<Unary>(&data)) {
         if (unary->op == UnaryOp::negate) {
             shape.parts = {part(unary->operand)};
@@ -235,48 +246,78 @@ Shape Walker::shape_of(ExprRef at) {
             shape.parts = {part(caught->lhs)};
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
-        ExprId callee = call->callee;
-        while (const auto* inner = std::get_if<Paren>(&syntax_tree.expr(callee).data)) {
-            callee = inner->inner;
-        }
-        const ExprData& called = syntax_tree.expr(callee).data;
-        const auto* path = std::get_if<PathExpr>(&called);
-        const names::Symbol* named = path != nullptr ? named_by(*path) : nullptr;
-        if (std::holds_alternative<ContextCase>(called) ||
-            (named != nullptr && needs_context(*named))) {
-            shape.base = Source::context;
-        } else if (named != nullptr && is_some(*named)) {
-            // Option.some(x) has the source of x, unless an alias before it gives T.
-            const auto segments = syntax_tree.list(path->path.segments);
-            const names::Symbol* before = segments.size() > 1
-                                              ? symbol_at(segment_at(segments, segments.size() - 2))
-                                              : nullptr;
-            const auto arguments = syntax_tree.list(call->args);
-            if ((before == nullptr || before->kind != SymbolKind::type_alias) &&
-                arguments.size() == 1) {
-                shape.parts = {part(arguments.front())};
-            }
-        } else {
-            // A call of a generic function or method.
-            if (const auto function = called_function(at.module, callee, shape)) {
-                generic_shape(shape, *function, at.module, syntax_tree.list(call->args));
-            }
-        }
+        call_shape(shape, at.module, *call);
     } else if (const auto* path = std::get_if<PathExpr>(&data)) {
-        if (const names::Symbol* named = named_by(*path)) {
-            if (needs_context(*named)) {
-                shape.base = Source::context;
-            } else if (const std::optional<ExprRef> init = unannotated_initializer(*named)) {
-                shape.parts = {*init};
-                const auto constant = id_at(syntax_tree.list(path->path.segments).back());
-                if (const auto value = constant.and_then(
-                        [this](names::SymbolId id) { return evaluator_.value_of(id); })) {
-                    shape.constant_wide = evaluator_.is_wide(*value);
-                }
-            }
-        }
+        path_shape(shape, at.module, *path);
     }
     return shape;
+}
+
+// The arms have one type, so they decide as operands do. The bindings in them have types once the
+// scrutinee is typed. One in another module is typed there already.
+void Walker::match_shape(Shape& shape, ExprRef at, const Match& match) {
+    const Context& context = context_;
+    if (at.module == body_.module) {
+        if (context.result.modules[at.module.index].expressions[match.scrutinee.index]) {
+            shape.binds = at.expr;
+        } else if (!sources_[at.module.index][match.scrutinee.index].waited) {
+            shape.waits = match.scrutinee;
+        }
+    }
+    for (const Arm arm : tree(context, at.module).list(match.arms)) {
+        shape.parts.push_back(ExprRef{.module = at.module, .expr = arm.body});
+    }
+    shape.passes_array = true;
+}
+
+void Walker::call_shape(Shape& shape, names::ModuleId module, const Call& call) {
+    const Context& context = context_;
+    const SyntaxTree& syntax_tree = tree(context, module);
+    ExprId callee = call.callee;
+    while (const auto* inner = std::get_if<Paren>(&syntax_tree.expr(callee).data)) {
+        callee = inner->inner;
+    }
+    const ExprData& called = syntax_tree.expr(callee).data;
+    const auto* path = std::get_if<PathExpr>(&called);
+    const names::Symbol* named = path != nullptr ? named_by(context, module, *path) : nullptr;
+    if (std::holds_alternative<ContextCase>(called) ||
+        (named != nullptr && needs_context(*named))) {
+        shape.base = Source::context;
+    } else if (named != nullptr && is_some(*named)) {
+        // Option.some(x) has the source of x, unless an alias before it gives T.
+        const auto segments = syntax_tree.list(path->path.segments);
+        const names::Symbol* before =
+            segments.size() > 1
+                ? symbol_in(context, module, segment_at(segments, segments.size() - 2))
+                : nullptr;
+        const auto arguments = syntax_tree.list(call.args);
+        if ((before == nullptr || before->kind != SymbolKind::type_alias) &&
+            arguments.size() == 1) {
+            shape.parts = {ExprRef{.module = module, .expr = arguments.front()}};
+        }
+    } else if (const auto function = called_function(module, callee, shape)) {
+        // A call of a generic function or method.
+        generic_shape(shape, *function, module, syntax_tree.list(call.args));
+    }
+}
+
+void Walker::path_shape(Shape& shape, names::ModuleId module, const PathExpr& path) {
+    const Context& context = context_;
+    const names::Symbol* named = named_by(context, module, path);
+    if (named == nullptr) {
+        return;
+    }
+    if (needs_context(*named)) {
+        shape.base = Source::context;
+    } else if (const std::optional<ExprRef> init = unannotated_initializer(*named)) {
+        shape.parts = {*init};
+        const auto constant =
+            resolved_in(context, module, tree(context, module).list(path.path.segments).back());
+        if (const auto value =
+                constant.and_then([this](names::SymbolId id) { return evaluator_.value_of(id); })) {
+            shape.constant_wide = evaluator_.is_wide(*value);
+        }
+    }
 }
 
 std::optional<names::SymbolId> Walker::method_named(TypeRef receiver, std::string_view name) {

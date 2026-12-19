@@ -29,6 +29,7 @@ struct FnTypes {
 };
 
 // What the declarations say, for the later stages.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct DeclaredTypes {
     // The type of every written type typed so far, by module and TypeId.
     std::vector<std::vector<std::optional<TypeRef>>> written;

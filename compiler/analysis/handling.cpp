@@ -138,7 +138,7 @@ private:
     struct Loop {
         std::size_t seen{};  // of changes_: what follows is of the loop
         bool reachable{};
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> entries{};  // variable and node
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> entries;  // variable and node
     };
 
     struct Drop {
@@ -378,7 +378,7 @@ void Unhandled::meet() {
 
 // The entry holds what was there before the loop, and what each iteration leaves.
 void Unhandled::enter_loop(std::uint32_t loop) {
-    Loop entered{.seen = changes_.size(), .reachable = reachable_};
+    Loop entered{.seen = changes_.size(), .reachable = reachable_, .entries = {}};
     for (const std::uint32_t var : loops_.get()[loop]) {
         const std::uint32_t entry = new_node(false);
         add_edge(entry, held_[var]);
@@ -451,7 +451,7 @@ std::vector<Finding> Unhandled::findings() const {
 // An expression, and the temporary that takes what its value holds, where it is bound.
 struct Value {
     ExprId expr;
-    std::optional<std::uint32_t> into{};
+    std::optional<std::uint32_t> into;
 };
 
 // What is left to read, and the operations that stand between.

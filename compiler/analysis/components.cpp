@@ -50,10 +50,11 @@ private:
             if (next_arc < graph_.get()[node].size()) {
                 ++calls_.back().next_arc;
                 const std::uint32_t to = graph_.get()[node][next_arc];
-                if (!order_[to]) {
+                const std::optional<std::uint32_t> entered = order_[to];
+                if (!entered) {
                     enter(to);
                 } else if (open_[to]) {
-                    low_[node] = std::min(low_[node], *order_[to]);
+                    low_[node] = std::min(low_[node], *entered);
                 }
                 continue;
             }
@@ -71,13 +72,13 @@ private:
     // The open nodes from root on are one component.
     void close(std::uint32_t root) {
         std::vector<std::uint32_t>& members = components_.emplace_back();
-        std::uint32_t member{};
-        do {
-            member = stack_.back();
+        for (bool last = false; !last;) {
+            const std::uint32_t member = stack_.back();
             stack_.pop_back();
             open_[member] = false;
             members.push_back(member);
-        } while (member != root);
+            last = member == root;
+        }
     }
 
     std::reference_wrapper<const Graph> graph_;

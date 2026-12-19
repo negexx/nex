@@ -70,7 +70,7 @@ struct Report {
     names::ModuleId module;
     Diagnostic diagnostic;
     // A message of Context::mismatches, which the diagnostic takes if it is kept.
-    std::optional<std::reference_wrapper<const std::string>> shared{};
+    std::optional<std::reference_wrapper<const std::string>> shared = std::nullopt;
 };
 
 // What is read before it is typed, where needs.hpp did not say that it is needed. A read is noted,
@@ -91,6 +91,7 @@ struct Written {
 };
 
 // It refers to the map, the package and the resolution, which must outlive it.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Context {
     std::reference_wrapper<const SourceMap> map;
     std::reference_wrapper<const names::Package> package;
@@ -101,17 +102,16 @@ struct Context {
     DeclaredTypes declared;
     std::vector<Report> reports;  // in the order found
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
-    std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches{};
+    std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
     // Evaluates an array length that is not a literal, which needs the walk of the bodies.
-    std::function<std::optional<std::uint64_t>(names::ModuleId, ExprId, Placement)>
-        computed_length{};
+    std::function<std::optional<std::uint64_t>(names::ModuleId, ExprId, Placement)> computed_length;
     // The written types of the declarations that need such lengths, those of them that are not
     // typed yet, by module and TypeId, and what types them in the order of what they need.
-    std::vector<LengthUnit> units{};
-    std::set<std::pair<std::uint32_t, std::uint32_t>> pending{};
-    std::function<void()> resolve_units{};
+    std::vector<LengthUnit> units;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> pending;
+    std::function<void()> resolve_units;
     // The first length that has no value: reported where nothing else is.
-    std::optional<std::pair<names::ModuleId, Span>> failed_length{};
+    std::optional<std::pair<names::ModuleId, Span>> failed_length;
     mutable EarlyReads early{};  // a read of a const Context notes itself
     Written written{};
 };

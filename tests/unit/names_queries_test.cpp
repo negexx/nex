@@ -164,9 +164,9 @@ TEST(NamesQueries, AnImplGivesItsTargetAndWhatOnlyAGenericOneSupplies) {
                                                      "}\n");
     EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
     const Queries queries{checked.map, checked.package, checked.resolution};
-    constexpr ModuleId main{.index = 0};
-    const std::optional<SymbolId> p = queries.impl_target(main, nex::ImplId{.index = 0});
-    const std::optional<SymbolId> q = queries.impl_target(main, nex::ImplId{.index = 1});
+    constexpr ModuleId kImplementor{.index = 0};
+    const std::optional<SymbolId> p = queries.impl_target(kImplementor, nex::ImplId{.index = 0});
+    const std::optional<SymbolId> q = queries.impl_target(kImplementor, nex::ImplId{.index = 1});
     EXPECT_EQ(name_of(checked.resolution, p), "P");
     EXPECT_EQ(name_of(checked.resolution, q), "Q");
 

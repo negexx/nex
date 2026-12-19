@@ -3,6 +3,7 @@
 #include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
 #include "names/context.hpp"
+#include "names/generic_scope.hpp"
 #include "names/lookup.hpp"
 #include "names/name_codes.hpp"
 #include "names/pending.hpp"

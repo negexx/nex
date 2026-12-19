@@ -2,11 +2,14 @@
 // (slice 5 spec, Views, arrays and indexing; R4 and R5).
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/constants.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -157,6 +160,37 @@ void Walker::push_elements(std::span<const ArrayElement> elements, TypeRef eleme
     }
 }
 
+void Walker::begin_array(const ExprWork& work, std::span<const ArrayElement> elements,
+                         std::optional<TypeRef> element) {
+    if (!element || is_open(*element)) {
+        if (!element && elements.empty()) {
+            report(kCannotInfer, span_of(work.expr), "`[]` needs an expected array or view type");
+            set_type(work.expr, of(TypeKind::error));
+            return;
+        }
+        std::vector<ExprId> values;
+        values.reserve(elements.size());
+        for (const ArrayElement each : elements) {
+            values.push_back(each.value);
+        }
+        if (awaits_sources(Work{work}, values)) {
+            return;
+        }
+        if (const std::optional<ArrayElement> lead = lead_element(elements)) {
+            work_.emplace_back(ExprWork{
+                .expr = work.expr, .step = 2, .expected = work.expected, .site = work.site});
+            push(lead->value,
+                 element && lead->spread ? std::optional{any_length(*element)} : element);
+            return;
+        }
+        if (!element) {
+            element = literal_element(elements);
+        }
+    }
+    resume(work);
+    push_elements(elements, *element);
+}
+
 // The steps: 1 finishes a literal whose element was known from the start or comes from literals, 2
 // follows the element that leads, and 3 finishes that one. An array of any length is not the type
 // of an element, so where one is asked for the elements give the type as where nothing is asked,
@@ -164,39 +198,11 @@ void Walker::push_elements(std::span<const ArrayElement> elements, TypeRef eleme
 void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
     const std::span<const ArrayElement> elements = syntax().list(literal.elements);
     std::optional<TypeRef> element = expected_element(work.expected);
-    const bool given = element && !is_open(*element);
     if (work.step == 0) {
-        if (!given) {
-            if (!element && elements.empty()) {
-                report(kCannotInfer, span_of(work.expr),
-                       "`[]` needs an expected array or view type");
-                set_type(work.expr, of(TypeKind::error));
-                return;
-            }
-            std::vector<ExprId> values;
-            values.reserve(elements.size());
-            for (const ArrayElement each : elements) {
-                values.push_back(each.value);
-            }
-            if (awaits_sources(Work{work}, values)) {
-                return;
-            }
-            if (const std::optional<ArrayElement> lead = lead_element(elements)) {
-                work_.emplace_back(ExprWork{
-                    .expr = work.expr, .step = 2, .expected = work.expected, .site = work.site});
-                push(lead->value,
-                     element && lead->spread ? std::optional{any_length(*element)} : element);
-                return;
-            }
-            if (!element) {
-                element = literal_element(elements);
-            }
-        }
-        resume(work);
-        push_elements(elements, *element);
+        begin_array(work, elements, element);
         return;
     }
-    if (!given) {
+    if (!element || is_open(*element)) {
         if (const std::optional<ArrayElement> lead = lead_element(elements)) {
             element = type_of(lead->value);
             const TypeKind kind = kind_of(*element);
@@ -385,22 +391,37 @@ void Walker::check_bounds(TypeRef base, const Index& index) {
         return;
     }
     const std::uint64_t length = *data.length;
-    const auto lower = constant_bound(subscript.lower, subscript.lower_from_end);
-    const auto upper = constant_bound(subscript.upper, subscript.upper_from_end);
+
+    // A bound that is constant, with its expression.
+    struct Constant {
+        ExprId at;
+        std::uint64_t value{};
+    };
+
+    const auto constant = [&](const std::optional<ExprId>& bound,
+                              bool from_end) -> std::optional<Constant> {
+        const std::optional<std::uint64_t> value = constant_bound(bound, from_end);
+        if (!bound || !value) {
+            return std::nullopt;
+        }
+        return Constant{.at = *bound, .value = *value};
+    };
+    const auto lower = constant(subscript.lower, subscript.lower_from_end);
+    const auto upper = constant(subscript.upper, subscript.upper_from_end);
     const auto outside = [&](ExprId at) {
         report(kBadIndex, span_of(at), std::format("outside an array of length {}", length));
     };
     if (!subscript.is_range) {
-        if (lower && *lower >= length) {
-            outside(*subscript.lower);
+        if (lower && lower->value >= length) {
+            outside(lower->at);
         }
-    } else if (lower && *lower > length) {
-        outside(*subscript.lower);
-    } else if (upper && *upper > length) {
-        outside(*subscript.upper);
-    } else if (lower && upper && *lower > *upper) {
-        report(kBadIndex, span_of(*subscript.lower),
-               std::format("the range starts at {} and ends at {}", *lower, *upper));
+    } else if (lower && lower->value > length) {
+        outside(lower->at);
+    } else if (upper && upper->value > length) {
+        outside(upper->at);
+    } else if (lower && upper && lower->value > upper->value) {
+        report(kBadIndex, span_of(lower->at),
+               std::format("the range starts at {} and ends at {}", lower->value, upper->value));
     }
 }
 

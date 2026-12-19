@@ -126,7 +126,7 @@ namespace analysis_fixture {
     std::string text = named.name;
     for (std::optional<nex::names::SymbolId> parent = named.parent; parent;
          parent = nex::names::symbol(resolution, *parent).parent) {
-        text = nex::names::symbol(resolution, *parent).name + "." + text;
+        text = std::format("{}.{}", nex::names::symbol(resolution, *parent).name, text);
     }
     if (named.module) {
         text = resolution.modules[named.module->index].path + ":" + text;
@@ -159,7 +159,7 @@ namespace analysis_fixture {
             continue;
         }
         // What is pushed last is written first.
-        out += "[";
+        out += '[';
         left.emplace_back(std::string{"]"});
         if (data.length) {
             left.emplace_back(std::format("; {}", *data.length));
@@ -202,10 +202,11 @@ namespace analysis_fixture {
     return found == package.modules.end() ? std::string{"?"} : found->path;
 }
 
-// Every table of every module, the handoffs and the diagnostics, one line each.
-[[nodiscard]] inline std::string dump(const nex::names::Package& package,
-                                      const nex::names::Resolution& resolution,
-                                      const nex::analysis::Analysis& analysis) {
+// The tables of one module, one line each.
+[[nodiscard]] inline std::string dump_module(const nex::names::Package& package,
+                                             const nex::names::Resolution& resolution,
+                                             const nex::analysis::Analysis& analysis,
+                                             std::size_t index) {
     std::string out;
     const auto type = [&](nex::analysis::TypeRef ref) {
         return dump_type(analysis.types, resolution, ref);
@@ -213,52 +214,61 @@ namespace analysis_fixture {
     const auto target = [&](const std::optional<nex::analysis::Target>& named) {
         return dump_target(analysis, resolution, named);
     };
+    const nex::SyntaxTree& tree = package.modules[index].tree;
+    const nex::analysis::ModuleTypes& tables = analysis.modules[index];
+    const auto expr_at = [&tree](nex::ExprId expr) {
+        const nex::Span at = tree.span(tree.expr(expr).span);
+        return std::format("#{} {}..{}", expr.index, at.begin, at.end);
+    };
+    out += std::format("module {}\n", package.modules[index].path);
+    for (std::uint32_t id = 0; id < tables.expressions.size(); ++id) {
+        const nex::ExprId expr{.index = id};
+        if (const auto& info = tables.expressions[id]) {
+            out += std::format("expr {} {}", expr_at(expr), type(info->type));
+            if (info->converted) {
+                out += std::format(" -> {}", type(*info->converted));
+            }
+            out += '\n';
+        }
+        if (tables.targets[id]) {
+            out += std::format("target {} {}\n", expr_at(expr), target(tables.targets[id]));
+        }
+    }
+    for (std::uint32_t id = 0; id < tables.patterns.size(); ++id) {
+        if (tables.patterns[id]) {
+            out += std::format("pattern #{} {}\n", id, target(tables.patterns[id]));
+        }
+    }
+    for (const auto& [expr, segments] : tables.paths) {
+        for (std::size_t at = 0; at < segments.size(); ++at) {
+            out += std::format("segment {} {} {} {}\n", expr_at(nex::ExprId{.index = expr}), at,
+                               type(segments[at].type), target(segments[at].target));
+        }
+    }
+    for (const auto& [site, bound] : tables.bindings) {
+        if (const auto* stmt = std::get_if<nex::StmtId>(&site)) {
+            out += std::format("binding stmt #{}", stmt->index);
+        } else if (const auto* pattern = std::get_if<nex::PatternId>(&site)) {
+            out += std::format("binding pattern #{}", pattern->index);
+        } else if (const auto* caught = std::get_if<nex::ExprId>(&site)) {
+            out += std::format("binding catch {}", expr_at(*caught));
+        } else {
+            const auto& parameter = std::get<nex::analysis::ParameterSite>(site);
+            out +=
+                std::format("binding parameter {} of fn #{}", parameter.index, parameter.fn.index);
+        }
+        out += std::format(" {}\n", type(bound));
+    }
+    return out;
+}
+
+// Every table of every module, the handoffs and the diagnostics, one line each.
+[[nodiscard]] inline std::string dump(const nex::names::Package& package,
+                                      const nex::names::Resolution& resolution,
+                                      const nex::analysis::Analysis& analysis) {
+    std::string out;
     for (std::size_t index = 0; index < analysis.modules.size(); ++index) {
-        const nex::SyntaxTree& tree = package.modules[index].tree;
-        const nex::analysis::ModuleTypes& tables = analysis.modules[index];
-        const auto expr_at = [&tree](nex::ExprId expr) {
-            const nex::Span at = tree.span(tree.expr(expr).span);
-            return std::format("#{} {}..{}", expr.index, at.begin, at.end);
-        };
-        out += std::format("module {}\n", package.modules[index].path);
-        for (std::uint32_t id = 0; id < tables.expressions.size(); ++id) {
-            const nex::ExprId expr{.index = id};
-            if (const auto& info = tables.expressions[id]) {
-                out += std::format("expr {} {}", expr_at(expr), type(info->type));
-                if (info->converted) {
-                    out += std::format(" -> {}", type(*info->converted));
-                }
-                out += "\n";
-            }
-            if (tables.targets[id]) {
-                out += std::format("target {} {}\n", expr_at(expr), target(tables.targets[id]));
-            }
-        }
-        for (std::uint32_t id = 0; id < tables.patterns.size(); ++id) {
-            if (tables.patterns[id]) {
-                out += std::format("pattern #{} {}\n", id, target(tables.patterns[id]));
-            }
-        }
-        for (const auto& [expr, segments] : tables.paths) {
-            for (std::size_t at = 0; at < segments.size(); ++at) {
-                out += std::format("segment {} {} {} {}\n", expr_at(nex::ExprId{.index = expr}), at,
-                                   type(segments[at].type), target(segments[at].target));
-            }
-        }
-        for (const auto& [site, bound] : tables.bindings) {
-            if (const auto* stmt = std::get_if<nex::StmtId>(&site)) {
-                out += std::format("binding stmt #{}", stmt->index);
-            } else if (const auto* pattern = std::get_if<nex::PatternId>(&site)) {
-                out += std::format("binding pattern #{}", pattern->index);
-            } else if (const auto* caught = std::get_if<nex::ExprId>(&site)) {
-                out += std::format("binding catch {}", expr_at(*caught));
-            } else {
-                const auto& parameter = std::get<nex::analysis::ParameterSite>(site);
-                out += std::format("binding parameter {} of fn #{}", parameter.index,
-                                   parameter.fn.index);
-            }
-            out += std::format(" {}\n", type(bound));
-        }
+        out += dump_module(package, resolution, analysis, index);
     }
     for (const nex::analysis::Handoff& handoff : analysis.handoffs) {
         out +=

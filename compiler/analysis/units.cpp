@@ -6,16 +6,13 @@
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
-#include "support/source_map.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iterator>
 #include <optional>
 #include <set>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -85,6 +82,8 @@ private:
 
     void function(FnId fn);
     void members(const StructDecl& declaration);
+    void payloads(EnumId enumeration);
+    void signatures(const InterfaceDecl& interface);
 
     std::reference_wrapper<const Context> context_;
     ModuleId module_;
@@ -129,6 +128,36 @@ void UnitCollector::members(const StructDecl& declaration) {
     }
 }
 
+void UnitCollector::payloads(EnumId enumeration) {
+    const Context& context = context_;
+    const SyntaxTree& syntax = syntax_;
+    std::uint32_t at = 0;
+    for (const EnumCase enum_case : syntax.list(syntax.enum_decl(enumeration).cases)) {
+        const auto owner =
+            context.queries.declared(module_, SymbolKind::enum_case, enumeration, at++);
+        std::uint32_t index = 0;
+        for (const TypeId written : syntax.list(enum_case.payload)) {
+            add(written, LengthUnit::Slot::payload, owner, std::nullopt, index++);
+        }
+    }
+}
+
+void UnitCollector::signatures(const InterfaceDecl& interface) {
+    const SyntaxTree& syntax = syntax_;
+    for (const SigId sig : syntax.list(interface.sigs)) {
+        const FnSignature& signature = syntax.sig(sig).data.signature;
+        for (const Param param : syntax.list(signature.params)) {
+            add(param.type, LengthUnit::Slot::other);
+        }
+        if (signature.result) {
+            add(*signature.result, LengthUnit::Slot::other);
+        }
+        if (signature.throws) {
+            add(*signature.throws, LengthUnit::Slot::other);
+        }
+    }
+}
+
 void UnitCollector::declaration(DeclId id, const std::set<SymbolId>& late_aliases) {
     const Context& context = context_;
     const SyntaxTree& syntax = syntax_;
@@ -138,28 +167,9 @@ void UnitCollector::declaration(DeclId id, const std::set<SymbolId>& late_aliase
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         members(syntax.struct_decl(*structure));
     } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-        std::uint32_t at = 0;
-        for (const EnumCase enum_case : syntax.list(syntax.enum_decl(*enumeration).cases)) {
-            const auto owner =
-                context.queries.declared(module_, SymbolKind::enum_case, *enumeration, at++);
-            std::uint32_t index = 0;
-            for (const TypeId written : syntax.list(enum_case.payload)) {
-                add(written, LengthUnit::Slot::payload, owner, std::nullopt, index++);
-            }
-        }
+        payloads(*enumeration);
     } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
-        for (const SigId sig : syntax.list(syntax.interface_decl(*interface).sigs)) {
-            const FnSignature& signature = syntax.sig(sig).data.signature;
-            for (const Param param : syntax.list(signature.params)) {
-                add(param.type, LengthUnit::Slot::other);
-            }
-            if (signature.result) {
-                add(*signature.result, LengthUnit::Slot::other);
-            }
-            if (signature.throws) {
-                add(*signature.throws, LengthUnit::Slot::other);
-            }
-        }
+        signatures(syntax.interface_decl(*interface));
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
         add(syntax.impl_decl(*impl).type, LengthUnit::Slot::other);
         for (const MemberId member : syntax.list(syntax.impl_decl(*impl).methods)) {

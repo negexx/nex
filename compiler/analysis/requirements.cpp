@@ -44,11 +44,12 @@ struct CyclePlace {
     ModuleId module;
     Span at;
     NeedNode node;
-
-    [[nodiscard]] bool before(const CyclePlace& other) const noexcept {
-        return std::tuple{module.index, at.begin} < std::tuple{other.module.index, other.at.begin};
-    }
 };
+
+[[nodiscard]] bool comes_before(const CyclePlace& left, const CyclePlace& right) noexcept {
+    return std::tuple{left.module.index, left.at.begin} <
+           std::tuple{right.module.index, right.at.begin};
+}
 
 // The initializer of a constant, or the length of a unit; nullopt for another node.
 [[nodiscard]] std::optional<CyclePlace> cycle_place(const Context& context, NeedNode node) {
@@ -74,6 +75,21 @@ struct CyclePlace {
         .module = unit.module, .at = syntax.span(syntax.expr(*length).span), .node = node};
 }
 
+// The fields of the struct that have a default, in order.
+void add_field_defaults(const Context& context, ModuleId module, StructId structure,
+                        std::vector<NeedNode>& roots) {
+    const SyntaxTree& syntax_tree = tree(context, module);
+    for (const MemberId member : syntax_tree.list(syntax_tree.struct_decl(structure).members)) {
+        const auto* field = std::get_if<Field>(&syntax_tree.member(member).data);
+        if (field == nullptr || !field->default_value) {
+            continue;
+        }
+        if (const auto symbol = context.queries.declared(module, SymbolKind::field, member)) {
+            roots.push_back(NeedNode{.kind = NeedKind::field_default, .id = symbol->index});
+        }
+    }
+}
+
 // The module constants and the fields that have a default, in diagnostic order.
 [[nodiscard]] std::vector<NeedNode> constant_nodes(const Context& context) {
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
@@ -90,22 +106,74 @@ struct CyclePlace {
                     roots.push_back(NeedNode{.kind = NeedKind::constant, .id = symbol->index});
                 }
             } else if (const auto* structure = std::get_if<StructId>(&data)) {
-                for (const MemberId member :
-                     syntax_tree.list(syntax_tree.struct_decl(*structure).members)) {
-                    const auto* field = std::get_if<Field>(&syntax_tree.member(member).data);
-                    if (field == nullptr || !field->default_value) {
-                        continue;
-                    }
-                    if (const auto symbol =
-                            context.queries.declared(module, SymbolKind::field, member)) {
-                        roots.push_back(
-                            NeedNode{.kind = NeedKind::field_default, .id = symbol->index});
-                    }
-                }
+                add_field_defaults(context, module, *structure, roots);
             }
         }
     }
     return roots;
+}
+
+// Numbers the node and puts it on both stacks.
+void enter(NeedSearch& search, NeedNode node, std::vector<NeedNode> arcs) {
+    const auto number = static_cast<std::uint32_t>(search.nodes.size());
+    search.numbers.emplace(node, number);
+    search.nodes.push_back(node);
+    search.reached.push_back(
+        NeedSearch::Reached{.arcs = std::move(arcs), .next = 0, .lowest = number});
+    search.open.push_back(number);
+    search.path.push_back(number);
+}
+
+void lower(NeedSearch& search, std::uint32_t at, std::uint32_t to) {
+    search.reached[at].lowest = std::min(search.reached[at].lowest, to);
+}
+
+// Ends the call of the top node, whose lowest its caller takes.
+void leave(NeedSearch& search) {
+    const std::uint32_t at = search.path.back();
+    search.path.pop_back();
+    if (!search.path.empty()) {
+        lower(search, search.path.back(), search.reached[at].lowest);
+    }
+}
+
+struct CyclePlaces {
+    std::optional<CyclePlace> constant;
+    std::optional<CyclePlace> length;
+    bool holds_unit{};
+};
+
+// The first constant and the first length of a cycle in diagnostic order.
+[[nodiscard]] CyclePlaces cycle_places(const Context& context, std::span<const NeedNode> members,
+                                       bool cyclic) {
+    CyclePlaces found;
+    for (const NeedNode node : members) {
+        found.holds_unit = found.holds_unit || node.kind == NeedKind::length_unit;
+        const std::optional<CyclePlace> place = cyclic ? cycle_place(context, node) : std::nullopt;
+        if (!place) {
+            continue;
+        }
+        std::optional<CyclePlace>& first =
+            node.kind == NeedKind::constant ? found.constant : found.length;
+        if (!first || comes_before(*place, *first)) {
+            first = place;
+        }
+    }
+    return found;
+}
+
+void report_cycle(Context& context, const CyclePlaces& places) {
+    if (places.constant) {
+        const SymbolId symbol{.index = places.constant->node.id};
+        detail::report(context, places.constant->module, kNotConstant, places.constant->at,
+                       std::format("`{}` is in a cycle of constants",
+                                   names::symbol(context.resolution, symbol).name),
+                       places.holds_unit ? Placement::signature : Placement::other);
+    } else if (places.length) {
+        detail::report(context, places.length->module, kNotConstant, places.length->at,
+                       "this length is in a cycle: it needs the declaration that holds it",
+                       Placement::signature);
+    }
 }
 
 }  // namespace
@@ -135,6 +203,17 @@ void Walker::resolve_lengths() {
     require_needs(roots);
 }
 
+std::vector<NeedNode> Walker::arcs_of(NeedNode node) {
+    std::vector<NeedNode> arcs;
+    needs_.arcs(node, arcs);
+    // And what typing has shown that it needs.
+    for (auto arc = learned_.get().lower_bound({node, NeedNode{}});
+         arc != learned_.get().end() && arc->first == node; ++arc) {
+        arcs.push_back(arc->second);
+    }
+    return arcs;
+}
+
 // Tarjan's algorithm with its own stack, over arcs that are found as it goes: each component is
 // typed after what its nodes need. A component is typed while its nodes are still open, so that a
 // need that only its typing shows becomes an arc of its first node, which can join it to what is
@@ -145,74 +224,49 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
     context.early.types.clear();
     context.early.defaults.clear();
 
-    struct Reached {
-        std::vector<NeedNode> arcs;
-        std::size_t next{};
-        std::uint32_t lowest{};
-    };
-
-    std::vector<NeedNode> nodes;  // in the order reached, which numbers them
-    std::vector<Reached> reached;
-    std::map<NeedNode, std::uint32_t> numbers;
-    std::vector<std::uint32_t> open;  // Tarjan's stack, in number order
-    std::vector<std::uint32_t> path;  // the calls
-    const auto reach = [&](NeedNode node) {
-        const auto number = static_cast<std::uint32_t>(nodes.size());
-        numbers.emplace(node, number);
-        nodes.push_back(node);
-        Reached found{.arcs = {}, .lowest = number};
-        needs_.arcs(node, found.arcs);
-        // And what typing has shown that it needs.
-        for (auto arc = learned_.get().lower_bound({node, NeedNode{}});
-             arc != learned_.get().end() && arc->first == node; ++arc) {
-            found.arcs.push_back(arc->second);
-        }
-        reached.push_back(std::move(found));
-        open.push_back(number);
-        path.push_back(number);
-    };
-    const auto lower = [&](std::uint32_t at, std::uint32_t to) {
-        reached[at].lowest = std::min(reached[at].lowest, to);
-    };
+    NeedSearch search;
     for (const NeedNode root : roots) {
         if (!typed_.contains(root)) {
-            reach(root);
+            enter(search, root, arcs_of(root));
         }
-        while (!path.empty()) {
-            const std::uint32_t at = path.back();
-            if (reached[at].next < reached[at].arcs.size()) {
-                const NeedNode needed = reached[at].arcs[reached[at].next++];
+        while (!search.path.empty()) {
+            const std::uint32_t at = search.path.back();
+            NeedSearch::Reached& top = search.reached[at];
+            if (top.next < top.arcs.size()) {
+                const NeedNode needed = top.arcs[top.next++];
                 if (typed_.contains(needed)) {
                     continue;
                 }
-                if (const auto found = numbers.find(needed); found != numbers.end()) {
-                    lower(at, found->second);
+                if (const auto found = search.numbers.find(needed); found != search.numbers.end()) {
+                    lower(search, at, found->second);
                 } else {
-                    reach(needed);
+                    enter(search, needed, arcs_of(needed));
                 }
                 continue;
             }
-            if (reached[at].lowest == at) {
-                const auto first = std::ranges::lower_bound(open, at);
-                std::vector<NeedNode> members;
-                for (auto member = first; member != open.end(); ++member) {
-                    members.push_back(nodes[*member]);
-                }
-                const bool cyclic =
-                    members.size() > 1 || std::ranges::contains(reached[at].arcs, nodes[at]);
-                const std::vector<NeedNode> missed = process_component(members, cyclic);
-                if (!missed.empty()) {
-                    std::ranges::copy(missed, std::back_inserter(reached[at].arcs));
-                    continue;  // typed again once those are, or with them
-                }
-                open.erase(first, open.end());
+            if (top.lowest == at && !type_component(search, at)) {
+                continue;  // typed again once what it missed is, or with it
             }
-            path.pop_back();
-            if (!path.empty()) {
-                lower(path.back(), reached[at].lowest);
-            }
+            leave(search);
         }
     }
+}
+
+bool Walker::type_component(NeedSearch& search, std::uint32_t at) {
+    const auto first = std::ranges::lower_bound(search.open, at);
+    std::vector<NeedNode> members;
+    for (auto member = first; member != search.open.end(); ++member) {
+        members.push_back(search.nodes[*member]);
+    }
+    std::vector<NeedNode>& arcs = search.reached[at].arcs;
+    const bool cyclic = members.size() > 1 || std::ranges::contains(arcs, search.nodes[at]);
+    const std::vector<NeedNode> missed = process_component(members, cyclic);
+    if (!missed.empty()) {
+        std::ranges::copy(missed, std::back_inserter(arcs));
+        return false;
+    }
+    search.open.erase(first, search.open.end());
+    return true;
 }
 
 // R12: a cycle of constants is NX0701 once, at the initializer of the first constant on it in
@@ -228,67 +282,25 @@ std::vector<NeedNode> Walker::process_component(std::span<const NeedNode> member
     context.written.types.clear();
     context.written.defaults.clear();
     std::vector<NeedNode> missed;
-    std::optional<CyclePlace> constant;
-    std::optional<CyclePlace> length;
-    bool holds_unit = false;
-    for (const NeedNode node : members) {
-        holds_unit = holds_unit || node.kind == NeedKind::length_unit;
-        const std::optional<CyclePlace> place = cyclic ? cycle_place(context, node) : std::nullopt;
-        if (!place) {
-            continue;
-        }
-        std::optional<CyclePlace>& first = node.kind == NeedKind::constant ? constant : length;
-        if (!first || place->before(*first)) {
-            first = place;
-        }
-    }
-    const bool broken = constant || length;
+    const CyclePlaces places = cycle_places(context, members, cyclic);
+    const bool broken = places.constant || places.length;
     // A read of one of a cycle by another shows no need that is not known.
     std::set<NeedNode> cycle;
     if (cyclic) {
         cycle.insert(members.begin(), members.end());
     }
-    if (constant) {
-        const SymbolId symbol{.index = constant->node.id};
-        detail::report(context, constant->module, kNotConstant, constant->at,
-                       std::format("`{}` is in a cycle of constants",
-                                   names::symbol(context.resolution, symbol).name),
-                       holds_unit ? Placement::signature : Placement::other);
-    } else if (length) {
-        detail::report(context, length->module, kNotConstant, length->at,
-                       "this length is in a cycle: it needs the declaration that holds it",
-                       Placement::signature);
-    }
+    report_cycle(context, places);
     if (broken) {
-        // The others of the cycle see the annotations, and no type where there is none.
-        for (const NeedNode node : members) {
-            const SymbolId symbol{.index = node.id};
-            const auto site =
-                node.kind == NeedKind::constant ? constant_site(context, symbol) : std::nullopt;
-            if (site) {
-                context.declared.symbols[symbol.index] =
-                    site->annotation ? type_of_written(context, site->module, *site->annotation,
-                                                       Placement::other)
-                                     : of(TypeKind::error);
-                note_missed(node, cycle, missed);
-            }
-        }
+        declare_broken(members, cycle, missed);
     }
     // The lengths first, whose types the others are checked against.
     for (const NeedKind kind :
          {NeedKind::length_unit, NeedKind::constant, NeedKind::field_default}) {
         for (const NeedNode node : members) {
-            if (node.kind != kind) {
-                continue;
+            if (node.kind == kind) {
+                type_node(node, !broken);
+                note_missed(node, cycle, missed);
             }
-            if (kind == NeedKind::length_unit) {
-                resolve_unit(context, context.units[node.id]);
-            } else if (kind == NeedKind::constant) {
-                check_constant(SymbolId{.index = node.id}, !broken);
-            } else if (const auto site = default_site(context, SymbolId{.index = node.id})) {
-                check_field_default(site->module, site->member, site->value);
-            }
-            note_missed(node, cycle, missed);
         }
     }
     if (missed.empty()) {
@@ -298,6 +310,35 @@ std::vector<NeedNode> Walker::process_component(std::span<const NeedNode> member
         missed_ = true;  // and the try is dropped, with all that it reported
     }
     return missed;
+}
+
+void Walker::declare_broken(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
+                            std::vector<NeedNode>& missed) {
+    Context& context = context_;
+    // The others of the cycle see the annotations, and no type where there is none.
+    for (const NeedNode node : members) {
+        const SymbolId symbol{.index = node.id};
+        const auto site =
+            node.kind == NeedKind::constant ? constant_site(context, symbol) : std::nullopt;
+        if (site) {
+            context.declared.symbols[symbol.index] =
+                site->annotation
+                    ? type_of_written(context, site->module, *site->annotation, Placement::other)
+                    : of(TypeKind::error);
+            note_missed(node, cycle, missed);
+        }
+    }
+}
+
+void Walker::type_node(NeedNode node, bool evaluated) {
+    Context& context = context_;
+    if (node.kind == NeedKind::length_unit) {
+        resolve_unit(context, context.units[node.id]);
+    } else if (node.kind == NeedKind::constant) {
+        check_constant(SymbolId{.index = node.id}, evaluated);
+    } else if (const auto site = default_site(context, SymbolId{.index = node.id})) {
+        check_field_default(site->module, site->member, site->value);
+    }
 }
 
 void Walker::finish_nodes(std::span<const NeedNode> members) {
@@ -481,7 +522,7 @@ bool Walker::awaits_lengths(const StmtWork& work, TypeId written) {
 }
 
 void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asserted) {
-    Context& context = context_;
+    const Context& context = context_;
     const std::size_t reports = context.reports.size();
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),

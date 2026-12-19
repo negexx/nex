@@ -53,6 +53,14 @@ private:
     // Puts the matrices that the rows of a matrix are split into on the stack; false past the
     // limit.
     [[nodiscard]] bool split(const std::vector<std::uint32_t>& rows);
+    // The payload values of each case of the enum of the first column, where there is a row for
+    // every case; else empty.
+    [[nodiscard]] std::vector<std::optional<std::uint32_t>>
+    arities(const std::vector<std::uint32_t>& rows) const;
+    // Puts what follows a wildcard of the first column in every matrix; false past the limit.
+    [[nodiscard]] bool place_wildcard(std::vector<Matrix>& into,
+                                      const std::vector<std::optional<std::uint32_t>>& arity,
+                                      Row rest);
 
     static void add(Matrix& into, Row row, bool wild) {
         if (row && !wild) {
@@ -147,9 +155,8 @@ Coverage Search::run(const std::vector<std::uint32_t>& arms) {
     return Coverage::complete;
 }
 
-// Where every case of the enum of the first column is named, there is one matrix for each case.
-// Else a case is missing, and only the rows with a wildcard there can cover it.
-bool Search::split(const std::vector<std::uint32_t>& rows) {
+std::vector<std::optional<std::uint32_t>>
+Search::arities(const std::vector<std::uint32_t>& rows) const {
     std::uint32_t total = 0;
     std::size_t naming = 0;
     for (const std::uint32_t row : rows) {
@@ -159,47 +166,59 @@ bool Search::split(const std::vector<std::uint32_t>& rows) {
             ++naming;
         }
     }
-    // The payload values of each case that is named: only where there is a row for every case.
-    std::vector<std::optional<std::uint32_t>> arity;
-    bool complete = total != 0 && naming >= total;
-    if (complete) {
-        arity.resize(total);
-        std::uint32_t named = 0;
-        for (const std::uint32_t row : rows) {
-            const std::optional<std::uint32_t> shape = head(row);
-            if (!shape || !shapes_[*shape].constructor) {
-                continue;
-            }
-            std::optional<std::uint32_t>& values = arity[*shapes_[*shape].constructor];
-            if (!values) {
-                values = static_cast<std::uint32_t>(shapes_[*shape].payload.size());
-                ++named;
-            }
-        }
-        complete = named == total;
+    if (total == 0 || naming < total) {
+        return {};
     }
-
-    std::vector<Matrix> split_into(complete ? total : 1);
+    std::vector<std::optional<std::uint32_t>> arity(total);
+    std::uint32_t named = 0;
     for (const std::uint32_t row : rows) {
         const std::optional<std::uint32_t> shape = head(row);
-        if (shape && shapes_[*shape].constructor) {
-            if (complete &&
-                !place(split_into[*shapes_[*shape].constructor], payload(*shape, 0, tail(row)))) {
-                return false;
-            }
+        const std::optional<std::uint32_t> constructor =
+            shape ? shapes_[*shape].constructor : std::nullopt;
+        if (!shape || !constructor) {
             continue;
         }
-        const Row rest = tail(row);
-        if (!complete) {
-            if (!place(split_into.front(), rest)) {
-                return false;
-            }
-            continue;
+        std::optional<std::uint32_t>& values = arity[*constructor];
+        if (!values) {
+            values = static_cast<std::uint32_t>(shapes_[*shape].payload.size());
+            ++named;
         }
-        for (std::uint32_t at = 0; at < total; ++at) {
-            if (!place(split_into[at], wildcards(arity[at].value_or(0), rest))) {
+    }
+    if (named != total) {
+        arity.clear();
+    }
+    return arity;
+}
+
+bool Search::place_wildcard(std::vector<Matrix>& into,
+                            const std::vector<std::optional<std::uint32_t>>& arity, Row rest) {
+    if (arity.empty()) {
+        return place(into.front(), rest);
+    }
+    for (std::size_t at = 0; at < arity.size(); ++at) {
+        if (!place(into[at], wildcards(arity[at].value_or(0), rest))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Where every case of the enum of the first column is named, there is one matrix for each case.
+// Else a case is missing, and only the rows with a wildcard there can cover it.
+bool Search::split(const std::vector<std::uint32_t>& rows) {
+    const std::vector<std::optional<std::uint32_t>> arity = arities(rows);
+    std::vector<Matrix> split_into(arity.empty() ? 1 : arity.size());
+    for (const std::uint32_t row : rows) {
+        const std::optional<std::uint32_t> shape = head(row);
+        const std::optional<std::uint32_t> constructor =
+            shape ? shapes_[*shape].constructor : std::nullopt;
+        if (!shape || !constructor) {
+            if (!place_wildcard(split_into, arity, tail(row))) {
                 return false;
             }
+        } else if (!arity.empty() &&
+                   !place(split_into[*constructor], payload(*shape, 0, tail(row)))) {
+            return false;
         }
     }
     for (Matrix& each : split_into | std::views::reverse) {

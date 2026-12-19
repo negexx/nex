@@ -456,7 +456,9 @@ void Walker::statement(const StmtWork& work, const Return& value) {
     const Span at = syntax().span(syntax().stmt(work.stmt).span);
     const bool none = kind_of(body_.result) == TypeKind::void_type;
     if (work.step != 0) {
-        require_at(*value.value, body_.result, ViewSite::value, at, kBadReturn);
+        if (value.value) {  // only a value is waited for
+            require_at(*value.value, body_.result, ViewSite::value, at, kBadReturn);
+        }
         return;
     }
     std::optional<TypeRef> refused;  // what the value is asked for, where it is not returned

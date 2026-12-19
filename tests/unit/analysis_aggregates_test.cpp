@@ -4,11 +4,11 @@
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <cstddef>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -47,6 +47,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
 
 [[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
     std::vector<HandoffReason> all;
+    all.reserve(typed.analysis.handoffs.size());
     for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
         all.push_back(handoff.reason);
     }
@@ -187,11 +188,11 @@ TEST(AnalysisAggregates, ACaseThroughAnAliasHasItsArguments) {
 }
 
 TEST(AnalysisAggregates, StructLiterals) {
-    constexpr std::string_view declarations{"struct Point { x: u8, y: u8 }\n"
-                                            "struct Named { p: Point, n: u8 = 1 }\n"
-                                            "enum E { bad }\n"
-                                            "type P = Point\n"
-                                            "fn byte() -> u8 { return 0 }\n"};
+    constexpr std::string_view kDeclarations{"struct Point { x: u8, y: u8 }\n"
+                                             "struct Named { p: Point, n: u8 = 1 }\n"
+                                             "enum E { bad }\n"
+                                             "type P = Point\n"
+                                             "fn byte() -> u8 { return 0 }\n"};
     expect_rows(
         {
             {.statements = "_ = Point { y: 2, x: 1 }", .code = ""},
@@ -207,7 +208,7 @@ TEST(AnalysisAggregates, StructLiterals) {
             {.statements = "_ = Point { x: 1, z: .bad, y: 2 }", .code = "NX0407"},
             {.statements = "_ = Point { x: 1, y: 256 }", .code = "NX0403"},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisAggregates, AFieldDefaultIsCheckedAgainstItsField) {
@@ -235,17 +236,17 @@ TEST(AnalysisAggregates, AMethodSeesSelf) {
 }
 
 TEST(AnalysisAggregates, MethodsAndStaticFunctionsAreCalled) {
-    constexpr std::string_view declarations{"struct S {\n"
-                                            "    n: u8\n"
-                                            "    static fn make() -> S { return S { n: 1 } }\n"
-                                            "    fn twice(x: u8) -> u8 { return x }\n"
-                                            "}\n"
-                                            "enum E { bad }\n"
-                                            "interface Show { fn show() -> u8 }\n"
-                                            "impl Show for E {\n"
-                                            "    fn show() -> u8 { return 0 }\n"
-                                            "}\n"
-                                            "type T = S\n"};
+    constexpr std::string_view kDeclarations{"struct S {\n"
+                                             "    n: u8\n"
+                                             "    static fn make() -> S { return S { n: 1 } }\n"
+                                             "    fn twice(x: u8) -> u8 { return x }\n"
+                                             "}\n"
+                                             "enum E { bad }\n"
+                                             "interface Show { fn show() -> u8 }\n"
+                                             "impl Show for E {\n"
+                                             "    fn show() -> u8 { return 0 }\n"
+                                             "}\n"
+                                             "type T = S\n"};
     expect_rows(
         {
             {.statements = "let n: u8 = S.make().twice(1)", .code = ""},
@@ -261,12 +262,12 @@ TEST(AnalysisAggregates, MethodsAndStaticFunctionsAreCalled) {
             {.statements = "_ = S.make().twice", .code = "NX0401"},
             {.statements = "_ = S.make().n(1)", .code = "NX0401"},
         },
-        declarations);
+        kDeclarations);
 }
 
 // A receiver that name resolution does not know the type of: the checker looks the member up.
 TEST(AnalysisAggregates, MembersOfAValueThatNamesDoNotKnow) {
-    constexpr std::string_view declarations{"fn byte() -> u8 { return 0 }\n"};
+    constexpr std::string_view kDeclarations{"fn byte() -> u8 { return 0 }\n"};
     expect_rows(
         {
             {.statements = "let s = \"ab\"\n_ = s.len + 1", .code = ""},
@@ -281,7 +282,7 @@ TEST(AnalysisAggregates, MembersOfAValueThatNamesDoNotKnow) {
             {.statements = "_ = u32.max()", .code = "NX0301"},
             {.statements = "let a = 1 == 2\n_ = a.len", .code = "NX0301"},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisAggregates, BuiltinMembersHaveTheirTypes) {
@@ -330,32 +331,42 @@ TEST(AnalysisAggregates, TheLengthOfAViewIsAUsize) {
 }
 
 TEST(AnalysisAggregates, TheTestContextIsChecked) {
-    constexpr std::string_view head{"enum E { bad }\n"
-                                    "fn byte() -> u8 { return 0 }\n"
-                                    "fn fallible() -> u8 throws(E) { return 0 }\n"
-                                    "test \"t\" {\n"};
-    const auto errors_of = [head](std::string_view statement) {
-        return type_errors(std::format("{}    {}\n}}\n", head, statement));
+    constexpr std::string_view kHead{"enum E { bad }\n"
+                                     "fn byte() -> u8 { return 0 }\n"
+                                     "fn fallible() -> u8 throws(E) { return 0 }\n"
+                                     "test \"t\" {\n"};
+
+    // Each statement and the code that is reported for it; none where that is empty.
+    struct Statement {
+        std::string_view text;
+        std::string_view code;
     };
-    const std::vector<Reported> none;
-    const auto one = [](std::string code) {
-        return std::vector<Reported>{{.code = std::move(code), .module = "main", .line = 5}};
+
+    constexpr std::array kStatements{
+        Statement{.text = "expect.equal(byte(), 1)", .code = ""},
+        Statement{.text = "expect.equal(1, byte())", .code = ""},
+        Statement{.text = "expect.equal(1, 2)", .code = ""},
+        Statement{.text = "expect.equal(true, byte() == 0)", .code = ""},
+        Statement{.text = "expect.error(fallible(), .bad)", .code = ""},
+        Statement{.text = R"(expect.equal("a", "a"))", .code = "NX0401"},
+        Statement{.text = "expect.equal(byte(), true)", .code = "NX0401"},
+        Statement{.text = "expect.equal(byte(), 256)", .code = "NX0403"},
+        Statement{.text = "expect.equal(1)", .code = "NX0401"},
+        Statement{.text = "expect.error(byte(), .bad)", .code = "NX0401"},
+        Statement{.text = "expect.error(fallible(), 1)", .code = "NX0401"},
+        Statement{.text = "expect.error(fallible(), .nope)", .code = "NX0301"},
+        Statement{.text = "expect.error(fallible())", .code = "NX0401"},
+        Statement{.text = "_ = expect", .code = "NX0401"},
+        Statement{.text = "_ = expect.equal", .code = "NX0401"},
     };
-    EXPECT_EQ(errors_of("expect.equal(byte(), 1)"), none);
-    EXPECT_EQ(errors_of("expect.equal(1, byte())"), none);
-    EXPECT_EQ(errors_of("expect.equal(1, 2)"), none);
-    EXPECT_EQ(errors_of("expect.equal(true, byte() == 0)"), none);
-    EXPECT_EQ(errors_of("expect.error(fallible(), .bad)"), none);
-    EXPECT_EQ(errors_of("expect.equal(\"a\", \"a\")"), one("NX0401"));
-    EXPECT_EQ(errors_of("expect.equal(byte(), true)"), one("NX0401"));
-    EXPECT_EQ(errors_of("expect.equal(byte(), 256)"), one("NX0403"));
-    EXPECT_EQ(errors_of("expect.equal(1)"), one("NX0401"));
-    EXPECT_EQ(errors_of("expect.error(byte(), .bad)"), one("NX0401"));
-    EXPECT_EQ(errors_of("expect.error(fallible(), 1)"), one("NX0401"));
-    EXPECT_EQ(errors_of("expect.error(fallible(), .nope)"), one("NX0301"));
-    EXPECT_EQ(errors_of("expect.error(fallible())"), one("NX0401"));
-    EXPECT_EQ(errors_of("_ = expect"), one("NX0401"));
-    EXPECT_EQ(errors_of("_ = expect.equal"), one("NX0401"));
+    for (const auto& [text, code] : kStatements) {
+        SCOPED_TRACE(text);
+        std::vector<Reported> expected;
+        if (!code.empty()) {
+            expected.push_back({.code = std::string{code}, .module = "main", .line = 5});
+        }
+        EXPECT_EQ(type_errors(std::format("{}    {}\n}}\n", kHead, text)), expected);
+    }
 }
 
 TEST(AnalysisAggregates, PathSegmentsAreRecorded) {
@@ -369,9 +380,9 @@ TEST(AnalysisAggregates, PathSegmentsAreRecorded) {
     ASSERT_EQ(paths.size(), 1U);
     const std::vector<nex::analysis::SegmentInfo>& segments = paths.begin()->second;
     ASSERT_EQ(segments.size(), 2U);
-    ASSERT_TRUE(segments[0].target && segments[1].target);
-    EXPECT_EQ(segments[0].target->kind, TargetKind::binding);
-    EXPECT_EQ(segments[1].target->kind, TargetKind::field);
+    const auto kind_of_target = [](const nex::analysis::Target& target) { return target.kind; };
+    EXPECT_EQ(segments[0].target.transform(kind_of_target), TargetKind::binding);
+    EXPECT_EQ(segments[1].target.transform(kind_of_target), TargetKind::field);
     EXPECT_EQ(typed.analysis.types.spell(segments[1].type, typed.checked.resolution), "u8");
 }
 

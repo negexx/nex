@@ -1,6 +1,7 @@
 // Required constants, compile-time assertions, array lengths and constant indexes (spec,
 // Constants; R12, R15, D3, D4 and D9).
 #include "analysis_fixture.hpp"
+#include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -506,10 +507,11 @@ void expect_in_every_order(
     const std::vector<std::string_view>& declarations, std::string_view tail,
     const std::function<std::vector<Reported>(std::span<const std::string_view>)>& expected) {
     std::vector<std::size_t> order(declarations.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    do {
+    std::ranges::iota(order, std::size_t{0});
+    for (bool more = true; more; more = std::ranges::next_permutation(order).found) {
         std::vector<std::string_view> lines;
         std::string text;
+        lines.reserve(order.size());
         for (const std::size_t at : order) {
             lines.push_back(declarations[at]);
             text += declarations[at];
@@ -518,7 +520,7 @@ void expect_in_every_order(
         text += tail;
         SCOPED_TRACE(text);
         ASSERT_EQ(type_errors(text), expected(lines));
-    } while (std::ranges::next_permutation(order).found);
+    }
 }
 
 // The line of the declaration that begins so, from 1.
@@ -652,19 +654,22 @@ TEST(AnalysisConstants, ALeadingDotCaseReachesItsLength) {
     struct Form {
         std::string_view element;  // the constant that is inferred from another element
         std::string_view wrong;    // the same with a payload of the wrong length
-        std::string_view extra{};  // a declaration that it names
+        std::string_view extra;    // a declaration that it names
     };
 
     const std::vector<Form> forms{
         {.element = "const k = [E.zero, .one([0, 0])]",
-         .wrong = "const k = [E.zero, .one([0, 0, 0])]"},
+         .wrong = "const k = [E.zero, .one([0, 0, 0])]",
+         .extra = {}},
         {.element = "const k = [.one([0, 0]), E.zero]",
-         .wrong = "const k = [.one([0, 0, 0]), E.zero]"},
+         .wrong = "const k = [.one([0, 0, 0]), E.zero]",
+         .extra = {}},
         {.element = "const k = [..z, .one([0, 0])]",
          .wrong = "const k = [..z, .one([0, 0, 0])]",
          .extra = "const z = [E.zero]"},
         {.element = "const k = [Option.some(E.zero), .some(.one([0, 0]))]",
-         .wrong = "const k = [Option.some(E.zero), .some(.one([0, 0, 0]))]"},
+         .wrong = "const k = [Option.some(E.zero), .some(.one([0, 0, 0]))]",
+         .extra = {}},
     };
     for (const Form& form : forms) {
         std::vector<std::string_view> valid{"struct S { a: [u8; k.len] }",

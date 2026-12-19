@@ -2,13 +2,11 @@
 // parameters stay near linear in work and the scopes of a type are not copied for each method.
 // Slow. It has a time limit, as the earlier depth tests of the names do, but the assertions bound
 // the work that the lookups did and not the time.
-#include "names_fixture.hpp"
 #include "names_generic_work.hpp"
 
 #include <gtest/gtest.h>
 
 #include <cstddef>
-#include <format>
 #include <string>
 
 namespace {

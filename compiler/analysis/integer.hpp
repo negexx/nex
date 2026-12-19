@@ -37,6 +37,9 @@ private:
     // The 32-bit limbs of a magnitude, the least significant first, with no zero limb at the end.
     using Magnitude = std::vector<std::uint32_t>;
 
+    // The magnitude, where it fits 64 bits.
+    [[nodiscard]] std::optional<std::uint64_t> magnitude() const noexcept;
+
     // Trims the magnitude; zero is not negative. nullopt: over kMaxIntegerBits bits.
     [[nodiscard]] static std::optional<ExactInteger> make(Magnitude magnitude, bool negative);
 

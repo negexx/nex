@@ -16,16 +16,19 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -222,12 +225,34 @@ bool Evaluator::is_wide(ValueId value) {
     return wide_.at(value.index);
 }
 
+bool Evaluator::fits_itself(const FitKey& key, std::vector<FitKey>& parts) const {
+    const Context& context = context_;
+    const auto [at, wanted, spliced] = key;
+    const TypeData& data = context.result.types.get(wanted);
+    const Value& held = get(ValueId{.index = at});
+    if (const auto* elements = std::get_if<Elements>(&held)) {
+        if (spliced || (data.kind == TypeKind::array && !data.arguments.empty())) {
+            const TypeRef element = spliced ? wanted : data.arguments.front();
+            for (const Part& part : elements->parts) {
+                parts.emplace_back(part.value.index, element, part.spread);
+            }
+        }
+    } else if (const auto* integer = std::get_if<ExactInteger>(&held)) {
+        return !is_integer(data.kind) || integer_fits(*integer, data.kind);
+    } else if (const auto* number = std::get_if<double>(&held)) {
+        return data.kind != TypeKind::f32 || !std::isinf(to_single(*number));
+    } else if (const auto* enum_case = std::get_if<Case>(&held);
+               enum_case != nullptr && data.kind == TypeKind::option && !data.arguments.empty() &&
+               !enum_case->payload.empty()) {
+        parts.emplace_back(enum_case->payload.front().index, data.arguments.front(), false);
+    }
+    return true;
+}
+
 // Constants are used often and arrays share their spread parts, so what fits is kept: each value is
 // looked at once for each type. A spliced value is a spread array, which is asked about the type of
 // its elements, so that one part of many arrays is looked at once.
 bool Evaluator::fits(ValueId value, TypeRef type) {
-    const Context& context = context_;
-    const TypeTable& types = context.result.types;
     std::vector<FitKey> stack{{value.index, type, false}};
     std::vector<FitKey> seen;  // added to fits_ on the way
     bool all = true;
@@ -240,26 +265,7 @@ bool Evaluator::fits(ValueId value, TypeRef type) {
             continue;
         }
         seen.push_back(key);
-        const auto [at, wanted, spliced] = key;
-        const TypeData& data = types.get(wanted);
-        const Value& held = get(ValueId{.index = at});
-        if (const auto* elements = std::get_if<Elements>(&held)) {
-            if (spliced || (data.kind == TypeKind::array && !data.arguments.empty())) {
-                const TypeRef element = spliced ? wanted : data.arguments.front();
-                for (const Part& part : elements->parts) {
-                    stack.emplace_back(part.value.index, element, part.spread);
-                }
-            }
-        } else if (const auto* integer = std::get_if<ExactInteger>(&held)) {
-            all = !is_integer(data.kind) || integer_fits(*integer, data.kind);
-        } else if (const auto* number = std::get_if<double>(&held)) {
-            all = data.kind != TypeKind::f32 || !std::isinf(to_single(*number));
-        } else if (const auto* enum_case = std::get_if<Case>(&held)) {
-            if (data.kind == TypeKind::option && !data.arguments.empty() &&
-                !enum_case->payload.empty()) {
-                stack.emplace_back(enum_case->payload.front().index, data.arguments.front(), false);
-            }
-        }
+        all = fits_itself(key, stack);
     }
     if (!all) {
         // What was on the way may hold what does not fit, or not: it is looked at again.
@@ -433,57 +439,61 @@ void Evaluator::short_circuit(const Frame& frame, const Binary& node) {
 // NX0701 where the expression is no constant form. What has no type is reported already, or
 // handed off.
 void Evaluator::check_form(names::ModuleId module, ExprId root) {
-    const Context& context = context_;
-    const SyntaxTree& tree_of = syntax(module);
-    const ModuleTypes& tables = context.result.modules[module.index];
     std::vector<ExprId> stack{root};
     while (!stack.empty()) {
         const ExprId expr = stack.back();
         stack.pop_back();
-        const ExprData& data = tree_of.expr(expr).data;
-        const std::optional<Target>& target = tables.targets[expr.index];
-        bool constant = true;
-        if (const auto* paren = std::get_if<Paren>(&data)) {
-            stack.push_back(paren->inner);
-        } else if (const auto* negation = std::get_if<Unary>(&data)) {
-            stack.push_back(negation->operand);
-        } else if (const auto* operation = std::get_if<Binary>(&data)) {
-            stack.push_back(operation->lhs);
-            stack.push_back(operation->rhs);
-        } else if (std::holds_alternative<PathExpr>(data)) {
-            const auto found = tables.paths.find(expr.index);
-            constant = found == tables.paths.end() || is_constant_path(found->second);
-        } else if (const auto* access = std::get_if<Member>(&data)) {
-            constant = !target || is_constant_member(*target);
-            stack.push_back(access->base);
-        } else if (const auto* called = std::get_if<Call>(&data)) {
-            constant = !target || target->kind == TargetKind::conversion ||
-                       target->kind == TargetKind::enum_case;
-            std::ranges::copy(tree_of.list(called->args), std::back_inserter(stack));
-        } else if (const auto* list = std::get_if<ArrayLiteral>(&data)) {
-            for (const ArrayElement element : tree_of.list(list->elements)) {
-                stack.push_back(element.value);
-            }
-        } else if (const auto* fields = std::get_if<StructLiteral>(&data)) {
-            for (const FieldInit field : tree_of.list(fields->fields)) {
-                stack.push_back(field.value);
-            }
-        } else if (const auto* index = std::get_if<Index>(&data)) {
-            constant = !index->subscript.is_range && index->subscript.lower.has_value();
-            stack.push_back(index->base);
-            if (constant) {
-                stack.push_back(*index->subscript.lower);
-            }
-        } else {
-            constant = std::holds_alternative<Literal>(data) ||
-                       std::holds_alternative<ContextCase>(data) ||
-                       std::holds_alternative<ErrorExpr>(data);
-        }
-        if (!constant) {
+        if (!is_constant_form(module, expr, stack)) {
             not_constant();
             return;
         }
     }
+}
+
+bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
+                                 std::vector<ExprId>& parts) const {
+    const Context& context = context_;
+    const SyntaxTree& tree_of = syntax(module);
+    const ModuleTypes& tables = context.result.modules[module.index];
+    const ExprData& data = tree_of.expr(expr).data;
+    const std::optional<Target>& target = tables.targets[expr.index];
+    if (const auto* paren = std::get_if<Paren>(&data)) {
+        parts.push_back(paren->inner);
+    } else if (const auto* negation = std::get_if<Unary>(&data)) {
+        parts.push_back(negation->operand);
+    } else if (const auto* operation = std::get_if<Binary>(&data)) {
+        parts.push_back(operation->lhs);
+        parts.push_back(operation->rhs);
+    } else if (std::holds_alternative<PathExpr>(data)) {
+        const auto found = tables.paths.find(expr.index);
+        return found == tables.paths.end() || is_constant_path(found->second);
+    } else if (const auto* access = std::get_if<Member>(&data)) {
+        parts.push_back(access->base);
+        return !target || is_constant_member(*target);
+    } else if (const auto* called = std::get_if<Call>(&data)) {
+        std::ranges::copy(tree_of.list(called->args), std::back_inserter(parts));
+        return !target || target->kind == TargetKind::conversion ||
+               target->kind == TargetKind::enum_case;
+    } else if (const auto* list = std::get_if<ArrayLiteral>(&data)) {
+        for (const ArrayElement element : tree_of.list(list->elements)) {
+            parts.push_back(element.value);
+        }
+    } else if (const auto* fields = std::get_if<StructLiteral>(&data)) {
+        for (const FieldInit field : tree_of.list(fields->fields)) {
+            parts.push_back(field.value);
+        }
+    } else if (const auto* index = std::get_if<Index>(&data)) {
+        parts.push_back(index->base);
+        const Subscript& subscript = index->subscript;
+        if (subscript.is_range || !subscript.lower) {
+            return false;
+        }
+        parts.push_back(*subscript.lower);
+    } else {
+        return std::holds_alternative<Literal>(data) || std::holds_alternative<ContextCase>(data) ||
+               std::holds_alternative<ErrorExpr>(data);
+    }
+    return true;
 }
 
 // A case, or a constant and its members.
@@ -493,8 +503,9 @@ bool Evaluator::is_constant_path(const std::vector<SegmentInfo>& segments) const
     if (head == segments.end()) {
         return true;  // reported by typing
     }
-    const Target& value = *head->target;
-    if (value.kind != TargetKind::enum_case && value.symbol && !names_constant(*value.symbol)) {
+    const std::optional<Target>& value = head->target;
+    if (value && value->kind != TargetKind::enum_case && value->symbol &&
+        !names_constant(*value->symbol)) {
         return false;
     }
     return std::all_of(std::next(head), segments.end(), [](const SegmentInfo& segment) {
@@ -585,12 +596,13 @@ void Evaluator::path(const Frame& frame) {
     const std::vector<SegmentInfo>& segments = found->second;
     const auto head = std::ranges::find_if(
         segments, [](const SegmentInfo& segment) { return segment.target.has_value(); });
-    if (head == segments.end()) {
+    const std::optional<Target> named = head == segments.end() ? std::nullopt : head->target;
+    if (!named) {
         fail();
         return;
     }
     if (frame.step == 0) {
-        if (const std::optional<ValueId> value = named_value(*head->target)) {
+        if (const std::optional<ValueId> value = named_value(*named)) {
             results_.push_back(*value);
             frames_.back().step = 1;
         }
@@ -676,7 +688,10 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
     const Field* declared = named.module && member != nullptr
                                 ? std::get_if<Field>(&syntax(*named.module).member(*member).data)
                                 : nullptr;
-    if (slot.state == State::done || declared == nullptr || !declared->default_value) {
+    const std::optional<names::ModuleId> home = named.module;
+    const std::optional<ExprId> initial =
+        declared != nullptr ? declared->default_value : std::nullopt;
+    if (slot.state == State::done || !home || !initial) {
         if (!slot.value) {
             fail();
         }
@@ -685,8 +700,7 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
     Context& writable = context_;
     writable.written.defaults.push_back(field);
     slots_[field.index].state = State::evaluating;
-    frames_.push_back(
-        Frame{.module = *named.module, .expr = *declared->default_value, .field = field});
+    frames_.push_back(Frame{.module = *home, .expr = *initial, .field = field});
     return std::nullopt;
 }
 
@@ -713,8 +727,10 @@ void Evaluator::context_case(const Frame& frame) {
 // constant.
 void Evaluator::call(const Frame& frame, const Call& node) {
     const std::optional<Target> target = target_of(frame);
-    if (!target || (target->kind != TargetKind::conversion &&
-                    (target->kind != TargetKind::enum_case || !target->symbol))) {
+    const bool conversion = target && target->kind == TargetKind::conversion;
+    const std::optional<names::SymbolId> named_case =
+        target && target->kind == TargetKind::enum_case ? target->symbol : std::nullopt;
+    if (!conversion && !named_case) {
         not_constant();
         return;
     }
@@ -723,7 +739,7 @@ void Evaluator::call(const Frame& frame, const Call& node) {
         await(arguments);
         return;
     }
-    if (target->kind == TargetKind::conversion) {
+    if (conversion) {
         if (arguments.size() == 1) {
             finish(frame, results_.back(), 1);
         } else {
@@ -732,7 +748,7 @@ void Evaluator::call(const Frame& frame, const Call& node) {
         return;
     }
     const auto first = results_.end() - static_cast<std::ptrdiff_t>(arguments.size());
-    finish(frame, Value{Case{.symbol = *target->symbol, .payload = {first, results_.end()}}},
+    finish(frame, Value{Case{.symbol = *named_case, .payload = {first, results_.end()}}},
            arguments.size());
 }
 
@@ -903,7 +919,9 @@ TypeKind Evaluator::kind_of(TypeRef type) const noexcept {
 
 TypeRef Evaluator::type_of(const Frame& frame) const noexcept {
     const Context& context = context_;
-    return context.result.modules[frame.module.index].expressions[frame.expr.index]->type;
+    const std::optional<ExprInfo>& info =
+        context.result.modules[frame.module.index].expressions[frame.expr.index];
+    return info ? info->type : TypeRef{};
 }
 
 std::optional<Target> Evaluator::target_of(const Frame& frame) const noexcept {

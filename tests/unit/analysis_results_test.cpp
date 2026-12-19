@@ -3,6 +3,7 @@
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
@@ -63,6 +64,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
 
 [[nodiscard]] std::vector<HandoffReason> handoffs(const Typed& typed) {
     std::vector<HandoffReason> all;
+    all.reserve(typed.analysis.handoffs.size());
     for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
         all.push_back(handoff.reason);
     }

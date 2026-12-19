@@ -60,9 +60,9 @@ struct Body {
     names::ModuleId module;
     TypeRef result;                    // what return takes: void in a test and a constant
     std::optional<TypeRef> self_type;  // of the receiver, in a method that has one
-    std::optional<TypeRef> thrown{};   // E of throws(E)
+    std::optional<TypeRef> thrown = std::nullopt;  // E of throws(E)
     // The error that ? returns with: E of throws(E), or of a Result that is written as the result.
-    std::optional<TypeRef> propagated{};
+    std::optional<TypeRef> propagated = std::nullopt;
     BodyKind kind{BodyKind::function};
 };
 
@@ -278,6 +278,7 @@ struct SolutionKey {
 
 // The inference of one call. The arguments that have no type of their own are typed one at a time,
 // so that each is asked for what the ones before it have fixed.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Inference {
     std::reference_wrapper<const GenericSignature> signature;
     bool substituted{};                  // as for Callee
@@ -306,21 +307,22 @@ struct Callee {
     // so that a call costs no more for a long list.
     std::span<const TypeRef> params;
     // Of a declared function or method, the access modes of its parameters.
-    std::span<const AccessMode> modes{};
+    std::span<const AccessMode> modes;
     TypeRef result;  // Result<T, E> for a function that throws
     // The generic parameters of the receiver's type are not substituted: a parameter that mentions
     // one is handed off.
     bool substituted{};
     // Set for a generic function or method, whose params and result are as declared.
-    std::optional<std::reference_wrapper<const GenericSignature>> generic{};
-
-    [[nodiscard]] std::size_t arity() const noexcept {
-        if (form == CallForm::parameters) {
-            return params.size();
-        }
-        return form == CallForm::expect_equal || form == CallForm::expect_error ? 2 : 1;
-    }
+    std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
 };
+
+// The number of arguments that the callee takes.
+[[nodiscard]] inline std::size_t arity_of(const Callee& callee) noexcept {
+    if (callee.form == CallForm::parameters) {
+        return callee.params.size();
+    }
+    return callee.form == CallForm::expect_equal || callee.form == CallForm::expect_error ? 2 : 1;
+}
 
 // A field or an instance method that a type holds. The type of a method is what a call of it gives,
 // Result<T, E> for one that throws.
@@ -343,6 +345,21 @@ struct CaseUse {
 struct BuiltinSignature {
     std::vector<TypeRef> params;
     TypeRef result;
+};
+
+// Tarjan's stacks over the graph of needs: the nodes in the order reached, which numbers them.
+struct NeedSearch {
+    struct Reached {
+        std::vector<NeedNode> arcs;
+        std::size_t next{};
+        std::uint32_t lowest{};
+    };
+
+    std::vector<NeedNode> nodes;
+    std::vector<Reached> reached;
+    std::map<NeedNode, std::uint32_t> numbers;
+    std::vector<std::uint32_t> open;  // Tarjan's stack, in number order
+    std::vector<std::uint32_t> path;  // the calls
 };
 
 class Walker {
@@ -431,8 +448,18 @@ private:
                      std::vector<NeedNode>& missed);
     // Types and evaluates what the nodes need, and they, where no one has yet.
     void require_needs(std::span<const NeedNode> roots);
+    // What the declarations and the typing so far say that the node needs.
+    [[nodiscard]] std::vector<NeedNode> arcs_of(NeedNode node);
+    // Types the component whose first node is at. False where it missed a need, which is then an
+    // arc of that node, and its nodes stay open.
+    [[nodiscard]] bool type_component(NeedSearch& search, std::uint32_t at);
     [[nodiscard]] std::vector<NeedNode> process_component(std::span<const NeedNode> members,
                                                           bool cyclic);
+    // Gives the constants of a cycle what their annotations say.
+    void declare_broken(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
+                        std::vector<NeedNode>& missed);
+    // Types the node; evaluated says whether a constant is evaluated too.
+    void type_node(NeedNode node, bool evaluated);
     // Notes that the nodes are typed.
     void finish_nodes(std::span<const NeedNode> members);
     // Undoes enough of what typing the nodes wrote that they can be typed again.
@@ -462,6 +489,10 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> method_named(TypeRef receiver,
                                                               std::string_view name);
     [[nodiscard]] Shape shape_of(ExprRef at);
+    // The shape of a match, of a call and of a path.
+    void match_shape(Shape& shape, ExprRef at, const Match& match);
+    void call_shape(Shape& shape, names::ModuleId module, const Call& call);
+    void path_shape(Shape& shape, names::ModuleId module, const PathExpr& path);
     [[nodiscard]] std::optional<ExprRef> unannotated_initializer(const names::Symbol& named) const;
     // What the initializer of an unannotated constant is asked for: an untyped kind when it is made
     // of literals and untyped constants.
@@ -480,6 +511,9 @@ private:
     void type_path(const ExprWork& work, const SegmentList& segments);
     // The position of the first segment that names a value, when only modules are before it.
     [[nodiscard]] std::optional<std::size_t> value_head(const SegmentList& segments) const;
+    // The type that a use of a constant made of literals takes; wanted is what is asked of it.
+    [[nodiscard]] TypeRef typed_constant(names::SymbolId constant, TypeRef type,
+                                         std::optional<TypeRef> wanted, Span at);
     // Types a path from the value at head, records its segments and returns the last one. The
     // error is the type of a path that failed.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_path(ExprId expr,
@@ -503,6 +537,9 @@ private:
 
     // Array literals, indexes and ranges, and the views that are formed (arrays.cpp).
     void expression(const ExprWork& work, const ArrayLiteral& literal);
+    // The first step: asks the elements for their types. element: what is expected of them.
+    void begin_array(const ExprWork& work, std::span<const ArrayElement> elements,
+                     std::optional<TypeRef> element);
     void expression(const ExprWork& work, const Index& index);
     // What the expected type says of the elements of a literal: the element of an array or a view,
     // and what is not known as it is.
@@ -612,10 +649,17 @@ private:
     [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side,
                              ViewSite site = ViewSite::none);
     [[nodiscard]] bool bind(Inference& into, TypeRef parameter, TypeRef value, Side side);
+    // What unify matches first. A view that is formed where the whole argument or the whole result
+    // stands: the elements are matched. An argument forms one only at a site of a view.
+    [[nodiscard]] std::pair<TypeRef, TypeRef> match_start(TypeRef pattern, TypeRef value, Side side,
+                                                          ViewSite site);
+    // Binds each parameter of the function that wanted mentions to what is not known.
+    [[nodiscard]] bool bind_mentioned(Inference& into, TypeRef wanted, TypeRef value, Side side);
     // The type with what is bound in the place of each parameter. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
     [[nodiscard]] ViewSite view_parameter_site(const Callee& callee, std::size_t at) const noexcept;
-    void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee);
+    void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee,
+                            const GenericSignature& signature);
     // After the arguments that are independent of each other, and after each of the others.
     void continue_generic_call(const ExprWork& work, const Call& call);
     // Once the sources of the arguments are found: orders the pending ones and types the others.
@@ -672,6 +716,8 @@ private:
     // A case that is not called.
     void case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use);
     void begin_literal(const ExprWork& work, const StructLiteral& literal);
+    // A literal whose path names no struct: its values are typed, with no field to ask for.
+    void literal_of_no_struct(const ExprWork& work, const StructLiteral& literal);
     void finish_literal(const ExprWork& work, const StructLiteral& literal);
     // The struct that the path of a literal names.
     [[nodiscard]] std::optional<names::SymbolId> literal_struct(const StructLiteral& literal) const;
@@ -695,7 +741,7 @@ private:
     void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
                    bool returned);
     // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
-    void bind_patterns(ExprId match);
+    void bind_patterns(ExprId expr);
     [[nodiscard]] TypeRef scrutinee_type(ExprId scrutinee, PatternTyping& typing);
     [[nodiscard]] std::uint32_t type_pattern(PatternId pattern, TypeRef type,
                                              PatternTyping& typing);

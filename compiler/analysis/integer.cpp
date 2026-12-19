@@ -222,8 +222,8 @@ ExactInteger ExactInteger::negated() const {
 
 bool ExactInteger::is_zero() const noexcept { return limbs_.empty(); }
 
-std::optional<std::uint64_t> ExactInteger::as_unsigned() const noexcept {
-    if (negative_ || bit_length(limbs_) > 64) {
+std::optional<std::uint64_t> ExactInteger::magnitude() const noexcept {
+    if (bit_length(limbs_) > 64) {
         return std::nullopt;
     }
     std::uint64_t value = 0;
@@ -233,10 +233,12 @@ std::optional<std::uint64_t> ExactInteger::as_unsigned() const noexcept {
     return value;
 }
 
+std::optional<std::uint64_t> ExactInteger::as_unsigned() const noexcept {
+    return negative_ ? std::nullopt : magnitude();
+}
+
 std::optional<std::int64_t> ExactInteger::as_signed() const noexcept {
-    ExactInteger magnitude = *this;
-    magnitude.negative_ = false;
-    const std::optional<std::uint64_t> value = magnitude.as_unsigned();
+    const std::optional<std::uint64_t> value = magnitude();
     constexpr auto kMax = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
     if (!value || *value > kMax + (negative_ ? 1U : 0U)) {
         return std::nullopt;

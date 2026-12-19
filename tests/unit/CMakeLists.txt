@@ -74,10 +74,16 @@ nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 add_executable(analysis_handling_test analysis_handling_test.cpp)
 target_link_libraries(analysis_handling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
 gtest_discover_tests(analysis_handling_test PROPERTIES TIMEOUT 60)
-# Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout.
+# Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout. A
+# Debug build by cl takes twice the time of one by clang-cl for the same linear work, up to 80 s for
+# a test, so cl has a longer timeout; the clang-cl presets keep the close bound.
 add_executable(analysis_scaling_test analysis_scaling_test.cpp)
 target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
-gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT 60)
+set(nex_scaling_timeout 60)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    set(nex_scaling_timeout 180)
+endif()
+gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
 # Required constants and compile-time assertions (slice 5, task 12). Chains of 100,000 constants,
 # so it is slow.
 add_executable(analysis_constants_test analysis_constants_test.cpp)

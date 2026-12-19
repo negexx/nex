@@ -9,7 +9,6 @@
 #include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
 #include "names/resolution.hpp"
-#include "support/source_map.hpp"
 
 #include <algorithm>
 #include <array>
@@ -214,6 +213,7 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
         begin_checked_call(work, call,
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
+                                  .modes = {},
                                   .result = signature.result,
                                   .substituted = false},
                            built_in->name);
@@ -264,6 +264,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         begin_checked_call(work, call,
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
+                                  .modes = {},
                                   .result = signature.result,
                                   .substituted = false},
                            built_in->name);
@@ -310,6 +311,7 @@ void Walker::begin_case_call(const ExprWork& work, const Call& call,
     begin_checked_call(work, call,
                        Callee{.form = use->wraps ? CallForm::wraps : CallForm::parameters,
                               .params = use->payload,
+                              .modes = {},
                               .result = use->type,
                               .substituted = use->substituted},
                        names::symbol(context.resolution, use->symbol).name);
@@ -337,10 +339,11 @@ void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::Sy
                        .type = {}});
     const Callee callee{.form = equal ? CallForm::expect_equal : CallForm::expect_error,
                         .params = {},
+                        .modes = {},
                         .result = of(TypeKind::void_type),
                         .substituted = false};
     const auto arguments = syntax().list(call.args);
-    if (arguments.size() != callee.arity()) {
+    if (arguments.size() != arity_of(callee)) {
         report(kTypeMismatch, span_of(work.expr),
                std::format("`{}` takes 2 arguments, not {}", built_in->name, arguments.size()));
         skip_call(work, call, of(TypeKind::error));
@@ -442,14 +445,14 @@ void Walker::set_callee_type(ExprId callee, TypeRef type) {
 void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
                                 std::string_view name) {
     const auto arguments = syntax().list(call.args);
-    const bool counted = arguments.size() == callee.arity();
+    const bool counted = arguments.size() == arity_of(callee);
     if (!counted) {
         report(kTypeMismatch, span_of(work.expr),
-               std::format("`{}` takes {} argument{}, not {}", name, callee.arity(),
-                           callee.arity() == 1 ? "" : "s", arguments.size()));
+               std::format("`{}` takes {} argument{}, not {}", name, arity_of(callee),
+                           arity_of(callee) == 1 ? "" : "s", arguments.size()));
     }
     if (counted && callee.generic) {
-        begin_generic_call(work, call, callee);
+        begin_generic_call(work, call, callee, callee.generic->get());
         return;
     }
     Callee checked = callee;
@@ -504,7 +507,7 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
     calls_.pop_back();
     const auto arguments = syntax().list(call.args);
-    if (arguments.size() != callee.arity()) {
+    if (arguments.size() != arity_of(callee)) {
         return;
     }
     switch (callee.form) {
@@ -615,7 +618,7 @@ void Walker::not_a_function(const ExprWork& work, const Call& call) {
 }
 
 std::optional<Callee> Walker::callee_of(names::SymbolId function) {
-    Context& context = context_;
+    const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, function);
     if (!named.module) {
         // print, whose argument has a rule of its own, and assert.
@@ -623,6 +626,7 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
         return Callee{.form = is_print ? CallForm::print : CallForm::parameters,
                       .params = is_print ? std::span<const TypeRef>{}
                                          : std::span<const TypeRef>{&boolean_, 1},
+                      .modes = {},
                       .result = of(TypeKind::void_type),
                       .substituted = false};
     }

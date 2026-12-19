@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -493,7 +494,12 @@ TEST(NamesDeclaredTypes, PublicFieldOfAGenericImplResolvesBothWays) {
     for (const std::size_t occurrence : {std::size_t{0}, std::size_t{1}}) {
         const Symbol& field = resolved(checked, use_of(checked, "b", "p", occurrence));
         EXPECT_EQ(field.kind, SymbolKind::field);
-        EXPECT_EQ(nex::names::symbol(checked.resolution, field.parent.value()).name, "Box");
+        const std::optional<nex::names::SymbolId> parent = field.parent;
+        if (!parent) {
+            ADD_FAILURE() << "the field has no parent";
+            continue;
+        }
+        EXPECT_EQ(nex::names::symbol(checked.resolution, *parent).name, "Box");
     }
 }
 

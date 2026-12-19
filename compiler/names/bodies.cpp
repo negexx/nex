@@ -6,6 +6,7 @@
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/declared_types.hpp"
+#include "names/generic_scope.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
@@ -167,7 +168,7 @@ void walk_function(Context& context, BodyFacts& facts, ModuleId module, FnId fn)
 
 // The generic parameters of a struct, which stage 5 declared, in one frame that the field defaults
 // share.
-[[nodiscard]] TypeScope generics_of(Context& context, ModuleId module, StructId id) {
+[[nodiscard]] TypeScope generics_of(const Context& context, ModuleId module, StructId id) {
     std::vector<GenericName> declared;
     const SyntaxTree& syntax = tree(context, module);
     const auto written = syntax.list(syntax.struct_decl(id).generics);

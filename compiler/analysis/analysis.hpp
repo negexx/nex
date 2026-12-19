@@ -84,6 +84,7 @@ struct TypeData {
 enum class Openness : std::uint8_t { closed, hint, mixed };
 
 // The interner. Numbers are given in the order of the first interning.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 class TypeTable {
 public:
     TypeRef intern(TypeData data);
@@ -150,6 +151,7 @@ struct SegmentInfo {
 };
 
 // The tables of one module.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct ModuleTypes {
     std::vector<std::optional<ExprInfo>> expressions;         // by ExprId.index
     std::vector<std::optional<Target>> targets;               // calls, members, cases, literals
@@ -176,6 +178,7 @@ struct Handoff {
     HandoffReason reason{};
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Analysis {
     TypeTable types;
     std::vector<ModuleTypes> modules;  // parallel to Package::modules

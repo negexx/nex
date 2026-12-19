@@ -766,11 +766,28 @@ TEST(GrammarHarness, ALexerThatReadsEveryValidByteThreeTimesFailsTheStrictBound)
     EXPECT_TRUE(all_malformed.problems.empty());
 }
 
-TEST(GrammarHarness, TheMalformedBytesAreTheBytesOfTheErrorTokens) {
-    const nex_test::Fixture fixture = nex_test::make_fixture("fn \x80\x81 f() {}\n");
-    const nex::LexResult lexed = nex::lex(fixture.map, fixture.id).value();
-    EXPECT_EQ(nex_test::malformed_bytes_of(lexed.tokens), 2U);
-    EXPECT_EQ(nex_test::malformed_bytes_of({}), 0U);
+[[nodiscard]] std::uint64_t costly_bytes_in(std::string_view text) {
+    const nex_test::Fixture fixture = nex_test::make_fixture(std::string{text});
+    return nex_test::costly_bytes_of(text, nex::lex(fixture.map, fixture.id).value().tokens);
+}
+
+TEST(GrammarHarness, TheCostlyBytesAreTheErrorTokensAndTheLineOfAnUnclosedQuote) {
+    EXPECT_EQ(costly_bytes_in("fn \x80\x81 f() {}\n"), 2U);
+    EXPECT_EQ(costly_bytes_in("a 'x' b"), 3U);
+    // The quote and what follows it on its line, the malformed byte counted once.
+    EXPECT_EQ(costly_bytes_in("ab ' \x80 c\nde \x80\n"), 6U);
+    EXPECT_EQ(nex_test::costly_bytes_of({}, {}), 0U);
+}
+
+// With no closing quote on its line, a quote has looked at the rest of the line before the lexer
+// scans it. A later quote would have closed it, so this happens once a line.
+TEST(GrammarHarness, TheLineAfterAnUnclosedQuoteIsReadTwiceAndStaysInTheBound) {
+    std::string text{"'"};
+    for (std::size_t term = 0; term < 200; ++term) {
+        text += " +";
+    }
+    const Analysis analysis = analyse(text, nex_test::ScanBound::any_bytes);
+    EXPECT_FALSE(reports(analysis, "scan steps")) << joined(analysis.problems);
 }
 
 TEST(GrammarHarness, AProductionUsedTooLittleOrAReservedWordIsReported) {

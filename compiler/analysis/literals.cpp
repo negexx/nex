@@ -28,8 +28,8 @@ struct IntegerRange {
 
 template <typename Integer> [[nodiscard]] constexpr IntegerRange range_of(TypeKind kind) noexcept {
     return IntegerRange{.kind = kind,
-                        .lowest = std::numeric_limits<Integer>::min(),
-                        .highest = std::numeric_limits<Integer>::max()};
+                        .lowest = static_cast<std::int64_t>(std::numeric_limits<Integer>::min()),
+                        .highest = static_cast<std::uint64_t>(std::numeric_limits<Integer>::max())};
 }
 
 constexpr std::array<IntegerRange, 10> kRanges{{
@@ -83,7 +83,7 @@ template <typename Float>
 [[nodiscard]] std::optional<double> converted(std::string_view text) noexcept {
     Float value{};
     const char* const last = std::to_address(text.end());
-    const auto [end, error] = std::from_chars(text.data(), last, value);
+    const auto [end, error] = std::from_chars(std::to_address(text.begin()), last, value);
     if (end != last || (error == std::errc::result_out_of_range && at_least_one(text))) {
         return std::nullopt;
     }

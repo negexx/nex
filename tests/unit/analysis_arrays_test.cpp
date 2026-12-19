@@ -4,16 +4,18 @@
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -146,15 +148,15 @@ TEST(AnalysisArrays, GetNeedsACopyElement) {
 }
 
 TEST(AnalysisArrays, TheCopyTypesOfTheReference) {
-    constexpr std::string_view declarations{"struct Point { x: u8 }\n"
-                                            "enum E { bad, worse }\n"
-                                            "enum Full { none, one(u8) }\n"};
+    constexpr std::string_view kDeclarations{"struct Point { x: u8 }\n"
+                                             "enum E { bad, worse }\n"
+                                             "enum Full { none, one(u8) }\n"};
     for (const std::string_view element :
          {"u8", "bool", "f32", "str", "View<String>", "E", "Option<u8>", "Option<Option<str>>",
           "Result<u8, E>", "Result<void, E>"}) {
         SCOPED_TRACE(element);
         EXPECT_EQ(type_errors(std::format("{}fn g(v: View<{}>) {{\n    _ = v.get(0)\n}}\n",
-                                          declarations, element)),
+                                          kDeclarations, element)),
                   std::vector<Reported>{});
     }
     for (const std::string_view element :
@@ -162,7 +164,7 @@ TEST(AnalysisArrays, TheCopyTypesOfTheReference) {
           "Option<Option<Point>>", "Result<u8, Point>", "Result<String, E>"}) {
         SCOPED_TRACE(element);
         EXPECT_EQ(type_errors(std::format("{}fn g(v: View<{}>) {{\n    _ = v.get(0)\n}}\n",
-                                          declarations, element)),
+                                          kDeclarations, element)),
                   one_in_main("NX0401", 5));
     }
 }
@@ -238,12 +240,12 @@ TEST(AnalysisArrays, AViewFromAViewMutBindingIsNotReportedHere) {
 }
 
 TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
-    constexpr std::string_view declarations{"struct Holder { v: View<u8> }\n"
-                                            "fn take_view(v: View<u8>) {}\n"
-                                            "fn read_mut(v: ViewMut<u8>) {}\n"
-                                            "fn edit_shared(edit v: View<u8>) {}\n"
-                                            "fn take_mut(take v: ViewMut<u8>) {}\n"
-                                            "fn take_other(v: View<u16>) {}\n"};
+    constexpr std::string_view kDeclarations{"struct Holder { v: View<u8> }\n"
+                                             "fn take_view(v: View<u8>) {}\n"
+                                             "fn read_mut(v: ViewMut<u8>) {}\n"
+                                             "fn edit_shared(edit v: View<u8>) {}\n"
+                                             "fn take_mut(take v: ViewMut<u8>) {}\n"
+                                             "fn take_other(v: View<u16>) {}\n"};
     expect_rows(
         {
             {.statements = "let a: [u8; 1] = [1]\nvar v: View<u8> = a\nv = a", .code = "NX0401"},
@@ -263,7 +265,7 @@ TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
             {.statements = "let a: [u8; 1] = [1]\nlet s: str = a", .code = "NX0401"},
             {.statements = "let v: View<u8> = [1, 2]\ntake_view([])\ntake_view(((v)))", .code = ""},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot) {
@@ -281,11 +283,11 @@ TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot)
 }
 
 TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwnerOnlyAtAReadOrEditParameter) {
-    constexpr std::string_view declarations{"fn read_it<T>(v: View<T>) {}\n"
-                                            "fn edit_it<T>(edit v: ViewMut<T>) {}\n"
-                                            "fn take_it<T>(take v: View<T>) {}\n"
-                                            "fn read_mut<T>(v: ViewMut<T>) {}\n"
-                                            "fn mixed<T>(a: View<T>, take b: View<T>) {}\n"};
+    constexpr std::string_view kDeclarations{"fn read_it<T>(v: View<T>) {}\n"
+                                             "fn edit_it<T>(edit v: ViewMut<T>) {}\n"
+                                             "fn take_it<T>(take v: View<T>) {}\n"
+                                             "fn read_mut<T>(v: ViewMut<T>) {}\n"
+                                             "fn mixed<T>(a: View<T>, take b: View<T>) {}\n"};
     expect_rows(
         {
             {.statements = "var a: [u8; 1] = [1]\nread_it(a)\nedit_it(a)", .code = ""},
@@ -293,12 +295,12 @@ TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwnerOnlyAtAReadOrEd
             {.statements = "let a: [u8; 1] = [1]\nread_mut(a)", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\nmixed(a, a)", .code = "NX0401"},
         },
-        declarations);
+        kDeclarations);
 }
 
 // One T from a view and an array is the same mistake in either order (NX0602 is slice 6's).
 TEST(AnalysisArrays, OneTypeParameterFromAViewAndAnArrayIsAMismatchInEitherOrder) {
-    constexpr std::string_view declarations{"fn both<T>(a: T, b: T) {}\n"};
+    constexpr std::string_view kDeclarations{"fn both<T>(a: T, b: T) {}\n"};
     expect_rows(
         {
             {.statements = "let a: [u8; 1] = [1]\nlet v: View<u8> = a\nboth(v, a)",
@@ -310,15 +312,15 @@ TEST(AnalysisArrays, OneTypeParameterFromAViewAndAnArrayIsAMismatchInEitherOrder
             {.statements = "let a: [u8; 1] = [1]\nlet v: View<u8> = a\nboth([1], v)",
              .code = "NX0401"},
         },
-        declarations);
+        kDeclarations);
 }
 
 // ----- Array literals -----
 
 TEST(AnalysisArrays, TheTypeOfALiteralComesFromTheElementThatHasOne) {
-    constexpr std::string_view declarations{"enum E { bad, worse }\n"
-                                            "fn id<T>(x: T) -> T { return x }\n"
-                                            "fn pair<T>(x: T) -> [T; 2] { return pair(x) }\n"};
+    constexpr std::string_view kDeclarations{"enum E { bad, worse }\n"
+                                             "fn id<T>(x: T) -> T { return x }\n"
+                                             "fn pair<T>(x: T) -> [T; 2] { return pair(x) }\n"};
     expect_rows(
         {
             {.statements = "let a: u8 = 1\nlet xs = [a, a]\nlet y: [u8; 2] = xs", .code = ""},
@@ -364,11 +366,11 @@ TEST(AnalysisArrays, TheTypeOfALiteralComesFromTheElementThatHasOne) {
             {.statements = "let y: [u8; 3] = [..pair(1), 2]", .code = ""},
             {.statements = "let y: [u8; 2] = id(pair(1))", .code = ""},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisArrays, ASpreadTakesAFixedArray) {
-    constexpr std::string_view declarations{"fn g(b: Buffer<u8>) {}\n"};
+    constexpr std::string_view kDeclarations{"fn g(b: Buffer<u8>) {}\n"};
     expect_rows(
         {
             {.statements = "let a: [u8; 2] = [1, 2]\nlet b: [u8; 4] = [..a, ..a]", .code = ""},
@@ -383,7 +385,7 @@ TEST(AnalysisArrays, ASpreadTakesAFixedArray) {
             {.statements = "_ = [..[]]", .code = "NX0405"},
             {.statements = "let a: [u8; 1] = [..[], 1]", .code = ""},
         },
-        declarations);
+        kDeclarations);
     EXPECT_EQ(type_errors("fn f(b: Buffer<u8>) {\n    _ = [..b]\n}\n"), one_in_main("NX0401", 2));
 }
 
@@ -415,39 +417,39 @@ TEST(AnalysisArrays, AnUntypedArrayConstantSaysNothingAtItsUses) {
 // ----- Indexes and ranges -----
 
 TEST(AnalysisArrays, ConstantBoundsOfAFixedArrayAreChecked) {
-    constexpr std::string_view declarations{""};
+    constexpr std::string_view kDeclarations{};
     const std::string_view prelude{"let a: [u8; 3] = [1, 2, 3]\nlet v: View<u8> = a\n"};
     for (const auto& [statement, code] : std::vector<Row>{
-             {"_ = a[2]", ""},
-             {"_ = a[(3)]", "NX0406"},
-             {"_ = a[0..3]", ""},
-             {"_ = a[3..]", ""},
-             {"_ = a[4..]", "NX0406"},
-             {"_ = a[..4]", "NX0406"},
-             {"_ = a[..]", ""},
-             {"_ = a[5..4]", "NX0406"},
-             {"_ = a[^0]", ""},
-             {"_ = a[^9..2]", ""},
-             {"_ = a[3..^9]", ""},
-             {"_ = a[-1]", "NX0403"},
-             {"_ = a[1.5]", "NX0406"},
-             {"_ = a[true]", "NX0406"},
-             {"_ = a[..true]", "NX0406"},
-             {"_ = a[^true]", "NX0406"},
-             {"let i: usize = 0\n_ = a[i]\n_ = a[i + 9]\n_ = a[2..i]", ""},
-             {"_ = v[9]\n_ = v[3..1]", ""},
-             {"let b: [u8; 1] = [1]\n_ = [b, b][2]", "NX0406"},
+             {.statements = "_ = a[2]", .code = ""},
+             {.statements = "_ = a[(3)]", .code = "NX0406"},
+             {.statements = "_ = a[0..3]", .code = ""},
+             {.statements = "_ = a[3..]", .code = ""},
+             {.statements = "_ = a[4..]", .code = "NX0406"},
+             {.statements = "_ = a[..4]", .code = "NX0406"},
+             {.statements = "_ = a[..]", .code = ""},
+             {.statements = "_ = a[5..4]", .code = "NX0406"},
+             {.statements = "_ = a[^0]", .code = ""},
+             {.statements = "_ = a[^9..2]", .code = ""},
+             {.statements = "_ = a[3..^9]", .code = ""},
+             {.statements = "_ = a[-1]", .code = "NX0403"},
+             {.statements = "_ = a[1.5]", .code = "NX0406"},
+             {.statements = "_ = a[true]", .code = "NX0406"},
+             {.statements = "_ = a[..true]", .code = "NX0406"},
+             {.statements = "_ = a[^true]", .code = "NX0406"},
+             {.statements = "let i: usize = 0\n_ = a[i]\n_ = a[i + 9]\n_ = a[2..i]", .code = ""},
+             {.statements = "_ = v[9]\n_ = v[3..1]", .code = ""},
+             {.statements = "let b: [u8; 1] = [1]\n_ = [b, b][2]", .code = "NX0406"},
          }) {
         SCOPED_TRACE(statement);
         const std::vector<std::string> expected =
             code.empty() ? std::vector<std::string>{} : std::vector<std::string>{std::string{code}};
-        EXPECT_EQ(codes_in_body(declarations, std::format("{}{}", prelude, statement)), expected);
+        EXPECT_EQ(codes_in_body(kDeclarations, std::format("{}{}", prelude, statement)), expected);
     }
 }
 
 TEST(AnalysisArrays, OnlyWhatHasElementsIsIndexed) {
-    constexpr std::string_view declarations{"struct Point { x: u8 }\n"
-                                            "fn nothing() {}\n"};
+    constexpr std::string_view kDeclarations{"struct Point { x: u8 }\n"
+                                             "fn nothing() {}\n"};
     expect_rows(
         {
             {.statements = "let x: u8 = 1\n_ = x[0]", .code = "NX0404"},
@@ -459,7 +461,7 @@ TEST(AnalysisArrays, OnlyWhatHasElementsIsIndexed) {
             {.statements = "let s = \"ab\"\nlet i: u8 = 0\n_ = s[i..]", .code = "NX0406"},
             {.statements = "let s = \"ab\"\nlet i: u8 = 0\n_ = s[i]", .code = "NX0404"},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisArrays, TheTypeOfAnIndexAndOfARange) {
@@ -470,22 +472,23 @@ TEST(AnalysisArrays, TheTypeOfAnIndexAndOfARange) {
                   "    _ = v[0]\n    _ = v[1..]\n    _ = w[0]\n    _ = w[1..]\n"
                   "    _ = s[1..]\n}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    for (const auto& [source, type] : std::vector<Row>{{"a[0]", "u8"},
-                                                       {"a[1..]", "View<u8>"},
-                                                       {"b[0]", "u16"},
-                                                       {"b[1..]", "View<u16>"},
-                                                       {"v[0]", "u32"},
-                                                       {"v[1..]", "View<u32>"},
-                                                       {"w[0]", "u64"},
-                                                       {"w[1..]", "ViewMut<u64>"},
-                                                       {"s[1..]", "str"}}) {
+    for (const auto& [source, type] :
+         std::vector<Row>{{.statements = "a[0]", .code = "u8"},
+                          {.statements = "a[1..]", .code = "View<u8>"},
+                          {.statements = "b[0]", .code = "u16"},
+                          {.statements = "b[1..]", .code = "View<u16>"},
+                          {.statements = "v[0]", .code = "u32"},
+                          {.statements = "v[1..]", .code = "View<u32>"},
+                          {.statements = "w[0]", .code = "u64"},
+                          {.statements = "w[1..]", .code = "ViewMut<u64>"},
+                          {.statements = "s[1..]", .code = "str"}}) {
         SCOPED_TRACE(source);
         EXPECT_EQ(types_of(typed, source), (std::vector<std::string>{std::string{type}}));
     }
 }
 
 TEST(AnalysisArrays, ALiteralThatIsIndexedTakesWhatIsExpectedOfTheElement) {
-    constexpr std::string_view declarations{"fn take_view(v: View<u8>) {}\n"};
+    constexpr std::string_view kDeclarations{"fn take_view(v: View<u8>) {}\n"};
     expect_rows(
         {
             {.statements = "let x: u8 = [1, 2, 3][1]", .code = ""},
@@ -499,7 +502,7 @@ TEST(AnalysisArrays, ALiteralThatIsIndexedTakesWhatIsExpectedOfTheElement) {
             {.statements = "let a: u16 = 1\nlet x: u8 = [a, a][0]", .code = "NX0401"},
             {.statements = "let a: u16 = 1\ntake_view([a, a][..1])", .code = "NX0401"},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisArrays, AnElementIsAssignedAsItsType) {
@@ -587,6 +590,31 @@ TEST(AnalysisArrays, WhatAnIndexOrASpreadAsksForReachesNestedLiterals) {
         kHints);
 }
 
+// Neither an array of any length nor a parameter of first, which is all that declares a T here.
+void expect_converted_has_none(const std::string& converted) {
+    EXPECT_FALSE(converted.contains("; _]"));
+    EXPECT_FALSE(converted.contains("<T>"));
+}
+
+// No message names an array of any length, and no expression has one.
+void expect_no_array_of_any_length(const Typed& typed) {
+    const auto spelled = [&typed](nex::analysis::TypeRef type) {
+        return typed.analysis.types.spell(type, typed.checked.resolution);
+    };
+    for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
+        EXPECT_FALSE(diagnostic.message.contains("; _]")) << diagnostic.message;
+    }
+    for (const auto& info : typed.analysis.modules.front().expressions) {
+        if (!info) {
+            continue;
+        }
+        EXPECT_FALSE(spelled(info->type).contains("; _]")) << spelled(info->type);
+        if (info->converted) {
+            expect_converted_has_none(spelled(*info->converted));
+        }
+    }
+}
+
 // The array of any length is only asked for: no message names it and no expression has it.
 TEST(AnalysisArrays, AnArrayOfAnyLengthIsNeverATypeOfTheProgram) {
     constexpr std::array kStatements{
@@ -607,23 +635,7 @@ TEST(AnalysisArrays, AnArrayOfAnyLengthIsNeverATypeOfTheProgram) {
         SCOPED_TRACE(statements);
         const Typed typed = type_check(
             {{.path = "main", .text = std::format("{}fn g() {{\n{}\n}}\n", kHints, statements)}});
-        const auto spelled = [&typed](nex::analysis::TypeRef type) {
-            return typed.analysis.types.spell(type, typed.checked.resolution);
-        };
-        for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
-            EXPECT_FALSE(diagnostic.message.contains("; _]")) << diagnostic.message;
-        }
-        for (const auto& info : typed.analysis.modules.front().expressions) {
-            if (!info) {
-                continue;
-            }
-            EXPECT_FALSE(spelled(info->type).contains("; _]")) << spelled(info->type);
-            if (info->converted) {
-                EXPECT_FALSE(spelled(*info->converted).contains("; _]"));
-                // Nor is a parameter of first, which is all that declares a T here.
-                EXPECT_FALSE(spelled(*info->converted).contains("<T>"));
-            }
-        }
+        expect_no_array_of_any_length(typed);
     }
 }
 

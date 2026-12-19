@@ -9,10 +9,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -25,7 +28,6 @@ using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::analysis::TargetKind;
-using nex::analysis::TypeKind;
 
 struct Row {
     std::string_view statements;
@@ -157,11 +159,11 @@ TEST(AnalysisExpressions, ALetWithNothingToTakeItsTypeFromIsNX0405) {
 }
 
 TEST(AnalysisExpressions, ACallOfAPlainFunctionIsChecked) {
-    constexpr std::string_view declarations{"struct Point { x: u8 }\n"
-                                            "enum E { bad }\n"
-                                            "fn two(a: u8, b: bool) -> u8 { return a }\n"
-                                            "fn none() {}\n"
-                                            "fn fallible() -> u8 throws(E) { return 0 }\n"};
+    constexpr std::string_view kDeclarations{"struct Point { x: u8 }\n"
+                                             "enum E { bad }\n"
+                                             "fn two(a: u8, b: bool) -> u8 { return a }\n"
+                                             "fn none() {}\n"
+                                             "fn fallible() -> u8 throws(E) { return 0 }\n"};
     expect_rows(
         {
             {.statements = "let x: u8 = two(1, true)", .code = ""},
@@ -187,7 +189,7 @@ TEST(AnalysisExpressions, ACallOfAPlainFunctionIsChecked) {
             {.statements = "print(false)", .code = ""},
             {.statements = "print(none())", .code = "NX0401"},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisExpressions, PrintTakesAPayloadFreeEnum) {
@@ -217,9 +219,9 @@ TEST(AnalysisExpressions, APrintOfAGenericParameterIsNotReported) {
 }
 
 TEST(AnalysisExpressions, AnUntypedConstantTakesEachUse) {
-    constexpr std::string_view declarations{"const limit = 10\n"
-                                            "const half = 0.5\n"
-                                            "const other = limit\n"};
+    constexpr std::string_view kDeclarations{"const limit = 10\n"
+                                             "const half = 0.5\n"
+                                             "const other = limit\n"};
     expect_rows(
         {
             {.statements = "let a: u8 = limit", .code = ""},
@@ -232,7 +234,7 @@ TEST(AnalysisExpressions, AnUntypedConstantTakesEachUse) {
             {.statements = "assert(limit)", .code = "NX0401"},
             {.statements = "const n = 3\nlet a: u8 = n\nlet b: u64 = n", .code = ""},
         },
-        declarations);
+        kDeclarations);
 }
 
 TEST(AnalysisExpressions, AConstantOfAnotherModuleIsTypedWhereItIsDeclared) {
@@ -385,7 +387,7 @@ TEST(AnalysisExpressions, TheTablesRecordTypesBindingsAndTargets) {
 // The identity T(x) holds for bool as for every scalar, through an alias too. Nothing else
 // converts to bool.
 TEST(AnalysisExpressions, ABoolConvertsOnlyFromABool) {
-    constexpr std::string_view declarations{"type Flag = bool\n"};
+    constexpr std::string_view kDeclarations{"type Flag = bool\n"};
     expect_rows(
         {
             {.statements = "let a = true\nlet x: bool = bool(a)", .code = ""},
@@ -398,7 +400,7 @@ TEST(AnalysisExpressions, ABoolConvertsOnlyFromABool) {
             {.statements = "_ = bool(true, false)", .code = "NX0403"},
             {.statements = "let x: u8 = bool(true)", .code = "NX0401"},
         },
-        declarations);
+        kDeclarations);
     // The call and its callee name the conversion, and the callee has no type.
     const Typed typed =
         type_check({{.path = "main", .text = "fn f(a: bool) {\n    let x = bool(a)\n}\n"}});

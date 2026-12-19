@@ -6,6 +6,7 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
+#include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"

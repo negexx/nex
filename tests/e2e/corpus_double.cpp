@@ -33,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -43,6 +44,7 @@ namespace {
     // getenv is deprecated under cl, and the warning set makes that an error.
     char* raw = nullptr;
     std::size_t size = 0;
+    // NOLINTNEXTLINE(misc-include-cleaner): _dupenv_s is in <stdlib.h>, itself a tidy finding
     if (_dupenv_s(&raw, &size, name) != 0 || raw == nullptr) {
         return {};
     }
@@ -115,6 +117,41 @@ struct Diagnostic {
     return runs;
 }
 
+// The document of a mode that changes what is reported; nullopt for another mode.
+[[nodiscard]] std::optional<std::string> altered_document(std::string_view mode,
+                                                          Diagnostic diagnostic, bool reports) {
+    const std::string faithful = reports ? render(diagnostic) : std::string{};
+    if (mode == "severity-warning" || mode == "severity-note") {
+        diagnostic.severity = mode == "severity-warning" ? "warning" : "note";
+        return document(reports ? render(diagnostic) : faithful);
+    }
+    if (mode == "no-diagnostics") {
+        return document("");
+    }
+    if (mode == "extra-diagnostic") {
+        Diagnostic extra = diagnostic;
+        extra.message = "an extra diagnostic";
+        return document(reports ? faithful + ", " + render(extra) : render(extra));
+    }
+    if (mode == "wrong-code") {
+        diagnostic.code = reports ? "NX0302" : "NX0301";
+        return document(render(diagnostic));
+    }
+    if (mode == "wrong-path") {
+        diagnostic.path += "/elsewhere.nex";
+        return document(render(diagnostic));
+    }
+    if (mode == "wrong-line") {
+        diagnostic.line += 1;
+        return document(render(diagnostic));
+    }
+    if (mode == "nondeterministic") {
+        diagnostic.message = std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
+        return document(reports ? render(diagnostic) : faithful);
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] int run_checker(std::string_view path) {
     const std::string report = environment("NEX_DOUBLE_REPORT");
     const std::string mode = environment("NEX_DOUBLE_MODE");
@@ -122,50 +159,27 @@ struct Diagnostic {
     const auto ends_with = [&](std::string_view suffix) { return path.ends_with(suffix); };
     const bool mutate = !mode.empty() && ends_with(only);
 
-    std::string diagnostics;
-    int status = 0;
     Diagnostic diagnostic;
-    if (!report.empty() && ends_with(field(report, 0).value_or(std::string{}))) {
+    diagnostic.path = std::string{path};
+    const bool reports = !report.empty() && ends_with(field(report, 0).value_or(std::string{}));
+    int status = 0;
+    if (reports) {
         const std::string file = field(report, 1).value_or(std::string{});
         diagnostic.code = field(report, 2).value_or(std::string{});
         diagnostic.line = std::stoul(field(report, 3).value_or("1"));
-        diagnostic.path = file.empty() ? std::string{path} : std::format("{}/{}", path, file);
+        if (!file.empty()) {
+            diagnostic.path = std::format("{}/{}", path, file);
+        }
         status = 1;
-    } else {
-        diagnostic.path = std::string{path};
-    }
-    const bool reports = status == 1;
-    if (reports) {
-        diagnostics = render(diagnostic);
     }
 
-    std::string output;
+    std::string output = document(reports ? render(diagnostic) : std::string{});
     if (!mutate) {
-        output = document(diagnostics);
-    } else if (mode == "severity-warning" || mode == "severity-note") {
-        diagnostic.severity = mode == "severity-warning" ? "warning" : "note";
-        output = document(reports ? render(diagnostic) : diagnostics);
-    } else if (mode == "no-diagnostics") {
-        output = document("");
-    } else if (mode == "extra-diagnostic") {
-        Diagnostic extra = diagnostic;
-        extra.message = "an extra diagnostic";
-        output = document(reports ? diagnostics + ", " + render(extra) : render(extra));
-    } else if (mode == "wrong-code") {
-        diagnostic.code = reports ? "NX0302" : "NX0301";
-        output = document(render(diagnostic));
-    } else if (mode == "wrong-path") {
-        diagnostic.path += "/elsewhere.nex";
-        output = document(render(diagnostic));
-    } else if (mode == "wrong-line") {
-        diagnostic.line += 1;
-        output = document(render(diagnostic));
+        // A faithful run.
     } else if (mode == "status-0") {
         status = 0;
-        output = document(diagnostics);
     } else if (mode == "status-2") {
         status = 2;
-        output = document(diagnostics);
     } else if (mode == "invalid-json") {
         output = R"({"schema_version": 1, "diagnostics": [)";
     } else if (mode == "empty-stdout") {
@@ -173,11 +187,9 @@ struct Diagnostic {
     } else if (mode == "empty-object") {
         output = "{}\n";
     } else if (mode == "stderr") {
-        output = document(diagnostics);
         std::println(std::cerr, "nex: an unexpected message");
-    } else if (mode == "nondeterministic") {
-        diagnostic.message = std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
-        output = document(reports ? render(diagnostic) : diagnostics);
+    } else if (std::optional<std::string> altered = altered_document(mode, diagnostic, reports)) {
+        output = std::move(*altered);
     } else {
         std::println(std::cerr, "corpus_double: unknown mode {}", mode);
         return 64;

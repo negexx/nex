@@ -84,7 +84,7 @@ private:
         names::ModuleId module;
         ExprId expr;
         std::uint32_t step{};
-        std::optional<names::SymbolId> field{};
+        std::optional<names::SymbolId> field = std::nullopt;
     };
     enum class State : std::uint8_t { untried, evaluating, done };
 
@@ -99,6 +99,9 @@ private:
     void binary(const Frame& frame, const Binary& node);
     void short_circuit(const Frame& frame, const Binary& node);
     void check_form(names::ModuleId module, ExprId root);
+    // Whether the node may stand in a constant; adds to parts those of it that must too.
+    [[nodiscard]] bool is_constant_form(names::ModuleId module, ExprId expr,
+                                        std::vector<ExprId>& parts) const;
     [[nodiscard]] bool is_constant_path(const std::vector<SegmentInfo>& segments) const noexcept;
     // Whether the symbol is a module constant or a const of a block.
     [[nodiscard]] bool names_constant(names::SymbolId symbol) const noexcept;
@@ -148,6 +151,8 @@ private:
     std::map<std::uint32_t, bool> wide_;  // by ValueId, of is_wide
     using FitKey = std::tuple<std::uint32_t, TypeRef, bool>;  // ValueId, type and spliced
     std::map<FitKey, bool> fits_;
+    // Whether the value of the key fits as far as it alone says; adds to parts what it holds.
+    [[nodiscard]] bool fits_itself(const FitKey& key, std::vector<FitKey>& parts) const;
     std::vector<Frame> frames_;     // of the evaluation under way, the next one last
     std::vector<ValueId> results_;  // of the frames that are done, not yet taken
     Frame root_{};

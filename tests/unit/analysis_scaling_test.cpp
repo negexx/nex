@@ -5,8 +5,8 @@
 // takes seconds.
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "names_fixture.hpp"
-#include "support/diagnostic.hpp"
 
 #include <gtest/gtest.h>
 
@@ -244,7 +244,7 @@ TEST(AnalysisScaling, AnArrayLiteralOfManyElements) {
                                       "    let z: [u8; {}] = [..y, ..x]\n"
                                       "    _ = [{}]\n"
                                       "}}\n",
-                                      kSize, zeros, zeros, 2 * kSize + 1, repeated("[0], "))),
+                                      kSize, zeros, zeros, (2 * kSize) + 1, repeated("[0], "))),
               std::vector<Reported>{});
 }
 
@@ -403,7 +403,7 @@ TEST(AnalysisScaling, AResultCarriedRoundALoopThroughManyBindings) {
                                       numbered_lines(kSize + 1, "    _ = a{0}"), moves, kSize,
                                       numbered_lines(kSize + 1, "    _ = a{0}"))),
               (std::vector<Reported>{
-                  {.code = "NX0501", .module = "main", .line = 3 + 2 * (kSize + 1) + 2}}));
+                  {.code = "NX0501", .module = "main", .line = 3 + (2 * (kSize + 1)) + 2}}));
 }
 
 // A return looks only at what it has not seen, not at every result in scope.

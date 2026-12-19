@@ -23,6 +23,7 @@ inline constexpr std::string_view kDecls{"struct Point { x: u8, y: u8 }\n"
                                          "fn byte() -> u8 { return 0 }\n"
                                          "fn fallible() -> u8 throws(E) { return 0 }\n"};
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Typed {
     names_fixture::Checked checked;
     nex::analysis::Analysis analysis;

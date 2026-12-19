@@ -13,7 +13,9 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string_view>
@@ -62,20 +64,25 @@ void Needs::index_declarations() {
             } else if (const auto* impl = std::get_if<ImplId>(&data)) {
                 methods(syntax.list(syntax.impl_decl(*impl).methods));
             } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-                std::uint32_t at = 0;
-                for (const EnumCase enum_case : syntax.list(syntax.enum_decl(*enumeration).cases)) {
-                    const auto symbol =
-                        context.queries.declared(module, SymbolKind::enum_case, *enumeration, at++);
-                    if (!symbol) {
-                        continue;
-                    }
-                    auto& payload = payloads_[*symbol];
-                    payload.first = module;
-                    std::ranges::copy(syntax.list(enum_case.payload),
-                                      std::back_inserter(payload.second));
-                }
+                index_payloads(module, *enumeration);
             }
         }
+    }
+}
+
+void Needs::index_payloads(ModuleId module, EnumId enumeration) {
+    const Context& context = context_;
+    const SyntaxTree& syntax = tree(context, module);
+    std::uint32_t at = 0;
+    for (const EnumCase enum_case : syntax.list(syntax.enum_decl(enumeration).cases)) {
+        const auto symbol =
+            context.queries.declared(module, SymbolKind::enum_case, enumeration, at++);
+        if (!symbol) {
+            continue;
+        }
+        auto& payload = payloads_[*symbol];
+        payload.first = module;
+        std::ranges::copy(syntax.list(enum_case.payload), std::back_inserter(payload.second));
     }
 }
 
@@ -171,11 +178,73 @@ Needs::FormId Needs::element_of(FormId id) const noexcept {
     return found.kind == FormKind::sequence ? found.element : 0;
 }
 
+Needs::FormKind Needs::builtin_form(std::string_view name) noexcept {
+    if (name == "Option") {
+        return FormKind::option;
+    }
+    if (name == "Result") {
+        return FormKind::result;
+    }
+    if (name == "View" || name == "ViewMut" || name == "Buffer") {
+        return FormKind::sequence;
+    }
+    return FormKind::unknown;
+}
+
+std::optional<std::pair<ModuleId, TypeId>> Needs::aliased(const names::Symbol& alias) const {
+    const auto* site = std::get_if<DeclId>(&alias.site);
+    if (!alias.module || site == nullptr) {
+        return std::nullopt;
+    }
+    const Context& context = context_;
+    const auto* target = std::get_if<TypeAlias>(&tree(context, *alias.module).decl(*site).data);
+    if (target == nullptr) {
+        return std::nullopt;
+    }
+    return std::pair{*alias.module, target->type};
+}
+
+Needs::Written Needs::read_written(ModuleId module, TypeId type) const {
+    const Context& context = context_;
+    const SyntaxTree& syntax = tree(context, module);
+    const auto& data = syntax.type(type).data;
+    Written found;
+    if (const auto* array = std::get_if<ArrayType>(&data)) {
+        found.made.kind = FormKind::sequence;
+        found.parts.emplace_back(module, array->element);
+        return found;
+    }
+    const auto* path = std::get_if<NamedType>(&data);
+    const std::optional<SymbolId> id =
+        path != nullptr ? context.queries.written_type(module, type) : std::nullopt;
+    if (!id) {
+        return found;
+    }
+    const names::Symbol& named = names::symbol(context.resolution, *id);
+    if (named.kind == SymbolKind::struct_type) {
+        found.made = Form{.kind = FormKind::structure, .symbol = id};
+    } else if (named.kind == SymbolKind::enum_type) {
+        found.made = Form{.kind = FormKind::enumeration, .symbol = id};
+    } else if (named.kind == SymbolKind::type_alias) {
+        if (const auto target = aliased(named)) {
+            found.alias = true;
+            found.parts.push_back(*target);
+        }
+    } else if (named.kind == SymbolKind::builtin_type) {
+        found.made.kind = builtin_form(named.name);
+        if (found.made.kind != FormKind::unknown) {
+            for (const TypeId argument : syntax.list(path->type_args)) {
+                found.parts.emplace_back(module, argument);
+            }
+        }
+    }
+    return found;
+}
+
 // The written types that a form is made of are typed innermost first. An alias that is on the way
 // to itself has no form.
 Needs::FormId Needs::written_form(ModuleId module, TypeId type) {
     using Key = std::pair<std::uint32_t, std::uint32_t>;
-    const Context& context = context_;
     const Key root{module.index, type.index};
     std::vector<std::pair<ModuleId, TypeId>> stack{{module, type}};
     std::set<Key> open;
@@ -186,50 +255,7 @@ Needs::FormId Needs::written_form(ModuleId module, TypeId type) {
             stack.pop_back();
             continue;
         }
-        const SyntaxTree& syntax = tree(context, at_module);
-        std::vector<std::pair<ModuleId, TypeId>> parts;
-        Form made{};
-        bool alias = false;
-        const auto& data = syntax.type(at).data;
-        if (const auto* array = std::get_if<ArrayType>(&data)) {
-            made.kind = FormKind::sequence;
-            parts.emplace_back(at_module, array->element);
-        } else if (const auto* path = std::get_if<NamedType>(&data)) {
-            const std::optional<SymbolId> id = context.queries.written_type(at_module, at);
-            const names::Symbol* named = id ? &names::symbol(context.resolution, *id) : nullptr;
-            const auto arguments = syntax.list(path->type_args);
-            if (named == nullptr) {
-                made.kind = FormKind::unknown;
-            } else if (named->kind == SymbolKind::struct_type) {
-                made = Form{.kind = FormKind::structure, .symbol = id};
-            } else if (named->kind == SymbolKind::enum_type) {
-                made = Form{.kind = FormKind::enumeration, .symbol = id};
-            } else if (named->kind == SymbolKind::type_alias) {
-                const auto* site = std::get_if<DeclId>(&named->site);
-                if (named->module && site != nullptr) {
-                    const auto* target =
-                        std::get_if<TypeAlias>(&tree(context, *named->module).decl(*site).data);
-                    if (target != nullptr) {
-                        alias = true;
-                        parts.emplace_back(*named->module, target->type);
-                    }
-                }
-            } else if (named->kind == SymbolKind::builtin_type) {
-                if (named->name == "Option") {
-                    made.kind = FormKind::option;
-                } else if (named->name == "Result") {
-                    made.kind = FormKind::result;
-                } else if (named->name == "View" || named->name == "ViewMut" ||
-                           named->name == "Buffer") {
-                    made.kind = FormKind::sequence;
-                }
-                if (made.kind != FormKind::unknown) {
-                    for (const TypeId argument : arguments) {
-                        parts.emplace_back(at_module, argument);
-                    }
-                }
-            }
-        }
+        const auto [made, alias, parts] = read_written(at_module, at);
         const bool first_look = open.insert(key).second;
         bool waits = false;
         if (first_look) {
@@ -256,9 +282,10 @@ Needs::FormId Needs::written_form(ModuleId module, TypeId type) {
         if (alias) {
             result = part_form(0);
         } else if (made.kind != FormKind::unknown) {
-            made.element = part_form(0);
-            made.error = part_form(1);
-            result = add(made);
+            Form whole = made;
+            whole.element = part_form(0);
+            whole.error = part_form(1);
+            result = add(whole);
         }
         written_.emplace(key, result);
         stack.pop_back();
@@ -508,6 +535,38 @@ void Needs::step_array(Walk& walk, const ArrayLiteral& array) {
     done(walk, add(Form{.kind = FormKind::sequence, .element = inferred}), elements.size());
 }
 
+void Needs::step_callee(Walk& walk, const Call& call, FormId asked) {
+    const Context& context = context_;
+    const SyntaxTree& syntax = tree(context, walk.module);
+    if (const auto* leading = std::get_if<ContextCase>(&syntax.expr(call.callee).data)) {
+        const std::string_view name = spelling(context, syntax.span(leading->name));
+        const Form expected = form(asked);
+        FormId callee = 0;
+        if (expected.kind == FormKind::enumeration && expected.symbol) {
+            if (const auto member = context.queries.member_of(*expected.symbol, name)) {
+                callee = named_member(*member, walk.out);
+            }
+        } else if (expected.kind == FormKind::option && name == "some") {
+            callee = add(Form{.kind = FormKind::some, .element = expected.element});
+        } else if (expected.kind == FormKind::result) {
+            callee = add(Form{.kind = FormKind::some,
+                              .element = name == "err" ? expected.error : expected.element});
+        }
+        walk.forms.push_back(callee);
+        return;
+    }
+    const auto* path = std::get_if<PathExpr>(&syntax.expr(call.callee).data);
+    // Option.some takes what the Option that is asked for holds.
+    if (path != nullptr && form(asked).kind == FormKind::option) {
+        const FormId callee = path_form(walk.module, path->path, walk.out);
+        walk.forms.push_back(form(callee).kind == FormKind::some
+                                 ? add(Form{.kind = FormKind::some, .element = form(asked).element})
+                                 : callee);
+    } else {
+        push(walk, call.callee);
+    }
+}
+
 // The callee first, which says what the arguments are asked to be.
 void Needs::step_call(Walk& walk, const Call& call) {
     const Context& context = context_;
@@ -517,34 +576,7 @@ void Needs::step_call(Walk& walk, const Call& call) {
     const auto* leading = std::get_if<ContextCase>(&syntax.expr(call.callee).data);
     if (frame.step == 0) {
         ++walk.frames.back().step;
-        if (leading != nullptr) {
-            const std::string_view name = spelling(context, syntax.span(leading->name));
-            const Form expected = form(frame.expected);
-            FormId callee = 0;
-            if (expected.kind == FormKind::enumeration && expected.symbol) {
-                if (const auto member = context.queries.member_of(*expected.symbol, name)) {
-                    callee = named_member(*member, walk.out);
-                }
-            } else if (expected.kind == FormKind::option && name == "some") {
-                callee = add(Form{.kind = FormKind::some, .element = expected.element});
-            } else if (expected.kind == FormKind::result) {
-                callee = add(Form{.kind = FormKind::some,
-                                  .element = name == "err" ? expected.error : expected.element});
-            }
-            walk.forms.push_back(callee);
-        } else {
-            const auto* path = std::get_if<PathExpr>(&syntax.expr(call.callee).data);
-            // Option.some takes what the Option that is asked for holds.
-            if (path != nullptr && form(frame.expected).kind == FormKind::option) {
-                const FormId callee = path_form(walk.module, path->path, walk.out);
-                walk.forms.push_back(
-                    form(callee).kind == FormKind::some
-                        ? add(Form{.kind = FormKind::some, .element = form(frame.expected).element})
-                        : callee);
-            } else {
-                push(walk, call.callee);
-            }
-        }
+        step_callee(walk, call, frame.expected);
         return;
     }
     if (frame.step == 1) {
@@ -555,8 +587,7 @@ void Needs::step_call(Walk& walk, const Call& call) {
         }
         return;
     }
-    const std::span<const FormId> given{
-        walk.forms.end() - static_cast<std::ptrdiff_t>(arguments.size()), walk.forms.end()};
+    const auto given = std::span<const FormId>{walk.forms}.last(arguments.size());
     const FormId callee = walk.forms[walk.forms.size() - arguments.size() - 1];
     const FormId result = leading != nullptr && form(callee).kind != FormKind::function
                               ? frame.expected

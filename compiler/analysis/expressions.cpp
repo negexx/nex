@@ -1,6 +1,7 @@
 // Literals, parentheses, self and paths.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/constants.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/integer.hpp"
@@ -243,6 +244,23 @@ std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const
     return std::nullopt;
 }
 
+// A constant made of literals takes what is asked of it: of the value itself only, since a member
+// of it has its own type. Every number in it must fit the type that it takes there.
+TypeRef Walker::typed_constant(names::SymbolId constant, TypeRef type,
+                               std::optional<TypeRef> wanted, Span at) {
+    Context& context = context_;
+    const std::optional<ValueId> value = evaluator_.value_of(constant);
+    const TypeRef typed =
+        typed_as(context.result.types, type, wanted, value && evaluator_.is_wide(*value));
+    if (value && !evaluator_.fits(*value, typed)) {
+        report(kBadConversion, at,
+               std::format("`{}` does not fit `{}`",
+                           names::symbol(context.resolution, constant).name, spell(typed)));
+        return of(TypeKind::error);
+    }
+    return typed;
+}
+
 std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const SegmentList& segments,
                                                        std::size_t head,
                                                        std::optional<TypeRef> expected) {
@@ -263,19 +281,9 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
         hand_off(segment_at(segments, head), HandoffReason::generic_member);
         type = of(TypeKind::handed_off);
     }
-    // A constant made of literals takes what is asked of it: of the value itself only, since a
-    // member of it has its own type. Every number in it must fit the type that it takes there.
-    Context& writable = context_;
-    if (writable.result.types.is_untyped(type)) {
+    if (context.result.types.is_untyped(type)) {
         const std::optional<TypeRef> wanted = head + 1 == segments.size() ? expected : std::nullopt;
-        const std::optional<ValueId> constant = evaluator_.value_of(*value);
-        type = typed_as(writable.result.types, type, wanted,
-                        constant && evaluator_.is_wide(*constant));
-        if (constant && !evaluator_.fits(*constant, type)) {
-            report(kBadConversion, segment_at(segments, head),
-                   std::format("`{}` does not fit `{}`", named.name, spell(type)));
-            type = of(TypeKind::error);
-        }
+        type = typed_constant(*value, type, wanted, segment_at(segments, head));
     }
 
     // A module before the value has no target and no type.

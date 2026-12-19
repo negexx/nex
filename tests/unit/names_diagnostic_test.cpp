@@ -49,22 +49,31 @@ void expect_every_use_failed(const Checked& checked, std::string_view word, std:
 
 // ----- One missing member, repeated -----
 
+namespace {
+
+// So many mentions of one missing member keep what one mention keeps.
+void expect_one_candidate(std::size_t length, std::size_t repeats, const Retained& one) {
+    const Checked checked = check_one(long_receiver(length, repeats));
+    const Retained all = retained(checked);
+    EXPECT_EQ(all.reports, one.reports) << repeats;
+    EXPECT_EQ(all.message_bytes, one.message_bytes) << repeats;
+    // The one diagnostic is at the first mention, and has the full message.
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 3)}) << repeats;
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U) << repeats;
+    EXPECT_EQ(checked.resolution.diagnostics.front().message,
+              std::format("`{}` has no member `bad`", std::string(length, 'A')))
+        << repeats;
+    expect_every_use_failed(checked, "bad", repeats);
+}
+
+}  // namespace
+
 TEST(NamesDiagnostics, RepeatedMissingMemberOfALongTypeKeepsOneCandidate) {
     constexpr std::size_t kLength = 600;
     const Retained one = retained(check_one(long_receiver(kLength, 1)));
     EXPECT_EQ(one.reports, 1U);
     for (const std::size_t repeats : {2U, 3U, 10U, 100U, 1000U}) {
-        const Checked checked = check_one(long_receiver(kLength, repeats));
-        const Retained all = retained(checked);
-        EXPECT_EQ(all.reports, one.reports) << repeats;
-        EXPECT_EQ(all.message_bytes, one.message_bytes) << repeats;
-        // The one diagnostic is at the first mention, and has the full message.
-        EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 3)}) << repeats;
-        ASSERT_EQ(checked.resolution.diagnostics.size(), 1U) << repeats;
-        EXPECT_EQ(checked.resolution.diagnostics.front().message,
-                  std::format("`{}` has no member `bad`", std::string(kLength, 'A')))
-            << repeats;
-        expect_every_use_failed(checked, "bad", repeats);
+        expect_one_candidate(kLength, repeats, one);
     }
 }
 
@@ -77,49 +86,68 @@ TEST(NamesDiagnostics, RepeatedMissingMemberKeepsOneCandidateWhateverTheLimit) {
     }
 }
 
+namespace {
+
+// Three missing members of one type, each mentioned so often, are three diagnostics.
+void expect_three_members(const std::string& name, std::size_t repeats) {
+    std::string text = std::format("struct {0} {{ }}\nfn f(x: {0}) {{\n", name);
+    // bad0, bad1, bad2 in turn, so that the mentions of one are apart.
+    for (std::size_t index = 0; index < 3 * repeats; ++index) {
+        text += std::format("    x.bad{}()\n", index % 3);
+    }
+    text += "}\n";
+    const Checked checked = check_one(text);
+    EXPECT_EQ(retained(checked).reports, 3U) << repeats;
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("main", 3), unresolved("main", 4), unresolved("main", 5)}))
+        << repeats;
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 3U) << repeats;
+    for (std::size_t index = 0; index < 3; ++index) {
+        EXPECT_EQ(checked.resolution.diagnostics[index].message,
+                  std::format("`{}` has no member `bad{}`", name, index))
+            << repeats << " " << index;
+    }
+}
+
+}  // namespace
+
 TEST(NamesDiagnostics, DifferentMissingMembersOfOneTypeAreReportedEach) {
     const std::string name(400, 'B');
     for (const std::size_t repeats : {1U, 10U, 200U}) {
-        std::string text = std::format("struct {0} {{ }}\nfn f(x: {0}) {{\n", name);
-        // bad0, bad1, bad2 in turn, so that the mentions of one are apart.
-        for (std::size_t index = 0; index < 3 * repeats; ++index) {
-            text += std::format("    x.bad{}()\n", index % 3);
-        }
-        text += "}\n";
-        const Checked checked = check_one(text);
-        EXPECT_EQ(retained(checked).reports, 3U) << repeats;
-        EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 3), unresolved("main", 4),
-                                                  unresolved("main", 5)}))
-            << repeats;
-        ASSERT_EQ(checked.resolution.diagnostics.size(), 3U) << repeats;
-        for (std::size_t index = 0; index < 3; ++index) {
-            EXPECT_EQ(checked.resolution.diagnostics[index].message,
-                      std::format("`{}` has no member `bad{}`", name, index))
-                << repeats << " " << index;
-        }
+        expect_three_members(name, repeats);
     }
 }
+
+namespace {
+
+// One member that two types lack, mentioned so often, is a diagnostic for each type.
+void expect_one_for_each_type(const std::string& first, const std::string& second,
+                              std::size_t repeats) {
+    std::string text = std::format("struct {0} {{ }}\nstruct {1} {{ }}\n"
+                                   "fn f(a: {0}, b: {1}) {{\n",
+                                   first, second);
+    for (std::size_t index = 0; index < repeats; ++index) {
+        text += "    a.bad()\n    b.bad()\n";
+    }
+    text += "}\n";
+    const Checked checked = check_one(text);
+    EXPECT_EQ(retained(checked).reports, 2U) << repeats;
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 4), unresolved("main", 5)}))
+        << repeats;
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 2U) << repeats;
+    EXPECT_EQ(checked.resolution.diagnostics[0].message,
+              std::format("`{}` has no member `bad`", first));
+    EXPECT_EQ(checked.resolution.diagnostics[1].message,
+              std::format("`{}` has no member `bad`", second));
+}
+
+}  // namespace
 
 TEST(NamesDiagnostics, SameMissingMemberOfDifferentTypesIsReportedForEach) {
     const std::string first(300, 'A');
     const std::string second(300, 'B');
     for (const std::size_t repeats : {1U, 10U, 200U}) {
-        std::string text = std::format("struct {0} {{ }}\nstruct {1} {{ }}\n"
-                                       "fn f(a: {0}, b: {1}) {{\n",
-                                       first, second);
-        for (std::size_t index = 0; index < repeats; ++index) {
-            text += "    a.bad()\n    b.bad()\n";
-        }
-        text += "}\n";
-        const Checked checked = check_one(text);
-        EXPECT_EQ(retained(checked).reports, 2U) << repeats;
-        EXPECT_EQ(reported(checked), (Diagnostics{unresolved("main", 4), unresolved("main", 5)}))
-            << repeats;
-        ASSERT_EQ(checked.resolution.diagnostics.size(), 2U) << repeats;
-        EXPECT_EQ(checked.resolution.diagnostics[0].message,
-                  std::format("`{}` has no member `bad`", first));
-        EXPECT_EQ(checked.resolution.diagnostics[1].message,
-                  std::format("`{}` has no member `bad`", second));
+        expect_one_for_each_type(first, second, repeats);
     }
 }
 
@@ -207,6 +235,42 @@ TEST(NamesDiagnostics, TheHelpIsThatOfTheMentionThatIsKept) {
 
 // ----- The limit counts what is left after the repeats -----
 
+namespace {
+
+// A limit that leaves no error out: the four are kept and there is no note.
+void expect_all_four(const std::string& text, std::size_t limit) {
+    const Checked checked = check({{.path = "main", .text = text}}, false, limit);
+    EXPECT_EQ(reported(checked).size(), 4U) << limit;
+    for (const nex::Diagnostic& diagnostic : checked.resolution.diagnostics) {
+        EXPECT_EQ(diagnostic.code.text(), nex::names::kUnresolvedName.text()) << limit;
+    }
+}
+
+}  // namespace
+
+namespace {
+
+// A limit below four keeps the first of them and a note that counts the others.
+void expect_cut_at(const std::string& text, const std::string& name, std::size_t limit) {
+    const Checked checked = check({{.path = "main", .text = text}}, false, limit);
+    ASSERT_EQ(checked.resolution.diagnostics.size(), limit + 1) << limit;
+    const std::size_t left_out = 4 - limit;
+    const nex::Diagnostic& note = checked.resolution.diagnostics.back();
+    EXPECT_EQ(note.message, left_out == 1
+                                ? std::string{"1 further error was not reported"}
+                                : std::format("{} further errors were not reported", left_out))
+        << limit;
+    // The note is at the first error that was left out.
+    EXPECT_EQ(reported(checked).back().line, 3 + limit) << limit;
+    for (std::size_t index = 0; index < limit; ++index) {
+        EXPECT_EQ(checked.resolution.diagnostics[index].message,
+                  std::format("`{}` has no member `bad{}`", name, index))
+            << limit << " " << index;
+    }
+}
+
+}  // namespace
+
 TEST(NamesDiagnostics, TheLimitAndTheNoteCountDistinctMissingMembersOnly) {
     const std::string name(250, 'C');
     std::string text = std::format("struct {0} {{ }}\nfn f(x: {0}) {{\n", name);
@@ -218,28 +282,10 @@ TEST(NamesDiagnostics, TheLimitAndTheNoteCountDistinctMissingMembersOnly) {
     text += "}\n";
     // Four distinct members, at lines 3 to 6.
     for (const std::size_t limit : {0U, 4U, 5U}) {
-        const Checked checked = check({{.path = "main", .text = text}}, false, limit);
-        EXPECT_EQ(reported(checked).size(), 4U) << limit;
-        for (const nex::Diagnostic& diagnostic : checked.resolution.diagnostics) {
-            EXPECT_EQ(diagnostic.code.text(), nex::names::kUnresolvedName.text()) << limit;
-        }
+        expect_all_four(text, limit);
     }
     for (const std::size_t limit : {1U, 2U, 3U}) {
-        const Checked checked = check({{.path = "main", .text = text}}, false, limit);
-        ASSERT_EQ(checked.resolution.diagnostics.size(), limit + 1) << limit;
-        const std::size_t left_out = 4 - limit;
-        const nex::Diagnostic& note = checked.resolution.diagnostics.back();
-        EXPECT_EQ(note.message, left_out == 1
-                                    ? std::string{"1 further error was not reported"}
-                                    : std::format("{} further errors were not reported", left_out))
-            << limit;
-        // The note is at the first error that was left out.
-        EXPECT_EQ(reported(checked).back().line, 3 + limit) << limit;
-        for (std::size_t index = 0; index < limit; ++index) {
-            EXPECT_EQ(checked.resolution.diagnostics[index].message,
-                      std::format("`{}` has no member `bad{}`", name, index))
-                << limit << " " << index;
-        }
+        expect_cut_at(text, name, limit);
     }
 }
 
@@ -269,24 +315,57 @@ TEST(NamesDiagnostics, RepeatedPrivateMemberKeepsNoMessagePerUse) {
     }
 }
 
+namespace {
+
+// So many repeats of a member are as many reports, none with a message yet.
+void expect_duplicates_without_messages(const std::string& name, std::size_t repeats) {
+    std::string text = std::format("struct {} {{\n    a: u8,\n", name);
+    for (std::size_t index = 0; index < repeats; ++index) {
+        text += "    a: u8,\n";
+    }
+    text += "}\n";
+    const Checked checked = check_one(text);
+    const Retained all = retained(checked);
+    EXPECT_EQ(all.message_bytes, 0U) << repeats;
+    EXPECT_EQ(all.reports, repeats) << repeats;
+    ASSERT_EQ(checked.resolution.diagnostics.size(), repeats) << repeats;
+    EXPECT_EQ(checked.resolution.diagnostics.back().message,
+              std::format("`a` is already a member of `{}`", name))
+        << repeats;
+}
+
+}  // namespace
+
 TEST(NamesDiagnostics, RepeatedDuplicateMembersOfALongTypeKeepNoMessagePerRepeat) {
     const std::string name(400, 'D');
     for (const std::size_t repeats : {1U, 100U}) {
-        std::string text = std::format("struct {} {{\n    a: u8,\n", name);
-        for (std::size_t index = 0; index < repeats; ++index) {
-            text += "    a: u8,\n";
-        }
-        text += "}\n";
-        const Checked checked = check_one(text);
-        const Retained all = retained(checked);
-        EXPECT_EQ(all.message_bytes, 0U) << repeats;
-        EXPECT_EQ(all.reports, repeats) << repeats;
-        ASSERT_EQ(checked.resolution.diagnostics.size(), repeats) << repeats;
-        EXPECT_EQ(checked.resolution.diagnostics.back().message,
-                  std::format("`a` is already a member of `{}`", name))
-            << repeats;
+        expect_duplicates_without_messages(name, repeats);
     }
 }
+
+namespace {
+
+// So many items that the module of the path does not have, under a limit of three.
+void expect_missing_items(const std::string& path, std::size_t items) {
+    std::string import = std::format("import {}.{{", path);
+    for (std::size_t index = 0; index < items; ++index) {
+        import += std::format("{}missing{}", index == 0 ? "" : ", ", index);
+    }
+    import += "}\n";
+    const Checked checked =
+        check({{.path = path, .text = "pub fn present() { }\n"}, {.path = "main", .text = import}},
+              false, 3);
+    const Retained all = retained(checked);
+    EXPECT_EQ(all.reports, items) << items;
+    EXPECT_EQ(all.message_bytes, 0U) << items;
+    // The limit keeps three, and the note counts the others.
+    EXPECT_EQ(checked.resolution.diagnostics.size(), items > 3 ? 4U : items) << items;
+    EXPECT_EQ(checked.resolution.diagnostics.front().message,
+              std::format("module `{}` has no item `missing0`", path))
+        << items;
+}
+
+}  // namespace
 
 // A module with a long path, and many items of it that do not exist: one message for each item
 // would hold the path again and again, so none is formatted before the limit is applied.
@@ -296,21 +375,6 @@ TEST(NamesDiagnostics, MissingItemsOfAModuleWithALongPathKeepNoMessageEach) {
         path += std::format(".seg{}", index);
     }
     for (const std::size_t items : {1U, 50U, 300U}) {
-        std::string import = std::format("import {}.{{", path);
-        for (std::size_t index = 0; index < items; ++index) {
-            import += std::format("{}missing{}", index == 0 ? "" : ", ", index);
-        }
-        import += "}\n";
-        const Checked checked = check(
-            {{.path = path, .text = "pub fn present() { }\n"}, {.path = "main", .text = import}},
-            false, 3);
-        const Retained all = retained(checked);
-        EXPECT_EQ(all.reports, items) << items;
-        EXPECT_EQ(all.message_bytes, 0U) << items;
-        // The limit keeps three, and the note counts the others.
-        EXPECT_EQ(checked.resolution.diagnostics.size(), items > 3 ? 4U : items) << items;
-        EXPECT_EQ(checked.resolution.diagnostics.front().message,
-                  std::format("module `{}` has no item `missing0`", path))
-            << items;
+        expect_missing_items(path, items);
     }
 }

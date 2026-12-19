@@ -5,6 +5,7 @@
 #include "frontend/lexer.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
+#include "frontend/token.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -79,7 +81,13 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .options = options,
                     .result = {},
                     .declared = {},
-                    .reports = {}};
+                    .reports = {},
+                    .mismatches = {},
+                    .computed_length = {},
+                    .units = {},
+                    .pending = {},
+                    .resolve_units = {},
+                    .failed_length = {}};
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());
     for (const names::ParsedModule& parsed : package.modules) {

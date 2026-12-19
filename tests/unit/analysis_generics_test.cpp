@@ -3,13 +3,13 @@
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +41,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
 
 [[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
     std::vector<HandoffReason> all;
+    all.reserve(typed.analysis.handoffs.size());
     for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
         all.push_back(handoff.reason);
     }
@@ -512,8 +513,9 @@ TEST(AnalysisGenerics, EveryArgumentOfAGenericCallHasItsType) {
         if (text == "pick") {
             continue;
         }
-        ASSERT_TRUE(expressions[index]) << text;
-        const TypeKind kind = typed.analysis.types.get(expressions[index]->type).kind;
+        const std::optional<nex::analysis::ExprInfo>& info = expressions[index];
+        ASSERT_TRUE(info) << text;
+        const TypeKind kind = typed.analysis.types.get(info->type).kind;
         if (text == "1 + 2" || text == "(1)" || text == "pick((1), 1 + 2)") {
             EXPECT_EQ(kind, TypeKind::u8) << text;
         }

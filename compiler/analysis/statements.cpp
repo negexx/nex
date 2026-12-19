@@ -9,7 +9,6 @@
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/resolution.hpp"
-#include "support/source_map.hpp"
 
 #include <array>
 #include <format>
@@ -91,7 +90,7 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
 }
 
 void Walker::statement(const StmtWork& work, const ComptimeAssert& asserted) {
-    Context& context = context_;
+    const Context& context = context_;
     if (work.step == 0) {
         resume(StmtWork{.stmt = work.stmt, .step = 0, .reports = context.reports.size()});
         push(asserted.condition, of(TypeKind::boolean));

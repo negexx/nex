@@ -552,7 +552,7 @@ TEST(NamesImports, ChainOfFailedPrivateImportsIsSilentInEveryOrderOfThreeModules
                  {.path = std::string{third}, .text = std::format("import {}.{{x}}\n", second)}});
             EXPECT_EQ(reported(checked), (Diagnostics{unresolved(std::string{first}, 1)}))
                 << first << " " << second << " " << third << " " << hop;
-            EXPECT_EQ(target_of(checked, std::string{third}, "x"), "poisoned");
+            EXPECT_EQ(target_of(checked, third, "x"), "poisoned");
         }
     }
 }
@@ -579,7 +579,7 @@ TEST(NamesImports, ValidPrivateImportIsNx0302WhicheverModuleSortsFirst) {
                            std::format("{}:1:{}+1: declared here without pub", middle,
                                        10 + origin.size())}))
             << origin << " " << middle << " " << consumer;
-        EXPECT_EQ(target_of(checked, std::string{consumer}, "x"), "poisoned");
+        EXPECT_EQ(target_of(checked, consumer, "x"), "poisoned");
     }
 }
 
@@ -663,27 +663,36 @@ TEST(NamesCycles, TiesInsideTheShortestPathGoToTheFirstImportInSourceOrder) {
                        "a:1:1+8: the cycle continues here", "b:1:1+8: the cycle continues here"}));
 }
 
+namespace {
+
+// Two modules of these names that import x from each other, and a third that uses it.
+void expect_only_the_cycle(std::string_view first_name, std::string_view second_name) {
+    const std::string first{first_name};
+    const std::string second{second_name};
+    const Checked checked =
+        check({{.path = first, .text = std::format("import {}.{{x}}\n", second)},
+               {.path = second, .text = std::format("import {}.{{x}}\n", first)},
+               {.path = "outside",
+                .text = std::format("import {}.{{x}}\nimport {}\n"
+                                    "fn f() {{\n    x()\n    {}.x()\n}}\n",
+                                    first, second, second)}});
+    const std::string last = std::max(first, second);
+    EXPECT_EQ(reported(checked), (Diagnostics{cycle(last, 1)})) << first << " " << second;
+    EXPECT_EQ(target_of(checked, first, "x"), "poisoned");
+    EXPECT_EQ(target_of(checked, second, "x"), "poisoned");
+    EXPECT_EQ(target_of(checked, "outside", "x"), "poisoned");
+    EXPECT_EQ(use_of(checked, "outside", "x", 1).outcome,
+              nex::names::Outcome{nex::names::Failed{}});
+}
+
+}  // namespace
+
 // Each module of a cycle imports x from the other one, privately. The bindings are poisoned, as
 // those of a pub chain are, so the cycle is the only thing reported, whatever the modules are
 // called and whoever uses x.
 TEST(NamesCycles, PrivateImportBindingsInsideABindingChainCycleAreSilentApartFromTheCycle) {
     for (const auto& [first_name, second_name] :
          {std::pair<std::string_view, std::string_view>{"a", "b"}, {"m", "c"}, {"z", "k"}}) {
-        const std::string first{first_name};
-        const std::string second{second_name};
-        const Checked checked =
-            check({{.path = first, .text = std::format("import {}.{{x}}\n", second)},
-                   {.path = second, .text = std::format("import {}.{{x}}\n", first)},
-                   {.path = "outside",
-                    .text = std::format("import {}.{{x}}\nimport {}\n"
-                                        "fn f() {{\n    x()\n    {}.x()\n}}\n",
-                                        first, second, second)}});
-        const std::string last = std::max(first, second);
-        EXPECT_EQ(reported(checked), (Diagnostics{cycle(last, 1)})) << first << " " << second;
-        EXPECT_EQ(target_of(checked, first, "x"), "poisoned");
-        EXPECT_EQ(target_of(checked, second, "x"), "poisoned");
-        EXPECT_EQ(target_of(checked, "outside", "x"), "poisoned");
-        EXPECT_EQ(use_of(checked, "outside", "x", 1).outcome,
-                  nex::names::Outcome{nex::names::Failed{}});
+        expect_only_the_cycle(first_name, second_name);
     }
 }

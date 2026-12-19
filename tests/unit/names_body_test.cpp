@@ -22,6 +22,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1058,6 +1059,27 @@ struct Marked {
 }
 
 // The line of the first match of needle in text.
+// The word at each place.
+[[nodiscard]] std::vector<std::string> words_at(std::string_view text,
+                                                std::span<const std::uint32_t> places) {
+    std::vector<std::string> words;
+    words.reserve(places.size());
+    for (const std::uint32_t begin : places) {
+        words.push_back(word_at(text, begin));
+    }
+    return words;
+}
+
+// The words of from that without does not hold, each as often as it is there beyond that, in order.
+[[nodiscard]] std::vector<std::string> left_over(std::vector<std::string> from,
+                                                 std::vector<std::string> without) {
+    std::ranges::sort(from);
+    std::ranges::sort(without);
+    std::vector<std::string> left;
+    std::ranges::set_difference(from, without, std::back_inserter(left));
+    return left;
+}
+
 [[nodiscard]] std::uint64_t line_containing(std::string_view text, std::string_view needle) {
     const std::size_t at = text.find(needle);
     if (at == std::string_view::npos) {
@@ -1148,33 +1170,18 @@ TEST(NamesBodies, EveryUseIsRecordedWhereItIsWritten) {
     EXPECT_EQ(reported(checked),
               Diagnostics{unresolved("main", line_containing(source.text, "only_in_g"))});
     const std::vector<nex::names::NameUse>& uses = checked.resolution.modules.front().uses;
-    std::vector<std::string> recorded;
-    for (const nex::names::NameUse& use : uses) {
-        recorded.push_back(word_at(source.text, use.name.begin));
-    }
-    std::vector<std::string> expected;
-    for (const std::uint32_t begin : source.uses) {
-        expected.push_back(word_at(source.text, begin));
-    }
+    const auto places =
+        uses |
+        std::views::transform([](const nex::names::NameUse& use) { return use.name.begin; }) |
+        std::ranges::to<std::vector>();
+    const std::vector<std::string> recorded = words_at(source.text, places);
+    const std::vector<std::string> expected = words_at(source.text, source.uses);
     // The lists are long, so a gap is also shown by itself.
-    std::vector<std::string> missing;
-    std::vector<std::string> extra;
-    std::vector<std::string> sorted_recorded = recorded;
-    std::vector<std::string> sorted_expected = expected;
-    std::ranges::sort(sorted_recorded);
-    std::ranges::sort(sorted_expected);
-    std::ranges::set_difference(sorted_expected, sorted_recorded, std::back_inserter(missing));
-    std::ranges::set_difference(sorted_recorded, sorted_expected, std::back_inserter(extra));
-    EXPECT_EQ(missing, std::vector<std::string>{});
-    EXPECT_EQ(extra, std::vector<std::string>{});
+    EXPECT_EQ(left_over(expected, recorded), std::vector<std::string>{});
+    EXPECT_EQ(left_over(recorded, expected), std::vector<std::string>{});
     EXPECT_EQ(recorded, expected);
     // The same names at the same places, which the words alone would not tell apart.
-    EXPECT_EQ(uses | std::views::transform([](const nex::names::NameUse& use) {
-                  return use.name.begin;
-              }) | std::ranges::to<std::vector>(),
-              source.uses);
-    // Binding names do not look anything up, so they are not uses.
-    EXPECT_FALSE(has_use(checked, "x", 0));
+    EXPECT_EQ(places, source.uses);
 }
 
 TEST(NamesBodies, RepeatedParameterIsNotBoundInTheBody) {
@@ -1341,7 +1348,7 @@ TEST(NamesMessages, AValueUsedAsATypeSaysItIsNotAType) {
         std::uint64_t line{};
     };
 
-    constexpr std::array uses{
+    constexpr std::array kUses{
         Use{.text = "fn f() {\n    let n = 1\n    let x: n = 2\n}\n", .line = 3},
         Use{.text = "fn f(n: u8) {\n    let x: n = 2\n}\n", .line = 2},
         Use{.text = "struct S {\n    n: u8,\n    fn f() {\n        let x: n = 2\n    }\n}\n",
@@ -1353,7 +1360,7 @@ TEST(NamesMessages, AValueUsedAsATypeSaysItIsNotAType) {
         Use{.text = "fn f(n: u8) {\n    let x: View<n> = 2\n}\n", .line = 2},
         Use{.text = "fn f(n: u8) {\n    let x: n.other = 2\n}\n", .line = 2},
     };
-    for (const auto& [text, line] : uses) {
+    for (const auto& [text, line] : kUses) {
         const Checked checked = check_one(std::string{text});
         EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", line)}) << text;
         EXPECT_EQ(only_message(checked), "`n` is not a type") << text;
@@ -1363,14 +1370,14 @@ TEST(NamesMessages, AValueUsedAsATypeSaysItIsNotAType) {
 // A local of another function or of a closed block is not visible, nor is a name in its own
 // annotation, a field in a static fn or a parameter in a signature.
 TEST(NamesMessages, AValueThatIsNotVisibleIsNotDeclared) {
-    constexpr std::array<std::string_view, 5> texts{
+    constexpr std::array<std::string_view, 5> kTexts{
         "fn g() {\n    let n = 1\n}\nfn f() {\n    let x: n = 2\n}\n",
         "fn f() {\n    {\n        let n = 1\n    }\n    let x: n = 2\n}\n",
         "fn f() {\n    let n: n = 1\n}\n",
         "struct S {\n    n: u8,\n    static fn f() {\n        let x: n = 2\n    }\n}\n",
         "fn f(n: u8, x: n) { }\n",
     };
-    for (const std::string_view text : texts) {
+    for (const std::string_view text : kTexts) {
         EXPECT_EQ(only_message(check_one(std::string{text})), "`n` is not declared") << text;
     }
 }

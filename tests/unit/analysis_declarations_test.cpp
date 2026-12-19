@@ -43,6 +43,7 @@ using nex::analysis::TypeRef;
 [[nodiscard]] std::vector<std::string> spelled(const Typed& typed,
                                                const std::vector<TypeRef>& types) {
     std::vector<std::string> all;
+    all.reserve(types.size());
     for (const TypeRef type : types) {
         all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
     }

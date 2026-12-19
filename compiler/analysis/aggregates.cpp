@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -508,6 +509,24 @@ void Walker::expression(const ExprWork& work, const StructLiteral& literal) {
     }
 }
 
+void Walker::literal_of_no_struct(const ExprWork& work, const StructLiteral& literal) {
+    const Context& context = context_;
+    const Span last = syntax().list(literal.path.segments).back();
+    const FieldInitList fields = syntax().list(literal.fields);
+    TypeRef type = of(TypeKind::error);
+    if (names_no_value(last)) {
+        report(kBadLiteral, span_of(work.expr),
+               std::format("`{}` is not a struct", spelling(context, last)));
+    } else if (deferred_reason(last) == names::DeferReason::generic_type) {
+        hand_off(span_of(work.expr), HandoffReason::generic_literal);
+        type = of(TypeKind::handed_off);
+    }
+    set_type(work.expr, type);
+    for (std::size_t index = fields.size(); index-- > 0;) {
+        push(fields[static_cast<std::ptrdiff_t>(index)].value, type);
+    }
+}
+
 // NX0407 for a literal of no struct, and for a missing, unknown or repeated field. The type
 // arguments of a generic struct come from an alias, else from the expected type.
 void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
@@ -518,18 +537,7 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
         structure ? declared_type(context, *structure) : std::nullopt;
     const FieldInitList fields = syntax().list(literal.fields);
     if (!structure || !own) {
-        TypeRef type = of(TypeKind::error);
-        if (names_no_value(last)) {
-            report(kBadLiteral, span_of(work.expr),
-                   std::format("`{}` is not a struct", spelling(context, last)));
-        } else if (deferred_reason(last) == names::DeferReason::generic_type) {
-            hand_off(span_of(work.expr), HandoffReason::generic_literal);
-            type = of(TypeKind::handed_off);
-        }
-        set_type(work.expr, type);
-        for (std::size_t index = fields.size(); index-- > 0;) {
-            push(fields[static_cast<std::ptrdiff_t>(index)].value, type);
-        }
+        literal_of_no_struct(work, literal);
         return;
     }
 
@@ -553,13 +561,14 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
     std::set<SymbolId> required_given;
     for (std::size_t index = 0; index < fields.size(); ++index) {
         const FieldInit field = fields[static_cast<std::ptrdiff_t>(index)];
-        if (!initialized[index]) {
+        const std::optional<SymbolId> target = initialized[index];
+        if (!target) {
             complete = false;
             report(kBadLiteral, field.name,
                    std::format("`{}` is an unknown field or is given twice",
                                spelling(context, field.name)));
-        } else if (!has_default(*initialized[index])) {
-            required_given.insert(*initialized[index]);
+        } else if (!has_default(*target)) {
+            required_given.insert(*target);
         }
     }
     // A field that is missing beside a wrong one is most likely the same mistake.
@@ -575,9 +584,8 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
     resume(work);
     for (std::size_t index = fields.size(); index-- > 0;) {
         TypeRef expected = of(TypeKind::error);
-        if (initialized[index]) {
-            expected =
-                seen(declared_type(context, *initialized[index]).value_or(expected), substituted);
+        if (const std::optional<SymbolId> target = initialized[index]) {
+            expected = seen(declared_type(context, *target).value_or(expected), substituted);
         }
         push(fields[static_cast<std::ptrdiff_t>(index)].value, expected);
     }
@@ -595,12 +603,12 @@ void Walker::finish_literal(const ExprWork& work, const StructLiteral& literal) 
     const FieldInitList fields = syntax().list(literal.fields);
     const std::vector<std::optional<SymbolId>> initialized = initialized_fields(*structure, fields);
     for (std::size_t index = 0; index < fields.size(); ++index) {
-        if (!initialized[index]) {
+        const std::optional<SymbolId> target = initialized[index];
+        if (!target) {
             continue;
         }
         const ExprId value = fields[static_cast<std::ptrdiff_t>(index)].value;
-        const TypeRef declared =
-            declared_type(context, *initialized[index]).value_or(of(TypeKind::error));
+        const TypeRef declared = declared_type(context, *target).value_or(of(TypeKind::error));
         require(type_of(value), seen(declared, substituted), span_of(value), kTypeMismatch);
     }
 }

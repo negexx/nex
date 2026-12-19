@@ -12,9 +12,9 @@
 #include <array>
 #include <cstdint>
 #include <format>
-#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -61,6 +61,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
 
 [[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
     std::vector<HandoffReason> all;
+    all.reserve(typed.analysis.handoffs.size());
     for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
         all.push_back(handoff.reason);
     }
@@ -77,7 +78,7 @@ TEST(AnalysisOperators, OperatorsAndConversions) {
         {.statements = "let a: u8 = 1\n_ = f64(a)", .code = "NX0403"},
         {.statements = "_ = u8(true)", .code = "NX0403"},
         {.statements = "let n: u8 = 1\nif n {\n}", .code = "NX0404"},
-        {.statements = "_ = \"a\" == \"b\"", .code = "NX0404"},
+        {.statements = R"(_ = "a" == "b")", .code = "NX0404"},
         {.statements = "_ = true < false", .code = "NX0404"},
         {.statements = "let a: u8 = 1\n_ = -a", .code = "NX0404"},
         {.statements = "_ = !1", .code = "NX0404"},
@@ -96,7 +97,7 @@ TEST(AnalysisOperators, TheOperandDomains) {
             {.statements = "let a: f32 = 1.0\n_ = a + 1.0 < a", .code = ""},
             {.statements = "_ = 1.5 == 2.5", .code = ""},
             {.statements = "_ = true + false", .code = "NX0404"},
-            {.statements = "_ = \"a\" + \"b\"", .code = "NX0404"},
+            {.statements = R"(_ = "a" + "b")", .code = "NX0404"},
             {.statements = "_ = point() == point()", .code = "NX0404"},
             {.statements = "let e: E = byte_e()\n_ = e == e", .code = "NX0404"},
             {.statements = "let e: E = byte_e()\n_ = e != byte_e()", .code = "NX0404"},

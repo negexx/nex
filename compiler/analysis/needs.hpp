@@ -33,9 +33,9 @@ struct LengthUnit {
     names::ModuleId module;
     TypeId type;
     Slot slot{Slot::other};
-    std::optional<names::SymbolId> owner{};      // the field, alias, case or function
-    std::optional<names::SymbolId> parameter{};  // of a param
-    std::uint32_t index{};                       // of a param or a payload type
+    std::optional<names::SymbolId> owner = std::nullopt;      // the field, alias, case or function
+    std::optional<names::SymbolId> parameter = std::nullopt;  // of a param
+    std::uint32_t index{};                                    // of a param or a payload type
 };
 
 // Whether an array length is an integer literal, in parentheses or not: what needs no evaluation.
@@ -116,9 +116,17 @@ private:
 
     struct Form {
         FormKind kind{FormKind::unknown};
-        std::optional<names::SymbolId> symbol{};
+        std::optional<names::SymbolId> symbol = std::nullopt;
         FormId element{};
         FormId error{};
+    };
+
+    // A written type: the form that it makes, unless it is an alias, and the written types that it
+    // is made of, or that it is an alias of.
+    struct Written {
+        Form made;
+        bool alias{};
+        std::vector<std::pair<names::ModuleId, TypeId>> parts;
     };
 
     // The fields of a struct that have a default, in order, under a tree with size leaves.
@@ -144,6 +152,7 @@ private:
 
     void index_declarations();
     void index_units();
+    void index_payloads(names::ModuleId module, EnumId enumeration);
 
     [[nodiscard]] FormId add(Form form);
 
@@ -153,6 +162,10 @@ private:
     [[nodiscard]] FormId value_form(FormId id);
     [[nodiscard]] FormId element_of(FormId id) const noexcept;
 
+    [[nodiscard]] static FormKind builtin_form(std::string_view name) noexcept;
+    [[nodiscard]] std::optional<std::pair<names::ModuleId, TypeId>>
+    aliased(const names::Symbol& alias) const;
+    [[nodiscard]] Written read_written(names::ModuleId module, TypeId type) const;
     // The form of a written type, through aliases.
     [[nodiscard]] FormId written_form(names::ModuleId module, TypeId type);
     // Finds the forms of the constants that the range names, which a walk of it reads. A constant
@@ -172,6 +185,9 @@ private:
     void step_literal(Walk& walk, const StructLiteral& literal);
     void step_array(Walk& walk, const ArrayLiteral& array);
     void step_call(Walk& walk, const Call& call);
+    // Leaves the form of the callee, or pushes it to be walked. asked: what the call is asked to
+    // be.
+    void step_callee(Walk& walk, const Call& call, FormId asked);
     void step_index(Walk& walk, const Index& index);
     // Leaves the form of the top frame in place of those of its children.
     static void done(Walk& walk, FormId result, std::size_t children = 0);
