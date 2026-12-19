@@ -37,10 +37,8 @@
 #include <system_error>
 
 #ifdef _MSC_VER
-// The C header declares _dupenv_s, which no header of C++ does.
-extern "C" {
+// NOLINTNEXTLINE(modernize-deprecated-headers): only the C header is sure to declare _dupenv_s
 #include <stdlib.h>
-}
 #endif
 
 namespace {
