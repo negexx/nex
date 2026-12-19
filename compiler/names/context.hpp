@@ -179,6 +179,10 @@ void replace_member(Context& context, SymbolId type, SymbolId member);
 [[nodiscard]] bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept;
 [[nodiscard]] bool has_signature_error(const Context& context) noexcept;
 
+// The stages of a resolution in their order, up to finish: what resolve does before it orders the
+// diagnostics. Defined with resolve (resolve.cpp).
+void run_stages(Context& context);
+
 // Moves the reports into the result, ordered by module, begin offset and the order found, each
 // missing name of a module once, and limited as resolve says. Puts the uses and the deferred
 // lookups in order.

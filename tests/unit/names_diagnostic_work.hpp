@@ -5,13 +5,8 @@
 // was quadratic when the name in it is long, would fail them whatever the machine.
 #pragma once
 
-#include "names/bodies.hpp"
-#include "names/collect.hpp"
 #include "names/context.hpp"
-#include "names/cycles.hpp"
-#include "names/imports.hpp"
 #include "names/report_list.hpp"
-#include "names/signatures.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
 
@@ -28,9 +23,7 @@ namespace detail = nex::names::detail;
 
 using names_fixture::Checked;
 
-// What the resolver holds when every stage is done and the diagnostics are not yet ordered. The
-// stages are those of nex::names::resolve (resolve.cpp), in its order and up to finish: a change to
-// the stages there is a change here.
+// What the resolver holds when every stage is done and the diagnostics are not yet ordered.
 struct Retained {
     std::size_t reports{};        // the diagnostics, formatted or not
     std::size_t message_bytes{};  // the text of the ones that are formatted
@@ -38,14 +31,7 @@ struct Retained {
 
 [[nodiscard]] inline Retained retained(const Checked& checked) {
     detail::Context context = detail::make_context(checked.map, checked.package);
-    detail::collect_declarations(context);
-    detail::resolve_imports(context);
-    detail::report_cycles(context);
-    detail::resolve_signatures(context);
-    detail::resolve_signature_lengths(context);
-    if (!detail::has_signature_error(context)) {
-        detail::resolve_bodies(context);
-    }
+    detail::run_stages(context);
     Retained all{.reports = context.reports.size(), .message_bytes = 0};
     for (const detail::Report& report : context.reports) {
         if (const auto* formatted = std::get_if<nex::Diagnostic>(&report.what)) {

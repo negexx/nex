@@ -319,6 +319,21 @@ TEST(NamesDiagnostics, TheLimitAndTheNoteCountDistinctMissingMembersOnly) {
     }
 }
 
+// ----- The stages that the measured state goes through -----
+
+// A cycle and a signature that is rejected: the measured state is the one of the public result, so
+// no body is read and its mistake is in neither.
+TEST(NamesDiagnostics, ACycleAndARejectedSignatureLeaveTheBodiesUnread) {
+    const Checked checked =
+        check({{.path = "a", .text = "import b\nfn f(x: Missing) {\n    nope()\n}\n"},
+               {.path = "b", .text = "import a\n"}});
+    EXPECT_TRUE(checked.resolution.signatures_rejected);
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("a", 2),
+                           {.code = nex::names::kImportCycle.text(), .module = "b", .line = 1}}));
+    EXPECT_EQ(retained(checked).reports, checked.resolution.diagnostics.size());
+}
+
 // ----- What is formatted -----
 
 TEST(NamesDiagnostics, OnlyTheDiagnosticsThatSurviveCarryAMessage) {

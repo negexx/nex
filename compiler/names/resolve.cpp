@@ -31,21 +31,27 @@ const Symbol& symbol(const Resolution& resolution, SymbolId id) noexcept {
     return resolution.symbols[id.index];
 }
 
+namespace detail {
+
+void run_stages(Context& context) {
+    collect_declarations(context);
+    resolve_imports(context);
+    report_cycles(context);
+    resolve_signatures(context);
+    // The array lengths of the signatures, which may reject one.
+    resolve_signature_lengths(context);
+    // Stage 6 (rejected signature): the bodies are not resolved after an error in a signature.
+    context.result.signatures_rejected = has_signature_error(context);
+    if (!context.result.signatures_rejected) {
+        resolve_bodies(context);
+    }
+}
+
+}  // namespace detail
+
 Resolution resolve(const SourceMap& map, const Package& package, std::size_t max_diagnostics) {
     detail::Context context = detail::make_context(map, package);
-    // The stages in order. tests/unit/names_diagnostic_work.hpp (and names_generic_work.hpp, for
-    // the stages up to the bodies) replay them, so a change to the order is a change there.
-    detail::collect_declarations(context);
-    detail::resolve_imports(context);
-    detail::report_cycles(context);
-    detail::resolve_signatures(context);
-    // The array lengths of the signatures, which may reject one.
-    detail::resolve_signature_lengths(context);
-    // Stage 6 (rejected signature): the bodies are not resolved after an error in a signature.
-    context.result.signatures_rejected = detail::has_signature_error(context);
-    if (!context.result.signatures_rejected) {
-        detail::resolve_bodies(context);
-    }
+    detail::run_stages(context);
     detail::finish(context, max_diagnostics);
     return std::move(context.result);
 }
