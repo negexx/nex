@@ -109,6 +109,10 @@ Slice 3 built the tree and the parser (`compiler/frontend/syntax.hpp`, `parser.h
 
 The decisions behind this section (the tree storage and its numbers, the 8-byte spans, rule R, the shared depth counter and the stack margin, the recovery rules, the rescan costs and the diagnostic limit) are recorded in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md), which the maintainer accepted on 16 December 2026.
 
+## Type table and instances
+
+`Analysis::types` (`compiler/analysis/analysis.hpp`) interns types, so equal types have one `TypeRef`. The type arguments of a type are a list (`ListRef`) held in `PersistentArrays` (`persistent_arrays.hpp`): a trie of 16 items a node, whose shape follows from the length, with every node interned. Equal parts of two lists are one node, and two instances that differ in one argument differ in one path. Inference (`generics.cpp`, `substitution.cpp`) keeps what a call binds as such an array and walks declared and actual types by parts, keeping what each part or pair of parts gives. So a call costs what it binds and changes, not the length of the instance. The exception is a type that names a parameter twice, which is matched leaf by leaf. The memos of these walks are hash maps (`flat_map.hpp`) that are only looked up and never walked, so no output depends on the hash. No walk recurses on the depth of its input.
+
 ## Toolchain
 
 | Area | Baseline | When needed |
