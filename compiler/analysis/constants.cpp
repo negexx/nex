@@ -178,15 +178,25 @@ bool Evaluator::run(const Frame& root) {
 
 // A value that is left to slice 6 stops the evaluation, but what is no constant form is one all the
 // same, wherever it stands: in what was asked for and in each initializer on the way to the value,
-// the innermost first.
+// the innermost first. not_constant says it at the constant that the initializer stands in, so once
+// for each of those, which also keeps its search down the frames to what has not been passed.
 void Evaluator::check_open_forms() {
+    const Context& context = context_;
+    bool said = false;  // of the constant that is being walked
     for (std::size_t at = frames_.size(); at-- > 0;) {
         if (at != 0 && !frames_[at].defines) {
             continue;
         }
         const Frame initializer = frames_[at];
-        frames_.resize(at + 1);  // where not_constant says it
-        check_form(initializer.module, initializer.expr);
+        if (!said) {
+            const std::size_t reports = context.reports.size();
+            frames_.resize(at + 1);  // where not_constant says it
+            check_form(initializer.module, initializer.expr);
+            said = context.reports.size() != reports;
+        }
+        if (initializer.defines && names_constant(*initializer.defines)) {
+            said = false;
+        }
     }
 }
 

@@ -1081,6 +1081,25 @@ TEST(AnalysisConstants, AnArrayOfAnOpenLengthIsStillAnArray) {
           {});
 }
 
+// The initializers on the way to a value that is left open are each checked for their form, and
+// what stands in the same constant is said once.
+TEST(AnalysisConstants, AFormOnTheWayToAnOpenValueIsSaidOnceForEachConstant) {
+    constexpr std::string_view kHead{"struct Box<T> { value: T }\n"
+                                     "const b: Box<usize> = Box { value: 3 }\n"
+                                     "fn helper() -> usize { return 1 }\n"
+                                     "struct D2 { m: usize = b.value + helper() }\n"};
+    EXPECT_EQ(type_errors(std::format("{}struct D1 {{ n: usize = D2 {{ }}.m + helper() }}\n"
+                                      "const x = D1 {{ }}.n\n",
+                                      kHead)),
+              one_in_main("NX0701", 6));
+    EXPECT_EQ(type_errors(std::format("{}struct D1 {{ n: usize = y + helper() }}\n"
+                                      "const y: usize = D2 {{ }}.m + helper()\n"
+                                      "const x = D1 {{ }}.n\n",
+                                      kHead)),
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6},
+                                     {.code = "NX0701", .module = "main", .line = 7}}));
+}
+
 // What is no constant form is none whatever its type, and a type that is left to slice 6 says
 // nothing about it. The forms that are permitted wait for slice 6 with no diagnostic.
 TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {

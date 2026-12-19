@@ -479,4 +479,19 @@ TEST(AnalysisScaling, ALongChainOfOperatorsThatHandleResults) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// The value is left open, and each default on the way to it has a form that is no constant one.
+TEST(AnalysisScaling, AFormThatIsNoConstantInEachOfALongChainToAnOpenValue) {
+    std::string text{"struct Box<T> { value: T }\n"
+                     "const b: Box<usize> = Box { value: 3 }\n"
+                     "fn helper() -> usize { return 1 }\n"};
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(text),
+                       "struct D{} {{ m: usize = D{} {{ }}.m + helper() }}\n", at, at + 1);
+    }
+    std::format_to(std::back_inserter(text),
+                   "struct D{} {{ m: usize = b.value + helper() }}\nconst x = D0 {{ }}.m\n", kSize);
+    EXPECT_EQ(type_errors(text),
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = kSize + 5}}));
+}
+
 }  // namespace
