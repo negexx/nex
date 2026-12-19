@@ -191,7 +191,7 @@ target_link_libraries(recovery_scaling_test PRIVATE nex_syntax_test_support)
 unset(nex_frontend_test_labels)
 
 # The depth limit audit (slice 3, step 11): the depth tests for each site and for mixed sites, and
-# the inventory of the recursive functions of parser.cpp (a scan of the source). The depth test
+# the inventory of the recursive functions of the parser (a scan of the source). The depth test
 # builds 100,000-level inputs, so it is slow, as the other depth tests are.
 set(nex_frontend_test_labels slow)
 nex_add_frontend_test(depth_test depth_test.cpp)
@@ -256,11 +256,11 @@ endif()
 
 # The keyword lookup experiment (slice 3, step 14b): the linear search of the lexer against buckets
 # by length, generated from the same table. It is built with the tests. Its throughput run is not
-# in CTest; its --check mode is, against lexer.cpp and against a copy of it with one word more,
+# in CTest; its --check mode is, against detail/lexer_words.hpp and a copy of it with one word more,
 # which the check must report.
 add_executable(nex_keyword_lookup_experiment keyword_lookup_experiment.cpp program_generator.cpp)
 target_link_libraries(nex_keyword_lookup_experiment PRIVATE nex_frontend nex_options)
-set(nex_lexer_source "${PROJECT_SOURCE_DIR}/compiler/frontend/lexer.cpp")
+set(nex_lexer_source "${PROJECT_SOURCE_DIR}/compiler/frontend/detail/lexer_words.hpp")
 set(nex_lexer_extra_word "${CMAKE_CURRENT_BINARY_DIR}/nex_lexer_with_an_extra_word.txt")
 file(READ "${nex_lexer_source}" nex_lexer_text)
 file(WRITE "${nex_lexer_extra_word}"
@@ -272,7 +272,7 @@ add_test(NAME NexKeywordLookup.TheCopyIsTheTableOfTheLexer
 add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
     COMMAND ${CMAKE_COMMAND} "-DDUMP=$<TARGET_FILE:nex_keyword_lookup_experiment>"
         "-DINPUT=--check;${nex_lexer_extra_word}" -DEXPECT_EXIT=1
-        "-DEXPECT_ERROR=lexer.cpp has a word that the copy lacks: zzz"
+        "-DEXPECT_ERROR=lexer_words.hpp has a word that the copy lacks: zzz"
         -P "${nex_dump_check}")
 # Bodies: scopes, lookup and deferred lookups (slice 4, task 5). The depth test builds bodies of
 # 100,000 elements, so it is slow.

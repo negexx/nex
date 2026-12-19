@@ -1,17 +1,17 @@
 // The keyword lookup experiment of slice 3, step 14b (architecture review, item 21). The lexer
-// classifies every name with a linear search of its word table (classify_word in lexer.cpp: `_`,
-// then std::ranges::find over 39 entries). This program compares that lookup with buckets by
-// length, generated at compile time from the same table: a name of a length that no word has is an
-// ident at once, and any other is compared with the few words of its length.
+// classifies every name with a linear search of its word table (classify_word in
+// detail/lexer_words.hpp: `_`, then std::ranges::find over 39 entries). This program compares that
+// lookup with buckets by length, generated at compile time from the same table: a name of a length
+// that no word has is an ident at once, and any other is compared with the few words of its length.
 //
-// The experiment does not change the lexer. It has a copy of the table (the one in lexer.cpp is in
-// an anonymous namespace). What is checked:
+// The experiment does not change the lexer. It has a copy of the table (the one in lexer_words.hpp
+// is the lexer's own). What is checked:
 //   - every copied word and every near miss of it gets the same kind from the current lookup, from
 //     the buckets and from the real lexer. A near miss is a word with one character changed, one
 //     appended, one removed, and every prefix and every suffix;
 //   - every keyword kind of TokenKind belongs to some word of the copy;
 //   - with --check, the words of the copy are exactly the `word("...")` entries in the source of
-//     lexer.cpp, so a word added to that table and not here is reported.
+//     lexer_words.hpp, so a word added to that table and not here is reported.
 // Not proven: that the lexer classifies no name outside that table, for example by a new
 // comparison in classify_word that returns a kind that a copied word already has.
 //
@@ -26,7 +26,7 @@
 // every check passes (and the lookups give the same sums), 1 when one fails, 2 for a usage error.
 //
 //   nex_keyword_lookup_experiment [megabytes [repetitions]]
-//   nex_keyword_lookup_experiment --check <path of lexer.cpp>
+//   nex_keyword_lookup_experiment --check <path of lexer_words.hpp>
 #include "file_text.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
@@ -64,7 +64,7 @@ struct Word {
     return Word{.spelling = spelling, .kind = kind};
 }
 
-// A copy of kWords of lexer.cpp, in the same order.
+// A copy of kWords of lexer_words.hpp, in the same order.
 constexpr std::array kWords{
     word("as", TokenKind::kw_as),
     word("catch", TokenKind::kw_catch),
@@ -107,7 +107,7 @@ constexpr std::array kWords{
     word("where", TokenKind::reserved_word),
 };
 
-// The lookup of lexer.cpp, as it is.
+// The lookup of lexer_words.hpp, as it is.
 [[nodiscard]] constexpr TokenKind current_kind(std::string_view name) noexcept {
     if (name == "_") {
         return TokenKind::underscore;
@@ -318,20 +318,21 @@ struct Verdict {
     return words;
 }
 
-// Whether the words of the copy are those of the table in the source of lexer.cpp. Each word that
-// one of the two lacks is reported.
+// Whether the words of the copy are those of the table in the source of lexer_words.hpp. Each word
+// that one of the two lacks is reported.
 [[nodiscard]] bool same_table(std::string_view source) {
     const std::vector<std::string_view> words = words_of_source(source);
     bool same = true;
     for (const std::string_view spelling : words) {
         if (!std::ranges::contains(kWords, spelling, &Word::spelling)) {
-            std::println(stderr, "lexer.cpp has a word that the copy lacks: {}", spelling);
+            std::println(stderr, "lexer_words.hpp has a word that the copy lacks: {}", spelling);
             same = false;
         }
     }
     for (const Word& entry : kWords) {
         if (!std::ranges::contains(words, entry.spelling)) {
-            std::println(stderr, "the copy has a word that lexer.cpp lacks: {}", entry.spelling);
+            std::println(stderr, "the copy has a word that lexer_words.hpp lacks: {}",
+                         entry.spelling);
             same = false;
         }
     }
@@ -350,7 +351,7 @@ struct Verdict {
     return verdict.disagreements == 0 && uncovered == 0;
 }
 
-// The --check mode: the checks of the copy and the comparison of its words with lexer.cpp.
+// The --check mode: the checks of the copy and the comparison of its words with lexer_words.hpp.
 [[nodiscard]] int run_check(const std::filesystem::path& lexer_source) {
     const std::optional<std::string> source = nex_test::read_file_text(lexer_source);
     if (!source) {
@@ -530,8 +531,9 @@ int main(int argc, char** argv) {
     const std::optional<std::size_t> repetitions =
         raw.size() > 2 ? nex_test::count_of(raw[2], 1) : std::optional<std::size_t>{std::size_t{7}};
     if (raw.size() > 3 || !megabytes || !repetitions) {
-        std::println(stderr, "usage: nex_keyword_lookup_experiment [megabytes [repetitions]]\n"
-                             "       nex_keyword_lookup_experiment --check <path of lexer.cpp>");
+        std::println(stderr,
+                     "usage: nex_keyword_lookup_experiment [megabytes [repetitions]]\n"
+                     "       nex_keyword_lookup_experiment --check <path of lexer_words.hpp>");
         return 2;
     }
     if (!check_copy()) {
