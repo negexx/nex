@@ -19,8 +19,11 @@
 namespace {
 
 using nex::analysis::ArrayRef;
+using nex::analysis::Combined;
 using nex::analysis::ListNode;
 using nex::analysis::ListRef;
+using nex::analysis::Merged;
+using nex::analysis::MergeMemo;
 using nex::analysis::Openness;
 using nex::analysis::PersistentArrays;
 using nex::analysis::TypeData;
@@ -206,6 +209,56 @@ TEST(PersistentArrays, APairOfArraysIsRestrictedOnce) {
     }
     EXPECT_EQ(arrays.count(), count);
     EXPECT_EQ(arrays.node(kept).nonzero, kLength / 2);
+}
+
+// combine is asked where both arrays hold an element, the same one included, and a merge says
+// whether all of them went together. A merge that is found again says the same.
+TEST(PersistentArrays, AMergeOfTwoSaysWhetherAllThatWasCombinedFits) {
+    PersistentArrays arrays;
+    const ArrayRef dense = arrays.make(counting(600));
+    const ArrayRef one = only(arrays, 600, 300, 9);
+    std::size_t asked = 0;
+    const auto combine = [&asked](std::uint32_t first, std::uint32_t second) {
+        ++asked;
+        return Combined{.element = joined(first, second), .fits = first != 301};
+    };
+    MergeMemo memo;
+    for (int time = 0; time < 2; ++time) {
+        const Merged merged = arrays.merge(dense, one, memo, combine);
+        EXPECT_FALSE(merged.fits);
+        EXPECT_EQ(arrays.at(merged.array, 300), joined(301, 9));
+        EXPECT_EQ(arrays.at(merged.array, 299), 300U);
+    }
+    EXPECT_EQ(asked, 1U);
+    MergeMemo other;
+    const Merged alone = arrays.merge(arrays.filled(600, 0), dense, other, combine);
+    EXPECT_TRUE(alone.fits);
+    EXPECT_EQ(alone.array, dense);
+    EXPECT_EQ(asked, 1U);
+    const Merged twice = arrays.merge(one, one, other, combine);
+    EXPECT_TRUE(twice.fits);
+    EXPECT_EQ(arrays.at(twice.array, 300), joined(9, 9));
+    EXPECT_EQ(asked, 2U);
+}
+
+// Two dense arrays are merged once, however often they are asked about.
+TEST(PersistentArrays, APairOfArraysIsMergedOnce) {
+    constexpr std::uint32_t kLength = 100'000;
+    PersistentArrays arrays;
+    const ArrayRef first = arrays.make(counting(kLength));
+    const ArrayRef second = arrays.filled(kLength, 1);
+    std::size_t asked = 0;
+    const auto combine = [&asked](std::uint32_t element, std::uint32_t /*added*/) {
+        ++asked;
+        return Combined{.element = element + 1, .fits = true};
+    };
+    MergeMemo memo;
+    const Merged merged = arrays.merge(first, second, memo, combine);
+    for (int time = 0; time < 100'000; ++time) {
+        ASSERT_EQ(arrays.merge(first, second, memo, combine).array, merged.array);
+    }
+    EXPECT_EQ(asked, kLength);
+    EXPECT_EQ(arrays.at(merged.array, kLength - 1), kLength + 1);
 }
 
 // A structure type with these arguments.

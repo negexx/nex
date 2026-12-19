@@ -271,6 +271,13 @@ struct Mentions {
     bool linear{};  // none is mentioned twice
 };
 
+// The bindings that matching a part of a parameter type against a part of a value type alone would
+// add, by position, and whether the value can be of that part.
+struct Fragment {
+    ArrayRef bound;
+    bool fits{};
+};
+
 // What a type parameter is bound to. One that the expected result alone gives is tentative: an
 // argument that does not fit it replaces it, so that the call gives what its argument is and the
 // place that expects something else reports that.
@@ -710,9 +717,15 @@ private:
     // Binds the parameters that pattern mentions to what stands at their places in value. False
     // where value cannot be of pattern. error and handed_off go with every type.
     // site is where the argument stands, which decides whether a view may be formed from it.
+    // A pattern that names no parameter twice is matched by fragment(), whose bindings are merged
+    // into those of the inference. Another is matched leaf by leaf, at its written size each time.
     [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side,
                              ViewSite site = ViewSite::none);
+    [[nodiscard]] bool unify_leaves(Inference& into, TypeRef pattern, TypeRef value, Side side);
     [[nodiscard]] bool bind(Inference& into, TypeRef parameter, TypeRef value, Side side);
+    // What is bound at a place that holds bound and is given added, both of them numbers of
+    // bounds or 0, and whether the two go together.
+    [[nodiscard]] Combined combine(std::uint32_t bound, std::uint32_t added, Side side);
     // What unify matches first. A view that is formed where the whole argument or the whole result
     // stands: the elements are matched. An argument forms one only at a site of a view.
     [[nodiscard]] std::pair<TypeRef, TypeRef> match_start(TypeRef pattern, TypeRef value, Side side,
@@ -726,6 +739,13 @@ private:
     // What a parameter is written as, where bound holds what the state binds at its position.
     [[nodiscard]] TypeRef substituted_parameter(const Inference& from, TypeRef parameter,
                                                 ArrayRef bound, Unbound unbound);
+    // For a pattern that names no parameter twice: what matching it against the value alone would
+    // bind, found once for each pair of parts. Iterative (substitution.cpp).
+    [[nodiscard]] Fragment fragment(const Inference& into, TypeRef pattern, TypeRef value,
+                                    Side side);
+    // The fragment of two types where their argument lists do not decide it; else nullopt.
+    [[nodiscard]] std::optional<Fragment> type_fragment(const Inference& into, TypeRef pattern,
+                                                        TypeRef value, Side side);
     // The type with what is bound in the place of each parameter. A part is rebuilt once for what
     // is bound of the parameters that it mentions. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
@@ -908,6 +928,9 @@ private:
     // By function, substituted, state and parameter.
     std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, Asked> asked_;
     std::map<std::pair<names::SymbolId, Part>, Mentions> mentions_;
+    // By function, substituted, side, part of the pattern and part of the value.
+    std::map<std::tuple<names::SymbolId, bool, Side, Part, Part>, Fragment> fragments_;
+    std::array<MergeMemo, 2> merged_;  // by Side, of the fragments that are merged into a state
     // By function, substituted, how the unbound are written, part and what is bound of the
     // parameters that it mentions: the index of the type or list that is made.
     std::map<std::tuple<names::SymbolId, bool, Unbound, Part, ArrayRef>, std::uint32_t>

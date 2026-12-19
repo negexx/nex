@@ -237,28 +237,39 @@ Tally Walker::tally(ArrayRef state) {
 
 // An argument replaces what the expected result alone gave, and anything known replaces error and
 // handed_off.
-bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) {
+Combined Walker::combine(std::uint32_t bound, std::uint32_t added, Side side) {
+    if (bound == 0) {
+        return Combined{.element = added, .fits = true};
+    }
+    // Copies: a bound that is numbered here may move the others.
+    const Bound old = bounds_[bound - 1];
+    const Bound value = bounds_[added - 1];
     const bool from_result = side == Side::result;
-    const std::size_t position = position_of(into.signature, parameter);
-    const std::optional<Bound> bound = bound_of(bindings_.at(into.state, position));
-    const auto rebind = [this, &into, position](Bound made) {
-        into.state = bindings_.set(into.state, position, element_of(made));
-    };
     // An argument also replaces an array of any length, even with what is not known.
-    if (!bound || (is_unknown(kind_of(bound->type)) && !is_unknown(kind_of(value))) ||
-        (!from_result && is_open(bound->type))) {
-        rebind(Bound{.type = value, .tentative = from_result});
-        return true;
+    if ((is_unknown(kind_of(old.type)) && !is_unknown(kind_of(value.type))) ||
+        (!from_result && is_open(old.type))) {
+        return Combined{.element = added, .fits = true};
     }
-    if (from_result || is_unknown(kind_of(value))) {
-        return true;
+    if (from_result || is_unknown(kind_of(value.type))) {
+        return Combined{.element = bound, .fits = true};
     }
-    const bool fits = type_table().compatible(value, bound->type);
-    if (bound->tentative) {
-        rebind(Bound{.type = fits ? bound->type : value, .tentative = false});
-        return true;
+    const bool fits = type_table().compatible(value.type, old.type);
+    if (old.tentative) {
+        const Bound made{.type = fits ? old.type : value.type, .tentative = false};
+        return Combined{.element = element_of(made), .fits = true};
     }
-    return fits;
+    return Combined{.element = bound, .fits = fits};
+}
+
+bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) {
+    const std::size_t position = position_of(into.signature, parameter);
+    const std::uint32_t bound = bindings_.at(into.state, position);
+    const std::uint32_t added = element_of(Bound{.type = value, .tentative = side == Side::result});
+    const Combined made = combine(bound, added, side);
+    if (made.element != bound) {
+        into.state = bindings_.set(into.state, position, made.element);
+    }
+    return made.fits;
 }
 
 std::pair<TypeRef, TypeRef> Walker::match_start(TypeRef pattern, TypeRef value, Side side,
@@ -293,8 +304,23 @@ bool Walker::bind_mentioned(Inference& into, TypeRef wanted, TypeRef value, Side
 }
 
 bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, ViewSite site) {
+    const auto [wanted, found] = match_start(pattern, value, side, site);
+    if (!mentions(into.signature, part_of(wanted)).linear) {
+        return unify_leaves(into, wanted, found, side);
+    }
+    const Fragment added = fragment(into, wanted, found, side);
+    const Merged merged =
+        bindings_.merge(into.state, added.bound, merged_[std::to_underlying(side)],
+                        [this, side](std::uint32_t bound, std::uint32_t given) {
+                            return combine(bound, given, side);
+                        });
+    into.state = merged.array;
+    return added.fits && merged.fits;
+}
+
+bool Walker::unify_leaves(Inference& into, TypeRef pattern, TypeRef value, Side side) {
     const GenericSignature& signature = into.signature;
-    std::vector<std::pair<TypeRef, TypeRef>> stack{match_start(pattern, value, side, site)};
+    std::vector<std::pair<TypeRef, TypeRef>> stack{{pattern, value}};
     std::set<std::pair<TypeRef, TypeRef>> seen;
     bool fits = true;
     while (!stack.empty()) {

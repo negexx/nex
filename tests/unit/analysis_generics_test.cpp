@@ -735,4 +735,39 @@ TEST(AnalysisGenerics, AnInstanceMadeByACallIsTheTypeWrittenOut) {
     expect_the_written_type_of_the_first_let(typed);
 }
 
+// The bindings of an argument are merged into those of the expected result and of the arguments
+// before it, over lists of more than one node: an argument replaces what the expected result alone
+// gave, and two arguments that disagree at one place do not go together.
+TEST(AnalysisGenerics, BindingsOfManyParametersAreMergedByTheirPlaces) {
+    constexpr std::size_t kParameters = 40;
+    const auto list = [](std::string_view name) {
+        std::string text;
+        for (std::size_t at = 0; at < kParameters; ++at) {
+            std::format_to(std::back_inserter(text), "{}{}{}", at == 0 ? "" : ", ", name, at);
+        }
+        return text;
+    };
+    const auto bytes_but = [](std::size_t other, std::string_view type) {
+        std::string text;
+        for (std::size_t at = 0; at < kParameters; ++at) {
+            text += at == 0 ? "" : ", ";
+            text += at == other ? type : "u8";
+        }
+        return text;
+    };
+    EXPECT_EQ(
+        type_errors(std::format(
+            "struct Many<{0}> {{}}\n"
+            "fn keep<{0}>(m: Many<{0}>) -> Many<{0}> {{ return keep(m) }}\n"
+            "fn both<{0}>(m: Many<{0}>, n: Many<{0}>) -> Many<{0}> {{ return both(m, n) }}\n"
+            "fn f(x: Many<{1}>, y: Many<{2}>) {{\n"
+            "    let a: Many<{3}> = keep(x)\n"
+            "    _ = both(x, y)\n"
+            "    let b: Many<{1}> = both(x, x)\n"
+            "}}\n",
+            list("T"), bytes_but(kParameters, "u8"), bytes_but(20, "i32"), bytes_but(33, "u16"))),
+        (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 5},
+                               {.code = "NX0401", .module = "main", .line = 6}}));
+}
+
 }  // namespace

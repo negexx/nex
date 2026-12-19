@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -29,6 +30,21 @@ struct ArrayRef {
 
     friend auto operator<=>(const ArrayRef&, const ArrayRef&) = default;
 };
+
+// What stands for two elements that both arrays hold at one place, and whether they go together.
+struct Combined {
+    std::uint32_t element{};
+    bool fits{};
+};
+
+// A merge of two arrays, and whether all that was combined for it goes together.
+struct Merged {
+    ArrayRef array;
+    bool fits{true};
+};
+
+// The merges made with one combine, by the two arrays in their order.
+using MergeMemo = std::map<std::pair<ArrayRef, ArrayRef>, Merged>;
 
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and unordered_set allocate on move
 class PersistentArrays {
@@ -70,6 +86,14 @@ public:
     template <class Combine>
         requires std::invocable<Combine&, std::uint32_t, std::uint32_t>
     [[nodiscard]] ArrayRef merge(std::span<const ArrayRef> arrays, Combine combine);
+
+    // Merges two arrays of one length. Where one alone has an element that is not 0, the result
+    // takes it, and where both do, combine(first, second) of them. What a pair of nodes gives is
+    // kept in the memo, whose merges are all of this combine, so each pair is walked once. Equal
+    // arrays are walked too: combine need not give an element back.
+    template <class Combine>
+        requires std::is_invocable_r_v<Combined, Combine&, std::uint32_t, std::uint32_t>
+    [[nodiscard]] Merged merge(ArrayRef first, ArrayRef second, MergeMemo& memo, Combine combine);
 
     // The array where the mask, of the same length, is not 0, and 0 elsewhere. A part that the mask
     // keeps whole is taken as it is, and each other pair of nodes is restricted once.
@@ -161,6 +185,71 @@ ArrayRef PersistentArrays::merge(std::span<const ArrayRef> arrays, Combine combi
         stack.pop_back();
     }
     return found.value_or(ArrayRef{});
+}
+
+template <class Combine>
+    requires std::is_invocable_r_v<Combined, Combine&, std::uint32_t, std::uint32_t>
+Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo, Combine combine) {
+    // The parts of a merge that is under way, at most one for each height.
+    struct Frame {
+        ArrayRef first;
+        ArrayRef second;
+        std::array<std::uint32_t, kFanout> items{};
+        std::size_t next{};  // the items found
+        bool fits{true};
+    };
+
+    std::vector<Frame> stack;
+    // The result where one side has nothing or the pair has been merged, and else a frame.
+    const auto open = [this, &stack, &memo](ArrayRef one, ArrayRef other) -> std::optional<Merged> {
+        if (node(other).nonzero == 0) {
+            return Merged{.array = one};
+        }
+        if (node(one).nonzero == 0) {
+            return Merged{.array = other};
+        }
+        if (const auto known = memo.find({one, other}); known != memo.end()) {
+            return known->second;
+        }
+        stack.push_back(Frame{.first = one, .second = other});
+        return std::nullopt;
+    };
+    std::optional<Merged> found = open(first, second);
+    while (!stack.empty()) {
+        Frame& frame = stack.back();
+        if (found) {
+            std::span{frame.items}[frame.next++] = found->array.index;
+            frame.fits = frame.fits && found->fits;
+            found.reset();
+        }
+        const std::uint8_t height = node(frame.first).height;
+        const std::size_t count = node(frame.first).count;
+        if (height > 0 && frame.next < count) {
+            const ArrayRef one{.index = std::span{node(frame.first).items}[frame.next]};
+            const ArrayRef other{.index = std::span{node(frame.second).items}[frame.next]};
+            found = open(one, other);  // may move the frames
+            continue;
+        }
+        if (height == 0) {
+            for (std::size_t at = 0; at < count; ++at) {
+                const std::uint32_t one = std::span{node(frame.first).items}[at];
+                const std::uint32_t other = std::span{node(frame.second).items}[at];
+                std::uint32_t& item = std::span{frame.items}[at];
+                if (one == 0 || other == 0) {
+                    item = one == 0 ? other : one;
+                    continue;
+                }
+                const Combined made = combine(one, other);
+                item = made.element;
+                frame.fits = frame.fits && made.fits;
+            }
+        }
+        found = Merged{.array = stored(height, std::span{frame.items}.first(count)),
+                       .fits = frame.fits};
+        memo.emplace(std::pair{frame.first, frame.second}, *found);
+        stack.pop_back();
+    }
+    return found.value_or(Merged{});
 }
 
 }  // namespace nex::analysis
