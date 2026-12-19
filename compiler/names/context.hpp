@@ -142,7 +142,7 @@ void report(Context& context, ModuleId module, Diagnostic diagnostic,
 void report(Context& context, ModuleId module, const Pending& pending,
             Placement placement = Placement::other);
 // The path of a module as a stable view: the context keeps one copy of each path that it is given.
-[[nodiscard]] std::string_view keep_module_path(const Context& context, std::string path);
+[[nodiscard]] std::string_view keep_module_path(Context& context, std::string path);
 // NX0303 at the name of second, related at the name of first when first has one (a built-in has
 // none). second must have a name span.
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,

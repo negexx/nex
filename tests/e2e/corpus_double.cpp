@@ -44,7 +44,7 @@ namespace {
     // getenv is deprecated under cl, and the warning set makes that an error.
     char* raw = nullptr;
     std::size_t size = 0;
-    // NOLINTNEXTLINE(misc-include-cleaner): _dupenv_s is in <stdlib.h>, itself a tidy finding
+    // NOLINTNEXTLINE(misc-include-cleaner): its only header, <stdlib.h>, is rejected as deprecated
     if (_dupenv_s(&raw, &size, name) != 0 || raw == nullptr) {
         return {};
     }
@@ -117,39 +117,59 @@ struct Diagnostic {
     return runs;
 }
 
-// The document of a mode that changes what is reported; nullopt for another mode.
-[[nodiscard]] std::optional<std::string> altered_document(std::string_view mode,
-                                                          Diagnostic diagnostic, bool reports) {
-    const std::string faithful = reports ? render(diagnostic) : std::string{};
+// What one run of the checker says: its stdout and its exit status.
+struct Answer {
+    std::string output;
+    int status = 0;
+};
+
+// The answer with one thing wrong, as the mode says, or nullopt for a mode that does not exist. A
+// status of 1 says that `diagnostics` is `diagnostic`, rendered; it is empty otherwise.
+[[nodiscard]] std::optional<Answer> mutated(std::string_view mode, Diagnostic diagnostic,
+                                            std::string_view diagnostics, int status) {
+    const bool reports = status == 1;
+    std::string output;
     if (mode == "severity-warning" || mode == "severity-note") {
         diagnostic.severity = mode == "severity-warning" ? "warning" : "note";
-        return document(reports ? render(diagnostic) : faithful);
-    }
-    if (mode == "no-diagnostics") {
-        return document("");
-    }
-    if (mode == "extra-diagnostic") {
+        output = document(reports ? render(diagnostic) : std::string{diagnostics});
+    } else if (mode == "no-diagnostics") {
+        output = document("");
+    } else if (mode == "extra-diagnostic") {
         Diagnostic extra = diagnostic;
         extra.message = "an extra diagnostic";
-        return document(reports ? faithful + ", " + render(extra) : render(extra));
-    }
-    if (mode == "wrong-code") {
+        output =
+            document(reports ? std::format("{}, {}", diagnostics, render(extra)) : render(extra));
+    } else if (mode == "wrong-code") {
         diagnostic.code = reports ? "NX0302" : "NX0301";
-        return document(render(diagnostic));
-    }
-    if (mode == "wrong-path") {
+        output = document(render(diagnostic));
+    } else if (mode == "wrong-path") {
         diagnostic.path += "/elsewhere.nex";
-        return document(render(diagnostic));
-    }
-    if (mode == "wrong-line") {
+        output = document(render(diagnostic));
+    } else if (mode == "wrong-line") {
         diagnostic.line += 1;
-        return document(render(diagnostic));
-    }
-    if (mode == "nondeterministic") {
+        output = document(render(diagnostic));
+    } else if (mode == "status-0") {
+        status = 0;
+        output = document(diagnostics);
+    } else if (mode == "status-2") {
+        status = 2;
+        output = document(diagnostics);
+    } else if (mode == "invalid-json") {
+        output = R"({"schema_version": 1, "diagnostics": [)";
+    } else if (mode == "empty-stdout") {
+        output.clear();
+    } else if (mode == "empty-object") {
+        output = "{}\n";
+    } else if (mode == "stderr") {
+        output = document(diagnostics);
+        std::println(std::cerr, "nex: an unexpected message");
+    } else if (mode == "nondeterministic") {
         diagnostic.message = std::format("run {}", next_run(environment("NEX_DOUBLE_COUNTER")));
-        return document(reports ? render(diagnostic) : faithful);
+        output = document(reports ? render(diagnostic) : std::string{diagnostics});
+    } else {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return Answer{.output = std::move(output), .status = status};
 }
 
 [[nodiscard]] int run_checker(std::string_view path) {
@@ -159,43 +179,31 @@ struct Diagnostic {
     const auto ends_with = [&](std::string_view suffix) { return path.ends_with(suffix); };
     const bool mutate = !mode.empty() && ends_with(only);
 
-    Diagnostic diagnostic;
-    diagnostic.path = std::string{path};
-    const bool reports = !report.empty() && ends_with(field(report, 0).value_or(std::string{}));
+    std::string diagnostics;
     int status = 0;
-    if (reports) {
+    Diagnostic diagnostic;
+    if (!report.empty() && ends_with(field(report, 0).value_or(std::string{}))) {
         const std::string file = field(report, 1).value_or(std::string{});
         diagnostic.code = field(report, 2).value_or(std::string{});
         diagnostic.line = std::stoul(field(report, 3).value_or("1"));
-        if (!file.empty()) {
-            diagnostic.path = std::format("{}/{}", path, file);
-        }
+        diagnostic.path = file.empty() ? std::string{path} : std::format("{}/{}", path, file);
         status = 1;
+    } else {
+        diagnostic.path = std::string{path};
+    }
+    if (status == 1) {
+        diagnostics = render(diagnostic);
     }
 
-    std::string output = document(reports ? render(diagnostic) : std::string{});
-    if (!mutate) {
-        // A faithful run.
-    } else if (mode == "status-0") {
-        status = 0;
-    } else if (mode == "status-2") {
-        status = 2;
-    } else if (mode == "invalid-json") {
-        output = R"({"schema_version": 1, "diagnostics": [)";
-    } else if (mode == "empty-stdout") {
-        output.clear();
-    } else if (mode == "empty-object") {
-        output = "{}\n";
-    } else if (mode == "stderr") {
-        std::println(std::cerr, "nex: an unexpected message");
-    } else if (std::optional<std::string> altered = altered_document(mode, diagnostic, reports)) {
-        output = std::move(*altered);
-    } else {
+    const std::optional<Answer> answer =
+        mutate ? mutated(mode, diagnostic, diagnostics, status)
+               : Answer{.output = document(diagnostics), .status = status};
+    if (!answer) {
         std::println(std::cerr, "corpus_double: unknown mode {}", mode);
         return 64;
     }
-    std::cout << output;
-    return status;
+    std::cout << answer->output;
+    return answer->status;
 }
 
 [[nodiscard]] int run_dump() {

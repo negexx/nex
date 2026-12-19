@@ -45,13 +45,7 @@ void expect_every_use_failed(const Checked& checked, std::string_view word, std:
     }
 }
 
-}  // namespace
-
-// ----- One missing member, repeated -----
-
-namespace {
-
-// So many mentions of one missing member keep what one mention keeps.
+// However often the member is used, what is retained is what one use retains.
 void expect_one_candidate(std::size_t length, std::size_t repeats, const Retained& one) {
     const Checked checked = check_one(long_receiver(length, repeats));
     const Retained all = retained(checked);
@@ -67,6 +61,8 @@ void expect_one_candidate(std::size_t length, std::size_t repeats, const Retaine
 }
 
 }  // namespace
+
+// ----- One missing member, repeated -----
 
 TEST(NamesDiagnostics, RepeatedMissingMemberOfALongTypeKeepsOneCandidate) {
     constexpr std::size_t kLength = 600;
@@ -88,7 +84,6 @@ TEST(NamesDiagnostics, RepeatedMissingMemberKeepsOneCandidateWhateverTheLimit) {
 
 namespace {
 
-// Three missing members of one type, each mentioned so often, are three diagnostics.
 void expect_three_members(const std::string& name, std::size_t repeats) {
     std::string text = std::format("struct {0} {{ }}\nfn f(x: {0}) {{\n", name);
     // bad0, bad1, bad2 in turn, so that the mentions of one are apart.
@@ -109,20 +104,8 @@ void expect_three_members(const std::string& name, std::size_t repeats) {
     }
 }
 
-}  // namespace
-
-TEST(NamesDiagnostics, DifferentMissingMembersOfOneTypeAreReportedEach) {
-    const std::string name(400, 'B');
-    for (const std::size_t repeats : {1U, 10U, 200U}) {
-        expect_three_members(name, repeats);
-    }
-}
-
-namespace {
-
-// One member that two types lack, mentioned so often, is a diagnostic for each type.
-void expect_one_for_each_type(const std::string& first, const std::string& second,
-                              std::size_t repeats) {
+void expect_one_member_of_each_type(const std::string& first, const std::string& second,
+                                    std::size_t repeats) {
     std::string text = std::format("struct {0} {{ }}\nstruct {1} {{ }}\n"
                                    "fn f(a: {0}, b: {1}) {{\n",
                                    first, second);
@@ -143,11 +126,18 @@ void expect_one_for_each_type(const std::string& first, const std::string& secon
 
 }  // namespace
 
+TEST(NamesDiagnostics, DifferentMissingMembersOfOneTypeAreReportedEach) {
+    const std::string name(400, 'B');
+    for (const std::size_t repeats : {1U, 10U, 200U}) {
+        expect_three_members(name, repeats);
+    }
+}
+
 TEST(NamesDiagnostics, SameMissingMemberOfDifferentTypesIsReportedForEach) {
     const std::string first(300, 'A');
     const std::string second(300, 'B');
     for (const std::size_t repeats : {1U, 10U, 200U}) {
-        expect_one_for_each_type(first, second, repeats);
+        expect_one_member_of_each_type(first, second, repeats);
     }
 }
 
@@ -237,7 +227,7 @@ TEST(NamesDiagnostics, TheHelpIsThatOfTheMentionThatIsKept) {
 
 namespace {
 
-// A limit that leaves no error out: the four are kept and there is no note.
+// A limit that all four missing members fit in: each is reported, and there is no note.
 void expect_all_four(const std::string& text, std::size_t limit) {
     const Checked checked = check({{.path = "main", .text = text}}, false, limit);
     EXPECT_EQ(reported(checked).size(), 4U) << limit;
@@ -246,20 +236,16 @@ void expect_all_four(const std::string& text, std::size_t limit) {
     }
 }
 
-}  // namespace
-
-namespace {
-
-// A limit below four keeps the first of them and a note that counts the others.
-void expect_cut_at(const std::string& text, const std::string& name, std::size_t limit) {
+// A limit below four: the first members up to the limit, then the note.
+void expect_limited(const std::string& name, const std::string& text, std::size_t limit) {
     const Checked checked = check({{.path = "main", .text = text}}, false, limit);
     ASSERT_EQ(checked.resolution.diagnostics.size(), limit + 1) << limit;
     const std::size_t left_out = 4 - limit;
     const nex::Diagnostic& note = checked.resolution.diagnostics.back();
-    EXPECT_EQ(note.message, left_out == 1
-                                ? std::string{"1 further error was not reported"}
-                                : std::format("{} further errors were not reported", left_out))
-        << limit;
+    const std::string message = left_out == 1
+                                    ? std::string{"1 further error was not reported"}
+                                    : std::format("{} further errors were not reported", left_out);
+    EXPECT_EQ(note.message, message) << limit;
     // The note is at the first error that was left out.
     EXPECT_EQ(reported(checked).back().line, 3 + limit) << limit;
     for (std::size_t index = 0; index < limit; ++index) {
@@ -285,7 +271,7 @@ TEST(NamesDiagnostics, TheLimitAndTheNoteCountDistinctMissingMembersOnly) {
         expect_all_four(text, limit);
     }
     for (const std::size_t limit : {1U, 2U, 3U}) {
-        expect_cut_at(text, name, limit);
+        expect_limited(name, text, limit);
     }
 }
 
@@ -317,8 +303,7 @@ TEST(NamesDiagnostics, RepeatedPrivateMemberKeepsNoMessagePerUse) {
 
 namespace {
 
-// So many repeats of a member are as many reports, none with a message yet.
-void expect_duplicates_without_messages(const std::string& name, std::size_t repeats) {
+void expect_no_message_per_repeat(const std::string& name, std::size_t repeats) {
     std::string text = std::format("struct {} {{\n    a: u8,\n", name);
     for (std::size_t index = 0; index < repeats; ++index) {
         text += "    a: u8,\n";
@@ -334,19 +319,7 @@ void expect_duplicates_without_messages(const std::string& name, std::size_t rep
         << repeats;
 }
 
-}  // namespace
-
-TEST(NamesDiagnostics, RepeatedDuplicateMembersOfALongTypeKeepNoMessagePerRepeat) {
-    const std::string name(400, 'D');
-    for (const std::size_t repeats : {1U, 100U}) {
-        expect_duplicates_without_messages(name, repeats);
-    }
-}
-
-namespace {
-
-// So many items that the module of the path does not have, under a limit of three.
-void expect_missing_items(const std::string& path, std::size_t items) {
+void expect_no_message_per_item(const std::string& path, std::size_t items) {
     std::string import = std::format("import {}.{{", path);
     for (std::size_t index = 0; index < items; ++index) {
         import += std::format("{}missing{}", index == 0 ? "" : ", ", index);
@@ -367,6 +340,13 @@ void expect_missing_items(const std::string& path, std::size_t items) {
 
 }  // namespace
 
+TEST(NamesDiagnostics, RepeatedDuplicateMembersOfALongTypeKeepNoMessagePerRepeat) {
+    const std::string name(400, 'D');
+    for (const std::size_t repeats : {1U, 100U}) {
+        expect_no_message_per_repeat(name, repeats);
+    }
+}
+
 // A module with a long path, and many items of it that do not exist: one message for each item
 // would hold the path again and again, so none is formatted before the limit is applied.
 TEST(NamesDiagnostics, MissingItemsOfAModuleWithALongPathKeepNoMessageEach) {
@@ -375,6 +355,6 @@ TEST(NamesDiagnostics, MissingItemsOfAModuleWithALongPathKeepNoMessageEach) {
         path += std::format(".seg{}", index);
     }
     for (const std::size_t items : {1U, 50U, 300U}) {
-        expect_missing_items(path, items);
+        expect_no_message_per_item(path, items);
     }
 }

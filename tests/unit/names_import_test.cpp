@@ -665,10 +665,8 @@ TEST(NamesCycles, TiesInsideTheShortestPathGoToTheFirstImportInSourceOrder) {
 
 namespace {
 
-// Two modules of these names that import x from each other, and a third that uses it.
-void expect_only_the_cycle(std::string_view first_name, std::string_view second_name) {
-    const std::string first{first_name};
-    const std::string second{second_name};
+// Two modules that import x from each other, and a third one that uses it through both.
+void expect_only_the_cycle(const std::string& first, const std::string& second) {
     const Checked checked =
         check({{.path = first, .text = std::format("import {}.{{x}}\n", second)},
                {.path = second, .text = std::format("import {}.{{x}}\n", first)},
@@ -693,6 +691,6 @@ void expect_only_the_cycle(std::string_view first_name, std::string_view second_
 TEST(NamesCycles, PrivateImportBindingsInsideABindingChainCycleAreSilentApartFromTheCycle) {
     for (const auto& [first_name, second_name] :
          {std::pair<std::string_view, std::string_view>{"a", "b"}, {"m", "c"}, {"z", "k"}}) {
-        expect_only_the_cycle(first_name, second_name);
+        expect_only_the_cycle(std::string{first_name}, std::string{second_name});
     }
 }

@@ -1,7 +1,8 @@
 // The inventory of the recursive functions of the parser (slice 3, step 11).
 //
-// THIS IS A SOURCE SCAN. It reads compiler/frontend/parser.cpp as text and compares what it finds
-// with the two machine-readable tables of compiler/frontend/parser_depth.hpp:
+// THIS IS A SOURCE SCAN. It reads the parser files that kGrammarFiles lists as text, as one set,
+// and compares what it finds with the two machine-readable tables of
+// compiler/frontend/parser_depth.hpp:
 //   kSuppressedFunctions  each function that carries the misc-no-recursion suppression, with the
 //                         DepthSite whose guard bounds its cycle (bounded_by);
 //   kDepthSites           each DepthSite value.
@@ -13,7 +14,9 @@
 //   - a guard construction is a line whose code (comments and the contents of string and character
 //     literals removed) holds the word DepthGuard followed by an optional name and `{` or `(`, and
 //     the site is the identifier after `DepthSite::` on that line;
-//   - a function body runs from the signature line to the brace that closes it.
+//   - a function body runs from the signature line to the brace that closes it. A suppression over
+//     a declaration, which ends with ";" before any body, is a problem: it belongs on the
+//     definition.
 // It requires: every suppressed function is in kSuppressedFunctions and the other way round (so the
 // two counts are equal); every DepthSite has a guard and every guard names a DepthSite; every guard
 // is inside a suppressed function (a recursive one: only those take a guard); and, by the calls
@@ -33,21 +36,26 @@
 // information for the reader, not something the scan decides.
 //
 // The scan above starts at the suppressions, so a recursive function with none is not in it. A
-// second check starts at the definitions: it reads every function of parser.cpp and of the two
-// parser_recovery files, builds the graph of the names that each body calls (or names as
+// second check starts at the definitions: it reads every function of the grammar files and of the
+// recovery files, builds the graph of the names that each body calls (or names as
 // `Parser::name`), and requires the functions that can reach themselves to be exactly those of
 // kSuppressedFunctions. Functions of one name are one node, whatever their class, so it can report
 // a recursion that is not there, and never hides one by that.
 //
+// Which files are read is written down, not found: kGrammarFiles and kRecoveryFiles. A listed file
+// that is missing or listed twice, and a file of compiler/ or tools/ that is part of the parser
+// (its name starts with "parser", or its code names Parser as a class) and is not listed, fail the
+// scan.
+//
 // What neither sees: a call through a pointer, a std::function or a stored lambda (a reference
 // written `Parser::name` is seen); recursion through an operator, a constructor written with
-// braces, a conversion or a destructor; a cycle through a file other than those three; a macro; and
+// braces, a conversion or a destructor; a cycle through a file that is not listed; a macro; and
 // a definition that the scan does not recognize (an operator, or a requires clause after the
 // parameters), which matters only for a function with no suppression. misc-no-recursion in `tidy`
 // stays the gate that reads the compiler's own graph. The scan also cannot tell that a guard sits
 // on the path that recurses, so the call check is only as good as the rule that a function that
-// holds a guard is bounded by it. Its other blind spots, none of which parser.cpp has today
-// (checked with grep, and one test pins the calls and lines below):
+// holds a guard is bounded by it. Its other blind spots, none of which the listed files have today
+// (one test pins the calls and lines below):
 //   - a bare NOLINTNEXTLINE with no check list is read as no suppression;
 //   - a suppression in a block comment is ignored, and block comments are removed from the code;
 //   - preprocessor lines are read as code, so a macro that expands to a guard or a call is not seen
@@ -93,6 +101,27 @@ constexpr std::string_view kMarker = "NO"
                                      "LINT";
 constexpr std::string_view kGuardWord = "DepthGuard";
 constexpr std::string_view kSitePrefix = "DepthSite::";
+
+// The parser's files, from the repository root. The grammar files may hold recursive functions and
+// guards. The recovery files are in the call graph and may hold neither.
+constexpr std::array<std::string_view, 10> kGrammarFiles{
+    "compiler/frontend/parser.cpp",
+    "compiler/frontend/parser.hpp",
+    "compiler/frontend/detail/parser.hpp",
+    "compiler/frontend/detail/parser_state.hpp",
+    "compiler/frontend/detail/parser_items.hpp",
+    "compiler/frontend/detail/parser_members.hpp",
+    "compiler/frontend/detail/parser_types.hpp",
+    "compiler/frontend/detail/parser_expressions.hpp",
+    "compiler/frontend/detail/parser_patterns.hpp",
+    "compiler/frontend/detail/parser_statements.hpp",
+};
+constexpr std::array<std::string_view, 2> kRecoveryFiles{
+    "compiler/frontend/parser_recovery.cpp",
+    "compiler/frontend/parser_recovery.hpp",
+};
+// The tables and DepthGuard itself: read by its own tests, and no part of the scan.
+constexpr std::string_view kDepthHeader = "compiler/frontend/parser_depth.hpp";
 
 [[nodiscard]] constexpr std::string_view site_name(DepthSite site) noexcept {
     switch (site) {
@@ -302,8 +331,20 @@ enum class Suppress { none, same_line, next_line, block };
 
 // ----- The scan -----
 
+// One file for the scan: the name that its messages give, and its text. A test of the scanner gives
+// no name, and its messages name the line only.
+struct Source {
+    std::string name;
+    std::string text;
+};
+
+[[nodiscard]] std::string at_line(std::string_view file, std::size_t line) {
+    return file.empty() ? std::format("line {}", line) : std::format("{} line {}", file, line);
+}
+
 struct Function {
     std::string name;
+    std::string file;
     // The lines of its signature and of the brace that ends its body.
     std::size_t line = 0;
     std::size_t last_line = 0;
@@ -315,6 +356,7 @@ struct Function {
 
 struct Guard {
     std::string site;
+    std::string file;
     std::size_t line = 0;
     // The suppressed function that it is in, or empty.
     std::string function;
@@ -328,15 +370,16 @@ struct Scan {
     std::vector<std::string> problems;
 };
 
-void find_suppressed_functions(std::span<const Parts> lines, Scan& scan) {
+void find_suppressed_functions(std::string_view file, std::span<const Parts> lines, Scan& scan) {
     for (std::size_t index = 0; index < lines.size(); ++index) {
         const Suppress kind = suppression_in(lines[index].comment);
         if (kind == Suppress::none) {
             continue;
         }
         if (kind == Suppress::block) {
-            scan.problems.push_back(std::format(
-                "line {}: a block suppression of misc-no-recursion is not supported", index + 1));
+            scan.problems.push_back(
+                std::format("{}: a block suppression of misc-no-recursion is not supported",
+                            at_line(file, index + 1)));
             continue;
         }
         const std::size_t target = kind == Suppress::next_line ? index + 1 : index;
@@ -344,12 +387,13 @@ void find_suppressed_functions(std::span<const Parts> lines, Scan& scan) {
             target < lines.size() ? signature_name(lines[target].code) : std::string{};
         if (name.empty()) {
             scan.problems.push_back(std::format(
-                "line {}: the misc-no-recursion suppression has no function signature on its "
+                "{}: the misc-no-recursion suppression has no function signature on its "
                 "line or the line below",
-                index + 1));
+                at_line(file, index + 1)));
             continue;
         }
         scan.functions.push_back(Function{.name = std::move(name),
+                                          .file = std::string{file},
                                           .line = target + 1,
                                           .last_line = 0,
                                           .guards = 0,
@@ -358,31 +402,54 @@ void find_suppressed_functions(std::span<const Parts> lines, Scan& scan) {
     }
 }
 
+// How far the braces and parentheses of a function have got, from its signature on.
+struct Nesting {
+    std::ptrdiff_t braces = 0;
+    std::ptrdiff_t parentheses = 0;
+    bool opened = false;
+    // A ";" before the body opens, outside parentheses: the signature is a declaration.
+    bool declaration = false;
+};
+
+void read(Nesting& nesting, char character) noexcept {
+    nesting.braces += character == '{' ? 1 : 0;
+    nesting.braces -= character == '}' ? 1 : 0;
+    nesting.parentheses += character == '(' ? 1 : 0;
+    nesting.parentheses -= character == ')' ? 1 : 0;
+    nesting.declaration =
+        nesting.declaration || (!nesting.opened && nesting.parentheses == 0 && character == ';');
+    nesting.opened = nesting.opened || (nesting.parentheses == 0 && character == '{');
+}
+
 // Sets the last line of the body of the function: where the braces that it opened are closed.
 void find_body_end(std::span<const Parts> lines, Function& function,
                    std::vector<std::string>& problems) {
-    std::ptrdiff_t depth = 0;
-    bool opened = false;
+    Nesting nesting;
     for (std::size_t index = function.line - 1; index < lines.size(); ++index) {
         for (const char character : lines[index].code) {
-            depth += character == '{' ? 1 : 0;
-            depth -= character == '}' ? 1 : 0;
-            opened = opened || character == '{';
+            read(nesting, character);
+            if (nesting.declaration) {
+                problems.push_back(
+                    std::format("{} ({}): the suppression is on a declaration, not on a body",
+                                function.name, at_line(function.file, function.line)));
+                return;
+            }
         }
-        if (opened && depth <= 0) {
+        if (nesting.opened && nesting.braces <= 0) {
             function.last_line = index + 1;
             return;
         }
     }
-    problems.push_back(
-        std::format("{} (line {}): its body has no end", function.name, function.line));
+    problems.push_back(std::format("{} ({}): its body has no end", function.name,
+                                   at_line(function.file, function.line)));
 }
 
-// The suppressed function that holds the line: the innermost one, or none.
-[[nodiscard]] Function* enclosing_function(Scan& scan, std::size_t line) {
+// The suppressed function of the file that holds the line: the innermost one, or none.
+[[nodiscard]] Function* enclosing_function(Scan& scan, std::string_view file, std::size_t line) {
     Function* found = nullptr;
     for (Function& function : scan.functions) {
-        const bool inside = function.line <= line && line <= function.last_line;
+        const bool inside =
+            function.file == file && function.line <= line && line <= function.last_line;
         if (inside && (found == nullptr || function.line > found->line)) {
             found = &function;
         }
@@ -390,7 +457,7 @@ void find_body_end(std::span<const Parts> lines, Function& function,
     return found;
 }
 
-void find_guards(std::span<const Parts> lines, Scan& scan) {
+void find_guards(std::string_view file, std::span<const Parts> lines, Scan& scan) {
     for (std::size_t index = 0; index < lines.size(); ++index) {
         const std::string_view code = lines[index].code;
         for (std::optional<std::size_t> found = find_word(code, kGuardWord, 0); found;
@@ -399,8 +466,9 @@ void find_guards(std::span<const Parts> lines, Scan& scan) {
             if (!is_construction(code, after)) {
                 continue;
             }
-            Function* holder = enclosing_function(scan, index + 1);
+            Function* holder = enclosing_function(scan, file, index + 1);
             Guard guard{.site = site_after(code, after),
+                        .file = std::string{file},
                         .line = index + 1,
                         .function = holder != nullptr ? holder->name : std::string{}};
             if (holder != nullptr) {
@@ -408,20 +476,23 @@ void find_guards(std::span<const Parts> lines, Scan& scan) {
                 holder->guard_sites.push_back(guard.site);
             }
             if (guard.site.empty()) {
-                scan.problems.push_back(std::format(
-                    "line {}: a DepthGuard construction that names no DepthSite on its line",
-                    index + 1));
+                scan.problems.push_back(
+                    std::format("{}: a DepthGuard construction that names no DepthSite on its line",
+                                at_line(file, index + 1)));
             }
             scan.guards.push_back(std::move(guard));
         }
     }
 }
 
-// Each suppressed function and the suppressed functions that its body calls (a call to its own
-// name on its signature line is the signature). The lines are a vector, not a span: they are read
-// with at(), which std::span does not have.
-void find_callees(const std::vector<Parts>& lines, Scan& scan) {
+// Each suppressed function of the file and the suppressed functions, of any file, that its body
+// calls (a call to its own name on its signature line is the signature). The lines are a vector,
+// not a span: they are read with at(), which std::span does not have.
+void find_callees(std::string_view file, const std::vector<Parts>& lines, Scan& scan) {
     for (Function& function : scan.functions) {
+        if (function.file != file) {
+            continue;
+        }
         bool signature_seen = false;
         for (std::size_t line = function.line; line <= function.last_line; ++line) {
             for (std::string& name : called_names(lines.at(line - 1).code)) {
@@ -439,16 +510,29 @@ void find_callees(const std::vector<Parts>& lines, Scan& scan) {
     }
 }
 
-[[nodiscard]] Scan scan_source(std::string_view text) {
-    const std::vector<Parts> lines = read_lines(text);
+// The files read as one set: every suppressed function is found before any call is looked for, so a
+// call into another file is seen.
+[[nodiscard]] Scan scan_sources(std::span<const Source> sources) {
+    std::vector<std::vector<Parts>> read;
     Scan scan;
-    find_suppressed_functions(lines, scan);
-    for (Function& function : scan.functions) {
-        find_body_end(lines, function, scan.problems);
+    for (const Source& source : sources) {
+        read.push_back(read_lines(source.text));
+        const std::size_t first = scan.functions.size();
+        find_suppressed_functions(source.name, read.back(), scan);
+        for (std::size_t index = first; index < scan.functions.size(); ++index) {
+            find_body_end(read.back(), scan.functions.at(index), scan.problems);
+        }
+        find_guards(source.name, read.back(), scan);
     }
-    find_guards(lines, scan);
-    find_callees(lines, scan);
+    for (std::size_t index = 0; index < sources.size(); ++index) {
+        find_callees(sources[index].name, read.at(index), scan);
+    }
     return scan;
+}
+
+[[nodiscard]] Scan scan_source(std::string_view text) {
+    const std::array sources{Source{.name = {}, .text = std::string{text}}};
+    return scan_sources(sources);
 }
 
 // ----- The comparison with the tables -----
@@ -495,9 +579,9 @@ void compare_functions(const Scan& scan, std::span<const SuppressedFunction> row
         }
         if (!std::ranges::contains(rows, function.name, &SuppressedFunction::name)) {
             problems.push_back(
-                std::format("{} (line {}) has a misc-no-recursion suppression and no row in "
+                std::format("{} ({}) has a misc-no-recursion suppression and no row in "
                             "kSuppressedFunctions",
-                            function.name, function.line));
+                            function.name, at_line(function.file, function.line)));
         }
     }
     for (const SuppressedFunction& row : rows) {
@@ -629,15 +713,15 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
     }
     for (const Guard& guard : scan.guards) {
         if (!guard.site.empty() && !listed(guard.site)) {
-            problems.push_back(std::format(
-                "line {}: a DepthGuard names DepthSite::{}, which is not in kDepthSites",
-                guard.line, guard.site));
+            problems.push_back(
+                std::format("{}: a DepthGuard names DepthSite::{}, which is not in kDepthSites",
+                            at_line(guard.file, guard.line), guard.site));
         }
         if (guard.function.empty()) {
             problems.push_back(
-                std::format("line {}: a DepthGuard that is in no function with a misc-no-recursion "
+                std::format("{}: a DepthGuard that is in no function with a misc-no-recursion "
                             "suppression",
-                            guard.line));
+                            at_line(guard.file, guard.line)));
         }
     }
     for (const SuppressedFunction& row : rows) {
@@ -652,11 +736,10 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
     }
 }
 
-// Every problem that the source has against the tables, one message each. Empty means it agrees.
-[[nodiscard]] std::vector<std::string> check_inventory(std::string_view source,
-                                                       std::span<const SuppressedFunction> rows,
-                                                       std::span<const DepthSite> sites) {
-    const Scan scan = scan_source(source);
+// Every problem that the scan has against the tables, one message each. Empty means it agrees.
+[[nodiscard]] std::vector<std::string> check_scan(const Scan& scan,
+                                                  std::span<const SuppressedFunction> rows,
+                                                  std::span<const DepthSite> sites) {
     std::vector<std::string> problems = scan.problems;
     compare_functions(scan, rows, problems);
     compare_guards(scan, rows, sites, problems);
@@ -675,6 +758,12 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
                         names));
     }
     return problems;
+}
+
+[[nodiscard]] std::vector<std::string> check_inventory(std::string_view source,
+                                                       std::span<const SuppressedFunction> rows,
+                                                       std::span<const DepthSite> sites) {
+    return check_scan(scan_source(source), rows, sites);
 }
 
 // ----- The enumerators of DepthSite, read from the header -----
@@ -745,22 +834,36 @@ void compare_guards(const Scan& scan, std::span<const SuppressedFunction> rows,
     return nex_test::read_file_text(nex_test::repo_root() / relative);
 }
 
+// The listed files of the repository, or no value when one of them cannot be read.
+[[nodiscard]] std::optional<std::vector<Source>>
+read_sources(std::span<const std::string_view> files) {
+    std::vector<Source> sources;
+    for (const std::string_view file : files) {
+        std::optional<std::string> text = read_repo_file(std::filesystem::path{file});
+        if (!text.has_value()) {
+            return std::nullopt;
+        }
+        sources.push_back(Source{.name = std::string{file}, .text = std::move(*text)});
+    }
+    return sources;
+}
+
 // ----- The real source -----
 
 TEST(DepthInventory, TheSuppressionsAndTheGuardsOfTheParserAgreeWithTheTables) {
-    const std::optional<std::string> source = read_repo_file("compiler/frontend/parser.cpp");
-    ASSERT_TRUE(source.has_value());
+    const std::optional<std::vector<Source>> sources = read_sources(kGrammarFiles);
+    ASSERT_TRUE(sources.has_value());
     const std::vector<std::string> problems =
-        check_inventory(*source, nex::kSuppressedFunctions, nex::kDepthSites);
+        check_scan(scan_sources(*sources), nex::kSuppressedFunctions, nex::kDepthSites);
     EXPECT_TRUE(problems.empty()) << listing(problems);
 }
 
 TEST(DepthInventory, TheScanSeesTheSuppressionsAndTheGuardsThatAreThere) {
     // Not a pin of the numbers: a scan that finds nothing would agree with an empty table, so the
     // scan is shown to find the tables' own counts in the real source.
-    const std::optional<std::string> source = read_repo_file("compiler/frontend/parser.cpp");
-    ASSERT_TRUE(source.has_value());
-    const Scan scan = scan_source(*source);
+    const std::optional<std::vector<Source>> sources = read_sources(kGrammarFiles);
+    ASSERT_TRUE(sources.has_value());
+    const Scan scan = scan_sources(*sources);
     EXPECT_EQ(scan.functions.size(), nex::kSuppressedFunctions.size());
     EXPECT_GE(scan.guards.size(), nex::kDepthSites.size());
     EXPECT_GT(scan.functions.size(), 1U);
@@ -812,13 +915,31 @@ TEST(DepthInventory, TheScanSeesTheSuppressionsAndTheGuardsThatAreThere) {
     return found;
 }
 
+// The lines of the parser's files that the scan cannot see, and the files that cannot be read.
+[[nodiscard]] std::vector<std::string> blind_lines_of_the_parser() {
+    std::vector<std::string> found;
+    for (const std::span<const std::string_view> files :
+         {std::span<const std::string_view>{kGrammarFiles},
+          std::span<const std::string_view>{kRecoveryFiles}}) {
+        const std::optional<std::vector<Source>> sources = read_sources(files);
+        if (!sources.has_value()) {
+            found.emplace_back("a file of the parser cannot be read");
+            continue;
+        }
+        for (const Source& source : *sources) {
+            for (const std::string& line : blind_lines_of(source.text)) {
+                found.push_back(std::format("{}: {}", source.name, line));
+            }
+        }
+    }
+    return found;
+}
+
 TEST(DepthInventory, TheParserHasNoneOfTheConstructsTheScanCannotSee) {
     // The calls and the lines that the scan is blind to: no lambda, no macro, no std::function, no
     // block comment, no suppression with no check list. (A function pointer is not looked for: the
     // call check would read the call through it as a call to nothing.)
-    const std::optional<std::string> source = read_repo_file("compiler/frontend/parser.cpp");
-    ASSERT_TRUE(source.has_value());
-    const std::vector<std::string> found = blind_lines_of(*source);
+    const std::vector<std::string> found = blind_lines_of_the_parser();
     EXPECT_TRUE(found.empty()) << listing(found);
     // The helpers see what they are for.
     EXPECT_EQ(blind_constructs_in("    auto f = [&] { return 1; };").size(), 1U);
@@ -847,20 +968,27 @@ TEST(DepthInventory, TheRowsOfTheTableAreUniqueAndBoundedBySitesOfTheList) {
     }
 }
 
-// The sources of a directory of the repository other than the two that the scan is for: parser.cpp,
-// which the inventory covers, and parser_depth.hpp, which defines DepthGuard and constructs none.
-[[nodiscard]] std::vector<std::filesystem::path> other_sources(const char* directory) {
-    std::vector<std::filesystem::path> paths;
-    std::error_code error;
-    for (const auto& entry :
-         std::filesystem::recursive_directory_iterator(nex_test::repo_root() / directory, error)) {
-        const std::string name = entry.path().filename().string();
-        const bool source = name.ends_with(".cpp") || name.ends_with(".hpp");
-        if (source && name != "parser.cpp" && name != "parser_depth.hpp") {
-            paths.push_back(entry.path());
+// The C++ files of compiler/ and tools/, as paths from the repository root with "/".
+[[nodiscard]] std::vector<std::string> repo_sources() {
+    std::vector<std::string> paths;
+    for (const char* directory : {"compiler", "tools"}) {
+        std::error_code error;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                 nex_test::repo_root() / directory, error)) {
+            const std::string name = entry.path().filename().string();
+            if (name.ends_with(".cpp") || name.ends_with(".hpp")) {
+                paths.push_back(
+                    entry.path().lexically_relative(nex_test::repo_root()).generic_string());
+            }
         }
     }
     return paths;
+}
+
+// Whether the inventory covers the file, so it may hold a suppression or a guard: the path from the
+// root, never the name alone, so another file of the same name is not one.
+[[nodiscard]] bool may_recurse(std::string_view path) {
+    return path == kDepthHeader || std::ranges::contains(kGrammarFiles, path);
 }
 
 // What the scan finds in a file that holds no recursion: nothing, and nothing that it cannot read.
@@ -875,21 +1003,29 @@ TEST(DepthInventory, TheRowsOfTheTableAreUniqueAndBoundedBySitesOfTheList) {
 }
 
 // A recursive function added to another file (the lexer, the recovery scanner, the driver) with the
-// same suppression is not in the inventory of parser.cpp, so none may carry one.
+// same suppression is not in the inventory, so none may carry one.
 TEST(DepthInventory, NoOtherFileOfTheCompilerOrTheToolsHoldsASuppressionOrAGuard) {
     std::vector<std::string> traces;
     std::size_t files = 0;
-    for (const char* directory : {"compiler", "tools"}) {
-        for (const std::filesystem::path& path : other_sources(directory)) {
-            const std::string trace = trace_in(path);
-            if (!trace.empty()) {
-                traces.push_back(trace);
-            }
-            ++files;
+    for (const std::string& path : repo_sources()) {
+        if (may_recurse(path)) {
+            continue;
         }
+        const std::string trace = trace_in(nex_test::repo_root() / path);
+        if (!trace.empty()) {
+            traces.push_back(trace);
+        }
+        ++files;
     }
     EXPECT_TRUE(traces.empty()) << listing(traces);
     EXPECT_GT(files, 15U);
+}
+
+TEST(DepthInventory, OnlyTheListedPathsMayHoldRecursion) {
+    EXPECT_TRUE(may_recurse("compiler/frontend/parser.cpp"));
+    EXPECT_FALSE(may_recurse("compiler/frontend/parser_recovery.cpp"));
+    EXPECT_FALSE(may_recurse("compiler/frontend/detail/parser.cpp"));
+    EXPECT_FALSE(may_recurse("tools/parser.cpp"));
 }
 
 // ----- The scanner on synthetic source -----
@@ -1373,16 +1509,20 @@ recursion_problems(std::string_view source, std::span<const SuppressedFunction> 
     return problems;
 }
 
-// The text of the parser: parser.cpp and the recovery scan that it calls.
+// The text of the parser: the grammar files and the recovery scan that they call, one after the
+// other.
 [[nodiscard]] std::optional<std::string> parser_sources() {
     std::string text;
-    for (const char* file : {"parser.cpp", "parser_recovery.hpp", "parser_recovery.cpp"}) {
-        const std::optional<std::string> source =
-            read_repo_file(std::filesystem::path{"compiler/frontend"} / file);
-        if (!source.has_value()) {
+    for (const std::span<const std::string_view> files :
+         {std::span<const std::string_view>{kGrammarFiles},
+          std::span<const std::string_view>{kRecoveryFiles}}) {
+        const std::optional<std::vector<Source>> sources = read_sources(files);
+        if (!sources.has_value()) {
             return std::nullopt;
         }
-        text += *source;
+        for (const Source& source : *sources) {
+            text += source.text;
+        }
     }
     return text;
 }
@@ -1404,7 +1544,7 @@ TEST(DepthInventory, EveryFunctionOfTheParserThatCanReachItselfIsInTheInventory)
 // and the other is called by parse_path and calls it back. Empty when the text could not be
 // planted.
 [[nodiscard]] std::string with_planted_recursion(std::string_view source) {
-    constexpr std::string_view kPaths = "    // ----- Paths -----\n";
+    constexpr std::string_view kPaths = "// ----- Paths -----\n";
     constexpr std::string_view kFirst = "const Parsed<Token> first = expect_name();";
     const std::string alone =
         replaced(source, kPaths,
@@ -1463,6 +1603,156 @@ TEST(DepthInventoryGraph, ARowThatTheGraphShowsNoWayBackToIsReported) {
     EXPECT_TRUE(recursion_problems("int parse_type() { return parse_type(); }", kRows).empty());
     EXPECT_TRUE(mentions(recursion_problems("int parse_type() { return 0; }", kRows),
                          "parse_type is in kSuppressedFunctions and the call graph shows no way"));
+}
+
+// ----- Which files the scan reads -----
+
+// Whether the file is part of the parser: by its name, or because its code declares the class
+// Parser or defines a member of it.
+[[nodiscard]] bool is_parser_file(std::string_view path, std::string_view text) {
+    if (std::filesystem::path{path}.filename().string().starts_with("parser")) {
+        return true;
+    }
+    const std::vector<std::string> tokens = code_tokens(text);
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        const bool declared = tokens[index] == "class" && token_at(tokens, index + 1) == "Parser";
+        const bool member = tokens[index] == "Parser" && token_at(tokens, index + 1) == "::";
+        if (declared || member) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The listed files against the parser files that are there, one message each.
+[[nodiscard]] std::vector<std::string> file_list_problems(std::span<const std::string> listed,
+                                                          std::span<const std::string> found) {
+    std::vector<std::string> problems;
+    for (const std::string& file : listed) {
+        if (std::ranges::count(listed, file) > 1) {
+            problems.push_back(std::format("{} is listed twice", file));
+        }
+        if (!std::ranges::contains(found, file)) {
+            problems.push_back(std::format("{} is listed and is not there", file));
+        }
+    }
+    for (const std::string& file : found) {
+        if (!std::ranges::contains(listed, file)) {
+            problems.push_back(std::format("{} is a parser file and is not listed", file));
+        }
+    }
+    return problems;
+}
+
+TEST(DepthInventory, TheListedFilesAreTheFilesOfTheParser) {
+    std::vector<std::string> listed{std::string{kDepthHeader}};
+    listed.insert(listed.end(), kGrammarFiles.begin(), kGrammarFiles.end());
+    listed.insert(listed.end(), kRecoveryFiles.begin(), kRecoveryFiles.end());
+    std::vector<std::string> found;
+    for (const std::string& path : repo_sources()) {
+        const std::optional<std::string> text = read_repo_file(std::filesystem::path{path});
+        ASSERT_TRUE(text.has_value()) << path;
+        if (is_parser_file(path, *text)) {
+            found.push_back(path);
+        }
+    }
+    const std::vector<std::string> problems = file_list_problems(listed, found);
+    EXPECT_TRUE(problems.empty()) << listing(problems);
+}
+
+TEST(DepthInventoryFiles, AMissingAnUnlistedAndARepeatedFileAreReported) {
+    const std::vector<std::string> listed{"a/parser.cpp", "a/parser.cpp", "a/parser_gone.cpp"};
+    const std::vector<std::string> found{"a/parser.cpp", "a/detail/parser_new.hpp"};
+    const std::vector<std::string> problems = file_list_problems(listed, found);
+    EXPECT_TRUE(mentions(problems, "a/parser.cpp is listed twice")) << listing(problems);
+    EXPECT_TRUE(mentions(problems, "a/parser_gone.cpp is listed and is not there"))
+        << listing(problems);
+    EXPECT_TRUE(mentions(problems, "a/detail/parser_new.hpp is a parser file and is not listed"))
+        << listing(problems);
+    const std::vector<std::string> agreeing{"a/parser.cpp"};
+    EXPECT_TRUE(file_list_problems(agreeing, agreeing).empty());
+}
+
+TEST(DepthInventoryFiles, AFileOfTheParserIsKnownByItsNameOrItsCode) {
+    EXPECT_TRUE(is_parser_file("compiler/frontend/detail/parser_state.hpp", ""));
+    EXPECT_TRUE(is_parser_file("compiler/frontend/detail/items.cpp", "void Parser::parse() {}"));
+    EXPECT_TRUE(is_parser_file("tools/other.hpp", "class Parser {};"));
+    EXPECT_FALSE(is_parser_file("compiler/frontend/syntax.hpp", "// Parser::parse, class Parser"));
+    EXPECT_FALSE(is_parser_file("compiler/frontend/lexer.cpp", "class ParserState {};"));
+}
+
+// ----- The scan over several files -----
+
+// Two files whose functions call each other, with definitions outside their class.
+constexpr std::string_view kFirstFile = R"(// SUPPRESS_NEXT(misc-no-recursion): x
+Parsed<TypeId> Parser::parse_type() {
+    const DepthGuard guard{depth_, DepthSite::type};
+    return parse_block();
+}
+)";
+constexpr std::string_view kSecondFile = R"(// SUPPRESS_NEXT(misc-no-recursion): x
+Parsed<StmtId> Parser::parse_block() {
+    const DepthGuard guard{depth_, DepthSite::block};
+    return parse_type();
+}
+)";
+
+[[nodiscard]] std::array<Source, 2> two_files(std::string_view first, std::string_view second) {
+    return {Source{.name = "a.cpp", .text = realize(first)},
+            Source{.name = "b.cpp", .text = realize(second)}};
+}
+
+TEST(DepthInventoryScanner, TheCallsAndTheGuardsOfTwoFilesAreOneSet) {
+    const Scan scan = scan_sources(two_files(kFirstFile, kSecondFile));
+    const std::vector<std::string> problems = check_scan(scan, kTwoRows, kTwoSites);
+    EXPECT_TRUE(problems.empty()) << listing(problems);
+    ASSERT_EQ(scan.functions.size(), 2U);
+    EXPECT_EQ(scan.functions.at(0).name, "parse_type");
+    EXPECT_EQ(scan.functions.at(0).callees, std::vector<std::string>{"parse_block"});
+    EXPECT_EQ(scan.functions.at(1).callees, std::vector<std::string>{"parse_type"});
+    EXPECT_EQ(scan.guards.at(1).function, "parse_block");
+    // The graph of every function sees the same cycle.
+    const std::string joined = realize(kFirstFile) + realize(kSecondFile);
+    EXPECT_TRUE(recursion_problems(joined, kTwoRows).empty());
+}
+
+TEST(DepthInventoryScanner, ACycleThroughTwoFilesWithNoGuardIsReported) {
+    const std::string first =
+        replaced(kFirstFile, "    const DepthGuard guard{depth_, DepthSite::type};\n", "");
+    const std::string second =
+        replaced(kSecondFile, "    const DepthGuard guard{depth_, DepthSite::block};\n", "");
+    const std::vector<std::string> problems =
+        check_scan(scan_sources(two_files(first, second)), kTwoRows, kTwoSites);
+    EXPECT_TRUE(mentions(problems, "in a cycle with no DepthGuard in it: parse_type, parse_block"))
+        << listing(problems);
+}
+
+TEST(DepthInventoryScanner, AProblemNamesItsFile) {
+    const std::string second = replaced(kSecondFile, "DepthSite::block}", "site}");
+    const std::vector<std::string> problems =
+        check_scan(scan_sources(two_files(kFirstFile, second)), kTwoRows, kTwoSites);
+    EXPECT_TRUE(mentions(problems, "b.cpp line 3: a DepthGuard construction that names no"))
+        << listing(problems);
+}
+
+TEST(DepthInventoryScanner, ASuppressionOverADeclarationIsReported) {
+    const std::vector<std::string> problems = check_two(R"(class Parser {
+    // SUPPRESS_NEXT(misc-no-recursion): x
+    Parsed<TypeId> parse_type();
+    int helper() { return 0; }
+};
+)");
+    EXPECT_TRUE(mentions(problems, "parse_type (line 3): the suppression is on a declaration"))
+        << listing(problems);
+    // A ";" inside the parentheses or the body is no declaration.
+    const Scan scan = scan_synthetic(R"(// SUPPRESS_NEXT(misc-no-recursion): x
+int parse_type(int count = Value{}) {
+    return parse_type(count);
+}
+)");
+    EXPECT_TRUE(scan.problems.empty()) << listing(scan.problems);
+    ASSERT_EQ(scan.functions.size(), 1U);
+    EXPECT_EQ(scan.functions.at(0).last_line, 4U);
 }
 
 }  // namespace

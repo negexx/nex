@@ -394,10 +394,10 @@ void report(Context& context, ModuleId module, const Pending& pending, Placement
     }
 }
 
-std::string_view keep_module_path(const Context& context, std::string path) {
+std::string_view keep_module_path(Context& context, std::string path) {
     // A set node never moves, so the view stays valid as paths are added. Of equal paths the first
     // is kept, and kept is its node whether or not this one was new.
-    const auto [kept, inserted] = context.tables->module_paths.insert(std::move(path));
+    const auto [kept, inserted] = tables_of(context).module_paths.insert(std::move(path));
     return *kept;
 }
 

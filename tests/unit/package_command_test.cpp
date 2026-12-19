@@ -466,9 +466,7 @@ TEST(PackageCommand, EmitWithErrorsPrintsOnlyDiagnostics) {
     EXPECT_TRUE(result.err.starts_with("error[NX0301]")) << result.err;
 }
 
-namespace {
-
-// The form is not printed: only the syntax error of a.nex.
+// The text of the syntax error of src/a.nex and nothing else, whatever form was asked for.
 void expect_only_the_syntax_error(const Package& package, std::string_view form) {
     const nex::CheckRun result = check_with({form}, package.root());
 
@@ -478,8 +476,6 @@ void expect_only_the_syntax_error(const Package& package, std::string_view form)
     EXPECT_TRUE(result.err.contains(package.at("src/a.nex"))) << form << ": " << result.err;
     EXPECT_FALSE(result.err.contains("module")) << form << ": " << result.err;
 }
-
-}  // namespace
 
 // A syntax error stops the printing as an error in the names does: the text of the error, no form.
 TEST(PackageCommand, EmitWithASyntaxErrorPrintsOnlyTheDiagnostic) {
@@ -650,13 +646,13 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
 }
 
 TEST(PackageLoadOrder, EntriesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
-    const std::vector<std::string> in_byte_order = entries_in_byte_order();
-    std::vector<std::string> names = in_byte_order;
+    const std::vector<std::string> byte_order = entries_in_byte_order();
+    std::vector<std::string> names = byte_order;
     std::size_t permutations = 0;
     // The first permutation is the byte order, then every other, in lexicographic order, so the
     // reversed order is the last.
     for (bool more = true; more; more = std::ranges::next_permutation(names).found) {
-        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(names))), in_byte_order)
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(names))), byte_order)
             << "input " << permutations;
         ++permutations;
     }
@@ -667,23 +663,23 @@ TEST(PackageLoadOrder, EntriesInTheOrderOfNtfsAndOfCreationAreSortedToo) {
     // The case-folded order that NTFS lists these in (probed with dir on NTFS): a directory
     // before the file of its name, its contents right after it, letters without their case, and
     // "_" after them.
-    const std::vector<std::string> in_byte_order = entries_in_byte_order();
     const std::vector<std::string> ntfs{"a/z.nex", "a-b.nex", "a.nex",
                                         "B.nex",   "Z-1.nex", "_x.nex"};
     const std::vector<std::string> creation{"a/z.nex", "a.nex",   "B.nex",
                                             "_x.nex",  "Z-1.nex", "a-b.nex"};
-    std::vector<std::string> reversed_order = in_byte_order;
+    const std::vector<std::string> byte_order = entries_in_byte_order();
+    std::vector<std::string> reversed_order = byte_order;
     std::ranges::reverse(reversed_order);
-    std::vector<std::string> rotated_order = in_byte_order;
+    std::vector<std::string> rotated_order = byte_order;
     std::ranges::rotate(rotated_order, rotated_order.begin() + 2);
     const std::vector<std::string> reversed = std::move(reversed_order);
     const std::vector<std::string> rotated = std::move(rotated_order);
 
     for (const std::vector<std::string>* given : {&ntfs, &creation, &reversed, &rotated}) {
-        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(*given))), in_byte_order);
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(*given))), byte_order);
     }
-    EXPECT_NE(ntfs, in_byte_order);
-    EXPECT_NE(creation, in_byte_order);
+    EXPECT_NE(ntfs, byte_order);
+    EXPECT_NE(creation, byte_order);
 }
 
 TEST(PackageLoadOrder, ALongListIsSortedFromReversedRotatedAndStridedOrders) {
@@ -728,16 +724,13 @@ TEST(PackageLoadOrder, ALongListIsSortedFromReversedRotatedAndStridedOrders) {
     return {"B", "Z-1", "_x", "a", "a-b", "a.z"};
 }
 
-namespace {
-
-// The modules of these paths come out in byte order, each with its file.
-void expect_sorted_modules(const std::vector<std::string>& paths,
-                           const std::vector<std::string>& in_byte_order,
-                           std::size_t permutations) {
+// The modules of the paths, however they are given, come out as `expected`, each with its file.
+void expect_in_module_order(std::span<const std::string> paths,
+                            std::span<const std::string> expected, std::size_t permutation) {
     const std::vector<nex::LoadedModule> sorted = nex::in_module_order(modules_of(paths));
     ASSERT_EQ(sorted.size(), paths.size());
     for (std::size_t index = 0; index < sorted.size(); ++index) {
-        EXPECT_EQ(sorted[index].path, in_byte_order[index]) << "input " << permutations;
+        EXPECT_EQ(sorted[index].path, expected[index]) << "input " << permutation;
         // The file stays with its module: it was numbered by its place in the input.
         const std::size_t given_at =
             static_cast<std::size_t>(std::ranges::find(paths, sorted[index].path) - paths.begin());
@@ -745,14 +738,12 @@ void expect_sorted_modules(const std::vector<std::string>& paths,
     }
 }
 
-}  // namespace
-
 TEST(PackageLoadOrder, ModulesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
-    const std::vector<std::string> in_byte_order = modules_in_byte_order();
-    std::vector<std::string> paths = in_byte_order;
+    const std::vector<std::string> byte_order = modules_in_byte_order();
+    std::vector<std::string> paths = byte_order;
     std::size_t permutations = 0;
     for (bool more = true; more; more = std::ranges::next_permutation(paths).found) {
-        expect_sorted_modules(paths, in_byte_order, permutations);
+        expect_in_module_order(paths, byte_order, permutations);
         ++permutations;
     }
     EXPECT_EQ(permutations, 720U);

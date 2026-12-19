@@ -1182,6 +1182,8 @@ TEST(NamesBodies, EveryUseIsRecordedWhereItIsWritten) {
     EXPECT_EQ(recorded, expected);
     // The same names at the same places, which the words alone would not tell apart.
     EXPECT_EQ(places, source.uses);
+    // Binding names do not look anything up, so they are not uses.
+    EXPECT_FALSE(has_use(checked, "x", 0));
 }
 
 TEST(NamesBodies, RepeatedParameterIsNotBoundInTheBody) {

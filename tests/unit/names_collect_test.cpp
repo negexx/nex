@@ -387,14 +387,13 @@ namespace {
         .code = nex::names::kUnresolvedName.text(), .module = std::move(module), .line = line};
 }
 
-// Resolves the two modules with the limit, and expects these diagnostics, the last of which is the
-// note with this message.
-void expect_limited(std::size_t limit, const Diagnostics& expected, std::string_view message) {
-    SCOPED_TRACE(limit);
-    const Checked checked = check(two_modules_found_out_of_order(), false, limit);
-    EXPECT_EQ(reported(checked), expected);
-    ASSERT_EQ(checked.resolution.diagnostics.size(), expected.size());
-    EXPECT_EQ(checked.resolution.diagnostics.back().message, message);
+// Under the limit: those diagnostics, the last of which is the note with that message.
+void expect_under_limit(const std::vector<names_fixture::Module>& modules, std::size_t limit,
+                        const Diagnostics& expected, std::string_view note_message) {
+    const Checked checked = check(modules, false, limit);
+    EXPECT_EQ(reported(checked), expected) << limit;
+    ASSERT_EQ(checked.resolution.diagnostics.size(), expected.size()) << limit;
+    EXPECT_EQ(checked.resolution.diagnostics.back().message, note_message) << limit;
 }
 
 }  // namespace
@@ -419,11 +418,13 @@ TEST(NamesCollect, TheLimitKeepsTheFirstInSourceOrderNotTheFirstFound) {
         return Reported{.code = "NX0105", .module = std::move(module), .line = line};
     };
 
-    expect_limited(1, {unresolved("a", 2), note("a", 5)}, "3 further errors were not reported");
-    expect_limited(2, {unresolved("a", 2), duplicate("a", 5), note("b", 2)},
-                   "2 further errors were not reported");
-    expect_limited(3, {unresolved("a", 2), duplicate("a", 5), duplicate("b", 2), note("b", 4)},
-                   "1 further error was not reported");
+    expect_under_limit(modules, 1, {unresolved("a", 2), note("a", 5)},
+                       "3 further errors were not reported");
+    expect_under_limit(modules, 2, {unresolved("a", 2), duplicate("a", 5), note("b", 2)},
+                       "2 further errors were not reported");
+    expect_under_limit(modules, 3,
+                       {unresolved("a", 2), duplicate("a", 5), duplicate("b", 2), note("b", 4)},
+                       "1 further error was not reported");
 
     EXPECT_EQ(reported(check(modules, false, 0)), reported(check(modules)));
 }

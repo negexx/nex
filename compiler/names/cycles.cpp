@@ -102,7 +102,7 @@ private:
                 const std::uint32_t caller = calls_.back().node;
                 low_[caller] = std::min(low_[caller], low_[node]);
             }
-            if (low_[node] == order_[node]) {
+            if (order_[node] == low_[node]) {
                 close(node);
             }
         }
@@ -112,12 +112,14 @@ private:
     void close(std::uint32_t root) {
         const auto index = static_cast<std::uint32_t>(components_.size());
         std::vector<std::uint32_t>& members = components_.emplace_back();
-        for (bool last = false; !last;) {
+        while (true) {
             const std::uint32_t member = open_.back();
             open_.pop_back();
             component_of_[member] = index;
             members.push_back(member);
-            last = member == root;
+            if (member == root) {
+                return;
+            }
         }
     }
 
@@ -168,10 +170,11 @@ void measure(CycleSearch& search, std::uint32_t last) {
     std::vector<std::uint32_t> queue{last};
     for (std::size_t at = 0; at < queue.size(); ++at) {
         const std::uint32_t node = queue[at];
-        const std::uint32_t next = search.distance[node].value_or(0) + 1;  // it has one
+        const std::optional<std::uint32_t> beyond =
+            search.distance[node].transform([](std::uint32_t arcs) { return arcs + 1; });
         for (const std::uint32_t from : search.importers[node]) {
             if (search.component_of[from] == search.component_of[last] && !search.distance[from]) {
-                search.distance[from] = next;
+                search.distance[from] = beyond;
                 queue.push_back(from);
             }
         }

@@ -480,7 +480,8 @@ TEST(RecoveryUnclosedBody, AStaleBracketInAnUnclosedBraceDoesNotHideTheItemsAfte
 // independent valid items still parse. The tokens that end a function body end the brace too, so
 // there is one NX0102 at the first of them ("expected `}`"), the constant is one error declaration
 // up to it, and the items that follow parse. (The brace is read as a body of the module: see
-// Body::module_brace in parser.cpp, and braced_item in parser_recovery.hpp for the scan.)
+// Body::module_brace in detail/parser_state.hpp, and braced_item in parser_recovery.hpp for the
+// scan.)
 TEST(RecoveryUnclosedBrace, AStructLiteralOfAConstantEndsAtTheNextItem) {
     expect_case({.name = "h",
                  .source = "const c = Foo {\n    x: 1\n\nfn good() { }\nfn good2() { }",
