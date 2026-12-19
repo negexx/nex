@@ -1,5 +1,6 @@
 // The words of the lexer: the one table of keywords and reserved words, and the kind of a whole
-// name. Used by lexer.cpp only.
+// name. Included by lexer.cpp alone: the table has internal linkage on purpose (with external
+// linkage the lexer was slower), so a second includer would break the one-definition rule.
 #pragma once
 
 #include "frontend/token.hpp"

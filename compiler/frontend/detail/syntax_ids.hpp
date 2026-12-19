@@ -53,13 +53,14 @@ concept Separate =
     !std::convertible_to<First, Second> && !std::constructible_from<First, Second> &&
     !std::equality_comparable_with<First, Second> && !std::three_way_comparable_with<First, Second>;
 
-template <typename Id>
+template <typename Candidate>
 concept Plain =
-    sizeof(Id) == sizeof(std::uint32_t) && std::is_aggregate_v<Id> &&
-    std::is_trivially_copyable_v<Id> && std::is_standard_layout_v<Id> &&
-    !std::convertible_to<std::uint32_t, Id> && !std::convertible_to<Id, std::uint32_t> &&
-    std::same_as<decltype(Id{.index = 3}), Id> && std::totally_ordered<Id> &&
-    std::three_way_comparable<Id, std::strong_ordering>;
+    sizeof(Candidate) == sizeof(std::uint32_t) && std::is_aggregate_v<Candidate> &&
+    std::is_trivially_copyable_v<Candidate> && std::is_standard_layout_v<Candidate> &&
+    !std::convertible_to<std::uint32_t, Candidate> &&
+    !std::convertible_to<Candidate, std::uint32_t> &&
+    std::same_as<decltype(Candidate{.index = 3}), Candidate> && std::totally_ordered<Candidate> &&
+    std::three_way_comparable<Candidate, std::strong_ordering>;
 
 template <typename... Ids> inline constexpr bool kAllDistinct = true;
 

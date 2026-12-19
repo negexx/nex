@@ -54,15 +54,12 @@
 #include "support/source_map.hpp"
 
 #include <array>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <tuple>
 #include <type_traits>
-#include <utility>
 #include <variant>
 #include <vector>
 
