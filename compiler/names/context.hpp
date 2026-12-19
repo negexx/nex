@@ -4,9 +4,9 @@
 
 #include "frontend/syntax.hpp"
 #include "names/generic_scope.hpp"
-#include "names/missing_name.hpp"
 #include "names/package.hpp"
 #include "names/pending.hpp"
+#include "names/report_list.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
 #include "names/types.hpp"
@@ -24,7 +24,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace nex::names::detail {
@@ -32,14 +31,6 @@ namespace nex::names::detail {
 // Where a diagnostic sits: at a place whose failure rejects a signature (a parameter, a result or
 // throws type, a field or a payload), or anywhere else.
 enum class Placement : std::uint8_t { other, signature };
-
-// A diagnostic as it was found, formatted or not. finish orders them and formats the ones that it
-// keeps.
-struct Report {
-    ModuleId module;
-    std::uint64_t sequence{};  // the order of finding, which breaks a tie in the source order
-    std::variant<Diagnostic, Pending> what;
-};
 
 // What tells one declared symbol of a module from every other.
 struct DeclarationKey {
@@ -92,8 +83,6 @@ struct Tables {
     GenericScopes generic_scopes;                // the frames that every TypeScope names
     // Stage 6 finds it, so that the lengths see the types of the constants, and stage 7 walks it.
     std::vector<std::pair<ModuleId, DeclId>> constant_order;
-    // The report that holds each missing name of a module, by its index in Context::reports.
-    std::map<std::pair<ModuleId, Missing>, std::size_t> missing_reports;
     // The module paths that the missing names view: a path is joined from its segments.
     ModulePaths module_paths;
 };
@@ -102,13 +91,12 @@ struct Context {
     std::reference_wrapper<const SourceMap> map;
     std::reference_wrapper<const Package> package;
     Resolution result{};
-    std::vector<Report> reports;
+    ReportList reports;  // finish orders them and writes the ones that it keeps
     std::vector<std::optional<KnownType>> symbol_types;  // by SymbolId::index
     // Behind a pointer, so that a Context moves without allocating: MSVC's std::map allocates
     // when it is moved.
     std::unique_ptr<Tables> tables = std::make_unique<Tables>();
-    std::uint64_t reports_made{};  // the reports that were made, retained or not
-    bool signature_rejected{};     // some report was about a place that rejects a signature
+    bool signature_rejected{};  // some report was about a place that rejects a signature
 };
 
 // A context with the module symbols, one ModuleResolution for each module, and the built-ins.

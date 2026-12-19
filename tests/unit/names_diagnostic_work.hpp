@@ -10,6 +10,7 @@
 #include "names/context.hpp"
 #include "names/cycles.hpp"
 #include "names/imports.hpp"
+#include "names/report_list.hpp"
 #include "names/signatures.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"

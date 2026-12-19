@@ -1,12 +1,11 @@
 #include "names/context.hpp"
 
-#include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
 #include "names/messages.hpp"
-#include "names/missing_name.hpp"
 #include "names/package.hpp"
 #include "names/pending.hpp"
+#include "names/report_list.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -17,7 +16,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -119,52 +117,21 @@ void add_built_ins(Context& context) {
         add_symbol(context, built_in(SymbolKind::test_context, kTestContext));
 }
 
-// Every diagnostic of the resolver has a span.
-[[nodiscard]] Location primary_of(const Report& report) {
-    if (const auto* pending = std::get_if<Pending>(&report.what)) {
-        return pending->primary;
-    }
-    return std::get<Diagnostic>(report.what).primary;
-}
-
-[[nodiscard]] std::uint32_t begin_offset(const Report& report) noexcept {
-    if (const auto* pending = std::get_if<Pending>(&report.what)) {
-        return pending->primary.begin;
-    }
-    // A report is a Pending or a Diagnostic; get_if cannot throw, as std::get would.
-    const Diagnostic* diagnostic = std::get_if<Diagnostic>(&report.what);
-    const Span* span = diagnostic != nullptr ? std::get_if<Span>(&diagnostic->primary) : nullptr;
-    return span != nullptr ? span->begin : 0;
-}
-
-void order_diagnostics(Context& context, std::size_t max_diagnostics) {
-    std::ranges::sort(context.reports, {}, [](const Report& report) noexcept {
-        return std::tuple{report.module, begin_offset(report), report.sequence};
-    });
-    // A missing name was kept once for each module, at its first mention in diagnostic order, as
-    // the reports were made (see report). Only the ones that the limit keeps become messages.
+// Moves what the limit keeps of the reports into the result as diagnostics, then the note that
+// counts the others. Only those are written as messages.
+void emit_diagnostics(Context& context, std::size_t max_diagnostics) {
+    Selection selected = context.reports.take(max_diagnostics);
     std::vector<Diagnostic>& diagnostics = context.result.diagnostics;
-    std::size_t left_out = 0;
-    std::optional<Location> first_left_out;
-    for (Report& report : context.reports) {
-        if (max_diagnostics == kNoDiagnosticLimit || diagnostics.size() < max_diagnostics) {
-            if (const auto* pending = std::get_if<Pending>(&report.what)) {
-                diagnostics.push_back(format_pending(context, *pending));
-            } else {
-                diagnostics.push_back(std::move(std::get<Diagnostic>(report.what)));
-            }
-            continue;
+    for (Report& report : selected.kept) {
+        if (const auto* pending = std::get_if<Pending>(&report.what)) {
+            diagnostics.push_back(format_pending(context, *pending));
+        } else {
+            diagnostics.push_back(std::move(std::get<Diagnostic>(report.what)));
         }
-        if (!first_left_out) {
-            first_left_out = primary_of(report);
-        }
-        ++left_out;
     }
-    if (first_left_out) {
-        diagnostics.push_back(not_reported_note(left_out, *first_left_out));
+    if (selected.first_left_out) {
+        diagnostics.push_back(not_reported_note(selected.left_out, *selected.first_left_out));
     }
-    context.reports.clear();
-    context.tables->missing_reports.clear();
 }
 
 }  // namespace
@@ -246,32 +213,13 @@ Diagnostic error(DiagnosticCode code, std::string message, Span primary,
 
 void report(Context& context, ModuleId module, Diagnostic diagnostic, Placement placement) {
     context.signature_rejected = context.signature_rejected || placement == Placement::signature;
-    context.reports.push_back(Report{
-        .module = module, .sequence = context.reports_made++, .what = std::move(diagnostic)});
+    context.reports.add(module, std::move(diagnostic));
 }
 
 void report(Context& context, ModuleId module, const Pending& pending, Placement placement) {
     // The gate of rejected signatures reads every report, retained or not.
     context.signature_rejected = context.signature_rejected || placement == Placement::signature;
-    const std::uint64_t sequence = context.reports_made++;
-    const std::optional<Missing> missing = missing_of(pending);
-    if (!missing) {
-        context.reports.push_back(Report{.module = module, .sequence = sequence, .what = pending});
-        return;
-    }
-    // A missing name is reported at its first mention in its module. The order of finding is not
-    // the source order, so a mention that comes earlier in the source replaces the one retained.
-    // When two have the same offset the one found first is retained, as the order of reports says.
-    const auto [at, added] = context.tables->missing_reports.try_emplace(
-        std::pair{module, *missing}, context.reports.size());
-    if (added) {
-        context.reports.push_back(Report{.module = module, .sequence = sequence, .what = pending});
-        return;
-    }
-    Report& retained = context.reports[at->second];
-    if (pending.primary.begin < begin_offset(retained)) {
-        retained = Report{.module = module, .sequence = sequence, .what = pending};
-    }
+    context.reports.add(module, pending);
 }
 
 std::string_view keep_module_path(ModulePaths& paths, std::string path) {
@@ -400,7 +348,7 @@ bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept {
 bool has_signature_error(const Context& context) noexcept { return context.signature_rejected; }
 
 void finish(Context& context, std::size_t max_diagnostics) {
-    order_diagnostics(context, max_diagnostics);
+    emit_diagnostics(context, max_diagnostics);
     for (ModuleResolution& resolution : context.result.modules) {
         std::ranges::sort(resolution.uses, {},
                           [](const NameUse& use) noexcept { return use.name.begin; });

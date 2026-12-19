@@ -19,6 +19,7 @@ add_library(nex_names STATIC
     messages.cpp
     package.cpp
     render.cpp
+    report_list.cpp
     resolve.cpp
     signatures.cpp
     types.cpp)
