@@ -148,6 +148,9 @@ A closure owning a file may read it many times. A closure calling `file.close()?
 
 ## Systems and tooling
 
+- **Prototype.** [Automatic safety proofs](../plans/safety-and-effects.md#automatic-safety-proofs) use ordinary guards to remove redundant bounds checks. Preserve the first observable failure and keep every check whose safety is uncertain.
+- **Prototype.** [Checked guarantees](../plans/safety-and-effects.md#checked-guarantees) let a function opt into `@no_alloc`, `@no_trap` or both. Include callees and cleanup. Reject unproven promises. These proposed attributes are outside the current language and independent of general `@requires` and `@ensures` contracts.
+- **Prototype.** [`nex explain`](../plans/safety-and-effects.md#explaining-a-function) traces a decision to a guard, operation or callee. Check text and JSON against the same facts and measure the cost of collecting explanations.
 - **Prototype.** Preserve separate freestanding `core`, allocator-backed `alloc` and hosted `std`. Support `nex check file.nex`, `nex run file.nex`, `nex build file.nex`, `nex fmt file.nex` and `nex test file.nex` before requiring a package. A manifest and lockfile describe package builds. Keep filesystem paths platform-aware and distinguish borrowed from owned paths.
 - **Later.** Encapsulate lock release in a guard, with optional `with_lock`. Test propagation while holding a guard. Define synchronized shared access before introducing mutexes, reader/writer locks, thread-local storage, atomics, barriers, latches or semaphores.
 - **Later.** Explicit worker joins, scoped workers and cooperative stop tokens precede async tasks. A destructor that joins can block. Require transfer checks, cancellation cleanup and a rule for every live borrow at suspension. Study sender/receiver composition and explicit executors without requiring a global scheduler. Parallel algorithms are opt-in. Defer hazard pointers and read-copy-update to specialist libraries.

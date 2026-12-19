@@ -52,6 +52,12 @@ The table is the plan for the complete compiler. Of its rows, slice 4 implements
 
 The [language documentation](language/README.md) is maintained directly in Markdown.
 
+### Planned safety analysis
+
+Starting in slice 7, `nex_analysis` will attach facts from guards to control-flow edges. Ownership analysis invalidates facts about changed values. The checker will record each operation's required condition, source range and reason for proving it or retaining a runtime check. `nex_lower` will consume those decisions and preserve the original trap path whenever a proof is missing.
+
+For the [checked guarantees and explanation prototype](plans/safety-and-effects.md), analysis must account for implicit cleanup before `nex check` returns. Share the description of cleanup actions between checking and lowering. The checker can then summarize allocation attempts and possible traps without constructing LLVM IR. The driver will render `nex explain` from the same records. The interpreter and native tests check the decisions independently.
+
 ## CMake targets and data flow
 
 Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names` and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` and `nex_llvm` are planned and have no directory yet. The order of rows describes the stages, while the dependency column describes which libraries each target may use.

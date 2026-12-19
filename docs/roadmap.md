@@ -78,3 +78,15 @@ The [C# and C++ catalogue](language/features.md) tracks options, alternatives an
 - **6–11.** Check interface constraints and implicit transfers, preserve evaluation order, construct fresh results into destination storage, and test the hosted error adapter alongside the C demonstration.
 - **12–15.** Validate resource helpers, bounded containers, allocator failures, borrowed UTF-8, numeric conversion, compile-time evaluation, standalone files and expectation diagnostics. Benchmark direct construction, borrowed views and the cost of checks.
 - **16 and beyond.** Evaluate closures and lazy pipelines, borrowed dynamic calls, enhanced allocator lifetimes, SIMD, reflection, contracts and concurrency independently. Keep the compiler baseline at C++23.
+
+## Safety proofs, checked guarantees and `nex explain`
+
+**Slice 5 stays on its current plan.** Use its existing expression types, conversions and resolved names when building control flow in slice 7. These prototypes add no syntax, diagnostics, instrumentation or exit criteria to slice 5. The [implementation plan](plans/safety-and-effects.md) gives the algorithms, limits and tests.
+
+| Prototype | When | First demonstration |
+|---|---|---|
+| Automatic safety proofs | 7–8 track branch facts and invalidate them on mutation. 9–11 use them in lowering and compare with native code | The two guards in [`payload`](../tests/conformance/pass/payload_decoder.nex) justify all three accesses. Remove a guard and the corresponding runtime protection stays |
+| Checked `@no_alloc` and `@no_trap` | 9–11 collect possible effects. 12 check declarations across calls and cleanup. 13 cover concrete generic instances | Accept the guarded decoder. Reject a hidden allocation during cleanup or a reachable overflow. An unknown callee cannot satisfy a guarantee |
+| `nex explain` | 14 expose the same analysis in text and versioned JSON. 15 compare clean and cached reports on both targets | Show the guard behind each eliminated check, the reason for each retained check and the call path behind a possible effect |
+
+Keep slices 13 and 14 independent. A report can mark an unresolved generic instance as unknown until specialization is available. These milestones track evidence for each feature separately from the existing slice exit conditions.
