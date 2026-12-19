@@ -72,7 +72,7 @@ public:
     [[nodiscard]] ArrayRef merge(std::span<const ArrayRef> arrays, Combine combine);
 
     // The array where the mask, of the same length, is not 0, and 0 elsewhere. A part that the mask
-    // keeps whole is taken as it is.
+    // keeps whole is taken as it is, and each other pair of nodes is restricted once.
     [[nodiscard]] ArrayRef restrict(ArrayRef array, ArrayRef mask);
 
 private:
@@ -119,6 +119,7 @@ private:
     std::unique_ptr<std::vector<Node>> nodes_;
     std::unordered_set<std::uint32_t, Hash, Equal> interned_;
     std::map<std::pair<std::size_t, std::uint32_t>, ArrayRef> filled_;  // by size and element
+    std::map<std::pair<ArrayRef, ArrayRef>, ArrayRef> restricted_;      // by array and mask
 };
 
 template <class Combine>

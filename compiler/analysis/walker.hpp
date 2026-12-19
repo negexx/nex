@@ -6,12 +6,13 @@
 // walker.cpp has the stack, the bodies and the shared checks, requirements.cpp the constants in
 // the order that they need each other, array lengths and comptime assert, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
-// the calls and conversions, generics.cpp the inference of generic calls, aggregates.cpp members,
-// cases and struct literals, arrays.cpp array literals, indexes and the forming of views,
-// patterns.cpp match and its patterns, results.cpp ?, catch, throw and return, and statements.cpp
-// the other statements. A node kind with no function of its own gets the error type, or does
-// nothing as a statement, and its parts are not walked. Once a body is typed, handling.cpp checks
-// that its results are handled. Internal to nex_analysis.
+// the calls and conversions, generics.cpp the inference of generic calls, substitution.cpp its
+// walks over the parts of types, aggregates.cpp members, cases and struct literals, arrays.cpp
+// array literals, indexes and the forming of views, patterns.cpp match and its patterns,
+// results.cpp ?, catch, throw and return, and statements.cpp the other statements. A node kind with
+// no function of its own gets the error type, or does nothing as a statement, and its parts are not
+// walked. Once a body is typed, handling.cpp checks that its results are handled. Internal to
+// nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -27,6 +28,7 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <array>
 #include <compare>
 #include <cstddef>
@@ -222,13 +224,51 @@ struct GenericSignature {
     std::vector<TypeRef> own;  // the generic_param types that it declares, sorted
     // By own: its place in the <...> of the declaration, which is its position in a state.
     std::vector<std::uint32_t> index;
-    ArrayRef result_mask;            // a state of 1 at the positions of in_result, else 0
     std::vector<bool> generic;       // by parameter: its type mentions one of them
     std::vector<TypeRef> in_result;  // those that the result mentions
     // For each of in_result, the positions of the parameters that mention it: each set once.
     std::vector<std::vector<std::uint32_t>> groups;
     bool result_unfixed{};  // one of in_result is mentioned by no parameter
     bool wraps{};           // the result is no parameter of its own, but puts them into a type
+};
+
+// Whether the parameter is one that the function declares.
+[[nodiscard]] inline bool is_own(const GenericSignature& signature, TypeRef type) noexcept {
+    return std::ranges::binary_search(signature.own, type);
+}
+
+// The position in a state of a parameter that the function declares.
+[[nodiscard]] inline std::size_t position_of(const GenericSignature& signature,
+                                             TypeRef parameter) noexcept {
+    const auto at = std::ranges::lower_bound(signature.own, parameter) - signature.own.begin();
+    return signature.index[static_cast<std::size_t>(at)];
+}
+
+// A type or a list of types: a part of what inference walks.
+struct Part {
+    bool list{};  // the index is that of a ListRef, else of a TypeRef
+    std::uint32_t index{};
+
+    friend auto operator<=>(const Part&, const Part&) = default;
+};
+
+[[nodiscard]] constexpr Part part_of(TypeRef type) noexcept {
+    return Part{.list = false, .index = type.index};
+}
+
+[[nodiscard]] constexpr Part part_of(ListRef list) noexcept {
+    return Part{.list = true, .index = list.index};
+}
+
+// The part at a place of a node of a list.
+[[nodiscard]] inline Part part_at(const ListNode& node, std::size_t at) noexcept {
+    return node.height == 0 ? part_of(value_at(node, at)) : part_of(child_at(node, at));
+}
+
+// The parameters of a signature that a part mentions: 1 at the position of each, and 0 elsewhere.
+struct Mentions {
+    ArrayRef positions;
+    bool linear{};  // none is mentioned twice
 };
 
 // What a type parameter is bound to. One that the expected result alone gives is tentative: an
@@ -679,7 +719,15 @@ private:
                                                           ViewSite site);
     // Binds each parameter of the function that wanted mentions to what is not known.
     [[nodiscard]] bool bind_mentioned(Inference& into, TypeRef wanted, TypeRef value, Side side);
-    // The type with what is bound in the place of each parameter. Iterative.
+    // Over the parts of types (substitution.cpp).
+    [[nodiscard]] bool mentions_generic(Part part) const noexcept;
+    // The parameters of the signature that the part mentions, found once for each. Iterative.
+    [[nodiscard]] Mentions mentions(const GenericSignature& signature, Part part);
+    // What a parameter is written as, where bound holds what the state binds at its position.
+    [[nodiscard]] TypeRef substituted_parameter(const Inference& from, TypeRef parameter,
+                                                ArrayRef bound, Unbound unbound);
+    // The type with what is bound in the place of each parameter. A part is rebuilt once for what
+    // is bound of the parameters that it mentions. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
     [[nodiscard]] ViewSite view_parameter_site(const Callee& callee, std::size_t at) const noexcept;
     void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee,
@@ -693,8 +741,6 @@ private:
     // What is asked of an argument that has no type of its own.
     [[nodiscard]] std::optional<TypeRef> asked_of(const Inference& inference, TypeRef parameter,
                                                   ExprId argument);
-    // The parameter with what is bound in it, once for each state.
-    [[nodiscard]] TypeRef with_bound(const Inference& inference, TypeRef parameter);
     void report_argument(const Inference& inference, TypeRef parameter, ExprId argument);
     void finish_generic_call(const ExprWork& work, const Call& call);
     [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared);
@@ -861,10 +907,11 @@ private:
         matched_;
     // By function, substituted, state and parameter.
     std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, Asked> asked_;
-    std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, TypeRef> substituted_;
-    // By function, its result as declared, substituted and what the state binds of the parameters
-    // that the result mentions: states that bind the same there give one result.
-    std::map<std::tuple<names::SymbolId, TypeRef, bool, ArrayRef>, TypeRef> results_;
+    std::map<std::pair<names::SymbolId, Part>, Mentions> mentions_;
+    // By function, substituted, how the unbound are written, part and what is bound of the
+    // parameters that it mentions: the index of the type or list that is made.
+    std::map<std::tuple<names::SymbolId, bool, Unbound, Part, ArrayRef>, std::uint32_t>
+        substitutions_;
     // The argument that some, ok or err holds, by the type and whether it is the last one. The
     // payload of a CaseUse views it.
     std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;

@@ -32,11 +32,6 @@ using names::SymbolKind;
 // The order in which the arguments with no type of their own are typed.
 enum class Rank : std::uint8_t { floats, wide_integers, integers, literal_context, context };
 
-// Whether the parameter is one that the function declares.
-[[nodiscard]] bool is_own(const GenericSignature& signature, TypeRef type) {
-    return std::ranges::binary_search(signature.own, type);
-}
-
 // The declaration of a function or of a method.
 [[nodiscard]] std::optional<FnId> declaring_fn(const SyntaxTree& syntax,
                                                const names::Symbol& named) {
@@ -49,12 +44,6 @@ enum class Rank : std::uint8_t { floats, wide_integers, integers, literal_contex
         }
     }
     return std::nullopt;
-}
-
-// The position in a state of a parameter that the function declares.
-[[nodiscard]] std::size_t position_of(const GenericSignature& signature, TypeRef parameter) {
-    const auto at = std::ranges::lower_bound(signature.own, parameter) - signature.own.begin();
-    return signature.index[static_cast<std::size_t>(at)];
 }
 
 }  // namespace
@@ -145,13 +134,11 @@ Walker::generic_signature(names::SymbolId function) {
         declared.throws ? result_type(declared.result, *declared.throws) : declared.result;
     signature.wraps = !is_own(signature, result);
     std::set<std::vector<std::uint32_t>> groups;
-    std::vector<std::uint32_t> mask(count, 0);
     for (const TypeRef part : mentioned(result)) {
         if (!is_own(signature, part)) {
             continue;
         }
         signature.in_result.push_back(part);
-        mask[position_of(signature, part)] = 1;
         if (const auto group = positions.find(part); group != positions.end()) {
             groups.insert(group->second);
         } else {
@@ -159,7 +146,6 @@ Walker::generic_signature(names::SymbolId function) {
         }
     }
     signature.groups.assign(groups.begin(), groups.end());
-    signature.result_mask = bindings_.make(mask);
     return found();
 }
 
@@ -346,50 +332,6 @@ bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, V
     return fits;
 }
 
-TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound) {
-    Context& context = context_;
-    std::map<TypeRef, TypeRef> done;  // a type shares its parts
-    std::vector<TypeRef> stack{type};
-    while (!stack.empty()) {
-        const TypeRef at = stack.back();
-        if (done.contains(at)) {
-            stack.pop_back();
-            continue;
-        }
-        const TypeData& data = data_of(at);
-        TypeRef made = at;
-        if (data.kind == TypeKind::generic_param) {
-            const std::optional<Bound> bound = bound_to(from, at);
-            if (bound && (unbound == Unbound::hinted || !is_open(bound->type))) {
-                made = bound->type;
-            } else if (is_own(from.signature, at) ? unbound != Unbound::kept : from.substituted) {
-                made = of(TypeKind::handed_off);
-            }
-        } else if (type_table().mentions_generic(at)) {
-            bool waits = false;
-            std::vector<TypeRef> parts = type_table().arguments(at);
-            for (const TypeRef part : parts) {
-                if (!done.contains(part)) {
-                    stack.push_back(part);
-                    waits = true;
-                }
-            }
-            if (waits) {
-                continue;
-            }
-            for (TypeRef& part : parts) {
-                part = done.at(part);
-            }
-            TypeData substituted = data;
-            substituted.arguments = context.result.types.list(parts);
-            made = context.result.types.intern(substituted);
-        }
-        done.emplace(at, made);
-        stack.pop_back();
-    }
-    return done.at(type);
-}
-
 // The arguments that do not depend on what the others fix are typed together: one whose parameter
 // mentions no type parameter against it, and one that has a type of its own as it is. The others
 // follow, floats first and the integers beyond i64 before the rest, so that literals take one type
@@ -544,9 +486,10 @@ std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef para
     const auto [found, added] =
         asked_.try_emplace({signature.symbol, inference.substituted, inference.state, parameter});
     if (added) {
-        const bool fixed = std::ranges::all_of(mentioned(parameter), [&](TypeRef part) {
-            return !is_own(signature, part) || bound_to(inference, part).has_value();
-        });
+        // Whether every parameter that the type mentions is bound.
+        const ArrayRef positions = mentions(signature, part_of(parameter)).positions;
+        const ArrayRef bound = bindings_.restrict(inference.state, positions);
+        const bool fixed = bindings_.node(bound).nonzero == bindings_.node(positions).nonzero;
         // An array of any length is asked for only where arrays and views lead to it.
         TypeRef type = substitute(inference, parameter, Unbound::hinted);
         const bool misplaced = context_.get().result.types.openness(type) == Openness::mixed;
@@ -564,19 +507,9 @@ std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef para
     return found->second.type;
 }
 
-TypeRef Walker::with_bound(const Inference& inference, TypeRef parameter) {
-    const GenericSignature& signature = inference.signature;
-    const auto [found, added] = substituted_.try_emplace(
-        {signature.symbol, inference.substituted, inference.state, parameter});
-    if (added) {
-        found->second = substitute(inference, parameter, Unbound::kept);
-    }
-    return found->second;
-}
-
 void Walker::report_argument(const Inference& inference, TypeRef parameter, ExprId argument) {
-    report_mismatch(kTypeMismatch, span_of(argument), with_bound(inference, parameter),
-                    type_of(argument));
+    report_mismatch(kTypeMismatch, span_of(argument),
+                    substitute(inference, parameter, Unbound::kept), type_of(argument));
 }
 
 // A parameter that is written as a view has its elements matched already, so here the view that the
@@ -593,7 +526,7 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
             require_at(argument, seen(callee.params[at], callee.substituted), site,
                        span_of(argument), kTypeMismatch);
         } else if (may_form(site, kind_of(callee.params[at]))) {
-            form_view(argument, with_bound(inference, callee.params[at]), site);
+            form_view(argument, substitute(inference, callee.params[at], Unbound::kept), site);
         }
     }
     set_type(work.expr, generic_result(inference, callee.result));
@@ -616,15 +549,10 @@ TypeRef Walker::generic_result(Inference& inference, TypeRef declared) {
     if (!signature.in_result.empty() && refused) {
         return of(TypeKind::error);
     }
-    const ArrayRef relevant = bindings_.restrict(inference.state, signature.result_mask);
-    const auto [found, added] =
-        results_.try_emplace({signature.symbol, declared, inference.substituted, relevant});
-    if (added) {
-        found->second = tally(relevant).failed
-                            ? of(TypeKind::error)
-                            : substitute(inference, declared, Unbound::handed_off);
-    }
-    return found->second;
+    const ArrayRef relevant =
+        bindings_.restrict(inference.state, mentions(signature, part_of(declared)).positions);
+    return tally(relevant).failed ? of(TypeKind::error)
+                                  : substitute(inference, declared, Unbound::handed_off);
 }
 
 }  // namespace nex::analysis::detail

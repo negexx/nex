@@ -25,6 +25,7 @@ add_library(nex_analysis STATIC
     results.cpp
     sources.cpp
     statements.cpp
+    substitution.cpp
     types.cpp
     units.cpp
     walker.cpp)

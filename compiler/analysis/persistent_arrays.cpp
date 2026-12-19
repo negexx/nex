@@ -212,6 +212,9 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
         if (node(by).nonzero == 0) {
             return filled(size, 0);
         }
+        if (const auto known = restricted_.find({of, by}); known != restricted_.end()) {
+            return known->second;
+        }
         stack.push_back(Frame{.array = of, .mask = by});
         return std::nullopt;
     };
@@ -237,6 +240,7 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
             }
         }
         found = stored(height, std::span{frame.items}.first(count));
+        restricted_.emplace(std::pair{frame.array, frame.mask}, *found);
         stack.pop_back();
     }
     return found.value_or(ArrayRef{});

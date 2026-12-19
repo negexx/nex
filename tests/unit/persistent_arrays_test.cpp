@@ -188,6 +188,26 @@ TEST(PersistentArrays, RestrictTakesAPartThatTheMaskKeepsWholeAsItIs) {
     EXPECT_EQ(elements_of(arrays, front), expected);
 }
 
+// Two dense arrays are restricted once, however often they are asked about: every other element is
+// kept, so no node is taken as it is.
+TEST(PersistentArrays, APairOfArraysIsRestrictedOnce) {
+    constexpr std::uint32_t kLength = 100'000;
+    PersistentArrays arrays;
+    const ArrayRef made = arrays.make(counting(kLength));
+    std::vector<std::uint32_t> every_other(kLength, 0);
+    for (std::size_t at = 0; at < kLength; at += 2) {
+        every_other[at] = 1;
+    }
+    const ArrayRef mask = arrays.make(every_other);
+    const ArrayRef kept = arrays.restrict(made, mask);
+    const std::size_t count = arrays.count();
+    for (int time = 0; time < 100'000; ++time) {
+        ASSERT_EQ(arrays.restrict(made, mask), kept);
+    }
+    EXPECT_EQ(arrays.count(), count);
+    EXPECT_EQ(arrays.node(kept).nonzero, kLength / 2);
+}
+
 // A structure type with these arguments.
 [[nodiscard]] TypeRef instance(TypeTable& types, const std::vector<TypeRef>& arguments) {
     return types.intern(TypeData{.kind = TypeKind::structure,
