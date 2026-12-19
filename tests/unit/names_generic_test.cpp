@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -81,6 +82,86 @@ void expect_deferred_uses(const Checked& checked, std::string_view name, std::si
     EXPECT_EQ(deferred_reason(checked, "main", "make", 2), DeferReason::unknown_receiver) << label;
 }
 
+void expect_outcome(std::string_view name, std::size_t parameters, std::size_t locals) {
+    SCOPED_TRACE(std::format("{} with {} parameters, {} locals", name, parameters, locals));
+    const Checked checked = check_one(function_text(name, parameters, locals));
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    expect_deferred_uses(checked, name, parameters, name);
+}
+
+void expect_outcome_among_unrelated_functions(std::string_view name, std::size_t unrelated) {
+    SCOPED_TRACE(std::format("{} with {} unrelated functions", name, unrelated));
+    std::string before;
+    std::string after;
+    for (std::size_t index = 0; index < unrelated; ++index) {
+        before += std::format("fn before{}() {{ }}\n", index);
+        after += std::format("fn after{}() {{ }}\n", index);
+    }
+    const Checked checked = check({Module{
+        .path = "main", .text = std::format("{}{}{}", before, function_text(name, 1, 2), after)}});
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", name, 2), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", name, 3), DeferReason::generic_type);
+}
+
+void expect_outcome_among_unrelated_modules(std::size_t modules) {
+    SCOPED_TRACE(std::format("{} unrelated modules on each side", modules));
+    std::vector<Module> package;
+    package.reserve((2 * modules) + 1);
+    for (std::size_t index = 0; index < modules; ++index) {
+        package.push_back(
+            Module{.path = std::format("a{}", index), .text = "fn one() { }\nfn two() { }\n"});
+    }
+    package.push_back(Module{.path = "main", .text = function_text("T", 2, 4)});
+    for (std::size_t index = 0; index < modules; ++index) {
+        package.push_back(Module{.path = std::format("z{}", index),
+                                 .text = "struct S { n: u8 }\nfn one() { }\nfn two() { }\n"});
+    }
+    const Checked checked = check(std::move(package));
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    expect_deferred_uses(checked, "T", 2, "unrelated modules");
+}
+
+// The uses of that name in "main", by their number in the source, are deferred for that reason.
+void expect_deferred(const Checked& checked, std::string_view name,
+                     std::initializer_list<std::size_t> uses, DeferReason reason) {
+    for (const std::size_t use : uses) {
+        EXPECT_EQ(deferred_reason(checked, "main", name, use), reason) << name << " use " << use;
+    }
+}
+
+[[nodiscard]] std::string methods_text(std::string_view name, std::size_t locals) {
+    std::string body;
+    for (std::size_t index = 0; index < locals; ++index) {
+        body += std::format("        let l{} = 1\n", index);
+    }
+    return std::format("{2}struct Box<{0}: Make> {{\n"
+                       "    fn m<U: Make>(a: {0}, b: U) {{\n"
+                       "        {0}.make()\n"
+                       "        U.make()\n"
+                       "{1}"
+                       "        {0}.make()\n"
+                       "        U.make()\n"
+                       "    }}\n"
+                       "    fn n() {{\n"
+                       "        {0}.make()\n"
+                       "{1}"
+                       "        {0}.make()\n"
+                       "    }}\n"
+                       "}}\n",
+                       name, body, kMake);
+}
+
+void expect_generics_in_methods(std::string_view name, std::size_t locals) {
+    SCOPED_TRACE(std::format("{} with {} locals", name, locals));
+    const Checked checked = check_one(methods_text(name, locals));
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    // The declaration, the parameter a, then four uses in m and two in n.
+    expect_deferred(checked, name, {2U, 3U, 4U, 5U}, DeferReason::generic_type);
+    expect_deferred(checked, "U", {2U, 3U}, DeferReason::generic_type);
+    expect_deferred(checked, "make", {1U, 2U, 3U, 4U, 5U, 6U}, DeferReason::unknown_receiver);
+}
+
 }  // namespace
 
 // The program of the review: three parameters and one local made the second use NX0301.
@@ -120,11 +201,7 @@ TEST(NamesGenerics, OutcomeDoesNotDependOnTheNumberOfSymbols) {
     for (const std::string_view name : kGenericNames) {
         for (const std::size_t parameters : {0U, 1U, 2U, 3U, 4U, 7U}) {
             for (const std::size_t locals : {0U, 1U, 2U, 3U, 4U, 5U, 9U, 17U, 40U}) {
-                const std::string label =
-                    std::format("{} with {} parameters, {} locals", name, parameters, locals);
-                const Checked checked = check_one(function_text(name, parameters, locals));
-                EXPECT_EQ(reported(checked), Diagnostics{}) << label;
-                expect_deferred_uses(checked, name, parameters, label);
+                expect_outcome(name, parameters, locals);
             }
         }
     }
@@ -133,41 +210,14 @@ TEST(NamesGenerics, OutcomeDoesNotDependOnTheNumberOfSymbols) {
 TEST(NamesGenerics, UnrelatedDeclarationsDoNotChangeTheOutcome) {
     for (const std::string_view name : kGenericNames) {
         for (const std::size_t unrelated : {0U, 1U, 2U, 3U, 5U, 8U, 30U}) {
-            std::string before;
-            std::string after;
-            for (std::size_t index = 0; index < unrelated; ++index) {
-                before += std::format("fn before{}() {{ }}\n", index);
-                after += std::format("fn after{}() {{ }}\n", index);
-            }
-            const std::string label =
-                std::format("{} with {} unrelated functions", name, unrelated);
-            const Checked checked =
-                check({Module{.path = "main", .text = before + function_text(name, 1, 2) + after}});
-            EXPECT_EQ(reported(checked), Diagnostics{}) << label;
-            EXPECT_EQ(deferred_reason(checked, "main", name, 2), DeferReason::generic_type)
-                << label;
-            EXPECT_EQ(deferred_reason(checked, "main", name, 3), DeferReason::generic_type)
-                << label;
+            expect_outcome_among_unrelated_functions(name, unrelated);
         }
     }
 }
 
 TEST(NamesGenerics, UnrelatedModulesDoNotChangeTheOutcome) {
     for (const std::size_t modules : {0U, 1U, 2U, 3U, 6U}) {
-        std::vector<Module> package;
-        for (std::size_t index = 0; index < modules; ++index) {
-            package.push_back(
-                Module{.path = std::format("a{}", index), .text = "fn one() { }\nfn two() { }\n"});
-        }
-        package.push_back(Module{.path = "main", .text = function_text("T", 2, 4)});
-        for (std::size_t index = 0; index < modules; ++index) {
-            package.push_back(Module{.path = std::format("z{}", index),
-                                     .text = "struct S { n: u8 }\nfn one() { }\nfn two() { }\n"});
-        }
-        const Checked checked = check(std::move(package));
-        const std::string label = std::format("{} unrelated modules on each side", modules);
-        EXPECT_EQ(reported(checked), Diagnostics{}) << label;
-        expect_deferred_uses(checked, "T", 2, label);
+        expect_outcome_among_unrelated_modules(modules);
     }
 }
 
@@ -176,43 +226,7 @@ TEST(NamesGenerics, UnrelatedModulesDoNotChangeTheOutcome) {
 TEST(NamesGenerics, GenericsOfTheEnclosingStructInsideMethods) {
     for (const std::string_view name : kGenericNames) {
         for (const std::size_t locals : {0U, 1U, 2U, 3U, 4U, 6U, 11U, 25U}) {
-            std::string body;
-            for (std::size_t index = 0; index < locals; ++index) {
-                body += std::format("        let l{} = 1\n", index);
-            }
-            const std::string text =
-                std::string{kMake} + std::format("struct Box<{0}: Make> {{\n"
-                                                 "    fn m<U: Make>(a: {0}, b: U) {{\n"
-                                                 "        {0}.make()\n"
-                                                 "        U.make()\n"
-                                                 "{1}"
-                                                 "        {0}.make()\n"
-                                                 "        U.make()\n"
-                                                 "    }}\n"
-                                                 "    fn n() {{\n"
-                                                 "        {0}.make()\n"
-                                                 "{1}"
-                                                 "        {0}.make()\n"
-                                                 "    }}\n"
-                                                 "}}\n",
-                                                 name, body);
-            const Checked checked = check_one(text);
-            const std::string label = std::format("{} with {} locals", name, locals);
-            EXPECT_EQ(reported(checked), Diagnostics{}) << label;
-            // The declaration, the parameter a, then four uses in m and two in n.
-            for (const std::size_t use : {2U, 3U, 4U, 5U}) {
-                EXPECT_EQ(deferred_reason(checked, "main", name, use), DeferReason::generic_type)
-                    << label << " use " << use;
-            }
-            for (const std::size_t use : {2U, 3U}) {
-                EXPECT_EQ(deferred_reason(checked, "main", "U", use), DeferReason::generic_type)
-                    << label << " use " << use;
-            }
-            for (const std::size_t use : {1U, 2U, 3U, 4U, 5U, 6U}) {
-                EXPECT_EQ(deferred_reason(checked, "main", "make", use),
-                          DeferReason::unknown_receiver)
-                    << label << " member " << use;
-            }
+            expect_generics_in_methods(name, locals);
         }
     }
 }
@@ -351,17 +365,62 @@ using names_generic_work::wide_function;
 using names_generic_work::wide_lengths;
 using names_generic_work::wide_struct;
 
+void expect_wide_function_work(std::size_t count) {
+    SCOPED_TRACE(std::format("{} generic parameters", count));
+    const Measured measured = wide_function(count);
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    EXPECT_EQ(measured.work.frames, 1U);
+    EXPECT_EQ(measured.work.entries, count);
+    EXPECT_EQ(measured.work.lookups, count);
+    EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count));
+}
+
+void expect_wide_scope_work(std::size_t count) {
+    SCOPED_TRACE(std::format("{} generic parameters", count));
+    const Measured measured = module_types_in_wide_scope(count);
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    EXPECT_EQ(measured.work.frames, 1U);
+    // Point and Kind of each pair of parameters: each is looked up among the generics before
+    // the module has it.
+    EXPECT_EQ(measured.work.lookups, 2 * count);
+    EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count));
+}
+
+// A struct of 2000 generics, whatever the number of its methods.
+void expect_two_wide_frames(const Measured& measured) {
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    EXPECT_EQ(measured.work.frames, 2U);
+    EXPECT_EQ(measured.work.entries, 4000U);
+    EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(2000));
+}
+
+void expect_wide_lengths_work(std::size_t count) {
+    SCOPED_TRACE(std::format("{} lengths", count));
+    const Measured measured = wide_lengths(count);
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    // The index is made once for the signature, and not for each length.
+    EXPECT_EQ(measured.work.frames, 1U);
+    EXPECT_EQ(measured.work.entries, count);
+    EXPECT_EQ(measured.length_scopes, 1U);
+    // The element type u8 and the T1 of the length of each parameter.
+    EXPECT_EQ(measured.work.lookups, 2 * count);
+    EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count));
+}
+
+// A struct of 500 generics: the frame of its signatures and the one of its bodies, not one for a
+// method.
+void expect_shared_frames(const Measured& measured) {
+    EXPECT_EQ(measured.diagnostics, Diagnostics{});
+    EXPECT_EQ(measured.work.frames, 2U);
+    EXPECT_EQ(measured.work.entries, 1000U);
+    EXPECT_EQ(measured.length_scopes, 1U);
+}
+
 }  // namespace
 
 TEST(NamesGenericWork, OrdinaryTypeLookupsOfAWideFunctionDoNotScanTheGenerics) {
     for (const std::size_t count : {1U, 2U, 5U, 100U, 1000U, 4000U}) {
-        const Measured measured = wide_function(count);
-        const std::string label = std::format("{} generic parameters", count);
-        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
-        EXPECT_EQ(measured.work.frames, 1U) << label;
-        EXPECT_EQ(measured.work.entries, count) << label;
-        EXPECT_EQ(measured.work.lookups, count) << label;
-        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+        expect_wide_function_work(count);
     }
 }
 
@@ -386,44 +445,24 @@ TEST(NamesGenericWork, ReferencesToTheEarliestGenericDoNotScanEither) {
 
 TEST(NamesGenericWork, TypesOfTheModuleInAWideScopeCostABisectionEach) {
     for (const std::size_t count : {1U, 100U, 3000U}) {
-        const Measured measured = module_types_in_wide_scope(count);
-        const std::string label = std::format("{} generic parameters", count);
-        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
-        EXPECT_EQ(measured.work.frames, 1U) << label;
-        // Point and Kind of each pair of parameters: each is looked up among the generics before
-        // the module has it.
-        EXPECT_EQ(measured.work.lookups, 2 * count) << label;
-        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+        expect_wide_scope_work(count);
     }
 }
 
 TEST(NamesGenericWork, TypesOfTheModuleInTheMethodsOfAWideStructCostABisectionEach) {
     const Measured few = module_types_in_wide_struct(2000, 5);
     const Measured many = module_types_in_wide_struct(2000, 500);
-    for (const Measured* measured : {&few, &many}) {
-        EXPECT_EQ(measured->diagnostics, Diagnostics{});
-        EXPECT_EQ(measured->work.frames, 2U);
-        EXPECT_EQ(measured->work.entries, 4000U);
-        EXPECT_LE(measured->work.probes, measured->work.lookups * bisection(2000));
-    }
+    expect_two_wide_frames(few);
+    expect_two_wide_frames(many);
     // Point, Kind, View and u8 of each method: the work follows the number of names, not the
     // number of generics times it.
-    EXPECT_EQ(few.work.lookups, 4 * 5U);
-    EXPECT_EQ(many.work.lookups, 4 * 500U);
+    EXPECT_EQ(few.work.lookups, std::uint64_t{4} * 5);
+    EXPECT_EQ(many.work.lookups, std::uint64_t{4} * 500);
 }
 
 TEST(NamesGenericWork, ArrayLengthsOfASignatureShareOneIndex) {
     for (const std::size_t count : {1U, 50U, 2000U}) {
-        const Measured measured = wide_lengths(count);
-        const std::string label = std::format("{} lengths", count);
-        EXPECT_EQ(measured.diagnostics, Diagnostics{}) << label;
-        // The index is made once for the signature, and not for each length.
-        EXPECT_EQ(measured.work.frames, 1U) << label;
-        EXPECT_EQ(measured.work.entries, count) << label;
-        EXPECT_EQ(measured.length_scopes, 1U) << label;
-        // The element type u8 and the T1 of the length of each parameter.
-        EXPECT_EQ(measured.work.lookups, 2 * count) << label;
-        EXPECT_LE(measured.work.probes, measured.work.lookups * bisection(count)) << label;
+        expect_wide_lengths_work(count);
     }
 }
 
@@ -438,16 +477,9 @@ TEST(NamesGenericWork, BodyUsesOfGenericsAreLookedUpByTheirNames) {
 TEST(NamesGenericWork, MethodsShareTheFrameOfTheirType) {
     const Measured few = wide_struct(500, 10, 0);
     const Measured many = wide_struct(500, 2000, 0);
-    EXPECT_EQ(few.diagnostics, Diagnostics{});
-    EXPECT_EQ(many.diagnostics, Diagnostics{});
-    // The frame of the signatures of the struct, and the one of its bodies: not one for a method.
-    EXPECT_EQ(few.work.frames, 2U);
-    EXPECT_EQ(many.work.frames, 2U);
-    EXPECT_EQ(few.work.entries, 1000U);
-    EXPECT_EQ(many.work.entries, 1000U);
-    EXPECT_EQ(few.length_scopes, 1U);
-    EXPECT_EQ(many.length_scopes, 1U);
-    EXPECT_EQ(many.work.lookups, 2 * 2000U);
+    expect_shared_frames(few);
+    expect_shared_frames(many);
+    EXPECT_EQ(many.work.lookups, std::uint64_t{2} * 2000);
     EXPECT_LE(many.work.probes, many.work.lookups * bisection(500));
 }
 
@@ -457,7 +489,7 @@ TEST(NamesGenericWork, MethodsWithTheirOwnGenericsAddOnlyThose) {
     const Measured measured = wide_struct(400, methods, own);
     EXPECT_EQ(measured.diagnostics, Diagnostics{});
     EXPECT_EQ(measured.work.frames, 2 + methods);
-    EXPECT_EQ(measured.work.entries, (2 * 400) + (methods * own));
+    EXPECT_EQ(measured.work.entries, (std::size_t{2} * 400) + (methods * own));
     EXPECT_EQ(measured.length_scopes, methods);
     // A name of the struct is looked up in the frame of the method and then in the frame around it.
     EXPECT_LE(measured.work.probes, measured.work.lookups * (bisection(400) + bisection(own)));

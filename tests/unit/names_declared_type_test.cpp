@@ -494,7 +494,8 @@ TEST(NamesDeclaredTypes, PublicFieldOfAGenericImplResolvesBothWays) {
     for (const std::size_t occurrence : {std::size_t{0}, std::size_t{1}}) {
         const Symbol& field = resolved(checked, use_of(checked, "b", "p", occurrence));
         EXPECT_EQ(field.kind, SymbolKind::field);
-        EXPECT_EQ(nex::names::symbol(checked.resolution, field.parent.value()).name, "Box");
+        ASSERT_TRUE(field.parent.has_value());
+        EXPECT_EQ(nex::names::symbol(checked.resolution, *field.parent).name, "Box");
     }
 }
 
