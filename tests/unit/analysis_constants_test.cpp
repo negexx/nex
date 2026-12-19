@@ -1,5 +1,6 @@
 // Required constants, compile-time assertions, array lengths and constant indexes (spec,
 // Constants; R12, R15, D3, D4 and D9).
+#include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
 #include "names_fixture.hpp"
 
@@ -823,6 +824,66 @@ TEST(AnalysisConstants, ManyDefaultsThatLiteralsLeaveAreCheap) {
     }
     text += "comptime assert(all[0].f1 == 0 && c0.f0 == 1 && c0.f1 == 0)\n";
     EXPECT_EQ(type_errors(text), std::vector<Reported>{});
+}
+
+// The source of each unevaluated_constant handoff, in order.
+[[nodiscard]] std::vector<std::string> unevaluated(const analysis_fixture::Typed& typed) {
+    std::vector<std::string> sources;
+    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
+        if (handoff.reason != nex::analysis::HandoffReason::unevaluated_constant) {
+            continue;
+        }
+        const auto text = typed.checked.map.text(handoff.at.file).value_or(std::string_view{});
+        sources.emplace_back(text.substr(handoff.at.begin, handoff.at.end - handoff.at.begin));
+    }
+    return sources;
+}
+
+// A length or a comptime assert that reads a handed-off value is not evaluated: it is handed to
+// slice 6 (ADR 0012), with no diagnostic, directly or through constants, lengths and fields.
+TEST(AnalysisConstants, WhatReadsAHandedOffValueIsHandedOff) {
+    struct Open {
+        std::string_view source;
+        std::vector<std::string> at;
+    };
+
+    const std::vector<Open> rows{
+        {.source = "fn f() { let a: [u8; b.value] = [1, 2] }", .at = {"b.value"}},
+        {.source = "fn f() { let a: [u8; b.value + 1] = [1, 2] }", .at = {"b.value + 1"}},
+        {.source = "const c: usize = b.value\nfn f() { let a: [u8; c] = [1, 2] }", .at = {"c"}},
+        {.source = "const c = b.value\nfn f() { let a: [u8; c] = [1, 2] }", .at = {"c"}},
+        {.source = "fn f() {\n    const c: usize = b.value\n    let a: [u8; c] = [1, 2]\n}",
+         .at = {"c"}},
+        {.source = "comptime assert(b.value == 4)", .at = {"b.value == 4"}},
+        {.source = "fn f() { comptime assert(b.value == 4) }", .at = {"b.value == 4"}},
+        {.source = "fn f(a: [u8; b.value]) {}", .at = {"b.value"}},
+        {.source = "const d: [u8; b.value] = [1, 2]\nconst e: usize = d.len\n"
+                   "fn f(a: [u8; e]) {}",
+         .at = {"b.value", "e"}},
+        {.source = "fn f() {\n    let a: [u8; b.value] = [1, 2]\n    let c: [u8; a.len] = [1]\n}",
+         .at = {"b.value", "a.len"}},
+        {.source = "struct S { n: usize }\nconst s: S = S { n: b.value }\n"
+                   "comptime assert(s.n == 4)",
+         .at = {"s.n == 4"}},
+        {.source = "struct D { n: usize = b.value }\nconst t: D = D { }\n"
+                   "fn f(x: [u8; t.n], y: [u8; t.n]) {}",
+         .at = {"t.n", "t.n"}},
+        {.source = "fn g<T>(x: T) { comptime assert(T.size > 0) }", .at = {"T.size > 0"}},
+        // Nothing reads the constant, or nothing of the handed-off value is read.
+        {.source = "const c: usize = b.value", .at = {}},
+        {.source = "comptime assert(true || b.value == 4)", .at = {}},
+    };
+    for (const Open& row : rows) {
+        SCOPED_TRACE(row.source);
+        const analysis_fixture::Typed typed = analysis_fixture::type_check(
+            {{.path = "main",
+              .text = std::format("struct Box<T> {{ value: T }}\n"
+                                  "const b: Box<usize> = Box {{ value: 3 }}\n{}\n",
+                                  row.source)}});
+        EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+                  std::vector<Reported>{});
+        EXPECT_EQ(unevaluated(typed), row.at);
+    }
 }
 
 // Each constant is evaluated once, in the order of what it needs, without recursion.

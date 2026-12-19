@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -28,7 +29,7 @@ struct Part {
 };
 
 // The rows of a matrix are equally wide. One that names no case from here on covers all that is
-// left, so it is only noted.
+// left, so it is only noted. The rows of a covered matrix are never read, so it takes no more.
 struct Matrix {
     std::vector<std::uint32_t> rows;
     bool covered{};
@@ -58,7 +59,8 @@ private:
     [[nodiscard]] std::vector<std::optional<std::uint32_t>>
     arities(const std::vector<std::uint32_t>& rows) const;
     // Puts what follows a wildcard of the first column in every matrix; false past the limit.
-    [[nodiscard]] bool place_wildcard(std::vector<Matrix>& into,
+    // open: the places of the matrices that were not covered at the last wildcard.
+    [[nodiscard]] bool place_wildcard(std::vector<Matrix>& into, std::vector<std::size_t>& open,
                                       const std::vector<std::optional<std::uint32_t>>& arity,
                                       Row rest);
 
@@ -70,8 +72,12 @@ private:
         }
     }
 
-    // Puts the row in the matrix, which is one unit of work; false past the limit.
+    // Puts the row in the matrix, which is one unit of work unless the matrix is covered; false
+    // past the limit.
     [[nodiscard]] bool place(Matrix& into, Row row) {
+        if (into.covered) {
+            return true;
+        }
         add(into, row, wild_from(row));
         return ++units_ <= limit_;
     }
@@ -190,12 +196,14 @@ Search::arities(const std::vector<std::uint32_t>& rows) const {
     return arity;
 }
 
-bool Search::place_wildcard(std::vector<Matrix>& into,
+bool Search::place_wildcard(std::vector<Matrix>& into, std::vector<std::size_t>& open,
                             const std::vector<std::optional<std::uint32_t>>& arity, Row rest) {
     if (arity.empty()) {
         return place(into.front(), rest);
     }
-    for (std::size_t at = 0; at < arity.size(); ++at) {
+    // A matrix that is covered is taken out once, so that no later row looks at it.
+    std::erase_if(open, [&into](std::size_t at) { return into[at].covered; });
+    for (const std::size_t at : open) {
         if (!place(into[at], wildcards(arity[at].value_or(0), rest))) {
             return false;
         }
@@ -204,20 +212,28 @@ bool Search::place_wildcard(std::vector<Matrix>& into,
 }
 
 // Where every case of the enum of the first column is named, there is one matrix for each case.
-// Else a case is missing, and only the rows with a wildcard there can cover it.
+// Else a case is missing, and only the rows with a wildcard there can cover it. The rows that name
+// a case go first: they alone can cover a matrix, which then takes no wildcard, whatever the order
+// of the arms.
 bool Search::split(const std::vector<std::uint32_t>& rows) {
     const std::vector<std::optional<std::uint32_t>> arity = arities(rows);
     std::vector<Matrix> split_into(arity.empty() ? 1 : arity.size());
+    std::vector<std::uint32_t> unnamed;
     for (const std::uint32_t row : rows) {
         const std::optional<std::uint32_t> shape = head(row);
         const std::optional<std::uint32_t> constructor =
             shape ? shapes_[*shape].constructor : std::nullopt;
         if (!shape || !constructor) {
-            if (!place_wildcard(split_into, arity, tail(row))) {
-                return false;
-            }
+            unnamed.push_back(row);
         } else if (!arity.empty() &&
                    !place(split_into[*constructor], payload(*shape, 0, tail(row)))) {
+            return false;
+        }
+    }
+    std::vector<std::size_t> open(split_into.size());
+    std::ranges::iota(open, std::size_t{0});
+    for (const std::uint32_t row : unnamed) {
+        if (!place_wildcard(split_into, open, arity, tail(row))) {
             return false;
         }
     }

@@ -379,9 +379,11 @@ public:
     // Types the lengths of Context::units, each after what it needs (requirements.cpp).
     void resolve_lengths();
     // The value of an array length that is not a literal, whose constants are typed and evaluated
-    // by now (requirements.cpp). It is typed where no statement has typed it.
-    [[nodiscard]] std::optional<std::uint64_t> array_length(names::ModuleId module, ExprId length,
-                                                            Placement placement);
+    // by now (requirements.cpp). It is typed where no statement has typed it. Where there is no
+    // value, the kind of the type of the array: error, or handed_off where the length reads what
+    // is handed off, which is then handed off too.
+    [[nodiscard]] std::expected<std::uint64_t, TypeKind>
+    array_length(names::ModuleId module, ExprId length, Placement placement);
 
 private:
     // The bodies (walker.cpp).

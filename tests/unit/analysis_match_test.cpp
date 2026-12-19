@@ -550,6 +550,48 @@ TEST(AnalysisMatch, AWideMatchIsLinear) {
               std::vector<Reported>{});
 }
 
+// A match on p(A, B), where A and B have the cases a0 and on and b0 and on, with these arms.
+[[nodiscard]] std::string pairs_match(std::size_t cases, const std::string& match_arms) {
+    return std::format("enum A {{ {} }}\nenum B {{ {} }}\nenum P {{ p(A, B) }}\n"
+                       "fn f(x: P) {{\n    _ = match x {{\n{}    }}\n}}\n",
+                       numbered("a", cases), numbered("b", cases), match_arms);
+}
+
+// An arm .p(.a<at>, second) for each at, or .p(first, .b<at>).
+[[nodiscard]] std::string arms_of_a(std::size_t cases, std::string_view second) {
+    std::string text;
+    for (std::size_t at = 0; at < cases; ++at) {
+        std::format_to(std::back_inserter(text), "        .p(.a{}, {}) => 1,\n", at, second);
+    }
+    return text;
+}
+
+[[nodiscard]] std::string arms_of_b(std::size_t first_case, std::size_t cases) {
+    std::string text;
+    for (std::size_t at = first_case; at < cases; ++at) {
+        std::format_to(std::back_inserter(text), "        .p(_, .b{}) => 1,\n", at);
+    }
+    return text;
+}
+
+// A matrix that a row covers already takes no more rows, and they cost no work: the wildcard arms
+// would else be 400 rows in each of 400 matrices, over the limit. In either order of the arms.
+TEST(AnalysisMatch, ACoveredMatrixCostsNoMoreWork) {
+    constexpr std::size_t kCases = 400;
+    const std::string named = arms_of_a(kCases, "_");
+    const std::string wild = arms_of_b(0, kCases);
+    EXPECT_EQ(type_errors(pairs_match(kCases, named + wild)), std::vector<Reported>{});
+    EXPECT_EQ(type_errors(pairs_match(kCases, wild + named)), std::vector<Reported>{});
+}
+
+// Where no arm covers a case of A alone, each wildcard is placed with every case: past the limit
+// that a match has when no option lowers it.
+TEST(AnalysisMatch, AMatchWhoseWildcardsReachEveryCaseIsOverTheDefaultLimit) {
+    constexpr std::size_t kCases = 400;
+    EXPECT_EQ(type_errors(pairs_match(kCases, arms_of_a(kCases, ".b0") + arms_of_b(1, kCases))),
+              one_in_main("NX0408", 5));
+}
+
 // A wildcard that stands for many payload values, or many cases, is not expanded value by value.
 TEST(AnalysisMatch, AWildcardCoversAWidePayloadAtOnce) {
     constexpr std::size_t kValues = 200'000;

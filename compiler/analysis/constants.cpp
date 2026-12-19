@@ -133,6 +133,7 @@ std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, 
     frames_.assign(1, root_);
     results_.clear();
     failed_ = false;
+    left_open_ = false;
     while (!failed_ && !frames_.empty()) {
         const Frame frame = frames_.back();
         step(frame);
@@ -141,7 +142,8 @@ std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, 
         // A default that was on the way has no value, and is not reported again.
         for (const Frame& frame : frames_) {
             if (frame.field) {
-                slots_[frame.field->index].state = State::done;
+                slots_[frame.field->index] =
+                    Slot{.value = std::nullopt, .state = State::done, .left_open = left_open_};
             }
         }
         return std::nullopt;
@@ -155,8 +157,12 @@ std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, 
     return value;
 }
 
-void Evaluator::define(SymbolId constant, std::optional<ValueId> value) {
-    slots_[constant.index] = Slot{.value = value, .state = State::done};
+void Evaluator::define(SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
+                       TypeRef expected) {
+    const std::optional<ValueId> value =
+        init ? evaluate(module, *init, expected) : std::optional<ValueId>{};
+    slots_[constant.index] =
+        Slot{.value = value, .state = State::done, .left_open = init && left_open_};
 }
 
 void Evaluator::forget(SymbolId symbol) noexcept { slots_[symbol.index] = Slot{}; }
@@ -291,6 +297,7 @@ void Evaluator::step(const Frame& frame) {
     const std::optional<ExprInfo>& info =
         context.result.modules[frame.module.index].expressions[frame.expr.index];
     if (!info || is_unknown(kind_of(info->type))) {
+        left_open_ = info && kind_of(info->type) == TypeKind::handed_off;
         fail();
         return;
     }
@@ -640,6 +647,7 @@ std::optional<ValueId> Evaluator::named_value(const Target& target) {
     }
     const std::optional<ValueId> value = value_of(*target.symbol);
     if (!value) {
+        left_open_ = slots_[target.symbol->index].left_open;
         fail();
     }
     return value;
@@ -693,6 +701,7 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
         declared != nullptr ? declared->default_value : std::nullopt;
     if (slot.state == State::done || !home || !initial) {
         if (!slot.value) {
+            left_open_ = slot.left_open;
             fail();
         }
         return slot.value;
@@ -875,7 +884,7 @@ void Evaluator::finish(const Frame& frame, ValueId value, std::size_t children) 
     results_.resize(results_.size() - children);
     frames_.pop_back();
     if (frame.field) {
-        define(*frame.field, value);
+        slots_[frame.field->index] = Slot{.value = value, .state = State::done};
         return;
     }
     results_.push_back(value);
@@ -917,11 +926,11 @@ TypeKind Evaluator::kind_of(TypeRef type) const noexcept {
     return context.result.types.get(type).kind;
 }
 
-TypeRef Evaluator::type_of(const Frame& frame) const noexcept {
-    const Context& context = context_;
+TypeRef Evaluator::type_of(const Frame& frame) const {
+    Context& context = context_;
     const std::optional<ExprInfo>& info =
         context.result.modules[frame.module.index].expressions[frame.expr.index];
-    return info ? info->type : TypeRef{};
+    return info ? info->type : context.result.types.of(TypeKind::error);
 }
 
 std::optional<Target> Evaluator::target_of(const Frame& frame) const noexcept {

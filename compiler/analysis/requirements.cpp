@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <map>
@@ -448,14 +449,13 @@ void Walker::check_constant(SymbolId constant, bool evaluated) {
         }
     }
     check_handling(context_, site->module, FnBody{site->init});
-    evaluator_.define(constant, evaluated && reports == context.reports.size()
-                                    ? evaluator_.evaluate(site->module, site->init,
-                                                          declared.value_or(of(TypeKind::error)))
-                                    : std::nullopt);
+    const bool sound = evaluated && reports == context.reports.size();
+    evaluator_.define(constant, site->module, sound ? std::optional{site->init} : std::nullopt,
+                      declared.value_or(of(TypeKind::error)));
 }
 
-std::optional<std::uint64_t> Walker::array_length(ModuleId module, ExprId length,
-                                                  Placement placement) {
+std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, ExprId length,
+                                                            Placement placement) {
     Context& context = context_;
     // In a body, the statement has typed the length, and this is in the middle of its walk.
     const Body outer = body_;
@@ -474,12 +474,17 @@ std::optional<std::uint64_t> Walker::array_length(ModuleId module, ExprId length
     require(type, of(TypeKind::usize), span_of(length), kTypeMismatch);
     check_handling(context_, module, FnBody{length});
     std::optional<std::uint64_t> result;
+    bool left_open = false;
     if (goes_with(type, of(TypeKind::usize))) {
         if (const auto value = evaluator_.evaluate(module, length, of(TypeKind::usize))) {
             result = evaluator_.as_unsigned(*value);
+        } else {
+            left_open = evaluator_.left_open();
         }
     }
-    if (!result && !context.failed_length && kind_of(type) != TypeKind::handed_off) {
+    if (left_open) {
+        hand_off(span_of(length), HandoffReason::unevaluated_constant);
+    } else if (!result && !context.failed_length) {
         context.failed_length.emplace(module, span_of(length));
     }
     // What is wrong with a length in a signature is wrong with the signature (plan decision D6).
@@ -487,7 +492,10 @@ std::optional<std::uint64_t> Walker::array_length(ModuleId module, ExprId length
         context.result.signatures_rejected = true;
     }
     body_ = outer;
-    return result;
+    if (!result) {
+        return std::unexpected{left_open ? TypeKind::handed_off : TypeKind::error};
+    }
+    return *result;
 }
 
 bool Walker::awaits_lengths(const StmtWork& work, TypeId written) {
@@ -542,7 +550,9 @@ void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asse
 // NX0703 at the comptime that begins the assert.
 void Walker::verify_assert(ExprId condition, Span at) {
     const auto value = evaluator_.evaluate(body_.module, condition, of(TypeKind::boolean));
-    if (value && evaluator_.is_false(*value)) {
+    if (!value && evaluator_.left_open()) {
+        hand_off(span_of(condition), HandoffReason::unevaluated_constant);
+    } else if (value && evaluator_.is_false(*value)) {
         constexpr std::uint32_t kKeywordLength = 8;  // comptime
         report(kAssertFalse,
                Span{.file = at.file, .begin = at.begin, .end = at.begin + kKeywordLength},

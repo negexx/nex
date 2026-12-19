@@ -38,8 +38,15 @@ public:
     // on something that is.
     [[nodiscard]] std::optional<ValueId> evaluate(names::ModuleId module, ExprId expr,
                                                   TypeRef expected);
-    // The value of a module constant or of a const of a block, once it is evaluated.
-    void define(names::SymbolId constant, std::optional<ValueId> value);
+
+    // Whether the last evaluation gave no value because it read what is handed off, directly or
+    // through constants and fields.
+    [[nodiscard]] bool left_open() const noexcept { return left_open_; }
+
+    // Evaluates and keeps the value of a module constant or of a const of a block, whose
+    // initializer init is; none where it is not to be evaluated.
+    void define(names::SymbolId constant, names::ModuleId module, std::optional<ExprId> init,
+                TypeRef expected);
     // Drops what is known of the value of a constant or a default, to evaluate it again.
     void forget(names::SymbolId symbol) noexcept;
     [[nodiscard]] std::optional<ValueId> value_of(names::SymbolId constant) const noexcept;
@@ -91,6 +98,7 @@ private:
     struct Slot {
         std::optional<ValueId> value;
         State state{State::untried};
+        bool left_open{};  // there is no value because it reads what is handed off
     };
 
     void step(const Frame& frame);
@@ -142,7 +150,8 @@ private:
     [[nodiscard]] const SyntaxTree& syntax(names::ModuleId module) const noexcept;
     [[nodiscard]] Span span_of(names::ModuleId module, ExprId expr) const noexcept;
     [[nodiscard]] TypeKind kind_of(TypeRef type) const noexcept;
-    [[nodiscard]] TypeRef type_of(const Frame& frame) const noexcept;
+    // The error type where none is recorded.
+    [[nodiscard]] TypeRef type_of(const Frame& frame) const;
     [[nodiscard]] std::optional<Target> target_of(const Frame& frame) const noexcept;
 
     std::reference_wrapper<Context> context_;
@@ -157,6 +166,7 @@ private:
     std::vector<ValueId> results_;  // of the frames that are done, not yet taken
     Frame root_{};
     bool failed_{};
+    bool left_open_{};  // of the evaluation that last failed
 };
 
 }  // namespace nex::analysis::detail

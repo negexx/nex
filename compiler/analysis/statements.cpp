@@ -83,9 +83,8 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
     const auto local = context.queries.declared(body_.module, names::SymbolKind::local, work.stmt);
     if (constant && local) {
         // One with a mistake has no value, so that the mistake is reported once.
-        evaluator_.define(*local, work.reports == context.reports.size()
-                                      ? evaluator_.evaluate(body_.module, init, type)
-                                      : std::nullopt);
+        const bool sound = work.reports == context.reports.size();
+        evaluator_.define(*local, body_.module, sound ? std::optional{init} : std::nullopt, type);
     }
 }
 

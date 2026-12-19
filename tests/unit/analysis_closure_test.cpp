@@ -306,6 +306,18 @@ struct Program {
               "    expect.equal(1, held.held)\n"
               "    expect.error(held.held, .bad)\n"
               "}\n"}},
+        {{.path = "main",
+          .text = "struct Box<T> { value: T }\n"
+                  "const b: Box<usize> = Box { value: 3 }\n"
+                  "const open: [u8; b.value] = [1, 2]\n"
+                  "const length: usize = open.len\n"
+                  "comptime assert(b.value == 4)\n"
+                  "struct S { list: [u8; b.value + 1] }\n"
+                  "fn f(a: [u8; length], s: S) {\n"
+                  "    let local: [[u8; b.value]; 2] = [[1], [..a]]\n"
+                  "    print(local.len + s.list.len + usize(open[0]))\n"
+                  "    comptime assert(open.len == 2)\n"
+                  "}\n"}},
     };
 }
 
@@ -332,11 +344,13 @@ struct Program {
     return at.begin <= name.begin && name.end <= at.end;
 }
 
-// Whether a handoff of the module is at or around the span.
+// Whether a handoff of the module is at or around the span. An unevaluated_constant leaves an
+// evaluation open and no lookup, so it closes none.
 [[nodiscard]] bool handed_off(const nex::analysis::Analysis& analysis, nex::names::ModuleId module,
                               Span name) {
     return std::ranges::any_of(analysis.handoffs, [&](const nex::analysis::Handoff& handoff) {
-        return handoff.module == module && covers(handoff.at, name);
+        return handoff.reason != nex::analysis::HandoffReason::unevaluated_constant &&
+               handoff.module == module && covers(handoff.at, name);
     });
 }
 

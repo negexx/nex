@@ -56,11 +56,15 @@ nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
 nex_add_analysis_test(analysis_operators_test analysis_operators_test.cpp)
 # Structs, enums, members and the deferred lookups (slice 5, task 6).
 nex_add_analysis_test(analysis_aggregates_test analysis_aggregates_test.cpp)
-# The expression engine (slice 5, task 4). A sum and a chain of constants have 100,000 terms, so it
-# is slow.
-set(nex_frontend_test_labels slow)
-nex_add_analysis_test(analysis_expressions_test analysis_expressions_test.cpp)
-unset(nex_frontend_test_labels)
+# The expression engine (slice 5, task 4). A sum and a chain of constants have 100,000 terms: those
+# two tests are slow and the rest run in the quick preset. A test is slow by its name in the filter.
+set(nex_slow_expressions
+    "AnalysisExpressions.ALongChainOfConstantsIsTyped:AnalysisExpressions.ADeepSumIsChecked")
+add_executable(analysis_expressions_test analysis_expressions_test.cpp)
+target_link_libraries(analysis_expressions_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_expressions_test TEST_FILTER "${nex_slow_expressions}"
+    PROPERTIES LABELS slow)
+gtest_discover_tests(analysis_expressions_test TEST_FILTER "-${nex_slow_expressions}")
 # Generic calls and the handoffs to slice 6 (slice 5, task 7).
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).
@@ -84,11 +88,21 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     set(nex_scaling_timeout 180)
 endif()
 gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
-# Required constants and compile-time assertions (slice 5, task 12). Chains of 100,000 constants,
-# so it is slow.
+# Required constants and compile-time assertions (slice 5, task 12). The tests of large inputs,
+# chains of up to 100,000 constants among them, are slow and the rest run in the quick preset.
+string(CONCAT nex_slow_constants
+    "AnalysisConstants.LongChainsOfConstantsAreEvaluated:"
+    "AnalysisConstants.ALongChainThroughLengthsIsEvaluated:"
+    "AnalysisConstants.ALongConstantExpressionIsEvaluated:"
+    "AnalysisConstants.ALongChainOfMissedNeedsIsChecked:"
+    "AnalysisConstants.ManyDefaultsThatLiteralsLeaveAreCheap:"
+    "AnalysisConstants.AChainOfSpreadConstantsIsChecked")
 add_executable(analysis_constants_test analysis_constants_test.cpp)
 target_link_libraries(analysis_constants_test PRIVATE nex_analysis nex_options GTest::gtest_main)
-gtest_discover_tests(analysis_constants_test PROPERTIES LABELS slow TIMEOUT 60)
+gtest_discover_tests(analysis_constants_test TEST_FILTER "${nex_slow_constants}"
+    PROPERTIES LABELS slow TIMEOUT 60)
+gtest_discover_tests(analysis_constants_test TEST_FILTER "-${nex_slow_constants}"
+    PROPERTIES TIMEOUT 60)
 
 # The closure of the tables, their determinism (slice 5, task 13). The corpus is read as the
 # driver reads it, so it links nex_cli for the package loader.

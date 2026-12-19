@@ -167,6 +167,8 @@ enum class HandoffReason : std::uint8_t {
     generic_literal,
     unfixed_parameter,
     unchecked_interface,
+    // An array length or a comptime assert that is not evaluated: what it reads is handed off.
+    unevaluated_constant,
 };
 
 struct Handoff {

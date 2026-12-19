@@ -43,7 +43,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
             walker.check_bodies();
         }
         // No length that has no value goes unsaid.
-        if (context.failed_length && context.reports.empty() && context.result.handoffs.empty()) {
+        if (context.failed_length && context.reports.empty()) {
             const auto& [module, at] = *context.failed_length;
             detail::report(context, module, detail::kNotConstant, at,
                            "this length cannot be evaluated");

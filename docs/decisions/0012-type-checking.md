@@ -32,7 +32,7 @@ The syntax tree does not change. `Analysis` holds an interned `TypeTable`, so tw
 | `paths` | `ExprId` of a path | The target and type of each segment |
 | `bindings` | `let`, `var`, `for`, pattern, `catch` or parameter | The type of the binding |
 
-It also holds the diagnostics, whether a signature was rejected, and the **handoffs**: the places left to slice 6, each with a module, a span and a reason (`generic_operation`, `generic_member`, `generic_impl_member`, `generic_literal`, `unfixed_parameter`, `unchecked_interface`). Two types say nothing: `error`, which is already reported, and `handed_off`.
+It also holds the diagnostics, whether a signature was rejected, and the **handoffs**: the places left to slice 6, each with a module, a span and a reason (`generic_operation`, `generic_member`, `generic_impl_member`, `generic_literal`, `unfixed_parameter`, `unchecked_interface`, `unevaluated_constant`). Two types say nothing: `error`, which is already reported, and `handed_off`.
 
 ### 4. Decisions of the plan
 
@@ -42,7 +42,7 @@ It also holds the diagnostics, whether a signature was rejected, and the **hando
 | D2 | `error` and `handed_off` are compatible with every type and never cause a diagnostic. |
 | D3 | Integer constants are exact, so `18446744073709551615 + 1 - 1` is a `u64` value. A magnitude over 4,096 bits is NX0702: a limit of this compiler, accepted by the project owner on 18 December 2026. |
 | D4 | An array constant is kept as its elements and spreads and is never expanded. A length that does not fit 64 bits is NX0702. |
-| D5 | The match work limit is 100,000; one unit is one row placed in a specialized matrix. `Options` can lower it for tests. |
+| D5 | The match work limit is 100,000; one unit is one row placed in a specialized matrix. A matrix that a row already covers takes no more rows, and they cost nothing. `Options` can lower it for tests. |
 | D6 | A signature diagnostic is one in a place of decision D9 of [ADR 0011](0011-names-and-modules.md) (a parameter, result or `throws` type, a struct field or an enum payload), an alias target, or a containment or alias cycle. After one, no body, module constant or `comptime assert` is checked. |
 | D7 | A struct or enum type carries its type arguments, so `Pair<u8>` and `Pair<u32>` are different types. Whatever needs substitution is handed off. |
 | D8 | Spec R14: a written type has exactly the type arguments its name takes. Otherwise NX0401 at the written type, and the type is `error`. Every written type goes through one function. |
@@ -70,6 +70,7 @@ These are cases that the spec and the reference left open. The [reference](../la
 ### 7. What slice 6 has to know
 
 - `first([])`, where nothing fixes `T`, is handed off as `unfixed_parameter`. Slice 6 must turn it into an error.
+- An array length or a `comptime assert` that reads a handed-off value, directly or through constants, lengths or struct fields, is not evaluated. It has no diagnostic and an `unevaluated_constant` entry at the length or the condition, and the array of such a length has the type `handed_off`. Slice 6 must evaluate them after substituting, and report them. A constant that only holds a handed-off value has no such entry.
 - Exhaustiveness for generic payloads that wrap `T` is not checked. With `enum Box<T> { full(Option<T>), empty }`, a `match` on a `Box<u8>` whose only arm is `.full(.some(v))` is accepted: a case pattern on a handed-off payload leaves the whole `match` unjudged. The handoff entries point at the pattern, not at the `match`.
 - `Handoff::at` is the name of a member or case that is looked up, and spans from the type parameter to that name where the path goes through a type parameter. For the other reasons it is what is left open: an expression, a call or the name of an interface.
 

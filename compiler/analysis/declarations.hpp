@@ -42,7 +42,8 @@ struct DeclaredTypes {
 
 // The type of a written type, a body annotation included: the one function that types them, so R14
 // and E4a hold everywhere. It is typed once, and what is wrong with it is reported then, with the
-// placement. It is iterative. A type with an error in it is error.
+// placement. It is iterative. A type with an error in it is error. An array whose length reads
+// what is handed off is handed_off.
 [[nodiscard]] TypeRef type_of_written(Context& context, names::ModuleId module, TypeId type,
                                       Placement placement);
 

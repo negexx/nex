@@ -330,6 +330,27 @@ TEST(AnalysisScaling, ManyMatchesOnAnEnumWithManyCases) {
         std::vector<Reported>{});
 }
 
+// A row is not held against each matrix that is covered already: 30,000 wildcard arms after
+// 30,000 arms that cover a case each would else be 900,000,000 looks.
+TEST(AnalysisScaling, ManyWildcardArmsAfterEveryCaseIsCovered) {
+    constexpr std::size_t kCases = 30'000;
+    std::string first;
+    std::string second;
+    std::string match_arms;
+    for (std::size_t at = 0; at < kCases; ++at) {
+        std::format_to(std::back_inserter(first), "{}a{}", at == 0 ? "" : ", ", at);
+        std::format_to(std::back_inserter(second), "{}b{}", at == 0 ? "" : ", ", at);
+        std::format_to(std::back_inserter(match_arms), "        .p(.a{}, _) => 1,\n", at);
+    }
+    for (std::size_t at = 0; at < kCases; ++at) {
+        std::format_to(std::back_inserter(match_arms), "        .p(_, .b{}) => 1,\n", at);
+    }
+    EXPECT_EQ(type_errors(std::format("enum A {{ {} }}\nenum B {{ {} }}\nenum P {{ p(A, B) }}\n"
+                                      "fn g(x: P) {{\n    _ = match x {{\n{}    }}\n}}\n",
+                                      first, second, match_arms)),
+              std::vector<Reported>{});
+}
+
 // Where nothing is expected, the sources of the arms are found once, with the patterns bound
 // before.
 TEST(AnalysisScaling, ASumOfManyMatchesWhoseBindingsAreReceivers) {

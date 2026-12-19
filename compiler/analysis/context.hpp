@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <map>
 #include <optional>
@@ -103,14 +104,16 @@ struct Context {
     std::vector<Report> reports;  // in the order found
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
-    // Evaluates an array length that is not a literal, which needs the walk of the bodies.
-    std::function<std::optional<std::uint64_t>(names::ModuleId, ExprId, Placement)> computed_length;
+    // Evaluates an array length that is not a literal, which needs the walk of the bodies. Where
+    // there is none, the kind of the type that the array then is: error or handed_off.
+    std::function<std::expected<std::uint64_t, TypeKind>(names::ModuleId, ExprId, Placement)>
+        computed_length;
     // The written types of the declarations that need such lengths, those of them that are not
     // typed yet, by module and TypeId, and what types them in the order of what they need.
     std::vector<LengthUnit> units;
     std::set<std::pair<std::uint32_t, std::uint32_t>> pending;
     std::function<void()> resolve_units;
-    // The first length that has no value: reported where nothing else is.
+    // The first length that has no value and is not handed off: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length;
     mutable EarlyReads early{};  // a read of a const Context notes itself
     Written written{};

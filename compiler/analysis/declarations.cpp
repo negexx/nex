@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -141,9 +142,10 @@ using names::SymbolKind;
 }
 
 // The length of an array type: that of an integer literal, in parentheses or not, or the value of
-// another constant expression. nullopt: reported, or depends on something that is.
-[[nodiscard]] std::optional<std::uint64_t> array_length(Context& context, ModuleId module,
-                                                        ExprId length, Placement placement) {
+// another constant expression. Where there is none, the kind of the type of the array: error where
+// it is reported or depends on something that is, handed_off where what it reads is handed off.
+[[nodiscard]] std::expected<std::uint64_t, TypeKind>
+array_length(Context& context, ModuleId module, ExprId length, Placement placement) {
     const SyntaxTree& syntax = tree(context, module);
     const ExprNode* node = &syntax.expr(length);
     while (const auto* parenthesized = std::get_if<Paren>(&node->data)) {
@@ -151,8 +153,10 @@ using names::SymbolKind;
     }
     const auto* literal = std::get_if<Literal>(&node->data);
     if (literal == nullptr || literal->kind != LiteralKind::integer) {
-        return context.computed_length ? context.computed_length(module, length, placement)
-                                       : std::nullopt;
+        if (!context.computed_length) {
+            return std::unexpected{TypeKind::error};
+        }
+        return context.computed_length(module, length, placement);
     }
     const Span at = syntax.span(node->span);
     const std::optional<ExactInteger> value = ExactInteger::parse(spelling(context, at));
@@ -161,13 +165,13 @@ using names::SymbolKind;
             context, module, kConstantOverflow, at,
             std::format("the integer has over {} bits, a limit of this compiler", kMaxIntegerBits),
             placement);
-        return std::nullopt;
+        return std::unexpected{TypeKind::error};
     }
     const std::optional<std::uint64_t> fits = value->as_unsigned();
     if (!fits) {
         report(context, module, kBadConversion, at, "the array length does not fit `usize`",
                placement);
-        return std::nullopt;
+        return std::unexpected{TypeKind::error};
     }
     // No walk types a literal length, so its type is recorded here, with that of its parentheses.
     const ExprInfo typed{.type = context.result.types.of(TypeKind::usize),
@@ -182,7 +186,7 @@ using names::SymbolKind;
         }
         at_level = parenthesized->inner;
     }
-    return fits;
+    return *fits;
 }
 
 [[nodiscard]] TypeRef array_type(Context& context, ModuleId module, const ArrayType& array,
@@ -190,13 +194,16 @@ using names::SymbolKind;
     TypeTable& types = context.result.types;
     const TypeRef element = context.declared.written[module.index][array.element.index].value_or(
         types.of(TypeKind::error));
-    const std::optional<std::uint64_t> length =
+    const std::expected<std::uint64_t, TypeKind> length =
         array_length(context, module, array.length, placement);
-    if (!length || types.get(element).kind == TypeKind::error) {
+    if (types.get(element).kind == TypeKind::error) {
         return types.of(TypeKind::error);
     }
+    if (!length) {
+        return types.of(length.error());
+    }
     return types.intern(
-        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = length, .symbol = {}});
+        TypeData{.kind = TypeKind::array, .arguments = {element}, .length = *length, .symbol = {}});
 }
 
 // ----- Declarations -----
