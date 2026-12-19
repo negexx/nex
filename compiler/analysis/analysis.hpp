@@ -93,6 +93,8 @@ public:
     TypeRef of(TypeKind kind);
     // The reference stays valid for as long as the table.
     [[nodiscard]] const TypeData& get(TypeRef type) const noexcept;
+    // The numbers in use are those below it.
+    [[nodiscard]] std::size_t size() const noexcept { return types_.size(); }
 
     // Found when the type is interned.
     [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }

@@ -1,6 +1,7 @@
 // A test-only text form of the tables of an analysis, for the determinism tests. Modules are named
 // by path, symbols by their declarations and types by their structure, so that no number that
-// depends on the order in which the files were added or typed appears in it.
+// depends on the order in which the files were added appears in it. The interned types are listed
+// by their numbers, which must not depend on that order either.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -267,6 +268,11 @@ namespace analysis_fixture {
                                       const nex::names::Resolution& resolution,
                                       const nex::analysis::Analysis& analysis) {
     std::string out;
+    for (std::uint32_t id = 0; id < analysis.types.size(); ++id) {
+        out += std::format(
+            "type {} {}\n", id,
+            dump_type(analysis.types, resolution, nex::analysis::TypeRef{.index = id}));
+    }
     for (std::size_t index = 0; index < analysis.modules.size(); ++index) {
         out += dump_module(package, resolution, analysis, index);
     }

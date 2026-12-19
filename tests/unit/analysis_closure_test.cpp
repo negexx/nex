@@ -1,6 +1,6 @@
 // The closure of the checker's tables (slice 5, task 13): every deferred lookup of an accepted
-// program has a target or a handoff, every value expression has a type or a handoff, and the
-// tables do not depend on the order in which the modules were given. Accepted programs are those of
+// program has a target or a handoff of its own, every value expression has a type, one that is left
+// to slice 6 with a handoff that it comes from, and the tables do not depend on the order in which the modules were given. Accepted programs are those of
 // the conformance corpus that nex check accepts, read as the driver reads them, and a few written
 // here for what the corpus does not reach.
 #include "analysis/analysis.hpp"
@@ -9,6 +9,7 @@
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
+#include "names/queries.hpp"
 #include "names/resolution.hpp"
 #include "names/resolve.hpp"
 #include "names_fixture.hpp"
@@ -20,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -27,6 +29,8 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -348,14 +352,41 @@ struct Program {
     return at.begin <= name.begin && name.end <= at.end;
 }
 
-// Whether a handoff of the module is at or around the span. An unevaluated_constant leaves an
-// evaluation open and no lookup, so it closes none.
-[[nodiscard]] bool handed_off(const nex::analysis::Analysis& analysis, nex::names::ModuleId module,
-                              Span name) {
-    return std::ranges::any_of(analysis.handoffs, [&](const nex::analysis::Handoff& handoff) {
-        return handoff.reason != nex::analysis::HandoffReason::unevaluated_constant &&
-               handoff.module == module && covers(handoff.at, name);
+[[nodiscard]] std::string_view source_of(const Typed& typed, Span at) {
+    return typed.checked.map.text(at.file)
+        .value_or(std::string_view{})
+        .substr(at.begin, at.end - at.begin);
+}
+
+// Whether the text is a path, such as that from a type parameter to a name.
+[[nodiscard]] bool is_path(std::string_view text) {
+    return std::ranges::all_of(text, [](unsigned char c) {
+        return std::isalnum(c) != 0 || c == '_' || c == '.' || std::isspace(c) != 0;
     });
+}
+
+// Whether a handoff is that of the name, and not merely around it: of the name alone, of the path
+// that begins or ends with it, or of the literal of a generic type that has it. An
+// unevaluated_constant leaves an evaluation open and no lookup, so it closes none.
+[[nodiscard]] bool handed_off(const Typed& typed, nex::names::ModuleId module, Span name,
+                              std::optional<Span> literal) {
+    return std::ranges::any_of(
+        typed.analysis.handoffs, [&](const nex::analysis::Handoff& handoff) {
+            const Span at = handoff.at;
+            if (handoff.reason == nex::analysis::HandoffReason::unevaluated_constant ||
+                handoff.module != module || !covers(at, name)) {
+                return false;
+            }
+            if (at.begin == name.begin && at.end == name.end) {
+                return true;
+            }
+            if (handoff.reason == nex::analysis::HandoffReason::generic_literal && literal &&
+                at.begin == literal->begin && at.end == literal->end) {
+                return true;
+            }
+            return (at.begin == name.begin || at.end == name.end) &&
+                   is_path(source_of(typed, at));
+        });
 }
 
 // Whether what was deferred has a target: that of its segment, of its expression or of its
@@ -363,7 +394,12 @@ struct Program {
 [[nodiscard]] bool closed(const Typed& typed, const nex::names::DeferredLookup& lookup) {
     const SyntaxTree& tree = typed.checked.package.modules[lookup.module.index].tree;
     const ModuleTypes& tables = typed.analysis.modules[lookup.module.index];
-    if (handed_off(typed.analysis, lookup.module, lookup.name)) {
+    std::optional<Span> literal;
+    if (const auto* node = std::get_if<ExprId>(&lookup.node);
+        node != nullptr && std::holds_alternative<nex::StructLiteral>(tree.expr(*node).data)) {
+        literal = tree.span(tree.expr(*node).span);
+    }
+    if (handed_off(typed, lookup.module, lookup.name, literal)) {
         return true;
     }
     if (const auto* pattern = std::get_if<PatternId>(&lookup.node)) {
@@ -380,7 +416,7 @@ struct Program {
     const auto found = tables.paths.find(expr->index);
     std::size_t at = 0;
     for (const Span segment : tree.list(path->path.segments)) {
-        if (handed_off(typed.analysis, lookup.module, segment)) {
+        if (handed_off(typed, lookup.module, segment, std::nullopt)) {
             return true;
         }
         if (segment.begin == lookup.name.begin) {
@@ -427,6 +463,21 @@ struct Program {
     return callees;
 }
 
+// Whether the type, or one that it is built of, is of the kind.
+[[nodiscard]] bool holds(const nex::analysis::TypeTable& types, nex::analysis::TypeRef type,
+                         TypeKind kind) {
+    std::vector<nex::analysis::TypeRef> left{type};
+    while (!left.empty()) {
+        const nex::analysis::TypeData& data = types.get(left.back());
+        left.pop_back();
+        if (data.kind == kind) {
+            return true;
+        }
+        left.insert(left.end(), data.arguments.begin(), data.arguments.end());
+    }
+    return false;
+}
+
 [[nodiscard]] std::vector<std::string> untyped_expressions(const Program& program) {
     std::vector<std::string> untyped;
     for (std::size_t module = 0; module < program.typed.analysis.modules.size(); ++module) {
@@ -436,7 +487,7 @@ struct Program {
         for (std::uint32_t id = 0; id < tree.expr_count(); ++id) {
             const auto& info = tables.expressions[id];
             const bool typed =
-                info && program.typed.analysis.types.get(info->type).kind != TypeKind::error;
+                info && !holds(program.typed.analysis.types, info->type, TypeKind::error);
             if (typed || (callees[id] && !info)) {
                 continue;
             }
@@ -453,6 +504,98 @@ struct Program {
         }
     }
     return untyped;
+}
+
+// The smallest statement around the span, or else the declaration, by its place in the module.
+[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> site_of(const SyntaxTree& tree, Span at) {
+    std::optional<Span> site;
+    const auto consider = [&](Span around) {
+        if (covers(around, at) &&
+            (!site || around.end - around.begin < site->end - site->begin)) {
+            site = around;
+        }
+    };
+    for (std::uint32_t id = 0; id < tree.stmt_count(); ++id) {
+        consider(tree.span(tree.stmt(nex::StmtId{.index = id}).span));
+    }
+    for (std::uint32_t id = 0; id < tree.decl_count(); ++id) {
+        consider(tree.span(tree.decl(nex::DeclId{.index = id}).span));
+    }
+    const Span found = site.value_or(at);
+    return {found.begin, found.end};
+}
+
+// A site of a module: the module, and the begin and end of the statement or declaration.
+using Site = std::pair<std::size_t, std::pair<std::uint32_t, std::uint32_t>>;
+
+// The sites that a handoff reaches: those that hold one, and those that name what is declared in
+// one that is reached.
+[[nodiscard]] std::set<Site> reached_sites(const Typed& typed) {
+    const nex::names::Resolution& resolution = typed.checked.resolution;
+    std::set<Site> reached;
+    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
+        const SyntaxTree& tree = typed.checked.package.modules[handoff.module.index].tree;
+        reached.emplace(handoff.module.index, site_of(tree, handoff.at));
+    }
+    std::vector<std::pair<Site, Site>> names;  // the site that names, and the site of what it names
+    for (std::size_t module = 0; module < typed.analysis.modules.size(); ++module) {
+        const SyntaxTree& tree = typed.checked.package.modules[module].tree;
+        for (std::uint32_t id = 0; id < tree.expr_count(); ++id) {
+            const auto* path = std::get_if<nex::PathExpr>(&tree.expr(ExprId{.index = id}).data);
+            if (path == nullptr) {
+                continue;
+            }
+            const Span head = tree.list(path->path.segments).front();
+            const auto use = nex::names::use_at(resolution.modules[module], head.begin);
+            const auto* found = use ? std::get_if<nex::names::Resolved>(&use->outcome) : nullptr;
+            if (found == nullptr) {
+                continue;
+            }
+            const nex::names::Symbol& named = nex::names::symbol(resolution, found->symbol);
+            if (named.module && named.name_span) {
+                const SyntaxTree& other = typed.checked.package.modules[named.module->index].tree;
+                names.emplace_back(
+                    Site{module, site_of(tree, head)},
+                    Site{named.module->index, site_of(other, *named.name_span)});
+            }
+        }
+    }
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const auto& [from, declared] : names) {
+            grew = (reached.contains(declared) && reached.insert(from).second) || grew;
+        }
+    }
+    return reached;
+}
+
+// The expressions whose type is left to slice 6 with no handoff that it can come from.
+[[nodiscard]] std::vector<std::string> unaccounted_types(const Program& program) {
+    const Typed& typed = program.typed;
+    const std::set<Site> reached = reached_sites(typed);
+    std::vector<std::string> unaccounted;
+    for (std::size_t module = 0; module < typed.analysis.modules.size(); ++module) {
+        const SyntaxTree& tree = typed.checked.package.modules[module].tree;
+        const ModuleTypes& tables = typed.analysis.modules[module];
+        for (std::uint32_t id = 0; id < tree.expr_count(); ++id) {
+            const auto& info = tables.expressions[id];
+            if (!info ||
+                !(holds(typed.analysis.types, info->type, TypeKind::handed_off) ||
+                  (info->converted && holds(typed.analysis.types, *info->converted,
+                                            TypeKind::handed_off)))) {
+                continue;
+            }
+            const Span at = tree.span(tree.expr(ExprId{.index = id}).span);
+            if (!reached.contains(Site{module, site_of(tree, at)})) {
+                unaccounted.push_back(std::format(
+                    "{}: {} line {} `{}`", program.name,
+                    typed.checked.package.modules[module].path,
+                    typed.checked.map.locate(at.file, at.begin).value_or(nex::LineColumn{}).line,
+                    source_of(typed, at)));
+            }
+        }
+    }
+    return unaccounted;
 }
 
 [[nodiscard]] std::string joined(const std::vector<std::string>& lines) {
@@ -479,10 +622,36 @@ TEST(AnalysisClosure, NoDeferredLookupIsLeftOpen) {
 TEST(AnalysisClosure, EveryValueExpressionHasATypeOrAHandoff) {
     for (const Program& program : corpus()) {
         EXPECT_EQ(joined(untyped_expressions(program)), "") << program.name;
+        EXPECT_EQ(joined(unaccounted_types(program)), "") << program.name;
     }
     for (const Program& program : checked_written()) {
         EXPECT_EQ(joined(untyped_expressions(program)), "") << program.name;
+        EXPECT_EQ(joined(unaccounted_types(program)), "") << program.name;
     }
+}
+
+// What the two tests above ask for is not met without the handoffs that are needed, nor by one that
+// is merely around a lookup.
+TEST(AnalysisClosure, AProgramThatLacksAHandoffIsNotClosed) {
+    Program program{.name = "control",
+                    .typed = analysis_fixture::type_check(
+                        {{.path = "main",
+                          .text = "fn f<T>(value: T) {\n"
+                                  "    let made = value.make()\n"
+                                  "    _ = made\n"
+                                  "}\n"}})};
+    std::vector<nex::analysis::Handoff>& handoffs = program.typed.analysis.handoffs;
+    ASSERT_EQ(handoffs.size(), 1U);
+    EXPECT_EQ(joined(open_lookups(program)), "");
+    EXPECT_EQ(joined(unaccounted_types(program)), "");
+
+    handoffs.front().at.begin -= std::string_view{"value."}.size();
+    handoffs.front().at.end += std::string_view{"()"}.size();
+    EXPECT_NE(joined(open_lookups(program)), "");
+
+    handoffs.clear();
+    EXPECT_NE(joined(open_lookups(program)), "");
+    EXPECT_NE(joined(unaccounted_types(program)), "");
 }
 
 // ----- Determinism -----
@@ -541,11 +710,30 @@ void expect_one_dump(const std::vector<Module>& modules, std::string_view name) 
     };
 }
 
+// The dump tells two numberings of the same types apart.
+TEST(AnalysisClosure, TheDumpShowsTheNumberOfEachType) {
+    const auto types_of = [](std::string_view text) {
+        const std::string dumped = dump_of({{.path = "main", .text = std::string{text}}});
+        std::vector<std::string> lines;
+        for (const auto part : std::views::split(dumped, '\n')) {
+            if (const std::string_view line{part}; line.starts_with("type ")) {
+                lines.emplace_back(line);
+            }
+        }
+        return lines;
+    };
+    const std::vector<std::string> first = types_of("fn f(a: [u8; 3], b: [u8; 5]) {}\n");
+    std::vector<std::string> second = types_of("fn f(a: [u8; 5], b: [u8; 3]) {}\n");
+    ASSERT_FALSE(first.empty());
+    EXPECT_EQ(first.size(), second.size());
+    EXPECT_NE(first, second);
+}
+
 TEST(AnalysisClosure, TheDumpDoesNotDependOnModuleOrder) {
     const std::vector<Module> modules = mistaken_modules();
     const std::string text = dump_of(modules);
     for (const std::string_view line :
-         {"expr ", "target ", "pattern ", "segment ", "binding ", "handoff ", "diagnostic "}) {
+         {"type ", "expr ", "target ", "pattern ", "segment ", "binding ", "handoff ", "diagnostic "}) {
         EXPECT_TRUE(text.contains(std::format("\n{}", line))) << line << "\n" << text;
     }
     expect_one_dump(modules, "mistaken");
