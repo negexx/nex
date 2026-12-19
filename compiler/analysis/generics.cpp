@@ -101,6 +101,7 @@ Walker::generic_signature(names::SymbolId function) {
     GenericSignature& signature = at->second.emplace();
     signature.symbol = function;
     std::vector<std::pair<TypeRef, std::uint32_t>> declared_at;
+    declared_at.reserve(count);
     for (std::uint32_t index = 0; index < count; ++index) {
         declared_at.emplace_back(context.result.types.intern(TypeData{
                                      .kind = TypeKind::generic_param,
@@ -310,7 +311,7 @@ bool Walker::unify(Inference& into, TypeRef pattern, TypeRef value, Side side, V
     }
     const Fragment added = fragment(into, wanted, found, side);
     const Merged merged =
-        bindings_.merge(into.state, added.bound, merged_[std::to_underlying(side)],
+        bindings_.merge(into.state, added.bound, merged_.at(std::to_underlying(side)),
                         [this, side](std::uint32_t bound, std::uint32_t given) {
                             return combine(bound, given, side);
                         });

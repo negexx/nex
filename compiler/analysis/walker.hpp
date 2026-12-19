@@ -350,6 +350,26 @@ enum class Side : std::uint8_t { argument, result };
 // written as no binding is.
 enum class Unbound : std::uint8_t { handed_off, kept, hinted };
 
+// A part of a parameter type and the part of a value type that fragment matches against it.
+struct PartPair {
+    Part wanted;
+    Part found;
+};
+
+// A part, and what a state binds of the parameters that it mentions.
+struct BoundPart {
+    Part part;
+    ArrayRef bound;
+};
+
+// What one substitution is made for: the call, how the unbound are written, and the bindings of
+// no parameter.
+struct Substitution {
+    std::reference_wrapper<const Inference> from;
+    Unbound unbound{};
+    ArrayRef none;
+};
+
 // What a call names: a function, a method or a case with a payload.
 struct Callee {
     CallForm form{};
@@ -737,6 +757,14 @@ private:
     [[nodiscard]] bool mentions_generic(Part part) const noexcept;
     // The parameters of the signature that the part mentions, found once for each. Iterative.
     [[nodiscard]] Mentions mentions(const GenericSignature& signature, Part part);
+    // What mentions gives for a part without a walk, and for a type or a list node from what is
+    // under it; where something under it is not known yet, that is added to waiting.
+    [[nodiscard]] std::optional<Mentions> known_mentions(const GenericSignature& signature,
+                                                         Part part);
+    [[nodiscard]] std::optional<Mentions> type_mentions(const GenericSignature& signature,
+                                                        TypeRef type, std::vector<Part>& waiting);
+    [[nodiscard]] std::optional<Mentions> list_mentions(const GenericSignature& signature,
+                                                        ListRef list, std::vector<Part>& waiting);
     // The positions that each item of a node of a declared list mentions, found once for it.
     [[nodiscard]] const std::vector<ArrayRef>& item_positions(const GenericSignature& signature,
                                                               ListRef list);
@@ -747,12 +775,35 @@ private:
     // bind, found once for each pair of parts. Iterative (substitution.cpp).
     [[nodiscard]] Fragment fragment(const Inference& into, TypeRef pattern, TypeRef value,
                                     Side side);
+    // What fragment gives for a pair without a walk, and for two types or two list nodes from
+    // what is under them; where a pair under it is not matched yet, that is added to waiting.
+    [[nodiscard]] std::optional<Fragment> known_fragment(const Inference& into,
+                                                         const PartPair& pair, Side side);
+    [[nodiscard]] std::optional<Fragment> pair_fragment(const Inference& into, const PartPair& pair,
+                                                        Side side, std::vector<PartPair>& waiting);
+    [[nodiscard]] std::optional<Fragment> list_fragment(const Inference& into, const PartPair& pair,
+                                                        Side side, std::vector<PartPair>& waiting);
     // The fragment of two types where their argument lists do not decide it; else nullopt.
     [[nodiscard]] std::optional<Fragment> type_fragment(const Inference& into, TypeRef pattern,
                                                         TypeRef value, Side side);
     // The type with what is bound in the place of each parameter. A part is rebuilt once for what
     // is bound of the parameters that it mentions. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
+    [[nodiscard]] bool is_parameter(Part part) const noexcept;
+    // The part under one whose bindings are bound, with what of them it mentions. A parameter
+    // reads them as they are.
+    [[nodiscard]] BoundPart bound_under(const Substitution& by, Part part, ArrayRef bound);
+    // The index of what stands for the item where no walk is needed for it, and for a type or a
+    // list node from what is under it; where something under it is not made yet, that is added to
+    // waiting.
+    [[nodiscard]] std::optional<std::uint32_t> known_substitution(const Substitution& by,
+                                                                  const BoundPart& item);
+    [[nodiscard]] std::optional<std::uint32_t>
+    substitute_type(const Substitution& by, const BoundPart& item, std::vector<BoundPart>& waiting);
+    [[nodiscard]] std::optional<std::uint32_t>
+    substitute_list(const Substitution& by, const BoundPart& item, std::vector<BoundPart>& waiting);
+    // Whether the part, under these bindings, binds nothing of what it mentions.
+    [[nodiscard]] bool binds_nothing(const Substitution& by, const BoundPart& item) const;
     [[nodiscard]] ViewSite view_parameter_site(const Callee& callee, std::size_t at) const noexcept;
     void begin_generic_call(const ExprWork& work, const Call& call, const Callee& callee,
                             const GenericSignature& signature);

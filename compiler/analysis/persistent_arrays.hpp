@@ -47,7 +47,7 @@ struct Merged {
 // The merges made with one combine, by the two arrays in their order.
 using MergeMemo = FlatMap<2, Merged>;  // by the numbers of the two
 
-// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and unordered_set allocate on move
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::unordered_set allocates on move
 class PersistentArrays {
 public:
     // One node of an array: elements at height 0, the numbers of its children above it.
@@ -153,6 +153,11 @@ private:
                                                         std::size_t at,
                                                         std::vector<Merging>& stack) const;
 
+    // The elements of two leaves merged into items; whether all that was combined fits.
+    template <class Combine>
+    [[nodiscard]] bool merge_leaves(ArrayRef first, ArrayRef second, std::span<std::uint32_t> items,
+                                    Combine& combine) const;
+
     // The items of a frame over leaves, place by place.
     template <class Combine>
     void combine_elements(Merging& frame, std::size_t count, Combine& combine) const;
@@ -249,18 +254,9 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
             continue;
         }
         if (height == 0) {
-            for (std::size_t at = 0; at < count; ++at) {
-                const std::uint32_t one = std::span{node(frame.first).items}[at];
-                const std::uint32_t other = std::span{node(frame.second).items}[at];
-                std::uint32_t& item = std::span{frame.items}[at];
-                if (one == 0 || other == 0) {
-                    item = one == 0 ? other : one;
-                    continue;
-                }
-                const Combined made = combine(one, other);
-                item = made.element;
-                frame.fits = frame.fits && made.fits;
-            }
+            const bool fits = merge_leaves(frame.first, frame.second,
+                                           std::span{frame.items}.first(count), combine);
+            frame.fits = frame.fits && fits;
         }
         found = Merged{.array = stored(height, std::span{frame.items}.first(count)),
                        .fits = frame.fits};
@@ -268,6 +264,24 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         stack.pop_back();
     }
     return found.value_or(Merged{});
+}
+
+template <class Combine>
+bool PersistentArrays::merge_leaves(ArrayRef first, ArrayRef second, std::span<std::uint32_t> items,
+                                    Combine& combine) const {
+    bool fits = true;
+    for (std::size_t at = 0; at < items.size(); ++at) {
+        const std::uint32_t one = std::span{node(first).items}[at];
+        const std::uint32_t other = std::span{node(second).items}[at];
+        if (one == 0 || other == 0) {
+            items[at] = one == 0 ? other : one;
+            continue;
+        }
+        const Combined made = combine(one, other);
+        items[at] = made.element;
+        fits = fits && made.fits;
+    }
+    return fits;
 }
 
 }  // namespace nex::analysis

@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -267,15 +268,28 @@ TEST(PersistentArrays, AMergeOfTwoSaysWhetherAllThatWasCombinedFits) {
         EXPECT_EQ(arrays.at(merged.array, 299), 300U);
     }
     EXPECT_EQ(asked, 1U);
-    MergeMemo other;
-    const Merged alone = arrays.merge(arrays.filled(600, 0), dense, other, combine);
+}
+
+// Where one array holds nothing the other is taken as it is, without a question; and an array
+// merged with itself is walked too.
+TEST(PersistentArrays, AMergeOfTwoAsksOnlyWhereBothHoldAnElement) {
+    PersistentArrays arrays;
+    const ArrayRef dense = arrays.make(counting(600));
+    const ArrayRef one = only(arrays, 600, 300, 9);
+    std::size_t asked = 0;
+    const auto combine = [&asked](std::uint32_t first, std::uint32_t second) {
+        ++asked;
+        return Combined{.element = joined(first, second), .fits = true};
+    };
+    MergeMemo memo;
+    const Merged alone = arrays.merge(arrays.filled(600, 0), dense, memo, combine);
     EXPECT_TRUE(alone.fits);
     EXPECT_EQ(alone.array, dense);
-    EXPECT_EQ(asked, 1U);
-    const Merged twice = arrays.merge(one, one, other, combine);
+    EXPECT_EQ(asked, 0U);
+    const Merged twice = arrays.merge(one, one, memo, combine);
     EXPECT_TRUE(twice.fits);
     EXPECT_EQ(arrays.at(twice.array, 300), joined(9, 9));
-    EXPECT_EQ(asked, 2U);
+    EXPECT_EQ(asked, 1U);
 }
 
 // Two dense arrays are merged once, however often they are asked about.
