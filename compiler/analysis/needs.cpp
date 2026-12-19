@@ -759,8 +759,8 @@ std::vector<Needs::FormId> Needs::parameters(FormId callee, std::size_t count) {
         if (const auto function = functions_.find(*found.symbol); function != functions_.end()) {
             const auto [module, fn] = function->second;
             const SyntaxTree& syntax = tree(context, module);
-            for (const Param param :
-                 syntax.list(syntax.fn(fn).signature.params) | std::views::take(count)) {
+            for (const Param param : syntax.list(syntax.fn(fn).signature.params) |
+                                         std::views::take(static_cast<std::ptrdiff_t>(count))) {
                 wanted.push_back(written_form(module, param.type));
             }
         }
