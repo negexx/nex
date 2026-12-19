@@ -16,6 +16,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/constants.hpp"
+#include "analysis/context.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
@@ -43,9 +44,6 @@
 #include <vector>
 
 namespace nex::analysis::detail {
-
-struct Context;
-enum class Placement : std::uint8_t;
 
 // Where the type of an expression can come from (spec, Expected and synthesized types): integer
 // literals and untyped constants alone, float ones among them, the context, or the expression
@@ -871,6 +869,7 @@ private:
     std::map<std::uint32_t, TypeRef> results_;                          // by the last state
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;              // of goes_with
     std::map<TypeRef, bool> copy_;                                      // of is_copy
+    TypedParts typed_parts_;                                            // of typed_as
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;

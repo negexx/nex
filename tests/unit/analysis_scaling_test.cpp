@@ -268,6 +268,19 @@ TEST(AnalysisScaling, ManyCallsInDefaultsOfACaseWithManyEvaluatedLengths) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// The type that a use of a constant made of literals takes is found once for each of its parts and
+// what is asked of it, however many constants and uses share the part.
+TEST(AnalysisScaling, ManyUsesOfNestedConstantsOfLiterals) {
+    std::string constants{"const a0 = 0\n"};
+    std::string uses;
+    for (std::size_t at = 1; at < kSize; ++at) {
+        std::format_to(std::back_inserter(constants), "const a{} = [a{}]\n", at, at - 1);
+        std::format_to(std::back_inserter(uses), "    _ = a{}\n    _ = a{}\n", kSize - 1, at);
+    }
+    EXPECT_EQ(type_errors(std::format("{}fn g() {{\n{}}}\n", constants, uses)),
+              std::vector<Reported>{});
+}
+
 // An index finds its element without a walk down the spreads that hold it.
 TEST(AnalysisScaling, ManyIndexesIntoALongChainOfSpreads) {
     std::string constants{"const a0: [usize; 1] = [0]\n"};

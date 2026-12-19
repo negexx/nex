@@ -24,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -163,11 +164,16 @@ inline void note_read(const Context& context, names::SymbolId symbol) {
 // Iterative, and each pair of parts is compared once.
 [[nodiscard]] bool compatible(const TypeTable& types, TypeRef left, TypeRef right);
 
+// What typed_as has found, by a part of the type of a constant, what is asked of that part and
+// whether the constant is wide: these decide what the part becomes.
+using TypedParts = std::map<std::tuple<TypeRef, std::optional<TypeRef>, bool>, TypeRef>;
+
 // The type that a use of a constant made of literals has, where expected is asked of it: its
 // arrays and options over the types that are expected in their places, and else over i64, u64 for
-// a wide constant, or f64 (R1 and R2). The constant itself where expected is untyped too.
-[[nodiscard]] TypeRef typed_as(TypeTable& types, TypeRef constant, std::optional<TypeRef> expected,
-                               bool wide);
+// a wide constant, or f64 (R1 and R2). The constant itself where expected is untyped too. A part
+// that is in found costs nothing more.
+[[nodiscard]] TypeRef typed_as(TypeTable& types, TypedParts& found, TypeRef constant,
+                               std::optional<TypeRef> expected, bool wide);
 
 // The elements of the value and of the view, where the view may be formed from the value: a view of
 // an array or a Buffer, and a ViewMut of a view or a str. Whether the place is a site of a view is

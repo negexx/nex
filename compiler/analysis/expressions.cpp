@@ -249,8 +249,8 @@ TypeRef Walker::typed_constant(names::SymbolId constant, TypeRef type,
                                std::optional<TypeRef> wanted, Span at) {
     Context& context = context_;
     const std::optional<ValueId> value = evaluator_.value_of(constant);
-    const TypeRef typed =
-        typed_as(context.result.types, type, wanted, value && evaluator_.is_wide(*value));
+    const TypeRef typed = typed_as(context.result.types, typed_parts_, type, wanted,
+                                   value && evaluator_.is_wide(*value));
     if (value && !evaluator_.fits(*value, typed)) {
         report(kBadConversion, at,
                std::format("`{}` does not fit `{}`",

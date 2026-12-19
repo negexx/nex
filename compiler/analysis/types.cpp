@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -175,15 +176,23 @@ std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types, TypeR
     return std::pair{owner.arguments.front(), formed.arguments.front()};
 }
 
-TypeRef typed_as(TypeTable& types, TypeRef constant, std::optional<TypeRef> expected, bool wide) {
+TypeRef typed_as(TypeTable& types, TypedParts& found, TypeRef constant,
+                 std::optional<TypeRef> expected, bool wide) {
     if (expected && types.is_untyped(*expected)) {
         return constant;  // in the initializer of another constant of literals
     }
-    std::vector<TypeData> layers;  // of the arrays and options, the outermost first
+    // Of the arrays and options, the outermost first, each with what is asked of it.
+    std::vector<std::pair<TypeRef, std::optional<TypeRef>>> layers;
     TypeRef leaf = constant;
     std::optional<TypeRef> wanted = expected;
+    std::optional<TypeRef> typed;
     while (types.get(leaf).kind == TypeKind::array || types.get(leaf).kind == TypeKind::option) {
-        const TypeData& data = layers.emplace_back(types.get(leaf));
+        if (const auto known = found.find({leaf, wanted, wide}); known != found.end()) {
+            typed = known->second;
+            break;
+        }
+        layers.emplace_back(leaf, wanted);
+        const TypeData& data = types.get(leaf);
         if (wanted && !is_unknown(types.get(*wanted).kind)) {
             const TypeData& asked = types.get(*wanted);
             const bool is_elements = asked.kind == TypeKind::array ||
@@ -196,22 +205,26 @@ TypeRef typed_as(TypeTable& types, TypeRef constant, std::optional<TypeRef> expe
         }
         leaf = data.arguments.front();
     }
-    const bool floating = types.get(leaf).kind == TypeKind::untyped_float;
-    const auto takes = [&types, floating](TypeRef type) {
-        const TypeKind kind = types.get(type).kind;
-        return is_unknown(kind) ||
-               (floating ? kind == TypeKind::f32 || kind == TypeKind::f64 : is_integer(kind));
-    };
-    TypeKind fallback = TypeKind::f64;
-    if (!floating) {
-        fallback = wide ? TypeKind::u64 : TypeKind::i64;
+    if (!typed) {
+        const bool floating = types.get(leaf).kind == TypeKind::untyped_float;
+        const auto takes = [&types, floating](TypeRef type) {
+            const TypeKind kind = types.get(type).kind;
+            return is_unknown(kind) ||
+                   (floating ? kind == TypeKind::f32 || kind == TypeKind::f64 : is_integer(kind));
+        };
+        TypeKind fallback = TypeKind::f64;
+        if (!floating) {
+            fallback = wide ? TypeKind::u64 : TypeKind::i64;
+        }
+        typed = wanted && takes(*wanted) ? *wanted : types.of(fallback);
     }
-    TypeRef typed = wanted && takes(*wanted) ? *wanted : types.of(fallback);
-    for (TypeData& layer : layers | std::views::reverse) {
-        layer.arguments = {typed};
-        typed = types.intern(std::move(layer));
+    for (const auto& [layer, asked] : layers | std::views::reverse) {
+        TypeData data = types.get(layer);  // a copy: interning moves the types
+        data.arguments = {*typed};
+        typed = types.intern(std::move(data));
+        found.emplace(std::tuple{layer, asked, wide}, *typed);
     }
-    return typed;
+    return *typed;
 }
 
 }  // namespace detail
