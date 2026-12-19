@@ -528,6 +528,20 @@ TEST(NamesGenericScopes, LaterOfTwoEqualNamesWinsAndTheOrderIsKept) {
     EXPECT_EQ(indexes(scopes.declared(scope)), (std::vector<std::uint32_t>{10, 11, 12, 13}));
 }
 
+namespace {
+
+// One lookup of the name gives what is expected, in no more probes than the bound.
+void expect_find_within(const detail::GenericScopes& scopes, const detail::TypeScope& scope,
+                        std::string_view name, std::optional<nex::names::SymbolId> expected,
+                        std::uint64_t bound) {
+    SCOPED_TRACE(name);
+    const std::uint64_t before = scopes.work().probes;
+    EXPECT_EQ(scopes.find(scope, name), expected);
+    EXPECT_LE(scopes.work().probes - before, bound);
+}
+
+}  // namespace
+
 // A scan of the names of a frame, which a bisection replaced, would compare up to a hundred
 // thousand names for one lookup. The counter is the one of find itself, so this bounds the work
 // that find reports, whatever the speed of the machine.
@@ -545,16 +559,12 @@ TEST(NamesGenericScopes, FindInAFrameOfAHundredThousandNamesIsABisection) {
     const std::uint64_t bound = names_generic_work::bisection(kNames);
     std::uint64_t lookups = 0;
     for (const std::uint32_t index : {0U, 1U, 777U, 50'000U, 99'999U}) {
-        const std::uint64_t before = scopes.work().probes;
-        EXPECT_EQ(scopes.find(scope, std::format("T{}", index)),
-                  nex::names::SymbolId{.index = index});
-        EXPECT_LE(scopes.work().probes - before, bound) << index;
+        expect_find_within(scopes, scope, std::format("T{}", index),
+                           nex::names::SymbolId{.index = index}, bound);
         ++lookups;
     }
     // A name that is not there is a bisection too.
-    const std::uint64_t before = scopes.work().probes;
-    EXPECT_EQ(scopes.find(scope, "Missing"), std::nullopt);
-    EXPECT_LE(scopes.work().probes - before, bound);
+    expect_find_within(scopes, scope, "Missing", std::nullopt, bound);
     ++lookups;
     EXPECT_EQ(scopes.work().lookups, lookups);
     EXPECT_LE(scopes.work().probes, lookups * bound);

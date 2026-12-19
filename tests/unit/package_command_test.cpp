@@ -3,6 +3,7 @@
 // order).
 #include "nex/check.hpp"
 #include "nex/package_load.hpp"
+#include "nex/source_input.hpp"
 #include "parse_document.hpp"
 #include "support/source_map.hpp"
 #include "temp_directory.hpp"
@@ -467,6 +468,13 @@ TEST(PackageCommand, EmitWithErrorsPrintsOnlyDiagnostics) {
     EXPECT_TRUE(result.err.starts_with("error[NX0301]")) << result.err;
 }
 
+// The run failed, printed no form and began its text with the error of that code.
+void expect_only_the_error(const nex::CheckRun& result, std::string_view code) {
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with(std::format("error[{}]", code))) << result.err;
+}
+
 // A syntax error stops the printing as an error in the names does: the text of the error, no form.
 TEST(PackageCommand, EmitWithASyntaxErrorPrintsOnlyTheDiagnostic) {
     const Package package;
@@ -474,11 +482,10 @@ TEST(PackageCommand, EmitWithASyntaxErrorPrintsOnlyTheDiagnostic) {
     package.put("src/b.nex", "pub fn f() { }\n");
 
     for (const std::string_view form : {"--emit=interface", "--emit=deps"}) {
+        SCOPED_TRACE(form);
         const nex::CheckRun result = check_with({form}, package.root());
 
-        EXPECT_EQ(result.status, 1) << form;
-        EXPECT_EQ(result.out, "") << form;
-        EXPECT_TRUE(result.err.starts_with("error[NX0102]")) << form << ": " << result.err;
+        expect_only_the_error(result, "NX0102");
         EXPECT_TRUE(result.err.contains(package.at("src/a.nex"))) << form << ": " << result.err;
         EXPECT_FALSE(result.err.contains("module")) << form << ": " << result.err;
     }
@@ -730,7 +737,7 @@ void expect_modules_in_order(std::span<const std::string> paths, std::size_t inp
     const std::vector<nex::LoadedModule> sorted = nex::in_module_order(modules_of(paths));
     ASSERT_EQ(sorted.size(), paths.size());
     for (std::size_t index = 0; index < sorted.size(); ++index) {
-        EXPECT_EQ(sorted[index].path, kModulesInByteOrder[index]);
+        EXPECT_EQ(sorted[index].path, kModulesInByteOrder.at(index));
         // The file stays with its module: it was numbered by its place in the input.
         const auto given_at =
             static_cast<std::size_t>(std::ranges::find(paths, sorted[index].path) - paths.begin());
@@ -761,21 +768,42 @@ TEST(PackageCommand, StandaloneModulePathIsTheFileStem) {
     EXPECT_EQ(nex::standalone_module_path("dir.x/my-file.txt"), "my-file");
 }
 
+// An argument and the module of the file it names.
+struct Stem {
+    std::string_view argument;
+    std::string_view module;
+};
+
+constexpr std::array<Stem, 5> kDriveRelativeStems{{
+    {.argument = "C:stem.nex", .module = "stem"},
+    {.argument = "c:a.b.nex", .module = "a.b"},
+    {.argument = "C:.nex", .module = ".nex"},
+    {.argument = R"(C:dir\stem.nex)", .module = "stem"},
+    {.argument = "C:dir/stem.nex", .module = "stem"},
+}};
+
+// Where a colon is not after the letter of a drive, the module is the same on every system.
+constexpr std::array<Stem, 3> kStemsOfEverySystem{{
+    {.argument = R"(C:\dir\stem.nex)", .module = "stem"},
+    {.argument = "ab:stem.nex", .module = "ab:stem"},
+    {.argument = "1:stem.nex", .module = "1:stem"},
+}};
+
+void expect_stems(std::span<const Stem> stems) {
+    for (const auto& [argument, module] : stems) {
+        EXPECT_EQ(nex::standalone_module_path(argument), module) << argument;
+    }
+}
+
 // A drive-relative argument names a file in the current directory of its drive, so the drive is no
 // part of the file name. On other systems a colon is a character like any other.
 TEST(PackageCommand, StandaloneModulePathLeavesTheDriveOut) {
     if constexpr (fs::path::preferred_separator == '\\') {
-        EXPECT_EQ(nex::standalone_module_path("C:stem.nex"), "stem");
-        EXPECT_EQ(nex::standalone_module_path("c:a.b.nex"), "a.b");
-        EXPECT_EQ(nex::standalone_module_path("C:.nex"), ".nex");
-        EXPECT_EQ(nex::standalone_module_path(R"(C:dir\stem.nex)"), "stem");
-        EXPECT_EQ(nex::standalone_module_path("C:dir/stem.nex"), "stem");
+        expect_stems(kDriveRelativeStems);
     } else {
         EXPECT_EQ(nex::standalone_module_path("C:stem.nex"), "C:stem");
     }
-    EXPECT_EQ(nex::standalone_module_path(R"(C:\dir\stem.nex)"), "stem");
-    EXPECT_EQ(nex::standalone_module_path("ab:stem.nex"), "ab:stem");
-    EXPECT_EQ(nex::standalone_module_path("1:stem.nex"), "1:stem");
+    expect_stems(kStemsOfEverySystem);
 }
 
 // Puts the working directory back when a test that moved it ends.

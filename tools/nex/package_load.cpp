@@ -8,6 +8,7 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>

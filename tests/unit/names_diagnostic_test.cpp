@@ -6,6 +6,7 @@
 #include "names/resolution.hpp"
 #include "names_diagnostic_work.hpp"
 #include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
 
 #include <gtest/gtest.h>
 
