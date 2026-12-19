@@ -118,9 +118,6 @@ void walk_constant(Context& context, std::vector<BodyFacts>& facts, ModuleId mod
     const TypeScope types;
     BodyWalker walker{context, module_scope(module, types), facts[module.index]};
     walker.walk_expression(constant->init);
-    if (!constant->type) {
-        context.symbol_types[own->index] = facts[module.index].expr_types[constant->init.index];
-    }
 }
 
 // The types of self and of the parameters of a function, which its body reads. The self of an impl
@@ -245,7 +242,9 @@ void resolve_signature_lengths(Context& context) {
 
 void resolve_bodies(Context& context) {
     std::vector<BodyFacts> facts = empty_facts(context);
-    for (const auto& [module, id] : constant_order(context)) {
+    const std::vector<std::pair<ModuleId, DeclId>> order = constant_order(context);
+    infer_constant_types(context, order, facts);
+    for (const auto& [module, id] : order) {
         walk_constant(context, facts, module, id);
     }
     const auto count = static_cast<std::uint32_t>(context.result.modules.size());

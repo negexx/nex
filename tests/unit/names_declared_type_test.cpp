@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -857,4 +858,86 @@ TEST(NamesDeclaredTypes, GenericResultOfAStaticSignatureStaysUnknown) {
     EXPECT_EQ(deferred_reason(checked, "main", "b"), DeferReason::unknown_receiver);
     EXPECT_EQ(deferred_reason(checked, "main", "c"), DeferReason::unknown_receiver);
     EXPECT_EQ(deferred_reason(checked, "main", "d"), DeferReason::result_value);
+}
+
+// ----- A member of an inferred constant, wherever the initializer uses it -----
+
+namespace {
+
+constexpr std::string_view kStructS{"struct S {\n    n: u8,\n}\n"};
+
+}  // namespace
+
+TEST(NamesDeclaredTypes, MemberOfAnInferredConstantInAnOperandIsCheckedInEitherOrder) {
+    for (const std::string_view constants : {"const a = v.nope + 1\nconst v = S { n: 1 }\n",
+                                             "const v = S { n: 1 }\nconst a = v.nope + 1\n"}) {
+        const Checked checked = check_one(std::format("{}{}", kStructS, constants));
+        const std::uint64_t line = constants.starts_with("const a") ? 4 : 5;
+        EXPECT_EQ(reported(checked), Diagnostics{unresolved(line)}) << constants;
+        const nex::names::NameUse use = use_of(checked, "main", "nope");
+        EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use.outcome)) << constants;
+    }
+}
+
+TEST(NamesDeclaredTypes, InferredConstantsReachedThroughOperandsAndImports) {
+    // "main" sorts before "shapes", so its constants are walked first.
+    const Checked checked = check({{.path = "main",
+                                    .text = "import shapes.{v, chain}\n"
+                                            "const a = 1 + v.nope\n"
+                                            "const b = 1 + v.n\n"
+                                            "const c = 1 + chain.gone\n"},
+                                   {.path = "shapes",
+                                    .text = "pub struct S {\n"
+                                            "    n: u8,\n"
+                                            "}\n"
+                                            "pub const chain = link\n"
+                                            "const link = v\n"
+                                            "pub const v = S { n: 1 }\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(2), private_item(3), unresolved(4)}));
+}
+
+TEST(NamesDeclaredTypes, ConstantsUsedInCyclesStayQuiet) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "const a = b.x + 1\n"
+                                      "const b = a.y\n"
+                                      "const c = d.n\n"
+                                      "const d = c.n\n"
+                                      "fn f() {\n"
+                                      "    print(c.z)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "x"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "z"), DeferReason::unknown_receiver);
+}
+
+// The type of a constant follows every declared source on its spine.
+TEST(NamesDeclaredTypes, InferredConstantsThroughEverySourceAreReadByAnEarlierOperand) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "    next: T,\n"
+                                      "    fn make() -> S {\n"
+                                      "        return self\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "struct T {\n"
+                                      "    m: u8,\n"
+                                      "}\n"
+                                      "fn build() -> Result<S, u8> {\n"
+                                      "    return build()\n"
+                                      "}\n"
+                                      "const u1 = 1 + field.a\n"
+                                      "const u2 = 1 + method.b\n"
+                                      "const u3 = 1 + success.c\n"
+                                      "const u4 = 1 + number.d\n"
+                                      "const u5 = 1 + paren.e\n"
+                                      "const field = literal.next\n"
+                                      "const method = literal.make()\n"
+                                      "const success = build()?\n"
+                                      "const number = usize(literal.n)\n"
+                                      "const paren = ((literal))\n"
+                                      "const literal = S { n: 1, next: T { m: 2 } }\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(14), unresolved(15), unresolved(16),
+                                              unresolved(17), unresolved(18)}));
 }

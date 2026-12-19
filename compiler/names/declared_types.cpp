@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -193,6 +194,23 @@ struct Callable {
     return value ? success_type(context, *value) : std::nullopt;
 }
 
+// Why the members of a value of the type are left to a later rule or slice, when they are.
+[[nodiscard]] std::optional<DeferReason> receiver_deferral(const Context& context,
+                                                           const KnownType& receiver) {
+    const SymbolKind kind = symbol(context.result, receiver.type).kind;
+    if (kind == SymbolKind::generic_param) {
+        return DeferReason::generic_type;
+    }
+    if (kind == SymbolKind::interface) {
+        return DeferReason::unknown_receiver;
+    }
+    // Slice 5 reports the unhandled result, which says more than a missing member.
+    if (receiver.type == builtin(context, kResult)) {
+        return DeferReason::result_value;
+    }
+    return std::nullopt;
+}
+
 // NX0301 for a member that a value of the type does not have, or one that cannot be used so.
 [[nodiscard]] Outcome no_value_member(Context& context, ModuleId module, PendingKind kind,
                                       SymbolId type, Span name_span, std::string_view name,
@@ -203,26 +221,32 @@ struct Callable {
     return Failed{};
 }
 
-// The path at the bottom of what gives an initializer its type: through parentheses, the bases of
-// members, the operands of "?" and the callees of calls. A path is one list handle, so it is
-// returned by value.
-[[nodiscard]] std::optional<Path> spine_path(const SyntaxTree& syntax, ExprId expr) noexcept {
-    while (true) {
-        const ExprData& data = syntax.expr(expr).data;
-        if (const auto* paren = std::get_if<Paren>(&data)) {
-            expr = paren->inner;
-        } else if (const auto* member = std::get_if<Member>(&data)) {
-            expr = member->base;
-        } else if (const auto* propagate = std::get_if<Propagate>(&data)) {
-            expr = propagate->operand;
-        } else if (const auto* call = std::get_if<Call>(&data)) {
-            expr = call->callee;
-        } else if (const auto* path = std::get_if<PathExpr>(&data)) {
-            return path->path;
-        } else {
-            return std::nullopt;
-        }
+// The next expression down the chain that gives an initializer its type: through parentheses, the
+// bases of members, the operands of "?" and the callees of calls.
+[[nodiscard]] std::optional<ExprId> spine_child(const SyntaxTree& syntax, ExprId expr) noexcept {
+    const ExprData& data = syntax.expr(expr).data;
+    if (const auto* paren = std::get_if<Paren>(&data)) {
+        return paren->inner;
     }
+    if (const auto* member = std::get_if<Member>(&data)) {
+        return member->base;
+    }
+    if (const auto* propagate = std::get_if<Propagate>(&data)) {
+        return propagate->operand;
+    }
+    if (const auto* call = std::get_if<Call>(&data)) {
+        return call->callee;
+    }
+    return std::nullopt;
+}
+
+// The path at the bottom of that chain. A path is one list handle, so it is returned by value.
+[[nodiscard]] std::optional<Path> spine_path(const SyntaxTree& syntax, ExprId expr) noexcept {
+    while (const std::optional<ExprId> child = spine_child(syntax, expr)) {
+        expr = *child;
+    }
+    const auto* path = std::get_if<PathExpr>(&syntax.expr(expr).data);
+    return path != nullptr ? std::optional{path->path} : std::nullopt;
 }
 
 // The constant of the package that a path of module scope goes through: its first segment, after
@@ -293,6 +317,116 @@ struct Constant {
     return constants;
 }
 
+// The first name of a path of module scope, where there is no local, no self and no generic.
+[[nodiscard]] std::optional<SymbolId> module_scope_name(const Context& context, ModuleId module,
+                                                        std::string_view name) {
+    const std::optional<SymbolId> binding = module_binding(context, module, name);
+    if (!binding) {
+        return prelude(context, name, false);
+    }
+    const Symbol& bound = symbol(context.result, *binding);
+    return bound.kind == SymbolKind::import_binding ? bound.target : binding;
+}
+
+// The member of a value that the walk would resolve at a use from the module.
+[[nodiscard]] std::optional<SymbolId> value_member(const Context& context, ModuleId module,
+                                                   const std::optional<KnownType>& receiver,
+                                                   std::string_view name) {
+    if (!receiver || receiver_deferral(context, *receiver)) {
+        return std::nullopt;
+    }
+    const std::optional<SymbolId> member = member_of(context, receiver->type, name);
+    if (!member || !is_visible(context, *member, module)) {
+        return std::nullopt;
+    }
+    const Symbol& found = symbol(context.result, *member);
+    const bool of_value = found.kind != SymbolKind::enum_case && !found.is_static;
+    return of_value ? member : std::nullopt;
+}
+
+// What a further segment of a path resolves to: an item of a module, a static method or a case of
+// a type, or a member of a value.
+[[nodiscard]] std::optional<SymbolId> next_symbol(const Context& context, ModuleId module,
+                                                  SymbolId before, Span name) {
+    if (symbol(context.result, before).kind == SymbolKind::module) {
+        const Step step = module_step(context, module, before, name);
+        return step ? std::optional{*step} : std::nullopt;
+    }
+    const std::string_view text = spelling(context, name);
+    if (const std::optional<SymbolId> type = unaliased(context, before)) {
+        const SymbolKind kind = symbol(context.result, *type).kind;
+        if (kind == SymbolKind::struct_type || kind == SymbolKind::enum_type ||
+            kind == SymbolKind::interface || kind == SymbolKind::builtin_type) {
+            const std::optional<SymbolId> member = member_of(context, *type, text);
+            if (!member || !is_visible(context, *member, module)) {
+                return std::nullopt;
+            }
+            const Symbol& found = symbol(context.result, *member);
+            const bool of_type = found.kind == SymbolKind::enum_case || found.is_static;
+            return of_type ? member : std::nullopt;
+        }
+    }
+    return value_member(context, module, context.symbol_types[before.index], text);
+}
+
+[[nodiscard]] std::optional<SymbolId> path_symbol(const Context& context, ModuleId module,
+                                                  const Path& path) {
+    const auto segments = tree(context, module).list(path.segments);
+    std::optional<SymbolId> at =
+        module_scope_name(context, module, spelling(context, segments.front()));
+    for (const Span name : segments | std::views::drop(1)) {
+        if (!at) {
+            break;
+        }
+        at = next_symbol(context, module, *at, name);
+    }
+    return at;
+}
+
+// What one expression of a spine resolves to, the ones below it already being in the facts.
+[[nodiscard]] std::optional<SymbolId> spine_symbol(const Context& context, ModuleId module,
+                                                   const BodyFacts& facts, ExprId expr) {
+    const SyntaxTree& syntax = tree(context, module);
+    const ExprData& data = syntax.expr(expr).data;
+    if (const auto* path = std::get_if<PathExpr>(&data)) {
+        return path_symbol(context, module, path->path);
+    }
+    if (const auto* member = std::get_if<Member>(&data)) {
+        return value_member(context, module, facts.expr_types[member->base.index],
+                            spelling(context, syntax.span(member->name)));
+    }
+    if (const auto* literal = std::get_if<StructLiteral>(&data)) {
+        const std::optional<SymbolId> named = path_symbol(context, module, literal->path);
+        const std::optional<SymbolId> type = named ? unaliased(context, *named) : std::nullopt;
+        const bool is_struct =
+            type && symbol(context.result, *type).kind == SymbolKind::struct_type;
+        return is_struct ? type : std::nullopt;
+    }
+    return std::nullopt;
+}
+
+// The type that the walk of an initializer would give it, from its spine alone and with nothing
+// reported. The facts that it sets on the way are cleared again.
+[[nodiscard]] std::optional<KnownType> spine_type(const Context& context, ModuleId module,
+                                                  ExprId initializer, BodyFacts& facts,
+                                                  std::vector<ExprId>& spine) {
+    const SyntaxTree& syntax = tree(context, module);
+    spine.clear();
+    for (std::optional<ExprId> at = initializer; at; at = spine_child(syntax, *at)) {
+        spine.push_back(*at);
+    }
+    for (const ExprId expr : spine | std::views::reverse) {
+        facts.expr_symbols[expr.index] = spine_symbol(context, module, facts, expr);
+        facts.expr_types[expr.index] = type_of_expression(context, module, facts, expr);
+    }
+    const std::optional<KnownType> type = facts.expr_types[initializer.index];
+    for (const ExprId expr : spine) {
+        facts.expr_symbols[expr.index].reset();
+        facts.expr_types[expr.index].reset();
+    }
+    return type;
+}
+
 }  // namespace
 
 std::optional<KnownType> type_of_written(const Context& context, ModuleId module, TypeId type) {
@@ -345,16 +479,8 @@ Outcome lookup_value_member(Context& context, ModuleId module,
     if (!receiver) {
         return Deferred{DeferReason::unknown_receiver};
     }
-    const SymbolKind kind = symbol(context.result, receiver->type).kind;
-    if (kind == SymbolKind::generic_param) {
-        return Deferred{DeferReason::generic_type};
-    }
-    if (kind == SymbolKind::interface) {
-        return Deferred{DeferReason::unknown_receiver};
-    }
-    // Slice 5 reports the unhandled result, which says more than a missing member.
-    if (receiver->type == builtin(context, kResult)) {
-        return Deferred{DeferReason::result_value};
+    if (const std::optional<DeferReason> reason = receiver_deferral(context, *receiver)) {
+        return Deferred{*reason};
     }
     const std::optional<SymbolId> member = member_of(context, receiver->type, name);
     if (!member) {
@@ -403,6 +529,21 @@ std::vector<std::pair<ModuleId, DeclId>> constant_order(const Context& context) 
         }
     }
     return order;
+}
+
+void infer_constant_types(Context& context, std::span<const std::pair<ModuleId, DeclId>> order,
+                          std::span<BodyFacts> facts) {
+    std::vector<ExprId> spine;
+    for (const auto& [module, id] : order) {
+        const auto* written = std::get_if<ConstDecl>(&tree(context, module).decl(id).data);
+        const std::optional<SymbolId> own =
+            declared_symbol(context, module, SymbolKind::constant, id);
+        if (written == nullptr || written->type || !own || !holds_name(context, module, *own)) {
+            continue;
+        }
+        context.symbol_types[own->index] =
+            spine_type(context, module, written->init, facts[module.index], spine);
+    }
 }
 
 }  // namespace nex::names::detail
