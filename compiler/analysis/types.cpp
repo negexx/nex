@@ -176,6 +176,28 @@ std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types, TypeR
     return std::pair{owner.arguments.front(), formed.arguments.front()};
 }
 
+namespace {
+
+// What a part of a constant that is no array and no option becomes: what is asked of it where it
+// takes that, and else its fallback.
+[[nodiscard]] TypeRef typed_leaf(TypeTable& types, TypeRef leaf, std::optional<TypeRef> wanted,
+                                 bool wide) {
+    const bool floating = types.get(leaf).kind == TypeKind::untyped_float;
+    if (wanted) {
+        const TypeKind kind = types.get(*wanted).kind;
+        if (is_unknown(kind) ||
+            (floating ? kind == TypeKind::f32 || kind == TypeKind::f64 : is_integer(kind))) {
+            return *wanted;
+        }
+    }
+    if (floating) {
+        return types.of(TypeKind::f64);
+    }
+    return types.of(wide ? TypeKind::u64 : TypeKind::i64);
+}
+
+}  // namespace
+
 TypeRef typed_as(TypeTable& types, TypedParts& found, TypeRef constant,
                  std::optional<TypeRef> expected, bool wide) {
     if (expected && types.is_untyped(*expected)) {
@@ -206,17 +228,7 @@ TypeRef typed_as(TypeTable& types, TypedParts& found, TypeRef constant,
         leaf = data.arguments.front();
     }
     if (!typed) {
-        const bool floating = types.get(leaf).kind == TypeKind::untyped_float;
-        const auto takes = [&types, floating](TypeRef type) {
-            const TypeKind kind = types.get(type).kind;
-            return is_unknown(kind) ||
-                   (floating ? kind == TypeKind::f32 || kind == TypeKind::f64 : is_integer(kind));
-        };
-        TypeKind fallback = TypeKind::f64;
-        if (!floating) {
-            fallback = wide ? TypeKind::u64 : TypeKind::i64;
-        }
-        typed = wanted && takes(*wanted) ? *wanted : types.of(fallback);
+        typed = typed_leaf(types, leaf, wanted, wide);
     }
     for (const auto& [layer, asked] : layers | std::views::reverse) {
         TypeData data = types.get(layer);  // a copy: interning moves the types
