@@ -162,10 +162,6 @@ inline void note_read(const Context& context, names::SymbolId symbol) {
     return kind == TypeKind::error || kind == TypeKind::handed_off;
 }
 
-// Whether the two are one type, where error and handed_off stand for any type at every depth (D2).
-// Iterative, and each pair of parts is compared once.
-[[nodiscard]] bool compatible(const TypeTable& types, TypeRef left, TypeRef right);
-
 // What typed_as has found, by a part of the type of a constant, what is asked of that part and
 // whether the constant is wide: these decide what the part becomes.
 using TypedParts = std::map<std::tuple<TypeRef, std::optional<TypeRef>, bool>, TypeRef>;

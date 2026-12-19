@@ -258,7 +258,6 @@ void Walker::commit(Inference& inference) {
 // An argument replaces what the expected result alone gave, and anything known replaces error and
 // handed_off.
 bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) {
-    const Context& context = context_;
     const bool from_result = side == Side::result;
     const std::optional<Bound> bound = bound_to(into, parameter);
     // An argument also replaces an array of any length, even with what is not known.
@@ -270,7 +269,7 @@ bool Walker::bind(Inference& into, TypeRef parameter, TypeRef value, Side side) 
     if (from_result || is_unknown(kind_of(value))) {
         return true;
     }
-    const bool fits = compatible(context.result.types, value, bound->type);
+    const bool fits = type_table().compatible(value, bound->type);
     if (bound->tentative) {
         into.added.insert_or_assign(parameter,
                                     Bound{.type = fits ? bound->type : value, .tentative = false});

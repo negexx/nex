@@ -3,13 +3,16 @@
 // such arrays.
 #include "analysis/analysis.hpp"
 #include "analysis/persistent_arrays.hpp"
+#include "names/resolution.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <numeric>
+#include <string>
 #include <vector>
 
 namespace {
@@ -256,6 +259,80 @@ TEST(TypeTableLists, WhatAListHoldsIsKnownOfTheType) {
     arguments[299] = any_length;
     EXPECT_EQ(types.openness(instance(types, arguments)), Openness::mixed);
     EXPECT_EQ(types.openness(any_length), Openness::hint);
+}
+
+TEST(TypeTableLists, ListsGoTogetherPartByPart) {
+    TypeTable types;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    const TypeRef u16 = types.of(TypeKind::u16);
+    const TypeRef handed = types.of(TypeKind::handed_off);
+    std::vector<TypeRef> arguments(300, u8);
+    const TypeRef written = instance(types, arguments);
+    std::vector<TypeRef> given(300, handed);
+    given[0] = u8;
+    const TypeRef open = instance(types, given);
+    arguments[257] = u16;
+    const TypeRef other = instance(types, arguments);
+    const TypeRef outer = instance(types, {written, u8});
+    const TypeRef outer_open = instance(types, {open, u8});
+    const TypeRef outer_other = instance(types, {other, u8});
+    // Asked twice, since the second answer is the one that was kept.
+    for (int time = 0; time < 2; ++time) {
+        EXPECT_FALSE(types.compatible(outer, outer_other));
+        EXPECT_FALSE(types.compatible(written, other));
+        EXPECT_FALSE(types.compatible(other, written));
+        EXPECT_TRUE(types.compatible(written, open));
+        EXPECT_TRUE(types.compatible(open, written));
+        EXPECT_TRUE(types.compatible(other, open));
+        EXPECT_TRUE(types.compatible(outer, outer_open));
+        EXPECT_TRUE(types.compatible(outer_other, outer_open));
+        EXPECT_FALSE(types.compatible(written, u8));
+        EXPECT_FALSE(types.compatible(written, instance(types, {u8, u8})));
+    }
+}
+
+// Lists that differ almost everywhere and still go together are walked once, however often they are
+// asked about.
+TEST(TypeTableLists, APairOfListsIsWalkedOnce) {
+    constexpr std::size_t kArity = 100'000;
+    TypeTable types;
+    const TypeRef written = instance(types, std::vector<TypeRef>(kArity, types.of(TypeKind::u8)));
+    const TypeRef open =
+        instance(types, std::vector<TypeRef>(kArity, types.of(TypeKind::handed_off)));
+    for (int time = 0; time < 100'000; ++time) {
+        ASSERT_TRUE(types.compatible(written, open));
+    }
+}
+
+// The spelling goes through a list node by node, and stops where the text is cut.
+TEST(TypeTableLists, ATypeIsSpelledThroughTheNodesOfItsList) {
+    TypeTable types;
+    const nex::names::Resolution resolution;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    const TypeRef u16 = types.of(TypeKind::u16);
+    const auto made = [&types](TypeKind kind, const std::vector<TypeRef>& arguments) {
+        return types.intern(
+            TypeData{.kind = kind, .arguments = types.list(arguments), .length = {}, .symbol = {}});
+    };
+    std::vector<TypeRef> arguments(20, u8);
+    arguments[16] = made(TypeKind::result, {u8, u16});
+    arguments[19] = u16;
+    std::string expected{"Option<"};
+    for (std::size_t at = 0; at < arguments.size(); ++at) {
+        expected += at == 0 ? "" : ", ";
+        expected += at == 16 ? "Result<u8, u16>" : (at == 19 ? "u16" : "u8");
+    }
+    expected += ">";
+    EXPECT_EQ(types.spell(made(TypeKind::option, arguments), resolution), expected);
+
+    std::string cut{"Option<u8"};
+    for (std::size_t at = 1; at < 60; ++at) {
+        cut += ", u8";
+    }
+    cut.resize(nex::analysis::kMaxSpelledLength - 3);
+    cut += "...";
+    EXPECT_EQ(types.spell(made(TypeKind::option, std::vector<TypeRef>(100'000, u8)), resolution),
+              cut);
 }
 
 }  // namespace

@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -153,6 +154,11 @@ public:
         return generic_lists_[list.index];
     }
 
+    // Whether the two are one type, where error and handed_off stand for any type at every depth
+    // (D2), and a length that is left to slice 6 may be any. Parts that are equal are not walked,
+    // and the answer for each other pair of list nodes is kept. Iterative.
+    [[nodiscard]] bool compatible(TypeRef left, TypeRef right);
+
     // Found when the type is interned.
     [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
 
@@ -179,6 +185,7 @@ private:
     // one of them mentions a generic parameter.
     std::vector<bool> closed_lists_{true};
     std::vector<bool> generic_lists_{false};
+    std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
 };
 
 struct ExprInfo {

@@ -242,8 +242,7 @@ bool Walker::goes_with(TypeRef actual, TypeRef expected) {
     }
     const auto [found, added] = accepted_.try_emplace({actual, expected});
     if (added) {
-        const Context& context = context_;
-        found->second = compatible(context.result.types, actual, expected);
+        found->second = type_table().compatible(actual, expected);
     }
     return found->second;
 }

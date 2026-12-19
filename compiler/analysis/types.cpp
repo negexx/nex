@@ -12,7 +12,6 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -148,16 +147,96 @@ ListNode TypeTable::list_node(ListRef list) const noexcept {
         .size = node.size, .height = node.height, .count = node.count, .items = node.items};
 }
 
+// Walks the pairs of parts that are not equal, along a path of pairs of list nodes. The first
+// pair that does not go together ends the walk, and then none of those on the path does.
+bool TypeTable::compatible(TypeRef left, TypeRef right) {
+    struct Pair {
+        ListRef one;
+        ListRef other;
+        std::size_t next{};  // the items walked
+    };
+
+    std::vector<Pair> path;
+    // False where the two are known not to go together; an unknown pair of lists is entered.
+    const auto enter = [this, &path](ListRef one, ListRef other) {
+        if (one == other) {
+            return true;
+        }
+        if (const auto known = compatible_lists_.find({one, other});
+            known != compatible_lists_.end()) {
+            return known->second;
+        }
+        path.push_back(Pair{.one = one, .other = other});
+        return true;
+    };
+    const auto meet = [this, &enter](TypeRef one, TypeRef other) {
+        if (one == other) {
+            return true;
+        }
+        const TypeData& first = get(one);
+        const TypeData& second = get(other);
+        if (detail::is_unknown(first.kind) || detail::is_unknown(second.kind)) {
+            return true;
+        }
+        // A length that is left to slice 6 may be any.
+        const bool open = first.open_length || second.open_length;
+        return first.kind == second.kind && first.symbol == second.symbol &&
+               (open || first.length == second.length) && arity(one) == arity(other) &&
+               enter(first.arguments, second.arguments);
+    };
+    bool fits = meet(left, right);
+    while (fits && !path.empty()) {
+        Pair& pair = path.back();
+        // The two are of one size, and so of one shape.
+        const ListNode one = list_node(pair.one);
+        const ListNode other = list_node(pair.other);
+        if (pair.next == one.count) {
+            compatible_lists_.emplace(std::pair{pair.one, pair.other}, true);
+            path.pop_back();
+            continue;
+        }
+        const std::size_t at = pair.next++;  // the last use of pair, which the walk may move
+        fits = one.height == 0 ? meet(one.value(at), other.value(at))
+                               : enter(one.child(at), other.child(at));
+    }
+    for (const Pair& pair : path) {
+        compatible_lists_.emplace(std::pair{pair.one, pair.other}, false);
+    }
+    return fits;
+}
+
 std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) const {
+    // The types of a list node that are left to spell, from one item on.
+    struct Rest {
+        ListRef list;
+        std::size_t at{};
+    };
+
     std::string spelled;
-    // A type to spell, or text to add. What is pushed last is taken first, so the parts of a type
-    // are pushed from the end.
-    std::vector<std::variant<TypeRef, std::string>> work{type};
+    // A type to spell, text to add, or what is left of a list. What is pushed last is taken first,
+    // so the parts of a type are pushed from the end. A list is read a node at a time, so that the
+    // types that a cut text does not reach cost nothing.
+    std::vector<std::variant<TypeRef, std::string, Rest>> work{type};
     while (!work.empty() && spelled.size() <= kMaxSpelledLength) {
-        const std::variant<TypeRef, std::string> next = std::move(work.back());
+        const std::variant<TypeRef, std::string, Rest> next = std::move(work.back());
         work.pop_back();
         if (const auto* text = std::get_if<std::string>(&next)) {
             spelled += *text;
+            continue;
+        }
+        if (const auto* rest = std::get_if<Rest>(&next)) {
+            const ListNode node = list_node(rest->list);
+            if (rest->at + 1 < node.count) {
+                work.emplace_back(Rest{.list = rest->list, .at = rest->at + 1});
+            }
+            if (node.height > 0) {
+                work.emplace_back(Rest{.list = node.child(rest->at)});
+                continue;
+            }
+            if (!spelled.ends_with('<')) {
+                spelled += ", ";
+            }
+            work.emplace_back(node.value(rest->at));
             continue;
         }
         const TypeRef at = *std::get_if<TypeRef>(&next);
@@ -179,12 +258,7 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
         }
         spelled += '<';
         work.emplace_back(std::string{">"});
-        const std::vector<TypeRef> parts = arguments(at);
-        for (const TypeRef part : parts | std::views::reverse) {
-            work.emplace_back(part);
-            work.emplace_back(std::string{", "});
-        }
-        work.pop_back();  // no separator before the first argument
+        work.emplace_back(Rest{.list = data.arguments});
     }
     if (spelled.size() > kMaxSpelledLength) {
         constexpr std::string_view kCut{"..."};
@@ -195,38 +269,6 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
 }
 
 namespace detail {
-
-bool compatible(const TypeTable& types, TypeRef left, TypeRef right) {
-    if (left == right) {
-        return true;  // before the stack, which allocates
-    }
-    std::vector<std::pair<TypeRef, TypeRef>> stack{{left, right}};
-    std::set<std::pair<TypeRef, TypeRef>> seen;
-    while (!stack.empty()) {
-        const auto [one, other] = stack.back();
-        stack.pop_back();
-        if (one == other || !seen.emplace(one, other).second) {
-            continue;
-        }
-        const TypeData& first = types.get(one);
-        const TypeData& second = types.get(other);
-        if (is_unknown(first.kind) || is_unknown(second.kind)) {
-            continue;
-        }
-        // A length that is left to slice 6 may be any.
-        const bool open = first.open_length || second.open_length;
-        if (first.kind != second.kind || first.symbol != second.symbol ||
-            (!open && first.length != second.length) || types.arity(one) != types.arity(other)) {
-            return false;
-        }
-        const std::vector<TypeRef> parts = types.arguments(one);
-        const std::vector<TypeRef> against = types.arguments(other);
-        for (const auto& [part, with] : std::views::zip(parts, against)) {
-            stack.emplace_back(part, with);
-        }
-    }
-    return true;
-}
 
 std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types, TypeRef value,
                                                          TypeRef view) {
