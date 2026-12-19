@@ -90,7 +90,7 @@ In a method with a receiver of an `impl` whose target does not resolve, the fiel
 
 **Decision.** A type has one namespace for its members: fields, cases, the methods of its body and the methods of every `impl` for it in the package. An import is not needed for a method of an `impl` to count. A second member of one name is NX0303 at the one that comes later in diagnostic order (module path, then offset), and its related location is the first declaration, which is the member that holds the name when the resolver is done (a method of an `impl` in an earlier place can replace a later one after a repeat was found, so the message reads the holder at the end, not at that moment). An `impl` for a built-in type adds its methods to that type, and a clash with a built-in member is NX0303 at the `impl` method. A method of an `impl` is visible by its own `pub`, relative to the file of the `impl`. The signatures of an interface form its member namespace.
 
-An `impl` whose target has type arguments, such as `Box<u8>`, or is an array type, stays outside the namespace. Its methods are not checked for duplicates. A member that only such an `impl` supplies is deferred (slice 6). The array target is the open question E4c above: the reference exempts arrays, the spec names only targets with type arguments. "Only" is meant strictly: a private field or a `static fn` of the type wins over a method of the same name from a generic `impl`. So `b.show()` is NX0302 when `show` is a private field of another file, and NX0301 when `show` is a `static fn`.
+An `impl` whose target has type arguments, such as `Box<u8>`, or is an array type, stays outside the namespace. Its methods are not checked for duplicates. A member that only such an `impl` supplies is deferred (slice 6). Arrays are exempt by ruling E4c, above, until slice 5 defines when two array types are the same one. "Only" is meant strictly: a private field or a `static fn` of the type wins over a method of the same name from a generic `impl`. So `b.show()` is NX0302 when `show` is a private field of another file, and NX0301 when `show` is a `static fn`.
 
 The target is read through its aliases: type arguments written on any link of the chain count (`type A = Box`, `type B = A<u8>`, `type C = B`, then `impl I for C`).
 
@@ -190,6 +190,6 @@ The path of a diagnostic in a package is the argument without the `/` and `\` at
 
 - Slice 5 reads `Resolution`. It has to resolve or report every deferred lookup, the inferred constants of decision 8 included.
 - Slice 6 has to bring the methods of generic impls into member lookup.
-- The built-in table records member names, results, `static` and error types. It records no receiver mode, no parameter mode and no parameter type. Slice 5 needs the parameter types and slice 8 the modes, unless the owner rules (E3, above) that slice 4 completes the table.
+- The built-in table records member names, results, `static` and error types. It records no receiver mode, no parameter mode and no parameter type. Slice 5 adds the parameter types and slice 8 the modes (ruling E3, above).
 - `std` is a fixed table of two types, `File` and `IoError`. A real library is slice 12.
 - Not claimed: a type check, an ownership check, a working compiler or any benchmark. This record is not a gate result for any preset.
