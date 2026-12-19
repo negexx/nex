@@ -20,6 +20,7 @@ add_library(nex_analysis STATIC
     needs.cpp
     operators.cpp
     patterns.cpp
+    persistent_arrays.cpp
     requirements.cpp
     results.cpp
     sources.cpp

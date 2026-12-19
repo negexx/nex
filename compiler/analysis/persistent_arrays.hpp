@@ -1,0 +1,151 @@
+// Arrays of numbers as hash-consed tries, which hold the type arguments of a TypeTable. The shape
+// of an array follows from its length alone: up to kFanout elements are one node, and a longer one
+// has a node whose children are the arrays of its first kFanout to the h elements, of the next ones
+// and so on. Every node is interned, so equal arrays have equal handles and share what is equal in
+// them. Nothing recurses, and the numbers are given in the order of creation.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <compare>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace nex::analysis {
+
+inline constexpr std::size_t kFanout = 16;
+
+// An array of PersistentArrays. The default is the empty one.
+struct ArrayRef {
+    std::uint32_t index{};
+
+    friend auto operator<=>(const ArrayRef&, const ArrayRef&) = default;
+};
+
+class PersistentArrays {
+public:
+    // One node of an array: elements at height 0, the numbers of its children above it.
+    struct Node {
+        std::uint32_t size{};     // the elements of the array
+        std::uint32_t nonzero{};  // those of them that are not 0
+        std::uint8_t height{};
+        std::uint8_t count{};  // the items in use
+        std::array<std::uint32_t, kFanout> items{};
+
+        friend bool operator==(const Node&, const Node&) = default;
+    };
+
+    PersistentArrays();
+
+    // O(elements).
+    [[nodiscard]] ArrayRef make(std::span<const std::uint32_t> elements);
+    // So many times the element. O(height), and found once for each.
+    [[nodiscard]] ArrayRef filled(std::size_t size, std::uint32_t element);
+    [[nodiscard]] std::uint32_t at(ArrayRef array, std::size_t position) const noexcept;
+    // A copy of the path to the position. O(kFanout * height).
+    [[nodiscard]] ArrayRef set(ArrayRef array, std::size_t position, std::uint32_t element);
+
+    // The reference is valid until the next call that adds a node.
+    [[nodiscard]] const Node& node(ArrayRef array) const noexcept { return (*nodes_)[array.index]; }
+
+    // The nodes made so far, the empty array's among them: the numbers in use are those below it.
+    [[nodiscard]] std::size_t count() const noexcept { return nodes_->size(); }
+
+    // Merges arrays of one length, at least one, in one pass. Where one alone has an element that
+    // is not 0, the result takes it, and where several do, combine(earlier, later) of them in the
+    // order of the arrays. A part that all but one array hold as 0 is taken as it is.
+    template <class Combine>
+        requires std::invocable<Combine&, std::uint32_t, std::uint32_t>
+    [[nodiscard]] ArrayRef merge(std::span<const ArrayRef> arrays, Combine combine);
+
+    // The array where the mask, of the same length, is not 0, and 0 elsewhere. A part that the mask
+    // keeps whole is taken as it is.
+    [[nodiscard]] ArrayRef restrict(ArrayRef array, ArrayRef mask);
+
+private:
+    // The set holds the numbers of the nodes, each of which it reads where they are stored.
+    struct Hash {
+        const std::vector<Node>* nodes;
+        [[nodiscard]] std::size_t operator()(std::uint32_t at) const noexcept;
+    };
+
+    struct Equal {
+        const std::vector<Node>* nodes;
+        [[nodiscard]] bool operator()(std::uint32_t one, std::uint32_t other) const noexcept;
+    };
+
+    // The array whose node has these items: elements, or the numbers of its children.
+    [[nodiscard]] ArrayRef stored(std::uint8_t height, std::span<const std::uint32_t> items);
+
+    // Held apart, so that moving the store moves no node that the set reads.
+    std::unique_ptr<std::vector<Node>> nodes_;
+    std::unordered_set<std::uint32_t, Hash, Equal> interned_;
+    std::map<std::pair<std::size_t, std::uint32_t>, ArrayRef> filled_;  // by size and element
+};
+
+template <class Combine>
+    requires std::invocable<Combine&, std::uint32_t, std::uint32_t>
+ArrayRef PersistentArrays::merge(std::span<const ArrayRef> arrays, Combine combine) {
+    // The parts under way, at most one for each height.
+    struct Frame {
+        std::vector<ArrayRef> arrays;  // those with an element that is not 0, two or more
+        std::array<std::uint32_t, kFanout> items{};
+        std::size_t next{};  // the items found
+    };
+
+    std::vector<Frame> stack;
+    // The result for the arrays where no more than one of them has anything, and else a frame.
+    const auto open = [this, &stack](std::vector<ArrayRef> parts) -> std::optional<ArrayRef> {
+        const ArrayRef first = parts.front();
+        std::erase_if(parts, [this](ArrayRef part) { return node(part).nonzero == 0; });
+        if (parts.size() < 2) {
+            return parts.empty() ? first : parts.front();
+        }
+        stack.push_back(Frame{.arrays = std::move(parts)});
+        return std::nullopt;
+    };
+    std::optional<ArrayRef> found = open({arrays.begin(), arrays.end()});
+    while (!stack.empty()) {
+        Frame& frame = stack.back();
+        if (found) {
+            frame.items.at(frame.next++) = found->index;
+            found.reset();
+        }
+        const std::uint8_t height = node(frame.arrays.front()).height;
+        const std::size_t count = node(frame.arrays.front()).count;
+        if (height > 0 && frame.next < count) {
+            std::vector<ArrayRef> children;
+            children.reserve(frame.arrays.size());
+            for (const ArrayRef part : frame.arrays) {
+                children.push_back(ArrayRef{.index = node(part).items.at(frame.next)});
+            }
+            found = open(std::move(children));  // may move the frames
+            continue;
+        }
+        if (height == 0) {
+            for (std::size_t at = 0; at < count; ++at) {
+                std::uint32_t merged = 0;
+                for (const ArrayRef part : frame.arrays) {
+                    const std::uint32_t element = node(part).items.at(at);
+                    if (element != 0) {
+                        merged = merged == 0 ? element : combine(merged, element);
+                    }
+                }
+                frame.items.at(at) = merged;
+            }
+        }
+        found = stored(height, std::span{frame.items}.first(count));
+        stack.pop_back();
+    }
+    return found.value_or(ArrayRef{});
+}
+
+}  // namespace nex::analysis
