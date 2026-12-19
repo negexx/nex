@@ -41,10 +41,17 @@ namespace {
 using names::SymbolId;
 using names::SymbolKind;
 
-// As f32 keeps it: an infinity beyond its greatest value.
+// As f32 keeps it: the nearest value of it, ties to even. From half of the step past its greatest
+// value on, that is an infinity, and the conversion of the language does not say so.
 [[nodiscard]] double to_single(double value) noexcept {
-    if (std::abs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
+    constexpr auto kGreatest = static_cast<double>(std::numeric_limits<float>::max());
+    constexpr double kInfinite = 0x1.ffffffp127;
+    const double magnitude = std::abs(value);
+    if (magnitude >= kInfinite) {
         return std::copysign(std::numeric_limits<double>::infinity(), value);
+    }
+    if (magnitude > kGreatest) {
+        return std::copysign(kGreatest, value);
     }
     return static_cast<double>(static_cast<float>(value));
 }
@@ -420,10 +427,13 @@ void Evaluator::unary(const Frame& frame, const Unary& node) {
             operand = paren->inner;
         }
         const auto* number = std::get_if<Literal>(&tree_of.expr(operand).data);
-        if (number != nullptr && number->kind == LiteralKind::integer) {
-            const auto value =
-                ExactInteger::parse(spelling(context, span_of(frame.module, operand)));
-            if (value && (!is_integer(kind) || integer_fits(value->negated(), kind))) {
+        const std::optional<ExactInteger> value =
+            number != nullptr && number->kind == LiteralKind::integer
+                ? ExactInteger::parse(spelling(context, span_of(frame.module, operand)))
+                : std::nullopt;
+        // A literal over the limit is evaluated as any other operand, which reports it.
+        if (value) {
+            if (!is_integer(kind) || integer_fits(value->negated(), kind)) {
                 finish(frame, Value{value->negated()});
             } else {
                 fail();  // typing reports it

@@ -977,4 +977,72 @@ TEST(AnalysisConstants, ALongConstantExpressionIsEvaluated) {
     EXPECT_EQ(type_errors(text), std::vector<Reported>{});
 }
 
+// D3: the limit on an integer holds for one that - negates, at the literal in either case.
+TEST(AnalysisConstants, ANegatedIntegerPastTheLimitIsReported) {
+    const std::string most = std::format("0x{}", std::string(1'024, 'F'));
+    const std::string over = std::format("0x1{}", std::string(1'024, '0'));
+    for (const std::string_view form : {"{0}", "-{0}", "-({0})", "-((({0})))", "(-({0}))",
+                                        "-(-{0})", "1 - -{0} + 1"}) {
+        SCOPED_TRACE(form);
+        const auto source = [form](const std::string& literal) {
+            const std::string value = std::vformat(form, std::make_format_args(literal));
+            return std::format("const n = {}\n", value);
+        };
+        EXPECT_EQ(type_errors(source(over)), one_in_main("NX0702", 1));
+        // Past the limit only by what the form adds.
+        const std::vector<Reported> expected = form.starts_with('1')
+                                                   ? one_in_main("NX0702", 1)
+                                                   : std::vector<Reported>{};
+        EXPECT_EQ(type_errors(source(most)), expected);
+    }
+    // In a length and in a condition, and where the type is written.
+    EXPECT_EQ(type_errors(std::format("comptime assert(-{} < 0)\n", over)),
+              one_in_main("NX0702", 1));
+    EXPECT_EQ(type_errors(std::format("const n: i64 = -{}\n", over)).size(), 1U);
+}
+
+// Reference, Float literals: a value is rounded to the nearest of its type, ties to even, and a
+// literal that rounds to infinity is NX0403.
+TEST(AnalysisConstants, AFloatIsRoundedToItsType) {
+    expect_rows({
+        // No float type has these, so the literal is rejected where it has no type of its own.
+        {.source = "const x = 1e999\n", .code = "NX0403"},
+        {.source = "const x = -1e999\n", .code = "NX0403"},
+        {.source = "const x = 2.0 * (1e999)\n", .code = "NX0403"},
+        {.source = "const x = 1e999\nconst n: f64 = x\ncomptime assert(n == 0.0)\n",
+         .code = "NX0403"},
+        {.source = "const x = [1e309]\n", .code = "NX0403"},
+        {.source = "const x = 1.7976931348623157e308\nconst y: f64 = x\n", .code = ""},
+        {.source = "const x = 1e-999\nconst y: f64 = x\ncomptime assert(y == 0.0)\n", .code = ""},
+        // What rounds to the greatest f32 is it, named or written.
+        {.source = "const n = 3.4028235e38\nconst x: f32 = n\nconst y: f32 = 3.4028235e38\n"
+                   "comptime assert(x == y)\n",
+         .code = ""},
+        {.source = "const n = -3.4028235e38\nconst x: f32 = n\nconst y: f32 = -3.4028235e38\n"
+                   "comptime assert(x == y)\n",
+         .code = ""},
+        {.source = "const n = 3.4028235e38\nconst x: f32 = -n\n", .code = ""},
+        {.source = "const x: f32 = 3.4028234663852886e38\n"
+                   "comptime assert(x + 1.0e30 == x)\n",
+         .code = ""},
+        {.source = "const x: f32 = 3.4028234663852886e38\n"
+                   "comptime assert(-x - 1.0e30 == -x)\n",
+         .code = ""},
+        // Past half of the next step it is infinite: in arithmetic, and in a named constant.
+        {.source = "const x: f32 = 3.4028234663852886e38\n"
+                   "comptime assert(x + 1.1e31 == x)\n",
+         .code = "NX0703",
+         .line = 2},
+        {.source = "const n = 3.4028235677973366e38\nconst x: f32 = n\n",
+         .code = "NX0403",
+         .line = 2},
+        {.source = "const x: f32 = 3.4028235677973367e38\n", .code = "NX0403"},
+        {.source = "const x: f32 = 340282356779733661637539395458142568448.0\n",
+         .code = "NX0403"},
+        // A tie goes to the even value: 2^24 + 1 in f32.
+        {.source = "const n = 16777217.0\nconst x: f32 = n\ncomptime assert(x == 16777216.0)\n",
+         .code = ""},
+    });
+}
+
 }  // namespace

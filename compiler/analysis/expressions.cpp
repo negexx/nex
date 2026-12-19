@@ -83,7 +83,8 @@ TypeRef Walker::number_type(Span at, ExprId literal, bool negated,
     }
     const TypeRef type = taken(expected, true).value_or(of(TypeKind::f64));
     const TypeKind kind = kind_of(type);
-    if ((kind == TypeKind::f32 || kind == TypeKind::f64) &&
+    // A float with no type yet takes f32 or f64, so it has to be finite as an f64 at least.
+    if ((kind == TypeKind::f32 || kind == TypeKind::f64 || kind == TypeKind::untyped_float) &&
         !rounds_to_finite(text, kind == TypeKind::f32)) {
         report(kBadConversion, at, std::format("`{}` is too large for `{}`", text, spell(type)));
         return of(TypeKind::error);
