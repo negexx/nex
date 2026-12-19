@@ -1,6 +1,7 @@
 #include "names/signatures.hpp"
 
 #include "frontend/syntax.hpp"
+#include "names/alias_chain.hpp"
 #include "names/context.hpp"
 #include "names/generic_scope.hpp"
 #include "names/pending.hpp"
@@ -258,19 +259,8 @@ struct ImplHead {
 // What the written target of an impl comes to: nullopt for an unresolved path or an alias cycle.
 [[nodiscard]] std::optional<AliasEnd> target_end(const Context& context, ModuleId module,
                                                  TypeId written) {
-    if (is_array(context, module, written)) {
-        return builtin(context, kArrayTypeName).transform([module, written](SymbolId array) {
-            return AliasEnd{.type = array, .module = module, .node = written};
-        });
-    }
-    const std::optional<SymbolId> named = named_type_symbol(context, module, written);
-    if (!named) {
-        return std::nullopt;
-    }
-    if (symbol(context.result, *named).kind == SymbolKind::type_alias) {
-        return follow_aliases(context, *named);
-    }
-    return AliasEnd{.type = *named, .module = module, .node = written};
+    const ChainStep<std::optional<AliasEnd>> step = written_step(context, module, written);
+    return step.next ? follow_aliases(context, *step.next) : step.end;
 }
 
 [[nodiscard]] ImplHead impl_head(const Context& context, ModuleId module, TypeId written) {
