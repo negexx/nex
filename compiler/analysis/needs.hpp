@@ -1,8 +1,10 @@
 // What has to be typed before what: the module constants, the field defaults and the written types
 // of declarations that hold an array length that is evaluated, and the arcs between them (spec,
-// Constants; R12). The arcs follow what typing reads. A literal needs the fields that it gives and
-// the defaults that it leaves to be, and a member needs the field of the type that its base has by
-// the declarations. A type that is only named is not needed. Internal to nex_analysis.
+// Constants; R12). The arcs follow what typing reads, as far as the syntax and the declarations
+// show it: a literal needs the fields that it gives and the defaults that it leaves to be, and a
+// member needs the field of the type that its base has by the declarations. A type that is only
+// named is not needed. They say what to type first; a need that they leave out, typing finds
+// (requirements.cpp). Internal to nex_analysis.
 #pragma once
 
 #include "frontend/syntax.hpp"
@@ -81,6 +83,9 @@ struct NeedNode {
     friend auto operator<=>(const NeedNode&, const NeedNode&) = default;
 };
 
+// The arcs that only typing has shown, each a node and what it needs.
+using Learned = std::set<std::pair<NeedNode, NeedNode>>;
+
 // Reads the syntax and name resolution only, so it can be asked before anything is typed. Every
 // walk is iterative.
 class Needs {
@@ -89,6 +94,9 @@ public:
 
     // Adds to out what the node needs.
     void arcs(NeedNode node, std::vector<NeedNode>& out);
+    // Adds to out what types the symbol: the constant, or the units of a field, alias, case or
+    // function.
+    void typing(names::SymbolId symbol, std::vector<NeedNode>& out);
 
 private:
     // What the declarations say that a value is, as far as the needs go.

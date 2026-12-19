@@ -658,12 +658,17 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
     if (found != fields->given.end() && found->first == field) {
         return found->second;
     }
+    const Context& context = context_;
+    if (context.early.unchecked[field.index]) {
+        context.early.defaults.push_back(field);  // typed first in the next try
+        fail();
+        return std::nullopt;
+    }
     const Slot& slot = slots_[field.index];
     if (slot.state == State::evaluating) {
         not_constant();
         return std::nullopt;
     }
-    const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, field);
     const auto* member = std::get_if<MemberId>(&named.site);
     const Field* declared = named.module && member != nullptr

@@ -92,6 +92,8 @@ Context make_context(const SourceMap& map, const names::Package& package,
         context.declared.written.emplace_back(parsed.tree.type_count());
     }
     context.declared.symbols.resize(resolution.symbols.size());
+    context.early.pending.resize(resolution.symbols.size());
+    context.early.unchecked.resize(resolution.symbols.size());
     return context;
 }
 

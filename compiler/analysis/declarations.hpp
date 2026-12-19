@@ -54,13 +54,12 @@ void resolve_unit(Context& context, const LengthUnit& unit);
 
 // The type of the symbol as DeclaredTypes::symbols says; nullopt for one with no declared type,
 // such as a constant without an annotation or a local.
-[[nodiscard]] std::optional<TypeRef> declared_type(const Context& context,
-                                                   names::SymbolId symbol) noexcept;
+[[nodiscard]] std::optional<TypeRef> declared_type(const Context& context, names::SymbolId symbol);
 // The signature of a function or method that has a body.
 [[nodiscard]] std::optional<std::reference_wrapper<const FnTypes>>
-fn_types(const Context& context, names::SymbolId function) noexcept;
+fn_types(const Context& context, names::SymbolId function);
 // The payload types of an enum case, in order; empty for a case with none.
 [[nodiscard]] std::span<const TypeRef> payload_types(const Context& context,
-                                                     names::SymbolId enum_case) noexcept;
+                                                     names::SymbolId enum_case);
 
 }  // namespace nex::analysis::detail

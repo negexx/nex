@@ -829,12 +829,14 @@ void declare_types(Context& context) {
     report_containment(context, nominals);
 }
 
-std::optional<TypeRef> declared_type(const Context& context, SymbolId symbol) noexcept {
+std::optional<TypeRef> declared_type(const Context& context, SymbolId symbol) {
+    note_read(context, symbol);
     return context.declared.symbols[symbol.index];
 }
 
 std::optional<std::reference_wrapper<const FnTypes>> fn_types(const Context& context,
-                                                              SymbolId function) noexcept {
+                                                              SymbolId function) {
+    note_read(context, function);
     const auto found = context.declared.functions.find(function);
     if (found == context.declared.functions.end()) {
         return std::nullopt;
@@ -842,7 +844,8 @@ std::optional<std::reference_wrapper<const FnTypes>> fn_types(const Context& con
     return std::cref(found->second);
 }
 
-std::span<const TypeRef> payload_types(const Context& context, SymbolId enum_case) noexcept {
+std::span<const TypeRef> payload_types(const Context& context, SymbolId enum_case) {
+    note_read(context, enum_case);
     const auto found = context.declared.payloads.find(enum_case);
     return found == context.declared.payloads.end() ? std::span<const TypeRef>{}
                                                     : std::span<const TypeRef>{found->second};

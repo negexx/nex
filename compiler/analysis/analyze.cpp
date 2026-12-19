@@ -3,6 +3,7 @@
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
+#include "analysis/needs.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -15,26 +16,38 @@ namespace nex::analysis {
 
 Analysis analyze(const SourceMap& map, const names::Package& package,
                  const names::Resolution& resolution, const Options& options) {
-    detail::Context context = detail::make_context(map, package, resolution, options);
-    detail::Walker walker{context};
-    context.computed_length = [&walker](names::ModuleId module, ExprId length,
-                                        detail::Placement placement) {
-        return walker.array_length(module, length, placement);
-    };
-    context.resolve_units = [&walker] { walker.resolve_lengths(); };
-    detail::declare_types(context);
-    // Plan decision D6: after a diagnostic at a signature place, no body, module constant or
-    // comptime assert is checked.
-    if (!context.result.signatures_rejected) {
-        walker.check_package();
+    // Typing is the authority on what a constant or a length needs: where it reads what the needs
+    // did not put first, the try is dropped with all that it found, and all is typed again with
+    // that need known. A try that is dropped has learnt a need, and there are only so many.
+    detail::Learned learned;
+    for (;;) {
+        detail::Context context = detail::make_context(map, package, resolution, options);
+        detail::Walker walker{context, learned};
+        context.computed_length = [&walker](names::ModuleId module, ExprId length,
+                                            detail::Placement placement) {
+            return walker.array_length(module, length, placement);
+        };
+        context.resolve_units = [&walker] { walker.resolve_lengths(); };
+        detail::declare_types(context);
+        // Plan decision D6: after a diagnostic at a signature place, no body, module constant or
+        // comptime assert is checked.
+        if (!context.result.signatures_rejected) {
+            walker.check_constants();
+        }
+        if (walker.missed_a_need()) {
+            continue;
+        }
+        if (!context.result.signatures_rejected) {
+            walker.check_bodies();
+        }
+        // No length that has no value goes unsaid.
+        if (context.failed_length && context.reports.empty() && context.result.handoffs.empty()) {
+            const auto& [module, at] = *context.failed_length;
+            detail::report(context, module, detail::kNotConstant, at,
+                           "this length cannot be evaluated");
+        }
+        return detail::finish(std::move(context));
     }
-    // No length that has no value goes unsaid.
-    if (context.failed_length && context.reports.empty() && context.result.handoffs.empty()) {
-        const auto& [module, at] = *context.failed_length;
-        detail::report(context, module, detail::kNotConstant, at,
-                       "this length cannot be evaluated");
-    }
-    return detail::finish(std::move(context));
 }
 
 }  // namespace nex::analysis

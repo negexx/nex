@@ -646,6 +646,107 @@ TEST(AnalysisConstants, AFieldIsNoConstantIndex) {
     });
 }
 
+// What syntax does not say is needed, typing does: a leading-dot case in an array whose type
+// another element gives reaches the length of its payload.
+TEST(AnalysisConstants, ALeadingDotCaseReachesItsLength) {
+    struct Form {
+        std::string_view element;  // the constant that is inferred from another element
+        std::string_view wrong;    // the same with a payload of the wrong length
+        std::string_view extra{};  // a declaration that it names
+    };
+
+    const std::vector<Form> forms{
+        {.element = "const k = [E.zero, .one([0, 0])]",
+         .wrong = "const k = [E.zero, .one([0, 0, 0])]"},
+        {.element = "const k = [.one([0, 0]), E.zero]",
+         .wrong = "const k = [.one([0, 0, 0]), E.zero]"},
+        {.element = "const k = [..z, .one([0, 0])]",
+         .wrong = "const k = [..z, .one([0, 0, 0])]",
+         .extra = "const z = [E.zero]"},
+        {.element = "const k = [Option.some(E.zero), .some(.one([0, 0]))]",
+         .wrong = "const k = [Option.some(E.zero), .some(.one([0, 0, 0]))]"},
+    };
+    for (const Form& form : forms) {
+        std::vector<std::string_view> valid{"struct S { a: [u8; k.len] }",
+                                            "enum E { zero, one([u8; n]) }", form.element,
+                                            "const n: usize = 2"};
+        std::vector<std::string_view> invalid{"enum E { zero, one([u8; n]) }", form.wrong,
+                                              "const n: usize = 2", "const bad: u8 = 256"};
+        if (!form.extra.empty()) {
+            valid.push_back(form.extra);
+            invalid.push_back(form.extra);
+        }
+        expect_in_every_order(
+            valid, "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n",
+            [](std::span<const std::string_view>) { return std::vector<Reported>{}; });
+        expect_in_every_order(invalid, "", [](std::span<const std::string_view> lines) {
+            std::vector<Reported> expected{
+                one_in_main("NX0401", line_of(lines, "const k")).front(),
+                one_in_main("NX0403", line_of(lines, "const bad")).front()};
+            std::ranges::sort(expected, {}, &Reported::line);
+            return expected;
+        });
+    }
+}
+
+// A cycle that only typing sees is reported (R12).
+TEST(AnalysisConstants, ACycleThroughALeadingDotCaseIsNX0701) {
+    expect_in_every_order({"enum E { zero, one([u8; k.len]) }", "const k = [E.zero, .one([])]",
+                           "const bad: u8 = 256"},
+                          "", [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", line_of(lines, "const k"));
+                          });
+    // A length that needs the case that holds it.
+    expect_in_every_order({"enum E { zero, one([u8; [E.zero, .one([])].len]) }",
+                           "enum F { zero, one([u8; [F.zero, .one([])].len]) }"},
+                          "", [](std::span<const std::string_view>) {
+                              return std::vector<Reported>{
+                                  {.code = "NX0701", .module = "main", .line = 1},
+                                  {.code = "NX0701", .module = "main", .line = 2}};
+                          });
+}
+
+// A struct literal that is written through an alias needs the lengths of the alias.
+TEST(AnalysisConstants, ALiteralThroughAnAliasReachesItsLength) {
+    expect_in_every_order(
+        {"struct S { a: [u8; k] }", "struct P<T> { v: usize }", "type A = P<[u8; n]>",
+         "const k = A { v: 2 }.v", "const n: usize = 2"},
+        "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n",
+        [](std::span<const std::string_view>) { return std::vector<Reported>{}; });
+    expect_in_every_order({"struct P<T> { v: usize }", "type A = P<[u8; k]>",
+                           "const k = A { v: 2 }.v", "const bad: u8 = 256"},
+                          "", [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", line_of(lines, "const k"));
+                          });
+}
+
+// One missed need after another, each found once the one before it is typed.
+TEST(AnalysisConstants, MissedNeedsFollowEachOther) {
+    expect_in_every_order(
+        {"enum A { z, one([u8; n]) }", "const p = [A.z, .one([0, 0])]",
+         "enum B { z, one([u8; p.len]) }", "const q = [B.z, .one([0, 0])]",
+         "struct S { a: [u8; q.len] }", "const n: usize = 2"},
+        "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n",
+        [](std::span<const std::string_view>) { return std::vector<Reported>{}; });
+}
+
+// Calls, catch and match are no constants, and what is in them is checked the same in every order.
+// A length needs the constant, so that it is typed where a length waits for it.
+TEST(AnalysisConstants, WhatIsNoConstantIsCheckedTheSameInEveryOrder) {
+    const auto expected = [](std::span<const std::string_view> lines) {
+        return one_in_main("NX0401", line_of(lines, "const k"));
+    };
+    for (const std::string_view value :
+         {"const k = [pick(E.zero, .one([0, 0, 0]))]",
+          "const k = [fail() catch E.zero, .one([0, 0, 0])]",
+          "const k = [match F.bad { .bad => E.zero, _ => .one([0, 0, 0]) }]"}) {
+        expect_in_every_order(
+            {"fn pick<T>(take a: T, take b: T) -> T { return a }", "enum E { zero, one([u8; n]) }",
+             value, "const n: usize = 2", "struct S { a: [u8; k.len] }"},
+            "enum F { bad }\nfn fail() -> E throws(F) { return E.zero }\n", expected);
+    }
+}
+
 // A literal costs what it writes, however many defaults it leaves to be.
 TEST(AnalysisConstants, ManyDefaultsThatLiteralsLeaveAreCheap) {
     constexpr std::size_t kLength = 6'000;

@@ -348,11 +348,18 @@ struct BuiltinSignature {
 
 class Walker {
 public:
-    explicit Walker(Context& context);
+    Walker(Context& context, Learned& learned);
 
-    // Types the module constants and field defaults, and then the functions, methods, comptime
-    // asserts and tests of every module.
-    void check_package();
+    // Types the module constants and field defaults, each after what it needs
+    // (requirements.cpp).
+    void check_constants();
+    // Types the functions, methods, comptime asserts and tests of every module.
+    void check_bodies();
+
+    // Whether a constant or a length read what was not typed, which was not known to be needed: all
+    // is then to be typed again, with what has been learnt.
+    [[nodiscard]] bool missed_a_need() const noexcept { return missed_; }
+
     // Types the lengths of Context::units, each after what it needs (requirements.cpp).
     void resolve_lengths();
     // The value of an array length that is not a literal, whose constants are typed and evaluated
@@ -418,7 +425,10 @@ private:
     [[nodiscard]] bool names_no_value(Span name) const noexcept;
 
     // Constants and lengths, in the order that they need each other (requirements.cpp).
-    void check_constants();
+    // Notes that no constant and no default is typed yet.
+    void await_constants();
+    // What the reader read before it was typed it needs, unless they are typed as one cycle.
+    void note_missed(NeedNode reader, const std::set<NeedNode>& cycle);
     // Types and evaluates what the nodes need, and they, where no one has yet.
     void require_needs(std::span<const NeedNode> roots);
     void process_component(const Graph& graph, std::span<const std::uint32_t> component,
@@ -749,7 +759,10 @@ private:
     std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
     Evaluator evaluator_;
     Needs needs_;
-    std::set<NeedNode> done_;                            // typed, or about to be
+    std::set<NeedNode> done_;  // typed, or about to be
+    std::set<NeedNode> typed_;
+    std::reference_wrapper<Learned> learned_;
+    bool missed_{};
     std::vector<std::optional<bool>> payload_free_;      // by SymbolId, of an enum that is printed
     std::vector<std::optional<bool>> generic_mentions_;  // by TypeRef
     std::map<names::SymbolId, bool> dependent_;          // of a method or a case

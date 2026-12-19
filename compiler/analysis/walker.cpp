@@ -31,18 +31,18 @@ using names::SymbolKind;
 
 }  // namespace
 
-Walker::Walker(Context& context)
-    : context_{context}, evaluator_{context}, needs_{context},
+Walker::Walker(Context& context, Learned& learned)
+    : context_{context}, evaluator_{context}, needs_{context}, learned_{learned},
       payload_free_(context.resolution.get().symbols.size()),
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
         completes_.emplace_back(parsed.tree.stmt_count());
     }
+    await_constants();
 }
 
-void Walker::check_package() {
-    check_constants();  // and the field defaults
+void Walker::check_bodies() {
     const Context& context = context_;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {

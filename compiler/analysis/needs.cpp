@@ -142,6 +142,15 @@ void Needs::arcs(NeedNode node, std::vector<NeedNode>& out) {
     }
 }
 
+void Needs::typing(SymbolId symbol, std::vector<NeedNode>& out) {
+    index_units();
+    if (constant_site(context_, symbol)) {
+        out.push_back(NeedNode{.kind = NeedKind::constant, .id = symbol.index});
+    } else {
+        unit_arcs(symbol, out);
+    }
+}
+
 Needs::FormId Needs::add(Form form) {
     forms_.push_back(form);
     return static_cast<FormId>(forms_.size() - 1);

@@ -73,6 +73,15 @@ struct Report {
     std::optional<std::reference_wrapper<const std::string>> shared{};
 };
 
+// What is read before it is typed, where needs.hpp did not say that it is needed. A read is noted,
+// and the constants and lengths are typed again with that need known (requirements.cpp).
+struct EarlyReads {
+    std::vector<std::uint32_t> pending;  // by SymbolId: its lengths, or the constant, not typed yet
+    std::vector<bool> unchecked;         // by SymbolId: a field default that is not typed yet
+    std::vector<names::SymbolId> types;  // read while pending
+    std::vector<names::SymbolId> defaults;  // read while unchecked
+};
+
 // It refers to the map, the package and the resolution, which must outlive it.
 struct Context {
     std::reference_wrapper<const SourceMap> map;
@@ -95,7 +104,15 @@ struct Context {
     std::function<void()> resolve_units{};
     // The first length that has no value: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length{};
+    mutable EarlyReads early{};  // a read of a const Context notes itself
 };
+
+// Notes a read of the type of the symbol.
+inline void note_read(const Context& context, names::SymbolId symbol) {
+    if (context.early.pending[symbol.index] != 0) {
+        context.early.types.push_back(symbol);
+    }
+}
 
 // A context whose result has an empty table for each module.
 [[nodiscard]] Context make_context(const SourceMap& map, const names::Package& package,

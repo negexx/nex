@@ -1,7 +1,8 @@
 // Required constants: the module constants, the field defaults and the lengths of declarations,
-// typed and evaluated in the order that they need each other (needs.hpp), then array lengths and
-// comptime assert (spec, Constants; R12). The walk of the graph of needs is iterative, so a chain
-// of constants costs no depth.
+// typed and evaluated in the order that they need each other, then array lengths and comptime
+// assert (spec, Constants; R12). needs.hpp says the order, and typing corrects it: what is read
+// before it is typed becomes a need, and all is typed again (analyze.cpp). The walk of the graph of
+// needs is iterative, so a chain of constants costs no depth.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
@@ -23,6 +24,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -72,10 +74,8 @@ struct CyclePlace {
         .module = unit.module, .at = syntax.span(syntax.expr(*length).span), .node = node};
 }
 
-}  // namespace
-
-void Walker::check_constants() {
-    const Context& context = context_;
+// The module constants and the fields that have a default, in diagnostic order.
+[[nodiscard]] std::vector<NeedNode> constant_nodes(const Context& context) {
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     std::vector<NeedNode> roots;  // in diagnostic order
     for (std::uint32_t index = 0; index < count; ++index) {
@@ -105,14 +105,32 @@ void Walker::check_constants() {
             }
         }
     }
-    require_needs(roots);
+    return roots;
 }
 
+}  // namespace
+
+void Walker::await_constants() {
+    Context& context = context_;
+    for (const NeedNode node : constant_nodes(context)) {
+        if (node.kind == NeedKind::constant) {
+            ++context.early.pending[node.id];
+        } else {
+            context.early.unchecked[node.id] = true;
+        }
+    }
+}
+
+void Walker::check_constants() { require_needs(constant_nodes(context_)); }
+
 void Walker::resolve_lengths() {
-    const Context& context = context_;
+    Context& context = context_;
     std::vector<NeedNode> roots;
     for (std::uint32_t unit = 0; unit < context.units.size(); ++unit) {
         roots.push_back(NeedNode{.kind = NeedKind::length_unit, .id = unit});
+        if (const auto owner = context.units[unit].owner) {
+            ++context.early.pending[owner->index];
+        }
     }
     require_needs(roots);
 }
@@ -120,6 +138,10 @@ void Walker::resolve_lengths() {
 // What the roots need and no one has typed yet is found first, and then typed a component at a
 // time, each after what it needs.
 void Walker::require_needs(std::span<const NeedNode> roots) {
+    // What was read before now was not read by the typing of a node, and is no need of one.
+    Context& context = context_;
+    context.early.types.clear();
+    context.early.defaults.clear();
     std::vector<NeedNode> nodes;
     std::map<NeedNode, std::uint32_t> numbers;
     const auto number_of = [&](NeedNode node) -> std::optional<std::uint32_t> {
@@ -142,6 +164,11 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
     for (std::size_t at = 0; at < nodes.size(); ++at) {
         needed.clear();
         needs_.arcs(nodes[at], needed);
+        // And what typing has shown that it needs.
+        for (auto found = learned_.get().lower_bound({nodes[at], NeedNode{}});
+             found != learned_.get().end() && found->first == nodes[at]; ++found) {
+            needed.push_back(found->second);
+        }
         std::vector<std::uint32_t> arcs;
         for (const NeedNode node : needed) {
             if (const std::optional<std::uint32_t> to = number_of(node)) {
@@ -179,6 +206,13 @@ void Walker::process_component(const Graph& graph, std::span<const std::uint32_t
         }
     }
     const bool broken = constant || length;
+    // A read of one of a cycle by another shows no need that is not known.
+    std::set<NeedNode> cycle;
+    if (cyclic) {
+        for (const std::uint32_t at : component) {
+            cycle.insert(nodes[at]);
+        }
+    }
     if (constant) {
         const SymbolId symbol{.index = constant->node.id};
         detail::report(context, constant->module, kNotConstant, constant->at,
@@ -201,6 +235,7 @@ void Walker::process_component(const Graph& graph, std::span<const std::uint32_t
                     site->annotation ? type_of_written(context, site->module, *site->annotation,
                                                        Placement::other)
                                      : of(TypeKind::error);
+                note_missed(nodes[at], cycle);
             }
         }
     }
@@ -213,12 +248,47 @@ void Walker::process_component(const Graph& graph, std::span<const std::uint32_t
                 continue;
             }
             if (kind == NeedKind::length_unit) {
-                resolve_unit(context, context.units[node.id]);
+                const LengthUnit& unit = context.units[node.id];
+                resolve_unit(context, unit);
+                note_missed(node, cycle);
+                if (unit.owner) {
+                    --context.early.pending[unit.owner->index];
+                }
             } else if (kind == NeedKind::constant) {
                 check_constant(SymbolId{.index = node.id}, !broken);
+                note_missed(node, cycle);
+                --context.early.pending[node.id];
             } else if (const auto site = default_site(context, SymbolId{.index = node.id})) {
                 check_field_default(site->module, site->member, site->value);
+                note_missed(node, cycle);
+                context.early.unchecked[node.id] = false;
             }
+        }
+    }
+    for (const std::uint32_t at : component) {
+        typed_.insert(nodes[at]);
+    }
+}
+
+void Walker::note_missed(NeedNode reader, const std::set<NeedNode>& cycle) {
+    Context& context = context_;
+    EarlyReads& early = context.early;
+    std::ranges::sort(early.types);
+    const auto repeated = std::ranges::unique(early.types);
+    early.types.erase(repeated.begin(), repeated.end());
+    std::vector<NeedNode> read;
+    for (const SymbolId symbol : early.types) {
+        needs_.typing(symbol, read);
+    }
+    for (const SymbolId symbol : early.defaults) {
+        read.push_back(NeedNode{.kind = NeedKind::field_default, .id = symbol.index});
+    }
+    early.types.clear();
+    early.defaults.clear();
+    for (const NeedNode node : read) {
+        // One that is typed already was not missed. A new arc each time: the tries come to an end.
+        if (!typed_.contains(node) && !cycle.contains(node)) {
+            missed_ = learned_.get().emplace(reader, node).second || missed_;
         }
     }
 }
@@ -240,7 +310,7 @@ void Walker::check_constant(SymbolId constant, bool evaluated) {
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
                  .kind = BodyKind::constant};
-    std::optional<TypeRef> declared = declared_type(context, constant);
+    std::optional<TypeRef> declared = context.declared.symbols[constant.index];  // its own
     if (site->annotation) {
         const TypeRef expected = declared.value_or(of(TypeKind::error));
         push(site->init, expected);
