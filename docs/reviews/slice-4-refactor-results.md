@@ -22,7 +22,7 @@ The pinned tidy pass is not run per step. It runs once, at the end (see [verific
 ### Step 0 · Frozen comparison
 
 - **Harness** — outside the checkout: a fixture generator, a runner that records the status and both streams of the driver and a field-wise snapshot of the library result (modules, symbols, uses, outcomes, deferrals, edges, signature rejection, diagnostics), and a comparer.
-- **Baseline** — `4261d7f`, both compilers, 0 warnings, 1,574 tests. One failure, `NexFrontendMeasure.WrapperPassesAPathWithSpaces`: this machine's PowerShell execution policy refuses to run scripts. It is environmental and the policy was not changed. Four skips: `CheckCommand.NonRegularFileIsNx0001` and three `PackageCommand` symbolic link tests (no privilege).
+- **Baseline** — `4261d7f`, both compilers, 0 warnings, 1,574 tests. One failure, `NexFrontendMeasure.WrapperPassesAPathWithSpaces`: this machine's PowerShell execution policy refuses to run scripts. It is environmental and the policy was not changed; see [the environmental failure](#the-environmental-failure). Four skips: `CheckCommand.NonRegularFileIsNx0001` and three `PackageCommand` symbolic link tests (no privilege).
 - **Frozen set** — 1,195 fixtures, 16,711 recorded results, and three fixtures of 100,000 files that are compared once.
 - **Stability** — a second baseline run: 0 differences. clang-cl against MSVC: 0 differences.
 - **Negative controls** — 23 altered copies (one per field class, two diagnostics swapped, one interface byte, one exit status): all detected, and 0 differences on the unaltered copy. Three controls first escaped because their patterns did not match the indented JSON. The patterns were fixed and the set rerun.
@@ -57,6 +57,27 @@ Each is accepted on B and G. The performance guard is reported under [measuremen
 | 14 · `975758a` | `N/{resolve.cpp,context.hpp}`, `U/names_{generic,diagnostic}_work.hpp`, `U/names_diagnostic_test.cpp` | `detail::run_stages` is the one order of the stages up to final ordering. New control `ACycleAndARejectedSignatureLeaveTheBodiesUnread`; the work counters are unchanged. `U/names_body_test.cpp` keeps its own replay on purpose: it observes the bodies of a package whose signature is rejected, which the runner never walks |
 | 15a · `0441df5` | `D/{source_input.hpp,source_input.cpp,check.hpp,check.cpp,package_load.hpp,package_load.cpp,CMakeLists.txt}`, `U/check_command_test.cpp` | The bounded read and its errors are below the command and the loader. The loader no longer includes `check.hpp`; one byte cap; the test seams are the same |
 | 15b · `d7d2ed9` | `D/{package_root.hpp,package_root.cpp,package_load.cpp,CMakeLists.txt}` | Finding the source root is apart from enumerating and reading it; same order and diagnostics |
+
+### The owner's rulings (steps 6 and 7, C7 to C9)
+
+The owner ruled on all seven open choices on 19 December 2026. The rulings are in [ADR 0011](../decisions/0011-names-and-modules.md). Each behaviour change is its own commit with a test that failed first.
+
+| Step · commit | Failing first | Behaviour change |
+|---|---|---|
+| 6 · C6 · `7df1d25` | `NamesBodies.TheThrowExceptionReachesOneCallAndNoFurther` | The `throw` exception covers the thrown path or one call of it, through parentheses. A member miss further in, as in `throw E.nope()()`, is now NX0301 |
+| 7 · C3, E2 · `7179b43` | The `nex_linked_*` cases of `tests/e2e/run_linked_dirs.cmake` | A linked folder anywhere in the default or configured source path is NX0003 at that component, with no line. A dangling component is NX0003 `source root does not exist`. Linked folders below the root are skipped by both standard libraries, so libstdc++ no longer enters a junction. A linked argument and linked files are read as before. The platform code is in `D/native_path_*`. It is not confinement: a link made during the walk is not guarded against |
+| C8, E1 · `125199c` | The new lint and runner controls | None in the driver. The corpus can expect NX0306 at a path alone: one error, that path, a null range, exit 1. Real case `fail/file_name_not_identifier`; 107 cases in 122 files. The pinned digest of the recovery fuzz test was recorded again, because the corpus is its input |
+| C9, E4b · `1fb9090` | `NamesBodies.AGenericParameterShadows…`, two tests | A generic parameter shadows a package type, import or built-in of its name in expressions, after locals, parameters and receiver fields. What was NX0301, or a lookup in the shadowed type, is now deferred |
+| C7, C9 E3, E4a, E4c · `8d57413` | Not a change: the new tests pin current behaviour | None. Built-in parameter types wait for slice 5 and modes for slice 8; interface values stay deferred until slice 5; array `impl`s stay outside the member namespace until slice 5, a temporary limitation |
+| Review of the above · `5f1b13e`, `ff40a14` | `PackageCommand.SourceRootNameThatNoDirectoryCanHaveDoesNotExist` | Restores NX0003 for `source = "a*b"` and the like, which `7179b43` had turned into NX0001. The walk now asks about links only for folders and `.nex` names; no test can make that query fail for another file |
+
+### The environmental failure
+
+`NexFrontendMeasure.WrapperPassesAPathWithSpaces` fails on the baseline and on every build since. The test is registered with `find_program(nex_powershell NAMES powershell pwsh)`, so it runs Windows PowerShell 5.1. On this machine every execution policy scope of that host is `Undefined`, which means `Restricted`, and it runs no script. PowerShell 7 here has `LocalMachine RemoteSigned`, and the same script with the same arguments under `pwsh` exits 0 and prints its summary. So the script and the harness work, and the test picks the stricter host. Nothing was changed: the registration is in `tests/unit/CMakeLists.txt`, which waits for slice 3, and the policy is a system setting. After the merge, `NAMES pwsh powershell` would make the test pass here.
+
+### Link coverage
+
+Junctions need no privilege, so the `nex_linked_*` and `nex_dangling_*` cases run on clang-cl, MSVC and MinGW GCC. They cover a linked default and configured root, a linked first and middle component, a linked argument, a link below the root, cycles, dangling links and a folder that cannot be listed. Symbolic links are **not** covered: creating one needs Developer Mode or elevation, neither is on, and neither WSL nor Docker is installed. The seven symbolic link unit tests skip, so directory and file symbolic links, on any library, and everything on Linux are unverified.
 
 ### Differential comparison
 
@@ -110,18 +131,9 @@ None. No optimization was tried: all of them wait for slice 3.
 
 ## Owner decisions
 
-Nothing below is implemented. Each example was reproduced on the refactored build at `d7d2ed9` unless it says otherwise.
+All seven choices are ruled and applied; see [the owner's rulings](#the-owners-rulings-steps-6-and-7-c7-to-c9).
 
-| Choice | Evidence | Recommended ruling |
-|---|---|---|
-| C6, step 6: how far the `throw` exception reaches | `fn f() { throw E.nope()() }`, `throw E.nope()`, `throw E.nope` and `throw (E.nope)()` all exit 0 with no diagnostic. The slice 4 plan says "`throw` with a path (or a call of a path)" | The one-call reading: the direct operand or one call of it, through parentheses. An inner miss of a longer chain is NX0301 |
-| C3 and E2, step 7: linked source folders | On Windows with `clang-cl`: a junction `src` to a folder outside is followed (NX0102 reported inside it). A junction below `src` is not entered, without a diagnostic. The package-manifest contract records that libstdc++ does enter it | Refuse a linked source root or `source` folder with a path-only NX0003; skip linked folders below it, junctions included, on every library; keep a linked argument and linked files. It needs a host that can create symbolic links before the symbolic link rows are claimed |
-| C8 and E1: NX0306 in the corpus | `src/my-file.nex` gives NX0306 with a path and no range, which the runner cannot expect | Yes, add the path-only form `expect: NX0306 <path>` with its negative controls. Test-only; the driver does not change |
-| C7 and E3: built-in signature data | The table stores no receiver mode, parameter mode or parameter type; no code would read one | Defer: amend the spec's sentence and add the data with the first reader (slice 5 types, slice 8 modes), where behaviour can test it. The cost is that two later slices edit one table |
-| C9, E4a: an interface as a value type | `fn f(i: I) { i.nope() }` passes | Keep the deferral until slice 5 decides whether an interface is a value type |
-| C9, E4b: a generic parameter and a package item of one name | `struct T {}` and `fn f<T>(x: T) { let y = T.nope }` gives NX0301 against the struct, although `T` in type position is the generic | The generic parameter shadows in expressions as it does in types. It changes output, so it needs its own failing test |
-| C9, E4c: duplicate methods of an array `impl` | `impl I for [u8; 4]` with `fn f() {}` twice passes | Align the spec with the reference and the plan (arrays exempt) until slice 5 defines concrete array identity |
-| Bounds and iteration | By reading the code only: package counts narrow to 32 bits, which needs more than 4 billion entries; an enumeration error is one NX0001 at the source root, whichever entry failed. No synthetic ID boundary or error double was built, because both need a new seam in the product | No change now. If wanted, decide the failure code first and add the seam with the checked narrowing |
+One hypothesis stays apart, with nothing changed. By reading the code only: package counts narrow to 32 bits, which needs more than 4 billion entries, and an enumeration error is one NX0001 at the source root, whichever entry failed. No synthetic ID boundary or error double was built, because each needs a new seam in the product. No limit and no diagnostic was added. If wanted, decide the failure code first and add the seam with the checked narrowing.
 
 ## Blocked until slice 3 is in `main`
 
