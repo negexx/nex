@@ -290,6 +290,12 @@ struct CyclePlaces {
 void report_cycle(Context& context, const CyclePlaces& places) {
     if (places.constant) {
         const SymbolId symbol{.index = places.constant->node.id};
+        // Another group can have said it. What this one adds is only that it is in a signature.
+        if (!context.said_cycles.insert(symbol.index).second) {
+            context.result.signatures_rejected =
+                context.result.signatures_rejected || places.holds_unit;
+            return;
+        }
         detail::report(context, places.constant->module, kNotConstant, places.constant->at,
                        std::format("`{}` is in a cycle of constants",
                                    names::symbol(context.resolution, symbol).name),

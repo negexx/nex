@@ -812,6 +812,44 @@ TEST(AnalysisConstants, ASkippedOperandUnderAComputedLengthIsNoCycle) {
         });
 }
 
+// One component of needs can hold two broken groups that would each say the same constant: it is
+// said once (R12). Two cycles of two constants are two.
+TEST(AnalysisConstants, AConstantOfTwoBrokenGroupsIsReportedOnce) {
+    const auto at_a = [](std::span<const std::string_view> lines) {
+        return one_in_main("NX0701", line_of(lines, "const a"));
+    };
+    expect_in_every_order({"struct A { v: usize = a.len }",
+                           "const a: [usize; A { }.v] = [T { f: [] }.f.len]",
+                           "struct T { f: [u8; a.len] }"},
+                          "", at_a);
+    expect_in_every_order({"struct A { v: usize = a.len }",
+                           "const a: [usize; A { }.v] = [T { f: [] }.f.len]",
+                           "struct T { f: [u8; a[0]] }"},
+                          "", at_a);
+    // A group of lengths and defaults alone borrows a constant that has its own group.
+    expect_in_every_order({"const c = c + T { f: [] }.f.len",
+                           "struct T { f: [u8; T { f: [] }.f.len + D { }.v] }",
+                           "struct D { v: usize = c }"},
+                          "", [](std::span<const std::string_view> lines) {
+                              return one_in_main("NX0701", line_of(lines, "const c"));
+                          });
+    // Here the constant is said first, by a group with no length, and the group of lengths that
+    // borrows it says nothing more. That one is in a signature, so no body is checked.
+    expect_rows({
+        {.source = "const c = c + b\n"
+                   "const b: usize = S { f: [] }.f.len\n"
+                   "struct S { f: [u8; S { f: [] }.f.len + c] }\n"
+                   "fn f() {\n    let x: u8 = 256\n}\n",
+         .code = "NX0701"},
+    });
+    expect_in_every_order({"const a: usize = a + b", "const b: usize = b"}, "",
+                          [](std::span<const std::string_view>) {
+                              return std::vector<Reported>{
+                                  {.code = "NX0701", .module = "main", .line = 1},
+                                  {.code = "NX0701", .module = "main", .line = 2}};
+                          });
+}
+
 // A constant index is a literal or the name of a const: a field of the same name is none.
 TEST(AnalysisConstants, AFieldIsNoConstantIndex) {
     expect_rows({
