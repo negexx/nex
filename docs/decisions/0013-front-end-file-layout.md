@@ -1,11 +1,11 @@
-# 0012. File layout of the front end
+# 0013. File layout of the front end
 
 - Status: proposed
 - Date: 2026-12-19
 
 ## Context
 
-Slice 3 left the parser in one `parser.cpp` of 3,132 lines and the tree in one `syntax.hpp` of 1,447 lines. The [refactor plan](../plans/slice-3-refactor.md) asked for separate responsibilities with no change of behaviour and no confirmed loss of speed, memory or stack. Number 0011 is taken by the decision on names and modules of slice 4.
+Slice 3 left the parser in one `parser.cpp` of 3,132 lines and the tree in one `syntax.hpp` of 1,447 lines. The [refactor plan](../plans/slice-3-refactor.md) asked for separate responsibilities with no change of behaviour and no confirmed loss of speed, memory or stack. Numbers 0011 (names and modules, slice 4) and 0012 (type checking, on the branch of slice 5) are taken.
 
 ## Decision
 
@@ -34,4 +34,5 @@ Unless a row says otherwise, it was measured against the original build (`666299
 - The headers under `detail/` of the parser must be included by `parser.cpp` alone. Nothing checks this; a second includer would get its own private copy of the parser.
 - Two `misc-anonymous-namespace-in-header` suppressions, six `IWYU pragma: keep` in `parser.cpp` and three `IWYU pragma: export` in `syntax.hpp` ([list](../contracts/cpp-style.md#nolint-in-use)).
 - clang-cl Release leaves 752 KiB of stack on the worst 256-level input, 8 KiB less than before: `parse_block_expression` is inlined into `parse_expression`. Accepted by the user; the other five presets are within one 4 KiB page of before.
+- Probable small losses in clang-cl lexing by the median, not confirmed by the pass rule: about 2.5% on the large valid input and 5% on inputs with many errors. GCC and MSVC show neither.
 - Revisit the one translation unit if link-time optimisation is adopted: it might remove the cost of separate files. Not measured.
