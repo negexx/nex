@@ -222,6 +222,7 @@ void check_clean_fixtures(Suite& suite, const fs::path& fixtures) {
         "covered a: 2 program(s)\n"
         "corpus_lint: ok (1 pass, 1 fail, 1 manifest entries)\n";
     check("covers-dup", kTwoPrograms);
+    check("path-only", kTwoPrograms);
     suite.check_cli("bom", {(fixtures / "bom").string(), (fixtures / "registry-bom.md").string()},
                     0, kTwoPrograms, "");
 }
@@ -263,6 +264,11 @@ void check_failing_fixtures(Suite& suite, const fs::path& fixtures) {
     check("header-lone-cr", {"pass/cr.nex:2: [bad-expect]"});
     check("bad-expect-forms",
           {"fail/dir/src/a.nex:1: [bad-expect]", "fail/path.nex:1: [bad-expect]"});
+    // Only NX0306 has no line, and it has no other form.
+    check("path-only-forms",
+          {"fail/another_code/src/a.nex:1: [bad-expect]",
+           "fail/missing_file/src/a.nex:1: [bad-path]", "fail/single.nex:1: [bad-expect]",
+           "fail/single_path.nex:1: [bad-expect]", "fail/with_a_line/src/a.nex:1: [bad-expect]"});
     check("bad-runs", {"pass/runs.nex:3: [bad-runs]"});
     check("bad-runs-forms", {"pass/nonnum.nex:3: [bad-runs]", "fail/runs.nex:3: [bad-runs]"});
     check("pass-not-ok", {"pass/diag.nex:1: [pass-not-ok]"});

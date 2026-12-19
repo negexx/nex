@@ -8,14 +8,15 @@
 // path ends with the suffix of NEX_DOUBLE_REPORT, one diagnostic:
 //   NEX_DOUBLE_REPORT  "<suffix>,<file>,<code>,<line>": the runs whose path ends with <suffix>
 //                      (empty: every run) give <code> at <line> of <path>/<file> (empty <file>:
-//                      of <path> itself) and exit 1. Any other run gives an empty document, exit 0.
+//                      of <path> itself; empty <line>: a null range) and exit 1. Any other run
+//                      gives an empty document, exit 0.
 // As the dump tool (one argument, a path), it prints a one-line tree header and exits 0.
 //
 // A mode makes one thing wrong. The checker mode applies to the runs whose path ends with
 // NEX_DOUBLE_ONLY (empty: all of them), the dump mode to every file:
 //   NEX_DOUBLE_MODE    severity-warning, severity-note, no-diagnostics, extra-diagnostic,
-//                      wrong-code, wrong-path, wrong-line, status-0, status-2, invalid-json,
-//                      empty-stdout, empty-object, stderr, nondeterministic.
+//                      wrong-code, wrong-path, wrong-line, with-range, status-0, status-2,
+//                      invalid-json, empty-stdout, empty-object, stderr, nondeterministic.
 //   NEX_DOUBLE_DUMP_MODE  empty-stdout, blank, unrelated, status-1, nondeterministic.
 //   NEX_DOUBLE_COUNTER a file that counts the runs, which both nondeterministic modes need: what
 //                      they print names the run.
@@ -93,16 +94,24 @@ struct Diagnostic {
     std::string severity = "error";
     std::string message = "the name is not declared";
     std::string path;
-    std::size_t line = 1;
+    std::optional<std::size_t> line = 1U;  // none for a path alone
 };
+
+[[nodiscard]] std::string rendered_range(std::optional<std::size_t> line) {
+    if (!line) {
+        return "null";
+    }
+    return std::format(R"({{"start": {{"offset": 0, "line": {}, "column": 1}}, )"
+                       R"("end": {{"offset": 1, "line": {}, "column": 2}}}})",
+                       *line, *line);
+}
 
 [[nodiscard]] std::string render(const Diagnostic& diagnostic) {
     return std::format(
         R"({{"code": "{}", "severity": "{}", "message": "{}", "location": {{"path": "{}", )"
-        R"("range": {{"start": {{"offset": 0, "line": {}, "column": 1}}, )"
-        R"("end": {{"offset": 1, "line": {}, "column": 2}}}}}}, "related": [], "help": null}})",
+        R"("range": {}}}, "related": [], "help": null}})",
         diagnostic.code, diagnostic.severity, diagnostic.message, json_escaped(diagnostic.path),
-        diagnostic.line, diagnostic.line);
+        rendered_range(diagnostic.line));
 }
 
 [[nodiscard]] std::string document(std::string_view diagnostics) {
@@ -147,12 +156,13 @@ struct Verdict {
         return verdict;
     }
     const std::string file = field(report, 1).value_or(std::string{});
-    const std::optional<std::size_t> line = line_number(field(report, 3).value_or("1"));
-    if (!line) {
+    const std::string written_line = field(report, 3).value_or("1");
+    const std::optional<std::size_t> line = line_number(written_line);
+    if (!written_line.empty() && !line) {
         return std::nullopt;
     }
     verdict.diagnostic.code = field(report, 2).value_or(std::string{});
-    verdict.diagnostic.line = *line;
+    verdict.diagnostic.line = line;
     if (!file.empty()) {
         verdict.diagnostic.path = std::format("{}/{}", path, file);
     }
@@ -189,7 +199,11 @@ struct Verdict {
         return render(diagnostic);
     }
     if (mode == "wrong-line") {
-        diagnostic.line += 1;
+        diagnostic.line = diagnostic.line.value_or(0U) + 1U;
+        return render(diagnostic);
+    }
+    if (mode == "with-range") {
+        diagnostic.line = 1U;
         return render(diagnostic);
     }
     return std::nullopt;

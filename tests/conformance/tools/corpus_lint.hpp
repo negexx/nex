@@ -40,6 +40,8 @@ inline constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
 inline constexpr std::string_view kCodePrefix = "NX";
 inline constexpr std::size_t kCodeDigits = 4;
 inline constexpr std::size_t kCodeWidth = kCodePrefix.size() + kCodeDigits;
+// The code of a file name that is no module path. It has no range, so no line is written for it.
+inline constexpr std::string_view kPathOnlyCode = "NX0306";
 
 // Code -> line of its first registry row.
 using Registry = std::map<std::string, std::size_t, std::less<>>;
@@ -92,10 +94,10 @@ struct Header {
 };
 
 struct Expect {
-    enum class Kind { ok, at_line, at_path };
+    enum class Kind { ok, at_line, at_path, path_only };
     Kind kind = Kind::ok;
     std::string_view code;
-    std::string_view path;  // at_path only
+    std::string_view path;  // at_path and path_only
     std::uint64_t line = 0;
 };
 
@@ -461,6 +463,13 @@ inline void parse_header_line(std::string_view file, std::size_t line, std::stri
         return std::nullopt;
     }
     const auto [target, number] = split_word(location);
+    // Only this code is written without a line, and it has no other form.
+    if (code == kPathOnlyCode) {
+        if (!number.empty() || target.empty() || target == "line" || target.contains(':')) {
+            return std::nullopt;
+        }
+        return Expect{.kind = Expect::Kind::path_only, .code = code, .path = target, .line = 0};
+    }
     if (target == "line") {
         return parse_number(number).transform([&](std::uint64_t line) {
             return Expect{.kind = Expect::Kind::at_line, .code = code, .path = {}, .line = line};
@@ -483,7 +492,7 @@ inline void check_location(const Case& program, const Expect& expect, std::size_
     const Source& header = program.sources.front();
     auto target = program.sources.begin();
     if (program.directory) {
-        if (expect.kind != Expect::Kind::at_path) {
+        if (expect.kind == Expect::Kind::at_line) {
             report.add(header.shown, header_line, "bad-expect",
                        "a directory case expects NXnnnn <path>:N");
             return;
@@ -499,7 +508,8 @@ inline void check_location(const Case& program, const Expect& expect, std::size_
                    "a single-file case expects NXnnnn line N");
         return;
     }
-    if (expect.line == 0 || expect.line > target->lines.size()) {
+    if (expect.kind != Expect::Kind::path_only &&
+        (expect.line == 0 || expect.line > target->lines.size())) {
         report.add(header.shown, header_line, "line-out-of-range",
                    std::format("line {} is outside 1 to {} in {}", expect.line,
                                target->lines.size(), target->shown));
@@ -512,7 +522,7 @@ inline void check_expect(const Case& program, const Directive& directive, const 
     const std::optional<Expect> parsed = parse_expect(directive.value);
     if (!parsed) {
         report.add(file, directive.line, "bad-expect",
-                   "expect must be ok, NXnnnn line N, or NXnnnn <path>:N");
+                   "expect must be ok, NXnnnn line N, NXnnnn <path>:N, or NX0306 <path>");
         return;
     }
     const Expect& expect = *parsed;
