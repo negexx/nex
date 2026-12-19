@@ -370,6 +370,9 @@ struct NeedGroup {
     bool broken{};
 };
 
+// What was read before it was typed, each with the node whose typing or evaluation read it.
+using Misses = std::vector<std::pair<NeedNode, NeedNode>>;
+
 // Tarjan's stacks over the graph of needs: the nodes in the order reached, which numbers them.
 struct NeedSearch {
     struct Reached {
@@ -470,24 +473,23 @@ private:
     // Notes that no constant and no default is typed yet.
     void await_constants();
     // Adds to missed what the reader read before it was typed, and needs for that.
-    void note_missed(NeedNode reader, const std::set<NeedNode>& cycle,
-                     std::vector<NeedNode>& missed);
+    void note_missed(NeedNode reader, const std::set<NeedNode>& cycle, Misses& missed);
     // Types and evaluates what the nodes need, and they, where no one has yet.
     void require_needs(std::span<const NeedNode> roots);
     // What the declarations and the typing so far say that the node needs.
     [[nodiscard]] std::vector<NeedArc> arcs_of(NeedNode node);
     // Types the component whose first node is at. False where it missed a need, which is then an
-    // arc of that node, and its nodes stay open.
+    // arc of the node that read it, and its nodes stay open.
     [[nodiscard]] bool type_component(NeedSearch& search, std::uint32_t at);
     // Types the groups of a component in their order, and then evaluates its constants.
-    [[nodiscard]] std::vector<NeedNode> process_component(std::span<const NeedGroup> groups);
+    [[nodiscard]] Misses process_component(std::span<const NeedGroup> groups);
     void evaluate_constants(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
-                            std::vector<NeedNode>& missed);
+                            Misses& missed);
     // Says whether the nodes are still to be typed, for the reads that are early.
     void set_pending(std::span<const NeedNode> members, bool pending);
     // Gives the constants of a cycle what their annotations say.
     void declare_broken(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
-                        std::vector<NeedNode>& missed);
+                        Misses& missed);
     // Types the node; evaluated says whether a constant is evaluated too.
     void type_node(NeedNode node, bool evaluated);
     // Undoes enough of what typing the nodes wrote that they can be typed again.

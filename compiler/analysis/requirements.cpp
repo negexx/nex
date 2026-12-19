@@ -226,6 +226,35 @@ void leave(NeedSearch& search) {
     }
 }
 
+// Gives each reader a hard arc to what it read early, where it has none, so that the order of the
+// component puts that first, and the first node of the component a soft one, so that the search
+// reaches it. False where every reader had its arc. Arcs are only added, and there are only so
+// many, so typing again ends.
+[[nodiscard]] bool learn_arcs(NeedSearch& search, std::uint32_t first, const Misses& missed) {
+    std::map<std::uint32_t, std::set<NeedNode>> hard;  // of each reader, by its number
+    bool added = false;
+    for (const auto& [reader, node] : missed) {
+        const std::uint32_t at = search.numbers.at(reader);
+        const auto [known, fresh] = hard.try_emplace(at);
+        if (fresh) {
+            for (const NeedArc& arc : search.reached[at].arcs) {
+                if (!arc.soft) {
+                    known->second.insert(arc.to);
+                }
+            }
+        }
+        if (!known->second.insert(node).second) {
+            continue;
+        }
+        search.reached[at].arcs.push_back(NeedArc{.to = node});
+        if (at != first) {
+            search.reached[first].arcs.push_back(NeedArc{.to = node, .soft = true});
+        }
+        added = true;
+    }
+    return added;
+}
+
 struct CyclePlaces {
     std::optional<CyclePlace> constant;
     std::optional<CyclePlace> length;
@@ -350,12 +379,12 @@ bool Walker::type_component(NeedSearch& search, std::uint32_t at) {
         members.push_back(search.nodes[*member]);
         arcs.push_back(&search.reached[*member].arcs);
     }
-    const std::vector<NeedNode> missed = process_component(typing_order(context_, members, arcs));
-    if (!missed.empty()) {
-        std::ranges::transform(missed, std::back_inserter(search.reached[at].arcs),
-                               [](NeedNode node) { return NeedArc{.to = node}; });
+    const Misses missed = process_component(typing_order(context_, members, arcs));
+    if (learn_arcs(search, at, missed)) {
+        missed_ = true;  // and the try is dropped, with all that it reported
         return false;
     }
+    typed_.insert(members.begin(), members.end());
     search.open.erase(first, search.open.end());
     return true;
 }
@@ -369,13 +398,14 @@ bool Walker::type_component(NeedSearch& search, std::uint32_t at) {
 //
 // Where the typing read what was not typed and is not of a broken group, it gives that, and what it
 // wrote is forgotten: the component is to be typed again.
-std::vector<NeedNode> Walker::process_component(std::span<const NeedGroup> groups) {
+Misses Walker::process_component(std::span<const NeedGroup> groups) {
     Context& context = context_;
     context.written.expressions.clear();
     context.written.types.clear();
     context.written.defaults.clear();
-    std::vector<NeedNode> missed;
+    Misses missed;
     std::vector<NeedNode> members;
+    std::vector<NeedNode> released;  // those that are typed, and no longer read early
     // A read of one of a cycle by another shows no need that is not known.
     std::set<NeedNode> cycle;
     for (const NeedGroup& group : groups) {
@@ -400,22 +430,28 @@ std::vector<NeedNode> Walker::process_component(std::span<const NeedGroup> group
             type_node(node, !group.broken);
             note_missed(node, cycle, missed);
         }
+        // A group that is not broken is one node: what comes after it reads it as typed.
+        if (!group.broken) {
+            set_pending(group.members, false);
+            released.insert(released.end(), group.members.begin(), group.members.end());
+        }
     }
     if (missed.empty()) {
+        const std::vector<NeedNode> broken{cycle.begin(), cycle.end()};
+        set_pending(broken, false);
+        released.insert(released.end(), broken.begin(), broken.end());
         evaluate_constants(members, cycle, missed);
     }
-    if (missed.empty()) {
-        typed_.insert(members.begin(), members.end());
-    } else {
+    if (!missed.empty()) {
+        set_pending(released, true);
         forget(members);
-        missed_ = true;  // and the try is dropped, with all that it reported
     }
     return missed;
 }
 
 // Each when it is first read, or else here, in diagnostic order.
 void Walker::evaluate_constants(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
-                                std::vector<NeedNode>& missed) {
+                                Misses& missed) {
     std::vector<CyclePlace> constants;
     for (const NeedNode node : members) {
         const std::optional<CyclePlace> place =
@@ -425,18 +461,14 @@ void Walker::evaluate_constants(std::span<const NeedNode> members, const std::se
         }
     }
     std::ranges::sort(constants, comes_before);
-    set_pending(members, false);
     for (const CyclePlace& constant : constants) {
         evaluator_.force(SymbolId{.index = constant.node.id});
         note_missed(constant.node, cycle, missed);
     }
-    if (!missed.empty()) {
-        set_pending(members, true);
-    }
 }
 
 void Walker::declare_broken(std::span<const NeedNode> members, const std::set<NeedNode>& cycle,
-                            std::vector<NeedNode>& missed) {
+                            Misses& missed) {
     Context& context = context_;
     // The others of the cycle see the annotations, and no type where there is none.
     for (const NeedNode node : members) {
@@ -512,7 +544,10 @@ void Walker::forget(std::span<const NeedNode> members) {
     }
     for (const NeedNode node : members) {
         if (node.kind == NeedKind::constant) {
-            context.declared.symbols[node.id].reset();
+            // The type that the annotation gives stays where it was typed apart.
+            if (!typed_.contains(NeedNode{.kind = NeedKind::constant_type, .id = node.id})) {
+                context.declared.symbols[node.id].reset();
+            }
             evaluator_.forget(SymbolId{.index = node.id});
         } else if (node.kind == NeedKind::constant_type &&
                    !typed_.contains(NeedNode{.kind = NeedKind::constant, .id = node.id})) {
@@ -522,8 +557,7 @@ void Walker::forget(std::span<const NeedNode> members) {
 }
 
 // What the reader read before it was typed it needs, unless the two are of one cycle.
-void Walker::note_missed(NeedNode reader, const std::set<NeedNode>& cycle,
-                         std::vector<NeedNode>& missed) {
+void Walker::note_missed(NeedNode reader, const std::set<NeedNode>& cycle, Misses& missed) {
     Context& context = context_;
     EarlyReads& early = context.early;
     std::ranges::sort(early.types);
@@ -553,7 +587,7 @@ void Walker::note_missed(NeedNode reader, const std::set<NeedNode>& cycle,
         // One that is typed already was not missed. The next try has the arc from the start.
         if (!typed_.contains(node) && !cycle.contains(node)) {
             learned_.get().emplace(reader, node);
-            missed.push_back(node);
+            missed.emplace_back(reader, node);
         }
     }
 }

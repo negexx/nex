@@ -694,6 +694,47 @@ TEST(AnalysisConstants, ASkippedOperandIsNoCycle) {
     expect_in_every_order({"const n = true || n"}, "", first);
 }
 
+// A length that reads a default which needs, through a constant that it does not evaluate, the
+// type that holds the length: they are one cycle of needs, and the length reads the default before
+// it is typed. Each time that is typed again, the reader comes after what it read.
+TEST(AnalysisConstants, ADefaultThatALengthReadsInItsOwnCycleOfNeedsIsTypedFirst) {
+    const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
+    expect_in_every_order({"struct T { f: [u8; A { }.v] }",
+                           "const m: bool = T { f: [] }.f.len == 0",
+                           "struct A { v: usize = B { flag: true || m, n: 0 }.n }",
+                           "struct B { flag: bool, n: usize }"},
+                          "comptime assert(m)\n", clean);
+    expect_in_every_order({"struct T { f: [u8; A { }.v + C { }.v] }",
+                           "const m: bool = T { f: [0, 0] }.f.len == 0",
+                           "struct A { v: usize = B { flag: true || m, n: 1 }.n }",
+                           "struct C { v: usize = B { flag: false && m, n: 1 }.n }",
+                           "struct B { flag: bool, n: usize }"},
+                          "comptime assert(!m)\n", clean);
+    // A default that reads another one, which the length does not read itself.
+    expect_in_every_order({"struct T { f: [u8; A { }.v] }",
+                           "const m: bool = T { f: [0, 0] }.f.len == 2",
+                           "struct A { v: usize = B { flag: true || m, n: C { }.v }.n }",
+                           "struct C { v: usize = B { flag: false && m, n: 2 }.n }",
+                           "struct B { flag: bool, n: usize }"},
+                          "comptime assert(m)\n", clean);
+    // A length of a payload, of an alias and of a signature.
+    expect_in_every_order({"enum E { c([u8; A { }.v]) }", "type S = [u8; A { }.v]",
+                           "const m: bool = W { e: E.c([]), s: [] }.n == 0",
+                           "struct A { v: usize = B { flag: true || m, n: 0 }.n }",
+                           "struct B { flag: bool, n: usize }"},
+                          "struct W { e: E, s: S, n: u8 = 0 }\n"
+                          "fn f(s: S, a: [u8; A { }.v]) {}\n"
+                          "comptime assert(m)\n",
+                          clean);
+    // One that is evaluated closes the cycle.
+    expect_in_every_order(
+        {"struct T { f: [u8; A { }.v] }", "const m: bool = T { f: [] }.f.len == 0",
+         "struct A { v: usize = B { flag: m, n: 0 }.n }", "struct B { flag: bool, n: usize }"},
+        "", [](std::span<const std::string_view> lines) {
+            return one_in_main("NX0701", line_of(lines, "const m"));
+        });
+}
+
 // A constant index is a literal or the name of a const: a field of the same name is none.
 TEST(AnalysisConstants, AFieldIsNoConstantIndex) {
     expect_rows({
