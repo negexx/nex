@@ -97,7 +97,7 @@ Each entry names the hypothesis, the accepted revision it is compared with, and 
 
 - First form, committed as `3b6e77c` to `614d6c8`: the class in `detail/parser.hpp`, shared state in `detail/parser_state.hpp`, six `parser_<area>.cpp` files. All 1154 tests passed on `clang-cl-debug`, both negative controls failed by name, output identical and counts equal on the three Release presets.
 - **Rejected.** clang-cl `valid1` confirmed slower than `6662994` (+4.8%) and than `S-localspan` (+2.9%) (`logs\S-split-valid1-rule.txt`). Measured later, its lowest remaining stack on clang-cl Release was 688 KiB against 760 (`logs\stack-at.txt`), so it failed the stack rule too.
-- The plan's fallback, `detail/parser_<area>.hpp` files included by `parser.cpp`, with the class still in a header with external linkage, was as slow on `valid1` (+5.0% and +3.5%), and so was every definition out of class in one `parser.cpp` (+5.1% and +3.5%). The class had been in an anonymous namespace: with it there again, in the headers, `valid1` was +0.8% to +1.0% against `6662994` and not higher than `S-localspan`.
+- The plan's fallback, `detail/parser_<area>.hpp` files included by `parser.cpp`, with the class still in a header with external linkage, was as slow on `valid1` (+5.0% against `6662994`, +3.5% against `S-localspan`), and so was every definition out of class in one `parser.cpp` (+5.1% and +3.5%). The class had been in an anonymous namespace: with it there again, in the headers, `valid1` was +0.8% to +1.0% against `6662994` and not higher than `S-localspan`.
 - Ruling: two `misc-anonymous-namespace-in-header` suppressions, in `detail/parser.hpp` and `detail/parser_state.hpp` — the user's decision on 18 December 2026, written into the plan — cost if wrong: two headers that must be included by `parser.cpp` alone, which nothing checks.
 - Ruling: clang-cl Release may keep 752 KiB of stack, 8 KiB under the original — the user's decision on 18 December 2026, written into the plan. `parse_expression` takes 432 bytes a level, not 400, because `parse_block_expression` is now inlined into it (unwind tables, `compare\frames.ps1`). `inline` on every definition, the area helpers in the private state, and the original definition order did not undo it. Cost if wrong: 8 KiB of 1 MiB.
 - **Accepted**: the one-unit layout with a private parser. All 1154 tests on six presets; output identical and counts equal as for the first form (the same definitions, checked again at the close). Negative controls on the moved files: without the `DepthSite::type` guard in `detail/parser_types.hpp` the scan reported "DepthSite::type has no DepthGuard construction" and the unguarded cycle from `parse_annotation`; without the suppression on `parse_block` in `detail/parser_statements.hpp` it reported "kSuppressedFunctions lists parse_block, which has no suppression in the source". Restored, 32 of 32.
@@ -118,3 +118,125 @@ Each entry names the hypothesis, the accepted revision it is compared with, and 
 - Most came from step 5: names moved to `detail/syntax_*.hpp`, which users reach through `syntax.hpp`. `syntax.hpp` now marks those three includes `IWYU pragma: export`, which states that it provides their names. `parser.cpp` includes `detail/parser_state.hpp` for the names it uses from it.
 - The six findings in `depth_inventory_test.cpp` are in the scan added in `e769f64`: the scanner's counters are a plain struct with a free function, and two long tests are split, one of them into a new test.
 - Ruling: `IWYU pragma: keep` on the six area includes of `parser.cpp`, with a comment that gives the reason — the user's approval on 18 December 2026, written into the plan — cost if wrong: an area include that stops being needed is no longer reported.
+- Full gates on `5669f48`, three jobs, one preset at a time (`compare\close-gates.ps1`, `logs\close-gates.txt`): configure, build, `ctest` and `format-check` pass on all six presets with no warnings; `tidy` passes on the four `clang-cl` and `msvc` presets. 1,155 tests; one skipped on those four, none on GCC.
+- Against `6662994`, without timings (`compare\close-untimed.ps1`, `logs\close-untimed.txt`): output identical on the three Release presets; counts equal (18 lines each, none unmatched); working set of the nine rows, ten alternating pairs, ranges overlap on all 27 (`logs\S-close-ws-*.txt`); lowest remaining stack in KiB 592/592, 760/752, 524/524, 600/600, 624/620, 608/608, in the preset order above.
+- Review of the branch, a fresh reader that built and ran nothing (`claude-sonnet-5-5`; the configured `codex` reviewer is not on `PATH`): no Critical finding and no behaviour change found in the moved parser bodies, the word table or the codecs.
+  - Fixed: the record's and the ADR's wording on what each rejected trial was compared with; comments that still named `parser.cpp`; `<ranges>` in `parser_statements.hpp`; three unused includes in `syntax.hpp`; a concept parameter that shadowed `Id`.
+  - Open: the three `IWYU pragma: export` in `syntax.hpp` are not among the amendments the user approved. Asked.
+- Ruling: `kWords` stays `constexpr`, with internal linkage, and `detail/lexer_words.hpp` now says that `lexer.cpp` alone includes it — `inline constexpr` was the confirmed slowdown of `S-words` — cost if wrong: a second includer that calls `classify_word` breaks the one-definition rule, which nothing checks.
+- Ruling: the node and declaration moves are not compared line by line again — step 5 and the close compare output and counts — cost if wrong: a change in a member that no input or test reaches.
+- Timings against `6662994` (`compare\close-timing.ps1`, `logs\S-close-timing-*.txt`): nine rows, lexing and parsing, ten alternating pairs, three Release presets, binaries built from `5669f48`. MSVC and GCC: no row higher with ranges apart. clang-cl: one row, `unlimited` lexing, +4.9% with ranges apart; in the second series +4.9% with ranges overlapping, so it is not confirmed. No row is a confirmed slowdown.
+- Probable loss, not confirmed: clang-cl lexes the two inputs with many errors 5% slower by the median (`unlimited` +4.9% twice, `capped` +4.8% once).
+- `valid100` and `nest` on clang-cl read +23% and +22% in the first series, with ranges overlapping and two clusters of times. Neither had to be repeated under the rule; both were, and read +2.4% and +2.6%, overlapping (`logs\S-close-repeat2-clang-cl-release.txt`). That series waited about 1 h 20 min in all for other builds.
+- Storage benchmark, ten alternations of 31 rounds (`logs\S-close-storage-*.txt`): no row of any preset or phase outside the spread.
+- After the review fixes: `parser.cpp` and `lexer.cpp` compile to identical instructions with the `clang-cl-release` flags at `5669f48` and in the tree (`compare\codecmp.ps1`), so the timings stand. The two negative controls of the depth scan fail by name and the restored tree passes 33 of 33 (`compare\close-controls.ps1`).
+- Full gates again, on the tree with the review fixes (`compare\close-gates.ps1`, `logs\close-gates-final.txt`): configure, build, `ctest` and `format-check` pass on all six presets with no warnings, `tidy` on the four `clang-cl` and `msvc` presets. 1,155 tests; one skipped on those four, none on GCC.
+- Not verified: output and counts were compared on the three Release presets, not on the debug ones; machine code after the fixes on clang-cl Release only; nothing checks that the detail headers are included by `parser.cpp` alone; timings are from one Windows machine; Linux was not built.
+
+## Outcome of the trials
+
+| Trial | Outcome |
+|---|---|
+| Separate the word table and classifier | Kept |
+| Separate the syntax tree types | Kept |
+| IDs as `Id<Tag>`, `LocalSpan` | Kept |
+| Depth scan over a list of parser files | Kept |
+| Parser areas in headers, private class, one translation unit | Kept |
+| L1: keyword lookup by length | Rejected |
+| L2: reserve the token vector | Rejected |
+| Line rules as their own class, three forms | Rejected |
+| Shared arena access, tried twice | Rejected |
+| Parser in six `.cpp` files, and two other layouts with a public class | Rejected |
+| M1: smaller `Token` | Rejected on paper |
+| M2: arenas grow by 1.5 | Rejected |
+| M3: free the tokens earlier | Skipped |
+
+## Before and after
+
+### Time and working set, before → after
+
+Medians of ten alternating pairs against `6662994`. `up` or `down` means the two ranges are apart; without it they overlap. Times in ms, working set in MiB.
+
+| Release | Input | Lex ms | Parse ms | Peak working set MiB |
+|---|---|---|---|---|
+| clang-cl | valid100 | 1435.241 → 1765.760 (+23.0%) | 2169.957 → 2681.409 (+23.6%) | 1234.861 → 1234.881 (+0.0%) |
+| clang-cl | valid1 | 14.374 → 14.304 (-0.5%) | 21.595 → 21.584 (-0.1%) | 16.541 → 16.521 (-0.1%) |
+| clang-cl | capped | 19.067 → 19.989 (+4.8%) | 35.953 → 36.628 (+1.9%) | 26.543 → 26.568 (+0.1%) |
+| clang-cl | unlimited | 19.136 → 20.075 (+4.9% up) | 76.179 → 77.157 (+1.3%) | 57.029 → 56.973 (-0.1%) |
+| clang-cl | arguments | 0.981 → 0.970 (-1.1%) | 1.904 → 1.876 (-1.5%) | 7.115 → 6.945 (-2.4%) |
+| clang-cl | nest | 1.969 → 2.402 (+22.0%) | 3.130 → 3.577 (+14.3%) | 7.129 → 6.918 (-3.0%) |
+| clang-cl | recovery | 0.651 → 0.645 (-0.8%) | 21.450 → 19.421 (-9.5%) | 5.582 → 5.598 (+0.3%) |
+| clang-cl | comment | 21.396 → 19.028 (-11.1%) | 21.376 → 18.974 (-11.2%) | 14.928 → 14.932 (+0.0%) |
+| clang-cl | string | 5.970 → 5.970 (+0.0%) | 5.937 → 5.935 (+0.0%) | 14.961 → 14.955 (+0.0%) |
+| msvc | valid100 | 1551.737 → 1546.982 (-0.3%) | 2495.236 → 2435.835 (-2.4%) | 1234.830 → 1234.768 (+0.0%) |
+| msvc | valid1 | 16.253 → 16.239 (-0.1%) | 25.543 → 25.504 (-0.2%) | 16.602 → 16.635 (+0.2%) |
+| msvc | capped | 24.514 → 24.416 (-0.4%) | 48.911 → 48.566 (-0.7%) | 26.598 → 26.568 (-0.1%) |
+| msvc | unlimited | 24.578 → 24.527 (-0.2%) | 91.712 → 91.613 (-0.1%) | 57.068 → 57.059 (+0.0%) |
+| msvc | arguments | 1.176 → 1.196 (+1.7%) | 2.397 → 2.433 (+1.5%) | 7.164 → 6.773 (-5.5%) |
+| msvc | nest | 2.316 → 2.316 (+0.0%) | 3.508 → 3.485 (-0.7%) | 7.070 → 6.922 (-2.1%) |
+| msvc | recovery | 0.708 → 0.718 (+1.3%) | 13.892 → 13.917 (+0.2%) | 5.686 → 5.682 (-0.1%) |
+| msvc | comment | 16.625 → 16.627 (+0.0%) | 16.595 → 16.601 (+0.0%) | 14.930 → 14.930 (+0.0%) |
+| msvc | string | 11.898 → 11.893 (+0.0%) | 11.860 → 11.857 (+0.0%) | 14.969 → 14.973 (+0.0%) |
+| gcc | valid100 | 1076.725 → 1068.773 (-0.7%) | 1968.240 → 1969.102 (+0.0%) | 1234.727 → 1234.750 (+0.0%) |
+| gcc | valid1 | 11.149 → 11.180 (+0.3%) | 19.965 → 20.026 (+0.3%) | 15.959 → 15.941 (-0.1%) |
+| gcc | capped | 16.987 → 17.064 (+0.5%) | 38.509 → 38.723 (+0.6%) | 26.439 → 26.369 (-0.3%) |
+| gcc | unlimited | 17.041 → 17.137 (+0.6%) | 71.802 → 73.071 (+1.8%) | 52.227 → 52.227 (+0.0%) |
+| gcc | arguments | 0.635 → 0.645 (+1.7%) | 1.821 → 1.831 (+0.5%) | 7.031 → 7.029 (+0.0%) |
+| gcc | nest | 1.470 → 1.500 (+2.1%) | 2.508 → 2.539 (+1.2%) | 7.434 → 7.434 (+0.0%) |
+| gcc | recovery | 0.406 → 0.415 (+2.1%) | 16.554 → 14.512 (-12.3%) | 5.742 → 5.742 (+0.0%) |
+| gcc | comment | 11.881 → 11.881 (+0.0%) | 11.852 → 11.852 (+0.0%) | 14.934 → 14.934 (+0.0%) |
+| gcc | string | 8.312 → 8.319 (+0.1%) | 8.296 → 8.294 (+0.0%) | 14.984 → 14.979 (+0.0%) |
+
+### Repeated rows: a second, independent series
+
+| Release | Input | Lex ms | Parse ms |
+|---|---|---|---|
+| clang-cl | unlimited | 19.198 → 20.146 (+4.9%) | 76.898 → 77.618 (+0.9%) |
+| clang-cl | valid100 | 1322.874 → 1354.492 (+2.4%) | 2033.588 → 2041.247 (+0.4%) |
+| clang-cl | nest | 2.984 → 3.063 (+2.6%) | 4.412 → 4.331 (-1.8%) |
+
+### Storage benchmark, total µs, before → after
+
+Ten alternations of 31 rounds. No row of any preset or phase was outside the spread.
+
+| Workload | clang-cl | msvc | gcc |
+|---|---|---|---|
+| single-name | 2281.8 → 2121.9 (-7.0%) | 5206.7 → 5200.6 (-0.1%) | 3995.1 → 3858.1 (-3.4%) |
+| repeated-path | 3149.3 → 2879.8 (-8.6%) | 6798.0 → 6776.5 (-0.3%) | 5060.5 → 5101.6 (0.8%) |
+| mixed | 3857.2 → 3599.1 (-6.7%) | 8300.1 → 8293.1 (-0.1%) | 6101.9 → 6046.4 (-0.9%) |
+| distinct-names | 2354.8 → 2174.1 (-7.7%) | 5363.3 → 5365.4 (0.0%) | 4009.2 → 3996.2 (-0.3%) |
+| import-lists | 5753.2 → 5444.6 (-5.4%) | 11898.0 → 11765.5 (-1.1%) | 7661.3 → 7709.6 (0.6%) |
+| nested-255 | 31.8 → 29.8 (-6.4%) | 68.2 → 68.4 (0.2%) | 49.5 → 48.5 (-1.9%) |
+| nested-255-repeated | 1480.5 → 1370.7 (-7.4%) | 3117.2 → 3117.4 (0.0%) | 2248.4 → 2208.1 (-1.8%) |
+| error-in-every-item | 2116.6 → 1963.4 (-7.2%) | 4949.9 → 4830.2 (-2.4%) | 3891.6 → 3772.7 (-3.1%) |
+
+### Lines per file of `compiler/frontend/`, before → after
+
+| File | Before | After |
+|---|---:|---:|
+| CMakeLists.txt | 6 | 6 |
+| detail/lexer_words.hpp | — | 75 |
+| detail/parser_expressions.hpp | — | 551 |
+| detail/parser_items.hpp | — | 576 |
+| detail/parser_members.hpp | — | 336 |
+| detail/parser_patterns.hpp | — | 192 |
+| detail/parser_state.hpp | — | 421 |
+| detail/parser_statements.hpp | — | 472 |
+| detail/parser_types.hpp | — | 129 |
+| detail/parser.hpp | — | 460 |
+| detail/syntax_declarations.hpp | — | 452 |
+| detail/syntax_ids.hpp | — | 104 |
+| detail/syntax_nodes.hpp | — | 395 |
+| diagnostic_list.hpp | 157 | 157 |
+| lexer.cpp | 970 | 910 |
+| lexer.hpp | 79 | 79 |
+| list_view.hpp | 157 | 157 |
+| parser_depth.hpp | 173 | 173 |
+| parser_recovery.cpp | 205 | 205 |
+| parser_recovery.hpp | 193 | 193 |
+| parser.cpp | 3132 | 305 |
+| parser.hpp | 78 | 78 |
+| syntax_codes.hpp | 19 | 19 |
+| syntax.hpp | 1447 | 487 |
+| token.hpp | 105 | 105 |
+| tree_storage.hpp | 155 | 155 |
