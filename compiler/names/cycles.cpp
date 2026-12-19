@@ -68,31 +68,34 @@ public:
     }
 
 private:
+    // A node that the search is in, with when it entered it.
     struct Call {
         std::uint32_t node{};
+        std::uint32_t order{};
         std::size_t next_arc{};
     };
 
     void enter(std::uint32_t node) {
         order_[node] = entered_;
         low_[node] = entered_;
-        ++entered_;
         open_.push_back(node);
-        calls_.push_back(Call{.node = node, .next_arc = 0});
+        calls_.push_back(Call{.node = node, .order = entered_, .next_arc = 0});
+        ++entered_;
     }
 
     void search(std::uint32_t root) {
         enter(root);
         while (!calls_.empty()) {
-            const auto [node, next_arc] = calls_.back();
+            const auto [node, order, next_arc] = calls_.back();
             if (next_arc < graph_.get()[node].size()) {
                 ++calls_.back().next_arc;
                 const std::uint32_t to = graph_.get()[node][next_arc].to;
-                if (!order_[to]) {
+                const std::optional<std::uint32_t> entered = order_[to];
+                if (!entered) {
                     enter(to);
                 } else if (!component_of_[to]) {
                     // Entered and in no component yet: it is still open.
-                    low_[node] = std::min(low_[node], *order_[to]);
+                    low_[node] = std::min(low_[node], *entered);
                 }
                 continue;
             }
@@ -101,7 +104,7 @@ private:
                 const std::uint32_t caller = calls_.back().node;
                 low_[caller] = std::min(low_[caller], low_[node]);
             }
-            if (low_[node] == *order_[node]) {
+            if (low_[node] == order) {
                 close(node);
             }
         }
@@ -111,13 +114,15 @@ private:
     void close(std::uint32_t root) {
         const auto index = static_cast<std::uint32_t>(components_.size());
         std::vector<std::uint32_t>& members = components_.emplace_back();
-        std::uint32_t member{};
-        do {
-            member = open_.back();
+        while (true) {
+            const std::uint32_t member = open_.back();
             open_.pop_back();
             component_of_[member] = index;
             members.push_back(member);
-        } while (member != root);
+            if (member == root) {
+                return;
+            }
+        }
     }
 
     std::reference_wrapper<const Graph> graph_;
@@ -163,14 +168,20 @@ struct CycleSearch {
 // Sets the distance of every module of the component of last: a breadth-first search against the
 // arcs.
 void measure(CycleSearch& search, std::uint32_t last) {
+    // A module to go on from, with its distance.
+    struct Queued {
+        std::uint32_t node{};
+        std::uint32_t distance{};
+    };
+
     search.distance[last] = 0U;
-    std::vector<std::uint32_t> queue{last};
+    std::vector<Queued> queue{Queued{.node = last, .distance = 0}};
     for (std::size_t at = 0; at < queue.size(); ++at) {
-        const std::uint32_t node = queue[at];
+        const auto [node, distance] = queue[at];
         for (const std::uint32_t from : search.importers[node]) {
             if (search.component_of[from] == search.component_of[last] && !search.distance[from]) {
-                search.distance[from] = *search.distance[node] + 1;
-                queue.push_back(from);
+                search.distance[from] = distance + 1;
+                queue.push_back(Queued{.node = from, .distance = distance + 1});
             }
         }
     }
