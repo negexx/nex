@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -424,4 +425,78 @@ TEST(NamesCollect, TheLimitKeepsTheFirstInSourceOrderNotTheFirstFound) {
     EXPECT_EQ(three.resolution.diagnostics.back().message, "1 further error was not reported");
 
     EXPECT_EQ(reported(check(modules, false, 0)), reported(check(modules)));
+}
+
+// ----- The members of a duplicate type are not collected -----
+
+namespace {
+
+// The count of symbols of that kind with that name.
+[[nodiscard]] std::size_t symbols_named(const Checked& checked, std::string_view name) {
+    return static_cast<std::size_t>(
+        std::ranges::count(checked.resolution.symbols, name, &nex::names::Symbol::name));
+}
+
+}  // namespace
+
+TEST(NamesCollect, TheMembersOfADuplicateTypeAreNotCollected) {
+    const Checked structs = check_one("struct S {}\n"
+                                      "struct S {\n"
+                                      "    x: u8\n"
+                                      "    x: u8\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    bad()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(structs), (Diagnostics{duplicate("main", 2), unresolved("main", 7)}));
+    EXPECT_FALSE(structs.resolution.signatures_rejected);
+    EXPECT_EQ(symbols_named(structs, "x"), 0U);
+
+    const Checked enums = check_one("enum E {\n"
+                                    "    a,\n"
+                                    "}\n"
+                                    "enum E {\n"
+                                    "    x,\n"
+                                    "    x,\n"
+                                    "}\n"
+                                    "fn f() {\n"
+                                    "    bad()\n"
+                                    "}\n");
+    EXPECT_EQ(reported(enums), (Diagnostics{duplicate("main", 4), unresolved("main", 9)}));
+    EXPECT_EQ(symbols_named(enums, "x"), 0U);
+
+    const Checked interfaces = check_one("interface I {\n"
+                                         "}\n"
+                                         "interface I {\n"
+                                         "    fn x()\n"
+                                         "    fn x()\n"
+                                         "}\n"
+                                         "fn f() {\n"
+                                         "    bad()\n"
+                                         "}\n");
+    EXPECT_EQ(reported(interfaces), (Diagnostics{duplicate("main", 3), unresolved("main", 8)}));
+    EXPECT_EQ(symbols_named(interfaces, "x"), 0U);
+}
+
+// The members of the retained type are checked as before: a repeated field rejects the signatures,
+// and the first holders and the dependency edges do not change.
+TEST(NamesCollect, TheRetainedTypeAndTheEdgesOfADuplicateAreUnchanged) {
+    const Checked retained = check_one("struct S {\n"
+                                       "    x: u8\n"
+                                       "    x: u8\n"
+                                       "}\n"
+                                       "struct S {}\n"
+                                       "fn f() {\n"
+                                       "    bad()\n"
+                                       "}\n");
+    EXPECT_EQ(reported(retained), (Diagnostics{duplicate("main", 3), duplicate("main", 5)}));
+    EXPECT_TRUE(retained.resolution.signatures_rejected);
+
+    const Checked imports = check({{.path = "a",
+                                    .text = "import b.{x}\n"
+                                            "import b.{x}\n"},
+                                   {.path = "b",
+                                    .text = "import a\n"
+                                            "pub const x = 1\n"}});
+    EXPECT_EQ(imports.resolution.edges.size(), 3U);
 }
