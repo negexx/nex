@@ -19,6 +19,7 @@
 #include "analysis/context.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/needs.hpp"
+#include "analysis/persistent_arrays.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/builtins.hpp"
@@ -218,7 +219,10 @@ enum class CallForm : std::uint8_t {
 // for each.
 struct GenericSignature {
     names::SymbolId symbol;
-    std::vector<TypeRef> own;        // the generic_param types that it declares, sorted
+    std::vector<TypeRef> own;  // the generic_param types that it declares, sorted
+    // By own: its place in the <...> of the declaration, which is its position in a state.
+    std::vector<std::uint32_t> index;
+    ArrayRef result_mask;            // a state of 1 at the positions of in_result, else 0
     std::vector<bool> generic;       // by parameter: its type mentions one of them
     std::vector<TypeRef> in_result;  // those that the result mentions
     // For each of in_result, the positions of the parameters that mention it: each set once.
@@ -233,39 +237,19 @@ struct GenericSignature {
 struct Bound {
     TypeRef type;
     bool tentative{};
+
+    friend auto operator<=>(const Bound&, const Bound&) = default;
 };
 
-using Bindings = std::map<TypeRef, Bound>;  // by generic_param type
-
-// Versions of the bindings of one signature, by the position of the parameter in
-// GenericSignature::own: a version shares all but one path with the one that it is made from.
-class BindingVersions {
-public:
-    // Version 0 has no binding. depth is the bit width of the greatest position.
-    [[nodiscard]] std::optional<Bound> find(std::uint32_t version, std::uint32_t position,
-                                            int depth) const;
-    [[nodiscard]] std::uint32_t insert(std::uint32_t version, std::uint32_t position, int depth,
-                                       Bound bound);
-
-private:
-    // Two children each. At the last level a child is a place in bounds_, counted from 1.
-    std::vector<std::array<std::uint32_t, 2>> nodes_{{}};
-    std::vector<Bound> bounds_;
-};
-
-// What an inference has bound at one step. It does not change, so what follows from it for a
-// parameter type or a value type is found once: a call costs no more for long types.
-struct BindingState {
-    std::uint32_t version{};  // of BindingVersions
-    std::uint32_t fixed{};    // the parameters that are bound to a known type
-    // What is bound of the parameters that the result mentions, one number for each sequence of
-    // bindings, 0 for none: states that bind the same there give one result.
-    std::uint32_t result{};
+// What a node of a binding state holds.
+struct Tally {
+    std::uint32_t fixed{};  // the parameters that are bound to a known type
+    bool failed{};          // one is bound to error
 };
 
 // The state after a value is matched against a parameter type, and whether it fits.
 struct Matched {
-    std::uint32_t state{};
+    ArrayRef state;
     bool fits{};
 };
 
@@ -278,7 +262,7 @@ struct Asked {
 // What the arguments that have a type of their own and the expected result give, found once for
 // each set of them: a call costs no more for long types.
 struct Solution {
-    std::uint32_t state{};                  // what they bind
+    ArrayRef state;                         // what they bind
     std::vector<std::uint32_t> mismatched;  // the positions of the arguments that do not fit
 };
 
@@ -303,8 +287,9 @@ struct Inference {
     std::vector<std::uint32_t> pending;  // those arguments, in the order they are typed
     std::size_t typed{};                 // of pending, those that are pushed
     std::optional<std::reference_wrapper<Solution>> solution;  // once the others are typed
-    std::uint32_t state{};                                     // of BindingState, as bound so far
-    Bindings added;     // to the state, by the match that is under way
+    // What is bound so far: by position of the parameter, 0 where it is unbound and else the number
+    // of its bound. Equal bindings are one state, whatever the function.
+    ArrayRef state;
     bool mismatched{};  // a pending argument does not fit
 };
 
@@ -675,10 +660,13 @@ private:
     // The source of a call of a generic function, where the arguments decide it.
     void generic_shape(Shape& shape, names::SymbolId function, names::ModuleId module,
                        std::span<const ExprId> arguments);
+    // The number of a bound in a state, from 1, and the bound that a number names; none for 0.
+    [[nodiscard]] std::uint32_t element_of(Bound bound);
+    [[nodiscard]] std::optional<Bound> bound_of(std::uint32_t element) const;
     [[nodiscard]] std::optional<Bound> bound_to(const Inference& inference,
                                                 TypeRef parameter) const;
-    // Gives the inference the state that holds what it has added.
-    void commit(Inference& inference);
+    // What the state holds, found once for each of its nodes. Iterative.
+    [[nodiscard]] Tally tally(ArrayRef state);
     // Binds the parameters that pattern mentions to what stands at their places in value. False
     // where value cannot be of pattern. error and handed_off go with every type.
     // site is where the argument stands, which decides whether a view may be formed from it.
@@ -862,16 +850,21 @@ private:
     std::map<TypeRef, std::vector<TypeRef>> mentioned_;
     std::map<names::SymbolId, std::optional<GenericSignature>> generics_;
     std::map<SolutionKey, Solution> solutions_;
-    BindingVersions versions_;
-    std::vector<BindingState> states_{{}};  // the first binds nothing
-    // By state, parameter, value and whether a view may be formed there.
-    std::map<std::tuple<std::uint32_t, TypeRef, TypeRef, ViewSite>, Matched> matched_;
-    std::map<std::pair<std::uint32_t, TypeRef>, Asked> asked_;          // by state and parameter
-    std::map<std::pair<std::uint32_t, TypeRef>, TypeRef> substituted_;  // as asked_
-    // BindingState::result, by the one before, a parameter and the type that it is bound to.
-    std::map<std::tuple<std::uint32_t, TypeRef, TypeRef>, std::uint32_t> result_states_;
-    // By function, its result as declared, Callee::substituted and BindingState::result.
-    std::map<std::tuple<names::SymbolId, TypeRef, bool, std::uint32_t>, TypeRef> results_;
+    PersistentArrays bindings_;  // the states of the inferences, and the masks of the signatures
+    std::vector<Bound> bounds_;  // by number, from 1
+    std::map<Bound, std::uint32_t> bound_numbers_;
+    std::vector<std::optional<Tally>> tallies_;  // by node of bindings_
+    // Equal bindings are one state whatever the function, so what is found for a state is kept by
+    // the function and Callee::substituted too. By function, substituted, state, parameter, value
+    // and whether a view may be formed there.
+    std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef, TypeRef, ViewSite>, Matched>
+        matched_;
+    // By function, substituted, state and parameter.
+    std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, Asked> asked_;
+    std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, TypeRef> substituted_;
+    // By function, its result as declared, substituted and what the state binds of the parameters
+    // that the result mentions: states that bind the same there give one result.
+    std::map<std::tuple<names::SymbolId, TypeRef, bool, ArrayRef>, TypeRef> results_;
     // The argument that some, ok or err holds, by the type and whether it is the last one. The
     // payload of a CaseUse views it.
     std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;
