@@ -42,7 +42,7 @@ It also holds the diagnostics, whether a signature was rejected, and the **hando
 | D2 | `error` and `handed_off` are compatible with every type and never cause a diagnostic. |
 | D3 | Integer constants are exact, so `18446744073709551615 + 1 - 1` is a `u64` value. A magnitude over 4,096 bits is NX0702: a limit of this compiler, accepted by the project owner on 18 December 2026. |
 | D4 | An array constant is kept as its elements and spreads and is never expanded. A length that does not fit 64 bits is NX0702. |
-| D5 | The match work limit is 100,000; one unit is one pattern row examined during specialization. `Options` can lower it for tests. |
+| D5 | The match work limit is 100,000; one unit is one row placed in a specialized matrix. `Options` can lower it for tests. |
 | D6 | A signature diagnostic is one in a place of decision D9 of [ADR 0011](0011-names-and-modules.md) (a parameter, result or `throws` type, a struct field or an enum payload), an alias target, or a containment or alias cycle. After one, no body, module constant or `comptime assert` is checked. |
 | D7 | A struct or enum type carries its type arguments, so `Pair<u8>` and `Pair<u32>` are different types. Whatever needs substitution is handed off. |
 | D8 | Spec R14: a written type has exactly the type arguments its name takes. Otherwise NX0401 at the written type, and the type is `error`. Every written type goes through one function. |
@@ -54,15 +54,15 @@ The search for a missing case is exponential on adversarial patterns. Past 100,0
 
 ### 6. Rulings made while building
 
-These are cases that the spec and the reference left open. Where one is a language rule, the [reference](../language/reference.md) now says it, labelled Draft.
+These are cases that the spec and the reference left open. The [reference](../language/reference.md) now says most of the language rules among them, labelled Draft. Some are recorded here only, such as the rulings on `E.bad()`, `.none()`, an `.ok` with no parentheses and `str(s)`.
 
 - **Containment through an alias (R8).** Aliases are transparent for containment. The declarations of a containment cycle are its structs and enums, so `type R = [S; 1]` with `struct S { x: R }` is reported at the field. "At the alias target" applies to alias cycles.
 - **A wrong return value for a generic `T`** is NX0504, as every wrong return value is.
 - **Cases that are no function.** `E.bad()`, `.none()` and `Option.none()` are NX0401, a call of something that is no function. For `Result<void, E>`, `.ok()` and an `.ok` with no parentheses are both accepted.
-- **View sites.** An unannotated `let` or `var` initializer is a site: `catch` fallbacks and `match` arms there may form a view, from static data or an owner, once the success value or an earlier typed arm has given the view type. `_ =`, assignment, `take` parameters, fields and payloads are not sites. So the order of arms matters there: `.some(_) => view, .none => owner` is accepted, and the reverse is NX0401.
+- **View sites.** A site is a place of the implicit conversion of an owner or a static array literal to a view. Range forms and calls form views anywhere. An unannotated `let` or `var` initializer is a site: `catch` fallbacks and `match` arms there may form a view, from static data or an owner, once the success value or an earlier typed arm has given the view type. `_ =`, assignment, `take` parameters, fields and payloads are not sites. So the order of arms matters there: `.some(_) => view, .none => owner` is accepted, and the reverse is NX0401.
 - **Results (R10).** Naming a result as a call argument handles it, even if a later argument returns, as in `two(r, g() catch { return })`. A value of a handed-off type that is bound to a declared `Result` binding carries the duty.
 - **Constant `&&` and `||`** short-circuit. The right operand is still typed and must be a constant form, but is not evaluated. A constant index outside an array is found by typing, so NX0406 applies in the skipped operand too.
-- **Literals and operands.** A literal array length over `u64` is NX0403. A negated literal is one value, so `-0` on an unsigned type is accepted. Operands of two different domains and a `for` bound that is no integer are NX0401. A call of a type that is no scalar, such as `str(s)`, is NX0401.
+- **Literals and operands.** A literal array length over `u64` is NX0403. A negated literal is one value, so `-0` on an unsigned type is accepted. An operand that the operator does not take, such as a `bool` in arithmetic or ordering or a `str`, is NX0404, and two operands that the operator takes but that differ are NX0401. A `for` bound that is no integer is NX0401. A call of a type that is no scalar, such as `str(s)`, is NX0401.
 - **Order of constants and lengths.** There is one need graph over constants, lengths and field defaults, built from the syntax and typed one strongly connected set at a time, needs first. Typing is the authority on what is needed. Where it reads something that is not typed yet, that becomes a need, what read it is typed again once it is, and the whole try is then dropped with all that it found. The next try has the need from the start. The first try that misses nothing is the result. A cycle of constants is one NX0701 at the initializer of its first constant in diagnostic order, and a cycle of lengths alone is one at its first length. A cycle of field defaults alone is no diagnostic until a constant reads it.
 - **Field defaults.** A default is always type-checked. It has to be a constant only where constant evaluation reads that field: `const d: S = S { }` is accepted when a default of `S` calls a function, and reading that field of `d` in a constant is NX0701. An overflow in a default that no constant reads is not reported.
 - **`comptime assert`** of a condition that is not `bool` is NX0404.
@@ -81,4 +81,5 @@ Known gaps of this version:
 
 - A member access on a second result held by one `var`, assigned after the first was reported, is reported at the `var` and not at the member, which departs from R11.
 - A `const` whose value holds a default that is not constant is accepted while no constant reads that field.
+- `nex check` accepts a `ViewMut<T>` formed from a literal, as it accepts one formed from a `View<T>` or `str`. Slice 8 must report each as NX0207.
 - Generic calls that differ in a typed argument's type, and constant expressions with many needs that typing alone finds, cost quadratic time. Both are in the [backlog](../backlog.md).

@@ -112,7 +112,7 @@ A long line is shown through a window: the 80 cells before the range, the range,
 
 ## `nex check`
 
-`nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>` checks a file or a package: its syntax and its names.
+`nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>` checks a file or a package: its syntax, names, types, result handling and required constants.
 
 | `<path>` | Meaning |
 |---|---|
