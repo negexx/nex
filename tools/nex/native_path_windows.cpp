@@ -24,6 +24,7 @@
 #include <winnt.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -43,10 +44,14 @@ namespace {
     return std::error_code{static_cast<int>(GetLastError()), std::system_category()};
 }
 
-// Whether an error of a query means that the path names nothing.
+// Whether an error of a query means that the path names nothing: the errors that the status query
+// of the MSVC library reads as "not found", a name that Windows cannot have among them.
 [[nodiscard]] bool names_nothing(const std::error_code& error) noexcept {
-    return std::cmp_equal(error.value(), ERROR_FILE_NOT_FOUND) ||
-           std::cmp_equal(error.value(), ERROR_PATH_NOT_FOUND);
+    constexpr std::array<DWORD, 7> kNothing{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_BAD_NETPATH,    ERROR_INVALID_NAME,
+        ERROR_BAD_PATHNAME,   ERROR_DIRECTORY,      ERROR_NETNAME_DELETED};
+    return std::ranges::any_of(
+        kNothing, [&error](DWORD code) { return std::cmp_equal(error.value(), code); });
 }
 
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;

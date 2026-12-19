@@ -61,6 +61,13 @@ sources_under(const fs::path& root) {
     // The iterator advances with increment, because ++ throws.
     for (fs::recursive_directory_iterator entry{root, error};
          !error && entry != fs::recursive_directory_iterator{}; entry.increment(error)) {
+        std::string relative = utf8_path_text(entry->path().lexically_relative(root));
+        // Only a directory and a file named like a source file matter, so nothing is asked about
+        // the rest, and no failure to ask can end the walk.
+        std::error_code unknown;
+        if (!relative.ends_with(kSourceExtension) && !entry->is_directory(unknown) && !unknown) {
+            continue;
+        }
         const std::expected<bool, std::error_code> link = is_link(entry->path());
         if (!link) {
             return std::unexpected(link.error());
@@ -69,7 +76,6 @@ sources_under(const fs::path& root) {
         if (*link) {
             entry.disable_recursion_pending();
         }
-        std::string relative = utf8_path_text(entry->path().lexically_relative(root));
         if (is_source_entry(*entry, relative, *link)) {
             sources.push_back(SourceEntry{.relative = std::move(relative), .file = entry->path()});
         }

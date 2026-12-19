@@ -189,6 +189,21 @@ TEST(PackageCommand, MissingSourceRootIsNx0003AtItsPath) {
     EXPECT_TRUE(result.out.contains("source root does not exist")) << result.out;
 }
 
+// Windows refuses these names outright, where POSIX just has no such directory. Either way there is
+// no source root.
+TEST(PackageCommand, SourceRootNameThatNoDirectoryCanHaveDoesNotExist) {
+    for (const std::string_view source : {"a*b", "a?b", "a<b", "x/a|b"}) {
+        const Package package;
+        package.put("nex.toml",
+                    std::format("[package]\nname = \"records\"\nsource = \"{}\"\n", source));
+
+        const nex::CheckRun result = check(package);
+        EXPECT_TRUE(result.out.contains("NX0003")) << source << "\n" << result.out;
+        EXPECT_TRUE(result.out.contains("source root does not exist")) << source << "\n"
+                                                                       << result.out;
+    }
+}
+
 TEST(PackageCommand, SourceRootThatIsAFileSaysItIsNotADirectory) {
     const Package package;
     package.put("nex.toml", "[package]\nname = \"records\"\nsource = \"code\"\n");
@@ -331,7 +346,7 @@ TEST(PackageCommand, ASymlinkToASourceFileIsRead) {
 }
 
 // The e2e tests nex_dangling_* check the same two with a directory junction, which needs no
-// privilege on Windows. They are registered for the MSVC library only.
+// privilege on Windows. They are registered for Windows.
 TEST(PackageCommand, DanglingManifestLinkIsNx0003AtItsPath) {
     const Package package;
     package.put("src/a.nex", "const a = 1\n");
