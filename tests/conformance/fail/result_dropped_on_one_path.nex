@@ -1,0 +1,14 @@
+//! expect: NX0501 line 10
+//! covers: rule.result-every-path
+// Reference: Discarded results (r is not handled when keep is false).
+
+enum SaveError { full }
+
+fn save() throws(SaveError) {}
+
+fn run(keep: bool) {
+    let r = save()
+    if keep {
+        _ = r
+    }
+}

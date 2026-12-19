@@ -1,0 +1,12 @@
+//! expect: NX0401 line 7
+//! covers: rule.self-containment
+// Reference: Nominal type identity (a struct cannot hold itself by value).
+
+struct Node {
+    value: u64,
+    next: Option<Node>,
+}
+
+fn value_of(node: Node) -> u64 {
+    return node.value
+}

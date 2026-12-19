@@ -325,8 +325,15 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
     if (kind == TypeKind::error) {
         return std::unexpected{type};
     }
+    // What a handoff points at: the case, and the type parameter before it where the path goes
+    // through one.
+    const bool through_parameter =
+        deferred_reason(segments.front()) == names::DeferReason::generic_type;
+    const Span at = through_parameter
+                        ? Span{.file = name.file, .begin = segments.front().begin, .end = name.end}
+                        : name;
     if (kind == TypeKind::handed_off || kind == TypeKind::generic_param) {
-        hand_off(name, HandoffReason::generic_literal);
+        hand_off(at, HandoffReason::generic_literal);
         return std::unexpected{of(TypeKind::handed_off)};
     }
     if (!has_cases(kind)) {
@@ -350,7 +357,7 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
             }
             return std::unexpected{of(TypeKind::error)};
         }
-        hand_off(name, HandoffReason::generic_member);
+        hand_off(at, HandoffReason::generic_member);
         return std::unexpected{of(TypeKind::handed_off)};
     }
     const names::Symbol& named = names::symbol(context.resolution, *symbol);

@@ -167,6 +167,20 @@ using names::SymbolKind;
     if (!fits) {
         report(context, module, kBadConversion, at, "the array length does not fit `usize`",
                placement);
+        return std::nullopt;
+    }
+    // No walk types a literal length, so its type is recorded here, with that of its parentheses.
+    const ExprInfo typed{.type = context.result.types.of(TypeKind::usize),
+                         .converted = std::nullopt};
+    std::vector<std::optional<ExprInfo>>& expressions =
+        context.result.modules[module.index].expressions;
+    for (ExprId at_level = length;;) {
+        expressions[at_level.index] = typed;
+        const auto* parenthesized = std::get_if<Paren>(&syntax.expr(at_level).data);
+        if (parenthesized == nullptr) {
+            break;
+        }
+        at_level = parenthesized->inner;
     }
     return fits;
 }

@@ -84,6 +84,16 @@ add_executable(analysis_constants_test analysis_constants_test.cpp)
 target_link_libraries(analysis_constants_test PRIVATE nex_analysis nex_options GTest::gtest_main)
 gtest_discover_tests(analysis_constants_test PROPERTIES LABELS slow TIMEOUT 60)
 
+# The closure of the tables, their determinism (slice 5, task 13). The corpus is read as the
+# driver reads it, so it links nex_cli for the package loader.
+nex_add_analysis_test(analysis_closure_test analysis_closure_test.cpp)
+target_link_libraries(analysis_closure_test PRIVATE nex_cli nex_syntax_test_support)
+# Chains of 100,000 declarations, and a chain of 100,000 ifs, so it is slow. It is registered by
+# hand to have a time limit: following a chain again for every element would take far longer.
+add_executable(analysis_depth_test analysis_depth_test.cpp)
+target_link_libraries(analysis_depth_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)
 nex_add_names_test(module_path_test module_path_test.cpp)

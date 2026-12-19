@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -223,6 +224,38 @@ TEST(AnalysisDeclarations, DiagnosticsAreInModuleOrder) {
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               (std::vector<Reported>{{.code = "NX0401", .module = "a", .line = 2},
                                      {.code = "NX0401", .module = "b", .line = 1}}));
+}
+
+TEST(AnalysisDeclarations, AnIdOfAnotherModuleIsNotTheIdThatAFunctionTakes) {
+    const Typed typed =
+        type_check({{.path = "users",
+                     .text = "pub struct UserId { pub value: u64 }\n"
+                             "pub fn find(id: UserId) -> u64 { return id.value }\n"},
+                    {.path = "orders", .text = "pub struct OrderId { pub value: u64 }\n"},
+                    {.path = "main",
+                     .text = "import users.{UserId, find}\n"
+                             "import orders.{OrderId}\n"
+                             "fn lookup() -> u64 {\n"
+                             "    _ = find(UserId { value: 1 })\n"
+                             "    return find(OrderId { value: 7 })\n"
+                             "}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 5}}));
+}
+
+TEST(AnalysisDeclarations, ALiteralPastU8IsNX0403WhereverAU8IsExpected) {
+    for (const std::string_view statement :
+         {"let x: u8 = 300", "take(300)", "let x = S { a: 300 }", "return 300"}) {
+        SCOPED_TRACE(statement);
+        EXPECT_EQ(type_errors(std::format("struct S {{ a: u8 }}\n"
+                                          "fn take(a: u8) {{}}\n"
+                                          "fn f() -> u8 {{\n"
+                                          "    {}\n"
+                                          "    return 255\n"
+                                          "}}\n",
+                                          statement)),
+                  (std::vector<Reported>{{.code = "NX0403", .module = "main", .line = 4}}));
+    }
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

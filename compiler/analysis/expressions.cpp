@@ -330,7 +330,10 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
                                spelling(context, segments.front())));
             return of(TypeKind::error);
         }
-        hand_off(segment_at(segments, 1), HandoffReason::generic_member);
+        // The handoff is at the parameter and its member: slice 6 needs both.
+        const Span member = segment_at(segments, 1);
+        hand_off(Span{.file = member.file, .begin = segments.front().begin, .end = member.end},
+                 HandoffReason::generic_member);
         return of(TypeKind::handed_off);
     }
     std::optional<names::SymbolId> before;

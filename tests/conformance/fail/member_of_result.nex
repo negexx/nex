@@ -1,0 +1,13 @@
+//! expect: NX0501 line 12
+//! covers: rule.result-member
+// Reference: Discarded results (a Result has no members, so len needs a ? or a match first).
+
+enum ReadError { empty }
+
+fn read(input: View<u8>) -> View<u8> throws(ReadError) {
+    return input
+}
+
+fn size(input: View<u8>) -> usize {
+    return read(input).len
+}
