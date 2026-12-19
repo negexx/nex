@@ -873,9 +873,9 @@ private:
     std::map<std::tuple<std::uint32_t, TypeRef, TypeRef>, std::uint32_t> result_states_;
     // By function, its result as declared, Callee::substituted and BindingState::result.
     std::map<std::tuple<names::SymbolId, TypeRef, bool, std::uint32_t>, TypeRef> results_;
-    std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;              // of goes_with
-    std::map<TypeRef, bool> copy_;                                      // of is_copy
-    TypedParts typed_parts_;                                            // of typed_as
+    std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
+    std::map<TypeRef, bool> copy_;                          // of is_copy
+    TypedParts typed_parts_;                                // of typed_as
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;

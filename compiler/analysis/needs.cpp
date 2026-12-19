@@ -414,10 +414,10 @@ void Needs::unit_arcs(SymbolId owner, std::vector<NeedArc>& out) const {
     if (found == units_.end()) {
         return;
     }
-    out.push_back(NeedArc{
-        .to = found->second.size() == 1
-                  ? NeedNode{.kind = NeedKind::length_unit, .id = found->second.front()}
-                  : NeedNode{.kind = NeedKind::unit_group, .id = owner.index}});
+    out.push_back(
+        NeedArc{.to = found->second.size() == 1
+                          ? NeedNode{.kind = NeedKind::length_unit, .id = found->second.front()}
+                          : NeedNode{.kind = NeedKind::unit_group, .id = owner.index}});
 }
 
 Needs::FormId Needs::walk(ModuleId module, ExprId root, FormId expected,

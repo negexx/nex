@@ -243,12 +243,11 @@ TEST(AnalysisScaling, ManyCallsInDefaultsOfAFunctionWithManyEvaluatedLengths) {
     for (std::size_t at = 0; at < kSize; ++at) {
         std::format_to(std::back_inserter(fields), "{}x{}: u8 = f()", at == 0 ? "" : ", ", at);
     }
-    const Typed typed = type_check(
-        {{.path = "main",
-          .text = std::format("const k: usize = 1\n"
-                              "fn f({}) -> u8 {{ return 1 }}\n"
-                              "struct S {{ {} }}\n",
-                              numbered("p", ": [u8; k]"), fields)}});
+    const Typed typed = type_check({{.path = "main",
+                                     .text = std::format("const k: usize = 1\n"
+                                                         "fn f({}) -> u8 {{ return 1 }}\n"
+                                                         "struct S {{ {} }}\n",
+                                                         numbered("p", ": [u8; k]"), fields)}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
@@ -263,8 +262,8 @@ TEST(AnalysisScaling, ManyCallsInDefaultsOfACaseWithManyEvaluatedLengths) {
     }
     const Typed typed = type_check(
         {{.path = "main",
-          .text = std::format("const k: usize = 1\nenum E {{ c({}) }}\nstruct S {{ {} }}\n", payload,
-                              fields)}});
+          .text = std::format("const k: usize = 1\nenum E {{ c({}) }}\nstruct S {{ {} }}\n",
+                              payload, fields)}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
@@ -316,7 +315,8 @@ TEST(AnalysisScaling, ManyIndexesIntoALongChainOfSpreadsThatGrowsAtTheFront) {
     std::string asserts;
     for (std::size_t at = 1; at < kSize; ++at) {
         std::format_to(std::back_inserter(constants),
-                       "const a{0}: [usize; {1}] = [{0}, ..two, ..a{2}]\n", at, (3 * at) + 1, at - 1);
+                       "const a{0}: [usize; {1}] = [{0}, ..two, ..a{2}]\n", at, (3 * at) + 1,
+                       at - 1);
         std::format_to(std::back_inserter(asserts), "comptime assert(a{}[{}] == {})\n", kSize - 1,
                        3 * (kSize - 1 - at), at);
     }

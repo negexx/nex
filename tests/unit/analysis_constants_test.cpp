@@ -464,9 +464,10 @@ TEST(AnalysisConstants, EveryElementThroughManySpreadsIsTheOneThatWasSpread) {
     for (std::size_t at = 1; at < arrays.size(); ++at) {
         const std::size_t size = arrays[at].size();
         for (std::size_t index = 0; index < size; ++index) {
-            std::format_to(std::back_inserter(text),
-                           "comptime assert(a{0}[{1}] == {2})\ncomptime assert(a{0}[^{3}] == {2})\n",
-                           at, index, arrays[at][index], size - index);
+            std::format_to(
+                std::back_inserter(text),
+                "comptime assert(a{0}[{1}] == {2})\ncomptime assert(a{0}[^{3}] == {2})\n", at,
+                index, arrays[at][index], size - index);
         }
     }
     EXPECT_EQ(type_errors(text), std::vector<Reported>{});

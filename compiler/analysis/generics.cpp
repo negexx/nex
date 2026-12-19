@@ -245,9 +245,8 @@ void Walker::commit(Inference& inference) {
         next.version = versions_.insert(next.version, position, depth, bound);
         if (std::ranges::binary_search(in_result, parameter)) {
             const auto number = static_cast<std::uint32_t>(result_states_.size() + 1);
-            next.result =
-                result_states_.try_emplace({next.result, parameter, bound.type}, number)
-                    .first->second;
+            next.result = result_states_.try_emplace({next.result, parameter, bound.type}, number)
+                              .first->second;
         }
     }
     inference.added.clear();

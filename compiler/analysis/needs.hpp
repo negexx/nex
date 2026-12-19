@@ -238,7 +238,7 @@ private:
     std::vector<Form> forms_{Form{}};
     std::map<std::pair<std::uint32_t, std::uint32_t>, FormId> written_;  // by module and TypeId
     std::map<names::SymbolId, FormId> constants_;
-    std::set<names::SymbolId> open_;                         // constants whose form is being found
+    std::set<names::SymbolId> open_;  // constants whose form is being found
     std::map<names::SymbolId, Defaults> defaults_;
 
     bool declarations_indexed_{};
