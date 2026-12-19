@@ -231,6 +231,8 @@ void walk_item(Context& context, BodyFacts& facts, ModuleId module, DeclId id) {
 void resolve_signature_lengths(Context& context) {
     set_declared_types(context);
     std::vector<BodyFacts> facts = empty_facts(context);
+    context.tables->constant_order = constant_order(context);
+    infer_constant_types(context, context.tables->constant_order, facts);
     for (const PendingLength& pending : pending_lengths(context)) {
         BodyWalker walker{
             context,
@@ -242,9 +244,7 @@ void resolve_signature_lengths(Context& context) {
 
 void resolve_bodies(Context& context) {
     std::vector<BodyFacts> facts = empty_facts(context);
-    const std::vector<std::pair<ModuleId, DeclId>> order = constant_order(context);
-    infer_constant_types(context, order, facts);
-    for (const auto& [module, id] : order) {
+    for (const auto& [module, id] : context.tables->constant_order) {
         walk_constant(context, facts, module, id);
     }
     const auto count = static_cast<std::uint32_t>(context.result.modules.size());

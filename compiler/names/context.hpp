@@ -87,6 +87,8 @@ struct Tables {
     std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
     std::vector<TypeScope> length_scopes;        // the generics of the pending lengths
     GenericScopes generic_scopes;                // the frames that every TypeScope names
+    // Stage 6 finds it, so that the lengths see the types of the constants, and stage 7 walks it.
+    std::vector<std::pair<ModuleId, DeclId>> constant_order;
     // The report that holds each missing name of a module, by its index in Context::reports.
     std::map<std::pair<ModuleId, Missing>, std::size_t> missing_reports;
     // The module paths that the missing names view: a path is joined from its segments.
