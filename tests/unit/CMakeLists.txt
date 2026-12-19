@@ -17,6 +17,10 @@ target_link_libraries(json_render_test PRIVATE nlohmann_json::nlohmann_json
 nex_add_unit_test(check_command_test check_command_test.cpp)
 target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json
     nlohmann_json_schema_validator::validator)
+# nex check on a package directory (slice 4, task 8). It shares temp_directory.hpp with
+# check_command_test.
+nex_add_unit_test(package_command_test package_command_test.cpp)
+target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
 
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
 # parse_fixture.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
@@ -29,6 +33,34 @@ function(nex_add_frontend_test name)
     target_link_libraries(${name} PRIVATE nex_frontend nex_options GTest::gtest_main)
     gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
+
+# Names tests link nex_names, which brings in the front end. Labels as for the front end tests.
+function(nex_add_names_test name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE nex_names nex_options GTest::gtest_main)
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
+endfunction()
+
+# Identifiers, module paths and the manifest (slice 4, task 1).
+nex_add_names_test(manifest_test manifest_test.cpp)
+nex_add_names_test(module_path_test module_path_test.cpp)
+# The built-in table and declaration collection (slice 4, task 2). They share names_fixture.hpp.
+nex_add_names_test(names_builtins_test names_builtins_test.cpp)
+nex_add_names_test(names_collect_test names_collect_test.cpp)
+# Imports, re-exports and import cycles (slice 4, task 3). The depth tests build 100,000 modules, so
+# they are slow.
+nex_add_names_test(names_import_test names_import_test.cpp)
+set(nex_frontend_test_labels slow)
+nex_add_names_test(names_import_depth_test names_import_depth_test.cpp)
+unset(nex_frontend_test_labels)
+# Signatures, types, impls, attributes and the rejected-signature gate (slice 4, task 4). The depth
+# test follows chains of 100,000 aliases, so it is slow.
+nex_add_names_test(names_signature_test names_signature_test.cpp)
+# It is registered by hand to have a time limit: following each chain again for every impl would
+# take far longer.
+add_executable(names_signature_depth_test names_signature_depth_test.cpp)
+target_link_libraries(names_signature_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_signature_depth_test PROPERTIES LABELS slow TIMEOUT 300)
 
 nex_add_frontend_test(lexer_test lexer_test.cpp)
 nex_add_frontend_test(parser_test parser_test.cpp)
@@ -242,3 +274,41 @@ add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
         "-DINPUT=--check;${nex_lexer_extra_word}" -DEXPECT_EXIT=1
         "-DEXPECT_ERROR=lexer_words.hpp has a word that the copy lacks: zzz"
         -P "${nex_dump_check}")
+# Bodies: scopes, lookup and deferred lookups (slice 4, task 5). The depth test builds bodies of
+# 100,000 elements, so it is slow.
+nex_add_names_test(names_body_test names_body_test.cpp)
+# Generic parameters in bodies, under growth of the symbols (slice 4 corrective work).
+nex_add_names_test(names_generic_test names_generic_test.cpp)
+# The same with 100,000 generic parameters, so it is slow, and it has a time limit: a scan for each
+# name or a copy of the scope for each method would take far longer.
+add_executable(names_generic_depth_test names_generic_depth_test.cpp)
+target_link_libraries(names_generic_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_generic_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+set(nex_frontend_test_labels slow)
+nex_add_names_test(names_body_depth_test names_body_depth_test.cpp)
+unset(nex_frontend_test_labels)
+# Declared types and member lookup on values (slice 4, task 6). The depth test carries a type
+# through 100,000 elements, so it is slow, and it has a time limit: ordering the constants or
+# reading a chain again for every element would take far longer.
+nex_add_names_test(names_declared_type_test names_declared_type_test.cpp)
+add_executable(names_declared_type_depth_test names_declared_type_depth_test.cpp)
+target_link_libraries(names_declared_type_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_declared_type_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+# What is retained of repeated diagnostics (slice 4 corrective work, A3). The depth test names a
+# type of 100,000 characters and fails it 100,000 times, so it is slow, and it has a time limit: a
+# message built for each repeat would need gigabytes.
+nex_add_names_test(names_diagnostic_test names_diagnostic_test.cpp)
+add_executable(names_diagnostic_depth_test names_diagnostic_depth_test.cpp)
+target_link_libraries(names_diagnostic_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_diagnostic_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+# The printed forms (slice 4, task 7). Two tests read programs of the corpus, found through
+# repo_root() in parse_fixture.hpp, whose headers come with nex_syntax_test_support.
+nex_add_names_test(names_render_test names_render_test.cpp)
+target_link_libraries(names_render_test PRIVATE nex_syntax_test_support)
+# The printed forms of 100,000 elements, so it is slow, and it has a time limit: in the alias,
+# module and field tests of 100,000 a recursion would overflow the stack, and an alias walk for each
+# impl would take far longer. The type and array tests nest 250 deep, as far as the parser allows
+# (256), so they pin the output of the iterative rendering and do not test for a stack overflow.
+add_executable(names_render_depth_test names_render_depth_test.cpp)
+target_link_libraries(names_render_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
+gtest_discover_tests(names_render_depth_test PROPERTIES LABELS slow TIMEOUT 300)

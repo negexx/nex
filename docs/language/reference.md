@@ -222,7 +222,8 @@ Importing or re-exporting an item creates another binding to the same declaratio
 
 - A module, for its functions, types, constants, aliases, interfaces and imports. An import and a declaration of the same name conflict, and so do two imports that bind the same name.
 - A block, for its `let`, `var` and `const` bindings. The outermost block of a function body also holds the function's parameters, so a body-level `let`, `var` or `const` that reuses a parameter's name is a conflict, reported at the later declaration, which is the binding. A nested block may shadow an outer name, a parameter included, and that is not a conflict.
-- One declaration, for the parameters of a function (two parameters with one name), the fields of a struct and the cases of an enum.
+- One declaration, for the parameters of a function (two parameters with one name), the generic parameters of a function, a struct or an enum, and the bindings of one pattern.
+- One type, for its members: fields, enum cases, the methods of its body and the methods of every `impl` for it in the package, in one namespace. So a field and a method cannot share a name, and two files cannot both add `show` to one type. Across files the second is the later one by module path. An `impl` whose target has type arguments, such as `Box<u8>`, or is an array type, stays outside this namespace, because two instantiations may each have a `show`. The signatures of an interface form its own member namespace.
 
 Functions are not overloaded, so a second `parse` with other parameters is a duplicate. The same name in two modules is not.
 
@@ -293,7 +294,7 @@ Resolve the left side of `.` first. A type selects associated members such as `F
 
 ### Unqualified lookup
 
-Search the nearest lexical bindings first, then the implicit receiver in a method, then module declarations and explicit imports, then the small prelude. Conflicting imports are rejected (NX0303) and reported at the second import (see [duplicate declarations](#duplicate-declarations)). A parameter named `count` wins over the field, so use `self.count` when both are needed. A contextual case like `.get` needs a known enum.
+Search the nearest lexical bindings first, then the implicit receiver in a method, then module declarations and explicit imports, then the small prelude. The implicit receiver offers its **fields** only. A method is not found by a bare name: write `self.name()`. A `static fn` has no receiver. A name in a type position is searched in the generic parameters, then module declarations and imports, then the prelude, and locals and fields do not hide it. Conflicting imports are rejected (NX0303) and reported at the second import (see [duplicate declarations](#duplicate-declarations)). A parameter named `count` wins over the field, so use `self.count` when both are needed. A contextual case like `.get` needs a known enum.
 
 ### Argument-dependent lookup
 
@@ -386,7 +387,9 @@ fn main() throws(IoError) {
 
 ## Modules
 
-**Draft.** One source file defines one module. Resolve local dotted paths from the package source root. `src/network/http.nex` maps to `network.http`. `import network.http` binds `http`. A standalone file may act as a target without a manifest. Dependencies are declared separately for package builds.
+**Draft.** One source file defines one module. Resolve local dotted paths from the package source root. `src/network/http.nex` maps to `network.http`. `import network.http` binds `http`. A standalone file may act as a target without a manifest. It is one module, named by its file stem, and it can import only `std.fs`. Dependencies are declared separately for package builds.
+
+The manifest `nex.toml` names the package and its source root, `src` by default. See the [package manifest](../contracts/package-manifest.md). Every `.nex` file below the source root is a module. Each folder name and file stem there must be an identifier that is not a keyword or a reserved word, else the file is rejected (NX0306).
 
 ```nex
 // src/version.nex
@@ -529,7 +532,9 @@ fn first_len(input: View<u8>) -> usize throws(OtherError) {
 
 **Draft.** An *import cycle* is a list of modules in which each one imports the next and the last imports the first. A module that imports itself is a cycle of one. A cycle is rejected (NX0304). It is reported at the `import` line of the module whose dotted path sorts last among the modules in the cycle, comparing the paths byte by byte. That is the import in that module which names the next module of the cycle. In the cycle `a`, `b`, `c` the line is the `import a` in `c`.
 
-An *ambiguous root* is an import whose first path name could refer to two things, such as a module `src/records.nex` of this package and a dependency package named `records`. It is rejected (NX0305), reported at the `import` line. A manifest alias for the dependency settles it.
+Modules that are tied together by several cycles get one diagnostic, in the one of them that sorts last. It is at the import that starts the shortest cycle through that module, and of equally short ones at the first in source order.
+
+An *ambiguous root* is an import whose first path name could refer to two things, such as a module `src/records.nex` of this package and a dependency package named `records`. It is rejected (NX0305), reported at the `import` line. A manifest alias for the dependency settles it. A package with a module `std` or `std.*` that imports a path starting with `std` is ambiguous in the same way, because `std` is also the standard library.
 
 ```text
 // src/a.nex
@@ -2034,7 +2039,7 @@ fn keep(input: View<u8>, take packet: Buffer<u8>) -> usize {
 
 ### Unresolved names
 
-**Core.** Every name must resolve to a declaration before it is used: a variable, a parameter, a function, a type, an enum case, a field, a module member, an import and an attribute. A name that does not resolve is rejected (NX0301), reported at the line of its first mention. A `static fn` called through a value, as in `file.open(path)`, is the same error. See [name lookup](#name-lookup) and [names usable without an import](#names-usable-without-an-import).
+**Core.** Every name must resolve to a declaration before it is used: a variable, a parameter, a function, a type, an enum case, a field, a module member, an import and an attribute. A name that does not resolve is rejected (NX0301), reported at the line of its first mention. A checker reports a name that is missing from one place once in each module: the bare-name lookup is one place, and so is each module or type whose member is missing. A `static fn` called through a value, as in `file.open(path)`, is the same error. See [name lookup](#name-lookup) and [names usable without an import](#names-usable-without-an-import).
 
 ```text
 fn size(input: View<u8>) -> usize {

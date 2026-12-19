@@ -1,0 +1,4 @@
+//! expect: NX0301 src/b.nex:2
+//! covers: fixture
+
+fn a() {}

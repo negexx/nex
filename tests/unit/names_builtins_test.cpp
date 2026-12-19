@@ -1,0 +1,211 @@
+// The built-in names (slice 4 spec, Built-in names; reference appendix): the table, its symbols and
+// the lookups that reach them.
+#include "names/builtins.hpp"
+#include "names/context.hpp"
+#include "names/resolution.hpp"
+#include "names_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using nex::names::BuiltinHome;
+using nex::names::BuiltinType;
+using nex::names::SymbolId;
+using nex::names::SymbolKind;
+using Names = std::vector<std::string_view>;
+
+// The names of the built-in types that satisfy the predicate, in table order.
+[[nodiscard]] Names types_where(auto predicate) {
+    return nex::names::builtin_types() | std::views::filter(predicate) |
+           std::views::transform(&BuiltinType::name) | std::ranges::to<Names>();
+}
+
+[[nodiscard]] Names names_of_home(BuiltinHome home) {
+    return types_where([home](const BuiltinType& type) { return type.home == home; });
+}
+
+// The type of that name (ADD_FAILURE when there is none, and then a type with nothing).
+[[nodiscard]] BuiltinType type_named(std::string_view name) {
+    const auto types = nex::names::builtin_types();
+    const auto found = std::ranges::find(types, name, &BuiltinType::name);
+    if (found == types.end()) {
+        ADD_FAILURE() << "no built-in type " << name;
+        return {};
+    }
+    return *found;
+}
+
+// The members of the type of that name, one line each: name, form, result and error.
+[[nodiscard]] std::vector<std::string> members_of(std::string_view type_name) {
+    std::vector<std::string> lines;
+    for (const auto& [name, method, is_static, result, error] : type_named(type_name).members) {
+        std::string_view form = "field";
+        if (method) {
+            form = is_static ? "static" : "method";
+        }
+        lines.push_back(error.empty() ? std::format("{} {} {}", name, form, result)
+                                      : std::format("{} {} {} {}", name, form, result, error));
+    }
+    return lines;
+}
+
+[[nodiscard]] Names cases_of(std::string_view type_name) {
+    return type_named(type_name).cases | std::ranges::to<Names>();
+}
+
+[[nodiscard]] std::vector<std::string> function_lines() {
+    std::vector<std::string> lines;
+    for (const auto& [name, result] : nex::names::builtin_functions()) {
+        lines.push_back(std::format("{} {}", name, result));
+    }
+    return lines;
+}
+
+// The names of the symbols of one kind, in symbol order.
+[[nodiscard]] Names symbol_names(const nex::names::Resolution& resolution, SymbolKind kind) {
+    Names names;
+    for (const nex::names::Symbol& symbol : resolution.symbols) {
+        if (symbol.kind == kind) {
+            names.emplace_back(symbol.name);
+        }
+    }
+    return names;
+}
+
+}  // namespace
+
+TEST(NamesBuiltins, PreludeTypesAreTheTwentyTwoOfTheAppendixInOrder) {
+    EXPECT_EQ(names_of_home(BuiltinHome::prelude),
+              (Names{"bool", "i8",      "i16",    "i32",    "i64",    "u8",        "u16", "u32",
+                     "u64",  "isize",   "usize",  "f32",    "f64",    "void",      "str", "String",
+                     "View", "ViewMut", "Buffer", "Option", "Result", "AllocError"}));
+}
+
+TEST(NamesBuiltins, NumericTypesAreTheIntegersAndFloats) {
+    EXPECT_EQ(types_where(&BuiltinType::numeric),
+              (Names{"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize", "f32",
+                     "f64"}));
+}
+
+TEST(NamesBuiltins, FileAndIoErrorLiveInStdFsNotInThePrelude) {
+    EXPECT_EQ(names_of_home(BuiltinHome::std_fs), (Names{"File", "IoError"}));
+    EXPECT_EQ(names_of_home(BuiltinHome::hidden), (Names{"[T; n]", "expect"}));
+}
+
+TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
+    using Lines = std::vector<std::string>;
+    EXPECT_EQ(members_of("str"), (Lines{"len field usize", "bytes method View"}));
+    EXPECT_EQ(members_of("View"), (Lines{"len field usize", "get method Option"}));
+    EXPECT_EQ(members_of("ViewMut"), (Lines{"len field usize"}));
+    EXPECT_EQ(members_of("Buffer"),
+              (Lines{"len field usize", "get method Option", "clear method void",
+                     "try_reserve method void AllocError", "push_reserved method void",
+                     "try_push method void AllocError"}));
+    EXPECT_EQ(members_of("File"), (Lines{"open static File IoError", "close method void IoError"}));
+    EXPECT_EQ(members_of("[T; n]"), (Lines{"len field usize", "get method Option"}));
+    EXPECT_EQ(members_of("expect"), (Lines{"error method void", "equal method void"}));
+    EXPECT_EQ(cases_of("Option"), (Names{"some", "none"}));
+    EXPECT_EQ(cases_of("Result"), (Names{"ok", "err"}));
+}
+
+TEST(NamesBuiltins, NoOtherTypeHasAMemberOrACase) {
+    EXPECT_EQ(types_where([](const BuiltinType& type) { return !type.members.empty(); }),
+              (Names{"str", "View", "ViewMut", "Buffer", "File", "[T; n]", "expect"}));
+    EXPECT_EQ(types_where([](const BuiltinType& type) { return !type.cases.empty(); }),
+              (Names{"Option", "Result"}));
+}
+
+TEST(NamesBuiltins, FunctionsConstraintsAndAttributesAreThoseOfTheAppendix) {
+    EXPECT_EQ(function_lines(), (std::vector<std::string>{"print void", "assert void"}));
+    EXPECT_EQ(nex::names::builtin_constraints() | std::ranges::to<Names>(),
+              (Names{"Copy", "Ordered"}));
+    EXPECT_EQ(nex::names::builtin_attributes() | std::ranges::to<Names>(),
+              (Names{"repr", "export"}));
+}
+
+TEST(NamesBuiltins, EmptyPackageHasEveryBuiltinSymbolAndNoDiagnostic) {
+    const names_fixture::Checked checked = names_fixture::check({});
+    const nex::names::Resolution& resolution = checked.resolution;
+    EXPECT_TRUE(resolution.diagnostics.empty());
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::builtin_type),
+              types_where([](const BuiltinType&) { return true; }));
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::module), (Names{"std.fs"}));
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::function), (Names{"print", "assert"}));
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::constraint), (Names{"Copy", "Ordered"}));
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::attribute), (Names{"repr", "export"}));
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::test_context), (Names{"expect"}));
+    EXPECT_TRUE(std::ranges::all_of(resolution.symbols, [](const nex::names::Symbol& symbol) {
+        return symbol.is_pub && !symbol.module && !symbol.name_span;
+    }));
+}
+
+TEST(NamesBuiltins, LookupsSeeThePreludeAndExpectOnlyInATest) {
+    namespace detail = nex::names::detail;
+    const names_fixture::Checked checked = names_fixture::check({});
+    const detail::Context context = detail::make_context(checked.map, checked.package);
+    const auto kind_of = [&context](std::optional<SymbolId> found) -> std::optional<SymbolKind> {
+        return found.transform(
+            [&context](SymbolId id) { return nex::names::symbol(context.result, id).kind; });
+    };
+
+    EXPECT_EQ(kind_of(detail::prelude(context, "usize", false)), SymbolKind::builtin_type);
+    EXPECT_EQ(kind_of(detail::prelude(context, "Copy", false)), SymbolKind::constraint);
+    EXPECT_EQ(kind_of(detail::prelude(context, "print", false)), SymbolKind::function);
+    EXPECT_EQ(kind_of(detail::prelude(context, "expect", true)), SymbolKind::test_context);
+    EXPECT_TRUE(std::ranges::none_of(Names{"expect", "File", "IoError", "[T; n]", "repr", "len"},
+                                     [&context](std::string_view name) {
+                                         return detail::prelude(context, name, false).has_value();
+                                     }));
+}
+
+TEST(NamesBuiltins, HiddenTypesAndStdFsAreFoundByTheirOwnLookups) {
+    namespace detail = nex::names::detail;
+    const names_fixture::Checked checked = names_fixture::check({});
+    const detail::Context context = detail::make_context(checked.map, checked.package);
+    const auto is_type = [&context](std::string_view name) {
+        return detail::builtin(context, name)
+            .transform([&context](SymbolId id) {
+                return nex::names::symbol(context.result, id).kind == SymbolKind::builtin_type;
+            })
+            .value_or(false);
+    };
+
+    EXPECT_TRUE(std::ranges::all_of(Names{"File", "[T; n]", "expect", "u8"}, is_type));
+    EXPECT_FALSE(detail::builtin(context, "print"));
+    EXPECT_TRUE(detail::std_module(context, "std.fs"));
+    EXPECT_FALSE(detail::std_module(context, "std"));
+    EXPECT_FALSE(detail::std_module(context, "std.io"));
+}
+
+TEST(NamesBuiltins, MemberSymbolsBelongToTheirTypeAndStdFsItemsToTheModule) {
+    namespace detail = nex::names::detail;
+    const names_fixture::Checked checked = names_fixture::check({});
+    const detail::Context context = detail::make_context(checked.map, checked.package);
+    const SymbolId file = detail::builtin(context, "File").value_or(SymbolId{});
+    const SymbolId option = detail::builtin(context, "Option").value_or(SymbolId{});
+
+    EXPECT_EQ(nex::names::symbol(context.result, file).parent,
+              detail::std_module(context, "std.fs"));
+    EXPECT_FALSE(nex::names::symbol(context.result, option).parent);
+
+    const auto open = detail::member_of(context, file, "open");
+    ASSERT_TRUE(open);
+    EXPECT_EQ(nex::names::symbol(context.result, *open).kind, SymbolKind::method);
+    EXPECT_TRUE(nex::names::symbol(context.result, *open).is_static);
+    EXPECT_EQ(nex::names::symbol(context.result, *open).parent, file);
+
+    const auto some = detail::member_of(context, option, "some");
+    ASSERT_TRUE(some);
+    EXPECT_EQ(nex::names::symbol(context.result, *some).kind, SymbolKind::enum_case);
+    EXPECT_EQ(nex::names::symbol(context.result, *some).parent, option);
+    EXPECT_FALSE(detail::member_of(context, file, "some"));
+}

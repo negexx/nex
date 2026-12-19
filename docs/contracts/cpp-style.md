@@ -1,6 +1,6 @@
 # C++ coding standard
 
-Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support` library and the `nex` driver, and their tests. No language checker exists yet.
+Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support`, `nex_frontend` and `nex_names` libraries and the `nex` driver, and their tests, and it will bind the later compiler libraries. The language checker is partial: since slice 4 it reads, parses and resolves names, and it has no type checker, ownership checker or code generation.
 
 The compiler is C++23 ([ADR 0002](../decisions/0002-cpp23-compiler.md)) and most of its code will be written by agents. This file says which C++ is acceptable, so that code is modern, uniform and checked by tools instead of by memory. Readers who write C++ for this repository read it first. Reviewers use the [checklist](#review-checklist).
 
@@ -224,7 +224,7 @@ Slice 2 applies this section through one `INTERFACE` library that every target l
 
 ## Tooling gate
 
-A C++ step is not done until all of these pass, and the step reports their output:
+A C++ step is not done until items 1, 2 and 4 pass, and the step reports their output. A change is not done until item 3 passes too: `clang-tidy` runs once, at the end of the change (the final task of a plan), not in every step (amended by the owner, 17 December 2026).
 
 1. The change builds with the strict sets above under `cl` and `clang-cl`, and under `g++` for code that must stay portable, with warnings as errors.
 2. `clang-format --dry-run --Werror` reports nothing on every C++ file in the change.
@@ -272,7 +272,7 @@ A suppression that a rewrite avoids is rewritten instead. For example, with the 
 
 A reviewer reads the diff against these questions and reports each "no" as a finding. The idiom rows are the table above, so the checklist names the rule and not the reason.
 
-1. **Gate.** Does the step show build output with no warnings under the strict sets, a clean `clang-format --dry-run --Werror` and a clean `clang-tidy`? A step that only says "passes" without the output is incomplete.
+1. **Gate.** Does the step show build output with no warnings under the strict sets, a clean `clang-format --dry-run --Werror` and, for the last step of a change, a clean `clang-tidy`? A step that only says "passes" without the output is incomplete.
 2. **Level.** Is everything C++23, with no extension and no C++26 name? Are `/std:c++23preview` (not `latest`) and `-std=c++23` used?
 3. **Suppressions.** Is every `NOLINT`, `#pragma warning`, `-Wno-` and `/wd` justified by a comment naming the reason, scoped to one statement, and listed in this file?
 4. **Helpers.** Are pure helpers `constexpr` and `noexcept`? Are non-owning parameters `std::string_view` or `std::span`?

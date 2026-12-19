@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
             return kInternalStatus;
         }
         if (!run.out.empty() && !write_bytes(stdout, run.out)) {
-            report("nex: cannot write the JSON document\n");
+            report("nex: cannot write to standard output\n");
             return kInternalStatus;
         }
         if (!run.err.empty() && !write_bytes(stderr, run.err)) {

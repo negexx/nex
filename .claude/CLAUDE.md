@@ -14,10 +14,10 @@ Nex is a proposed native systems language: ahead-of-time compiled, declared acce
 - First prototype goal: a safe zero-copy record decoder, callable from C.
 - Planned compiler: C++23 with CMake, Ninja and CTest. Keep the frontend independent of LLVM. Only the native backend uses LLVM's C++ API. First target is Windows x86-64, then Linux x86-64.
 - See [architecture](../docs/architecture.md), [roadmap](../docs/roadmap.md) and [compiler decision](../docs/decisions/0002-cpp23-compiler.md).
-- C++ coding standard: all compiler and tool C++ follows [cpp-style](../docs/contracts/cpp-style.md) and [ADR 0008](../docs/decisions/0008-cpp-coding-standard.md). Every C++ step passes strict warnings as errors, `clang-format` and `clang-tidy` before it is done.
-- Conformance corpus: 106 cases in 121 `.nex` files under `tests/conformance/` (`pass/`, `fail/`, `coverage.txt`). `corpus_lint` checks its layout, headers and coverage. `corpus_parse_test` parses every file, and the `nex_corpus_*` tests run `nex check` on each: a syntax check only, so no semantic check has run on the corpus. Format: [conformance-corpus](../docs/contracts/conformance-corpus.md). Codes: [diagnostic-codes](../docs/contracts/diagnostic-codes.md). Review notes: [corpus prediction](../docs/reviews/slice-1-corpus-prediction.md).
+- C++ coding standard: all compiler and tool C++ follows [cpp-style](../docs/contracts/cpp-style.md) and [ADR 0008](../docs/decisions/0008-cpp-coding-standard.md). Every C++ step passes strict warnings as errors and `clang-format` before it is done. `clang-tidy` runs once, at the end of a change (the final task of a plan), never in every step.
+- Conformance corpus: 106 cases in 121 `.nex` files under `tests/conformance/` (`pass/`, `fail/`, `coverage.txt`). `corpus_lint` checks its layout, headers and coverage. `corpus_parse_test` parses every file. The 106 `nex_corpus_*` case tests run `nex check --json` on each case as a package (each revision on its own) and require, for an expected syntax or name code (NX0101 to NX0103, NX0301 to NX0306), exactly one diagnostic with that code, severity `error`, in the named file on the named line, and a clean document everywhere else. There is no type checker, so no type, error, generic or ownership rule has been checked on the corpus: a case that expects a later code is only shown to be clean of syntax and name errors. Four gate tests (`nex_corpus_count`, `nex_corpus_registered`, `nex_corpus_setup`, `nex_corpus_executed`) check that every case is registered and ran, and the `nex_runner_*` and `nex_gate_*` tests are their negative controls. A filtered `nex_corpus_*` run (`ctest -R nex_corpus_pass_min_generic`) fails `nex_corpus_executed` by design; `ctest -R nex_corpus` runs the corpus alone. A path-only expectation for NX0306 does not exist yet (open decision E1 in [the corpus contract](../docs/contracts/conformance-corpus.md#known-gaps)). Format: [conformance-corpus](../docs/contracts/conformance-corpus.md). Codes: [diagnostic-codes](../docs/contracts/diagnostic-codes.md). Review notes: [corpus prediction](../docs/reviews/slice-1-corpus-prediction.md).
 - Local toolchain verified 12 December 2026 (LLVM 23.1.7 C++ API, MSVC 19.51, `clang-cl`, vcpkg): see [verified local toolchain](../docs/architecture.md#verified-local-toolchain). Use the dynamic release CRT whenever linking LLVM.
-- Planned driver: `nex check|build|run|test|fmt|bench`. Roadmap stages 0 to 6 are in `Nex.md`, with no release dates.
+- Planned driver: `nex check|build|run|test|fmt|bench`; only `nex check` exists. Roadmap stages 0 to 6 are in `Nex.md`, with no release dates.
 - Companion docs referenced by `Nex.md`: `Systems Language Feature Cost Analysis.md` and `Language Design Review.md`. They are not in this folder yet.
 - Edits to `Nex.md` keep its labels: "Core" is a commitment, "prototype" is a hypothesis, "later" is out of scope for the first implementation.
 
@@ -25,7 +25,7 @@ See the [language reference](../docs/language/reference.md), [feature status](..
 
 ## Commands
 
-The root CMake project builds `nex_support` (source map, diagnostics, text and JSON rendering), `nex_frontend` (the lexer, the syntax tree and the parser) and the `nex` driver, which so far runs only `nex check [--json] [--max-errors=<n>] <file>` (file read, then the lexer and parser: syntax diagnostics NX0101 to NX0104, the first 1,000 unless `--max-errors` says otherwise, then an NX0105 note). There is no semantic checker yet. The conformance corpus is checked by `corpus_lint`, which CTest builds and runs as `corpus_lint_test` and `corpus_lint_corpus` (its hand build is in [the conformance README](../tests/conformance/README.md)), and it is parsed by `corpus_parse_test` and the `nex_corpus_*` tests, which run `nex check` on each file: syntax only.
+The root CMake project builds `nex_support` (source map, diagnostics, text and JSON rendering), `nex_frontend` (the lexer, the syntax tree and the parser), `nex_names` (the manifest and name resolution) and the `nex` driver, which so far runs only `nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>`. `<path>` is a file or a [package](../docs/contracts/package-manifest.md) directory. It reads and parses (NX0001 to NX0003, NX0101 to NX0104, NX0306), then resolves names (NX0301 to NX0305). It keeps 1,000 diagnostics unless `--max-errors` says otherwise, then an NX0105 note. `--emit` prints only when there is no error. There is no type checker yet. The conformance corpus is checked by `corpus_lint`, which CTest builds and runs as `corpus_lint_test` and `corpus_lint_corpus` (its hand build is in [the conformance README](../tests/conformance/README.md)), and by `corpus_parse_test` and the `nex_corpus_*` tests.
 
 Requirements, all on Windows x86-64 for now (the presets have a Windows condition): CMake 3.28 or newer, Ninja, a vcpkg checkout with `VCPKG_ROOT` set to it, and a shell where the MSVC environment is set up (`vcvars64.bat`) for `clang-cl-*` and `msvc-*`. Presets: `clang-cl-debug` (the default), `clang-cl-release`, `msvc-debug`, `msvc-release`, `gcc-debug`, `gcc-release` (MinGW g++). Use the pinned LLVM 23.1.7 tools first on `PATH`; `format-check` and `tidy` stop with a message on any other `clang-format` or `clang-tidy` version.
 
@@ -38,21 +38,21 @@ cmake --build --preset clang-cl-debug --target format-check
 cmake --build --preset clang-cl-debug --target tidy
 ```
 
-`tidy` needs a `clang-cl-*` or `msvc-*` preset (it reads that compile database) and takes minutes on `msvc-*`. It has one target per file, so the build tool runs the files side by side; add `-- -k 0` after the target to see the findings of every file instead of stopping at the first failing one. A configure installs the test libraries through vcpkg (GoogleTest, nlohmann-json, json-schema-validator; versions pinned in `vcpkg.json`). Without vcpkg, `cmake -S . -B build/lib -G Ninja -DNEX_BUILD_TESTS=OFF` builds only the libraries (`nex_support` and `nex_frontend`) and the driver. The `native` vcpkg feature (zlib, zstd, libxml2) is for slice 10 and is not used by any target yet. `NEX_ENABLE_LLVM=ON` stops at configure until slice 10; see the architecture for that configuration. CTest tests the compiler. The planned `nex test` command tests Nex packages.
+`tidy` needs a `clang-cl-*` or `msvc-*` preset (it reads that compile database) and takes minutes on `msvc-*`. It has one target per file, so the build tool runs the files side by side; add `-- -k 0` after the target to see the findings of every file instead of stopping at the first failing one. A configure installs the test libraries through vcpkg (GoogleTest, nlohmann-json, json-schema-validator; versions pinned in `vcpkg.json`). Without vcpkg, `cmake -S . -B build/lib -G Ninja -DNEX_BUILD_TESTS=OFF` builds only the libraries (`nex_support`, `nex_frontend` and `nex_names`) and the driver. The `native` vcpkg feature (zlib, zstd, libxml2) is for slice 10 and is not used by any target yet. `NEX_ENABLE_LLVM=ON` stops at configure until slice 10; see the architecture for that configuration. CTest tests the compiler. The planned `nex test` command tests Nex packages.
 
 ## Model routing
 
-Source: the ultraflow plugin's config/models.json.
+Set by the project owner on 17 December 2026; where it differs from the ultraflow plugin's config/models.json, this table wins.
 
 | Role | Model | Effort |
 |---|---|---|
 | orchestrator | this session | high |
-| implementer | claude-haiku-5-5 | xhigh |
+| implementer | claude-sonnet-5-5 | high |
 | reviewer | claude-sonnet-5-5 | high |
 | planner | claude-opus-5-5 | medium |
-| researcher | opencode: commandcode/deepseek/deepseek-v4.1-flash | max |
-| explorer | opencode: commandcode/deepseek/deepseek-v4.1-flash | max |
-| branch-reviewer | codex: gpt-6.2-sol | high |
+| researcher | claude-haiku-5-5 | xhigh |
+| explorer | claude-haiku-5-5 | xhigh |
+| branch-reviewer | claude-opus-5-5 | medium |
 
 ## Issue tracker
 

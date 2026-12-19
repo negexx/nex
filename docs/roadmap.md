@@ -1,10 +1,20 @@
 # Nex implementation roadmap
 
-The [language overview](../Nex.md) defines the goals. The [architecture](architecture.md) describes the C++23 implementation, and the [master plan](specs/2026-12-12-nex-master-plan.md) holds the detailed acceptance checklist. Slice 0 is documented. Slice 1 has started with the [Basic concepts reference](language/reference.md). It also holds the [full grammar](language/reference.md#grammar). Its semantic sections, conformance corpus and blind review are in place. What remains open is a compiler, from slice 2 onward, and a human review. [ADR 0003](decisions/0003-language-surface.md) records the current language choices.
+**Project status · 18 December 2026.** Slices 0–4 are implemented. Slice 4 merged in PR #9 (`5c7ad27`). Its proposed refactor is awaiting approval. Slice 5 type checking is in progress on `ultraflow/slice-5`. These are project milestones. A checkout of an earlier branch may only parse files.
+
+The [language overview](../Nex.md), [reference](language/reference.md) and [architecture](architecture.md) describe the design. The [master plan](specs/2026-12-12-nex-master-plan.md) and approved slice specifications define delivery. The [backlog](backlog.md) tracks the work and the separate evidence needed to claim that each migration problem has been addressed.
+
+## Current work
+
+- **Keep slice 4 closed.** Package loading, name resolution, `--emit=interface` and `--emit=deps` provide the starting point. Printed modes and `from` clauses describe declarations. Checking their meaning and inferring origins belong to slice 8.
+- **Preserve the refactor plan.** The proposed `docs/plans/slice-4-refactor.md` in the slice 4 worktree defines its own comparisons, correctness exceptions and performance thresholds. Reuse its snapshots when available. Run new edit experiments separately against the merged version and repeat after integration. Neither the refactor nor a cache implementation blocks slice 5.
+- **Finish slice 5 under its existing spec.** Verify types, results, required constants and reasoned handoffs to generics. Keep the 19 original type, result and constant failures as a regression set alongside the new cases. Capture timing and counts outside the checker first. Leave any new instrumentation to a follow-up when it would change the active plan.
 
 A throwaway probe on 12 December 2026 built and ran a checked addition through LLVM 23.1.7's C++ API (see the [verified toolchain](architecture.md#verified-local-toolchain)). Slice 10 reproduces it inside the repository.
 
 The first end-to-end milestone is slice 11. A C application calls a checked Nex decoder. A separate rejected program explains why a live view prevents mutation. Measure copying and allocations independently.
+
+## Slice sequence
 
 | Slice | Nex stage | Depends on | Exit condition |
 |---|---|---|---|
@@ -12,8 +22,8 @@ The first end-to-end milestone is slice 11. A C application calls a checked Nex 
 | 1 · Language reference | 0 · Semantics | 0 | Grammar and pass/fail examples specify observable behavior and expected diagnostics |
 | 2 · Compiler foundation | 1 · Checker | 1 | CMake and Ninja build a C++23 driver without LLVM. CTest validates source locations and structured diagnostics |
 | 3 · Lexing and parsing | 1 | 2 | Valid examples parse deterministically. Independent syntax errors retain their ranges |
-| 4 · Modules | 1 | 3 | Resolve declarations, visibility and imports across files and print the dependency graph |
-| 5 · Type checking | 1 | 4 | Type-check the decoder, matches and numeric loop. Reject incorrect types and unhandled results |
+| 4 · Modules | 1 | 3 | Implemented in #9. Load a package, resolve declarations, imports and visibility, and print declared interfaces and dependencies |
+| 5 · Type checking | 1 | 4 | In progress. Check the decoder, matches, numeric loop and constants. Reject type and result errors. Account for all deferred lookups |
 | 6 · Generic constraints | 1 | 5 | Verify constrained bodies and enumerate concrete instances without generating code |
 | 7 · Control flow | 1 | 5 | Print deterministic per-function graphs with moves, branches, exits and source spans |
 | 8 · Ownership | 1 | 7, plus 6 for generics | Validate returned origins across modules and diagnose invalidation at the borrow, conflict and last use |
@@ -28,11 +38,41 @@ The first end-to-end milestone is slice 11. A C application calls a checked Nex 
 
 Slices 6 and 7 can proceed independently after type checking. Finish both before signing off generic ownership tests. Slices 13 and 14 can also proceed independently. Validate their combined cache behavior in slice 15.
 
-The first implementation work follows the conformance corpus. A host-toolchain smoke test alone does not complete slice 2. Passing compiler tests does not establish Nex performance.
+## Evidence by milestone
+
+Keep the existing slice dependencies. A check below governs the claim in its row. A failed experiment leaves that claim open, even when the underlying slice has shipped. Record results with the [backlog evidence rules](backlog.md#evidence-rules).
+
+| When | What to demonstrate | Evidence to publish |
+|---|---|---|
+| 4 baseline, 5–8 | Every active semantic rule accepts and rejects the right programs. Deferred checks stay visible | [Phase coverage](backlog.md#semantic-checks), clean timings, per-function work where available and a reproducible edit history |
+| 8 and 14 | Developers can predict moves, repair errors and reuse buffers without unnecessary copying | [Ownership exercises](backlog.md#ownership-usability), conservative rejection counts and observed repairs |
+| 9–12 | A host can replace one decoder and preserve its behavior and resource guarantees | [Native tests](backlog.md#native-execution-and-libraries) for malformed input, cleanup, allocation, view identity and temporary copies |
+| 13–15 | An edit gives the same answer as a clean check. Specialization and linking costs are visible | [Edit matrix](backlog.md#incremental-checking), cache use, binary size and separate check and executable timings |
+| 14, then before external dependencies | A fresh checkout builds and tests locally with predictable dependencies | [Package tests](backlog.md#packages-and-tools) for local packages first, then tampering, frozen offline builds and isolation before supporting remote packages or generators |
+| 15 | Comparable native performance and portability on both x86-64 targets | [Matched measurements](backlog.md#native-execution-and-libraries) for the decoder, numeric loops and Motorwatch, including regressions and host overhead |
+| 16 and later | Additional borrowing rules, concurrency or bindings solve a measured problem | [Expansion trials](backlog.md#expansion-trials) with a baseline, benefit, safety checks and a decision to adopt, revise or stop |
+| Before stability | Compatibility, releases, maintenance and security response can survive a handover | [Release checks](backlog.md#release-and-maintenance) and a recorded rehearsal |
+
+## Migration priorities
+
+The [35 individual gaps](backlog.md#migration-gap-register) share tests. The ten opportunities in the six-language report have different scopes. Use a single host integration to test migration cost before widening the platform list.
+
+| Report opportunity | Nex decision | Backlog evidence |
+|---|---|---|
+| 1. Isolated dependency installation | Start with declarative local packages. Prove isolation before enabling generators | PKG1–3 |
+| 2. Fast native iteration | Baseline now. Measure warm checking and edit-to-executable separately | INC1–4 |
+| 3. Simple backend language with typed failures | Test everyday code first. Require concurrency and service evidence before claiming backend readiness | SEM1–3, UX1–3, EXP2 |
+| 4. In-process native bridges | Prove the C boundary, then evaluate C++ and Rust clients | NAT2, EXP3 |
+| 5. Automated C translation | Limit the claim to incremental replacement and differential testing. Automatic translation remains outside scope | NAT2 |
+| 6. Protect unchanged C | Document caller obligations and retained risks. Existing C still needs its own hardening | NAT2, PKG3 |
+| 7. TypeScript-compatible tooling | Test a native utility on a real repository. Full TypeScript semantics and a web framework remain outside scope | EXP4 |
+| 8. Compiler feedback for agents | Report completed checks and verify repairs against behavioral tests | TOOL1 |
+| 9. Dynamic runtime and JIT | Evaluate a Python bulk binding. Leave interpreter and JIT design to the host | EXP4 |
+| 10. C/C++ package integration | Export a tested host build target. Universal C/C++ package resolution remains outside scope | NAT2, PKG1 |
 
 ## Feature placement
 
-The [C# and C++ catalogue](language/features.md) tracks options, alternatives and cost checks. Only the master plan's exit conditions gate a slice.
+The [C# and C++ catalogue](language/features.md) tracks options, alternatives and cost checks. Keep experimental targets separate from required correctness tests.
 
 - **1–5.** Specify the call syntax, file modules, test blocks, default read access, contextual inference, constant bindings, typed errors and explicit discard. Keep source locations.
 - **6–11.** Check interface constraints and implicit transfers, preserve evaluation order, construct fresh results into destination storage, and test the hosted error adapter alongside the C demonstration.

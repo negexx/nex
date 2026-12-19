@@ -1,0 +1,6 @@
+module decode
+module records
+  pub enum DecodeError
+    missing_length
+    truncated
+  pub fn payload(input: View<u8>) -> View<u8> throws(records.DecodeError)
