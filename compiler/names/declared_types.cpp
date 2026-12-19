@@ -95,6 +95,17 @@ struct Callable {
     return fn ? &syntax.fn(*fn).signature : nullptr;
 }
 
+// What a type read from an interface signature says of a value. Nothing substitutes a generic
+// parameter there, so a T stays unknown, both as the result and as the value of a Result.
+[[nodiscard]] std::optional<KnownType> without_generics(const Context& context,
+                                                        std::optional<KnownType> type) {
+    if (!type || symbol(context.result, type->type).kind == SymbolKind::generic_param) {
+        return std::nullopt;
+    }
+    type->of_signature = true;
+    return type;
+}
+
 // T of a value whose type is written as Result<T, E>.
 [[nodiscard]] std::optional<KnownType> success_type(const Context& context,
                                                     const KnownType& value) {
@@ -107,27 +118,9 @@ struct Callable {
     if (named == nullptr || syntax.list(named->type_args).empty()) {
         return std::nullopt;
     }
-    return type_of_written(context, module, syntax.list(named->type_args).front());
-}
-
-// What the result of an interface signature says of a value. Nothing substitutes a generic
-// parameter there, so a T stays unknown, both as the result and as the value of a Result.
-[[nodiscard]] std::optional<KnownType> without_generics(const Context& context,
-                                                        std::optional<KnownType> result) {
-    const auto is_generic = [&context](const std::optional<KnownType>& type) {
-        return type && symbol(context.result, type->type).kind == SymbolKind::generic_param;
-    };
-    if (is_generic(result)) {
-        return std::nullopt;
-    }
-    if (result) {
-        const std::optional<KnownType> success = success_type(context, *result);
-        // A Result in a Result could hold a T further down, or lead back to itself.
-        if (is_generic(success) || (success && success->type == result->type)) {
-            result->written.reset();
-        }
-    }
-    return result;
+    const std::optional<KnownType> success =
+        type_of_written(context, module, syntax.list(named->type_args).front());
+    return value.of_signature ? without_generics(context, success) : success;
 }
 
 // nullopt for a symbol that is no function and no method.

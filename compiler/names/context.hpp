@@ -56,6 +56,9 @@ struct KnownType {
     SymbolId type;                       // struct, enum, interface, built-in type or generic_param,
                                          // aliases followed
     std::optional<WrittenType> written;  // the type as written, to read T of Result<T, E>
+    // Read from an interface signature, where nothing substitutes a generic parameter, so no T of
+    // it, however deep, is one.
+    bool of_signature{};
 };
 
 // The namespaces, the index of the declarations and what stage 5 leaves for the later ones. No map

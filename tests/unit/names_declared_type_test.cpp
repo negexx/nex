@@ -861,6 +861,37 @@ TEST(NamesDeclaredTypes, GenericResultOfAStaticSignatureStaysUnknown) {
     EXPECT_EQ(deferred_reason(checked, "main", "d"), DeferReason::result_value);
 }
 
+// A Result in a Result gives its success types one ? at a time, as that of a function does. A T
+// further down stays unknown, and an alias that is a Result of itself ends with each ?.
+TEST(NamesDeclaredTypes, NestedResultOfAStaticSignatureIsKnownAsOfAFunction) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    oops,\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "type R = Result<R, E>\n"
+                                      "interface I {\n"
+                                      "    static fn make() -> Result<Result<S, E>, E>\n"
+                                      "    static fn deep<T>() -> Result<Result<T, E>, E>\n"
+                                      "    static fn again() -> R\n"
+                                      "}\n"
+                                      "fn make() -> Result<Result<S, E>, E> {\n"
+                                      "    return make()\n"
+                                      "}\n"
+                                      "fn f() throws(E) {\n"
+                                      "    let v13 = I.make()??.nope\n"
+                                      "    let v14 = make()??.gone\n"
+                                      "    let v15 = I.deep()??.e\n"
+                                      "    let v16 = I.again()???.g\n"
+                                      "    let v17 = I.make()?.h\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(17), unresolved(18)}));
+    EXPECT_EQ(deferred_reason(checked, "main", "e"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "g"), DeferReason::result_value);
+    EXPECT_EQ(deferred_reason(checked, "main", "h"), DeferReason::result_value);
+}
+
 // ----- A member of an inferred constant, wherever the initializer uses it -----
 
 namespace {
