@@ -99,12 +99,18 @@ bool Walker::leads_as_literal(ArrayElement element) const {
                           : !inner.empty();
 }
 
-// Elements that have no type of their own and need a context are typed from the first on, so that
-// one mistake is reported once. A literal of literals is not the scalar that literal_element gives,
-// so one of those leads, a float before an integer as there.
+// A literal of literals is not the scalar that literal_element gives, so one of those leads before
+// any, a float before an integer as there. So does one that puts literals into a type of its own,
+// as Option.some does. Where one needs a context, an element that literals give a type leads, in
+// whatever place it stands; else the elements are typed from the first on, so that one mistake is
+// reported once.
 std::optional<ArrayElement> Walker::lead_element(std::span<const ArrayElement> elements) {
+    // Wraps literals, needs no context, its source, is wide.
+    using LeadRank = std::tuple<bool, bool, Source, bool>;
     std::optional<ArrayElement> nested;
-    std::tuple<bool, Source, bool> nested_rank;  // has a type to give, its source, is wide
+    LeadRank nested_rank;
+    std::optional<ArrayElement> literal;  // one that is not a literal of literals
+    LeadRank literal_rank;
     bool needs_context = false;
     for (const ArrayElement element : elements) {
         const Source source = source_of(ExprRef{.module = body_.module, .expr = element.value});
@@ -112,17 +118,24 @@ std::optional<ArrayElement> Walker::lead_element(std::span<const ArrayElement> e
             return element;
         }
         needs_context = needs_context || source == Source::context;
-        if (leads_as_literal(element)) {
-            const std::tuple rank{source != Source::context, source,
-                                  sources_[body_.module.index][element.value.index].wide};
+        const SourceMark& mark = sources_[body_.module.index][element.value.index];
+        const bool nests = leads_as_literal(element);
+        const LeadRank rank{!nests && mark.wraps, source != Source::context, source, mark.wide};
+        if (nests) {
             if (!nested || rank > nested_rank) {
                 nested = element;
                 nested_rank = rank;
             }
+        } else if (mark.literals && (!literal || rank > literal_rank)) {
+            literal = element;
+            literal_rank = rank;
         }
     }
     if (nested) {
         return nested;
+    }
+    if (literal && (needs_context || std::get<0>(literal_rank))) {
+        return literal;
     }
     return needs_context ? std::optional{elements.front()} : std::nullopt;
 }

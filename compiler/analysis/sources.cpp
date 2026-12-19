@@ -30,9 +30,17 @@ using names::SymbolKind;
     return named.kind == SymbolKind::enum_case && !named.module && named.name != "some";
 }
 
+// An alias before a case gives the type arguments of the case (aggregates.cpp, path_case).
+[[nodiscard]] bool given_by_alias(const Context& context, names::ModuleId module,
+                                  const PathExpr& path);
+
 // Option.some, whose T is the type of its argument when nothing else gives one.
 [[nodiscard]] bool is_some(const names::Symbol& named) noexcept {
     return named.kind == SymbolKind::enum_case && !named.module && named.name == "some";
+}
+
+[[nodiscard]] constexpr bool of_literals(Source source) noexcept {
+    return source == Source::integers || source == Source::floats;
 }
 
 [[nodiscard]] constexpr Source literal_source(LiteralKind kind) noexcept {
@@ -49,38 +57,65 @@ using SourceMarks = std::vector<std::vector<SourceMark>>;
     return marks[at.module.index][at.expr.index];
 }
 
-// The source of the weakest group, or the base when that is weaker.
-[[nodiscard]] Source source_of_groups(const Shape& shape, const SourceMarks& marks) {
-    Source source = shape.base;
+// What parts that are put together give: the source of the strongest, and whether literals give a
+// type in one of them.
+struct Combined {
+    Source source{Source::integers};
+    bool literals{};
+};
+
+[[nodiscard]] Combined combined(std::span<const ExprRef> parts, const SourceMarks& marks) {
+    Combined all;
+    for (const ExprRef part : parts) {
+        const SourceMark& mark = mark_in(marks, part);
+        all.source = std::max(all.source, mark.source.value_or(Source::itself));
+        all.literals = all.literals || mark.literals;
+    }
+    return all;
+}
+
+// The source of the weakest group, or the base when that is weaker. A group that literals alone fix
+// makes the whole one that literals give a type, whatever the other groups need.
+[[nodiscard]] Combined of_groups(const Shape& shape, const SourceMarks& marks) {
+    Combined all{.source = shape.base, .literals = false};
     std::size_t begin = 0;
     for (const std::size_t end : shape.groups) {
-        Source group = Source::integers;
-        for (const ExprRef part : std::span{shape.parts}.subspan(begin, end - begin)) {
-            group = std::max(group, mark_in(marks, part).source.value_or(Source::itself));
-        }
-        source = std::min(source, group);
+        const Combined group =
+            combined(std::span{shape.parts}.subspan(begin, end - begin), marks);
+        all.source = std::min(all.source, group.source);
+        all.literals =
+            all.literals || (group.source != Source::itself && group.literals);
         begin = end;
     }
-    return source;
+    return all;
 }
 
 // Leaves in the mark what the shape and the marks of its parts give. A part that is not found is
 // open: then constants name each other in a cycle, and it counts as a value with a type of its own.
 void decide(const Shape& shape, const SourceMarks& marks, SourceMark& mark) {
-    Source source = shape.parts.empty() ? shape.base : Source::integers;
+    Combined all = shape.parts.empty() ? Combined{.source = shape.base, .literals = false}
+                                       : combined(shape.parts, marks);
     bool wide = shape.wide;
     bool array = shape.array;
     for (const ExprRef part : shape.parts) {
-        source = std::max(source, mark_in(marks, part).source.value_or(Source::itself));
         wide = wide || mark_in(marks, part).wide;
         array = array || (shape.passes_array && mark_in(marks, part).array);
     }
     if (!shape.groups.empty()) {
-        source = source_of_groups(shape, marks);
+        all = of_groups(shape, marks);
     }
-    mark.source = source;
+    // A constant that needed the context was typed with a type of its own.
+    if (shape.constant_use && all.source == Source::context) {
+        all.source = Source::itself;
+    }
+    mark.source = all.source;
+    mark.literals = of_literals(all.source) || (all.source == Source::context && all.literals);
     mark.wide = shape.constant_wide.value_or(wide) && !shape.negated;
     mark.array = array;
+    mark.wraps = !shape.unwraps &&
+                 (shape.wraps || std::ranges::any_of(shape.parts, [&marks](ExprRef part) {
+                      return mark_in(marks, part).wraps;
+                  }));
 }
 
 [[nodiscard]] std::optional<names::SymbolId> resolved_in(const Context& context,
@@ -100,6 +135,15 @@ void decide(const Shape& shape, const SourceMarks& marks, SourceMark& mark) {
 [[nodiscard]] const names::Symbol* named_by(const Context& context, names::ModuleId module,
                                             const PathExpr& path) {
     return symbol_in(context, module, tree(context, module).list(path.path.segments).back());
+}
+
+bool given_by_alias(const Context& context, names::ModuleId module, const PathExpr& path) {
+    const auto segments = tree(context, module).list(path.path.segments);
+    const names::Symbol* before =
+        segments.size() > 1
+            ? symbol_in(context, module, segment_at(segments, segments.size() - 2))
+            : nullptr;
+    return before != nullptr && before->kind == SymbolKind::type_alias;
 }
 
 }  // namespace
@@ -152,6 +196,11 @@ std::optional<TypeRef> Walker::untyped_expected(ExprId init) {
         return of(TypeKind::untyped_float);
     }
     return std::nullopt;
+}
+
+bool Walker::literals_give(ExprId expr) {
+    static_cast<void>(source_of(ExprRef{.module = body_.module, .expr = expr}));
+    return sources_[body_.module.index][expr.index].literals;
 }
 
 Source Walker::source_of(ExprRef root) {
@@ -240,10 +289,12 @@ Shape Walker::shape_of(ExprRef at) {
         // type of its own.
         if (calls_function(at.module, propagated->operand)) {
             shape.parts = {part(propagated->operand)};
+            shape.unwraps = true;
         }
     } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
         if (calls_function(at.module, caught->lhs)) {
             shape.parts = {part(caught->lhs)};
+            shape.unwraps = true;
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
         call_shape(shape, at.module, *call);
@@ -280,20 +331,16 @@ void Walker::call_shape(Shape& shape, names::ModuleId module, const Call& call) 
     const ExprData& called = syntax_tree.expr(callee).data;
     const auto* path = std::get_if<PathExpr>(&called);
     const names::Symbol* named = path != nullptr ? named_by(context, module, *path) : nullptr;
-    if (std::holds_alternative<ContextCase>(called) ||
-        (named != nullptr && needs_context(*named))) {
+    if (std::holds_alternative<ContextCase>(called)) {
         shape.base = Source::context;
+    } else if (named != nullptr && needs_context(*named)) {
+        shape.base = given_by_alias(context, module, *path) ? Source::itself : Source::context;
     } else if (named != nullptr && is_some(*named)) {
         // Option.some(x) has the source of x, unless an alias before it gives T.
-        const auto segments = syntax_tree.list(path->path.segments);
-        const names::Symbol* before =
-            segments.size() > 1
-                ? symbol_in(context, module, segment_at(segments, segments.size() - 2))
-                : nullptr;
         const auto arguments = syntax_tree.list(call.args);
-        if ((before == nullptr || before->kind != SymbolKind::type_alias) &&
-            arguments.size() == 1) {
+        if (!given_by_alias(context, module, *path) && arguments.size() == 1) {
             shape.parts = {ExprRef{.module = module, .expr = arguments.front()}};
+            shape.wraps = true;
         }
     } else if (const auto function = called_function(module, callee, shape)) {
         // A call of a generic function or method.
@@ -308,9 +355,10 @@ void Walker::path_shape(Shape& shape, names::ModuleId module, const PathExpr& pa
         return;
     }
     if (needs_context(*named)) {
-        shape.base = Source::context;
+        shape.base = given_by_alias(context, module, path) ? Source::itself : Source::context;
     } else if (const std::optional<ExprRef> init = unannotated_initializer(*named)) {
         shape.parts = {*init};
+        shape.constant_use = true;
         const auto constant =
             resolved_in(context, module, tree(context, module).list(path.path.segments).back());
         if (const auto value =

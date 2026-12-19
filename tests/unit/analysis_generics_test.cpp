@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -520,6 +521,132 @@ TEST(AnalysisGenerics, EveryArgumentOfAGenericCallHasItsType) {
             EXPECT_EQ(kind, TypeKind::u8) << text;
         }
     }
+}
+
+// ----- Arrays, arms and arguments that need one type, in either order -----
+
+constexpr std::string_view kSources{"enum E { a, b }\n"
+                                    "type O = Option<u8>\n"
+                                    "type P = O\n"
+                                    "type R = Result<u8, E>\n"
+                                    "type Q = R\n"
+                                    "fn pick<T>(a: T, b: T) -> T { return a }\n"};
+
+// The two values as the elements of an array, the arms of a match and the arguments of pick, in
+// both orders, each as the initializer of what the text before them binds.
+[[nodiscard]] std::vector<std::string> one_type_forms(std::string_view binder,
+                                                      std::string_view first,
+                                                      std::string_view second) {
+    std::vector<std::string> forms;
+    for (const bool reversed : {false, true}) {
+        const std::string_view left = reversed ? second : first;
+        const std::string_view right = reversed ? first : second;
+        // What is bound is used, so that one of a Result type is not dropped.
+        const std::string_view used = binder == "_" ? "" : "\n_ = x";
+        forms.push_back(std::format("{} = [{}, {}]{}", binder, left, right, used));
+        forms.push_back(std::format("let e: E = .a\n{} = match e {{ .a => {}, .b => {} }}{}", binder,
+                                    left, right, used));
+        forms.push_back(std::format("{} = pick({}, {}){}", binder, left, right, used));
+    }
+    return forms;
+}
+
+void expect_forms(std::string_view binder, std::string_view first, std::string_view second,
+                  const std::vector<std::string>& codes) {
+    for (const std::string& statements : one_type_forms(binder, first, second)) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(codes_in_body(kSources, statements), codes);
+    }
+}
+
+// An alias before a case gives its type arguments, so the case needs no context.
+TEST(AnalysisGenerics, ACaseThatAnAliasQualifiesNeedsNoContext) {
+    const std::vector<std::pair<std::string_view, std::string_view>> pairs{
+        {".some(1)", "O.none"},  {".some(1)", "P.none"},     {".some(1)", "O.some(2)"},
+        {".none", "O.some(1)"},  {".ok(1)", "R.err(.a)"},    {".err(.a)", "Q.ok(1)"},
+        {".ok(1)", "R.ok(2)"},   {"Option.none", "P.some(1)"}};
+    for (const auto& [first, second] : pairs) {
+        expect_forms("let x", first, second, {});
+    }
+}
+
+// Where literals alone fix a type argument, a binding with no annotation has no type to take,
+// whatever else needs one from the context.
+TEST(AnalysisGenerics, LiteralsAloneFixNoTypeOfABinding) {
+    const std::vector<std::pair<std::string_view, std::string_view>> pairs{
+        {"Option.some(1)", "Option.none"},
+        {"Option.some(1.5)", "Option.none"},
+        {".some(1)", "Option.some(2)"},
+        {".none", "Option.some(1)"},
+        {"[Option.some(1)]", "[Option.none]"},
+        {"pick(Option.none, Option.some(1))", "Option.none"}};
+    for (const auto& [first, second] : pairs) {
+        expect_forms("let x", first, second, {"NX0405"});
+        // Where nothing is bound, a literal takes its default.
+        expect_forms("_", first, second, {});
+    }
+    // A typed value anywhere gives the type, in every order.
+    for (const std::string_view statements :
+         {"let x = [Option.some(1), Option.none, Option.some(u8(2))]",
+          "let x = [Option.some(u8(2)), Option.none, Option.some(1)]",
+          "let x = [Option.none, Option.some(1), Option.some(u8(2))]",
+          "let x = pick(pick(Option.none, Option.some(1)), Option.some(u8(1)))",
+          "let x: Option<u8> = pick(Option.none, Option.some(1))"}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(codes_in_body(kSources, statements), std::vector<std::string>{});
+    }
+    expect_forms("let x", "Option.some(u8(1))", "Option.none", {});
+}
+
+// Where nothing is bound, what puts a literal into a type of its own takes the default, as a
+// literal does: no element is asked for an integer that it is not.
+TEST(AnalysisGenerics, AWrappedLiteralIsNotAskedToBeAScalar) {
+    constexpr std::string_view kDecls{"fn wrap<T>(x: T) -> Option<T> { return .some(x) }\n"
+                                      "fn pick<T>(a: T, b: T) -> T { return a }\n"
+                                      "fn len<T>(x: Option<T>) -> T { return len(x) }\n"
+                                      "enum E { bad }\n"
+                                      "fn low<T>(x: T) -> T throws(E) { return x }\n"
+                                      "const o = Option.some(1)\n"};
+    for (const std::string_view statements :
+         {"_ = [Option.some(1), Option.some(2)]", "_ = [wrap(1), wrap(2)]", "_ = [wrap(1)]",
+          "_ = [Option.some(1), Option.some(18446744073709551615)]",
+          "_ = [Option.some(1.5), Option.some(2.5)]", "_ = [o, o]",
+          "_ = pick([Option.some(1)], [Option.some(2)])", "_ = [[Option.some(1)], [o]]",
+          "_ = [pick(Option.some(1), Option.some(2)), o]", "_ = [pick(1, 2), 18446744073709551615]",
+          "_ = [len(o), 2]", "let c: bool = true\n_ = [low(1)? , 18446744073709551615]"}) {
+        SCOPED_TRACE(statements);
+        const std::vector<std::string> codes = codes_in_body(kDecls, statements);
+        // ? has no error type to return in this body.
+        const std::vector<std::string> expected =
+            statements.contains('?') ? std::vector<std::string>{"NX0502"}
+                                     : std::vector<std::string>{};
+        EXPECT_EQ(codes, expected);
+    }
+    // Where something is bound, it has no type of its own.
+    for (const std::string_view statements :
+         {"let x = [Option.some(1), Option.some(2)]", "let x = [wrap(1)]", "let x = [o, o]"}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(codes_in_body(kDecls, statements), std::vector<std::string>{"NX0405"});
+    }
+}
+
+// A constant of literals has no annotation to ask for, in either order, and what is made of it has
+// a type: the one that it was given.
+TEST(AnalysisGenerics, AConstantOfLiteralCasesIsTypedInEitherOrder) {
+    for (const std::string_view value :
+         {"[Option.some(1), Option.none]", "[Option.none, Option.some(1)]"}) {
+        SCOPED_TRACE(value);
+        EXPECT_EQ(codes_in_body(kSources,
+                                std::format("const c = {}\nlet y = c\nlet z = [c, c]", value)),
+                  std::vector<std::string>{});
+        EXPECT_EQ(type_errors(std::format("const c = {}\nfn f() {{ let y = c }}\n", value)),
+                  std::vector<Reported>{});
+    }
+    // An untyped constant is still as a literal.
+    EXPECT_EQ(codes_in_body(kSources, "const c = Option.some(1)\nlet y = c"),
+              std::vector<std::string>{"NX0405"});
+    EXPECT_EQ(codes_in_body(kSources, "const c = 1\nlet y = [c]"),
+              std::vector<std::string>{"NX0405"});
 }
 
 }  // namespace

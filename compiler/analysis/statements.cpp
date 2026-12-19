@@ -66,7 +66,7 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
         std::optional<TypeRef> expected = annotated;
         if (!expected && constant) {
             expected = untyped_expected(init);
-        } else if (!expected && !synthesizes(init) && untyped_expected(init)) {
+        } else if (!expected && literals_give(init)) {
             report(kCannotInfer, span_of(init),
                    "the literals here have no type of their own, so the binding needs one");
             expected = of(TypeKind::error);

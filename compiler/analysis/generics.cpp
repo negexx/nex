@@ -31,7 +31,7 @@ namespace {
 using names::SymbolKind;
 
 // The order in which the arguments with no type of their own are typed.
-enum class Rank : std::uint8_t { floats, wide_integers, integers, context };
+enum class Rank : std::uint8_t { floats, wide_integers, integers, literal_context, context };
 
 // Whether the parameter is one that the function declares.
 [[nodiscard]] bool is_own(const GenericSignature& signature, TypeRef type) {
@@ -141,6 +141,7 @@ Walker::generic_signature(names::SymbolId function) {
     const FnTypes& declared = types->get();
     const TypeRef result =
         declared.throws ? result_type(declared.result, *declared.throws) : declared.result;
+    signature.wraps = !is_own(signature, result);
     std::set<std::vector<std::uint32_t>> groups;
     for (const TypeRef part : mentioned(result)) {
         if (!is_own(signature, part)) {
@@ -171,6 +172,7 @@ void Walker::generic_shape(Shape& shape, names::SymbolId function, names::Module
     if (signature.result_unfixed) {
         shape.base = Source::context;
     }
+    shape.wraps = signature.wraps;
     for (const std::vector<std::uint32_t>& group : signature.groups) {
         for (const std::uint32_t position : group) {
             shape.parts.push_back(ExprRef{.module = module, .expr = arguments[position]});
@@ -427,7 +429,8 @@ void Walker::arrange_generic_call(const ExprWork& work, const Call& call, Infere
             return sources_[argument.module.index][argument.expr.index].wide ? Rank::wide_integers
                                                                              : Rank::integers;
         }
-        return Rank::context;
+        return sources_[argument.module.index][argument.expr.index].literals ? Rank::literal_context
+                                                                             : Rank::context;
     });
     inference.arranged = true;
 
@@ -550,7 +553,8 @@ std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef para
     }
     if (!found->second.fixed) {
         const Source source = source_of(ExprRef{.module = body_.module, .expr = argument});
-        if (source != Source::context || is_own(inference.signature, parameter)) {
+        if (source != Source::context || literals_give(argument) ||
+            is_own(inference.signature, parameter)) {
             return std::nullopt;
         }
     }

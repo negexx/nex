@@ -153,6 +153,9 @@ struct Shape {
     // Of a use of a constant that has a value: whether that has an integer over i64.
     std::optional<bool> constant_wide;
     std::optional<ExprId> binds;  // a match whose patterns are bound before the parts are
+    bool constant_use{};          // the parts are the initializer of a constant that it names
+    bool wraps{};    // it puts what its parts give into a type of its own, as Option.some does
+    bool unwraps{};  // it takes that out again, as ? and catch do
 };
 
 // What synthesizes has found of one expression.
@@ -164,6 +167,12 @@ struct SourceMark {
                             // are u64
     bool array{};           // an array literal with elements, or a match of one
     bool patterns_bound{};  // of a match
+    // Literals give a type here: the source is theirs, or it is the context and literals fix a
+    // part that is put together with what needs one.
+    bool literals{};
+    // Literals in it are inside a type of their own, such as Option: no scalar is its type, so it
+    // can lead, and cannot be asked for the default of a literal.
+    bool wraps{};
 };
 
 // The patterns of a match, as they are typed.
@@ -211,6 +220,7 @@ struct GenericSignature {
     // For each of in_result, the positions of the parameters that mention it: each set once.
     std::vector<std::vector<std::uint32_t>> groups;
     bool result_unfixed{};  // one of in_result is mentioned by no parameter
+    bool wraps{};           // the result is no parameter of its own, but puts them into a type
 };
 
 // What a type parameter is bound to. One that the expected result alone gives is tentative: an
@@ -485,6 +495,9 @@ private:
     // Where types can come from (sources.cpp).
     // False where the type can only come from the context, or from literals and untyped constants.
     [[nodiscard]] bool synthesizes(ExprId expr);
+    // Whether literals give a type in the expression: a binding of one that has no type of its own
+    // needs an annotation.
+    [[nodiscard]] bool literals_give(ExprId expr);
     [[nodiscard]] Source source_of(ExprRef root);
     // Looks at the stack until every source in it is found. With wait, stops at the first that
     // something must be typed for, and gives that.
