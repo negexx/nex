@@ -1,6 +1,6 @@
 # Slice 7: control-flow form
 
-**Status** · Revised after the project owner's review, awaiting approval. The approach, the evaluation order of indexed access, the eight requirements under Goals and the choices under [Reviewed choices](#reviewed-choices) are the owner's, 20 December 2026. Slice 7 of the [master plan](2026-12-12-nex-master-plan.md), backlog item #8, mode standard.
+**Status** · Approved by the project owner, 20 December 2026. The approach, the evaluation order of indexed access, the eight requirements under Goals and the choices under [Reviewed choices](#reviewed-choices) are the owner's. Slice 7 of the [master plan](2026-12-12-nex-master-plan.md), backlog item #8, mode standard.
 
 ## Intent
 
