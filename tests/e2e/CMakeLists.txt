@@ -188,6 +188,15 @@ foreach(nex_emit_case IN ITEMS multi_module_decoder pub_import_reexport)
     endforeach()
 endforeach()
 
+# The control-flow graphs of one function with an if, a call and a ?, against a golden written by
+# hand.
+add_test(NAME nex_emit_cfg_sample COMMAND ${CMAKE_COMMAND}
+    "-DNEX=$<TARGET_FILE:nex>"
+    "-DNEX_ARGS=check|--emit=cfg|${nex_e2e_fixtures}/emit/cfg_sample.nex"
+    "-DEXPECT_FILE=${nex_e2e_fixtures}/emit/cfg_sample.cfg.txt"
+    "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/nex_emit_cfg_sample"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_nex_emit.cmake")
+
 # A null path with a range breaks the location rule, so the schema must reject it.
 add_test(NAME nex_json_validate_rejects_null_path_with_range COMMAND
     $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"

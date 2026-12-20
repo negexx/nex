@@ -340,6 +340,8 @@ private:
     [[nodiscard]] TempId temporary(TypeRef type, Span span, TempKind kind = TempKind::value);
     [[nodiscard]] TempId constant(decltype(Const::value) value, TypeRef type, Span span);
     void depend(DependencyKind kind, names::SymbolId symbol);
+    // Records each module constant that the expression names, which is not lowered.
+    void depend_on_constants(ExprId expr);
 
     // ----- What the tables and the tree say -----
     [[nodiscard]] const SyntaxTree& tree() const noexcept;

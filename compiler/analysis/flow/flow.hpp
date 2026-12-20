@@ -11,6 +11,7 @@
 #include "support/source_map.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 #include <vector>
@@ -83,5 +84,13 @@ struct PrintOptions {
 [[nodiscard]] std::string print(const GraphSet& graphs, const SourceMap& map,
                                 const names::Resolution& resolution, const TypeTable& types,
                                 PrintOptions options = {});
+
+// What nex check --emit=cfg prints: verifies every graph in built mode and prints them, or names
+// the first problem, as "<graph line>: rule <n> in <block>: <message>", with the block as it is
+// printed and with no block for a problem of the graph. A problem is a fault of the lowering.
+[[nodiscard]] std::expected<std::string, std::string> emit_cfg(const GraphSet& graphs,
+                                                               const SourceMap& map,
+                                                               const names::Resolution& resolution,
+                                                               const TypeTable& types);
 
 }  // namespace nex::analysis::flow

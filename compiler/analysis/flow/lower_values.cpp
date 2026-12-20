@@ -203,6 +203,21 @@ void Lowerer::depend(DependencyKind kind, names::SymbolId symbol) {
     }
 }
 
+// The names that resolution found between the ends of the expression, in source order.
+void Lowerer::depend_on_constants(ExprId expr) {
+    const Span span = span_of(expr);
+    const std::vector<names::NameUse>& uses = resolution_.get().modules[module_.index].uses;
+    for (auto use = std::ranges::lower_bound(
+             uses, span.begin, {}, [](const names::NameUse& used) { return used.name.begin; });
+         use != uses.end() && use->name.begin < span.end; ++use) {
+        const auto* found = std::get_if<names::Resolved>(&use->outcome);
+        if (found != nullptr &&
+            names::symbol(resolution_.get(), found->symbol).kind == names::SymbolKind::constant) {
+            depend(DependencyKind::constant, found->symbol);
+        }
+    }
+}
+
 // ----- Places -----
 
 Value Lowerer::path_value(ExprId path, std::size_t end) {

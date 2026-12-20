@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <functional>
 #include <map>
@@ -144,9 +145,15 @@ public:
         name_blocks();
     }
 
+    // The line that the graph begins with.
+    [[nodiscard]] std::string title() const { return heading() + location(graph_.get().span); }
+
+    // What a block is printed by.
+    [[nodiscard]] std::string_view label(BlockId block) const { return blocks_[block.index]; }
+
     [[nodiscard]] std::string text() const {
         const Graph& graph = graph_.get();
-        std::string out = std::format("{}{}\n", heading(), location(graph.span));
+        std::string out = title() + "\n";
         for (std::size_t at = 0; at < graph.locals.size(); ++at) {
             const Local& local = graph.locals[at];
             const bool is_parameter =
@@ -556,6 +563,24 @@ std::string print(const GraphSet& graphs, const SourceMap& map, const names::Res
         out += print(graph, map, resolution, types, options);
     }
     return out;
+}
+
+std::expected<std::string, std::string> emit_cfg(const GraphSet& graphs, const SourceMap& map,
+                                                 const names::Resolution& resolution,
+                                                 const TypeTable& types) {
+    for (const Graph& graph : graphs.graphs) {
+        const std::vector<Problem> problems = verify(graph, types, VerifyMode::built);
+        if (problems.empty()) {
+            continue;
+        }
+        const Printer printer{graph, map, resolution, types, {}};
+        const Problem& first = problems.front();
+        const std::string where =
+            first.block ? std::format(" in {}", printer.label(*first.block)) : std::string{};
+        return std::unexpected(std::format("{}: rule {}{}: {}", printer.title(),
+                                           std::to_underlying(first.rule), where, first.message));
+    }
+    return print(graphs, map, resolution, types);
 }
 
 }  // namespace nex::analysis::flow

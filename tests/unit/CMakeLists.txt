@@ -97,6 +97,10 @@ nex_add_analysis_test(flow_aggregate_test flow_aggregate_test.cpp)
 nex_add_analysis_test(flow_index_test flow_index_test.cpp)
 # The lowering of match, ?, catch, throw and test blocks.
 nex_add_analysis_test(flow_handling_test flow_handling_test.cpp)
+# The graphs of every accepted program, of the corpus and of accepted_programs.hpp. It links nex_cli
+# for the package loader.
+nex_add_analysis_test(flow_closure_test flow_closure_test.cpp)
+target_link_libraries(flow_closure_test PRIVATE nex_cli nex_syntax_test_support)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
@@ -119,6 +123,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     set(nex_scaling_timeout 180)
 endif()
 gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
+# Lowering, verifying and printing at a large size, with the same limit.
+add_executable(flow_scaling_test flow_scaling_test.cpp)
+target_link_libraries(flow_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(flow_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
 # Required constants and compile-time assertions (slice 5, task 12). The tests of large inputs,
 # chains of up to 100,000 constants among them, are slow and the rest run in the quick preset.
 string(CONCAT nex_slow_constants

@@ -271,10 +271,15 @@ void Lowerer::statement(const StmtFrame& frame, const Binding& binding) {
     builder_.end_statement(span);
 }
 
-// A name for its value: a read of it is the constant.
-void Lowerer::statement(const StmtFrame& /*frame*/, const ConstStmt& /*constant*/) {}
+// A name for its value: a read of it is the constant. Its initializer and the condition of a
+// comptime assert are evaluated when compiled, so nothing is lowered for them.
+void Lowerer::statement(const StmtFrame& /*frame*/, const ConstStmt& constant) {
+    depend_on_constants(constant.init);
+}
 
-void Lowerer::statement(const StmtFrame& /*frame*/, const ComptimeAssert& /*assertion*/) {}
+void Lowerer::statement(const StmtFrame& /*frame*/, const ComptimeAssert& assertion) {
+    depend_on_constants(assertion.condition);
+}
 
 // An accepted tree has no error node.
 void Lowerer::statement(const StmtFrame& /*frame*/, const ErrorStmt& /*error*/) {
