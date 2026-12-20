@@ -26,6 +26,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace nex::analysis::detail {
@@ -68,11 +69,14 @@ inline constexpr std::array<BuiltinShape, 24> kBuiltinShapes{{
     {.kind = TypeKind::io_error, .name = "IoError", .arguments = 0},
 }};
 
+// What a Diagnostic is made of if it is kept: a diagnostic of the checker is an error with one
+// span, and a program can have one for each of its uses.
 struct Report {
     names::ModuleId module;
-    Diagnostic diagnostic;
-    // A message of Context::mismatches, which the diagnostic takes if it is kept.
-    std::optional<std::reference_wrapper<const std::string>> shared = std::nullopt;
+    DiagnosticCode code;
+    Span at;
+    // Its own, or one that other reports have too, which the diagnostic copies if it is kept.
+    std::variant<std::string, std::reference_wrapper<const std::string>> message;
 };
 
 // What is read before it is typed, where needs.hpp did not say that it is needed. A read is noted,
@@ -107,6 +111,7 @@ struct Context {
     std::vector<Report> reports;  // in the order found
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
+    std::map<TypeRef, std::string> unfixed;  // "nothing fixes `T`" by the parameter, likewise
     // Evaluates an array length that is not a literal, which needs the walk of the bodies. Where
     // there is none, the kind of the type that the array then is: error or handed_off.
     std::function<std::expected<std::uint64_t, TypeKind>(names::ModuleId, ExprId, Placement)>

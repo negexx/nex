@@ -578,7 +578,8 @@ TEST(AnalysisArrays, WhatAnIndexOrASpreadAsksForReachesNestedLiterals) {
             {.statements = "_ = [..first([[1, 2]])]", .code = ""},
             {.statements = "let z: [u8; 2] = [..id([1, 2])]", .code = ""},
             {.statements = "let x: u8 = pair([[1]], [[2]])[0][0]", .code = ""},
-            {.statements = "let z: [u8; 2] = [..make(), 1]", .code = ""},
+            // The expected type says nothing of how long what make gives is.
+            {.statements = "let z: [u8; 2] = [..make(), 1]", .code = "NX0405"},
             {.statements = "let x: u8 = pair([[1]], [[2, 3]])[0][0]", .code = "NX0401"},
             {.statements = "let x: u8 = [[1], [2, 3]][0][0]", .code = "NX0401"},
             {.statements = "let z: [u8; 3] = [..[[1, 2]][0], 3, 4]", .code = "NX0401"},
@@ -653,8 +654,9 @@ TEST(AnalysisArrays, ARecordedViewDoesNotNameAParameterOfTheCallee) {
                                              "fn of<Callee>(v: View<Callee>) {}\n"
                                              "fn make<A>() -> P<A, u8> { return make() }\n"
                                              "fn f(s: S<u16>) {\n"
-                                             "    of([])\n"
-                                             "    let p = make()\n"
+                                             "    let x: u8 = 1\n"
+                                             "    of([x])\n"
+                                             "    let p: P<u16, u8> = make()\n"
                                              "    s.m([p])\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
@@ -665,11 +667,11 @@ TEST(AnalysisArrays, ARecordedViewDoesNotNameAParameterOfTheCallee) {
     }
 }
 
-// b.value is left to slice 6, so the arrays of kOpen are of a length that is not known. x is 2 long
-// and y is 3, so no length goes with both.
-constexpr std::string_view kOpen{"struct B<T> { value: usize }\n"
-                                 "const b = B { value: 3 }\n"
-                                 "const d = B { value: 4 }\n"
+// b.value is a member of what is handed off, so the arrays of kOpen are of a length that is not
+// known. x is 2 long and y is 3, so no length goes with both.
+constexpr std::string_view kOpen{"enum Gap<T> { g, held(T) }\n"
+                                 "const b = Gap.g.value\n"
+                                 "const d = Gap.g.value\n"
                                  "struct Two<A, C> {\n    a: A,\n    c: C\n}\n"
                                  "enum K { one, two, three }\n"
                                  "enum E { e }\n"
@@ -877,8 +879,7 @@ TEST(AnalysisArrays, ADeclaredFieldOfAnOpenLengthStaysAsItIs) {
 // too, so their members are left to it, and so is w.m's parameter. x is [u8; 2] and y is [u8; 3].
 // What a member really is makes a program valid or not: g.a is [u8; 2], g.c is u8, o.a is
 // Option<u8>, r.a is a Result and s.a is View<u8>.
-constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
-                                   "enum F { f }\n"
+constexpr std::string_view kHanded{"enum F { f }\n"
                                    "enum Q<T> { some(T), none }\n"
                                    "fn id<T>(x: T) -> T { return x }\n"
                                    "fn opt<T>(t: T) -> Option<T> { return .some(t) }\n"
@@ -888,13 +889,14 @@ constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
                                    "const num = 3\n"};
 
 [[nodiscard]] std::vector<Reported> with_handed_off(std::string_view statement) {
-    return type_errors(std::format("{}{}fn f(x: [u8; 2], y: [u8; 3], v: View<u8>, k: K, byte: u8, "
-                                   "half: f32, ob: Option<u8>, flag: bool, qv: Q<[u8; 2]>) {{\n"
-                                   "let h = P.p(x)\nlet w = P.p(x)\nlet g = P.p(x)\n"
-                                   "let o = P.p(x)\nlet r = P.p(x)\nlet s = P.p(x)\n"
-                                   "let b = P.p(x)\nlet q = P.p(x)\nlet gs = P.p(x)\n"
-                                   "let gg = P.p(x)\n{}\n}}\n",
-                                   kOpen, kHanded, statement));
+    return type_errors(
+        std::format("{}{}fn f(x: [u8; 2], y: [u8; 3], v: View<u8>, k: K, byte: u8, "
+                    "half: f32, ob: Option<u8>, flag: bool, qv: Q<[u8; 2]>) {{\n"
+                    "let h = Gap.g.value\nlet w = Gap.g.value\nlet g = Gap.g.value\n"
+                    "let o = Gap.g.value\nlet r = Gap.g.value\nlet s = Gap.g.value\n"
+                    "let b = Gap.g.value\nlet q = Gap.g.value\nlet gs = Gap.g.value\n"
+                    "let gg = Gap.g.value\n{}\n}}\n",
+                    kOpen, kHanded, statement));
 }
 
 // The statement with each handed-off field replaced by a value of the type that it really has.
@@ -1052,7 +1054,7 @@ TEST(AnalysisArrays, WhatTheTypesOfHandedOffValuesAllowIsAccepted) {
 TEST(AnalysisArrays, AnArrayMadeOfLiteralsIsNoNumber) {
     for (const std::string_view array :
          {"M", "(M)", "id(M)", "[M, x][0]", "[[1, 2], [3, 4]][0]", "[M][0]", "two() catch M",
-          "match k { .one => arr, .two => arr, .three => arr }", "Two { a: M, c: byte }.a"}) {
+          "match k { .one => arr, .two => arr, .three => arr }"}) {
         for (const std::string_view pattern :
              {"let z = [g.a, {}, x]", "let z = [x, {}, g.a]", "let z = [{}, g.a, x]",
               "_ = match k {{ .one => g.a, .two => {}, .three => x }}",

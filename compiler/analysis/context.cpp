@@ -29,12 +29,6 @@ namespace nex::analysis::detail {
 
 namespace {
 
-// Every diagnostic of the checker has a span.
-[[nodiscard]] std::uint32_t begin_offset(const Report& report) noexcept {
-    const Span* span = std::get_if<Span>(&report.diagnostic.primary);
-    return span != nullptr ? span->begin : 0;
-}
-
 [[nodiscard]] Diagnostic not_reported_note(std::size_t left_out, const Location& first_left_out) {
     return Diagnostic{
         .code = kErrorsNotReported,
@@ -49,7 +43,7 @@ namespace {
 
 void order_diagnostics(Context& context) {
     std::ranges::stable_sort(context.reports, {}, [](const Report& report) noexcept {
-        return std::tuple{report.module, begin_offset(report)};
+        return std::tuple{report.module, report.at.begin};
     });
     const std::size_t limit = context.options.max_diagnostics;
     const std::size_t kept = limit == kNoDiagnosticLimit ? context.reports.size()
@@ -58,14 +52,18 @@ void order_diagnostics(Context& context) {
     diagnostics.reserve(kept + 1);
     for (std::size_t at = 0; at < kept; ++at) {
         Report& report = context.reports[at];
-        if (report.shared) {
-            report.diagnostic.message = report.shared->get();
-        }
-        diagnostics.push_back(std::move(report.diagnostic));
+        auto* own = std::get_if<std::string>(&report.message);
+        diagnostics.push_back(Diagnostic{
+            .code = report.code,
+            .severity = Severity::error,
+            .message = own != nullptr ? std::move(*own) : std::get<1>(report.message).get(),
+            .primary = report.at,
+            .related = {},
+            .help = std::nullopt});
     }
     if (kept < context.reports.size()) {
-        diagnostics.push_back(not_reported_note(context.reports.size() - kept,
-                                                context.reports[kept].diagnostic.primary));
+        diagnostics.push_back(
+            not_reported_note(context.reports.size() - kept, context.reports[kept].at));
     }
     context.reports.clear();
 }
@@ -83,6 +81,7 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .declared = {},
                     .reports = {},
                     .mismatches = {},
+                    .unfixed = {},
                     .computed_length = {},
                     .units = {},
                     .pending = {},
@@ -124,19 +123,14 @@ void report(Context& context, names::ModuleId module, DiagnosticCode code, Span 
             std::string message, Placement placement) {
     context.result.signatures_rejected =
         context.result.signatures_rejected || placement == Placement::signature;
-    context.reports.push_back(Report{.module = module,
-                                     .diagnostic = Diagnostic{.code = code,
-                                                              .severity = Severity::error,
-                                                              .message = std::move(message),
-                                                              .primary = at,
-                                                              .related = {},
-                                                              .help = std::nullopt}});
+    context.reports.push_back(
+        Report{.module = module, .code = code, .at = at, .message = std::move(message)});
 }
 
 void report_shared(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
                    const std::string& message) {
-    report(context, module, code, at, std::string{});
-    context.reports.back().shared = message;
+    context.reports.push_back(
+        Report{.module = module, .code = code, .at = at, .message = std::cref(message)});
 }
 
 Analysis finish(Context context) {

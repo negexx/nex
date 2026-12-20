@@ -312,13 +312,17 @@ void Walker::begin_case_call(const ExprWork& work, const Call& call,
                        .symbol = use->symbol,
                        .builtin_member = {},
                        .type = {}});
-    set_callee_type(call.callee, use->type);
-    record_case(work.expr, *use);
+    // Where the case infers the type arguments, the callee has the type once the call has it.
+    set_callee_type(call.callee, use->generic ? of(TypeKind::error) : use->type);
+    if (!use->generic) {
+        record_instance(work.expr, use->type);
+    }
     begin_checked_call(work, call,
                        Callee{.form = use->wraps ? CallForm::wraps : CallForm::parameters,
                               .params = use->payload,
                               .modes = {},
-                              .result = use->type},
+                              .result = use->type,
+                              .generic = use->generic},
                        names::symbol(context.resolution, use->symbol).name);
 }
 
@@ -456,13 +460,13 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
                            arity_of(callee) == 1 ? "" : "s", arguments.size()));
     }
     if (counted && callee.generic) {
-        begin_generic_call(work, call, callee, callee.generic->get());
+        begin_generic_call(work, arguments, callee, callee.generic->get());
         return;
     }
     Callee checked = callee;
     if (checked.generic) {  // the count is wrong, so nothing is inferred
         const GenericSignature& signature = checked.generic->get();
-        if (!signature.in_result.empty()) {
+        if (signature.in_result) {
             checked.result = of(TypeKind::error);
         } else if (checked.receiver) {
             const Inference of_receiver{.signature = signature,
@@ -505,7 +509,10 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
     const Callee callee = calls_.back();
     if (callee.generic) {
-        continue_generic_call(work, call);
+        continue_generic_call(work, syntax().list(call.args));
+        if (target && target->kind == TargetKind::enum_case) {
+            set_callee_type(call.callee, type_of(work.expr));
+        }
         return;
     }
     const bool is_expect =

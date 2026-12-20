@@ -142,6 +142,8 @@ public:
     [[nodiscard]] std::size_t arity(TypeRef type) const noexcept;
     // O(log arity).
     [[nodiscard]] TypeRef argument(TypeRef type, std::size_t at) const noexcept;
+    // The type at the position of a list that has it. O(log size).
+    [[nodiscard]] TypeRef element(ListRef list, std::size_t at) const noexcept;
     // All of them, in O(arity): for declared types, the dump and the tests, never per instance.
     [[nodiscard]] std::vector<TypeRef> arguments(TypeRef type) const;
     // For work over many instances: what is kept by ListRef is found once for a shared part.
@@ -178,6 +180,10 @@ public:
     // same place. It is what the values of a join say together, and is the type of nothing.
     [[nodiscard]] TypeRef filled(TypeRef type, TypeRef known);
 
+    // As filled, but a part that is handed_off takes what known has there, error included: it is
+    // what a use has given an expression that was typed before that was known.
+    [[nodiscard]] TypeRef solved(TypeRef type, TypeRef known);
+
     // Whether handed_off is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_handed_off(TypeRef type) const noexcept {
         return handed_off_types_[type.index] != 0;
@@ -202,7 +208,7 @@ public:
 
 private:
     // What a part of the first type of a join takes from the second.
-    enum class Takes : std::uint8_t { lengths, handed_off };
+    enum class Takes : std::uint8_t { lengths, handed_off, solved };
 
     // A pair of types, or of list nodes, that with_lengths or filled has yet to join.
     struct Lengthening {

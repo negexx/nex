@@ -158,7 +158,7 @@ TEST(AnalysisGenerics, CallsOfOneFunctionDoNotAffectEachOther) {
                           "    _ = second(x, 1) == true\n"  // line 11
                           "    unwrap(3)\n"
                           "    unwrap(3)\n"
-                          "    unwrap(.none)\n"
+                          "    unwrap(.none)\n"  // line 14: nothing fixes T
                           "    unwrap(.some(x))\n"
                           "    unwrap(3)\n"
                           "}\n"),
@@ -166,6 +166,7 @@ TEST(AnalysisGenerics, CallsOfOneFunctionDoNotAffectEachOther) {
                                      {"NX0401", "main", 11},
                                      {"NX0401", "main", 12},
                                      {"NX0401", "main", 13},
+                                     {"NX0405", "main", 14},
                                      {"NX0401", "main", 16}}));
 }
 
@@ -178,7 +179,7 @@ TEST(AnalysisGenerics, AnOperandBesideAGenericCall) {
             {.statements = "let a: u8 = 1\n_ = a == bare()", .code = ""},
             {.statements = "let x: u8 = bare() + 1", .code = ""},
             {.statements = "let x: u8 = pick(bare(), 1)", .code = ""},
-            {.statements = "_ = bare() + 1", .code = ""},
+            {.statements = "_ = bare() + 1", .code = "NX0405"},
         },
         kGenerics);
 }
@@ -238,7 +239,7 @@ TEST(AnalysisGenerics, AConstantOfAModuleThatIsCheckedLaterIsInferredTheSameWay)
 }
 
 // Constants that name each other through such receivers: each is typed once, so each of the two
-// calls of make is handed off once, and the cycle is one mistake (R12).
+// calls of make has one NX0405, for V, and the cycle is one mistake (R12).
 TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
     const std::string text{"struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
                            "fn make<T, U, V>(t: T, u: U) -> U { return u }\n"
@@ -246,10 +247,10 @@ TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
                            "const b = make(a, W { x: 1 }).one(1)\n"};
     const Typed typed = type_check({{.path = "main", .text = text}});
     EXPECT_EQ(reported(typed),
-              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6}}));
-    EXPECT_EQ(handoff_reasons(typed),
-              (std::vector<HandoffReason>{HandoffReason::unfixed_parameter,
-                                          HandoffReason::unfixed_parameter}));
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6},
+                                     {.code = "NX0405", .module = "main", .line = 6},
+                                     {.code = "NX0405", .module = "main", .line = 7}}));
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisGenerics, AWrongCallIsOneMistake) {
@@ -284,10 +285,10 @@ TEST(AnalysisGenerics, AnErrorTypeCausesNoSecondDiagnostic) {
 
 // A parameter that nothing fixes leaves no mismatch behind where its type is used again.
 TEST(AnalysisGenerics, WhatIsUnfixedGoesWithEveryType) {
-    expect_handoffs(std::string{kGenerics} + "fn f() {\n    let o = make()\n    take(o)\n}\n",
-                    {HandoffReason::unfixed_parameter});
-    expect_handoffs(std::string{kGenerics} + "fn f() {\n    _ = bare() == bare()\n}\n",
-                    {HandoffReason::unfixed_parameter, HandoffReason::unfixed_parameter});
+    EXPECT_EQ(codes_in_body(kGenerics, "let o = make()\ntake(o)"),
+              std::vector<std::string>{"NX0405"});
+    // The second takes the type of the first, which is error.
+    EXPECT_EQ(codes_in_body(kGenerics, "_ = bare() == bare()"), std::vector<std::string>{"NX0405"});
 }
 
 TEST(AnalysisGenerics, AGenericBodyIsHandedOffNotReported) {
@@ -318,17 +319,17 @@ TEST(AnalysisGenerics, AGenericCallThatReturnsTheWrongTypeIsNX0504) {
     EXPECT_EQ(type_errors(id + "fn g() -> u8 { return id(1) }\n"), std::vector<Reported>{});
 }
 
-TEST(AnalysisGenerics, AUserGenericStructIsHandedOff) {
-    expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n",
-                    {HandoffReason::generic_literal});
+TEST(AnalysisGenerics, AUserGenericStructIsChecked) {
+    expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n", {});
     expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n", {});
 }
 
-TEST(AnalysisGenerics, UnfixedParameterIsHandedOff) {
-    expect_handoffs("fn make<T>() -> Option<T> { return .none }\nfn f() {\n    _ = make()\n}\n",
-                    {HandoffReason::unfixed_parameter});
-    expect_handoffs("fn none<T>() {}\nfn f() {\n    none()\n}\n",
-                    {HandoffReason::unfixed_parameter});
+TEST(AnalysisGenerics, AnUnfixedParameterIsNX0405) {
+    EXPECT_EQ(type_errors("fn make<T>() -> Option<T> { return .none }\n"
+                          "fn f() {\n    _ = make()\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
+    EXPECT_EQ(type_errors("fn none<T>() {}\nfn f() {\n    none()\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
 }
 
 TEST(AnalysisGenerics, InterfacesAreHandedOff) {
@@ -659,10 +660,15 @@ TEST(AnalysisGenerics, AReceiverOfTheOwnTypeIsInferredApartFromAnInstance) {
                                        "    fn f() { self.join(.ok(1)) }\n"
                                        "}\n"};
     constexpr std::string_view kOutside{"fn g(b: Box<u8>) { b.join(.ok(1)) }\n"};
+    // Nothing fixes U in either call.
     EXPECT_EQ(type_errors(std::format("{}{}", kInside, kOutside)),
-              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+              (std::vector<Reported>{{.code = "NX0405", .module = "main", .line = 3},
+                                     {.code = "NX0401", .module = "main", .line = 3},
+                                     {.code = "NX0405", .module = "main", .line = 5}}));
     EXPECT_EQ(type_errors(std::format("{}{}", kOutside, kInside)),
-              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 4}}));
+              (std::vector<Reported>{{.code = "NX0405", .module = "main", .line = 1},
+                                     {.code = "NX0405", .module = "main", .line = 4},
+                                     {.code = "NX0401", .module = "main", .line = 4}}));
 }
 
 // Every diagnostic says that it expected the type and found it, where both are cut to the same

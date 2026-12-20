@@ -227,7 +227,7 @@ struct Program {
                   "    return made\n"
                   "}\n"
                   "fn generics(box: Box<u8>, choice: Choice<u8>) -> u8 {\n"
-                  "    let made = Box { item: 1, count: 1 }\n"
+                  "    let made: Box<u8> = Box { item: 1, count: 1 }\n"
                   "    let held = box.held() + made.count\n"
                   "    let item = box.item\n"
                   "    let shown = box.show()\n"
@@ -297,8 +297,8 @@ struct Program {
               "    return value.result\n"
               "}\n"
               "fn uses(box: Box<u8>) -> u8 throws(E) {\n"
-              "    let made = Box { item: 1, list: [2, 3] }\n"
-              "    let held = Box { item: [], list: [[], []] }\n"
+              "    let made: Box<u8> = Box { item: 1, list: [2, 3] }\n"
+              "    let held: Box<[u8; 0]> = Box { item: [], list: [[], []] }\n"
               "    let cased = Box { item: .none, list: [.none, Option.some(g()?)] }\n"
               "    let n = S.extra(1)\n"
               "    let made_by = Make.extra(Make.extra(n))\n"
@@ -307,17 +307,17 @@ struct Program {
               "    for i in 0..Make.extra(1).len { _ = Make.extra(1)[i] + made_by }\n"
               "    let h: u8 = id(box).item\n"
               "    for i in 0..box.list.len { _ = box.list[i] }\n"
-              "    return box.item + made.item.more\n"
+              "    return box.item + made.item\n"
               "}\n"
               "test \"handed off\" {\n"
-              "    let held = S { held: 1 }\n"
+              "    let held = Make.extra(1)\n"
               "    expect.equal(held.held, 1)\n"
               "    expect.equal(1, held.held)\n"
               "    expect.error(held.held, .bad)\n"
               "}\n"}},
         {{.path = "main",
-          .text = "struct Box<T> { value: T }\n"
-                  "const b: Box<usize> = Box { value: 3 }\n"
+          .text = "enum Gap<T> { g, held(T) }\n"
+                  "const b = Gap.g.value\n"
                   "const open: [u8; b.value] = [1, 2]\n"
                   "const length: usize = open.len\n"
                   "comptime assert(b.value == 4)\n"
@@ -368,7 +368,7 @@ struct Program {
 }
 
 // Whether a handoff is that of the name, and not merely around it: of the name alone, of the path
-// that begins or ends with it, or of the literal of a generic type that has it. An
+// that begins or ends with it, or of the literal of a type parameter that has it. An
 // unevaluated_constant leaves an evaluation open and no lookup, so it closes none.
 [[nodiscard]] bool handed_off(const Typed& typed, nex::names::ModuleId module, Span name,
                               std::optional<Span> literal) {
@@ -381,7 +381,7 @@ struct Program {
         if (at.begin == name.begin && at.end == name.end) {
             return true;
         }
-        if (handoff.reason == nex::analysis::HandoffReason::generic_literal && literal &&
+        if (handoff.reason == nex::analysis::HandoffReason::generic_operation && literal &&
             at.begin == literal->begin && at.end == literal->end) {
             return true;
         }

@@ -456,8 +456,7 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                                "    _ = Pair { a: 1, n: 2 }\n"
                                                "}\n"}});
     EXPECT_EQ(reported(literal), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(literal),
-              (std::vector<HandoffReason>{HandoffReason::generic_literal}));
+    EXPECT_EQ(handoff_reasons(literal), std::vector<HandoffReason>{});
 
     const Typed field = type_check({{.path = "main",
                                      .text = "struct Pair<T> { a: T, n: u8 }\n"
@@ -481,9 +480,9 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                               "    _ = Box.full(true)\n"
                                               "}\n"}});
     EXPECT_EQ(reported(method), std::vector<Reported>{});
-    // The method is checked with the arguments of its receiver, and the cases with those of the
-    // expected type; nothing gives the last one a type.
-    EXPECT_EQ(handoff_reasons(method), std::vector<HandoffReason>{HandoffReason::generic_literal});
+    // The method is checked with the arguments of its receiver, the cases with those of the
+    // expected type, and the last one with what its value gives.
+    EXPECT_EQ(handoff_reasons(method), std::vector<HandoffReason>{});
 
     const Typed impl = type_check({{.path = "main",
                                     .text = "interface I { fn extra() -> u8 }\n"

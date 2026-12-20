@@ -255,6 +255,9 @@ TypeRef Walker::substituted_parameter(const Inference& from, TypeRef parameter, 
     if (to && (unbound == Unbound::hinted || !is_open(to->type))) {
         return to->type;
     }
+    if (own && !to && unbound == Unbound::failed) {
+        return of(TypeKind::error);
+    }
     return own && unbound != Unbound::kept ? of(TypeKind::handed_off) : parameter;
 }
 

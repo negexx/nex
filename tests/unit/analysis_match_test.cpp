@@ -543,7 +543,7 @@ TEST(AnalysisMatch, WhatDependsOnATypeParameterIsHandedOff) {
                                      "    match y { _ => { } }\n"
                                      "}\n");
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), (std::vector<HandoffReason>{HandoffReason::generic_literal,
+    EXPECT_EQ(handoffs(typed), (std::vector<HandoffReason>{HandoffReason::generic_operation,
                                                            HandoffReason::generic_operation}));
 }
 

@@ -358,7 +358,7 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
                         ? Span{.file = name.file, .begin = segments.front().begin, .end = name.end}
                         : name;
     if (kind == TypeKind::handed_off || kind == TypeKind::generic_param) {
-        hand_off(at, HandoffReason::generic_literal);
+        hand_off(at, HandoffReason::generic_operation);
         return std::unexpected{of(TypeKind::handed_off)};
     }
     if (!has_cases(kind)) {

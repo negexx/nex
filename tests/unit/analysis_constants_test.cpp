@@ -1090,11 +1090,11 @@ TEST(AnalysisConstants, WhatReadsAHandedOffValueIsHandedOff) {
     };
     for (const Open& row : rows) {
         SCOPED_TRACE(row.source);
-        const analysis_fixture::Typed typed = analysis_fixture::type_check(
-            {{.path = "main",
-              .text = std::format("struct Box<T> {{ value: T }}\n"
-                                  "const b: Box<usize> = Box {{ value: 3 }}\n{}\n",
-                                  row.source)}});
+        const analysis_fixture::Typed typed =
+            analysis_fixture::type_check({{.path = "main",
+                                           .text = std::format("enum Gap<T> {{ g, held(T) }}\n"
+                                                               "const b = Gap.g.value\n{}\n",
+                                                               row.source)}});
         EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
                   std::vector<Reported>{});
         EXPECT_EQ(unevaluated(typed), row.at);
@@ -1104,8 +1104,8 @@ TEST(AnalysisConstants, WhatReadsAHandedOffValueIsHandedOff) {
 // An array whose length is left to slice 6 is an array all the same: what does not depend on the
 // length is checked, and only what does is deferred.
 TEST(AnalysisConstants, AnArrayOfAnOpenLengthIsStillAnArray) {
-    constexpr std::string_view kOpen{"struct Box<T> { value: T }\n"
-                                     "const b: Box<usize> = Box { value: 3 }\n"
+    constexpr std::string_view kOpen{"enum Gap<T> { g, held(T) }\n"
+                                     "const b = Gap.g.value\n"
                                      "fn view(v: View<u8>) {}\n"
                                      "fn flags(v: View<bool>) {}\n"
                                      "fn same<T>(x: T, y: T) {}\n"
@@ -1172,8 +1172,8 @@ TEST(AnalysisConstants, AnArrayOfAnOpenLengthIsStillAnArray) {
 // The initializers on the way to a value that is left open are each checked for their form, and
 // what stands in the same constant is said once.
 TEST(AnalysisConstants, AFormOnTheWayToAnOpenValueIsSaidOnceForEachConstant) {
-    constexpr std::string_view kHead{"struct Box<T> { value: T }\n"
-                                     "const b: Box<usize> = Box { value: 3 }\n"
+    constexpr std::string_view kHead{"enum Gap<T> { g, held(T) }\n"
+                                     "const b = Gap.g.value\n"
                                      "fn helper() -> usize { return 1 }\n"
                                      "struct D2 { m: usize = b.value + helper() }\n"};
     EXPECT_EQ(type_errors(std::format("{}struct D1 {{ n: usize = D2 {{ }}.m + helper() }}\n"

@@ -257,8 +257,7 @@ TEST(AnalysisScaling, ManyCallsOfAGenericFunctionWithManyTypeParameters) {
               parameters,
               repeated(
                   "    none()\n    _ = make()\n    if true {\n        let m = make()\n    }\n"))}});
-    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
-    EXPECT_EQ(typed.analysis.handoffs.size(), 3 * kSize);
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
 // The type that fixes every parameter is matched once, as an argument and as the expected result.
@@ -290,8 +289,7 @@ TEST(AnalysisScaling, ManyContextArgumentsAgainstALongParameterType) {
                               "fn two<{0}>(p: Option<Many<{0}>>, q: Option<Many<{0}>>) {{}}\n"
                               "fn g() {{\n{1}}}\n",
                               parameters, repeated("    one(.none)\n    two(.none, .none)\n"))}});
-    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
-    EXPECT_EQ(typed.analysis.handoffs.size(), 2 * kSize);
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
 // Each call is reported, and only the first are kept: a long type is spelled once.
@@ -373,7 +371,8 @@ TEST(AnalysisScaling, ManyUsesOfNestedConstantsOfLiterals) {
 }
 
 // The result of each call is the same type though no two calls bind the same: it is made once, for
-// what the calls bind of the parameters that it mentions.
+// what the calls bind of the parameters that it mentions. Nothing fixes those, so each call is
+// NX0405 once.
 TEST(AnalysisScaling, ManyDistinctGenericCallsWithOneLongResult) {
     const std::string parameters = numbered("A", "");
     std::string calls;
@@ -385,7 +384,7 @@ TEST(AnalysisScaling, ManyDistinctGenericCallsWithOneLongResult) {
           .text = std::format("struct Many<{0}> {{}}\n"
                               "fn make<{0}, B>(x: B) -> Many<{0}> {{ return make(x) }}\n{1}",
                               parameters, calls)}});
-    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
 // The most memory that the process has committed, in bytes. CTest runs each discovered test in a
@@ -504,9 +503,8 @@ TEST(AnalysisScaling, ManyCallsThatEachGiveAnotherInstanceWithManyArguments) {
     const Typed typed = measured_check(std::format(
         "struct Many<{0}> {{}}\nfn make<{0}>(x: A0) -> Many<{0}> {{ return Many {{ }} }}\n{1}",
         parameters, calls));
-    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
-    // The literal in the body of make, and the unfixed parameters of each call.
-    EXPECT_EQ(typed.analysis.handoffs.size(), kSize + 1);
+    // The unfixed parameters of each call.
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
     EXPECT_LE(typed.analysis.types.lists(), 16 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kSize) + 100);
     expect_distinct_instances(typed);
@@ -551,8 +549,8 @@ struct Given {
     nex::analysis::TypeKind element;
 };
 
-// Of the positions that are looked at, those given hold their arrays, and the others are left to
-// slice 6.
+// Of the positions that are looked at, those given hold their arrays, and nothing fixes the
+// others.
 void expect_given(const nex::analysis::TypeTable& types, nex::analysis::TypeRef instance,
                   std::size_t at, std::initializer_list<Given> given) {
     ASSERT_EQ(types.arity(instance), kUsedParameters);
@@ -561,7 +559,7 @@ void expect_given(const nex::analysis::TypeTable& types, nex::analysis::TypeRef 
         const nex::analysis::TypeRef argument = types.argument(instance, position);
         const auto* found = std::ranges::find(given, position, &Given::position);
         if (found == given.end()) {
-            ASSERT_EQ(types.get(argument).kind, nex::analysis::TypeKind::handed_off);
+            ASSERT_EQ(types.get(argument).kind, nex::analysis::TypeKind::error);
         } else {
             expect_array(types, argument, found->element, at + 1);
         }
@@ -575,9 +573,9 @@ void expect_nested(const nex::analysis::TypeTable& types, nex::analysis::TypeRef
     const nex::analysis::TypeRef option = types.argument(instance, 0);
     ASSERT_EQ(types.get(option).kind, nex::analysis::TypeKind::option);
     expect_array(types, types.argument(option, 0), nex::analysis::TypeKind::u8, at + 1);
-    expect_array(types, types.argument(instance, 1), nex::analysis::TypeKind::handed_off, 3);
+    expect_array(types, types.argument(instance, 1), nex::analysis::TypeKind::error, 3);
     ASSERT_EQ(types.get(types.argument(instance, kUsedParameters - 1)).kind,
-              nex::analysis::TypeKind::handed_off);
+              nex::analysis::TypeKind::error);
 }
 
 // The types of the calls of c{at}, in the order of their expressions.
@@ -633,9 +631,9 @@ void expect_instances_of_uses(const Typed& typed) {
 }
 
 // Calls that give instances with many arguments, and what is then done with them: each costs what
-// it binds, not what the instance holds. Of the nine forms only the fifth is a mistake. W goes
-// with each instance: its first argument is an array whose length is left to slice 6, and
-// <handed off> goes with u8.
+// it binds, not what the instance holds. Nothing fixes most parameters of the calls, and the
+// fifth of the nine forms has another mistake too. W goes with each instance: a parameter that
+// nothing fixes goes with u8.
 TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
     constexpr std::size_t kParameters = kUsedParameters;
     const std::string a = numbered("A", "", kParameters);
@@ -644,7 +642,7 @@ TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
     for (std::size_t at = 2; at < kParameters; ++at) {
         std::format_to(std::back_inserter(nested), ", A{}", at);
     }
-    std::string any{"[u8; open.n]"};
+    std::string any{"[u8; 1]"};
     for (std::size_t at = 1; at < kParameters; ++at) {
         any += ", u8";
     }
@@ -657,21 +655,15 @@ TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
                     "fn nested<{0}>(x: A1) -> Many<{3}> {{ return nested(x) }}\n"
                     "fn take<{4}>(m: Many<{4}>) -> Many<{4}> {{ return m }}\n"
                     "fn pick<{0}>(x: A0) -> Pick<{0}> {{ return pick(x) }}\n"
-                    "struct Open<T> {{ n: T }}\n"
-                    "const open: Open<usize> = Open {{ n: 1 }}\n"
                     "type W = Many<{5}>\n",
                     a, kParameters / 2, kParameters - 1, nested, b, any);
     for (std::size_t at = 0; at < kSize; ++at) {
         text += use_of_an_instance(at);
     }
     const Typed typed = measured_check(std::move(text));
-    // One NX0401 for each function of the fifth form, of which the first are kept.
+    // An NX0405 for each call that nothing fixes, and an NX0401 for each function of the fifth
+    // form, of which the first are kept.
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
-    // Three in the declarations: the body of nested, and the literal and the length of open. Then
-    // by form, 1, 1, 1, 2, 2, 1, 1, 2 and 1, which is 12 in each nine functions: the members of the
-    // instance in the sixth form and the payload in the seventh have their types.
-    static_assert(kSize % 9 == 1);
-    EXPECT_EQ(typed.analysis.handoffs.size(), 3 + (12 * (kSize / 9)) + 1);
     EXPECT_LE(typed.analysis.types.lists(), 64 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
     expect_instances_of_uses(typed);

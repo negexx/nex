@@ -1,7 +1,6 @@
 // Members, cases and struct literals (spec, Calls, literals and patterns, Built-in members and
-// Deferred lookups of slice 4). Members and cases have the type arguments of their type. What
-// depends on the generic parameters of a struct in a literal, or of an enum that nothing gives
-// arguments, is handed off.
+// Deferred lookups of slice 4). Members and cases have the type arguments of their type, and a
+// literal or a case of a generic type with none to take infers them (slice 6 spec, Generic types).
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -66,11 +65,6 @@ bool Walker::substitutes(TypeRef type) const {
     const TypeData& data = data_of(type);
     return data.symbol && data.arguments != ListRef{} &&
            declared_type(context, *data.symbol) != type;
-}
-
-TypeRef Walker::seen(TypeRef declared, bool substituted) {
-    return substituted && type_table().mentions_generic(declared) ? of(TypeKind::handed_off)
-                                                                  : declared;
 }
 
 // In the built-in table, T is the element of the receiver and a result with an element is made of
@@ -223,8 +217,8 @@ bool Walker::first_missing(TypeKind kind, std::optional<names::SymbolId> symbol,
         return true;  // the report is made next, at this index
     }
     // The walk is not in source order everywhere: the first use in the source keeps the report.
-    Location& first = context.reports[at->second].diagnostic.primary;
-    if (const Span* span = std::get_if<Span>(&first); span != nullptr && name.begin < span->begin) {
+    Span& first = context.reports[at->second].at;
+    if (name.begin < first.begin) {
         first = name;
     }
     return false;
@@ -293,14 +287,21 @@ std::span<const TypeRef> Walker::case_payload(TypeRef type, SymbolId name, std::
     const std::optional<Inference> from = unknown ? std::nullopt : of_instance(type);
     at->second.reserve(declared.size());
     for (const TypeRef part : declared) {
-        at->second.push_back(from ? instantiated(*from, part) : seen(part, true));
+        TypeRef made = part;
+        if (from) {
+            made = instantiated(*from, part);
+        } else if (type_table().mentions_generic(part)) {
+            made = of(TypeKind::handed_off);
+        }
+        at->second.push_back(made);
     }
     return at->second;
 }
 
-void Walker::record_case(ExprId at, const CaseUse& use) {
-    const TypeData& data = data_of(use.type);
-    if (data.kind != TypeKind::enumeration || !data.symbol || data.arguments == ListRef{}) {
+void Walker::record_instance(ExprId at, TypeRef type) {
+    const TypeData& data = data_of(type);
+    const bool nominal = data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
+    if (!nominal || !data.symbol || data.arguments == ListRef{}) {
         return;
     }
     tables().generic_uses.insert_or_assign(
@@ -322,8 +323,7 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
         return std::unexpected{of(TypeKind::error)};
     }
     if (expected && kind_of(*expected) == TypeKind::handed_off) {
-        hand_off(name, HandoffReason::generic_literal);
-        return std::unexpected{of(TypeKind::handed_off)};
+        return std::unexpected{deferred_case(name)};
     }
     if (!expected || !has_cases(kind_of(*expected))) {
         report(kCannotInfer, name, std::format("`.{}` needs an expected enum type", text));
@@ -341,6 +341,13 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
         return std::unexpected{of(TypeKind::error)};
     }
     return case_of(*expected, *found, given);
+}
+
+TypeRef Walker::deferred_case(Span name) {
+    if (inferences_.empty()) {
+        hand_off(name, HandoffReason::generic_operation);
+    }
+    return of(TypeKind::handed_off);
 }
 
 // The type arguments come from an alias before the case, else from the expected type, else, for
@@ -376,13 +383,16 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
     if (wanted == TypeKind::error) {
         return std::unexpected{of(TypeKind::error)};
     }
-    if (wanted == TypeKind::handed_off || named.module) {
+    if (named.module) {
         // A generic enum with no type arguments to take.
-        hand_off(at, HandoffReason::generic_literal);
-        if (!named.module) {
-            return std::unexpected{of(TypeKind::handed_off)};
-        }
-        return case_of(of(TypeKind::handed_off), name, given);
+        return CaseUse{.symbol = name,
+                       .type = own.value_or(of(TypeKind::error)),
+                       .payload = payload_types(context_, name),
+                       .wraps = false,
+                       .generic = generic_signature(name)};
+    }
+    if (wanted == TypeKind::handed_off) {
+        return std::unexpected{deferred_case(at)};
     }
     if (named.name == "some") {
         return CaseUse{.symbol = name, .type = of(TypeKind::error), .payload = {}, .wraps = true};
@@ -409,15 +419,22 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
                    name, given);
 }
 
-void Walker::case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use) {
+void Walker::case_value(const ExprWork& work, const std::expected<CaseUse, TypeRef>& use) {
+    const ExprId expr = work.expr;
     if (!use) {
         set_type(expr, use.error());
         return;
     }
     tables().targets[expr.index] = Target{
         .kind = TargetKind::enum_case, .symbol = use->symbol, .builtin_member = {}, .type = {}};
-    set_type(expr, use->type);
-    record_case(expr, *use);
+    if (use->generic && declares_no_payload(use->symbol)) {
+        infer_case(work, *use);
+        return;
+    }
+    set_type(expr, use->generic ? of(TypeKind::error) : use->type);
+    if (!use->generic) {
+        record_instance(expr, use->type);
+    }
     const std::size_t arity = use->wraps ? 1 : use->payload.size();
     if (arity != 0) {
         const Context& context = context_;
@@ -429,7 +446,7 @@ void Walker::case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use)
 }
 
 void Walker::expression(const ExprWork& work, const ContextCase& name) {
-    case_value(work.expr, context_case(work.expected, syntax().span(name.name), 0));
+    case_value(work, context_case(work.expected, syntax().span(name.name), 0));
 }
 
 // ----- Struct literals -----
@@ -498,6 +515,8 @@ const std::vector<SymbolId>& Walker::required_fields(SymbolId structure) {
 void Walker::expression(const ExprWork& work, const StructLiteral& literal) {
     if (work.step == 0) {
         begin_literal(work, literal);
+    } else if (inferred_struct(body_.module, literal)) {
+        continue_generic_call(work, inferences_.back().values);
     } else {
         finish_literal(work, literal);
     }
@@ -512,7 +531,8 @@ void Walker::literal_of_no_struct(const ExprWork& work, const StructLiteral& lit
         report(kBadLiteral, span_of(work.expr),
                std::format("`{}` is not a struct", spelling(context, last)));
     } else if (deferred_reason(last) == names::DeferReason::generic_type) {
-        hand_off(span_of(work.expr), HandoffReason::generic_literal);
+        // What a type parameter can be built from is known with its constraints.
+        hand_off(span_of(work.expr), HandoffReason::generic_operation);
         type = of(TypeKind::handed_off);
     }
     set_type(work.expr, type);
@@ -522,7 +542,7 @@ void Walker::literal_of_no_struct(const ExprWork& work, const StructLiteral& lit
 }
 
 // NX0407 for a literal of no struct, and for a missing, unknown or repeated field. The type
-// arguments of a generic struct come from an alias, else from the expected type.
+// arguments of a generic struct come from an alias, and else the literal infers them.
 void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
     const Context& context = context_;
     const Span last = syntax().list(literal.path.segments).back();
@@ -534,21 +554,6 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
         literal_of_no_struct(work, literal);
         return;
     }
-
-    TypeRef type = *own;
-    const bool generic = type_table().arity(*own) != 0;
-    const std::optional<SymbolId> named = resolved(last);
-    if (named && names::symbol(context.resolution, *named).kind == SymbolKind::type_alias) {
-        type = declared_type(context, *named).value_or(of(TypeKind::error));
-    } else if (generic) {
-        const bool given = work.expected && owner_of(*work.expected) == structure;
-        type = given ? *work.expected : of(TypeKind::handed_off);
-    }
-    const bool substituted = generic && type != *own;
-    if (substituted && kind_of(type) != TypeKind::error) {
-        hand_off(span_of(work.expr), HandoffReason::generic_literal);
-    }
-    set_type(work.expr, type);
 
     const std::vector<std::optional<SymbolId>> initialized = initialized_fields(*structure, fields);
     bool complete = true;
@@ -573,16 +578,69 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
         report(kBadLiteral, span_of(work.expr),
                std::format("the field `{}` is missing",
                            names::symbol(context.resolution, *missing).name));
+        complete = false;
     }
 
+    if (inferred_struct(body_.module, literal)) {
+        infer_literal(work, *structure, fields, initialized, complete);
+        return;
+    }
+    TypeRef type = *own;
+    const std::optional<SymbolId> named = resolved(last);
+    if (named && names::symbol(context.resolution, *named).kind == SymbolKind::type_alias) {
+        type = declared_type(context, *named).value_or(of(TypeKind::error));
+    }
+    set_type(work.expr, type);
+    record_instance(work.expr, type);
     resume(work);
     for (std::size_t index = fields.size(); index-- > 0;) {
         TypeRef expected = of(TypeKind::error);
         if (const std::optional<SymbolId> target = initialized[index]) {
-            expected = seen(declared_type(context, *target).value_or(expected), substituted);
+            expected = field_of(type, *target);
         }
         push(fields[static_cast<std::ptrdiff_t>(index)].value, expected);
     }
+}
+
+void Walker::infer_literal(const ExprWork& work, SymbolId structure, const FieldInitList& fields,
+                           std::span<const std::optional<SymbolId>> initialized, bool complete) {
+    std::vector<SymbolId> given;
+    std::vector<ExprId> values;
+    std::vector<ExprId> unknown;
+    for (std::size_t index = 0; index < fields.size(); ++index) {
+        const ExprId value = fields[static_cast<std::ptrdiff_t>(index)].value;
+        if (const std::optional<SymbolId> target = initialized[index]) {
+            given.push_back(*target);
+            values.push_back(value);
+        } else {
+            unknown.push_back(value);
+        }
+    }
+    const Constructor& made = constructor(structure, given);
+    begin_generic_call(work, values,
+                       Callee{.form = CallForm::parameters,
+                              .params = made.params,
+                              .modes = {},
+                              .result = made.result,
+                              .generic = made.signature},
+                       made.signature);
+    inferences_.back().values = std::move(values);
+    inferences_.back().incomplete = !complete;
+    for (const ExprId value : unknown | std::views::reverse) {
+        push(value, of(TypeKind::error));
+    }
+}
+
+// What is error or handed off for the whole literal is so for each field that needs an argument.
+TypeRef Walker::field_of(TypeRef structure, SymbolId field) {
+    const TypeRef declared = declared_type(context_, field).value_or(of(TypeKind::error));
+    if (!type_table().mentions_generic(declared)) {
+        return declared;
+    }
+    if (is_unknown(kind_of(structure))) {
+        return structure;
+    }
+    return substitutes(structure) ? member_type(structure, field) : declared;
 }
 
 void Walker::finish_literal(const ExprWork& work, const StructLiteral& literal) {
@@ -593,7 +651,7 @@ void Walker::finish_literal(const ExprWork& work, const StructLiteral& literal) 
     if (!structure || !own) {
         return;
     }
-    const bool substituted = type_table().arity(*own) != 0 && type_of(work.expr) != *own;
+    const TypeRef type = type_of(work.expr);
     const FieldInitList fields = syntax().list(literal.fields);
     const std::vector<std::optional<SymbolId>> initialized = initialized_fields(*structure, fields);
     for (std::size_t index = 0; index < fields.size(); ++index) {
@@ -602,8 +660,7 @@ void Walker::finish_literal(const ExprWork& work, const StructLiteral& literal) 
             continue;
         }
         const ExprId value = fields[static_cast<std::ptrdiff_t>(index)].value;
-        const TypeRef declared = declared_type(context, *target).value_or(of(TypeKind::error));
-        require(type_of(value), seen(declared, substituted), span_of(value), kTypeMismatch);
+        require(type_of(value), field_of(type, *target), span_of(value), kTypeMismatch);
     }
 }
 

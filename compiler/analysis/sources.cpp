@@ -295,6 +295,8 @@ Shape Walker::shape_of(ExprRef at) {
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
         call_shape(shape, at.module, *call);
+    } else if (const auto* built = std::get_if<StructLiteral>(&data)) {
+        literal_shape(shape, at.module, *built);
     } else if (const auto* path = std::get_if<PathExpr>(&data)) {
         path_shape(shape, at.module, *path);
     }
@@ -340,10 +342,44 @@ void Walker::call_shape(Shape& shape, names::ModuleId module, const Call& call) 
             shape.wraps = true;
         }
     } else if (const auto function = called_function(module, callee, shape)) {
-        // A call of a generic function or method.
-        generic_shape(shape, *function, module, syntax_tree.list(call.args),
-                      path != nullptr && given_by_alias(context, module, *path));
+        // A call of a generic function or method, or of a case of a generic enum.
+        const bool owner_fixed = path != nullptr && given_by_alias(context, module, *path);
+        if (const auto signature = generic_signature(*function, owner_fixed)) {
+            generic_shape(shape, signature->get(), module, syntax_tree.list(call.args));
+        }
     }
+}
+
+// A literal of a generic struct is a call of its constructor.
+void Walker::literal_shape(Shape& shape, names::ModuleId module, const StructLiteral& literal) {
+    const std::optional<names::SymbolId> structure = inferred_struct(module, literal);
+    if (!structure) {
+        return;
+    }
+    const FieldInitList fields = tree(context_, module).list(literal.fields);
+    const std::vector<std::optional<names::SymbolId>> initialized =
+        initialized_fields(*structure, fields);
+    std::vector<names::SymbolId> given;
+    std::vector<ExprId> values;
+    for (std::size_t at = 0; at < fields.size(); ++at) {
+        if (const std::optional<names::SymbolId> field = initialized[at]) {
+            given.push_back(*field);
+            values.push_back(fields[static_cast<std::ptrdiff_t>(at)].value);
+        }
+    }
+    generic_shape(shape, constructor(*structure, given).signature, module, values);
+}
+
+std::optional<names::SymbolId> Walker::inferred_struct(names::ModuleId module,
+                                                       const StructLiteral& literal) {
+    const Context& context = context_;
+    const std::optional<names::SymbolId> named =
+        resolved_in(context, module, tree(context, module).list(literal.path.segments).back());
+    if (!named || names::symbol(context.resolution, *named).kind != SymbolKind::struct_type ||
+        !nominal_signature(*named)) {
+        return std::nullopt;
+    }
+    return named;
 }
 
 void Walker::path_shape(Shape& shape, names::ModuleId module, const PathExpr& path) {
@@ -354,6 +390,13 @@ void Walker::path_shape(Shape& shape, names::ModuleId module, const PathExpr& pa
     }
     if (needs_context(*named)) {
         shape.base = given_by_alias(context, module, path) ? Source::itself : Source::context;
+    } else if (named->kind == SymbolKind::enum_case && named->module) {
+        // A case of a generic enum that holds nothing has its type arguments from the context.
+        const auto id =
+            resolved_in(context, module, tree(context, module).list(path.path.segments).back());
+        if (!given_by_alias(context, module, path) && id && generic_signature(*id)) {
+            shape.base = Source::context;
+        }
     } else if (const std::optional<ExprRef> init = unannotated_initializer(*named)) {
         shape.parts = {*init};
         shape.constant_use = true;

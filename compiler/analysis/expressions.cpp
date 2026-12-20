@@ -179,13 +179,13 @@ void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
         case SymbolKind::enum_case: {
             const std::expected<CaseUse, TypeRef> use =
                 path_case(work.expected, segments, *symbol, 0);
-            case_value(work.expr, use);
+            case_value(work, use);
             if (use) {
                 std::vector<SegmentInfo> infos(
                     segments.size(),
                     SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-                infos.back() =
-                    SegmentInfo{.target = tables().targets[work.expr.index], .type = use->type};
+                infos.back() = SegmentInfo{.target = tables().targets[work.expr.index],
+                                           .type = type_of(work.expr)};
                 tables().paths.insert_or_assign(work.expr.index, std::move(infos));
             }
             return;

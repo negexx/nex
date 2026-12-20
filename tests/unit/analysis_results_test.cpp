@@ -301,7 +301,7 @@ TEST(AnalysisResults, AThrowOfAGenericErrorTypeIsKept) {
     const Typed typed = checked_main("fn f<X>(x: X) throws(X) { throw x }\n"
                                      "fn h<X>(x: X) throws(X) { throw .bad }\n");
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), std::vector{HandoffReason::generic_literal});
+    EXPECT_EQ(handoffs(typed), std::vector{HandoffReason::generic_operation});
 }
 
 // ----- return and the closing brace -----

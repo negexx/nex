@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@
 
 namespace {
 
+using analysis_fixture::codes_in_body;
 using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
@@ -377,6 +379,183 @@ TEST(AnalysisGenericTypes, ACaseOfAKnownTypeRecordsItsArguments) {
         EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
         EXPECT_TRUE(spelled(typed, use.arguments).empty());
     }
+}
+
+// ----- Inferred type arguments -----
+
+constexpr std::string_view kBoxes{"struct Box<T> {\n"
+                                  "    v: T\n"
+                                  "    static fn of(take t: T) -> Box<T> { return Box { v: t } }\n"
+                                  "}\n"
+                                  "enum Two<T> { one(T), none }\n"
+                                  "type Bytes = Box<u8>\n"};
+
+// The codes of the statements after kBoxes.
+[[nodiscard]] std::vector<std::string> codes_of(std::string_view statements) {
+    return codes_in_body(kBoxes, statements);
+}
+
+TEST(AnalysisGenericTypes, ALiteralInfersItsArguments) {
+    EXPECT_EQ(codes_of("let b: Box<u16> = Box { v: 1 }"), std::vector<std::string>{});
+    EXPECT_EQ(codes_of("_ = Box { v: true }"), std::vector<std::string>{});
+    EXPECT_EQ(codes_of("let b = Box { v: 1 }"), std::vector<std::string>{"NX0405"});
+    EXPECT_EQ(codes_of("let b: Box<u8> = Box { v: true }"), std::vector<std::string>{"NX0401"});
+    // A field that is wrong is the one mistake, not what it leaves unfixed.
+    EXPECT_EQ(codes_of("_ = Box { w: 1 }"), std::vector<std::string>{"NX0407"});
+    EXPECT_EQ(codes_of("_ = Box { }"), std::vector<std::string>{"NX0407"});
+
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "struct Box<T> { v: T }\n"
+                                             "fn f(x: u8) {\n"
+                                             "    let b: Box<u16> = Box { v: 1 }\n"
+                                             "    _ = Box { v: x }\n"
+                                             "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
+    for (const auto& [line, argument] :
+         std::vector<std::pair<std::uint64_t, std::string>>{{3, "u16"}, {4, "u8"}}) {
+        const GenericUse use = use_at(typed, line);
+        EXPECT_EQ(name_of(typed, use), "Box");
+        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
+        EXPECT_TRUE(spelled(typed, use.arguments).empty());
+    }
+}
+
+// The fields of a literal are given in any order, and a parameter that none of them mentions is
+// fixed by the expected type alone.
+TEST(AnalysisGenericTypes, TheFieldsOfALiteralAreInAnyOrder) {
+    EXPECT_EQ(type_errors("struct P<A, B> { a: A, b: B }\n"
+                          "fn f(x: u8, y: bool) {\n"
+                          "    let p = P { a: x, b: y }\n"
+                          "    let q = P { b: x, a: y }\n"
+                          "    let r: P<u8, bool> = p\n"
+                          "    let s: P<bool, u8> = q\n"
+                          "}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors("struct N<T> { n: u8 }\n"
+                          "fn f() {\n"
+                          "    let b: N<u8> = N { n: 1 }\n"
+                          "    _ = N { n: 1 }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 4}}));
+}
+
+TEST(AnalysisGenericTypes, ACaseInfersItsArguments) {
+    EXPECT_EQ(codes_of("_ = Two.one(true)"), std::vector<std::string>{});
+    EXPECT_EQ(codes_of("let t = Two.one(1)"), std::vector<std::string>{"NX0405"});
+    EXPECT_EQ(codes_of("_ = Two.none"), std::vector<std::string>{"NX0405"});
+    EXPECT_EQ(codes_of("let t: Two<u8> = Two.one(1)\nlet u: Two<bool> = Two.none"),
+              std::vector<std::string>{});
+    EXPECT_EQ(codes_of("let x: u8 = Two.one(1)"), std::vector<std::string>{"NX0401"});
+    // A case that is not called, or with a wrong number of values, is that mistake alone.
+    EXPECT_EQ(codes_of("let f = Two.one"), std::vector<std::string>{"NX0401"});
+    EXPECT_EQ(codes_of("_ = Two.one()"), std::vector<std::string>{"NX0401"});
+
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum Two<T> { one(T), none }\n"
+                                             "fn f(x: u8) {\n"
+                                             "    _ = Two.one(x)\n"
+                                             "    let t: Two<u16> = Two.none\n"
+                                             "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    for (const auto& [line, argument] :
+         std::vector<std::pair<std::uint64_t, std::string>>{{3, "u8"}, {4, "u16"}}) {
+        const GenericUse use = use_at(typed, line);
+        EXPECT_EQ(name_of(typed, use), "Two");
+        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
+        EXPECT_TRUE(spelled(typed, use.arguments).empty());
+    }
+}
+
+TEST(AnalysisGenericTypes, AStaticCallInfersTheOwnersArguments) {
+    EXPECT_EQ(codes_of("let b: Box<u8> = Box.of(1)"), std::vector<std::string>{});
+    EXPECT_EQ(codes_of("_ = Box.of(true)"), std::vector<std::string>{});
+    EXPECT_EQ(codes_of("let b: Bytes = Bytes.of(1)"), std::vector<std::string>{});
+}
+
+TEST(AnalysisGenericTypes, AParameterThatNothingFixesIsNX0405) {
+    EXPECT_EQ(type_errors("fn none<T>() {}\nfn f() {\n    none()\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
+    EXPECT_EQ(type_errors("fn first<T>(take v: [T; 0]) {}\nfn f() {\n    first([])\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
+    EXPECT_EQ(type_errors("fn make<T>() -> Option<T> { return .none }\n"
+                          "fn take(o: Option<u8>) {}\n"
+                          "fn f() {\n"
+                          "    let o = make()\n"
+                          "    take(o)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 4}}));
+    // Once for each use, whatever the number of parameters; the type keeps what the others fix.
+    EXPECT_EQ(type_errors("fn none<A, B>() {}\n"
+                          "fn both<A, B>(take a: A) -> A { return a }\n"
+                          "fn f(x: u8) {\n"
+                          "    none()\n"
+                          "    let y: u8 = both(x)\n"
+                          "    let z: bool = both(x)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 4},
+                                     {"NX0405", "main", 5},
+                                     {"NX0405", "main", 6},
+                                     {"NX0401", "main", 6}}));
+    // A test takes any error, and so does a catch: neither says what it is.
+    const std::string low{"fn low<E>() -> u8 throws(E) { return 0 }\n"};
+    EXPECT_EQ(type_errors(low + "test \"t\" {\n    _ = low()?\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
+    EXPECT_EQ(type_errors(low + "fn f() {\n    _ = low() catch 0\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
+}
+
+// What is deferred, such as a member of a type parameter, is not the use's to fix.
+TEST(AnalysisGenericTypes, ADeferredValueFixesNothingAndIsNotReported) {
+    EXPECT_EQ(type_errors("fn id<T>(x: T) -> T { return x }\n"
+                          "fn g<U>(u: U) {\n"
+                          "    _ = id(u.zzz)\n"
+                          "}\n"),
+              std::vector<Reported>{});
+}
+
+// Whether the type of an expression holds handed_off.
+[[nodiscard]] bool holds_handed_off(const Typed& typed) {
+    for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
+        for (const auto& info : module.expressions) {
+            if (info && typed.analysis.types.has_handed_off(info->type)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+constexpr std::string_view kPick{"fn pick<T>(take a: T, take b: T) -> T { return a }\n"
+                                 "fn keep<T>(take a: Option<T>, take b: Option<T>) {}\n"
+                                 "fn arrays<T>(take a: [Option<T>; 1], take b: Option<T>) {}\n"
+                                 "enum Two<T> { one(T), none }\n"
+                                 "struct Box<T> { v: T }\n"
+                                 "fn twos<T>(take a: Two<Option<T>>, take b: Option<T>) {}\n"
+                                 "fn boxes<T>(take a: Box<Option<T>>, take b: Option<T>) {}\n"};
+
+TEST(AnalysisGenericTypes, NoRecordedTypeHoldsHandedOff) {
+    for (const std::string_view statements :
+         {"_ = pick([Option.none], [Option.some(1)])", "_ = pick(Option.none, Option.some(1))",
+          "keep(.none, .some(x))", "keep(.some(1), .some(x))", "arrays([.none], .some(x))",
+          "arrays([..[.none]], .some(x))", "keep((.none), .some(x))",
+          "keep(match o { .some(v) => .none, .none => .none }, .some(x))",
+          "twos(.one(.none), .some(x))", "twos(Two.one(.none), .some(x))",
+          "boxes(Box { v: .none }, .some(x))"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed =
+            type_check({{.path = "main",
+                         .text = std::format("{}fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", kPick,
+                                             statements)}});
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        EXPECT_FALSE(holds_handed_off(typed));
+    }
+}
+
+// A literal that takes its type after it is typed is still checked against it.
+TEST(AnalysisGenericTypes, AFilledLiteralIsStillChecked) {
+    EXPECT_EQ(codes_in_body(kPick, "let x: u8 = 1\nkeep(.some(300), .some(x))"),
+              std::vector<std::string>{"NX0403"});
 }
 
 }  // namespace
