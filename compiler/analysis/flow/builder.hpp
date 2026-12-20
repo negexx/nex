@@ -40,9 +40,9 @@ public:
     void begin(Item item, Span span);
     void end(Item item, Span span);
 
-    // An owned temporary, or a join local, of the current statement: it ends with the statement. It
-    // is begun here, or, while a region of the statement is open, in the block where the outermost
-    // open region of that statement branched.
+    // An owned temporary, or a hidden local such as a join local, of the current statement: it ends
+    // with the statement. It is begun here, or, while a region of the statement is open, in the
+    // block where the outermost open region of that statement branched.
     void begin_owned(TempId temp, Span span);
     void begin_join(LocalId local, Span span);
 

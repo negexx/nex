@@ -1,6 +1,6 @@
 // The graphs of a package, the frame of a body and the statements. The expressions are in
-// lower_values.cpp, the conditions, if and for in lower_control.cpp, and indexing, ranges and
-// assignment in lower_index.cpp.
+// lower_values.cpp, what branches (conditions, if, for, match, ? and catch) in lower_control.cpp,
+// and indexing, ranges and assignment in lower_index.cpp.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/builder.hpp"
 #include "analysis/flow/flow.hpp"
@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -139,6 +140,7 @@ void Lowerer::start(GraphKind kind, names::ModuleId module, GraphSite site) {
     graph_ = Graph{.kind = kind, .module = module, .site = site};
     builder_ = GraphBuilder{graph_};
     values_.clear();
+    bound_.clear();
     locals_.clear();
     scopes_.clear();
     self_.reset();
@@ -244,8 +246,6 @@ void Lowerer::step(const StmtFrame& frame) {
                tree().stmt(frame.stmt).data);
 }
 
-void Lowerer::step(const PatternFrame& /*frame*/) {}
-
 void Lowerer::statement(const StmtFrame& frame, const Binding& binding) {
     const Span span = tree().span(tree().stmt(frame.stmt).span);
     const names::SymbolId symbol =
@@ -275,6 +275,11 @@ void Lowerer::statement(const StmtFrame& frame, const Binding& binding) {
 void Lowerer::statement(const StmtFrame& /*frame*/, const ConstStmt& /*constant*/) {}
 
 void Lowerer::statement(const StmtFrame& /*frame*/, const ComptimeAssert& /*assertion*/) {}
+
+// An accepted tree has no error node.
+void Lowerer::statement(const StmtFrame& /*frame*/, const ErrorStmt& /*error*/) {
+    throw std::logic_error{"a statement that was not parsed is lowered"};
+}
 
 void Lowerer::statement(const StmtFrame& frame, const Discard& discard) {
     const bool bare = is_bare_binding(discard.expr);
@@ -317,6 +322,21 @@ void Lowerer::statement(const StmtFrame& frame, const Return& statement) {
     }
     const Span span = tree().span(tree().stmt(frame.stmt).span);
     leave_body(statement.value ? pop_temp() : std::nullopt, span);
+    builder_.end_statement(span);
+}
+
+// throw e writes the failure, where return writes the success.
+void Lowerer::statement(const StmtFrame& frame, const Throw& thrown) {
+    if (frame.step == 0) {
+        builder_.begin_statement();
+        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        work_.emplace_back(ExprFrame{.expr = thrown.value, .site = Site::transfer});
+        return;
+    }
+    const Span span = tree().span(tree().stmt(frame.stmt).span);
+    builder_.emit(Init{.local = graph_.result.value(), .value = pop_temp(), .wrap = Wrap::err},
+                  span);
+    builder_.exit(span);
     builder_.end_statement(span);
 }
 

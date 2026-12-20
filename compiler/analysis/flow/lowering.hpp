@@ -3,7 +3,11 @@
 // children pushes itself at its next step and then its children, the last child first.
 //
 // Each frame of an expression leaves exactly one Value when it finishes, and its parent takes them
-// in the order of the children. Frames of statements and blocks leave none.
+// in the order of the children. Frames of statements, blocks and patterns leave none.
+//
+// An expression leaves a current block. Where no path goes on from it, as after a match whose arms
+// all leave, that block has no incoming edge, and what follows is lowered into it. The exception is
+// a block, which may leave none: it stands only as the body of an arm or the handler of a catch.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -28,8 +32,8 @@
 
 namespace nex::analysis::flow::detail {
 
-// What an expression leaves for its parent: nothing (void, or it diverged), a temporary or a place
-// that is not read yet.
+// What an expression leaves for its parent: nothing (void, or a name that is no value), a temporary
+// or a place that is not read yet.
 using Value = std::variant<std::monostate, TempId, Place>;
 
 struct ExprFrame {
@@ -59,11 +63,11 @@ struct BlockFrame {
     std::uint32_t next{};  // the statement to lower next
 };
 
+// A pattern and the place that it matches.
 struct PatternFrame {
     PatternId pattern;
     Place place;
-    BlockId on_other;
-    std::uint32_t step{};
+    std::optional<BlockId> on_other{};  // where a failed test goes; none in an arm with no test
 };
 
 // A && or || whose value is used, once its condition is lowered: the two ways write the join local.
@@ -93,8 +97,32 @@ struct ForFrame {
     BlockId exit{};
 };
 
+// A match whose scrutinee is lowered, arm by arm: step 0 tests an arm, step 1 begins what it binds
+// and lowers its body, and step 2 ends it.
+struct MatchFrame {
+    ExprId expr;
+    std::optional<Site> site;
+    Place scrutinee;
+    BlockId fork;  // where the first arm is tested
+    BlockId join;
+    std::optional<LocalId> result{};  // the join local of a match that has a value
+    std::optional<BlockId> tests{};   // where the next arm is tested; none after one that takes all
+    std::uint32_t arm{};
+    std::uint32_t step{};
+    std::vector<LocalId> bindings{};  // of the arm in hand
+};
+
+// A catch whose handler is lowered, which then joins the way on which there was no error.
+struct CatchFrame {
+    ExprId expr;
+    std::optional<Site> site;
+    BlockId join{};
+    std::optional<LocalId> result{};  // the join local of a catch that has a value
+    std::optional<LocalId> capture{};
+};
+
 using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternFrame, JoinFrame,
-                           IfFrame, ForFrame>;
+                           IfFrame, ForFrame, MatchFrame, CatchFrame>;
 
 [[nodiscard]] constexpr bool is_short_circuit(BinaryOp op) noexcept {
     return op == BinaryOp::logical_and || op == BinaryOp::logical_or;
@@ -167,15 +195,15 @@ private:
     // ----- Statements (lower.cpp) -----
     void step(const BlockFrame& frame);
     void step(const StmtFrame& frame);
-    // No construct that is lowered pushes this one.
-    void step(const PatternFrame& frame);
     void statement(const StmtFrame& frame, const Binding& binding);
     void statement(const StmtFrame& frame, const ConstStmt& constant);
     void statement(const StmtFrame& frame, const Discard& discard);
     void statement(const StmtFrame& frame, const ExprStmt& statement);
     void statement(const StmtFrame& frame, const Return& statement);
+    void statement(const StmtFrame& frame, const Throw& thrown);
     void statement(const StmtFrame& frame, const BlockStmt& block);
     void statement(const StmtFrame& frame, const ComptimeAssert& assertion);
+    void statement(const StmtFrame& frame, const ErrorStmt& error);
 
     // ----- Control flow (lower_control.cpp) -----
     void step(const CondFrame& frame);
@@ -189,9 +217,33 @@ private:
     // The same where the value is used.
     void fork_value(const ExprFrame& frame, const Binary& binary);
     // Ends the current block on the condition.
-    void branch_on(std::optional<TempId> condition, BlockId on_true, BlockId on_false, Span span);
+    void branch_on(TempId condition, BlockId on_true, BlockId on_false, Span span);
     void start_loop(const ForFrame& frame);
     void finish_loop(const ForFrame& frame);
+
+    // ----- match, ? and catch (lower_control.cpp) -----
+    void step(const PatternFrame& frame);
+    void step(const MatchFrame& frame);
+    void step(const CatchFrame& frame);
+    void expression(const ExprFrame& frame, const Match& match);
+    void expression(const ExprFrame& frame, const Propagate& propagate);
+    void expression(const ExprFrame& frame, const CatchExpr& node);
+    void expression(const ExprFrame& frame, const BlockExpr& block);
+    void start_arm(const MatchFrame& frame, const Arm& arm);
+    void lower_arm(const MatchFrame& frame, const Arm& arm);
+    void finish_arm(const MatchFrame& frame, const Arm& arm);
+    void close_match(const MatchFrame& frame);
+    void finish_propagate(const ExprFrame& frame, ExprId operand);
+    void start_handler(const ExprFrame& frame, const CatchExpr& node);
+    // The frame of the operand of ? or catch: a bare binding is transferred first.
+    [[nodiscard]] ExprFrame handled(ExprId operand) const;
+    // The place that case tests read, for the value of an operand that was lowered unread: a
+    // temporary and the local of a match or a catch as they are, any other place by a read of it.
+    [[nodiscard]] Place tested(const Value& value, ExprId operand);
+    // Begins a binding of a pattern or of a catch, and transfers the place into it.
+    [[nodiscard]] LocalId bind(names::SymbolSite site, TypeRef type, Span name, const Place& place);
+    // The success, at 0, or the error, at 1, of a Result; not given where the type is not one.
+    [[nodiscard]] TypeRef result_part(TypeRef type, std::size_t at) const;
 
     // ----- Indexing, ranges and assignment (lower_index.cpp) -----
     void statement(const StmtFrame& frame, const Assignment& assignment);
@@ -201,9 +253,6 @@ private:
     [[nodiscard]] Site use_of(const ExprFrame& frame) const;
     // Whether an element is on the way to the place.
     [[nodiscard]] bool is_indexed(ExprId place) const;
-
-    // A statement that is not lowered emits nothing.
-    template <class Node> void statement(const StmtFrame& /*frame*/, const Node& /*node*/) {}
 
     // ----- Expressions (lower_values.cpp) -----
     void step(const ExprFrame& frame);
@@ -215,6 +264,7 @@ private:
     void expression(const ExprFrame& frame, const Binary& binary);
     void expression(const ExprFrame& frame, const Member& member);
     void expression(const ExprFrame& frame, const Call& call);
+    void expression(const ExprFrame& frame, const ErrorExpr& error);
 
     // ----- Aggregates (lower_aggregates.cpp) -----
     void expression(const ExprFrame& frame, const StructLiteral& literal);
@@ -240,11 +290,6 @@ private:
     [[nodiscard]] TempId emit_case(const std::optional<Target>& target, Span name,
                                    std::vector<Part> parts, TypeRef type, Span span);
     void finish_case(const ExprFrame& frame, const Call& call);
-
-    // An expression that is not lowered emits nothing and has no value.
-    template <class Node> void expression(const ExprFrame& /*frame*/, const Node& /*node*/) {
-        values_.emplace_back();
-    }
 
     // Leaves the value for the parent, as the site of the frame takes it, or as the view that the
     // checker says is formed there.
@@ -318,6 +363,7 @@ private:
     GraphBuilder builder_{graph_};
     std::vector<Frame> work_{};
     std::vector<Value> values_{};
+    std::vector<PatternFrame> bound_{};  // the binding patterns of the arm in hand
     std::map<names::SymbolId, LocalId> locals_{};
     std::vector<std::vector<LocalId>> scopes_{};  // the bindings of each open block, in order
     std::optional<LocalId> self_{};

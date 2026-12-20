@@ -36,11 +36,12 @@ struct LocalId {
     friend auto operator<=>(const LocalId&, const LocalId&) = default;
 };
 
-enum class LocalKind : std::uint8_t { parameter, self, binding, join, counter, result };
+// scrutinee: holds what a match moved out of a temporary, for its arms.
+enum class LocalKind : std::uint8_t { parameter, self, binding, join, counter, scrutinee, result };
 
 struct Local {
     LocalKind kind{};
-    std::string_view name{};  // views the source map; empty for join, counter and result
+    std::string_view name{};  // views the source map; empty for join, counter, scrutinee and result
     TypeRef type{};
     Span span{};
     // Of a parameter or self only. implicit_read prints nothing, read prints "read".

@@ -170,15 +170,16 @@ public:
     }
 
 private:
-    // A name that the graph has again gets #2, #3 and so on. Join and counter locals have no name
-    // of their own and are $1, $2.
+    // A name that the graph has again gets #2, #3 and so on. Join, counter and scrutinee locals
+    // have no name of their own and are $1, $2.
     void name_locals() {
         std::map<std::string_view, std::uint32_t> seen;
         std::uint32_t hidden = 0;
         for (const Local& local : graph_.get().locals) {
             if (local.kind == LocalKind::result) {
                 locals_.emplace_back("$ret");
-            } else if (local.kind == LocalKind::join || local.kind == LocalKind::counter) {
+            } else if (local.kind == LocalKind::join || local.kind == LocalKind::counter ||
+                       local.kind == LocalKind::scrutinee) {
                 locals_.push_back(std::format("${}", ++hidden));
             } else if (const std::uint32_t count = ++seen[local.name]; count > 1) {
                 locals_.push_back(std::format("{}#{}", local.name, count));
