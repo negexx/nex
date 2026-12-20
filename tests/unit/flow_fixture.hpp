@@ -25,14 +25,22 @@ struct Draft {
     }
 
     nex::analysis::flow::LocalId add_local(nex::analysis::flow::LocalKind kind,
-                                           std::string_view name) {
-        graph.locals.push_back({.kind = kind, .name = name, .span = kSpan});
+                                           std::string_view name,
+                                           nex::analysis::TypeRef type = {}) {
+        graph.locals.push_back({.kind = kind, .name = name, .type = type, .span = kSpan});
         return {.index = last(graph.locals.size())};
     }
 
     nex::analysis::flow::BlockId add_block() {
         graph.blocks.push_back({.span = kSpan});
         return {.index = last(graph.blocks.size())};
+    }
+
+    // A block of an exit chain.
+    nex::analysis::flow::BlockId add_chain_block() {
+        const nex::analysis::flow::BlockId block = add_block();
+        graph.blocks[block.index].chain = true;
+        return block;
     }
 
     void emit(nex::analysis::flow::BlockId block, nex::analysis::flow::InstructionData data) {

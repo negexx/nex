@@ -5,9 +5,12 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "names/resolution.hpp"
+#include "support/source_map.hpp"
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace nex::analysis::flow {
@@ -36,5 +39,20 @@ struct Fact {
 [[nodiscard]] std::vector<TempId> consumed(const Instruction& instruction);
 // By block: whether it is reached from the entry. Iterative.
 [[nodiscard]] std::vector<bool> reachable(const Graph& graph);
+
+struct PrintOptions {
+    bool spans{true};  // " @line:column" after each local, instruction and terminator
+    bool work{true};   // the work: and uses: lines
+};
+
+// The graph as text for people, not a stable format. The same input gives the same bytes. The map,
+// the resolution and the types must be those that the graph was made from.
+[[nodiscard]] std::string print(const Graph& graph, const SourceMap& map,
+                                const names::Resolution& resolution, const TypeTable& types,
+                                PrintOptions options = {});
+// The graphs in order, separated by one blank line.
+[[nodiscard]] std::string print(const GraphSet& graphs, const SourceMap& map,
+                                const names::Resolution& resolution, const TypeTable& types,
+                                PrintOptions options = {});
 
 }  // namespace nex::analysis::flow

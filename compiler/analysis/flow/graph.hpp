@@ -297,6 +297,7 @@ struct Graph {
     names::ModuleId module{};
     GraphSite site{};
     std::optional<names::SymbolId> symbol{};  // the function, method or field
+    std::string_view name{};                  // a test's string token, quotes included
     Span span{};                              // the declaration's
     std::vector<LocalId> parameters{};        // self first
     std::optional<LocalId> result{};          // $ret

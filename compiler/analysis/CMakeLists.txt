@@ -14,6 +14,7 @@ add_library(nex_analysis STATIC
     exhaustiveness.cpp
     expressions.cpp
     flow/facts.cpp
+    flow/print.cpp
     generics.cpp
     handling.cpp
     integer.cpp

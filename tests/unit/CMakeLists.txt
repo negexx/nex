@@ -77,6 +77,8 @@ nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 nex_add_analysis_test(analysis_match_test analysis_match_test.cpp)
 # The control-flow graph: its data model, guard facts, consumption and reachability.
 nex_add_analysis_test(flow_graph_test flow_graph_test.cpp)
+# The text of a control-flow graph, byte for byte.
+nex_add_analysis_test(flow_print_test flow_print_test.cpp)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
