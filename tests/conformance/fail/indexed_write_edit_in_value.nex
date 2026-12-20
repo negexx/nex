@@ -1,0 +1,12 @@
+//! expect: NX0204 line 11
+//! covers: rule.indexed-write-edit-in-value
+// Reference: Evaluation order (p is borrowed to edit for the write before the right side edits it).
+
+fn clear_and_byte(edit packet: Buffer<u8>) -> u8 {
+    packet.clear()
+    return 0
+}
+
+fn store_first(edit p: Buffer<u8>) {
+    p[0] = clear_and_byte(p)
+}

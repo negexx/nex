@@ -1,6 +1,8 @@
 #include "nex/check.hpp"
 
 #include "analysis/analysis.hpp"
+#include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "names/package.hpp"
@@ -44,7 +46,7 @@ constexpr int kUsageStatus = 2;
 
 // The last line of every usage error.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg] <path>\n"};
 
 // The options. The two that take a value are written up to it.
 constexpr std::string_view kJsonOption{"--json"};
@@ -55,6 +57,7 @@ constexpr std::string_view kEmitOption{"--emit="};
 enum class Emit : std::uint8_t {
     interface,
     deps,
+    cfg,
 };
 
 // The arguments of one check: the path, whether the JSON document is wanted, the most diagnostics
@@ -87,6 +90,9 @@ static_assert(count_of("42") == 42U && !count_of("4x") && !count_of(""));
     }
     if (text == "deps") {
         return Emit::deps;
+    }
+    if (text == "cfg") {
+        return Emit::cfg;
     }
     return std::nullopt;
 }
@@ -231,15 +237,39 @@ struct ParsedPackage {
     return run;
 }
 
-// The text of the printed form that --emit asks for, of a resolution with no error.
-[[nodiscard]] std::string render_form(Emit form, const SourceMap& map,
-                                      const names::Package& package,
-                                      const names::Resolution& resolution) {
+// A run that printed a form.
+[[nodiscard]] CheckRun printed(std::string text) {
+    return CheckRun{.status = 0, .out = std::move(text), .err = {}};
+}
+
+// The control-flow graphs of a package with no error. One that does not verify is a fault of this
+// compiler, and not of the package.
+[[nodiscard]] CheckRun emit_graphs(const SourceMap& map, const names::Package& package,
+                                   const names::Resolution& resolution,
+                                   const analysis::Analysis& analysis) {
+    const analysis::flow::GraphSet graphs =
+        analysis::flow::build_graphs(map, package, resolution, analysis);
+    std::expected<std::string, std::string> text =
+        analysis::flow::emit_cfg(graphs, map, resolution, analysis.types);
+    if (!text) {
+        return CheckRun{.status = kInternalStatus,
+                        .out = {},
+                        .err = std::format("nex: internal error: {}\n", text.error())};
+    }
+    return printed(std::move(*text));
+}
+
+// The printed form that --emit asks for, of a package with no error.
+[[nodiscard]] CheckRun emit_form(Emit form, const SourceMap& map, const names::Package& package,
+                                 const names::Resolution& resolution,
+                                 const analysis::Analysis& analysis) {
     switch (form) {
         case Emit::interface:
-            return names::render_interface(map, package, resolution);
+            return printed(names::render_interface(map, package, resolution));
         case Emit::deps:
-            return names::render_dependencies(package, resolution);
+            return printed(names::render_dependencies(package, resolution));
+        case Emit::cfg:
+            return emit_graphs(map, package, resolution, analysis);
     }
     std::unreachable();
 }
@@ -259,9 +289,7 @@ struct ParsedPackage {
     options.max_diagnostics = max_errors;
     const analysis::Analysis analysis = analysis::analyze(loaded.map, package, resolution, options);
     if (request.emit && !has_error(analysis.diagnostics)) {
-        return CheckRun{.status = 0,
-                        .out = render_form(*request.emit, loaded.map, package, resolution),
-                        .err = {}};
+        return emit_form(*request.emit, loaded.map, package, resolution, analysis);
     }
     return finish(loaded.map, analysis.diagnostics, request.json);
 }

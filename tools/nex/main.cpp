@@ -13,10 +13,6 @@
 
 namespace {
 
-// The status of an internal failure, EX_SOFTWARE of sysexits.h. Outside the 0, 1 and 2 that
-// run_check returns, so that a failure is never read as a diagnostic or a usage error.
-constexpr int kInternalStatus = 70;
-
 // Writes the bytes to the stream as they are. C stdio is used, not std::print, because the bytes
 // must reach the stream unchanged: the binary mode is set on the C runtime's descriptors
 // (stdio_mode.hpp), and std::print transcodes when the stream is a console.
@@ -49,20 +45,20 @@ int main(int argc, char** argv) {
         if ((!run.out.empty() && !nex::use_binary_mode(nex::StandardStream::output)) ||
             (!run.err.empty() && !nex::use_binary_mode(nex::StandardStream::error))) {
             report("nex: cannot set binary mode on the standard streams\n");
-            return kInternalStatus;
+            return nex::kInternalStatus;
         }
         if (!run.out.empty() && !write_bytes(stdout, run.out)) {
             report("nex: cannot write to standard output\n");
-            return kInternalStatus;
+            return nex::kInternalStatus;
         }
         if (!run.err.empty() && !write_bytes(stderr, run.err)) {
-            return kInternalStatus;
+            return nex::kInternalStatus;
         }
         return run.status;
     } catch (const std::exception& error) {
         report("nex: internal error: ");
         report(error.what());
         report("\n");
-        return kInternalStatus;
+        return nex::kInternalStatus;
     }
 }

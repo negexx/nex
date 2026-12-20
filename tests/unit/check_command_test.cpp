@@ -45,7 +45,7 @@ namespace fs = std::filesystem;
 
 // The line that every usage error ends with.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg] <path>\n"};
 
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
@@ -763,6 +763,36 @@ TEST(CheckCommand, TypeErrorIsNx0401WithExitOneAndNoEmittedForm) {
     EXPECT_EQ(emit.status, 1);
     EXPECT_EQ(emit.out, "");
     EXPECT_TRUE(emit.err.starts_with("error[NX0401]: ")) << emit.err;
+}
+
+// The graphs are text for people: the functions in order, with spans, work counts and dependencies.
+TEST(CheckCommand, EmitsTheGraphs) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "fn one() -> u8 {\n    return 1\n}\n");
+    write_bytes(dir.file("bad.nex"), "fn one() -> u8 {\n    return true\n}\n");
+
+    const nex::CheckRun made = run({"check", "--emit=cfg", dir.file("t.nex")});
+    const nex::CheckRun refused = run({"check", "--emit=cfg", dir.file("bad.nex")});
+    const nex::CheckRun both = run({"check", "--json", "--emit=cfg", dir.file("t.nex")});
+
+    EXPECT_EQ(made.status, 0);
+    EXPECT_EQ(made.err, "");
+    EXPECT_EQ(made.out, "fn t.one @1:1\n"
+                        "  local $ret: u8 @1:4\n"
+                        "b0:\n"
+                        "  %1: u8 = const 1 @2:12\n"
+                        "  init $ret = %1 @2:5\n"
+                        "  jump c1 @2:5\n"
+                        "c1:\n"
+                        "  return @2:5\n"
+                        "work: nodes 3, blocks 2, instructions 2, temporaries 1\n"
+                        "uses: none\n");
+    EXPECT_EQ(refused.status, 1);
+    EXPECT_EQ(refused.out, "");
+    EXPECT_TRUE(refused.err.starts_with("error[NX0504]: ")) << refused.err;
+    EXPECT_EQ(both.status, 2);
+    EXPECT_EQ(both.out, "");
+    EXPECT_EQ(both.err, std::format("nex: --emit cannot be used with --json\n{}", kUsageLine));
 }
 
 TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheTextOnStandardError) {

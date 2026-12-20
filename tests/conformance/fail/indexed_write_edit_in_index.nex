@@ -1,0 +1,12 @@
+//! expect: NX0204 line 11
+//! covers: rule.indexed-write-edit-in-index
+// Reference: Evaluation order (p is borrowed to edit for the write before the index edits it).
+
+fn empty_index(edit packet: Buffer<u8>) -> usize {
+    packet.clear()
+    return 0
+}
+
+fn store_at_index(edit p: Buffer<u8>) {
+    p[empty_index(p)] = 1
+}

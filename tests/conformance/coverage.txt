@@ -59,6 +59,10 @@ rule.generic-constraints A call must satisfy the Ordered and Copy constraints
 rule.generics-over-views A generic parameter cannot be instantiated with a view type
 rule.head-restriction A struct literal directly in an if head is a syntax error
 rule.import-cycle An import cycle is reported at the import in the module that sorts last
+rule.indexed-write-edit-in-index An index of a write that edits its base is rejected
+rule.indexed-write-edit-in-value A right side that edits the base of the indexed write is rejected
+rule.indexed-write-move-in-value A right side that moves the base of the indexed write is rejected
+rule.indexed-write-reads-root The index and the right side of an indexed write may read its base
 rule.integer-conversions A narrowing integer conversion is rejected
 rule.integer-literal-context An integer literal takes its type from its context
 rule.integer-literal-range An integer literal that does not fit its type is rejected
