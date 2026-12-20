@@ -69,6 +69,7 @@ The owner ruled on all seven open choices on 19 December 2026. The rulings are i
 | C8, E1 · `125199c` | The new lint and runner controls | None in the driver. The corpus can expect NX0306 at a path alone: one error, that path, a null range, exit 1. Real case `fail/file_name_not_identifier`; 107 cases in 122 files. The pinned digest of the recovery fuzz test was recorded again, because the corpus is its input |
 | C9, E4b · `1fb9090` | `NamesBodies.AGenericParameterShadows…`, two tests | A generic parameter shadows a package type, import or built-in of its name in expressions, after locals, parameters and receiver fields. What was NX0301, or a lookup in the shadowed type, is now deferred |
 | C7, C9 E3, E4a, E4c · `8d57413` | Not a change: the new tests pin current behaviour | None. Built-in parameter types wait for slice 5 and modes for slice 8; interface values stay deferred until slice 5; array `impl`s stay outside the member namespace until slice 5, a temporary limitation |
+| 7, measurement · `bbf457a` | The end-to-end time of `modules1000` and `imports1000`, 23 to 26% slower | None. `7179b43` asked about a link once for every source file. A regular file is no link, which the MSVC library knows from the folder listing, so only other entries are asked about |
 | Review of the above · `5f1b13e`, `ff40a14` | `PackageCommand.SourceRootNameThatNoDirectoryCanHaveDoesNotExist` | Restores NX0003 for `source = "a*b"` and the like, which `7179b43` had turned into NX0001. The walk now asks about links only for folders and `.nex` names; no test can make that query fail for another file |
 
 ### The environmental failure
@@ -93,9 +94,19 @@ Junctions need no privilege, so the `nex_linked_*` and `nex_dangling_*` cases ru
 | step 5 → step 15 | none, after the rerun below | |
 | step 15 → reviewed head `cc3522e` (clang-cl) | none | No fixture in the set has a nested `Result` on a static signature; its test is the evidence |
 
-Step 8 to 14 builds were not compared one by one: the comparison of step 5 with step 15 covers their sum.
+**Final version.** `bbf457a` against `cc3522e`, clang-cl: 150 results differ, all in three of the fixtures, each as a directory and as a file. Each is a ruling:
 
-**One result that depends on the machine.** The unit fixture with 100,000 duplicate members of a long name renders about 10 GB when the limit is off, so both builds end with status 70. In the step 15 run, made while other work held most of the memory, two results said `internal error: bad allocation` where step 5 said that standard output could not be written. Rerun with memory free, step 5 and step 15 gave the same status and messages in turn. The behaviour is the same before and after the refactor and is listed under [remaining risks](#remaining-risks).
+| Fixture | Ruling | Before → after |
+|---|---|---|
+| `c6bang`: `throw E.nope()()` | C6 | clean → NX0301 |
+| `c6paren`: its `throw (E.nope())(1)` | C6 | clean → NX0301; the direct and one-call forms in the same file stay clean |
+| `e4b`: `T.nope` where `T` is both a struct and a generic parameter | C9 E4b | NX0301 → clean, deferred |
+
+clang-cl against MSVC, and both against the earlier build on the three fixtures of 100,000 files: no difference. No frozen fixture has a linked folder, so C3 is shown by its own tests only.
+
+**Per step.** After the rulings, the steps that changed product code were built again from their commits and compared one by one with clang-cl: step 5, 8, 9, 11a, 11b, 12, 13, 14 and 15, on every fixture but the three of 100,000 files. No pair differs. Steps 10, 10b and 10c changed only tests and the corpus double.
+
+**One result that depends on the machine.** The unit fixture with 100,000 duplicate members of a long name renders about 10 GB when the limit is off, so both builds end with status 70. In the step 15 run, made while other work held most of the memory, and again when the per-step captures ran three at a time, results said `internal error: bad allocation` where step 5 said that standard output could not be written. Rerun with memory free, step 5 and step 15 gave the same status and messages in turn. The behaviour is the same before and after the refactor and is listed under [remaining risks](#remaining-risks).
 
 ## Measurements
 
@@ -123,7 +134,28 @@ Each cell is baseline / corrected / final, medians.
 - **Corrections (baseline to corrected).** The constant types are now found before the signature lengths, so the lengths phase costs more and the body phase less. On the constant-heavy `names20000` and `short20000`, which C1 is about, resolver time rose about 5% on MSVC (4.6% on `names20000` in the repeat; 5.2% on `short20000` in the first run, interval 3.7 to 6.9) and 2 to 5% on clang-cl. End to end it was +1 to +3% in the first run and +2 to +9% in the repeat (`short20000` MSVC +9.0%, interval 0.9 to 17.8, against +3.1% the first time), so a regression over 5% is not confirmed. Allocation counts, resolver heap peak and retained bytes are unchanged.
 - **One unexplained phase figure.** Reading `errors20000` with MSVC took about 10 to 15% longer from the corrected version on, in both runs, about 0.15 ms of a 29 ms run. No code on that path changed in the corrections. It is not an acceptance metric and the end-to-end time does not move.
 - **After the review fix.** A type read from a signature now carries one more flag, which raises the resolver's heap peak by 190 KB on `names20000` (+1.8%) and `short20000` (+2.0%) with the same allocation count. Counted with clang-cl; times were not measured again.
-- **Method deviation.** The plan asks for this guard on each refactor step. It was run once for the refactors together, and no confirmed regression pointed at a step.
+### Per step
+
+The guard was then run for each step against the one before it: the same six workloads, both compilers, one warm-up, nine paired runs and three allocation runs, in one batch of eleven versions from step 5 to the version with the rulings.
+
+| Compared | End-to-end, ms, range of the 12 median deltas | Over the 5% guard with an interval that excludes zero |
+|---|---|---|
+| step 5 → 8 | -2.9 to +4.0% | none |
+| 8 → 9 | -13.0 to +3.3% | none |
+| 9 → 11a | -4.4 to +1.7% | none |
+| 11a → 11b | -7.5 to +4.1% | none confirmed; see below |
+| 11b → 12 | -2.5 to +1.2% | none |
+| 12 → 13 | -1.1 to +5.5% | `line2000`; see below |
+| 13 → 14 | -2.9 to +1.6% | none |
+| 14 → 15 | -2.8 to +1.3% | none |
+| 15 → `cc3522e` | -1.9 to +5.8% | `line2000` and two phase peaks; see below |
+| `cc3522e` → the rulings | -5.9 to +25.8% | `modules1000`, `imports1000`: fixed in `bbf457a` |
+
+- **The folder walk.** `modules1000` and `imports1000` were 23 to 26% slower with the rulings, on both compilers. After `bbf457a`, measured again, they are -0.7 to +2.2% from `cc3522e` and -0.7 to +0.7% from step 5, every interval across zero.
+- **`line2000`, 30 ms a run.** With MSVC its time moves between about 35.5 and 38.5 ms from one version to the next, down as often as up. Step 13 read +4.9% and then +5.9% (interval 1.6 to 8.4) in a repeat; clang-cl read +5.5% and then -1.4%. From step 5 to the version with the rulings it is -5.1% with MSVC and -1.3% with clang-cl, so nothing accumulates. It is recorded as unexplained and not acted on.
+- **`line2000` peak working set** at step 11b has the two levels described above; the repeat gave +2.7% with an interval across zero.
+- **Release phase.** From step 11b the release phase frees much less, because the reports are already freed by then.
+- **Phase peaks after `cc3522e`.** The flag of `d560eb7` raises the peak inside the lengths or body phase by 14%, 8 to 160 KB. The peak of the whole resolve phase rises by 1.1 to 2.0%. It is the cost of a correctness fix.
 
 ## Rejected experiments
 
@@ -141,22 +173,26 @@ Steps 16 to 25: the test registration and file splits (16), the frontend-facing 
 
 ## Branch review
 
-One fresh-context review of the whole branch by a Claude Sonnet 5.5 agent, read-only. The project routes this to Codex, which has no command line on this machine. It found nothing important and two minor issues, both fixed above: a `Result` inside a `Result` on a static signature lost its type (`d560eb7`), and the corpus double wrapped a standard header (`cc3522e`). It did not read the body, collect and generic test diffs of steps 10b and 10c line by line.
+Two reviews, each by a fresh Claude Sonnet 5.5 agent, read-only. The second, of the commits for the rulings, found that `source = "a*b"` had started to give NX0001 and that the walk asked about files that do not matter (`5f1b13e`), and stale sentences in the documents (`ff40a14`).
+
+The first covered the whole branch up to then. The project routes this to Codex, which has no command line on this machine. It found nothing important and two minor issues, both fixed above: a `Result` inside a `Result` on a static signature lost its type (`d560eb7`), and the corpus double wrapped a standard header (`cc3522e`). It did not read the body, collect and generic test diffs of steps 10b and 10c line by line.
 
 ## Verification
 
-The table is at `e9f4166`. After the review fixes, the clang-cl, MSVC and GCC Release trees were rebuilt with 0 warnings and passed with one more test (1,593; 1,591 with GCC) and the same failure and skips, `format-check` passed and `tidy` passed on the changed files. The Debug and tests-off builds were not repeated. Every build and test tree is outside the checkout.
+At `bbf457a`, after the last code change. Every build and test tree is outside the checkout.
 
 | Check | Result |
 |---|---|
-| clang-cl Debug and Release, warnings as errors | 0 warnings. 1,592 tests, 1 failure (environmental, see step 0), 4 skips |
-| MSVC Debug and Release | 0 warnings. 1,592 tests, the same failure and skips |
-| GCC 15.2 (MinGW) Debug and Release | 0 warnings. 1,590 tests (the two dangling-link tests are registered for MSVC builds only), the same failure, 3 skips |
+| clang-cl Debug and Release, warnings as errors | 0 warnings. 1,627 tests, 1 failure (environmental, see step 0), 8 skips |
+| MSVC Debug and Release | 0 warnings. 1,627 tests, the same failure and skips |
+| GCC 15.2 (MinGW) Debug and Release | 0 warnings. 1,627 tests, the same failure, 7 skips |
 | Tests off (MSVC Release, no vcpkg) | Configures and builds, 0 warnings |
 | `format-check` | Passes |
-| `tidy`, pinned 23.1.7 | One full pass over 104 files found 8 findings (the audit had 54): two includes left by the moves, two relied on indirectly, one unchecked index and three complex tests. Fixed in `e9f4166`; the changed files then passed. A second full pass was not run |
+| `tidy`, pinned 23.1.7 | A full pass after the rulings and their review fixes: no findings. `bbf457a` came later and changes one file, which passed on its own |
 | Corpus and gate controls | Run inside every CTest run above; all pass |
-| Differential against step 5, clang-cl and MSVC | 0 differences on 1,195 fixtures, and 0 on the three fixtures of 100,000 files against the baseline |
+| Differential of the final version | See [differential comparison](#differential-comparison) |
+
+An earlier full `tidy` pass, before the rulings, found 8 findings (the audit had 54), fixed in `e9f4166`.
 
 Not covered: the symbolic link tests (no privilege on this machine), the test that the execution policy stops, and Linux.
 
@@ -165,4 +201,4 @@ Not covered: the symbolic link tests (no privilege on this machine), the test th
 - **Slice 5 overlaps.** `ultraflow/slice-5` starts from the same `main` and changes 28 files that this branch also changes, 14 of them in `compiler/names`. Whichever merges second has conflicts to resolve, and some of its code now lives in new files (`messages`, `report_list`, `alias_chain`).
 - **Unbounded output.** With `--max-errors=0` the output is built in memory, about 10 GB for 100,000 diagnostics with very long names, and ends with status 70. It did before this work and was not changed.
 - **Symbolic links** are unverified on every library (C3).
-- **Per-step evidence.** Steps 8 to 14 were not compared or measured one by one; a regression that two steps cancel out would not show.
+- **Measurement harness.** The first copy of the external tools was deleted by something outside this work on 20 December 2026. They were written again from the session log, and the per-step figures come from the rewritten ones.
