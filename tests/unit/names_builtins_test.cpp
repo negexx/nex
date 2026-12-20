@@ -18,6 +18,8 @@
 
 namespace {
 
+using nex::AccessMode;
+using nex::Receiver;
 using nex::names::BuiltinHome;
 using nex::names::BuiltinType;
 using nex::names::SymbolId;
@@ -192,6 +194,75 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
         lines.push_back(row_line(function.name, function.result, "", function.params));
     }
     EXPECT_EQ(lines, expected_lines);
+}
+
+[[nodiscard]] std::string_view receiver_name(Receiver receiver) {
+    switch (receiver) {
+        case Receiver::none:
+            return "-";
+        case Receiver::read:
+            return "read";
+        case Receiver::edit:
+            return "edit";
+        case Receiver::take:
+            return "take";
+        case Receiver::static_fn:
+            return "static";
+    }
+    return "?";
+}
+
+[[nodiscard]] std::string_view mode_name(AccessMode mode) {
+    switch (mode) {
+        case AccessMode::implicit_read:
+            return "implicit";
+        case AccessMode::read:
+            return "read";
+        case AccessMode::edit:
+            return "edit";
+        case AccessMode::take:
+            return "take";
+    }
+    return "?";
+}
+
+// The receiver and then one mode for each parameter, as the described signatures of the reference
+// give them: a plain fn reads its receiver, and an unmarked parameter is read.
+TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
+    std::vector<std::string> lines;
+    for (const BuiltinType& type : nex::names::builtin_types()) {
+        for (const nex::names::BuiltinMember& member : type.members) {
+            std::string line =
+                std::format("{}.{} {}", type.name, member.name, receiver_name(member.receiver));
+            for (const AccessMode mode : member.modes) {
+                line += std::format(" {}", mode_name(mode));
+            }
+            lines.push_back(std::move(line));
+            EXPECT_EQ(member.modes.size(), member.params.size()) << member.name;
+            EXPECT_EQ(member.is_static, member.receiver == Receiver::static_fn) << member.name;
+            EXPECT_EQ(member.method, member.receiver != Receiver::none) << member.name;
+        }
+    }
+    const std::vector<std::string> expected{
+        "str.len -",
+        "str.bytes read",
+        "View.len -",
+        "View.get read read",
+        "ViewMut.len -",
+        "Buffer.len -",
+        "Buffer.get read read",
+        "Buffer.clear edit",
+        "Buffer.try_reserve edit read",
+        "Buffer.push_reserved edit take",
+        "Buffer.try_push edit take",
+        "File.open static read",
+        "File.close take",
+        "[T; n].len -",
+        "[T; n].get read read",
+        "expect.error read read read",
+        "expect.equal read",
+    };
+    EXPECT_EQ(lines, expected);
 }
 
 TEST(NamesBuiltins, EmptyPackageHasEveryBuiltinSymbolAndNoDiagnostic) {
