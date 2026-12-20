@@ -22,7 +22,6 @@
 #include <cstdint>
 #include <format>
 #include <map>
-#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -125,7 +124,7 @@ struct Ways {
 // What is checked of each reached block that ends in unreachable, and how many there were.
 struct Unreachables {
     std::size_t seen{};
-    std::vector<std::string> stray{};  // one line for each that is not where the spec puts one
+    std::vector<std::string> stray;  // one line for each that is not where the spec puts one
 };
 
 // The one such block that the spec has is that after the last failed test of a match: its
@@ -153,7 +152,7 @@ void check_unreachables(const flow::Graph& graph, const Matches& matches, Unreac
 // open: the built-in table gives every mode.
 struct BuiltinCalls {
     std::size_t seen{};
-    std::vector<std::string> open{};
+    std::vector<std::string> open;
 };
 
 void check_builtin_calls(const flow::Graph& graph, BuiltinCalls& found) {
@@ -195,29 +194,35 @@ template <class Visit> void for_each_program(Visit visit) {
     }
 }
 
+// Lowers every body of the program and checks each graph; the count of its graphs.
+[[nodiscard]] std::size_t check_graphs(const Typed& typed, Unreachables& unreachables,
+                                       BuiltinCalls& built_in) {
+    const flow::GraphSet set = built(typed);
+    EXPECT_EQ(set.graphs.size(), bodies(typed.checked.package));
+    std::vector<Matches> matches;
+    matches.reserve(typed.checked.package.modules.size());
+    for (const nex::names::ParsedModule& module : typed.checked.package.modules) {
+        matches.push_back(matches_of(module.tree));
+    }
+    for (const flow::Graph& graph : set.graphs) {
+        for (const flow::Problem& problem :
+             flow::verify(graph, typed.analysis.types, flow::VerifyMode::built)) {
+            ADD_FAILURE() << flow::print(graph, typed.checked.map, typed.checked.resolution,
+                                         typed.analysis.types)
+                          << problem.message;
+        }
+        check_unreachables(graph, matches[graph.module.index], unreachables);
+        check_builtin_calls(graph, built_in);
+    }
+    return set.graphs.size();
+}
+
 TEST(FlowClosure, EveryAcceptedBodyLowersAndVerifies) {
     std::size_t graphs = 0;
     Unreachables unreachables;
     BuiltinCalls built_in;
     for_each_program([&](const Program& program) {
-        const Typed& typed = program.typed;
-        const flow::GraphSet set = built(typed);
-        EXPECT_EQ(set.graphs.size(), bodies(typed.checked.package));
-        std::vector<Matches> matches;
-        for (const nex::names::ParsedModule& module : typed.checked.package.modules) {
-            matches.push_back(matches_of(module.tree));
-        }
-        for (const flow::Graph& graph : set.graphs) {
-            for (const flow::Problem& problem :
-                 flow::verify(graph, typed.analysis.types, flow::VerifyMode::built)) {
-                ADD_FAILURE() << flow::print(graph, typed.checked.map, typed.checked.resolution,
-                                             typed.analysis.types)
-                              << problem.message;
-            }
-            check_unreachables(graph, matches[graph.module.index], unreachables);
-            check_builtin_calls(graph, built_in);
-        }
-        graphs += set.graphs.size();
+        graphs += check_graphs(program.typed, unreachables, built_in);
     });
     EXPECT_GE(corpus().size(), 38U);
     EXPECT_GT(graphs, corpus().size());
@@ -263,6 +268,7 @@ TEST(FlowClosure, PrintingTwiceGivesTheSameBytes) {
 // The modules of a program that is checked, as texts again.
 [[nodiscard]] std::vector<Module> modules_of(const Typed& typed) {
     std::vector<Module> parts;
+    parts.reserve(typed.checked.package.modules.size());
     for (const nex::names::ParsedModule& parsed : typed.checked.package.modules) {
         parts.push_back(
             Module{.path = parsed.path,

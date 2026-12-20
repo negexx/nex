@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1070,7 +1071,7 @@ TEST(FlowHandling, APathThroughATypeParameterLowersWhereverAValueStands) {
                                   "struct S { v: u8 }\n"
                                   "fn use1(x: u8) {}\n"
                                   "fn use2(edit x: u8) {}\n";
-    const std::string_view bodies[] = {
+    const auto bodies = std::to_array<std::string_view>({
         "fn f<T>() { _ = T.zero == T.zero }",
         "fn f<T>() { if T.flag {} }",
         "fn f<T>() { var x = u8(1)\n x += T.one }",
@@ -1109,7 +1110,7 @@ TEST(FlowHandling, APathThroughATypeParameterLowersWhereverAValueStands) {
         "fn f<T>() { let a = T.x? }",
         "fn f<T>(take x: T) { let a = x? }",
         "struct G<V> {\n v: V\n fn f() { let a = v.y? }\n }",
-    };
+    });
     for (const std::string_view body : bodies) {
         SCOPED_TRACE(body);
         EXPECT_NO_THROW(
@@ -1178,7 +1179,7 @@ TEST(FlowHandling, AVoidOperandBesideAnOpenOneIsAnOpenValue) {
 }
 
 TEST(FlowHandling, AVoidOperandBesideAnOpenOneLowers) {
-    const std::string_view bodies[] = {
+    const auto bodies = std::to_array<std::string_view>({
         "fn f<T>(x: T) { _ = x < use1(1) }",
         "fn f<T>(x: T) { if x == use1(1) {} }",
         "fn f<T>() { _ = T.x + use1(1) }",
@@ -1194,7 +1195,7 @@ TEST(FlowHandling, AVoidOperandBesideAnOpenOneLowers) {
         "fn f<T>(x: T) -> u8 => x + use1(1)",
         "struct W<V> { a: V, b: V = V.zero + use1(1) }",
         "test \"t\" { _ = Opt.nothing.x + use1(1) }",
-    };
+    });
     for (const std::string_view body : bodies) {
         SCOPED_TRACE(body);
         EXPECT_NO_THROW({

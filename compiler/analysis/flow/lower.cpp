@@ -13,7 +13,6 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -63,7 +62,7 @@ Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
 
 Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver) {
     start(GraphKind::function, module, fn);
-    const names::Signature signature = queries_.function(module, fn).value();
+    const names::Signature signature = given(queries_.function(module, fn));
     const FnDecl& declared = tree().fn(fn);
     const Span name = tree().span(declared.signature.name);
     graph_.symbol = signature.symbol;
@@ -76,7 +75,8 @@ Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver>
     const TypeTable& types = analysis_.get().types;
     const TypeRef returned = analysis_.get().returned.at(signature.symbol);
     if (types.get(returned).kind != TypeKind::void_type) {
-        graph_.result = builder_.local({.kind = LocalKind::result, .type = returned, .span = name});
+        graph_.result =
+            builder_.local({.kind = LocalKind::result, .name = {}, .type = returned, .span = name});
     }
     succeeds_empty_ = throws_ && types.get(returned).kind == TypeKind::result &&
                       types.get(types.argument(returned, 0)).kind == TypeKind::void_type;
@@ -115,12 +115,13 @@ Graph Lowerer::field_default(names::ModuleId module, MemberId field) {
     start(GraphKind::field_default, module, field);
     const auto& declared = std::get<Field>(tree().member(field).data);
     const names::SymbolId symbol =
-        queries_.declared(module, names::SymbolKind::field, field).value();
+        given(queries_.declared(module, names::SymbolKind::field, field));
     graph_.symbol = symbol;
     graph_.result = builder_.local({.kind = LocalKind::result,
-                                    .type = analysis_.get().declared[symbol.index].value(),
+                                    .name = {},
+                                    .type = given(analysis_.get().declared[symbol.index]),
                                     .span = tree().span(declared.name)});
-    const ExprId value = declared.default_value.value();
+    const ExprId value = given(declared.default_value);
     const Span span = span_of(value);
     builder_.switch_to(builder_.new_block(span));
     // The default is one statement that nothing leaves early, so what it makes ends before the
@@ -138,7 +139,15 @@ Graph Lowerer::field_default(names::ModuleId module, MemberId field) {
 
 void Lowerer::start(GraphKind kind, names::ModuleId module, GraphSite site) {
     module_ = module;
-    graph_ = Graph{.kind = kind, .module = module, .site = site};
+    graph_ = Graph{.kind = kind,
+                   .module = module,
+                   .site = site,
+                   .name = {},
+                   .parameters = {},
+                   .locals = {},
+                   .temps = {},
+                   .blocks = {},
+                   .dependencies = {}};
     builder_ = GraphBuilder{graph_};
     values_.clear();
     bound_.clear();
@@ -161,12 +170,12 @@ Graph Lowerer::finish() {
 }
 
 void Lowerer::add_self(const names::Signature& signature, Receiver receiver, Span span) {
-    self_ = builder_.local(
-        {.kind = LocalKind::self,
-         .name = "self",
-         .type = analysis_.get().declared[signature.self_value.value().index].value(),
-         .span = span,
-         .mode = self_mode(receiver)});
+    self_ =
+        builder_.local({.kind = LocalKind::self,
+                        .name = "self",
+                        .type = given(analysis_.get().declared[given(signature.self_value).index]),
+                        .span = span,
+                        .mode = self_mode(receiver)});
     graph_.parameters.push_back(*self_);
 }
 
@@ -243,14 +252,14 @@ void Lowerer::step(const StmtFrame& frame) {
     if (frame.step == 0) {
         ++graph_.work.nodes;
     }
-    std::visit([this, &frame](const auto& node) { statement(frame, node); },
+    std::visit([this, &frame](const auto& node) { this->statement(frame, node); },
                tree().stmt(frame.stmt).data);
 }
 
 void Lowerer::statement(const StmtFrame& frame, const Binding& binding) {
     const Span span = tree().span(tree().stmt(frame.stmt).span);
     const names::SymbolId symbol =
-        queries_.declared(module_, names::SymbolKind::local, frame.stmt).value();
+        given(queries_.declared(module_, names::SymbolKind::local, frame.stmt));
     if (frame.step == 0) {
         // The binding begins before its initializer, whose temporaries nest inside it.
         builder_.begin_statement();
@@ -340,7 +349,7 @@ void Lowerer::statement(const StmtFrame& frame, const Throw& thrown) {
         return;
     }
     const Span span = tree().span(tree().stmt(frame.stmt).span);
-    builder_.emit(Init{.local = graph_.result.value(), .value = pop_temp(), .wrap = Wrap::err},
+    builder_.emit(Init{.local = given(graph_.result), .value = pop_temp(), .wrap = Wrap::err},
                   span);
     builder_.exit(span);
     builder_.end_statement(span);

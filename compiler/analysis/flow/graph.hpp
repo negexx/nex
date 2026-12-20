@@ -41,11 +41,11 @@ enum class LocalKind : std::uint8_t { parameter, self, binding, join, counter, s
 
 struct Local {
     LocalKind kind{};
-    std::string_view name{};  // views the source map; empty for join, counter, scrutinee and result
+    std::string_view name;  // views the source map; empty for join, counter, scrutinee and result
     TypeRef type{};
     Span span{};
     // Of a parameter or self only. implicit_read prints nothing, read prints "read".
-    std::optional<AccessMode> mode{};
+    std::optional<AccessMode> mode = std::nullopt;
     bool marked{};  // it has begin and end-scope markers
 };
 
@@ -64,17 +64,17 @@ enum class ProjectionKind : std::uint8_t { field, open_field, element, payload }
 
 struct Projection {
     ProjectionKind kind{};
-    std::optional<names::SymbolId> symbol{};  // field; payload: the case
-    std::string_view name{};                  // field, open field and payload names
-    std::optional<TempId> index{};            // element
-    std::uint32_t position{};                 // payload of a user case
+    std::optional<names::SymbolId> symbol = std::nullopt;  // field; payload: the case
+    std::string_view name;                                 // field, open field and payload names
+    std::optional<TempId> index = std::nullopt;            // element
+    std::uint32_t position{};                              // payload of a user case
 
     friend bool operator==(const Projection&, const Projection&) = default;
 };
 
 struct Place {
-    Root root{};
-    std::vector<Projection> projections{};
+    Root root;
+    std::vector<Projection> projections;
 
     friend bool operator==(const Place&, const Place&) = default;
 };
@@ -100,7 +100,7 @@ struct Read {
 // A literal by its source span, a named constant, or a synthesized bool or integer.
 struct Const {
     TempId result{};
-    std::variant<Span, names::SymbolId, bool, std::uint64_t> value{};
+    std::variant<Span, names::SymbolId, bool, std::uint64_t> value;
 };
 
 // A view of an array literal of literals, which has no owner.
@@ -155,9 +155,9 @@ enum class CalleeKind : std::uint8_t { function, method, builtin_function, built
 
 struct Callee {
     CalleeKind kind{};
-    std::optional<names::SymbolId> symbol{};  // function and method
-    std::string_view owner{};  // built-in member: its type's name, as the table has it
-    std::string_view name{};   // built-ins and open callees
+    std::optional<names::SymbolId> symbol = std::nullopt;  // function and method
+    std::string_view owner;  // built-in member: its type's name, as the table has it
+    std::string_view name;   // built-ins and open callees
 };
 
 enum class ArgumentMode : std::uint8_t { take, lent, open };
@@ -168,9 +168,9 @@ struct Argument {
 };
 
 struct CallInstr {
-    std::optional<TempId> result{};  // none for void
+    std::optional<TempId> result = std::nullopt;  // none for void
     Callee callee{};
-    std::vector<Argument> arguments{};  // the receiver first; a void argument has no operand
+    std::vector<Argument> arguments;  // the receiver first; a void argument has no operand
     bool receiver{};
 };
 
@@ -180,16 +180,16 @@ enum class AggregateKind : std::uint8_t { structure, array, enum_case, open_case
 struct Part {
     TempId value{};
     bool spread{};
-    std::optional<names::SymbolId> field{};
-    std::string_view name{};  // a field's name
+    std::optional<names::SymbolId> field = std::nullopt;
+    std::string_view name;  // a field's name
 };
 
 struct Aggregate {
     TempId result{};
     AggregateKind kind{};
-    std::optional<names::SymbolId> symbol{};  // the struct or the case
-    std::string_view name{};                  // an open case's name
-    std::vector<Part> parts{};
+    std::optional<names::SymbolId> symbol = std::nullopt;  // the struct or the case
+    std::string_view name;                                 // an open case's name
+    std::vector<Part> parts;
 };
 
 // The default of a struct field, which has a graph of its own.
@@ -203,14 +203,14 @@ struct DefaultValue {
 // yet to reject.
 struct OpenValue {
     TempId result{};
-    std::string_view name{};  // the expression as the source writes it
+    std::string_view name;  // the expression as the source writes it
 };
 
 enum class Wrap : std::uint8_t { none, ok, err };
 
 struct Init {
     LocalId local{};
-    std::optional<TempId> value{};  // none for .ok of void
+    std::optional<TempId> value = std::nullopt;  // none for .ok of void
     Wrap wrap{};
 };
 
@@ -229,12 +229,12 @@ struct FailTest {
 using Item = std::variant<LocalId, TempId>;
 
 struct Begin {
-    Item item{};
+    Item item;
 };
 
 // The end of storage. It does not say that a value is dropped.
 struct EndScope {
-    Item item{};
+    Item item;
 };
 
 using InstructionData =
@@ -243,7 +243,7 @@ using InstructionData =
                  Begin, EndScope>;
 
 struct Instruction {
-    InstructionData data{};
+    InstructionData data;
     Span span{};
 };
 
@@ -261,8 +261,8 @@ struct Branch {
 struct CaseTest {
     Place place{};
     // A user case; none for a built-in case. The test is by name, so it is never open.
-    std::optional<names::SymbolId> symbol{};
-    std::string_view name{};
+    std::optional<names::SymbolId> symbol = std::nullopt;
+    std::string_view name;
     BlockId on_match{};
     BlockId on_other{};
 };
@@ -276,8 +276,8 @@ using Terminator =
     std::variant<std::monostate, Jump, Branch, CaseTest, ReturnTerminator, Unreachable>;
 
 struct Block {
-    std::vector<Instruction> instructions{};
-    Terminator terminator{};
+    std::vector<Instruction> instructions;
+    Terminator terminator = std::monostate{};
     Span span{};  // of the construct that made the block
     Span terminator_span{};
     bool chain{};  // an exit-chain block, printed c<k>
@@ -306,22 +306,22 @@ struct WorkCounts {
 struct Graph {
     GraphKind kind{};
     names::ModuleId module{};
-    GraphSite site{};
-    std::optional<names::SymbolId> symbol{};  // the function, method or field
-    std::string_view name{};                  // a test's string token, quotes included
-    Span span{};                              // the declaration's
-    std::vector<LocalId> parameters{};        // self first
-    std::optional<LocalId> result{};          // $ret
-    std::vector<Local> locals{};
-    std::vector<Temp> temps{};
-    std::vector<Block> blocks{};  // the entry is blocks[0]
+    GraphSite site;
+    std::optional<names::SymbolId> symbol = std::nullopt;  // the function, method or field
+    std::string_view name;                                 // a test's string token, quotes included
+    Span span{};                                           // the declaration's
+    std::vector<LocalId> parameters;                       // self first
+    std::optional<LocalId> result = std::nullopt;          // $ret
+    std::vector<Local> locals;
+    std::vector<Temp> temps;
+    std::vector<Block> blocks;  // the entry is blocks[0]
     WorkCounts work{};
-    std::vector<Dependency> dependencies{};  // first reference order, no repeats
+    std::vector<Dependency> dependencies;  // first reference order, no repeats
 };
 
 // Module path order, then source order.
 struct GraphSet {
-    std::vector<Graph> graphs{};
+    std::vector<Graph> graphs;
 };
 
 }  // namespace nex::analysis::flow

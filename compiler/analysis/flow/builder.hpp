@@ -77,22 +77,22 @@ private:
     // stands for, so an exit keeps the node that was on top.
     struct Node {
         NodeId below{};  // the root is below itself
-        std::variant<Item, Hoisted> top{};
+        std::variant<Item, Hoisted> top;
         // The node of the same items with no Hoisted on it or below it; itself where that is so
         // already. Items in one order have one such node, and so one exit chain.
-        std::optional<NodeId> settled{};
-        std::optional<BlockId> chain{};  // of a settled node
+        std::optional<NodeId> settled = std::nullopt;
+        std::optional<BlockId> chain = std::nullopt;  // of a settled node
     };
 
     struct Region {
         BlockId fork{};
-        std::vector<Item> items{};  // hoisted into the fork
+        std::vector<Item> items;  // hoisted into the fork
     };
 
     struct Statement {
-        std::vector<Item> items{};  // of the statement's lifetime, in the order they began
-        std::uint32_t open{};       // the regions of this statement that are open
-        std::uint32_t region{};     // the outermost of them
+        std::vector<Item> items;  // of the statement's lifetime, in the order they began
+        std::uint32_t open{};     // the regions of this statement that are open
+        std::uint32_t region{};   // the outermost of them
     };
 
     // An exit that was taken while a region was open.
@@ -119,14 +119,14 @@ private:
     static constexpr NodeId kRoot = 0;
 
     std::reference_wrapper<Graph> graph_;
-    std::optional<BlockId> current_{};
-    std::vector<Node> nodes_{Node{.settled = kRoot}};
-    std::map<std::pair<NodeId, Item>, NodeId> settled_{};
+    std::optional<BlockId> current_;
+    std::vector<Node> nodes_{Node{.top = {}, .settled = kRoot}};
+    std::map<std::pair<NodeId, Item>, NodeId> settled_;
     NodeId top_{kRoot};
-    std::vector<Statement> statements_{};
-    std::vector<Region> regions_{};
+    std::vector<Statement> statements_;
+    std::vector<Region> regions_;
     std::uint32_t open_regions_{};  // of every statement
-    std::vector<Exit> exits_{};
+    std::vector<Exit> exits_;
 };
 
 }  // namespace nex::analysis::flow::detail

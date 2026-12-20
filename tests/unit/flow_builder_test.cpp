@@ -8,7 +8,9 @@
 #include "analysis/flow/modes.hpp"
 #include "analysis_fixture.hpp"
 #include "flow_fixture.hpp"
+#include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
+#include "names_fixture.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -145,15 +147,18 @@ constexpr std::string_view kTypes{
     return typed;
 }
 
+// The kinds that no parameter can have.
+void expect_copyness_of_unwritten_kinds(TypeTable& types, Modes& modes) {
+    EXPECT_EQ(modes.copyness(types.of(TypeKind::void_type)), Copyness::yes);
+    EXPECT_EQ(modes.copyness(types.of(TypeKind::untyped_integer)), Copyness::yes);
+    EXPECT_EQ(modes.copyness(types.of(TypeKind::untyped_float)), Copyness::yes);
+    EXPECT_EQ(modes.copyness(types.of(TypeKind::handed_off)), Copyness::open);
+    EXPECT_EQ(modes.copyness(types.of(TypeKind::error)), Copyness::open);
+}
+
 TEST(FlowBuilder, Copyness) {
     Typed typed = typed_bindings();
     TypeTable& types = typed.analysis.types;
-    // The kinds that no parameter can have.
-    const TypeRef nothing = types.of(TypeKind::void_type);
-    const TypeRef untyped_integer = types.of(TypeKind::untyped_integer);
-    const TypeRef untyped_float = types.of(TypeKind::untyped_float);
-    const TypeRef handed_off = types.of(TypeKind::handed_off);
-    const TypeRef error = types.of(TypeKind::error);
     Modes modes{typed.checked.map, typed.checked.package, typed.checked.resolution, typed.analysis};
 
     struct Row {
@@ -198,11 +203,7 @@ TEST(FlowBuilder, Copyness) {
         EXPECT_EQ(modes.copyness(parameter_type(typed, row.function, row.name)), row.expected)
             << row.function << "." << row.name;
     }
-    EXPECT_EQ(modes.copyness(nothing), Copyness::yes);
-    EXPECT_EQ(modes.copyness(untyped_integer), Copyness::yes);
-    EXPECT_EQ(modes.copyness(untyped_float), Copyness::yes);
-    EXPECT_EQ(modes.copyness(handed_off), Copyness::open);
-    EXPECT_EQ(modes.copyness(error), Copyness::open);
+    expect_copyness_of_unwritten_kinds(types, modes);
 }
 
 TEST(FlowBuilder, HoldsView) {
@@ -299,6 +300,27 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
                                   "Buffer"));
 }
 
+[[nodiscard]] std::optional<CallModes> built_in_modes(const Modes& modes, std::string_view owner,
+                                                      std::string_view name) {
+    return modes.call_modes(Target{.kind = TargetKind::builtin_member,
+                                   .symbol = std::nullopt,
+                                   .builtin_member = name,
+                                   .type = {}},
+                            owner);
+}
+
+void expect_built_in_modes(const Modes& modes, std::string_view owner, std::string_view name,
+                           std::optional<ParamMode> receiver,
+                           const std::vector<ParamMode>& params) {
+    const std::optional<CallModes> found = built_in_modes(modes, owner, name);
+    if (!found) {
+        ADD_FAILURE() << "no modes of " << owner << "." << name;
+        return;
+    }
+    EXPECT_EQ(found->receiver, receiver) << owner << "." << name;
+    EXPECT_EQ(found->params, params) << owner << "." << name;
+}
+
 // Of a built-in method, from the built-in table, by the name of its type and of the member. The
 // table lists no parameter of expect.equal, which reads both arguments.
 TEST(FlowBuilder, BuiltInMethodModes) {
@@ -306,22 +328,12 @@ TEST(FlowBuilder, BuiltInMethodModes) {
     const Modes modes{typed.checked.map, typed.checked.package, typed.checked.resolution,
                       typed.analysis};
     const auto modes_of = [&modes](std::string_view owner, std::string_view name) {
-        return modes.call_modes(Target{.kind = TargetKind::builtin_member,
-                                       .symbol = std::nullopt,
-                                       .builtin_member = name,
-                                       .type = {}},
-                                owner);
+        return built_in_modes(modes, owner, name);
     };
-    const auto expect_modes = [&modes_of](std::string_view owner, std::string_view name,
-                                          std::optional<ParamMode> receiver,
-                                          const std::vector<ParamMode>& params) {
-        const std::optional<CallModes> found = modes_of(owner, name);
-        if (!found) {
-            ADD_FAILURE() << "no modes of " << owner << "." << name;
-            return;
-        }
-        EXPECT_EQ(found->receiver, receiver) << owner << "." << name;
-        EXPECT_EQ(found->params, params) << owner << "." << name;
+    const auto expect_modes = [&modes](std::string_view owner, std::string_view name,
+                                       std::optional<ParamMode> receiver,
+                                       const std::vector<ParamMode>& params) {
+        expect_built_in_modes(modes, owner, name, receiver, params);
     };
     using enum ParamMode;
     expect_modes("Buffer", "clear", edit, {});
@@ -354,19 +366,19 @@ TEST(FlowBuilder, ListedParametersOfExpectEqualDecide) {
 }
 
 // A builder over an empty graph. Every value is a bool, so that only the builder is in question.
-struct Scaffold {
-    TypeTable types;
-    TypeRef boolean{types.of(TypeKind::boolean)};
-    Graph graph{.span = kSpan};
-    GraphBuilder builder{graph};
+class Scaffold {
+public:
+    [[nodiscard]] Graph& graph() noexcept { return graph_; }
 
-    [[nodiscard]] BlockId block() { return builder.new_block(kSpan); }
+    [[nodiscard]] GraphBuilder& builder() noexcept { return builder_; }
+
+    [[nodiscard]] BlockId block() { return builder_.new_block(kSpan); }
 
     [[nodiscard]] TempId temp(bool owned) {
-        return builder.temp(boolean, kSpan, TempKind::value, owned);
+        return builder_.temp(boolean_, kSpan, TempKind::value, owned);
     }
 
-    void define(TempId temp) { builder.emit(Const{.result = temp, .value = true}, kSpan); }
+    void define(TempId temp) { builder_.emit(Const{.result = temp, .value = true}, kSpan); }
 
     // A Copy temporary, which has no markers.
     [[nodiscard]] TempId copy() {
@@ -378,41 +390,54 @@ struct Scaffold {
     // An owned temporary of the current statement, begun and then defined.
     TempId owned() {
         const TempId made = temp(true);
-        builder.begin_owned(made, kSpan);
+        builder_.begin_owned(made, kSpan);
         define(made);
         return made;
     }
 
     [[nodiscard]] LocalId local(LocalKind kind, std::string_view name) {
-        return builder.local({.kind = kind, .name = name, .type = boolean, .span = kSpan});
+        return builder_.local({.kind = kind, .name = name, .type = boolean_, .span = kSpan});
     }
 
     void branch(TempId condition, BlockId on_true, BlockId on_false) {
-        builder.terminate(Branch{.condition = condition, .on_true = on_true, .on_false = on_false},
-                          kSpan);
+        builder_.terminate(Branch{.condition = condition, .on_true = on_true, .on_false = on_false},
+                           kSpan);
     }
 
-    void jump(BlockId target) { builder.terminate(Jump{.target = target}, kSpan); }
+    void jump(BlockId target) { builder_.terminate(Jump{.target = target}, kSpan); }
 
     [[nodiscard]] std::string text() const {
-        return nex::analysis::flow::print(graph, nex::SourceMap{}, nex::names::Resolution{}, types,
-                                          {.spans = false, .work = false});
+        return nex::analysis::flow::print(graph_, nex::SourceMap{}, nex::names::Resolution{},
+                                          types_, {.spans = false, .work = false});
     }
 
     [[nodiscard]] std::vector<std::string> problems() const {
         std::vector<std::string> found;
         for (const Problem& problem :
-             nex::analysis::flow::verify(graph, types, VerifyMode::built)) {
+             nex::analysis::flow::verify(graph_, types_, VerifyMode::built)) {
             found.push_back(std::format("rule {} in block {}: {}", std::to_underlying(problem.rule),
                                         problem.block.value_or(BlockId{}).index, problem.message));
         }
         return found;
     }
+
+private:
+    TypeTable types_;
+    TypeRef boolean_{types_.of(TypeKind::boolean)};
+    Graph graph_{.site = {},
+                 .name = {},
+                 .span = kSpan,
+                 .parameters = {},
+                 .locals = {},
+                 .temps = {},
+                 .blocks = {},
+                 .dependencies = {}};
+    GraphBuilder builder_{graph_};
 };
 
 TEST(FlowBuilder, ChainsAreSharedAndMadeOnce) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     const LocalId x = made.local(LocalKind::binding, "x");
     builder.begin(x, kSpan);
@@ -467,7 +492,7 @@ TEST(FlowBuilder, ChainsAreSharedAndMadeOnce) {
 
 TEST(FlowBuilder, StatementItemsEndInReverseOrder) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     // A binding does not have the statement's lifetime: what the statement makes nests inside it.
@@ -501,13 +526,13 @@ TEST(FlowBuilder, StatementItemsEndInReverseOrder) {
                            "  end-scope x\n"
                            "  jump c1\n");
     EXPECT_EQ(made.problems(), std::vector<std::string>{});
-    EXPECT_TRUE(made.graph.locals.at(x.index).marked);
-    EXPECT_TRUE(made.graph.locals.at(joined.index).marked);
+    EXPECT_TRUE(made.graph().locals.at(x.index).marked);
+    EXPECT_TRUE(made.graph().locals.at(joined.index).marked);
 }
 
 TEST(FlowBuilder, AnExitInARegionIsPatchedWithLaterHoistedItems) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -574,7 +599,7 @@ TEST(FlowBuilder, AnExitInARegionIsPatchedWithLaterHoistedItems) {
 
 TEST(FlowBuilder, AnItemAfterARegionIsBegunWhereItIsDefined) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -614,7 +639,7 @@ TEST(FlowBuilder, AnItemAfterARegionIsBegunWhereItIsDefined) {
 
 TEST(FlowBuilder, ANestedRegionHoistsIntoTheOutermostFork) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -662,7 +687,7 @@ TEST(FlowBuilder, ANestedRegionHoistsIntoTheOutermostFork) {
 // branches, and its region opens before that operand.
 TEST(FlowBuilder, ARegionMayOpenBeforeTheBranchOfItsFirstOperand) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     builder.open_region();
@@ -705,7 +730,7 @@ TEST(FlowBuilder, ARegionMayOpenBeforeTheBranchOfItsFirstOperand) {
 
 TEST(FlowBuilder, ASecondRegionOfAStatementHoistsIntoItsOwnFork) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -766,7 +791,7 @@ TEST(FlowBuilder, ASecondRegionOfAStatementHoistsIntoItsOwnFork) {
 
 TEST(FlowBuilder, AStatementInAnArmBeginsItsItemsWhereTheyAreDefined) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -830,7 +855,7 @@ TEST(FlowBuilder, AStatementInAnArmBeginsItsItemsWhereTheyAreDefined) {
 
 TEST(FlowBuilder, AStatementInAnArmHoistsIntoItsOwnFork) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -911,7 +936,7 @@ TEST(FlowBuilder, AStatementInAnArmHoistsIntoItsOwnFork) {
 
 TEST(FlowBuilder, EndsAfterAnExitPopAndEmitNothing) {
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     const LocalId x = made.local(LocalKind::binding, "x");
     builder.begin(x, kSpan);
@@ -969,7 +994,7 @@ TEST(FlowBuilder, EndsAfterAnExitPopAndEmitNothing) {
 TEST(FlowBuilder, ManyHoistedItemsAndExitsStayLinear) {
     constexpr std::size_t kCount = 20'000;
     Scaffold made;
-    GraphBuilder& builder = made.builder;
+    GraphBuilder& builder = made.builder();
     builder.switch_to(made.block());
     builder.begin_statement();
     const TempId condition = made.copy();
@@ -993,12 +1018,12 @@ TEST(FlowBuilder, ManyHoistedItemsAndExitsStayLinear) {
     builder.exit(kSpan);
 
     // The return, a block for each hoisted item and one for the item of each arm.
-    EXPECT_EQ(static_cast<std::size_t>(
-                  std::ranges::count(made.graph.blocks, true, &nex::analysis::flow::Block::chain)),
+    EXPECT_EQ(static_cast<std::size_t>(std::ranges::count(made.graph().blocks, true,
+                                                          &nex::analysis::flow::Block::chain)),
               1 + (2 * kCount));
-    const auto* first = std::get_if<Jump>(&made.graph.blocks.at(arms.front().index).terminator);
+    const auto* first = std::get_if<Jump>(&made.graph().blocks.at(arms.front().index).terminator);
     ASSERT_NE(first, nullptr);
-    EXPECT_EQ(ends_from(made.graph, first->target), kCount + 1);
+    EXPECT_EQ(ends_from(made.graph(), first->target), kCount + 1);
     EXPECT_EQ(made.problems(), std::vector<std::string>{});
 }
 

@@ -2,7 +2,7 @@
 
 **Proposed** · 20 December 2026 · Slice 7, control-flow form. Nothing here binds the project until the owner accepts it.
 
-This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not finished: `clang-tidy` and the MSVC build have not run on it. There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not merged. `clang-tidy` is clean over the whole tree and the full gate passed on `clang-cl-debug` and `msvc-debug` (results in the [backlog](../backlog.md)). There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
 
 ## Context
 
@@ -75,7 +75,7 @@ For slice 8, ownership:
 - A bare binding in parentheses is moved even where the parentheses are the base of a member or an index: `(p).len` moves a non-`Copy` `p`, and `(s).a = 1` moves `s` and writes into the temporary. The lowering follows the reference's table of [transfer sites](../language/reference.md#implicit-transfer-sites), which lists `(packet)`. The sentence there that parentheses pass their position through reads the other way.
 - A spread is a loan on its source, and the elements are copied when the array is built. No rule says what `[..a, change(a)]` holds.
 - A view of a named constant array, as in `let v: View<u8> = TABLE`, is a view of a statement temporary: `const TABLE`, then `view read`, and the temporary ends at the end of the statement. Slice 8 would reject a later use of `v` unless it is told that such a view outlives the statement.
-- The checker accepts a `ViewMut` formed from a range of a `View`, or of a subview of an owner, which the reference rejects (NX0207). The graph has a `subview` of type `ViewMut<T>` whose base has type `View<T>`.
+- The checker accepts a `ViewMut` formed from a range of a `View`, of a `str`, or of a subview of an owner, as in `fill(v[1..])`, `fill(s[1..])` with `s: str`, and `fill(buf[1..][1..])`. The graph has a `subview` of type `ViewMut<T>` whose base has type `View<T>` in the first and the last, and `str` in the second, so a later rule must treat `str` like `View<T>`. The reference rejects the first two (NX0207): its wording speaks of a binding, an element or a subview of one. It says nothing of a subview of a subview of an owner, as in the last, so slice 8 needs a rule for that.
 - The reference gives no rule or code for an index or a bound that edits or moves the base of a *read*, and no corpus case records one. The indexed *write* has its two codes.
 
 For slice 6, what the checker accepts today:

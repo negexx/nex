@@ -105,8 +105,8 @@ void Lowerer::branch_on(TempId condition, BlockId on_true, BlockId on_false, Spa
 // The join local is begun before the branches that write it.
 void Lowerer::fork_value(const ExprFrame& frame, const Binary& binary) {
     const Span span = span_of(frame.expr);
-    const LocalId join =
-        builder_.local({.kind = LocalKind::join, .type = info(frame.expr).type, .span = span});
+    const LocalId join = builder_.local(
+        {.kind = LocalKind::join, .name = {}, .type = info(frame.expr).type, .span = span});
     builder_.begin_join(join, span);
     const BlockId on_true = builder_.new_block(span);
     const BlockId on_false = builder_.new_block(span);
@@ -130,7 +130,8 @@ void Lowerer::step(const JoinFrame& frame) {
         builder_.terminate(Jump{.target = frame.joined}, span);
     }
     builder_.switch_to(frame.joined);
-    leave(ExprFrame{.expr = frame.expr, .site = frame.site}, Place{.root = frame.join});
+    leave(ExprFrame{.expr = frame.expr, .site = frame.site},
+          Place{.root = frame.join, .projections = {}});
 }
 
 // ----- if -----
@@ -164,12 +165,12 @@ void Lowerer::step(const IfFrame& frame) {
         enter(frame.then_block, node.then_block, 1);
         return;
     }
-    const StmtId done = frame.step == 1 ? node.then_block : node.else_branch.value();
+    const StmtId done = frame.step == 1 ? node.then_block : given(node.else_branch);
     if (builder_.current()) {
         builder_.terminate(Jump{.target = frame.join}, end_of(tree().span(tree().stmt(done).span)));
     }
     if (frame.step == 1 && node.else_branch) {
-        enter(frame.else_block.value(), *node.else_branch, 2);
+        enter(given(frame.else_block), *node.else_branch, 2);
         return;
     }
     builder_.switch_to(frame.join);
@@ -206,7 +207,8 @@ void Lowerer::start_loop(const ForFrame& frame) {
 
     ForFrame after = frame;
     after.step = 1;
-    after.counter = builder_.local({.kind = LocalKind::counter, .type = type, .span = span});
+    after.counter =
+        builder_.local({.kind = LocalKind::counter, .name = {}, .type = type, .span = span});
     builder_.emit(Init{.local = after.counter, .value = lower}, span);
     after.head = builder_.new_block(span);
     const BlockId body = builder_.new_block(tree().span(tree().stmt(loop.body).span));
@@ -214,7 +216,8 @@ void Lowerer::start_loop(const ForFrame& frame) {
     builder_.terminate(Jump{.target = after.head}, span);
 
     builder_.switch_to(after.head);
-    const TempId count = take(Place{.root = after.counter}, type, Site::read, span).value();
+    const TempId count =
+        given(take(Place{.root = after.counter, .projections = {}}, type, Site::read, span));
     const TempId below = temporary(boolean_, span);
     builder_.emit(BinaryInstr{.result = below, .op = BinaryOp::less, .lhs = count, .rhs = upper},
                   span);
@@ -227,9 +230,10 @@ void Lowerer::start_loop(const ForFrame& frame) {
             {.kind = LocalKind::binding, .name = spelled(name), .type = type, .span = name});
         builder_.begin(local, name);
         builder_.emit(Init{.local = local,
-                           .value = take(Place{.root = after.counter}, type, Site::read, name)},
+                           .value = take(Place{.root = after.counter, .projections = {}}, type,
+                                         Site::read, name)},
                       name);
-        locals_.emplace(queries_.declared(module_, names::SymbolKind::local, frame.stmt).value(),
+        locals_.emplace(given(queries_.declared(module_, names::SymbolKind::local, frame.stmt)),
                         local);
         after.binding = local;
     }
@@ -248,12 +252,14 @@ void Lowerer::finish_loop(const ForFrame& frame) {
         // What a step makes ends in it, as the next one makes it again.
         builder_.begin_statement();
         const TypeRef type = graph_.locals[frame.counter.index].type;
-        const TempId count = take(Place{.root = frame.counter}, type, Site::read, closing).value();
+        const TempId count =
+            given(take(Place{.root = frame.counter, .projections = {}}, type, Site::read, closing));
         const TempId one = constant(std::uint64_t{1}, type, closing);
         const TempId next = temporary(type, closing);
         builder_.emit(BinaryInstr{.result = next, .op = BinaryOp::add, .lhs = count, .rhs = one},
                       closing);
-        builder_.emit(Store{.place = {.root = frame.counter}, .value = next}, closing);
+        builder_.emit(Store{.place = {.root = frame.counter, .projections = {}}, .value = next},
+                      closing);
         builder_.end_statement(closing);
         builder_.terminate(Jump{.target = frame.head}, closing);
     }
@@ -270,10 +276,10 @@ ExprFrame Lowerer::handled(ExprId operand) const {
 
 Place Lowerer::tested(const Value& value, ExprId operand) {
     if (const auto* temp = std::get_if<TempId>(&value)) {
-        return {.root = *temp};
+        return {.root = *temp, .projections = {}};
     }
     if (std::holds_alternative<std::monostate>(value)) {
-        return {.root = needed(std::nullopt, operand)};
+        return {.root = needed(std::nullopt, operand), .projections = {}};
     }
     const auto& place = std::get<Place>(value);
     const auto* local = std::get_if<LocalId>(&place.root);
@@ -282,7 +288,8 @@ Place Lowerer::tested(const Value& value, ExprId operand) {
         graph_.locals[local->index].kind == LocalKind::join) {
         return place;
     }
-    return {.root = take(place, info(operand).type, Site::read, span_of(operand)).value()};
+    return {.root = given(take(place, info(operand).type, Site::read, span_of(operand))),
+            .projections = {}};
 }
 
 LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Place& place) {
@@ -290,7 +297,7 @@ LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Pla
         {.kind = LocalKind::binding, .name = spelled(name), .type = type, .span = name});
     builder_.begin(local, name);
     builder_.emit(Init{.local = local, .value = take(place, type, Site::transfer, name)}, name);
-    locals_.emplace(queries_.declared(module_, names::SymbolKind::local, site).value(), local);
+    locals_.emplace(given(queries_.declared(module_, names::SymbolKind::local, site)), local);
     return local;
 }
 
@@ -325,27 +332,28 @@ void Lowerer::expression(const ExprFrame& frame, const Match& match) {
     if (const auto* temp = std::get_if<TempId>(&scrutinee.root);
         temp != nullptr && graph_.temps[temp->index].owned) {
         const Temp held = graph_.temps[temp->index];
-        const LocalId local =
-            builder_.local({.kind = LocalKind::scrutinee, .type = held.type, .span = held.span});
+        const LocalId local = builder_.local(
+            {.kind = LocalKind::scrutinee, .name = {}, .type = held.type, .span = held.span});
         builder_.begin_join(local, held.span);
         builder_.emit(Init{.local = local, .value = *temp}, held.span);
-        scrutinee = {.root = local};
+        scrutinee = {.root = local, .projections = {}};
     }
     std::optional<LocalId> result;
     const TypeRef type = info(frame.expr).type;
     if (analysis_.get().types.get(type).kind != TypeKind::void_type) {
-        result = builder_.local({.kind = LocalKind::join, .type = type, .span = span});
+        result = builder_.local({.kind = LocalKind::join, .name = {}, .type = type, .span = span});
         builder_.begin_join(*result, span);
     }
     builder_.open_region();
-    const BlockId fork = builder_.current().value();
+    const BlockId fork = given(builder_.current());
     work_.emplace_back(MatchFrame{.expr = frame.expr,
                                   .site = frame.site,
                                   .scrutinee = std::move(scrutinee),
                                   .fork = fork,
                                   .join = builder_.new_block(span),
                                   .result = result,
-                                  .tests = fork});
+                                  .tests = fork,
+                                  .bindings = {}});
 }
 
 void Lowerer::step(const MatchFrame& frame) {
@@ -474,7 +482,7 @@ void Lowerer::close_match(const MatchFrame& frame) {
     builder_.switch_to(frame.join);
     builder_.close_region();
     leave(ExprFrame{.expr = frame.expr, .site = frame.site},
-          frame.result ? Value{Place{.root = *frame.result}} : Value{});
+          frame.result ? Value{Place{.root = *frame.result, .projections = {}}} : Value{});
 }
 
 // ----- ? -----
@@ -559,7 +567,8 @@ void Lowerer::start_handler(const ExprFrame& frame, const CatchExpr& node) {
     const TypeRef success = info(frame.expr).type;
     CatchFrame next{.expr = frame.expr, .site = frame.site};
     if (analysis_.get().types.get(success).kind != TypeKind::void_type) {
-        next.result = builder_.local({.kind = LocalKind::join, .type = success, .span = span});
+        next.result =
+            builder_.local({.kind = LocalKind::join, .name = {}, .type = success, .span = span});
         builder_.begin_join(*next.result, span);
     }
     builder_.open_region();
@@ -605,7 +614,7 @@ void Lowerer::step(const CatchFrame& frame) {
     builder_.switch_to(frame.join);
     builder_.close_region();
     leave(ExprFrame{.expr = frame.expr, .site = frame.site},
-          frame.result ? Value{Place{.root = *frame.result}} : Value{});
+          frame.result ? Value{Place{.root = *frame.result, .projections = {}}} : Value{});
 }
 
 }  // namespace nex::analysis::flow::detail

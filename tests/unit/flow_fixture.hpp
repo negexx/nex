@@ -31,49 +31,59 @@ namespace flow_fixture {
 inline constexpr nex::Span kSpan{.file = {.index = 0, .revision = 1}, .begin = 1, .end = 2};
 
 // Builds a graph. Each add gives the ID of what it added.
-struct Draft {
-    nex::analysis::flow::Graph graph{.span = kSpan};
+class Draft {
+public:
+    [[nodiscard]] nex::analysis::flow::Graph& graph() noexcept { return graph_; }
 
     nex::analysis::flow::TempId add_temp(nex::analysis::TypeRef type, bool owned) {
-        graph.temps.push_back({.type = type, .span = kSpan, .owned = owned});
-        return {.index = last(graph.temps.size())};
+        graph_.temps.push_back({.type = type, .span = kSpan, .owned = owned});
+        return {.index = last(graph_.temps.size())};
     }
 
     nex::analysis::flow::LocalId add_local(nex::analysis::flow::LocalKind kind,
                                            std::string_view name,
                                            nex::analysis::TypeRef type = {}) {
-        graph.locals.push_back({.kind = kind, .name = name, .type = type, .span = kSpan});
-        return {.index = last(graph.locals.size())};
+        graph_.locals.push_back({.kind = kind, .name = name, .type = type, .span = kSpan});
+        return {.index = last(graph_.locals.size())};
     }
 
     nex::analysis::flow::BlockId add_block() {
-        graph.blocks.push_back({.span = kSpan});
-        return {.index = last(graph.blocks.size())};
+        graph_.blocks.push_back({.instructions = {}, .span = kSpan});
+        return {.index = last(graph_.blocks.size())};
     }
 
     // A block of an exit chain.
     nex::analysis::flow::BlockId add_chain_block() {
         const nex::analysis::flow::BlockId block = add_block();
-        graph.blocks[block.index].chain = true;
+        graph_.blocks[block.index].chain = true;
         return block;
     }
 
     void emit(nex::analysis::flow::BlockId block, nex::analysis::flow::InstructionData data) {
-        graph.blocks[block.index].instructions.push_back({.data = std::move(data), .span = kSpan});
+        graph_.blocks[block.index].instructions.push_back({.data = std::move(data), .span = kSpan});
     }
 
     void end(nex::analysis::flow::BlockId block, nex::analysis::flow::Terminator terminator) {
-        graph.blocks[block.index].terminator = std::move(terminator);
-        graph.blocks[block.index].terminator_span = kSpan;
+        graph_.blocks[block.index].terminator = std::move(terminator);
+        graph_.blocks[block.index].terminator_span = kSpan;
     }
 
     // The graph drafted so far. The draft is spent.
-    [[nodiscard]] nex::analysis::flow::Graph take() { return std::move(graph); }
+    [[nodiscard]] nex::analysis::flow::Graph take() { return std::move(graph_); }
 
 private:
     [[nodiscard]] static std::uint32_t last(std::size_t size) noexcept {
         return static_cast<std::uint32_t>(size - 1);
     }
+
+    nex::analysis::flow::Graph graph_{.site = {},
+                                      .name = {},
+                                      .span = kSpan,
+                                      .parameters = {},
+                                      .locals = {},
+                                      .temps = {},
+                                      .blocks = {},
+                                      .dependencies = {}};
 };
 
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
@@ -215,6 +225,7 @@ events_of(const nex::analysis::flow::Instruction& instruction, std::string_view 
     }
     // The labels of the printer: body blocks count from 0 and chain blocks from 1.
     std::vector<std::string> labels;
+    labels.reserve(graph->blocks.size());
     std::uint32_t body = 0;
     std::uint32_t chain = 0;
     for (const flow::Block& block : graph->blocks) {

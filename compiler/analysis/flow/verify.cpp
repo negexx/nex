@@ -73,9 +73,9 @@ private:
 
 // What an instruction or a terminator names. A marker names nothing here, as it is no use.
 struct Named {
-    std::optional<TempId> defined{};
-    std::vector<TempId> read{};
-    std::vector<LocalId> locals{};  // read or written
+    std::optional<TempId> defined = std::nullopt;
+    std::vector<TempId> read;
+    std::vector<LocalId> locals;  // read or written
 };
 
 // By block: each instruction, then the terminator.
@@ -95,59 +95,71 @@ void add_place(Named& named, const Place& place) {
 }
 
 [[nodiscard]] Named names_of(const Read& read) {
-    Named named{.defined = read.result};
+    Named named{.defined = read.result, .read = {}, .locals = {}};
     add_place(named, read.place);
     return named;
 }
 
-[[nodiscard]] Named names_of(const Const& made) { return {.defined = made.result}; }
+[[nodiscard]] Named names_of(const Const& made) {
+    return {.defined = made.result, .read = {}, .locals = {}};
+}
 
-[[nodiscard]] Named names_of(const Static& made) { return {.defined = made.result}; }
+[[nodiscard]] Named names_of(const Static& made) {
+    return {.defined = made.result, .read = {}, .locals = {}};
+}
 
-[[nodiscard]] Named names_of(const DefaultValue& made) { return {.defined = made.result}; }
+[[nodiscard]] Named names_of(const DefaultValue& made) {
+    return {.defined = made.result, .read = {}, .locals = {}};
+}
 
-[[nodiscard]] Named names_of(const OpenValue& made) { return {.defined = made.result}; }
+[[nodiscard]] Named names_of(const OpenValue& made) {
+    return {.defined = made.result, .read = {}, .locals = {}};
+}
 
 [[nodiscard]] Named names_of(const UnaryInstr& unary) {
-    return {.defined = unary.result, .read = {unary.operand}};
+    return {.defined = unary.result, .read = {unary.operand}, .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const BinaryInstr& binary) {
-    return {.defined = binary.result, .read = {binary.lhs, binary.rhs}};
+    return {.defined = binary.result, .read = {binary.lhs, binary.rhs}, .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const Convert& convert) {
-    return {.defined = convert.result, .read = {convert.operand}};
+    return {.defined = convert.result, .read = {convert.operand}, .locals = {}};
 }
 
-[[nodiscard]] Named names_of(const Len& len) { return {.defined = len.result, .read = {len.base}}; }
+[[nodiscard]] Named names_of(const Len& len) {
+    return {.defined = len.result, .read = {len.base}, .locals = {}};
+}
 
 [[nodiscard]] Named names_of(const CheckIndex& check) {
-    return {.read = {check.index, check.length}};
+    return {.read = {check.index, check.length}, .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const CheckRange& check) {
-    return {.read = {check.lower, check.upper, check.length}};
+    return {.read = {check.lower, check.upper, check.length}, .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const Subview& view) {
-    return {.defined = view.result, .read = {view.base, view.lower, view.upper}};
+    return {.defined = view.result, .read = {view.base, view.lower, view.upper}, .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const CallInstr& call) {
     return {.defined = call.result,
             .read = call.arguments | std::views::transform(&Argument::value) |
-                    std::ranges::to<std::vector>()};
+                    std::ranges::to<std::vector>(),
+            .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const Aggregate& made) {
     return {.defined = made.result,
             .read =
-                made.parts | std::views::transform(&Part::value) | std::ranges::to<std::vector>()};
+                made.parts | std::views::transform(&Part::value) | std::ranges::to<std::vector>(),
+            .locals = {}};
 }
 
 [[nodiscard]] Named names_of(const Init& init) {
-    Named named{.locals = {init.local}};
+    Named named{.read = {}, .locals = {init.local}};
     if (init.value) {
         named.read.push_back(*init.value);
     }
@@ -155,12 +167,12 @@ void add_place(Named& named, const Place& place) {
 }
 
 [[nodiscard]] Named names_of(const Store& store) {
-    Named named{.read = {store.value}};
+    Named named{.read = {store.value}, .locals = {}};
     add_place(named, store.place);
     return named;
 }
 
-[[nodiscard]] Named names_of(const FailTest& fail) { return {.read = {fail.error}}; }
+[[nodiscard]] Named names_of(const FailTest& fail) { return {.read = {fail.error}, .locals = {}}; }
 
 [[nodiscard]] Named names_of(const Begin& /*begin*/) { return {}; }
 
@@ -441,23 +453,24 @@ private:
     static constexpr Node kRoot = 0;
 
     struct Use {
-        Item item{};
+        Item item;
         Position where{};
     };
 
     struct Stack {
-        Item item{};  // the top; the root has none
+        Item item;  // the top; the root has none
         Node below{};
-        std::vector<Node> above{};
-        std::vector<Position> begins{};  // those that made this stack
-        std::vector<Use> uses{};         // of marked items, where this is the stack
+        std::vector<Node> above;
+        std::vector<Position> begins;  // those that made this stack
+        std::vector<Use> uses;         // of marked items, where this is the stack
     };
 
     [[nodiscard]] Node push(Node below, const Item& item) {
         const auto [found, added] =
             pushed_.try_emplace({below, item}, static_cast<Node>(stacks_.size()));
         if (added) {
-            stacks_.push_back({.item = item, .below = below});
+            stacks_.push_back(
+                {.item = item, .below = below, .above = {}, .begins = {}, .uses = {}});
             stacks_[below].above.push_back(found->second);
         }
         return found->second;

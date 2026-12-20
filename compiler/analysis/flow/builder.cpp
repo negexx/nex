@@ -22,7 +22,7 @@ GraphBuilder::GraphBuilder(Graph& graph) : graph_{graph} {}
 
 BlockId GraphBuilder::new_block(Span span) {
     std::vector<Block>& blocks = graph_.get().blocks;
-    blocks.push_back({.span = span});
+    blocks.push_back({.instructions = {}, .span = span});
     return {.index = static_cast<std::uint32_t>(blocks.size() - 1)};
 }
 
@@ -82,7 +82,7 @@ void GraphBuilder::open_region() {
     Statement& statement = statements_.back();
     if (statement.open == 0) {
         statement.region = static_cast<std::uint32_t>(regions_.size());
-        regions_.push_back({.fork = here()});
+        regions_.push_back({.fork = here(), .items = {}});
         nodes_.push_back({.below = top_, .top = Hoisted{.region = statement.region}});
         top_ = static_cast<NodeId>(nodes_.size() - 1);
     }

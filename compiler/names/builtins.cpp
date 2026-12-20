@@ -1,5 +1,7 @@
 #include "names/builtins.hpp"
 
+#include "frontend/syntax.hpp"
+
 #include <algorithm>
 #include <array>
 #include <optional>

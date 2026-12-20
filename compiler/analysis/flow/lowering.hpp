@@ -30,6 +30,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -39,6 +40,15 @@ namespace nex::analysis::flow::detail {
 // or a place that is not read yet.
 using Value = std::variant<std::monostate, TempId, Place>;
 
+// What an accepted package always gives. It throws as value() does where it is not there, in a
+// form in which the check is seen.
+template <class Optional> [[nodiscard]] constexpr decltype(auto) given(Optional&& value) {
+    if (!value.has_value()) {
+        throw std::bad_optional_access{};
+    }
+    return *std::forward<Optional>(value);
+}
+
 struct ExprFrame {
     ExprId expr;
     std::optional<Site> site;  // nullopt: a place
@@ -46,7 +56,7 @@ struct ExprFrame {
     // Of a place: how it is used, which is how an index in it takes its base. read, edit or open.
     Site use{Site::read};
     // The ViewMut that parentheses around the expression are converted to.
-    std::optional<TypeRef> formed{};
+    std::optional<TypeRef> formed = std::nullopt;
 };
 
 // An expression that is branched on: &&, || and ! only choose the targets.
@@ -72,7 +82,8 @@ struct BlockFrame {
 struct PatternFrame {
     PatternId pattern;
     Place place;
-    std::optional<BlockId> on_other{};  // where a failed test goes; none in an arm with no test
+    std::optional<BlockId> on_other =
+        std::nullopt;  // where a failed test goes; none in an arm with no test
 };
 
 // A && or || whose value is used, once its condition is lowered: the two ways write the join local.
@@ -97,7 +108,7 @@ struct ForFrame {
     StmtId stmt;
     std::uint32_t step{};
     LocalId counter{};
-    std::optional<LocalId> binding{};
+    std::optional<LocalId> binding = std::nullopt;
     BlockId head{};
     BlockId exit{};
 };
@@ -110,11 +121,12 @@ struct MatchFrame {
     Place scrutinee;
     BlockId fork;  // where the first arm is tested
     BlockId join;
-    std::optional<LocalId> result{};  // the join local of a match that has a value
-    std::optional<BlockId> tests{};   // where the next arm is tested; none after one that takes all
+    std::optional<LocalId> result = std::nullopt;  // the join local of a match that has a value
+    std::optional<BlockId> tests =
+        std::nullopt;  // where the next arm is tested; none after one that takes all
     std::uint32_t arm{};
     std::uint32_t step{};
-    std::vector<LocalId> bindings{};  // of the arm in hand
+    std::vector<LocalId> bindings;  // of the arm in hand
 };
 
 // A catch whose handler is lowered, which then joins the way on which there was no error.
@@ -122,8 +134,8 @@ struct CatchFrame {
     ExprId expr;
     std::optional<Site> site;
     BlockId join{};
-    std::optional<LocalId> result{};  // the join local of a catch that has a value
-    std::optional<LocalId> capture{};
+    std::optional<LocalId> result = std::nullopt;  // the join local of a catch that has a value
+    std::optional<LocalId> capture = std::nullopt;
 };
 
 using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternFrame, JoinFrame,
@@ -208,7 +220,7 @@ private:
     void statement(const StmtFrame& frame, const Throw& thrown);
     void statement(const StmtFrame& frame, const BlockStmt& block);
     void statement(const StmtFrame& frame, const ComptimeAssert& assertion);
-    void statement(const StmtFrame& frame, const ErrorStmt& error);
+    static void statement(const StmtFrame& frame, const ErrorStmt& error);
 
     // ----- Control flow (lower_control.cpp) -----
     void step(const CondFrame& frame);
@@ -273,7 +285,7 @@ private:
     void expression(const ExprFrame& frame, const Binary& binary);
     void expression(const ExprFrame& frame, const Member& member);
     void expression(const ExprFrame& frame, const Call& call);
-    void expression(const ExprFrame& frame, const ErrorExpr& error);
+    static void expression(const ExprFrame& frame, const ErrorExpr& error);
 
     // ----- Aggregates (lower_aggregates.cpp) -----
     void expression(const ExprFrame& frame, const StructLiteral& literal);
@@ -318,7 +330,7 @@ private:
     // What a call is made on: the base of a member, or the segments of a path before the name.
     // Neither for a function, a static method and a case.
     struct Receiving {
-        std::optional<ExprId> base{};
+        std::optional<ExprId> base = std::nullopt;
         std::size_t segments{};
     };
 
@@ -327,7 +339,7 @@ private:
     void finish_conversion(const ExprFrame& frame, ExprId argument);
     void finish_call(const ExprFrame& frame, const Call& call);
     [[nodiscard]] Callee callee_of(const std::optional<Target>& target, ExprId callee,
-                                   const Receiving& receiving) const;
+                                   const Receiving& from) const;
 
     // ----- Places and temporaries (lower_values.cpp) -----
     // The value that the segments before end name, not read yet: a place, or the temporary of a
@@ -371,22 +383,22 @@ private:
     TypeRef handed_off_{};  // of a type that the tables do not give
     TypeRef usize_{};       // of a length and of a bound
     // By struct, found as literals need them.
-    std::map<names::SymbolId, std::vector<names::SymbolId>> defaulted_{};
+    std::map<names::SymbolId, std::vector<names::SymbolId>> defaulted_;
 
     // Of the graph in hand.
     names::ModuleId module_{};
     Graph graph_{};
     GraphBuilder builder_{graph_};
-    std::vector<Frame> work_{};
-    std::vector<Value> values_{};
-    std::vector<PatternFrame> bound_{};  // the binding patterns of the arm in hand
-    std::map<names::SymbolId, LocalId> locals_{};
-    std::vector<std::vector<LocalId>> scopes_{};  // the bindings of each open block, in order
-    std::optional<LocalId> self_{};
-    std::optional<StmtId> body_{};  // the block whose end is the end of the body
+    std::vector<Frame> work_;
+    std::vector<Value> values_;
+    std::vector<PatternFrame> bound_;  // the binding patterns of the arm in hand
+    std::map<names::SymbolId, LocalId> locals_;
+    std::vector<std::vector<LocalId>> scopes_;  // the bindings of each open block, in order
+    std::optional<LocalId> self_;
+    std::optional<StmtId> body_;  // the block whose end is the end of the body
     bool throws_{};
-    bool succeeds_empty_{};             // it throws, and its success is void
-    std::set<names::SymbolId> used_{};  // the symbols of graph_.dependencies
+    bool succeeds_empty_{};           // it throws, and its success is void
+    std::set<names::SymbolId> used_;  // the symbols of graph_.dependencies
 };
 
 }  // namespace nex::analysis::flow::detail

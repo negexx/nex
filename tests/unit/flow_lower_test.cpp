@@ -1,6 +1,5 @@
 // The lowering of straight-line bodies: each golden is written from its source by hand, and every
 // lowered graph verifies (flow_fixture::lowered).
-#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "flow_fixture.hpp"
 
@@ -16,7 +15,6 @@ namespace {
 using flow_fixture::Lowered;
 using flow_fixture::printed;
 using flow_fixture::trace;
-using nex::analysis::flow::PrintOptions;
 
 // The graphs of one module "main".
 [[nodiscard]] Lowered lowered_main(std::string text) {

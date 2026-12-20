@@ -80,14 +80,13 @@ const std::vector<names::SymbolId>& Lowerer::defaulted_fields(names::SymbolId st
         return at->second;
     }
     const names::Symbol& named = names::symbol(resolution_.get(), structure);
-    const names::ModuleId owner = named.module.value();
+    const names::ModuleId owner = given(named.module);
     const SyntaxTree& declaring = package_.get().modules[owner.index].tree;
     const StructDecl& declared = declaring.struct_decl(std::get<StructId>(named.site));
     for (const MemberId member : declaring.list(declared.members)) {
         const auto* field = std::get_if<Field>(&declaring.member(member).data);
         if (field != nullptr && field->default_value) {
-            at->second.push_back(
-                queries_.declared(owner, names::SymbolKind::field, member).value());
+            at->second.push_back(given(queries_.declared(owner, names::SymbolKind::field, member)));
         }
     }
     return at->second;
@@ -99,13 +98,13 @@ void Lowerer::omitted_defaults(const ExprFrame& frame, names::SymbolId structure
     const Span span = span_of(frame.expr);
     const TypeTable& types = analysis_.get().types;
     // Of an instance, the type of a field that names a type parameter is not given.
-    const TypeRef own = analysis_.get().declared[structure.index].value();
+    const TypeRef own = given(analysis_.get().declared[structure.index]);
     const bool instance = types.arity(own) != 0 && info(frame.expr).type != own;
     for (const names::SymbolId field : defaulted_fields(structure)) {
         if (written.contains(field)) {
             continue;
         }
-        const TypeRef declared = analysis_.get().declared[field.index].value();
+        const TypeRef declared = given(analysis_.get().declared[field.index]);
         const TempId result =
             temporary(instance && types.mentions_generic(declared) ? handed_off_ : declared, span);
         builder_.emit(DefaultValue{.result = result, .field = field}, span);
@@ -139,8 +138,8 @@ void Lowerer::expression(const ExprFrame& frame, const StructLiteral& literal) {
         if (field) {
             written.insert(*field);
         }
-        if (values[index]) {
-            parts.push_back({.value = *values[index], .field = field, .name = name});
+        if (const std::optional<TempId> value = values[index]) {
+            parts.push_back({.value = *value, .field = field, .name = name});
         }
     }
     if (structure) {
@@ -151,6 +150,7 @@ void Lowerer::expression(const ExprFrame& frame, const StructLiteral& literal) {
     builder_.emit(Aggregate{.result = result,
                             .kind = AggregateKind::structure,
                             .symbol = structure,
+                            .name = {},
                             .parts = std::move(parts)},
                   span);
     leave(frame, result);
@@ -172,14 +172,16 @@ void Lowerer::expression(const ExprFrame& frame, const ArrayLiteral& literal) {
     const std::vector<std::optional<TempId>> values = pop_temps(elements.size());
     std::vector<Part> parts;
     for (std::size_t index = 0; index < values.size(); ++index) {
-        if (values[index]) {
-            parts.push_back({.value = *values[index], .spread = elements[index].spread});
+        if (const std::optional<TempId> value = values[index]) {
+            parts.push_back({.value = *value, .spread = elements[index].spread, .name = {}});
         }
     }
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
     builder_.emit(
-        Aggregate{.result = result, .kind = AggregateKind::array, .parts = std::move(parts)}, span);
+        Aggregate{
+            .result = result, .kind = AggregateKind::array, .name = {}, .parts = std::move(parts)},
+        span);
     leave(frame, result);
 }
 
@@ -233,7 +235,7 @@ bool Lowerer::builds_case(ExprId call, ExprId callee) const {
 TempId Lowerer::emit_case(const std::optional<Target>& target, Span name, std::vector<Part> parts,
                           TypeRef type, Span span) {
     const TempId result = temporary(type, span);
-    Aggregate made{.result = result, .parts = std::move(parts)};
+    Aggregate made{.result = result, .name = {}, .parts = std::move(parts)};
     if (target) {
         made.kind = AggregateKind::enum_case;
         made.symbol = target->symbol;
@@ -261,7 +263,7 @@ void Lowerer::finish_case(const ExprFrame& frame, const Call& call) {
     // A payload of void has no value, and so no part.
     for (const std::optional<TempId>& value : pop_temps(tree().list(call.args).size())) {
         if (value) {
-            parts.push_back({.value = *value});
+            parts.push_back({.value = *value, .name = {}});
         }
     }
     leave(frame, emit_case(tables().targets[frame.expr.index], name, std::move(parts),

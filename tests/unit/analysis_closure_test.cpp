@@ -10,7 +10,6 @@
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
-#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>

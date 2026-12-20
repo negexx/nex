@@ -109,10 +109,11 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
     };
 
     if (!subscript.is_range) {
-        const TempId at = bound(lower.value(), subscript.lower_from_end);
+        const TempId at = bound(given(lower), subscript.lower_from_end);
         builder_.emit(CheckIndex{.index = at, .length = length}, span);
         leave(frame,
-              Place{.root = base, .projections = {{.kind = ProjectionKind::element, .index = at}}});
+              Place{.root = base,
+                    .projections = {{.kind = ProjectionKind::element, .name = {}, .index = at}}});
         return;
     }
     const TempId from =
@@ -192,7 +193,8 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
             target = needed(std::nullopt, assignment.place);
         }
         const auto* temp = std::get_if<TempId>(&target);
-        Place written = temp != nullptr ? Place{.root = *temp} : std::get<Place>(std::move(target));
+        Place written = temp != nullptr ? Place{.root = *temp, .projections = {}}
+                                        : std::get<Place>(std::move(target));
         builder_.emit(Store{.place = std::move(written), .value = *stored}, span);
     }
     builder_.end_statement(span);

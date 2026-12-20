@@ -70,9 +70,7 @@ const ModuleTypes& Lowerer::tables() const noexcept {
     return analysis_.get().modules[module_.index];
 }
 
-const ExprInfo& Lowerer::info(ExprId expr) const {
-    return tables().expressions[expr.index].value();
-}
+const ExprInfo& Lowerer::info(ExprId expr) const { return given(tables().expressions[expr.index]); }
 
 Span Lowerer::span_of(ExprId expr) const noexcept { return tree().span(tree().expr(expr).span); }
 
@@ -99,7 +97,7 @@ bool Lowerer::is_bare_binding(ExprId expr) const {
         return false;
     }
     const std::optional<Target>& target = found->second.front().target;
-    return target && target->kind == TargetKind::binding && !is_local_const(target->symbol.value());
+    return target && target->kind == TargetKind::binding && !is_local_const(given(target->symbol));
 }
 
 // ----- Values -----
@@ -147,7 +145,8 @@ void Lowerer::leave(const ExprFrame& frame, Value value) {
                                   ? Access::view_edit
                                   : Access::view_read;
         const auto* temp = std::get_if<TempId>(&value);
-        Place viewed = temp != nullptr ? Place{.root = *temp} : std::get<Place>(std::move(value));
+        Place viewed = temp != nullptr ? Place{.root = *temp, .projections = {}}
+                                       : std::get<Place>(std::move(value));
         values_.emplace_back(read(access, std::move(viewed), *known.converted, span));
         return;
     }
@@ -170,7 +169,8 @@ std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site,
     if (site == Site::transfer || (site != Site::edit && copy == Copyness::yes)) {
         return *temp;
     }
-    return read(access_at(site, copy, modes_.holds_view(own)), Place{.root = *temp}, own, span);
+    return read(access_at(site, copy, modes_.holds_view(own)),
+                Place{.root = *temp, .projections = {}}, own, span);
 }
 
 TempId Lowerer::read(Access access, Place place, TypeRef type, Span span) {
@@ -235,7 +235,7 @@ Value Lowerer::path_value(ExprId path, std::size_t end) {
         return {};
     }
     const Span at = span_of(path);
-    Value value = head_value(*infos[head].target, infos[head].type,
+    Value value = head_value(given(infos[head].target), infos[head].type,
                              segments[static_cast<std::ptrdiff_t>(head)], at);
     for (std::size_t index = head + 1; index < end; ++index) {
         const SegmentInfo& segment = infos[index];
@@ -252,22 +252,22 @@ Value Lowerer::path_value(ExprId path, std::size_t end) {
 Value Lowerer::head_value(const Target& target, TypeRef type, Span name, Span at) {
     switch (target.kind) {
         case TargetKind::binding: {
-            const names::SymbolId symbol = target.symbol.value();
+            const names::SymbolId symbol = given(target.symbol);
             if (is_local_const(symbol)) {
                 return constant(symbol, type, at);
             }
             const bool self =
                 names::symbol(resolution_.get(), symbol).kind == names::SymbolKind::self_value;
-            return Place{.root = self ? self_.value() : locals_.at(symbol)};
+            return Place{.root = self ? given(self_) : locals_.at(symbol), .projections = {}};
         }
         case TargetKind::field: {
-            Value field = Place{.root = self_.value()};
+            Value field = Place{.root = given(self_), .projections = {}};
             project(field, target, type, name);
             return field;
         }
         case TargetKind::constant:
-            depend(DependencyKind::constant, target.symbol.value());
-            return constant(target.symbol.value(), type, at);
+            depend(DependencyKind::constant, given(target.symbol));
+            return constant(given(target.symbol), type, at);
         case TargetKind::enum_case:
             return emit_case(target, name, {}, type, at);
         default:
@@ -280,7 +280,7 @@ void Lowerer::project(Value& value, const std::optional<Target>& target, TypeRef
     const bool known =
         target && target->kind == TargetKind::field && !is_open_type(analysis_.get().types, type);
     if (const auto* temp = std::get_if<TempId>(&value)) {
-        value = Place{.root = *temp};
+        value = Place{.root = *temp, .projections = {}};
     }
     std::get<Place>(value).projections.push_back(
         {.kind = known ? ProjectionKind::field : ProjectionKind::open_field,
@@ -289,7 +289,7 @@ void Lowerer::project(Value& value, const std::optional<Target>& target, TypeRef
 }
 
 Value Lowerer::length(const Value& base, TypeRef base_type, TypeRef type, Span span) {
-    const TempId taken = take(base, base_type, Site::read, span).value();
+    const TempId taken = given(take(base, base_type, Site::read, span));
     const TempId result = temporary(type, span);
     builder_.emit(Len{.result = result, .base = taken}, span);
     return result;
@@ -310,7 +310,7 @@ void Lowerer::step(const ExprFrame& frame) {
             return;
         }
     }
-    std::visit([this, &frame](const auto& node) { expression(frame, node); },
+    std::visit([this, &frame](const auto& node) { this->expression(frame, node); },
                tree().expr(frame.expr).data);
 }
 
@@ -337,7 +337,7 @@ void Lowerer::expression(const ExprFrame& frame, const PathExpr& path) {
 }
 
 void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
-    leave(frame, self_ ? Value{Place{.root = *self_}} : Value{});
+    leave(frame, self_ ? Value{Place{.root = *self_, .projections = {}}} : Value{});
 }
 
 void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
@@ -450,7 +450,8 @@ Lowerer::Receiving Lowerer::receiving(ExprId callee) const {
     const auto found = tables().paths.find(callee.index);
     if (std::holds_alternative<PathExpr>(data) && found != tables().paths.end()) {
         // A value before the name is called on. A module or a type has no target.
-        const auto before = found->second | std::views::take(found->second.size() - 1);
+        const auto before =
+            found->second | std::views::take(static_cast<std::ptrdiff_t>(found->second.size() - 1));
         if (std::ranges::any_of(
                 before, [](const SegmentInfo& segment) { return segment.target.has_value(); })) {
             return {.segments = found->second.size() - 1};
@@ -510,7 +511,7 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
 
     // A void argument gives no value, and so no operand.
     const std::vector<std::optional<TempId>> taken = pop_temps(tree().list(call.args).size());
-    CallInstr instruction{.callee = callee_of(target, callee, from)};
+    CallInstr instruction{.callee = callee_of(target, callee, from), .arguments = {}};
     const std::optional<CallModes> modes =
         target ? modes_.call_modes(*target, instruction.callee.owner) : std::nullopt;
     if (from.base || from.segments != 0) {
@@ -519,9 +520,9 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
         instruction.receiver = true;
     }
     for (std::size_t index = 0; index < taken.size(); ++index) {
-        if (taken[index]) {
+        if (const std::optional<TempId> argument = taken[index]) {
             instruction.arguments.push_back(
-                {.value = *taken[index], .mode = argument_mode(param_at(modes, index))});
+                {.value = *argument, .mode = argument_mode(param_at(modes, index))});
         }
     }
 
@@ -547,17 +548,18 @@ Callee Lowerer::callee_of(const std::optional<Target>& target, ExprId callee,
                           ? tree().span(member->name)
                           : tree().list(std::get<PathExpr>(data).path.segments).back();
     if (!target) {
-        return {.kind = CalleeKind::open, .name = spelled(name)};
+        return {.kind = CalleeKind::open, .owner = {}, .name = spelled(name)};
     }
     if (target->kind == TargetKind::function) {
-        return {.kind = CalleeKind::function, .symbol = target->symbol};
+        return {.kind = CalleeKind::function, .symbol = target->symbol, .owner = {}, .name = {}};
     }
     if (target->kind == TargetKind::method) {
-        return {.kind = CalleeKind::method, .symbol = target->symbol};
+        return {.kind = CalleeKind::method, .symbol = target->symbol, .owner = {}, .name = {}};
     }
     if (target->kind == TargetKind::builtin_function) {
         return {.kind = CalleeKind::builtin_function,
-                .name = names::symbol(resolution_.get(), target->symbol.value()).name};
+                .owner = {},
+                .name = names::symbol(resolution_.get(), given(target->symbol)).name};
     }
     std::string_view owner;
     if (from.base || from.segments != 0) {
@@ -567,10 +569,10 @@ Callee Lowerer::callee_of(const std::optional<Target>& target, ExprId callee,
     } else {
         // A static member or one of expect: the owner of what the name resolved to.
         const names::NameUse use =
-            names::use_at(resolution_.get().modules[module_.index], name.begin).value();
+            given(names::use_at(resolution_.get().modules[module_.index], name.begin));
         const names::Symbol& named =
             names::symbol(resolution_.get(), std::get<names::Resolved>(use.outcome).symbol);
-        owner = names::symbol(resolution_.get(), named.parent.value()).name;
+        owner = names::symbol(resolution_.get(), given(named.parent)).name;
     }
     return {.kind = CalleeKind::builtin_member, .owner = owner, .name = target->builtin_member};
 }

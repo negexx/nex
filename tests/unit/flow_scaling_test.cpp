@@ -26,6 +26,7 @@ namespace flow = nex::analysis::flow;
 using analysis_fixture::type_check;
 using analysis_fixture::Typed;
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Made {
     Typed typed;
     flow::GraphSet graphs;

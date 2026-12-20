@@ -57,9 +57,10 @@ enum class VerifyMode : std::uint8_t { built, resolved };
 enum class Rule : std::uint8_t { structure = 1, definitions, scopes, consumption, spans, resolved };
 
 struct Problem {
-    Rule rule{};
-    std::optional<BlockId> block{};  // none for a problem of the graph, such as no entry
-    std::string message{};
+    Rule rule{Rule::structure};
+    std::optional<BlockId> block =
+        std::nullopt;  // none for a problem of the graph, such as no entry
+    std::string message;
 
     friend bool operator==(const Problem&, const Problem&) = default;
 };

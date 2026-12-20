@@ -29,7 +29,7 @@ struct DepthFirst {
     // Each block that is waiting, with the number of the block that led to it.
     std::vector<std::pair<BlockId, std::uint32_t>> waiting;
     if (!graph.blocks.empty()) {
-        waiting.emplace_back(BlockId{.index = 0}, 0);
+        waiting.emplace_back(BlockId{.index = 0}, 0U);
     }
     while (!waiting.empty()) {
         const auto [block, from] = waiting.back();

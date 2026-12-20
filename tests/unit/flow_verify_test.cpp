@@ -6,6 +6,7 @@
 #include "analysis/flow/graph.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/syntax.hpp"
+#include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -131,7 +132,7 @@ using Found = std::vector<std::string>;
 
 [[nodiscard]] LocalId marked_local(Draft& draft, std::string_view name, TypeRef type = {}) {
     const LocalId local = draft.add_local(LocalKind::binding, name, type);
-    draft.graph.locals[local.index].marked = true;
+    draft.graph().locals[local.index].marked = true;
     return local;
 }
 
@@ -227,11 +228,11 @@ TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
         draft.emit(b0, EndScope{.item = no_temp});
         draft.emit(b0, Const{.result = no_temp, .value = true});
         draft.emit(b0, Init{.local = no_local, .value = std::nullopt});
-        draft.emit(
-            b0,
-            Store{.place = {.root = no_local,
-                            .projections = {{.kind = ProjectionKind::element, .index = no_temp}}},
-                  .value = no_temp});
+        draft.emit(b0, Store{.place = {.root = no_local,
+                                       .projections = {{.kind = ProjectionKind::element,
+                                                        .name = {},
+                                                        .index = no_temp}}},
+                             .value = no_temp});
         draft.end(b0, ReturnTerminator{});
         EXPECT_EQ(problems(draft.take(), types),
                   (Found{"structure b0", "structure b0", "structure b0", "structure b0",
@@ -257,8 +258,8 @@ TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
         const TypeRef none{.index = 99};
         draft.add_local(LocalKind::binding, "x", none);
         draft.add_temp(none, false);
-        draft.graph.parameters = {no_local};
-        draft.graph.result = no_local;
+        draft.graph().parameters = {no_local};
+        draft.graph().result = no_local;
         const BlockId b0 = draft.add_block();
         draft.end(b0, ReturnTerminator{});
         EXPECT_EQ(problems(draft.take(), types), (Found{"structure graph", "structure graph",
@@ -515,9 +516,11 @@ TEST(FlowVerify, AnOwnedTemporaryConsumedTwice) {
         const BlockId b0 = draft.add_block();
         draft.emit(b0, Begin{.item = made});
         draft.emit(b0, define(made));
-        draft.emit(b0, Aggregate{.result = pair,
-                                 .kind = AggregateKind::array,
-                                 .parts = {{.value = made}, {.value = made}}});
+        draft.emit(b0,
+                   Aggregate{.result = pair,
+                             .kind = AggregateKind::array,
+                             .name = {},
+                             .parts = {{.value = made, .name = {}}, {.value = made, .name = {}}}});
         draft.emit(b0, EndScope{.item = made});
         draft.end(b0, ReturnTerminator{});
         EXPECT_EQ(problems(draft.take(), types), Found{"consumption b0"});
@@ -782,9 +785,11 @@ TEST(FlowVerify, OpenMarksPassBuiltAndFailResolved) {
     draft.emit(b0, Read{.result = transferred, .access = Access::transfer_open, .place = bare(x)});
     draft.emit(b0, Read{.result = accessed, .access = Access::access_open, .place = bare(x)});
     draft.emit(b0, CallInstr{.result = called,
-                             .callee = {.kind = CalleeKind::open, .name = "go"},
+                             .callee = {.kind = CalleeKind::open, .owner = {}, .name = "go"},
                              .arguments = {{.value = accessed, .mode = ArgumentMode::open}}});
-    draft.emit(b0, Aggregate{.result = made, .kind = AggregateKind::open_case, .name = "some"});
+    draft.emit(
+        b0,
+        Aggregate{.result = made, .kind = AggregateKind::open_case, .name = "some", .parts = {}});
     draft.emit(b0, Read{.result = field,
                         .access = Access::copy,
                         .place = inside(x, {{.kind = ProjectionKind::open_field, .name = "v"}})});
@@ -866,7 +871,8 @@ TEST(FlowVerify, UnreachedBlocksStillHaveSpansAndMarks) {
     Graph graph = with_an_unreached_block(types);
     graph.blocks[2].span = kEmpty;
     graph.blocks[2].instructions.push_back(
-        {.data = CallInstr{.callee = {.kind = CalleeKind::open, .name = "go"}},
+        {.data = CallInstr{.callee = {.kind = CalleeKind::open, .owner = {}, .name = "go"},
+                           .arguments = {}},
          .span = flow_fixture::kSpan});
     EXPECT_EQ(problems(graph, types, VerifyMode::resolved), (Found{"spans b2", "resolved b2"}));
 }
@@ -1029,6 +1035,7 @@ void expect_preorder(const Dominators& tree, const std::vector<bool>& reached) {
 }
 
 TEST(FlowVerify, TheDominatorTreeAgreesWithTheDefinition) {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed): every run has to check the same graphs
     std::minstd_rand random{20261220};
     for (std::uint32_t round = 0; round < 2000; ++round) {
         SCOPED_TRACE(round);

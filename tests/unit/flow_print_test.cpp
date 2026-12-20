@@ -178,8 +178,8 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const TypeRef open = types.of(TypeKind::handed_off);
 
     Draft draft;
-    draft.graph.kind = GraphKind::function;
-    draft.graph.symbol = named(resolution, SymbolKind::function, "f");
+    draft.graph().kind = GraphKind::function;
+    draft.graph().symbol = named(resolution, SymbolKind::function, "f");
 
     const LocalId a = draft.add_local(LocalKind::parameter, "a", u8);
     const LocalId b = draft.add_local(LocalKind::parameter, "b", u8);
@@ -190,11 +190,11 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     static_cast<void>(draft.add_local(LocalKind::join, "", u8));
     static_cast<void>(draft.add_local(LocalKind::counter, "", usize));
     const LocalId ret = draft.add_local(LocalKind::result, "", outcome);
-    draft.graph.locals[a.index].mode = nex::AccessMode::implicit_read;
-    draft.graph.locals[b.index].mode = nex::AccessMode::read;
-    draft.graph.locals[c.index].mode = nex::AccessMode::edit;
-    draft.graph.locals[d.index].mode = nex::AccessMode::take;
-    draft.graph.locals[self.index].mode = nex::AccessMode::edit;
+    draft.graph().locals[a.index].mode = nex::AccessMode::implicit_read;
+    draft.graph().locals[b.index].mode = nex::AccessMode::read;
+    draft.graph().locals[c.index].mode = nex::AccessMode::edit;
+    draft.graph().locals[d.index].mode = nex::AccessMode::take;
+    draft.graph().locals[self.index].mode = nex::AccessMode::edit;
 
     const BlockId b0 = draft.add_block();
     const BlockId b1 = draft.add_block();
@@ -227,8 +227,8 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
                            .name = "n"}}));
     static_cast<void>(
         read(open, Access::copy, place(t5, {{.kind = ProjectionKind::open_field, .name = "v"}})));
-    const TempId t11 =
-        read(u8, Access::copy, place(d, {{.kind = ProjectionKind::element, .index = t1}}));
+    const TempId t11 = read(u8, Access::copy,
+                            place(d, {{.kind = ProjectionKind::element, .name = {}, .index = t1}}));
     static_cast<void>(read(u8, Access::copy, place(ret, {payload(resolution, "ok", "Result")})));
     const TempId t13 = read(e, Access::copy, place(ret, {payload(resolution, "err", "Result")}));
     static_cast<void>(read(u8, Access::copy, place(t5, {payload(resolution, "some", "Option")})));
@@ -276,15 +276,21 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const TempId t37 = temp(u8);
     draft.emit(b0, CallInstr{.result = t37,
                              .callee = {.kind = CalleeKind::function,
-                                        .symbol = named(resolution, SymbolKind::function, "f")},
+                                        .symbol = named(resolution, SymbolKind::function, "f"),
+                                        .owner = {},
+                                        .name = {}},
                              .arguments = {{.value = t1, .mode = ArgumentMode::lent},
                                            {.value = t2, .mode = ArgumentMode::take}}});
     draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::method,
-                                        .symbol = named(resolution, SymbolKind::method, "bump")},
+                                        .symbol = named(resolution, SymbolKind::method, "bump"),
+                                        .owner = {},
+                                        .name = {}},
                              .arguments = {{.value = t5, .mode = ArgumentMode::lent}},
                              .receiver = true});
-    draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::builtin_function, .name = "print"},
-                             .arguments = {{.value = t4, .mode = ArgumentMode::lent}}});
+    draft.emit(
+        b0,
+        CallInstr{.callee = {.kind = CalleeKind::builtin_function, .owner = {}, .name = "print"},
+                  .arguments = {{.value = t4, .mode = ArgumentMode::lent}}});
     draft.emit(
         b0, CallInstr{
                 .callee = {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"},
@@ -295,7 +301,7 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
                 .callee = {.kind = CalleeKind::builtin_member, .owner = "expect", .name = "equal"},
                 .arguments = {{.value = t1, .mode = ArgumentMode::lent},
                               {.value = t1, .mode = ArgumentMode::lent}}});
-    draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::open, .name = "grow"},
+    draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::open, .owner = {}, .name = "grow"},
                              .arguments = {{.value = t8, .mode = ArgumentMode::open}}});
 
     const auto aggregate = [&](TypeRef type, Aggregate made) {
@@ -307,21 +313,25 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const TempId t38 =
         aggregate(point, {.kind = AggregateKind::structure,
                           .symbol = named(resolution, SymbolKind::struct_type, "Point"),
+                          .name = {},
                           .parts = {{.value = t1, .name = "x"}, {.value = t9, .name = "y"}}});
-    static_cast<void>(
-        aggregate(buffer, {.kind = AggregateKind::array,
-                           .parts = {{.value = t1}, {.value = t20, .spread = true}}}));
+    static_cast<void>(aggregate(buffer, {.kind = AggregateKind::array,
+                                         .name = {},
+                                         .parts = {{.value = t1, .name = {}},
+                                                   {.value = t20, .spread = true, .name = {}}}}));
     const auto case_of = [&](std::string_view name, std::string_view type,
                              std::vector<nex::analysis::flow::Part> parts) {
         return Aggregate{.kind = AggregateKind::enum_case,
                          .symbol = named(resolution, SymbolKind::enum_case, name, type),
+                         .name = {},
                          .parts = std::move(parts)};
     };
-    static_cast<void>(aggregate(outcome, case_of("some", "Option", {{.value = t1}})));
-    static_cast<void>(aggregate(e, case_of("worse", "E", {{.value = t1}})));
+    static_cast<void>(aggregate(outcome, case_of("some", "Option", {{.value = t1, .name = {}}})));
+    static_cast<void>(aggregate(e, case_of("worse", "E", {{.value = t1, .name = {}}})));
     static_cast<void>(aggregate(outcome, case_of("none", "Option", {})));
     static_cast<void>(aggregate(
-        open, {.kind = AggregateKind::open_case, .name = "name", .parts = {{.value = t1}}}));
+        open,
+        {.kind = AggregateKind::open_case, .name = "name", .parts = {{.value = t1, .name = {}}}}));
 
     const TempId t44 = temp(u8);
     draft.emit(b0, DefaultValue{.result = t44,
@@ -330,8 +340,9 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     draft.emit(b0, Init{.local = ret, .value = t1, .wrap = Wrap::ok});
     draft.emit(b0, Init{.local = ret, .wrap = Wrap::ok});
     draft.emit(b0, Init{.local = ret, .value = t13, .wrap = Wrap::err});
-    draft.emit(b0, Store{.place = place(d, {{.kind = ProjectionKind::element, .index = t1}}),
-                         .value = t11});
+    draft.emit(
+        b0, Store{.place = place(d, {{.kind = ProjectionKind::element, .name = {}, .index = t1}}),
+                  .value = t11});
     draft.emit(b0, FailTest{.error = t13});
     draft.emit(b0, Begin{.item = x});
     draft.emit(b0, Begin{.item = t38});
@@ -351,8 +362,8 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     draft.end(b6, Unreachable{});
     draft.end(c1, Jump{.target = b6});
 
-    draft.graph.work = {.nodes = 12, .blocks = 9, .instructions = 60, .temporaries = 44};
-    draft.graph.dependencies = {
+    draft.graph().work = {.nodes = 12, .blocks = 9, .instructions = 60, .temporaries = 44};
+    draft.graph().dependencies = {
         {.kind = DependencyKind::function, .symbol = named(resolution, SymbolKind::function, "f")},
         {.kind = DependencyKind::function, .symbol = named(resolution, SymbolKind::method, "bump")},
         {.kind = DependencyKind::field_default,
@@ -463,12 +474,13 @@ TEST(FlowPrint, FactsOfEachComparisonFollowTheirEdges) {
     const Checked checked = check_one("fn f() {}\n");
     TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     const TempId lhs = draft.add_temp(types.of(TypeKind::u8), false);
     const TempId rhs = draft.add_temp(types.of(TypeKind::u8), false);
     using enum BinaryOp;
     constexpr std::array kComparisons{equal, not_equal, less, less_equal, greater, greater_equal};
     std::vector<BlockId> heads;
+    heads.reserve(kComparisons.size());
     for (std::size_t at = 0; at < kComparisons.size(); ++at) {
         heads.push_back(draft.add_block());
     }
@@ -507,19 +519,46 @@ TEST(FlowPrint, GraphLinesNameWhatTheyAreOf) {
     const TypeTable types;
     const auto graph_of = [](Graph graph) {
         Draft draft;
-        draft.graph = std::move(graph);
+        draft.graph() = std::move(graph);
         static_cast<void>(returning(draft));
         return draft.take();
     };
     GraphSet set;
-    set.graphs.push_back(graph_of(
-        {.kind = GraphKind::function, .symbol = named(resolution, SymbolKind::function, "f")}));
-    set.graphs.push_back(
-        graph_of({.kind = GraphKind::function,
-                  .symbol = named(resolution, SymbolKind::method, "show", "Box")}));
-    set.graphs.push_back(graph_of({.kind = GraphKind::test, .name = "\"adds\""}));
+    set.graphs.push_back(graph_of({.kind = GraphKind::function,
+                                   .site = {},
+                                   .symbol = named(resolution, SymbolKind::function, "f"),
+                                   .name = {},
+                                   .parameters = {},
+                                   .locals = {},
+                                   .temps = {},
+                                   .blocks = {},
+                                   .dependencies = {}}));
+    set.graphs.push_back(graph_of({.kind = GraphKind::function,
+                                   .site = {},
+                                   .symbol = named(resolution, SymbolKind::method, "show", "Box"),
+                                   .name = {},
+                                   .parameters = {},
+                                   .locals = {},
+                                   .temps = {},
+                                   .blocks = {},
+                                   .dependencies = {}}));
+    set.graphs.push_back(graph_of({.kind = GraphKind::test,
+                                   .site = {},
+                                   .name = "\"adds\"",
+                                   .parameters = {},
+                                   .locals = {},
+                                   .temps = {},
+                                   .blocks = {},
+                                   .dependencies = {}}));
     set.graphs.push_back(graph_of({.kind = GraphKind::field_default,
-                                   .symbol = named(resolution, SymbolKind::field, "x", "Point")}));
+                                   .site = {},
+                                   .symbol = named(resolution, SymbolKind::field, "x", "Point"),
+                                   .name = {},
+                                   .parameters = {},
+                                   .locals = {},
+                                   .temps = {},
+                                   .blocks = {},
+                                   .dependencies = {}}));
     EXPECT_EQ(print(set, checked.map, resolution, types, kBare), "fn main.f\n"
                                                                  "b0:\n"
                                                                  "  return\n"
@@ -542,7 +581,7 @@ TEST(FlowPrint, NoWorkAndNoDependencies) {
     const Checked checked = check_one("fn f() {}\n");
     const TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     static_cast<void>(returning(draft));
     EXPECT_EQ(
         print(draft.take(), checked.map, checked.resolution, types, {.spans = false, .work = true}),
@@ -562,21 +601,21 @@ TEST(FlowPrint, SpansAreLineAndColumn) {
     ASSERT_TRUE(checked.resolution.diagnostics.empty());
     TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "main");
-    draft.graph.span = span_of(checked, "fn main() {\n    let x = 1\n}");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "main");
+    draft.graph().span = span_of(checked, "fn main() {\n    let x = 1\n}");
     const TempId one = draft.add_temp(types.of(TypeKind::u8), false);
     const TempId two = draft.add_temp(types.of(TypeKind::u8), false);
     const LocalId x = draft.add_local(LocalKind::binding, "x", types.of(TypeKind::u8));
-    draft.graph.locals[x.index].span = span_of(checked, "x = 1");
+    draft.graph().locals[x.index].span = span_of(checked, "x = 1");
     const BlockId entry = draft.add_block();
     draft.emit(entry, Const{.result = one, .value = span_of(checked, "1")});
-    draft.graph.blocks[entry.index].instructions.back().span = span_of(checked, "1");
+    draft.graph().blocks[entry.index].instructions.back().span = span_of(checked, "1");
     // A span of another file than that of the graph has its path.
     draft.emit(entry,
                Const{.result = two, .value = named(checked.resolution, SymbolKind::constant, "N")});
-    draft.graph.blocks[entry.index].instructions.back().span = span_of(checked, "2", 1);
+    draft.graph().blocks[entry.index].instructions.back().span = span_of(checked, "2", 1);
     draft.end(entry, ReturnTerminator{});
-    draft.graph.blocks[entry.index].terminator_span = span_of(checked, "}");
+    draft.graph().blocks[entry.index].terminator_span = span_of(checked, "}");
     EXPECT_EQ(
         print(draft.take(), checked.map, checked.resolution, types, {.spans = true, .work = false}),
         "fn main.main @1:1\n"
@@ -592,8 +631,8 @@ TEST(FlowPrint, AMissingTerminatorHasNoSpan) {
     const Checked checked = check_one("fn f() {}\n");
     const TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
-    draft.graph.span = span_of(checked, "fn f() {}");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().span = span_of(checked, "fn f() {}");
     static_cast<void>(draft.add_block());
     EXPECT_EQ(
         print(draft.take(), checked.map, checked.resolution, types, {.spans = true, .work = false}),
@@ -607,7 +646,7 @@ TEST(FlowPrint, DuplicateNamesAndHiddenLocals) {
     TypeTable types;
     const TypeRef u8 = types.of(TypeKind::u8);
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     static_cast<void>(draft.add_local(LocalKind::parameter, "x", u8));
     const LocalId join = draft.add_local(LocalKind::join, "", u8);
     const LocalId second = draft.add_local(LocalKind::binding, "x", u8);
@@ -637,7 +676,7 @@ TEST(FlowPrint, UnreachedBlocksAreMarked) {
     const Checked checked = check_one("fn f() {}\n");
     const TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     const BlockId entry = draft.add_block();
     const BlockId skipped = draft.add_block();
     const BlockId last = returning(draft);
@@ -661,7 +700,7 @@ TEST(FlowPrint, ChainBlocksComeLast) {
     const Checked checked = check_one("fn f() {}\n");
     const TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     const BlockId entry = draft.add_block();
     const BlockId first = draft.add_chain_block();
     const BlockId middle = draft.add_block();
@@ -690,7 +729,7 @@ TEST(FlowPrint, OpenTypesPrintAQuestionMark) {
                                          .length = {},
                                          .symbol = {}});
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     static_cast<void>(draft.add_local(LocalKind::binding, "x", types.of(TypeKind::error)));
     static_cast<void>(draft.add_local(LocalKind::binding, "y", open));
     const TempId value = draft.add_temp(nested, false);
@@ -716,7 +755,7 @@ TEST(FlowPrint, EmptyAggregatesAndOpenCases) {
     TypeTable types;
     const TypeRef u8 = types.of(TypeKind::u8);
     Draft draft;
-    draft.graph.symbol = named(resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(resolution, SymbolKind::function, "f");
     const LocalId x = draft.add_local(LocalKind::binding, "x", u8);
     const BlockId entry = draft.add_block();
     const auto aggregate = [&draft, entry, u8](Aggregate made) {
@@ -724,11 +763,15 @@ TEST(FlowPrint, EmptyAggregatesAndOpenCases) {
         draft.emit(entry, std::move(made));
     };
     aggregate({.kind = AggregateKind::structure,
-               .symbol = named(resolution, SymbolKind::struct_type, "Unit")});
-    aggregate({.kind = AggregateKind::array});
+               .symbol = named(resolution, SymbolKind::struct_type, "Unit"),
+               .name = {},
+               .parts = {}});
+    aggregate({.kind = AggregateKind::array, .name = {}, .parts = {}});
     aggregate({.kind = AggregateKind::enum_case,
-               .symbol = named(resolution, SymbolKind::enum_case, "bad", "E")});
-    aggregate({.kind = AggregateKind::open_case, .name = "name"});
+               .symbol = named(resolution, SymbolKind::enum_case, "bad", "E"),
+               .name = {},
+               .parts = {}});
+    aggregate({.kind = AggregateKind::open_case, .name = "name", .parts = {}});
     const auto read = [&draft, entry, u8, x](std::string_view name, std::uint32_t position) {
         const TempId result = draft.add_temp(u8, false);
         draft.emit(
@@ -766,10 +809,15 @@ TEST(FlowPrint, WhatIsNotThereIsAQuestionMark) {
     const BlockId entry = draft.add_block();
     draft.emit(entry, Read{.result = value,
                            .access = Access::copy,
-                           .place = place(x, {{.kind = ProjectionKind::element}})});
-    draft.emit(entry, CallInstr{.callee = {.kind = CalleeKind::function}});
-    draft.emit(entry, Aggregate{.result = value, .kind = AggregateKind::structure});
-    draft.emit(entry, Aggregate{.result = value, .kind = AggregateKind::enum_case, .name = "a"});
+                           .place = place(x, {{.kind = ProjectionKind::element, .name = {}}})});
+    draft.emit(entry, CallInstr{.callee = {.kind = CalleeKind::function, .owner = {}, .name = {}},
+                                .arguments = {}});
+    draft.emit(
+        entry,
+        Aggregate{.result = value, .kind = AggregateKind::structure, .name = {}, .parts = {}});
+    draft.emit(
+        entry,
+        Aggregate{.result = value, .kind = AggregateKind::enum_case, .name = "a", .parts = {}});
     draft.end(entry, ReturnTerminator{});
     EXPECT_EQ(print(draft.take(), checked.map, checked.resolution, types, kBare),
               "fn ?\n"
@@ -786,7 +834,7 @@ TEST(FlowPrint, TheSameGraphPrintsTheSameBytes) {
     const Checked checked = check_one("fn f() {}\n");
     TypeTable types;
     Draft draft;
-    draft.graph.symbol = named(checked.resolution, SymbolKind::function, "f");
+    draft.graph().symbol = named(checked.resolution, SymbolKind::function, "f");
     static_cast<void>(draft.add_local(LocalKind::binding, "x", types.of(TypeKind::u8)));
     static_cast<void>(draft.add_local(LocalKind::binding, "x", types.of(TypeKind::u8)));
     static_cast<void>(returning(draft));
