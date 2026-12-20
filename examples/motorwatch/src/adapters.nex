@@ -1,0 +1,72 @@
+// Optional integrations for a host that supplies storage and archive paths.
+import records
+import std.fs.{File, IoError}
+
+// A replay thumbnail stays blank for incomplete frames and heartbeats alike.
+pub fn preview(input: View<u8>) -> Option<u8> {
+    let data = records.payload(input) catch []
+    return data.get(0)
+}
+
+pub enum CaptureError { invalid(records.DecodeError), allocation_failed }
+
+fn validate(input: View<u8>) -> Result<View<u8>, CaptureError> {
+    return match records.payload(input) {
+        .ok(data) => .ok(data),
+        .err(reason) => .err(.invalid(reason)),
+    }
+}
+
+// Keep a replayable copy of exactly one frame. The live view still borrows input.
+pub fn capture(input: View<u8>, edit history: Buffer<u8>)
+    -> View<u8> from input throws(CaptureError) {
+    let data = validate(input)?
+    let size = data.len + 1
+    match history.try_reserve(size) {
+        .err(_) => { throw .allocation_failed }
+        .ok() => {}
+    }
+    for i in 0..size {
+        history.push_reserved(input[i])
+    }
+    return data
+}
+
+// The queue owns the batch on success. A failed push releases it.
+pub fn enqueue(edit queue: Buffer<Buffer<u8>>, take batch: Buffer<u8>)
+    throws(AllocError) {
+    queue.try_push(batch)?
+}
+
+// Check whether the operator can open and close a recording before replay.
+pub fn probe(path: str) throws(IoError) {
+    let file = File.open(path)?
+    file.close()?
+}
+
+pub enum ChartError { wrong_size }
+
+// A chart supplies its own destination for fractional, calibrated readings.
+pub fn fahrenheit(celsius: View<f32>, edit dst: ViewMut<f32>) throws(ChartError) {
+    if dst.len != celsius.len {
+        throw .wrong_size
+    }
+    for i in 0..dst.len {
+        dst[i] = celsius[i] * 1.8 + 32.0
+    }
+}
+
+test "reject short chart storage before writing" {
+    let source: [f32; 2] = [0.0, 100.0]
+    var dst: [f32; 1] = [1.0]
+    expect.error(fahrenheit(source, dst), .wrong_size)
+    expect.equal(dst[0] == 1.0, true)
+}
+
+test "convert calibrated samples in caller storage" {
+    let source: [f32; 2] = [0.0, 100.0]
+    var dst: [f32; 2] = [0.0, 0.0]
+    fahrenheit(source, dst)?
+    expect.equal(dst[0] == 32.0, true)
+    expect.equal(dst[1] == 212.0, true)
+}

@@ -2,6 +2,8 @@
 
 - [Language reference](reference.md) covers the basic concepts, syntax and examples.
 - [Feature catalogue](features.md) lists design options, their costs and the tests needed to evaluate them.
+- [Motorwatch proposal](motorwatch-proposal.md) explores array inference from later uses, direct element loops and optional library helpers.
+- [Library design priorities](library-priorities.md) outlines the API contracts for decoding, ownership, file replay and future workloads.
 - [Overview](../../Nex.md) explains the goals of Nex.
 - [Decision records](../decisions/0003-language-surface.md) preserve the rationale for accepted choices.
 - [Master plan](../specs/2026-12-12-nex-master-plan.md) tracks implementation and acceptance tests.
