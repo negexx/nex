@@ -44,7 +44,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Errors and results | [The propagation operator](#the-propagation-operator) · [throw and return forms](#throw-and-return-forms) · [Discarded results](#discarded-results) · [Handling a result with match](#handling-a-result-with-match) · [catch with a fallback value](#catch-with-a-fallback-value) |
 | Names, types and matching | [Unresolved names](#unresolved-names) · [Nominal type identity](#nominal-type-identity) · [Struct literals](#struct-literals) · [Exhaustive match](#exhaustive-match) · [Arms must name cases of the scrutinee type](#arms-must-name-cases-of-the-scrutinee-type) · [Private items across modules](#private-items-across-modules) |
 | Numbers and indexing | [Integer types and conversions](#integer-types-and-conversions) · [Mixed integer operand types](#mixed-integer-operand-types) · [Narrowing and sign-changing conversions](#narrowing-and-sign-changing-conversions) · [Integer literals](#integer-literals) · [The width of usize](#the-width-of-usize) · [Overflow and constants](#overflow-and-constants) · [Float literals](#float-literals) · [Bounds-checked indexing and get](#bounds-checked-indexing-and-get) · [For ranges](#for-ranges) · [Conditions and operand types](#conditions-and-operand-types) |
-| Generics | [Ordered and Copy constraints](#ordered-and-copy-constraints) · [Operations a constraint justifies](#operations-a-constraint-justifies) · [Generics over views](#generics-over-views) |
+| Generics | [Generic types](#generic-types) · [Ordered and Copy constraints](#ordered-and-copy-constraints) · [Operations a constraint justifies](#operations-a-constraint-justifies) · [Generics over views](#generics-over-views) |
 | Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Libraries and executables](#libraries-and-executables) · [Duplicate declarations](#duplicate-declarations) |
 | Contracts, syntax and reporting | [Compile-time assertions](#compile-time-assertions) · [Lexical and syntax errors](#lexical-and-syntax-errors) · [Statements](#statements) · [Attributes](#attributes) · [One diagnostic per program](#one-diagnostic-per-program) |
 | Traps and stubs | [Traps and runtime failure](#traps-and-runtime-failure) · [Names usable without an import](#names-usable-without-an-import) · [Described signatures](#described-signatures) |
@@ -2129,6 +2129,71 @@ import config.{Config}
 
 fn main() {
     let c = Config { port: 1, secret: 2 }   // rejected (NX0302): secret is private to config
+}
+```
+
+### Generic types
+
+**Prototype.** A struct or enum with type parameters has one type for each list of type arguments, so `Box<u8>` and `Box<u16>` are different types. Everything that a declaration says in terms of its parameters is read with the arguments in place.
+
+- **Fields, payloads and patterns.** A field of `Box<u8>` has the declared type with `T` replaced by `u8`. So have the payloads of a case of `Pick<u8>`, in expressions, calls, `throw` and patterns, and `match` exhaustiveness looks into them. A case that holds another type is rejected (NX0401), and a thrown case of a generic error type is checked against it (NX0503).
+- **Methods.** A method of a generic struct takes the receiver's arguments for the struct's parameters, and infers its own as a generic function does. A static method called through an alias takes them from the alias (`type Bytes = Box<u8>`, `Bytes.of(true)` is NX0401).
+- **Inference.** A struct literal, a case and a static call of a generic type infer the type's arguments as a generic call does, from the expected type or from the values, together with the method's own. `Box { v: 1 }` where `Box<u8>` is expected is a `Box<u8>`. The fields of a literal are inferred in the order written, not the order declared.
+- **A parameter that nothing fixes** is rejected (NX0405), once for each use, at the call, the literal or the case: `Pick.none` with no expected type, `Box { v: [] }`, and `first([])`. This holds even where the signature never mentions the parameter, as in a `static fn count() -> usize` of `Box<T>` called as `Box.count()`. The rest of the use is checked with that argument taken as an error, so nothing more is said of it. In this version the arguments are taken in the order written, so a later argument does not always fix what an earlier one leaves open: `boxes(Box { v: .some(x) }, Box { v: none_of() })` is rejected (NX0405), and the reverse order is accepted. This is a [known gap](../decisions/0014-generics.md#consequences).
+- **Impls for a type with arguments.** A method of `impl I for Box<u8>`, or for an array or built-in type such as `[u8; 3]` or `Buffer<u8>`, is found on that exact type only, and not on `Box<u16>`, on `Box<T>` inside a generic body, or on the bare name. Its name may not be that of another member of the type, a field, a case, a method of the body or of another `impl`, or a built-in member such as `len` (NX0303, reported at the method's name; the later of two is the one reported). A static method that only such an impl has is reached through a name that fixes the arguments, an alias: `Bytes.make()` is accepted and `Box.make()` is NX0301.
+- **Lengths.** An array length or a `comptime assert` that reads a field of a generic struct is evaluated with the arguments in place, and a wrong length is NX0701 to NX0703 as anywhere else.
+
+```nex
+struct Box<T> {
+    v: T,
+}
+
+enum Pick<T> {
+    none,
+    one(T),
+}
+
+interface Make {
+    static fn make() -> Box<u8>
+    fn extra() -> u8
+}
+
+impl Make for Box<u8> {
+    static fn make() -> Box<u8> {
+        return Box { v: 0 }
+    }
+
+    fn extra() -> u8 {
+        return 1
+    }
+}
+
+type Bytes = Box<u8>
+
+fn first(b: Box<u8>) -> u8 {
+    return b.v                              // accepted: the field of Box<u8> is u8
+}
+
+fn made() -> Box<u8> {
+    return Bytes.make()                     // accepted: the alias fixes the arguments
+}
+```
+
+```text
+fn wide(b: Box<u8>) -> u16 {
+    return b.v                              // rejected (NX0504): the field of Box<u8> is u8, not u16
+}
+
+fn none() {
+    let p = Pick.none                       // rejected (NX0405): nothing fixes T
+}
+
+fn bare() -> Box<u8> {
+    return Box.make()                       // rejected (NX0301): make is found on Box<u8> only
+}
+
+fn any<T>(b: Box<T>) -> u8 {
+    return b.extra()                        // rejected (NX0301): an impl for Box<u8> is found on that type only
 }
 ```
 

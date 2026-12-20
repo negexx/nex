@@ -93,3 +93,4 @@ Known gaps of this version:
 - n such calls with n type parameters take quadratic time in both cases, and memory grows linearly.
 - Constant expressions with many needs that typing alone finds one after the other cost quadratic time.
 - The quadratic costs are in the [backlog](../backlog.md).
+- [ADR 0014](0014-generics.md) supersedes, for generic types, the handoffs of section 7 (`generic_literal`, `generic_impl_member`, `unfixed_parameter`, `unevaluated_constant` have no producer left), its open lengths and the gaps that came from them. That record also holds the cost of a field that names many parameters.
