@@ -66,6 +66,7 @@ struct Body {
     // The error that ? returns with: E of throws(E), or of a Result that is written as the result.
     std::optional<TypeRef> propagated = std::nullopt;
     BodyKind kind{BodyKind::function};
+    std::size_t handoffs{};  // recorded before it
 };
 
 // An expression of any module.
@@ -145,6 +146,7 @@ struct FillWork {
     std::size_t reports{};
     std::size_t handoffs{};
     std::size_t records{};
+    bool rejoin{};  // the expression is an array literal that is typed again from its parts
 };
 
 using Work = std::variant<ExprWork, StmtWork, SourcesWork, LengthWork, FillWork>;
@@ -1038,6 +1040,13 @@ private:
     // is typed. It stops at a concluded use, which has filled its own.
     void fill(std::vector<Filling>& parts);
     void fill_node(const Filling& part, std::vector<Filling>& parts);
+    // An array literal that a spread left with no type: its parts are filled, and it is then typed
+    // from them, so that it never takes a type that an array literal cannot have.
+    void fill_untyped_array(const Filling& part, const ArrayLiteral& literal,
+                            std::vector<Filling>& parts);
+    void rejoin_array(const Filling& part);
+    // Whether the body has a Handoff: with none, what is not solved is what nothing fixes.
+    [[nodiscard]] bool handed_in_body() const noexcept;
     // The parts that give the expression its value, each with the type that it has in that of the
     // expression.
     void fill_parts(const Filling& part, TypeRef type, bool holed, std::vector<Filling>& parts);
@@ -1059,6 +1068,7 @@ private:
     // Makes error what a mistake has left unsolved in the records of the expressions written
     // since that many.
     void close_records(std::size_t since);
+    [[nodiscard]] std::optional<ExprId> first_open(std::size_t since);
     // Records the type arguments that the use at the expression has, in ModuleTypes::generic_uses.
     void record_use(ExprId at, const Inference& inference);
 

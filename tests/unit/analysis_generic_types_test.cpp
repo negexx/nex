@@ -20,8 +20,6 @@
 namespace {
 
 using analysis_fixture::codes_in_body;
-using analysis_fixture::type_check;
-using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::analysis::GenericUse;
@@ -60,6 +58,59 @@ using nex::analysis::TypeTable;
         all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
     }
     return all;
+}
+
+// The records that hold handed_off, each as the table and the place in it.
+[[nodiscard]] std::vector<std::string> open_records(const Typed& typed) {
+    const TypeTable& types = typed.analysis.types;
+    std::vector<std::string> open;
+    const auto type = [&](TypeRef found, std::string_view table, std::uint32_t at) {
+        if (types.has_handed_off(found)) {
+            open.push_back(std::format("{} {}", table, at));
+        }
+    };
+    const auto list = [&](ListRef found, std::string_view table, std::uint32_t at) {
+        for (const TypeRef each : elements(types, found)) {
+            type(each, table, at);
+        }
+    };
+    for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
+        for (std::uint32_t at = 0; at < module.expressions.size(); ++at) {
+            if (const auto& info = module.expressions[at]) {
+                type(info->type, "expression", at);
+                type(info->converted.value_or(info->type), "converted", at);
+            }
+        }
+        for (const auto& [at, segments] : module.paths) {
+            for (const nex::analysis::SegmentInfo& segment : segments) {
+                type(segment.type, "path", at);
+            }
+        }
+        for (const auto& [site, bound] : module.bindings) {
+            type(bound, "binding", 0);
+        }
+        for (const auto* table : {&module.generic_uses, &module.generic_types}) {
+            for (const auto& [at, use] : *table) {
+                list(use.type_arguments, "use", at);
+                list(use.arguments, "use", at);
+            }
+        }
+    }
+    return open;
+}
+
+// What holds handed_off after the analysis is covered by a Handoff. Every program here is checked
+// for that: with no handoff at all, no table holds it.
+[[nodiscard]] Typed type_check(std::vector<names_fixture::Module> modules) {
+    Typed typed = analysis_fixture::type_check(std::move(modules));
+    if (typed.analysis.handoffs.empty()) {
+        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+    }
+    return typed;
+}
+
+[[nodiscard]] std::vector<Reported> type_errors(std::string main_text) {
+    return reported(type_check({{.path = "main", .text = std::move(main_text)}}));
 }
 
 // The one entry of generic_uses whose expression begins on that line of main.
@@ -514,45 +565,6 @@ TEST(AnalysisGenericTypes, ADeferredValueFixesNothingAndIsNotReported) {
               std::vector<Reported>{});
 }
 
-// The records that hold handed_off, each as the table and the place in it.
-[[nodiscard]] std::vector<std::string> open_records(const Typed& typed) {
-    const TypeTable& types = typed.analysis.types;
-    std::vector<std::string> open;
-    const auto type = [&](TypeRef found, std::string_view table, std::uint32_t at) {
-        if (types.has_handed_off(found)) {
-            open.push_back(std::format("{} {}", table, at));
-        }
-    };
-    const auto list = [&](ListRef found, std::string_view table, std::uint32_t at) {
-        for (const TypeRef each : elements(types, found)) {
-            type(each, table, at);
-        }
-    };
-    for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
-        for (std::uint32_t at = 0; at < module.expressions.size(); ++at) {
-            if (const auto& info = module.expressions[at]) {
-                type(info->type, "expression", at);
-                type(info->converted.value_or(info->type), "converted", at);
-            }
-        }
-        for (const auto& [at, segments] : module.paths) {
-            for (const nex::analysis::SegmentInfo& segment : segments) {
-                type(segment.type, "path", at);
-            }
-        }
-        for (const auto& [site, bound] : module.bindings) {
-            type(bound, "binding", 0);
-        }
-        for (const auto* table : {&module.generic_uses, &module.generic_types}) {
-            for (const auto& [at, use] : *table) {
-                list(use.type_arguments, "use", at);
-                list(use.arguments, "use", at);
-            }
-        }
-    }
-    return open;
-}
-
 // Programs in which a value is typed before the type that it has in a use is solved.
 constexpr std::string_view kSolved{
     "enum E { a, b }\n"
@@ -572,7 +584,9 @@ constexpr std::string_view kSolved{
     "fn id<T>(take a: T) -> T { return a }\n"
     "fn res<U>(take u: U) -> Result<U, E> { return .ok(u) }\n"
     "fn low<U>() -> Option<U> throws(E) { return .none }\n"
-    "fn vs<T>(v: View<Option<T>>, take b: Pair<T, u8>) {}\n"};
+    "fn vs<T>(v: View<Option<T>>, take b: Pair<T, u8>) {}\n"
+    "fn g2<U>() -> U { return g2() }\n"
+    "fn arr1<U>() -> [U; 1] { return arr1() }\n"};
 
 [[nodiscard]] Typed solved(std::string_view functions) {
     return type_check({{.path = "main", .text = std::format("{}{}", kSolved, functions)}});
@@ -610,6 +624,51 @@ TEST(AnalysisGenericTypes, ACaseTypedBeforeItsTypeIsSolvedIsStillChecked) {
              {"twos(.one(.a), mk(E.b))", {}},
              {"opts(.some(.one(x)), mk(Two.one(x)))", {}},
              {"boxes(Box { v: .b }, mk(E.a))", {}}}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(solved_codes(statements), codes);
+    }
+}
+
+// What an index leaves with nothing to solve it is reported, and so is what a spread, which gives
+// its parts no type to take, leaves in them.
+TEST(AnalysisGenericTypes, WhatNothingSolvesInsideAnArgumentIsReported) {
+    for (const std::string_view statements :
+         {"opts(.some(g2()[0]), mk(x))", "opts(.some(g2()[0]), mk(x == 1))",
+          "opts(.some(id(g2()[0])), mk(x))", "opts(.some(g2()[0][0]), mk(x))",
+          "twos(Two.one(g2()[0]), mk(x))", "boxes(Box { v: g2()[0] }, mk(x))",
+          "arrs([g2()[0]], mk(x))", "opts(.some(arr1()[0][0]), mk(x))",
+          "opts(.some((match o { .some(v) => g2(), .none => g2() })[0]), mk(x))",
+          "opts(.some([..Option.some(g2())]), mk(x))", "opts(.some([..g2()][0]), mk(x))",
+          "opts(.some([..Option.some(.zzz)]), mk(x))",
+          "opts(.some([..Option.some(.some(.zzz))]), mk(x))",
+          "boxes(Box { v: [..Option.some(.zzz)] }, mk(x))",
+          "opts(.some([..Option.some((g2() catch 1))]), mk(x))"}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(solved_codes(statements), std::vector<std::string>{"NX0405"});
+    }
+}
+
+// The net under the rest: a type that is left open with no report and no Handoff is reported.
+TEST(AnalysisGenericTypes, WhatIsStillOpenAtTheEndOfAUseIsReported) {
+    for (const std::string_view statements :
+         {"some(.some([..1][0]))", "opts(.some([..1 + 2][0]), mk(x))",
+          "keep(.some([..1][0]), .none)", "keep(.some([..Option.some(.zzz)]), .none)"}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(solved_codes(statements), std::vector<std::string>{"NX0405"});
+    }
+}
+
+// An array with a spread of what was not solved is checked once its parts have their types.
+TEST(AnalysisGenericTypes, ASpreadOfWhatWasNotSolvedIsCheckedOnce) {
+    using Codes = std::vector<std::string>;
+    for (const auto& [statements, codes] : std::vector<std::pair<std::string_view, Codes>>{
+             {"arrs([..arr1()], mk(x))", {}},
+             {"arrs([..[g2()]], mk(x))", {}},
+             {"opts(.some([..arr1()][0]), mk(x))", {}},
+             {"opts(.some(g2() + g2()), mk(x))", {}},
+             {"arrs([..[g2(), g2()]], mk(x))", {"NX0401"}},
+             {"arrs([..arr1(), ..arr1()], mk(x))", {"NX0401"}},
+             {"opts(.some([..arr1()]), mk(x))", {"NX0401"}}}) {
         SCOPED_TRACE(statements);
         EXPECT_EQ(solved_codes(statements), codes);
     }
@@ -676,7 +735,8 @@ TEST(AnalysisGenericTypes, NoRecordedTableHoldsHandedOffForASolvedUse) {
 // The view that an argument forms stays recorded when its values take their types afterwards.
 TEST(AnalysisGenericTypes, AFilledViewArgumentKeepsItsConversion) {
     for (const std::string_view statements :
-         {"vs([Option.some(x)], mk(x))", "vs([.none], mk(x))", "vs([Option.none], mk(x))"}) {
+         {"vs([Option.some(x)], mk(x))", "vs([.none], mk(x))", "vs([Option.none], mk(x))",
+          "vs([..arr1()], mk(x))"}) {
         SCOPED_TRACE(statements);
         const Typed typed = solved(std::format("fn f(x: u8) {{\n    {}\n}}\n", statements));
         EXPECT_EQ(reported(typed), std::vector<Reported>{});

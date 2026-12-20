@@ -788,8 +788,8 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> a
         conclude(work, calls_.back(), inference, arguments, parts);
         if (inside) {
             concluded_.insert(work.expr.index);
-        } else if (!suspended_.empty() || !unnamed_.empty() || !concluded_.empty()) {
-            // It runs after the cases that the fill types again.
+        } else {
+            // It runs after what the fill types again.
             work_.emplace_back(FillWork{.expr = std::nullopt,
                                         .target = of(TypeKind::error),
                                         .reports = inference.reports,
@@ -868,17 +868,20 @@ void Walker::resume_use(Suspended& use, const Filling& part, std::vector<Filling
     Inference& inference = use.inference;
     const GenericSignature& signature = inference.signature;
     const TypeKind kind = kind_of(part.target);
-    TypeRef expected = part.target;
+    std::optional<TypeRef> wanted = part.target;
     // Where it says nothing of the result that the use does not have, the use is solved as far as
-    // it can be: solving it again with error would only fill its state.
+    // it can be: solving it again with error would only fill its state. What is left open is then
+    // its own to report, unless something was handed off or there is a report since the use began.
     if (const TypeRef result = type_of(part.expr);
         type_table().filled(result, part.target) == result && type_table().has_handed_off(result)) {
-        expected = use.expected;
+        const Context& context = context_;
+        const bool anothers = handed_in_body() || context.reports.size() != inference.reports;
+        wanted = anothers ? std::optional{use.expected} : std::nullopt;
     } else if (signature.in_result && kind != TypeKind::void_type &&
                !unify(inference, use.callee.result, part.target, Side::result)) {
         inference.incomplete = true;  // whoever expects the type reports that it is not one of it
     }
-    conclude(ExprWork{.expr = part.expr, .step = 0, .expected = expected, .site = part.site},
+    conclude(ExprWork{.expr = part.expr, .step = 0, .expected = wanted, .site = part.site},
              use.callee, inference, use.arguments, parts);
     // The callee of a case has the type of the case.
     const std::optional<Target>& target = tables().targets[part.expr.index];
@@ -1099,6 +1102,11 @@ void Walker::fill_node(const Filling& part, std::vector<Filling>& parts) {
         return;  // such as the callee of a call
     }
     const TypeRef typed = info->type;
+    if (const auto* array = std::get_if<ArrayLiteral>(&syntax().expr(part.expr).data);
+        array != nullptr && kind_of(typed) == TypeKind::handed_off) {
+        fill_untyped_array(part, *array, parts);
+        return;
+    }
     const bool holed = type_table().has_handed_off(typed);
     const TypeKind wanted = kind_of(part.target);
     const bool view = wanted == TypeKind::view || wanted == TypeKind::view_mut;
@@ -1123,6 +1131,53 @@ void Walker::fill_node(const Filling& part, std::vector<Filling>& parts) {
     if (!number) {
         fill_parts(part, type, holed, parts);
     }
+}
+
+bool Walker::handed_in_body() const noexcept {
+    return context_.get().result.handoffs.size() > body_.handoffs;
+}
+
+// Only a wanted array says what the parts are. rejoin_array runs after the cases among them have
+// been typed again, which are pushed on top of it.
+void Walker::fill_untyped_array(const Filling& part, const ArrayLiteral& literal,
+                                std::vector<Filling>& parts) {
+    const TypeRef element = expected_element(part.target).value_or(of(TypeKind::handed_off));
+    const TypeRef spread = is_unknown(kind_of(element)) ? element : any_length(element);
+    const Context& context = context_;
+    work_.emplace_back(FillWork{.expr = part.expr,
+                                .target = part.target,
+                                .site = part.site,
+                                .reports = part.quiet ? 0 : context.reports.size(),
+                                .rejoin = true});
+    for (const ArrayElement each : syntax().list(literal.elements)) {
+        parts.push_back(Filling{.expr = each.value,
+                                .target = each.spread ? spread : element,
+                                .check = true,
+                                .quiet = part.quiet});
+    }
+}
+
+// Typed as where nothing is asked, from the first element: a spread of what is no array is then
+// reported as it is anywhere. Where the parts are reported already, nothing more is said.
+void Walker::rejoin_array(const Filling& part) {
+    if (part.quiet) {
+        retype(part.expr, of(TypeKind::error));
+        return;
+    }
+    const std::span<const ArrayElement> elements =
+        syntax().list(std::get<ArrayLiteral>(syntax().expr(part.expr).data).elements);
+    const ArrayElement first = elements.front();  // a literal with a spread has one
+    TypeRef element = type_of(first.value);
+    if (first.spread && kind_of(element) == TypeKind::array) {
+        element = type_table().argument(element, 0);
+    } else if (first.spread && !is_unknown(kind_of(element))) {
+        element = of(TypeKind::error);  // no array, which array_of reports
+    }
+    retype(part.expr, array_of(part.expr, elements, element));
+    if (may_form(part.site, kind_of(part.target))) {
+        form_view(part.expr, part.target, part.site);
+    }
+    check_filled(part);
 }
 
 // A literal, negated or not, that was typed with no type to take.
@@ -1302,9 +1357,12 @@ void Walker::fill_case(const Filling& part, const Call& node, TypeRef type, bool
     const std::span<const TypeRef> payload = has_cases(kind)
                                                  ? case_of(type, symbol, arguments.size()).payload
                                                  : std::span<const TypeRef>{};
+    // A case that is still not known says nothing of its values, which is not an error of theirs.
+    const TypeRef without =
+        of(kind == TypeKind::handed_off ? TypeKind::handed_off : TypeKind::error);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         parts.push_back(Filling{.expr = arguments[at],
-                                .target = at < payload.size() ? payload[at] : of(TypeKind::error),
+                                .target = at < payload.size() ? payload[at] : without,
                                 .site = ViewSite::value,
                                 .check = part.check || holed,
                                 .quiet = part.quiet});
@@ -1334,8 +1392,14 @@ void Walker::type_again(const Filling& part) {
                                 .target = part.target,
                                 .site = part.site,
                                 .reports = context.reports.size()});
+    // Where nothing is known and nothing was handed off, the case is one that nothing names. That
+    // is not said again where the use has a report.
+    std::optional<TypeRef> expected = part.target;
+    if (kind_of(part.target) == TypeKind::handed_off && !handed_in_body()) {
+        expected = part.quiet ? std::optional{of(TypeKind::error)} : std::nullopt;
+    }
     work_.emplace_back(
-        ExprWork{.expr = part.expr, .step = 0, .expected = part.target, .site = part.site});
+        ExprWork{.expr = part.expr, .step = 0, .expected = expected, .site = part.site});
 }
 
 // With no expression: a use or a case that no fill has reached is one whose type stays unsolved.
@@ -1348,6 +1412,10 @@ void Walker::step(const FillWork& work) {
                            .site = work.site,
                            .check = true,
                            .quiet = context.reports.size() != work.reports};
+        if (work.rejoin) {
+            rejoin_array(part);
+            return;
+        }
         const std::optional<Target>& target = tables().targets[part.expr.index];
         const auto* call = std::get_if<Call>(&syntax().expr(part.expr).data);
         if (call != nullptr && !target) {
@@ -1363,20 +1431,50 @@ void Walker::step(const FillWork& work) {
     }
     if (suspended_.empty() && unnamed_.empty()) {
         concluded_.clear();
-        if (context.reports.size() > work.reports &&
-            context.result.handoffs.size() == work.handoffs) {
-            close_records(work.records);
+        if (context.result.handoffs.size() != work.handoffs) {
+            return;  // what is open may be what was handed off
         }
+        // What holds handed_off with no report and no handoff is what nothing fixes and no use
+        // has said so of.
+        if (context.reports.size() == work.reports) {
+            const std::optional<ExprId> open =
+                handed_in_body() ? std::nullopt : first_open(work.records);
+            if (!open) {
+                return;
+            }
+            report(kCannotInfer, span_of(*open), "nothing here gives this a type");
+        }
+        close_records(work.records);
         return;
     }
     work_.emplace_back(work);
     const std::uint32_t index = suspended_.empty() ? *unnamed_.begin() : suspended_.begin()->first;
-    const ExprId expr{.index = index};
-    if (!suspended_.empty()) {
-        hand_off(span_of(expr), HandoffReason::generic_operation);
-    }
-    parts.push_back(Filling{.expr = expr, .target = of(TypeKind::handed_off)});
+    parts.push_back(Filling{.expr = ExprId{.index = index}, .target = of(TypeKind::handed_off)});
     fill(parts);
+}
+
+// The first expression recorded since then that holds handed_off, or whose use or path does.
+std::optional<ExprId> Walker::first_open(std::size_t since) {
+    const Context& context = context_;
+    const TypeTable& types = context.result.types;
+    const std::span all{context.written.expressions};
+    for (const auto& [module, expr] : all.subspan(std::min(since, all.size()))) {
+        const ModuleTypes& records = context.result.modules[module.index];
+        bool open = false;
+        if (const std::optional<ExprInfo>& info = records.expressions[expr.index]) {
+            open = types.has_handed_off(info->type) ||
+                   (info->converted && types.has_handed_off(*info->converted));
+        }
+        if (const auto use = records.generic_uses.find(expr.index);
+            !open && use != records.generic_uses.end()) {
+            open = types.has_handed_off(use->second.type_arguments) ||
+                   types.has_handed_off(use->second.arguments);
+        }
+        if (open) {
+            return expr;
+        }
+    }
+    return std::nullopt;
 }
 
 // Only a program that is reported has any, so no table of a program that is accepted changes.
@@ -1390,9 +1488,9 @@ void Walker::close_records(std::size_t since) {
     };
     // A list is closed as the arguments of a type that holds it.
     const auto close_list = [this, &types](ListRef& list) {
-        const TypeRef holder = types.intern(
-            TypeData{.kind = TypeKind::option, .arguments = list, .length = {}, .symbol = {}});
-        if (types.has_handed_off(holder)) {
+        if (types.has_handed_off(list)) {
+            const TypeRef holder = types.intern(
+                TypeData{.kind = TypeKind::option, .arguments = list, .length = {}, .symbol = {}});
             list = data_of(types.closed(holder)).arguments;
         }
     };

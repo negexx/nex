@@ -193,6 +193,10 @@ public:
         return handed_off_types_[type.index] != 0;
     }
 
+    [[nodiscard]] bool has_handed_off(ListRef list) const noexcept {
+        return handed_off_lists_[list.index] != 0;
+    }
+
     // Whether a type that a literal has when nothing gives it one, i64, u64, f64 or an untyped
     // kind, is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_literal_type(TypeRef type) const noexcept {

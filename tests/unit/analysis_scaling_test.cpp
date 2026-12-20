@@ -992,6 +992,22 @@ TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
                     nested("id(", std::format("Box {{ v: [{}] }}", values), ")", kDepth),
                     nested(".some(", "x", ")", kDepth));
     EXPECT_EQ(type_errors(program), std::vector<Reported>{});
+
+    // The same for array literals whose spreads are typed once what they spread is solved.
+    std::string elements{"..arr1()"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        elements += ", x";
+    }
+    const std::string spreads =
+        std::format("struct Pair<T, S> {{ t: T, s: S }}\n"
+                    "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
+                    "fn arr1<U>() -> [U; 1] {{ return arr1() }}\n"
+                    "fn seen<T>(v: View<T>, take b: Pair<T, u8>) {{}}\n"
+                    "fn f(x: u8) {{\n"
+                    "    seen({}, mk(x))\n"
+                    "}}\n",
+                    nested("[..", std::format("[{}]", elements), "]", kDepth));
+    EXPECT_EQ(type_errors(spreads), std::vector<Reported>{});
 }
 
 }  // namespace

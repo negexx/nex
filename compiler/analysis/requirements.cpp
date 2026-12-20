@@ -626,7 +626,8 @@ void Walker::check_constant(SymbolId constant, bool evaluated) {
     body_ = Body{.module = site->module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::constant};
+                 .kind = BodyKind::constant,
+                 .handoffs = context.result.handoffs.size()};
     std::optional<TypeRef> declared = context.declared.symbols[constant.index];  // its own
     if (site->annotation) {
         const TypeRef expected = declared.value_or(of(TypeKind::error));
@@ -657,7 +658,8 @@ std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, Exp
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = outer.self_type,
-                 .kind = BodyKind::constant};
+                 .kind = BodyKind::constant,
+                 .handoffs = context.result.handoffs.size()};
     const std::size_t reports = context.reports.size();
     if (!tables().expressions[length.index]) {
         push_sources(std::array{length});
@@ -743,7 +745,8 @@ void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asse
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::constant};
+                 .kind = BodyKind::constant,
+                 .handoffs = context.result.handoffs.size()};
     push_sources(std::array{asserted.condition});
     run();
     push(asserted.condition, of(TypeKind::boolean));
