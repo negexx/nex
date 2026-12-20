@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <iosfwd>
 #include <limits>
 #include <optional>
@@ -57,6 +58,29 @@ using ReadError = std::variant<std::error_code, TextTooLarge, TextEndedEarly>;
 // when the latter fits both the limit and the offset range, plus a fixed-size chunk.
 [[nodiscard]] std::expected<std::string, ReadError>
 read_bounded(std::istream& input, std::uintmax_t expected_size, std::uintmax_t limit);
+
+// A file that was opened to be read, and its measured size in bytes.
+struct OpenedSource {
+    std::ifstream input;
+    std::uintmax_t size{};
+};
+
+// Opens the file at path and measures it. Only a regular file is opened (NX0001 for the rest).
+// Nothing here touches a source map, so several files may be opened at once, each by one thread.
+[[nodiscard]] std::expected<OpenedSource, Diagnostic>
+open_source(std::string_view path, const std::filesystem::path& file);
+
+// Reads the text of an open stream whose size was measured as size bytes. A file larger than limit
+// bytes is reported without being read (NX0002). Touches no source map.
+[[nodiscard]] std::expected<std::string, Diagnostic> read_text_bytes(std::string_view path,
+                                                                     std::istream& input,
+                                                                     std::uintmax_t size,
+                                                                     std::uintmax_t limit);
+
+// Adds a text that was read to the map, as the file at path (NX0002 when a 32-bit byte offset
+// cannot address it).
+[[nodiscard]] std::expected<FileId, Diagnostic> add_text(std::string_view path, std::string text,
+                                                         SourceMap& map);
 
 // Reads the text of an open stream whose size was measured as size bytes into the map, as the file
 // at path. A file larger than limit bytes is reported without being read.

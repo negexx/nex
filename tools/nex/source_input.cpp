@@ -88,9 +88,8 @@ constexpr std::size_t kChunkBytes = 64UZ * 1024UZ;
 
 }  // namespace
 
-std::expected<FileId, Diagnostic> read_text(std::string_view path, std::istream& input,
-                                            std::uintmax_t size, std::uintmax_t limit,
-                                            SourceMap& map) {
+std::expected<std::string, Diagnostic> read_text_bytes(std::string_view path, std::istream& input,
+                                                       std::uintmax_t size, std::uintmax_t limit) {
     if (size > limit) {
         return std::unexpected(too_large(path, size, limit));
     }
@@ -98,21 +97,35 @@ std::expected<FileId, Diagnostic> read_text(std::string_view path, std::istream&
     if (!text) {
         return std::unexpected(read_failure(path, text.error(), limit));
     }
+    return std::move(*text);
+}
+
+std::expected<FileId, Diagnostic> add_text(std::string_view path, std::string text,
+                                           SourceMap& map) {
     // A caller may set a limit above the offset bound, so enforce that bound before the text is
     // indexed.
-    const std::size_t text_size = text->size();
+    const std::size_t text_size = text.size();
     if (auto oversized = too_large_diagnostic(path, text_size)) {
         return std::unexpected(std::move(*oversized));
     }
-    const std::expected<FileId, SourceError> id = map.add(std::string(path), std::move(*text));
+    const std::expected<FileId, SourceError> id = map.add(std::string(path), std::move(text));
     if (!id) {
         return std::unexpected(too_large(path, text_size, kSourceSizeLimit));
     }
     return *id;
 }
 
-std::expected<FileId, Diagnostic> read_source(std::string_view path, const fs::path& file,
-                                              std::uintmax_t limit, SourceMap& map) {
+std::expected<FileId, Diagnostic> read_text(std::string_view path, std::istream& input,
+                                            std::uintmax_t size, std::uintmax_t limit,
+                                            SourceMap& map) {
+    std::expected<std::string, Diagnostic> text = read_text_bytes(path, input, size, limit);
+    if (!text) {
+        return std::unexpected(std::move(text.error()));
+    }
+    return add_text(path, std::move(*text), map);
+}
+
+std::expected<OpenedSource, Diagnostic> open_source(std::string_view path, const fs::path& file) {
     std::error_code error;
     const fs::file_status status = fs::status(file, error);
     if (error) {
@@ -137,7 +150,16 @@ std::expected<FileId, Diagnostic> read_source(std::string_view path, const fs::p
     if (!size) {
         return std::unexpected(cannot_read(path, size.error().message()));
     }
-    return read_text(path, input, *size, limit, map);
+    return OpenedSource{.input = std::move(input), .size = *size};
+}
+
+std::expected<FileId, Diagnostic> read_source(std::string_view path, const fs::path& file,
+                                              std::uintmax_t limit, SourceMap& map) {
+    std::expected<OpenedSource, Diagnostic> opened = open_source(path, file);
+    if (!opened) {
+        return std::unexpected(std::move(opened.error()));
+    }
+    return read_text(path, opened->input, opened->size, limit, map);
 }
 
 Diagnostic cannot_read(std::string_view path, std::string_view reason) {
