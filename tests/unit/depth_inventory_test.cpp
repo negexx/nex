@@ -69,6 +69,7 @@
 #include "file_text.hpp"
 #include "frontend/parser_depth.hpp"
 #include "parse_fixture.hpp"
+#include "repo_root.hpp"
 
 #include <gtest/gtest.h>
 

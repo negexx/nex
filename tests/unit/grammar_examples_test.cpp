@@ -16,6 +16,7 @@
 #include "grammar_productions.hpp"
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
+#include "repo_root.hpp"
 #include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "syntax_check.hpp"

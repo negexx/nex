@@ -14,6 +14,7 @@
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
 #include "program_rows.hpp"
+#include "repo_root.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 

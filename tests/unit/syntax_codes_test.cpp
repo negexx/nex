@@ -2,6 +2,7 @@
 // registry docs/contracts/diagnostic-codes.md, in code order, in the lexical and syntax group.
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
+#include "repo_root.hpp"
 #include "support/diagnostic.hpp"
 
 #include <gtest/gtest.h>

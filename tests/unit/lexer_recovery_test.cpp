@@ -17,6 +17,7 @@
 #include "grammar_productions.hpp"
 #include "parse_fixture.hpp"
 #include "program_generator.hpp"
+#include "repo_root.hpp"
 #include "source_fixture.hpp"
 #include "support/source_map.hpp"
 
