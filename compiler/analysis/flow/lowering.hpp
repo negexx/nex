@@ -270,7 +270,6 @@ private:
     [[nodiscard]] std::optional<TypeRef> view_mut_of(const ExprFrame& frame) const;
     // The view type that the checker converted the expression to, or the parentheses around it.
     [[nodiscard]] std::optional<TypeRef> converted_of(ExprId expr) const;
-    // Whether the expression is a range, in parentheses or not.
     // Whether an element is on the way to the place.
     [[nodiscard]] bool is_indexed(ExprId place) const;
 
