@@ -163,6 +163,12 @@ std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
                                  const TypeScope& scope, Placement placement,
                                  const std::optional<ValueScope>& values) {
     const SyntaxTree& syntax = tree(context, module);
+    // A name with no type argument, which most types are, needs no stack.
+    if (const auto* named = std::get_if<NamedType>(&syntax.type(root).data);
+        named != nullptr && syntax.list(named->type_args).empty()) {
+        resolve_named_type(context, module, root, *named, scope, placement, values);
+        return {};
+    }
     std::vector<ExprId> lengths;
     // A type to resolve, or the length of an array whose element is done. What is pushed last is
     // taken first, so the source order is pushed in reverse.
