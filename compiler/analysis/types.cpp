@@ -147,26 +147,10 @@ TypeRef TypeTable::argument(TypeRef type, std::size_t at) const noexcept {
 }
 
 std::vector<TypeRef> TypeTable::arguments(TypeRef type) const {
-    return elements(types_[type.index].arguments);
-}
-
-std::pair<ListRef, ListRef> TypeTable::split(ListRef of, std::size_t at) {
-    if (at == 0) {
-        return {ListRef{}, of};
-    }
-    if (at >= list_node(of).size) {
-        return {of, ListRef{}};
-    }
-    const std::vector<TypeRef> all = elements(of);
-    const std::span parts{all};
-    return {list(parts.first(at)), list(parts.subspan(at))};
-}
-
-std::vector<TypeRef> TypeTable::elements(ListRef of) const {
     std::vector<TypeRef> found;
-    found.reserve(list_node(of).size);
+    found.reserve(arity(type));
     // The nodes that are left to read, the next one last.
-    std::vector<ListRef> left{of};
+    std::vector<ListRef> left{types_[type.index].arguments};
     while (!left.empty()) {
         const ListNode node = list_node(left.back());
         left.pop_back();

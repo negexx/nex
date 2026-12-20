@@ -113,7 +113,9 @@ Walker::generic_signature(names::SymbolId function) {
                                                         *fn, index)}));
         declared_at.emplace_back(by_position.back(), index);
     }
-    signature.declared = context.result.types.list(by_position);
+    const std::span all{by_position};
+    signature.declared_owner = context.result.types.list(all.first(signature.owner_count));
+    signature.declared = context.result.types.list(all.subspan(signature.owner_count));
     std::ranges::sort(declared_at);
     for (const auto& [parameter, index] : declared_at) {
         signature.own.push_back(parameter);
@@ -584,11 +586,11 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
 // What nothing fixes is handed off.
 void Walker::record_use(ExprId at, const Inference& inference) {
     const GenericSignature& signature = inference.signature;
-    const ListRef all = substitute(inference, signature.declared, Unbound::handed_off);
-    const auto [type_arguments, arguments] = type_table().split(all, signature.owner_count);
-    tables().generic_uses.insert_or_assign(at.index, GenericUse{.declaration = signature.symbol,
-                                                                .type_arguments = type_arguments,
-                                                                .arguments = arguments});
+    const GenericUse use{
+        .declaration = signature.symbol,
+        .type_arguments = substitute(inference, signature.declared_owner, Unbound::handed_off),
+        .arguments = substitute(inference, signature.declared, Unbound::handed_off)};
+    tables().generic_uses.insert_or_assign(at.index, use);
 }
 
 // The arguments of parameters that are declared with one type are of one type, unless views of

@@ -252,9 +252,10 @@ struct GenericSignature {
     std::vector<TypeRef> own;  // the generic_param types that it declares, sorted
     // By own: its place in the <...> of the declaration, which is its position in a state.
     std::vector<std::uint32_t> index;
-    // The parameters by position: first the owner_count of the struct or enum that declares it,
-    // then its own.
+    // The parameters by position: the first owner_count, those of the struct or enum that
+    // declares it, and then its own. Two lists, so that no use has to split one.
     std::uint32_t owner_count{};
+    ListRef declared_owner;
     ListRef declared;
     std::vector<bool> generic;       // by parameter: its type mentions one of them
     std::vector<TypeRef> in_result;  // those that the result mentions

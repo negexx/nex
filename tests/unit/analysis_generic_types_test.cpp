@@ -22,7 +22,6 @@ using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::analysis::GenericUse;
 using nex::analysis::ListRef;
-using nex::analysis::TypeKind;
 using nex::analysis::TypeRef;
 using nex::analysis::TypeTable;
 
@@ -161,24 +160,6 @@ TEST(AnalysisGenericTypes, AGenericMethodAndAResultFixedCallRecordTheirOwnArgume
     const GenericUse made = use_at(typed, 8);
     EXPECT_EQ(name_of(typed, made), "make");
     EXPECT_EQ(spelled(typed, made.arguments), (std::vector<std::string>{"u16"}));
-}
-
-// A list is split at any place into its first types and the rest, lists of several nodes included.
-TEST(AnalysisGenericTypes, AListIsSplitIntoItsFirstTypesAndTheRest) {
-    TypeTable types;
-    std::vector<TypeRef> all;
-    for (std::size_t at = 0; at < 100; ++at) {
-        all.push_back(types.of(at % 2 == 0 ? TypeKind::u8 : TypeKind::boolean));
-    }
-    all[40] = types.of(TypeKind::u16);
-    const ListRef list = types.list(all);
-    for (const std::size_t at : {std::size_t{0}, std::size_t{1}, std::size_t{41}, all.size()}) {
-        SCOPED_TRACE(at);
-        const auto [first, rest] = types.split(list, at);
-        const auto cut = all.begin() + static_cast<std::ptrdiff_t>(at);
-        EXPECT_EQ(first, types.list(std::vector<TypeRef>(all.begin(), cut)));
-        EXPECT_EQ(rest, types.list(std::vector<TypeRef>(cut, all.end())));
-    }
 }
 
 }  // namespace
