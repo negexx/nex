@@ -39,10 +39,10 @@ namespace {
     std::unreachable();
 }
 
-// The checker interns bool before it types a body, and the table is const here.
-[[nodiscard]] TypeRef boolean_in(const TypeTable& types) noexcept {
+// The checker interns bool and handed_off before it types a body, and the table is const here.
+[[nodiscard]] TypeRef interned(const TypeTable& types, TypeKind kind) noexcept {
     std::uint32_t index = 0;
-    while (index < types.size() && types.get({.index = index}).kind != TypeKind::boolean) {
+    while (index < types.size() && types.get({.index = index}).kind != kind) {
         ++index;
     }
     return {.index = index};
@@ -54,7 +54,8 @@ Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const names::Resolution& resolution, const Analysis& analysis)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, modes_{map, package, resolution, analysis},
-      boolean_{boolean_in(analysis.types)} {}
+      boolean_{interned(analysis.types, TypeKind::boolean)},
+      handed_off_{interned(analysis.types, TypeKind::handed_off)} {}
 
 Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver) {
     start(GraphKind::function, module, fn);
@@ -116,8 +117,18 @@ Graph Lowerer::field_default(names::ModuleId module, MemberId field) {
                                     .type = analysis_.get().declared[symbol.index].value(),
                                     .span = tree().span(declared.name)});
     const ExprId value = declared.default_value.value();
-    builder_.switch_to(builder_.new_block(span_of(value)));
-    expression_body(value);
+    const Span span = span_of(value);
+    builder_.switch_to(builder_.new_block(span));
+    // The default is one statement that nothing leaves early, so what it makes ends before the
+    // body does.
+    builder_.begin_statement();
+    work_.emplace_back(ExprFrame{.expr = value, .site = Site::transfer});
+    run();
+    if (const std::optional<TempId> made = pop_temp()) {
+        builder_.emit(Init{.local = *graph_.result, .value = made}, span);
+    }
+    builder_.end_statement(span);
+    builder_.exit(span);
     return finish();
 }
 

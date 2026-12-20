@@ -54,13 +54,6 @@ namespace {
     return modes ? modes->receiver : std::nullopt;
 }
 
-[[nodiscard]] ExprId without_parentheses(const SyntaxTree& tree, ExprId expr) noexcept {
-    while (const auto* paren = std::get_if<Paren>(&tree.expr(expr).data)) {
-        expr = paren->inner;
-    }
-    return expr;
-}
-
 [[nodiscard]] Value value_of(std::optional<TempId> temp) noexcept {
     return temp ? Value{*temp} : Value{};
 }
@@ -121,6 +114,14 @@ std::optional<TempId> Lowerer::pop_temp() {
     const Value value = pop();
     const auto* temp = std::get_if<TempId>(&value);
     return temp != nullptr ? std::optional{*temp} : std::nullopt;
+}
+
+std::vector<std::optional<TempId>> Lowerer::pop_temps(std::size_t count) {
+    std::vector<std::optional<TempId>> taken(count);
+    for (std::optional<TempId>& value : taken | std::views::reverse) {
+        value = pop_temp();
+    }
+    return taken;
 }
 
 void Lowerer::leave(const ExprFrame& frame, Value value) {
@@ -241,8 +242,10 @@ Value Lowerer::head_value(const Target& target, TypeRef type, Span name, Span at
         case TargetKind::constant:
             depend(DependencyKind::constant, target.symbol.value());
             return constant(target.symbol.value(), type, at);
+        case TargetKind::enum_case:
+            return emit_case(target, name, {}, type, at);
         default:
-            return {};  // a case, which is not lowered
+            return {};  // names no value
     }
 }
 
@@ -277,6 +280,10 @@ Value Lowerer::length(const Value& base, TypeRef base_type, TypeRef type, Span s
 void Lowerer::step(const ExprFrame& frame) {
     if (frame.step == 0) {
         ++graph_.work.nodes;
+        // What views static data is lowered as a whole: its literal is not evaluated.
+        if (frame.site && static_view(frame)) {
+            return;
+        }
     }
     std::visit([this, &frame](const auto& node) { expression(frame, node); },
                tree().expr(frame.expr).data);
@@ -288,7 +295,14 @@ void Lowerer::expression(const ExprFrame& frame, const Literal& /*literal*/) {
 }
 
 void Lowerer::expression(const ExprFrame& frame, const PathExpr& path) {
-    leave(frame, path_value(frame.expr, tree().list(path.path.segments).size()));
+    const auto segments = tree().list(path.path.segments);
+    Value value = path_value(frame.expr, segments.size());
+    // A case that the tables leave open has no target that would give its value.
+    if (std::holds_alternative<std::monostate>(value) && names_case(frame.expr)) {
+        value = emit_case(std::nullopt, segments.back(), {}, info(frame.expr).type,
+                          span_of(frame.expr));
+    }
+    leave(frame, std::move(value));
 }
 
 void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
@@ -310,21 +324,11 @@ void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
 void Lowerer::expression(const ExprFrame& frame, const Unary& unary) {
     const Span span = span_of(frame.expr);
     if (frame.step == 0) {
-        if (unary.op == UnaryOp::negate) {
-            // A negated number is one literal, which need not fit its type without the sign.
-            ExprId at = unary.operand;
-            std::uint64_t parts = 1;
-            while (const auto* paren = std::get_if<Paren>(&tree().expr(at).data)) {
-                at = paren->inner;
-                ++parts;
-            }
-            const auto* literal = std::get_if<Literal>(&tree().expr(at).data);
-            if (literal != nullptr &&
-                (literal->kind == LiteralKind::integer || literal->kind == LiteralKind::floating)) {
-                graph_.work.nodes += parts;
-                leave(frame, constant(span, info(frame.expr).type, span));
-                return;
-            }
+        // A negated number is one literal, which need not fit its type without the sign.
+        if (const std::optional<std::uint64_t> below = negated_number(tree(), unary)) {
+            graph_.work.nodes += *below;
+            leave(frame, constant(span, info(frame.expr).type, span));
+            return;
         }
         work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         work_.emplace_back(ExprFrame{.expr = unary.operand, .site = Site::read});
@@ -390,6 +394,8 @@ void Lowerer::expression(const ExprFrame& frame, const Call& call) {
     const std::optional<Target>& target = tables().targets[frame.expr.index];
     if (target && target->kind == TargetKind::conversion) {
         finish_conversion(frame);
+    } else if (builds_case(frame.expr, without_parentheses(tree(), call.callee))) {
+        finish_case(frame, call);
     } else {
         finish_call(frame, call);
     }
@@ -422,10 +428,11 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
         work_.emplace_back(ExprFrame{.expr = arguments.front(), .site = Site::read});
         return;
     }
-    // A case is an aggregate, which is not lowered.
-    if ((target && target->kind == TargetKind::enum_case) ||
-        std::holds_alternative<ContextCase>(tree().expr(callee).data)) {
-        values_.emplace_back();
+    if (builds_case(frame.expr, callee)) {
+        work_.emplace_back(again);
+        for (const ExprId argument : arguments | std::views::reverse) {
+            work_.emplace_back(ExprFrame{.expr = argument, .site = Site::transfer});
+        }
         return;
     }
     const std::optional<CallModes> modes = target ? modes_.call_modes(*target) : std::nullopt;
@@ -465,10 +472,7 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
     const Receiving from = receiving(callee);
 
     // A void argument gives no value, and so no operand.
-    std::vector<std::optional<TempId>> taken(tree().list(call.args).size());
-    for (std::optional<TempId>& argument : taken | std::views::reverse) {
-        argument = pop_temp();
-    }
+    const std::vector<std::optional<TempId>> taken = pop_temps(tree().list(call.args).size());
     CallInstr instruction{.callee = callee_of(target, callee, from)};
     if (from.base || from.segments != 0) {
         if (const std::optional<TempId> receiver = pop_temp()) {

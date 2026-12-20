@@ -98,6 +98,33 @@ using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternF
     return op == BinaryOp::logical_and || op == BinaryOp::logical_or;
 }
 
+// The expression that the parentheses around it hold.
+[[nodiscard]] inline ExprId without_parentheses(const SyntaxTree& tree, ExprId expr) noexcept {
+    while (const auto* paren = std::get_if<Paren>(&tree.expr(expr).data)) {
+        expr = paren->inner;
+    }
+    return expr;
+}
+
+// The nodes below a negation of a number, through parentheses; none for any other operand. A
+// negated number is one literal.
+[[nodiscard]] inline std::optional<std::uint64_t> negated_number(const SyntaxTree& tree,
+                                                                 const Unary& unary) noexcept {
+    if (unary.op != UnaryOp::negate) {
+        return std::nullopt;
+    }
+    ExprId at = unary.operand;
+    std::uint64_t nodes = 1;
+    while (const auto* paren = std::get_if<Paren>(&tree.expr(at).data)) {
+        at = paren->inner;
+        ++nodes;
+    }
+    const auto* literal = std::get_if<Literal>(&tree.expr(at).data);
+    const bool number = literal != nullptr && (literal->kind == LiteralKind::integer ||
+                                               literal->kind == LiteralKind::floating);
+    return number ? std::optional{nodes} : std::nullopt;
+}
+
 // The closing brace of a block.
 [[nodiscard]] constexpr Span end_of(Span block) noexcept {
     return {.file = block.file, .begin = block.end - 1, .end = block.end};
@@ -178,6 +205,31 @@ private:
     void expression(const ExprFrame& frame, const Member& member);
     void expression(const ExprFrame& frame, const Call& call);
 
+    // ----- Aggregates (lower_aggregates.cpp) -----
+    void expression(const ExprFrame& frame, const StructLiteral& literal);
+    void expression(const ExprFrame& frame, const ArrayLiteral& literal);
+    void expression(const ExprFrame& frame, const ContextCase& name);
+    // The symbol that the name token there resolved to.
+    [[nodiscard]] std::optional<names::SymbolId> resolved_at(Span name) const;
+    // The struct that the literal names; none where its path names no struct.
+    [[nodiscard]] std::optional<names::SymbolId> literal_struct(const StructLiteral& literal) const;
+    // The fields of a struct that have a default, in declaration order.
+    [[nodiscard]] const std::vector<names::SymbolId>& defaulted_fields(names::SymbolId structure);
+    // Adds a part for each default that the literal of the frame omits.
+    void omitted_defaults(const ExprFrame& frame, names::SymbolId structure,
+                          const std::set<names::SymbolId>& written, std::vector<Part>& parts);
+    // Whether the site of the frame views static data there, which is then lowered.
+    [[nodiscard]] bool static_view(const ExprFrame& frame);
+    // Whether the path names a case.
+    [[nodiscard]] bool names_case(ExprId path) const;
+    // Whether the call makes a case: by its target, and where the tables give none, by what the
+    // callee is written as.
+    [[nodiscard]] bool builds_case(ExprId call, ExprId callee) const;
+    // The aggregate of a case: of the target, or by the name where the tables give none.
+    [[nodiscard]] TempId emit_case(const std::optional<Target>& target, Span name,
+                                   std::vector<Part> parts, TypeRef type, Span span);
+    void finish_case(const ExprFrame& frame, const Call& call);
+
     // An expression that is not lowered emits nothing and has no value.
     template <class Node> void expression(const ExprFrame& /*frame*/, const Node& /*node*/) {
         values_.emplace_back();
@@ -189,6 +241,8 @@ private:
     [[nodiscard]] Value pop();
     // The temporary of a child that was lowered at a site; none for no value.
     [[nodiscard]] std::optional<TempId> pop_temp();
+    // The same for that many children, in their order.
+    [[nodiscard]] std::vector<std::optional<TempId>> pop_temps(std::size_t count);
 
     // ----- Calls (lower_values.cpp) -----
     // What a call is made on: the base of a member, or the segments of a path before the name.
@@ -207,7 +261,7 @@ private:
 
     // ----- Places and temporaries (lower_values.cpp) -----
     // The value that the segments before end name, not read yet: a place, or the temporary of a
-    // constant. None where no segment before end names a value.
+    // constant or of a case. None where no segment before end names a value.
     [[nodiscard]] Value path_value(ExprId path, std::size_t end);
     [[nodiscard]] Value head_value(const Target& target, TypeRef type, Span name, Span at);
     void project(Value& value, const std::optional<Target>& target, TypeRef type, Span name) const;
@@ -241,7 +295,10 @@ private:
     std::reference_wrapper<const Analysis> analysis_;
     names::Queries queries_;
     Modes modes_;
-    TypeRef boolean_{};  // of what a loop compares
+    TypeRef boolean_{};     // of what a loop compares
+    TypeRef handed_off_{};  // of a type that the tables do not give
+    // By struct, found as literals need them.
+    std::map<names::SymbolId, std::vector<names::SymbolId>> defaulted_{};
 
     // Of the graph in hand.
     names::ModuleId module_{};

@@ -91,6 +91,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .mistyped_lengths = {},
                     .failed_length = {},
                     .said_cycles = {}};
+    // Who reads the finished tables cannot intern, and may have to name a type that they leave
+    // open.
+    static_cast<void>(context.result.types.of(TypeKind::handed_off));
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());
     for (const names::ParsedModule& parsed : package.modules) {

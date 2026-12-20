@@ -91,6 +91,8 @@ gtest_discover_tests(flow_builder_test PROPERTIES TIMEOUT 60)
 nex_add_analysis_test(flow_lower_test flow_lower_test.cpp)
 # The lowering of conditions, if, for and code that cannot run: golden graphs and path traces.
 nex_add_analysis_test(flow_control_test flow_control_test.cpp)
+# The lowering of struct, array and case literals, field defaults and views of static data.
+nex_add_analysis_test(flow_aggregate_test flow_aggregate_test.cpp)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for

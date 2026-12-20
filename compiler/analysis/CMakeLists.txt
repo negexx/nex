@@ -17,6 +17,7 @@ add_library(nex_analysis STATIC
     flow/dominators.cpp
     flow/facts.cpp
     flow/lower.cpp
+    flow/lower_aggregates.cpp
     flow/lower_control.cpp
     flow/lower_values.cpp
     flow/modes.cpp
