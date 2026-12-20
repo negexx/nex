@@ -53,8 +53,10 @@ public:
     // and emits nothing. The regions of the statement must be closed.
     void end_statement(Span span);
 
-    // A rejoining fork of the current statement branches from the current block. Only its
-    // terminator may still be added to that block.
+    // A rejoining fork of the current statement starts: until the region closes, what the statement
+    // makes is begun in the current block. That is the block where the fork branches, or one before
+    // it that all of the fork passes, as where the first operand of `&&` forks itself. No item may
+    // be begun there with begin afterwards.
     void open_region();
     // The arms are done, and what they began with begin has ended.
     void close_region();

@@ -602,6 +602,51 @@ TEST(FlowBuilder, ANestedRegionHoistsIntoTheOutermostFork) {
     EXPECT_EQ(made.problems(), std::vector<std::string>{});
 }
 
+// As (x && y) && make(): the first operand forks, so no block is left where the outer fork alone
+// branches, and its region opens before that operand.
+TEST(FlowBuilder, ARegionMayOpenBeforeTheBranchOfItsFirstOperand) {
+    Scaffold made;
+    GraphBuilder& builder = made.builder;
+    builder.switch_to(made.block());
+    builder.begin_statement();
+    builder.open_region();
+    const TempId x = made.copy();
+    builder.open_region();
+    const BlockId test_y = made.block();
+    const BlockId on_false = made.block();
+    made.branch(x, test_y, on_false);
+    builder.switch_to(test_y);
+    const TempId y = made.copy();
+    const BlockId test_made = made.block();
+    made.branch(y, test_made, on_false);
+    builder.close_region();
+    builder.switch_to(test_made);
+    made.owned();
+    made.jump(on_false);
+    builder.switch_to(on_false);
+    builder.close_region();
+    builder.end_statement(kSpan);
+    builder.exit(kSpan);
+
+    EXPECT_EQ(made.text(), "fn ?\n"
+                           "b0:\n"
+                           "  %1: bool = const true\n"
+                           "  begin %3\n"
+                           "  branch %1 -> b1, b2\n"
+                           "b1:\n"
+                           "  %2: bool = const true\n"
+                           "  branch %2 -> b3, b2\n"
+                           "b2:\n"
+                           "  end-scope %3\n"
+                           "  jump c1\n"
+                           "b3:\n"
+                           "  %3: bool = const true\n"
+                           "  jump b2\n"
+                           "c1:\n"
+                           "  return\n");
+    EXPECT_EQ(made.problems(), std::vector<std::string>{});
+}
+
 TEST(FlowBuilder, ASecondRegionOfAStatementHoistsIntoItsOwnFork) {
     Scaffold made;
     GraphBuilder& builder = made.builder;
