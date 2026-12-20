@@ -49,7 +49,7 @@ Instances are listed by a separate step after checking, over what the checker re
 - Array lengths and `comptime assert` conditions that slice 5 could not evaluate are now evaluated and reported.
 - The [known gaps](../decisions/0012-type-checking.md#consequences) of slice 5 that come from handed-off types are rejected.
 
-## Constraints
+## Type constraints
 
 A constraint is `Copy`, `Ordered` or an interface. A name of anything else in a constraint, conformance or `impl` position is NX0401. A type parameter satisfies exactly the constraints that it declares.
 
