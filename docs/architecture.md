@@ -56,7 +56,7 @@ The [language documentation](language/README.md) is maintained directly in Markd
 
 ### Planned safety analysis
 
-The control-flow graph gives the fact that each branch edge on an integer comparison implies; nothing keeps, joins or discards facts yet. Planned: ownership analysis invalidates facts about changed values. The checker will record each operation's required condition, source range and reason for proving it or retaining a runtime check. `nex_lower` will consume those decisions and preserve the original trap path whenever a proof is missing.
+The control-flow graph gives the fact that each branch edge on a comparison of two integers implies, and none where either operand is a type parameter, handed off or a float; nothing keeps, joins or discards facts yet. Planned: ownership analysis invalidates facts about changed values. The checker will record each operation's required condition, source range and reason for proving it or retaining a runtime check. `nex_lower` will consume those decisions and preserve the original trap path whenever a proof is missing.
 
 For the [checked guarantees and explanation prototype](plans/safety-and-effects.md), analysis must account for implicit cleanup before `nex check` returns. Share the description of cleanup actions between checking and lowering. The checker can then summarize allocation attempts and possible traps without constructing LLVM IR. The driver will render `nex explain` from the same records. The interpreter and native tests check the decisions independently.
 
