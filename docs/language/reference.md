@@ -102,7 +102,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 | `.get` · `.missing_length` | Enum case inferred from a known expected type |
 | `->` · `=>` | Function result type, match arm or proposed expression body |
 | `<T>` · `T: A + B` | Type arguments and intersection of constraints |
-| `=` · `+=` · `-=` | Initialization or assignment and compound update |
+| `=` · `+=` · `-=` · `*=` · `/=` · `%=` | Initialization or assignment and compound update |
 | `+ - * / %` · `== != < <= > >=` | Arithmetic and comparison |
 | `!` · `&&` · two vertical bars | Boolean negation, short-circuit conjunction and disjunction |
 | `..` · `^1` | Half-open range or slice and proposed from-end indexing |
@@ -333,17 +333,17 @@ A bounds check may disappear after a proof of safety. Constructing a fresh packe
 | `if` | The condition, then one branch. The condition of an `else if` is evaluated only when the ones before it are false |
 | `for i in a..b` | `a`, then `b`, once each, before the first pass |
 
-The value of an operand is taken when the operand is evaluated. A later part of the same expression that changes the binding does not change that value.
+An operand whose value is copied or moved takes that value when it is evaluated. A later part of the same expression that changes the binding does not change it. The base of an index or a range is lent, not copied: the element is read, or the view formed, after the index or bounds are evaluated.
 
 The order of an assignment depends on its target.
 
 - A target with an index in it, as in `p[i] = v`, `g[i][j] = v` or `g[i].a = v`: the base, then each index with its bounds check from the left, then the right side, then the write. An index out of range therefore traps before the right side runs.
 - A target with no index, as in `x = v` or `s.a = v`: the right side, then the target. In `make().a = next()`, `next` runs before `make`.
-- A compound assignment, `+=` or `-=`: the target with its checks, then its current value, then the right side, then the operation and the write.
+- A compound assignment, `+=`, `-=`, `*=`, `/=` or `%=`: the target with its checks, then its current value, then the right side, then the operation and the write.
 
 A read of an element or a range lends its base from before the first index or bound until the element or view exists. A write to an element lends its base to edit from before the index is evaluated until the element is written. The base may still be read in that span, as in `p[0] = p[1]`. An index or a right side that edits the base is rejected (NX0204), and one that moves it is rejected (NX0203). No compiler checks these two rules yet.
 
-**Not settled.** A spread lends its source to the literal. No rule says yet what `[..a, change(a)]` holds, so a program must not depend on it.
+**Not settled.** A spread lends its source to the literal. No rule says yet what `[..a, change(a)]` holds, so a program must not depend on it. An index or a bound that edits or moves the base of a read, as in `a[grow(a)]` where `grow` edits `a`, has no rule yet either.
 
 ```nex
 fn bump(edit x: u8) -> u8 {
