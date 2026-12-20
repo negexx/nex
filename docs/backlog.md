@@ -2,7 +2,7 @@
 
 **18 December 2026** · [Roadmap](roadmap.md) · [Slice tracker](#slice-tracker) · [Evidence rules](#evidence-rules) · [Migration gap register](#migration-gap-register)
 
-Slice 4 is merged. Its refactor is a separate proposal. Slice 5 is active. The numbered tracker preserves the delivery plan and its history. The evidence checklists below track new work independently so completed slices stay closed and active work keeps its approved scope.
+Slice 4 is merged. Its refactor is a separate proposal. Slices 0 to 5 are merged, and slices 6 and 7 are being built. The numbered tracker preserves the delivery plan and its history. The evidence checklists below track new work independently so completed slices stay closed and active work keeps its approved scope.
 
 ## Draft 0.2 review follow-up · 13 December 2026
 

@@ -56,6 +56,7 @@ F1, F8 and F11 were flagged for the owner.
 | `?` that cannot propagate | On an open operand, the checker accepts `?` in a function that neither throws nor returns a `Result`. With no `$ret` the error edge leaves without a write. In a function that returns another type it writes `.err` to `$ret` as written |
 | `static` | A view of an array literal of literals has no owner. Number (negated too), string and `bool` literals count, with parentheses around them, and so do nested array literals of these. Named constants, cases and spreads do not |
 | Dependencies | `uses:` also lists a constant named only in a local `const` initializer or a `comptime assert` |
+| The spec's third example | It writes `copy path` for the `str` parameter of `File.open`. The graph has `borrow read path`, as the spec's own [Values](../specs/2026-12-20-slice-7-control-flow.md#the-graph) rule gives for a value that holds a view |
 
 ### 4. The verifier
 
@@ -73,6 +74,8 @@ For slice 8, ownership:
 - A binding of a whole non-`Copy` scrutinee that is a place lowers to `borrow read` and then `move` of the loan temporary. `?` and `catch` on a place such as `s.r` with a payload that is not `Copy` do the same. The reference calls a scrutinee not a transfer site, and NX0210 speaks of payloads only. Slice 8 needs a rule, and a `move` of a loan temporary means moving what was borrowed.
 - A bare binding in parentheses is moved even where the parentheses are the base of a member or an index: `(p).len` moves a non-`Copy` `p`, and `(s).a = 1` moves `s` and writes into the temporary. The lowering follows the reference's table of [transfer sites](../language/reference.md#implicit-transfer-sites), which lists `(packet)`. The sentence there that parentheses pass their position through reads the other way.
 - A spread is a loan on its source, and the elements are copied when the array is built. No rule says what `[..a, change(a)]` holds.
+- A view of a named constant array, as in `let v: View<u8> = TABLE`, is a view of a statement temporary: `const TABLE`, then `view read`, and the temporary ends at the end of the statement. Slice 8 would reject a later use of `v` unless it is told that such a view outlives the statement.
+- The checker accepts a `ViewMut` formed from a range of a `View`, or of a subview of an owner, which the reference rejects (NX0207). The graph has a `subview` of type `ViewMut<T>` whose base has type `View<T>`.
 - The reference gives no rule or code for an index or a bound that edits or moves the base of a *read*, and no corpus case records one. The indexed *write* has its two codes.
 
 For slice 6, what the checker accepts today:
