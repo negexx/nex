@@ -2,6 +2,8 @@
 // with their members and cases, the functions, the constraints and the attributes.
 #pragma once
 
+#include "frontend/syntax.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -16,7 +18,9 @@ enum class BuiltinHome : std::uint8_t { prelude, std_fs, hidden };
 // and an error is empty when the member does not throw. The element is that of an Option or a View
 // result, and empty for any other. The parameters are the types in the order written. In the
 // element and the parameters, "T" is the element type of the receiver, and "E" the error type of
-// the Result before it.
+// the Result before it. The receiver is none for a field and static_fn for a static method, and
+// modes holds one access mode for each parameter, both as the reference's described signatures
+// give them.
 struct BuiltinMember {
     std::string_view name;
     bool method{};
@@ -25,6 +29,8 @@ struct BuiltinMember {
     std::string_view error;
     std::string_view element;
     std::span<const std::string_view> params;
+    Receiver receiver{};
+    std::span<const AccessMode> modes;
 };
 
 struct BuiltinType {

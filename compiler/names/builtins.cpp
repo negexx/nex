@@ -19,6 +19,12 @@ constexpr std::array<std::string_view, 1> kStr{"str"};
 constexpr std::array<std::string_view, 1> kUsize{"usize"};
 constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
 
+constexpr std::array<AccessMode, 1> kRead{AccessMode::read};
+constexpr std::array<AccessMode, 1> kTake{AccessMode::take};
+constexpr std::array<AccessMode, 2> kReadRead{AccessMode::read, AccessMode::read};
+
+using Modes = std::span<const AccessMode>;
+
 [[nodiscard]] constexpr BuiltinMember field(std::string_view name,
                                             std::string_view result) noexcept {
     return BuiltinMember{.name = name,
@@ -27,11 +33,14 @@ constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
                          .result = result,
                          .error = {},
                          .element = {},
-                         .params = {}};
+                         .params = {},
+                         .receiver = Receiver::none,
+                         .modes = {}};
 }
 
 [[nodiscard]] constexpr BuiltinMember method(std::string_view name, std::string_view result,
-                                             Params params = {},
+                                             Receiver receiver, Params params = {},
+                                             Modes modes = {},
                                              std::string_view error = {}) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
@@ -39,24 +48,28 @@ constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
                          .result = result,
                          .error = error,
                          .element = {},
-                         .params = params};
+                         .params = params,
+                         .receiver = receiver,
+                         .modes = modes};
 }
 
-// A method whose result has an element: an Option or a View.
+// A method whose result has an element: an Option or a View. It reads its receiver.
 [[nodiscard]] constexpr BuiltinMember method_of(std::string_view name, std::string_view result,
-                                                std::string_view element,
-                                                Params params = {}) noexcept {
+                                                std::string_view element, Params params = {},
+                                                Modes modes = {}) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = false,
                          .result = result,
                          .error = {},
                          .element = element,
-                         .params = params};
+                         .params = params,
+                         .receiver = Receiver::read,
+                         .modes = modes};
 }
 
 [[nodiscard]] constexpr BuiltinMember static_method(std::string_view name, std::string_view result,
-                                                    Params params,
+                                                    Params params, Modes modes,
                                                     std::string_view error) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
@@ -64,32 +77,36 @@ constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
                          .result = result,
                          .error = error,
                          .element = {},
-                         .params = params};
+                         .params = params,
+                         .receiver = Receiver::static_fn,
+                         .modes = modes};
 }
 
 constexpr std::array kStrMembers{field("len", "usize"), method_of("bytes", "View", "u8")};
 
 // The members of View<T>, which the array type has too.
-constexpr std::array kViewMembers{field("len", "usize"), method_of("get", "Option", "T", kUsize)};
+constexpr std::array kViewMembers{field("len", "usize"),
+                                  method_of("get", "Option", "T", kUsize, kRead)};
 
 constexpr std::array kViewMutMembers{field("len", "usize")};
 
 constexpr std::array kBufferMembers{
     field("len", "usize"),
-    method_of("get", "Option", "T", kUsize),
-    method("clear", "void"),
-    method("try_reserve", "void", kUsize, "AllocError"),
-    method("push_reserved", "void", kElement),
-    method("try_push", "void", kElement, "AllocError"),
+    method_of("get", "Option", "T", kUsize, kRead),
+    method("clear", "void", Receiver::edit),
+    method("try_reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
+    method("push_reserved", "void", Receiver::edit, kElement, kTake),
+    method("try_push", "void", Receiver::edit, kElement, kTake, "AllocError"),
 };
 
 constexpr std::array kFileMembers{
-    static_method("open", "File", kStr, "IoError"),
-    method("close", "void", {}, "IoError"),
+    static_method("open", "File", kStr, kRead, "IoError"),
+    method("close", "void", Receiver::take, {}, {}, "IoError"),
 };
 
-constexpr std::array kExpectMembers{method("error", "void", kResultAndError),
-                                    method("equal", "void")};
+constexpr std::array kExpectMembers{
+    method("error", "void", Receiver::read, kResultAndError, kReadRead),
+    method("equal", "void", Receiver::read)};
 
 constexpr std::array<std::string_view, 2> kOptionCases{"some", "none"};
 constexpr std::array<std::string_view, 2> kResultCases{"ok", "err"};
