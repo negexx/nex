@@ -35,7 +35,8 @@ constexpr std::string_view kTestContext{"expect"};
     return tables;
 }
 
-[[nodiscard]] std::optional<SymbolId> find_name(const NameTable& table, std::string_view name) {
+template <typename Table>
+[[nodiscard]] std::optional<SymbolId> find_name(const Table& table, std::string_view name) {
     const auto found = table.find(name);
     if (found == table.end()) {
         return std::nullopt;
@@ -274,8 +275,13 @@ std::optional<SymbolId> module_binding(const Context& context, ModuleId module,
 }
 
 std::optional<SymbolId> bind_module_name(Context& context, ModuleId module, SymbolId symbol_id) {
+    const std::optional<Span> declared = symbol(context.result, symbol_id).name_span;
+    if (!declared) {
+        return std::nullopt;  // only what a source declares binds a name of its module
+    }
+    // The key views the source and not the name of the symbol, which moves as the symbols grow.
     const auto [at, added] = tables_of(context).module_names[module.index].try_emplace(
-        symbol(context.result, symbol_id).name, symbol_id);
+        spelling(context, *declared), symbol_id);
     if (!added) {
         return at->second;
     }

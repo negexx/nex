@@ -45,6 +45,10 @@ struct DeclarationKey {
 // One namespace.
 using NameTable = std::map<std::string, SymbolId, std::less<>>;
 
+// The namespace of a module, keyed by views of the source, which outlives the tables, so that no
+// name is copied for it.
+using ModuleNames = std::map<std::string_view, SymbolId>;
+
 // A written type of a module.
 struct WrittenType {
     ModuleId module;
@@ -68,7 +72,7 @@ using ModulePaths = std::set<std::string, std::less<>>;
 
 struct Tables {
     std::map<DeclarationKey, SymbolId> declarations;
-    std::vector<NameTable> module_names;  // by ModuleId::index
+    std::vector<ModuleNames> module_names;  // by ModuleId::index
     std::map<SymbolId, NameTable> member_names;
     NameTable prelude_names;  // prelude types, constraints and functions
     NameTable builtin_names;  // every built-in type, hidden ones included

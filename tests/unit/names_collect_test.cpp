@@ -504,3 +504,29 @@ TEST(NamesCollect, TheRetainedTypeAndTheEdgesOfADuplicateAreUnchanged) {
                                             "pub const x = 1\n"}});
     EXPECT_EQ(imports.resolution.edges.size(), 3U);
 }
+
+// A module's names are looked up after the symbols have moved many times as they grew, so every one
+// is still found: names that a string holds in itself, and names that it allocates.
+TEST(NamesCollect, EveryModuleNameIsFoundAfterTheSymbolsHaveMoved) {
+    constexpr std::size_t kPairs = 500;
+    constexpr std::string_view kLong{"a_name_too_long_to_be_held_in_the_string_itself_"};
+    std::string text;
+    std::vector<std::string> names;
+    for (std::size_t index = 0; index < kPairs; ++index) {
+        names.push_back(std::format("s{}", index));
+        names.push_back(std::format("{}{}", kLong, index));
+    }
+    for (const std::string& name : names) {
+        text += std::format("const {}: u8 = 1\n", name);
+    }
+    text += std::format("const s0: u8 = 2\nconst {}0: u8 = 2\n", kLong);
+    const Checked checked = check_one(text);
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", (2 * kPairs) + 1),
+                                              duplicate("main", (2 * kPairs) + 2)}));
+
+    const detail::Context context = collected(checked);
+    const nex::names::ModuleId module{.index = 0};
+    for (const std::string& name : names) {
+        EXPECT_EQ(symbol_of(context, detail::module_binding(context, module, name)).name, name);
+    }
+}
