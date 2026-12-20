@@ -56,6 +56,13 @@ namespace {
     std::unreachable();
 }
 
+// Whether the temporary is known to hold an integer. A type parameter or a type that was handed off
+// is not known to.
+[[nodiscard]] bool is_integer_type(const Graph& graph, const TypeTable& types, TempId temp) {
+    const TypeKind kind = types.get(graph.temps[temp.index].type).kind;
+    return analysis::detail::is_integer(kind) || kind == TypeKind::untyped_integer;
+}
+
 }  // namespace
 
 std::optional<Fact> fact_of(const Graph& graph, const TypeTable& types, BlockId block, Edge edge) {
@@ -70,9 +77,8 @@ std::optional<Fact> fact_of(const Graph& graph, const TypeTable& types, BlockId 
             continue;
         }
         const std::optional<Relation> relation = relation_of(binary->op);
-        const TypeKind kind = types.get(graph.temps[binary->lhs.index].type).kind;
-        if (!relation ||
-            (!analysis::detail::is_integer(kind) && kind != TypeKind::untyped_integer)) {
+        if (!relation || !is_integer_type(graph, types, binary->lhs) ||
+            !is_integer_type(graph, types, binary->rhs)) {
             return std::nullopt;
         }
         return Fact{.left = binary->lhs,

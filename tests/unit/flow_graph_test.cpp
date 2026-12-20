@@ -63,10 +63,10 @@ using nex::analysis::flow::Unreachable;
 using nex::analysis::flow::Wrap;
 
 // b0 makes %3 from %1 op %2 and branches on it to b1 and b2.
-[[nodiscard]] Graph comparison(TypeTable& types, BinaryOp op, TypeKind operands) {
+[[nodiscard]] Graph comparison(TypeTable& types, BinaryOp op, TypeKind left, TypeKind right) {
     Draft draft;
-    const TempId lhs = draft.add_temp(types.of(operands), false);
-    const TempId rhs = draft.add_temp(types.of(operands), false);
+    const TempId lhs = draft.add_temp(types.of(left), false);
+    const TempId rhs = draft.add_temp(types.of(right), false);
     const TempId condition = draft.add_temp(types.of(TypeKind::boolean), false);
     const BlockId head = draft.add_block();
     const BlockId yes = draft.add_block();
@@ -74,6 +74,11 @@ using nex::analysis::flow::Wrap;
     draft.emit(head, BinaryInstr{.result = condition, .op = op, .lhs = lhs, .rhs = rhs});
     draft.end(head, Branch{.condition = condition, .on_true = yes, .on_false = no});
     return draft.take();
+}
+
+// Both operands of one kind.
+[[nodiscard]] Graph comparison(TypeTable& types, BinaryOp op, TypeKind operands) {
+    return comparison(types, op, operands, operands);
 }
 
 TEST(FlowGraph, FactsOfEachComparison) {
@@ -156,6 +161,22 @@ TEST(FlowGraph, NoFactsForFloatsBoolsOrNonComparisons) {
         const BlockId block = draft.add_block();
         draft.end(block, ReturnTerminator{});
         expect_no_facts(draft.take(), types, block);
+    }
+}
+
+// A fact orders two integers. Where one operand is a type parameter or is handed off, the order of
+// the pair is not known, whichever side it stands on.
+TEST(FlowGraph, NoFactUnlessBothOperandsAreIntegers) {
+    const BlockId head{.index = 0};
+    for (const TypeKind open : {TypeKind::handed_off, TypeKind::error, TypeKind::f64}) {
+        for (const BinaryOp op : {BinaryOp::equal, BinaryOp::less, BinaryOp::greater_equal}) {
+            SCOPED_TRACE(testing::Message()
+                         << "open " << static_cast<int>(open) << ", op " << static_cast<int>(op));
+            TypeTable left_only;
+            expect_no_facts(comparison(left_only, op, TypeKind::i64, open), left_only, head);
+            TypeTable right_only;
+            expect_no_facts(comparison(right_only, op, open, TypeKind::i64), right_only, head);
+        }
     }
 }
 

@@ -151,6 +151,29 @@ TEST(FlowControl, ConditionsKeepTheirFacts) {
               "uses: none\n");
 }
 
+// A fact needs two integers (spec, Guard facts). x is a type parameter, so neither order of the
+// pair gives one.
+TEST(FlowControl, ABranchOnAnIntegerAndATypeParameterHasNoFacts) {
+    const Lowered made = lowered_main("fn below<T>(x: T) -> bool {\n"
+                                      "    if 1 < x {\n"
+                                      "        return true\n"
+                                      "    }\n"
+                                      "    return false\n"
+                                      "}\n"
+                                      "fn above<T>(x: T) -> bool {\n"
+                                      "    if x > 1 {\n"
+                                      "        return true\n"
+                                      "    }\n"
+                                      "    return false\n"
+                                      "}\n");
+    EXPECT_EQ(block_lines(printed(made, "below")).at("b0"),
+              (std::vector<std::string>{"%1: i64 = const 1", "%2: T = borrow read x",
+                                        "%3: bool = lt %1, %2", "branch %3 -> b1, b2"}));
+    EXPECT_EQ(block_lines(printed(made, "above")).at("b0"),
+              (std::vector<std::string>{"%1: T = borrow read x", "%2: i64 = const 1",
+                                        "%3: bool = gt %1, %2", "branch %3 -> b1, b2"}));
+}
+
 TEST(FlowControl, OrAndNotOnlyChooseTheTargets) {
     const Lowered made = lowered_calls("fn f(a: bool, b: bool) {\n"
                                        "    if !(a || !b) {\n"
