@@ -21,7 +21,7 @@ The order follows the [cppreference language index](https://cppreference.com/cpp
 | [Definitions and uniqueness](#definitions-and-uniqueness) | The Nex counterpart to the one-definition rule |
 | [Name lookup](#name-lookup) | Modules, methods and receiver permissions |
 | [Qualified](#qualified-lookup) · [Unqualified](#unqualified-lookup) · [Argument-dependent lookup](#argument-dependent-lookup) | How the compiler chooses a declaration |
-| [As-if rule](#as-if-rule) | Observable behavior, evaluation order and optimization |
+| [As-if rule](#as-if-rule) · [Evaluation order](#evaluation-order) | Observable behavior, evaluation order and optimization |
 | [Undefined behavior](#undefined-behavior) | Rejection, recoverable failure, traps and foreign obligations |
 | [Memory](#memory) · [Multithreading](#multithreading) | Allocation, aliasing and thread transfer |
 | [Character sets and encodings](#character-sets-and-encodings) | UTF-8, bytes and source locations |
@@ -315,6 +315,63 @@ send(connect()?, read_message()?)?
 Evaluate arguments and field initializers from left to right. If `connect` fails, skip `read_message`. If the second call fails, release the acquired connection before propagating. Enter `send` only when both operands succeed. Boolean conjunction and disjunction short-circuit.
 
 A bounds check may disappear after a proof of safety. Constructing a fresh packet into its result storage avoids a separate temporary. Returning a named packet can still require relocation. Verify physical costs in generated code.
+
+### Evaluation order
+
+**Draft.** These rules fix what an accepted program may observe: which calls run, in what order, and which trap or failure comes first. A part of an expression that is evaluated is evaluated once.
+
+| Form | Order |
+|---|---|
+| Call | The receiver, then the arguments from left to right, each one completely before the next. The call starts after the last one. A `take` argument moves its binding when it is evaluated, not when the call starts |
+| Case and array literal | The payload values or elements from left to right. A spread is evaluated in its place among the elements |
+| Struct literal | The fields written, in the order written, then the defaults of the omitted fields in the order the struct declares them |
+| Binary operator | The left operand, then the right operand, then the operation. `&&` and the other short-circuit operator evaluate the right operand only when the left one does not decide the result |
+| Index `v[i]` | `v`, then `i`, then the bounds check, then the element |
+| Range `v[a..b]` | `v`, then `a`, then `b`, then the range check. A from-end bound is counted from the length of `v` after both bounds are evaluated |
+| `match` | The scrutinee, once. The arms are tried in the order written, and only the first one that matches runs |
+| `?` and `catch` | The operand first. On `.err`, `?` leaves at once and nothing after it is evaluated, and `catch` evaluates its fallback or block, only then |
+| `if` | The condition, then one branch. The condition of an `else if` is evaluated only when the ones before it are false |
+| `for i in a..b` | `a`, then `b`, once each, before the first pass |
+
+The value of an operand is taken when the operand is evaluated. A later part of the same expression that changes the binding does not change that value.
+
+The order of an assignment depends on its target.
+
+- A target with an index in it, as in `p[i] = v`, `g[i][j] = v` or `g[i].a = v`: the base, then each index with its bounds check from the left, then the right side, then the write. An index out of range therefore traps before the right side runs.
+- A target with no index, as in `x = v` or `s.a = v`: the right side, then the target. In `make().a = next()`, `next` runs before `make`.
+- A compound assignment, `+=` or `-=`: the target with its checks, then its current value, then the right side, then the operation and the write.
+
+A read of an element or a range lends its base from before the first index or bound until the element or view exists. A write to an element lends its base to edit from before the index is evaluated until the element is written. The base may still be read in that span, as in `p[0] = p[1]`. An index or a right side that edits the base is rejected (NX0204), and one that moves it is rejected (NX0203). No compiler checks these two rules yet.
+
+**Not settled.** A spread lends its source to the literal. No rule says yet what `[..a, change(a)]` holds, so a program must not depend on it.
+
+```nex
+fn bump(edit x: u8) -> u8 {
+    x = 10
+    return 1
+}
+
+fn order(edit p: Buffer<u8>) -> u8 {
+    var x: u8 = 1
+    let sum = x + bump(x)        // 2: the left operand is read before the call
+    x = 1
+    x += bump(x)                 // x is 2: the current value is read before the right side
+    p[0] = p[1]                  // accepted: p may be read while it is lent to the write
+    p[p.len - 1] = sum
+    return x
+}
+```
+
+```text
+fn clear_and_byte(edit packet: Buffer<u8>) -> u8 {
+    packet.clear()
+    return 0
+}
+
+fn store_first(edit p: Buffer<u8>) {
+    p[0] = clear_and_byte(p)     // rejected (NX0204): the right side edits p while p is lent to the write
+}
+```
 
 ## Undefined behavior
 

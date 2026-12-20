@@ -1,0 +1,98 @@
+# 0015 · Control-flow form
+
+**Proposed** · 20 December 2026 · Slice 7, control-flow form. Nothing here binds the project until the owner accepts it.
+
+This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not finished: calls of built-in methods have no access modes yet, and `clang-tidy` and the MSVC build have not run on it. There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+
+## Context
+
+`nex check` types a program but has no model of the order in which it runs. Slice 8 (ownership), the bounds proofs of the [safety plan](../plans/safety-and-effects.md) and slice 9 (cleanup and lowering) all need one.
+
+| Option | Trade-off |
+|---|---|
+| 1. A graph over places and numbered temporaries | One order for ownership, proofs, cleanup and lowering. The most code in this slice |
+| 2. Ownership events that point back into the syntax tree | Smaller, but slice 9 would walk the syntax again and the two walks would have to agree |
+| 3. Slice 9's typed IR, built now | One form only, but it needs concrete types, traps and cleanup, and it puts lowering before checking |
+
+The project owner chose option 1 on 20 December 2026.
+
+## Decision
+
+### 1. One graph for each body
+
+There is one graph for each function and method with a body (a generic one once, not per instance), each `test` block and each struct field default. The code is in `compiler/analysis/flow/` (namespace `nex::analysis::flow`), part of `nex_analysis`. It lowers, verifies and prints. It reads the syntax trees, the finished resolution (through `names::Queries`) and the side tables of a package with no error diagnostic, and it types nothing again. The [evaluation order](../language/reference.md#evaluation-order) of the reference is what it implements. The later slices read the graph and do not walk the syntax tree again to find an order.
+
+A graph holds locals, temporaries and blocks of instructions, each block with one terminator. A *place* is a local or a temporary with field, element and payload projections. An instruction that reads a place says how: `copy`, `move`, `transfer?`, `borrow read`, `borrow edit`, `view read`, `view edit` or `access?`. What the type tables do not give is marked with `?` and is never guessed, with the one exception under [open points](#open-points). `begin` and `end-scope` mark storage, and **`end-scope` never means destroy**. An early exit jumps into a shared chain of scope ends. A branch on an integer comparison has a fact on each edge, computed from the graph and not stored. Every block, instruction, terminator, local and temporary has a source span.
+
+### 2. Decisions taken in the plan
+
+| # | Decision, as built |
+|---|---|
+| F1 | `Analysis` gained three things the lowering needs: the `match` arms that no value reaches, the declared type of `self` and of a field, and the type of the value a function returns (`Result<T, E>` with `throws`). The spec named only the first |
+| F2 | `$ret` exists for a function that returns a value or throws, and for a field default. A `test` block and a `void` function that does not throw have none |
+| F3 | Markers are for `let`, `var`, pattern bindings, `catch` captures, the `for` binding, `take` parameters and a `take` receiver, owned temporaries and join locals. `read` and `edit` parameters and receivers, the hidden loop counter and `$ret` have none. An owned temporary is begun just before the instruction that defines it, unless F5 moves it |
+| F4 | A temporary and a join local live to the end of their statement and end in reverse order of creation. An `if`, `for` or `match` statement includes its header. An expression body and a field default are one statement each. An expression body ends its temporaries in the exit chain, a field default before its jump |
+| F5 | Amended while building. While a `&&`, short-circuit disjunction, `match` or `catch` region of a statement is open, an item with statement lifetime made inside it is begun in the block where the outermost open region branched. One made after the region has closed is begun where it is defined. `?` does not rejoin, so it opens no region. The plan's wording also moved later items, which the verifier's scope rule rejects for a valid program |
+| F6 | Every exit, the normal end included, jumps to the chain block of the innermost open item. A chain block ends one item and jumps to its parent's. The chain of nothing is the one block with `return`. Chain blocks are made on demand |
+| F7 | A read site copies a value that is known to be `Copy` and holds no view, and borrows any other place. "Holds a view" means `View`, `ViewMut`, `str`, or an `Option`, `Result` or array of one. A temporary at a transfer site is used as it is, and consumed |
+| F8 | `print` and `assert` take their arguments at a read site |
+| F9 | The `expect` of `expect.equal` and `expect.error` is no operand |
+| F10 | Until the built-in table gives receiver and parameter modes, a call of a built-in method has a known callee and `access?` operands. `.len` is the `len` instruction |
+| F11 | `Copy` has three answers, yes, no and open, computed in `flow/modes.cpp`. It mirrors the private rule of the type checker, which counts unknown as `Copy` |
+| F12 | A local `const` and a `comptime assert` lower to nothing. A use of the name is `const <name>` |
+| F13 | A fact comes from the instruction that defines the condition in the branch's own block. A condition defined elsewhere has no fact |
+
+F1, F8 and F11 were flagged for the owner.
+
+### 3. Decisions taken while building
+
+| Subject | Decision |
+|---|---|
+| Owned temporary scrutinee | A `match` moves it into a hidden local of statement lifetime, and the arms test and bind through that local. Without it, an arm that binds the whole value would consume a temporary that its sibling arms use |
+| Forming a `ViewMut` | A range of type `ViewMut<T>`, or a place converted to one, borrows the base to edit, although nothing is written |
+| Case tests | A test is by name, because a built-in case has no symbol, and it is never marked `?` |
+| `test` blocks | `fail-test` takes the error value, whose type it keeps, and the graph keeps the string that names the test |
+| Operand with no value | A member or path read through a type parameter, or a `void` call beside an operand of open type, is defined by its own instruction, `%n: ? = value? <source>`, which the verifier rejects once types are resolved |
+| `?` that cannot propagate | On an open operand, the checker accepts `?` in a function that neither throws nor returns a `Result`. With no `$ret` the error edge leaves without a write. In a function that returns another type it writes `.err` to `$ret` as written |
+| `static` | A view of an array literal of literals has no owner. Number (negated too), string and `bool` literals count, with parentheses around them, and so do nested array literals of these. Named constants, cases and spreads do not |
+| Dependencies | `uses:` also lists a constant named only in a local `const` initializer or a `comptime assert` |
+
+### 4. The verifier
+
+It checks six rules: one entry, one terminator in each block and targets that exist; one definition for each temporary, which dominates every use; `begin` and `end-scope` that nest; at most one consuming instruction for an owned temporary, and a payload move only behind the test for its case; a span on every node; and, in *resolved* mode, no `?` mark. Rules 2 to 4 apply to reached blocks. It does not check that a local is written before it is read. A graph that fails is an internal error of the compiler, status 70, not a diagnostic. The driver verifies in *built* mode, which allows the marks.
+
+### 5. The printed form
+
+`nex check --emit=cfg` prints every graph of a package that has no error, in module path order and then source order. The text is for people and is **not a stable format**, so nothing may parse it. It cannot be used with `--json`. After each graph, `work:` gives the syntax nodes lowered, blocks, instructions and temporaries, and `uses:` the functions, field defaults and constants that the graph refers to, for [INC1](../backlog.md#incremental-checking). Graphs are built only for `--emit=cfg` and in tests. Slice 8 turns them on for every check.
+
+## Open points
+
+For slice 8, ownership:
+
+- A payload can be moved twice and pass rule 4. So can a temporary that is defined outside a loop and consumed by one instruction inside it, and a use that dominates the consumption and is reached again by a back edge.
+- A binding of a whole non-`Copy` scrutinee that is a place lowers to `borrow read` and then `move` of the loan temporary. `?` and `catch` on a place such as `s.r` with a payload that is not `Copy` do the same. The reference calls a scrutinee not a transfer site, and NX0210 speaks of payloads only. Slice 8 needs a rule, and a `move` of a loan temporary means moving what was borrowed.
+- A bare binding in parentheses is moved even where the parentheses are the base of a member or an index: `(p).len` moves a non-`Copy` `p`, and `(s).a = 1` moves `s` and writes into the temporary. The lowering follows the reference's table of [transfer sites](../language/reference.md#implicit-transfer-sites), which lists `(packet)`. The sentence there that parentheses pass their position through reads the other way.
+- A spread is a loan on its source, and the elements are copied when the array is built. No rule says what `[..a, change(a)]` holds.
+- The reference gives no rule or code for an index or a bound that edits or moves the base of a *read*, and no corpus case records one. The indexed *write* has its two codes.
+- Where the length of an element, as in `p[i].len`, is itself an `edit` or open operand, `p` is borrowed to edit or `access?`, although it is only read.
+
+For slice 6, what the checker accepts today:
+
+- A `void` argument or part gives no operand, so a call or aggregate can have fewer operands than parameters, `let x = nothing()` never writes `x`, and `T.x = nothing()` stores nothing. A `void` `match` arm or `catch` fallback beside a value of open type leaves the join local unwritten on that path.
+- A `void` operand beside an operand of open type, as in `x == nothing()`, and the same in an index, a loop bound or a compound assignment.
+- `?` on an open operand in a function that cannot propagate the error.
+- A member of a function name, `one.x`, which lowers as `value? one.x`.
+- `T.x.go()` without parentheses lowers as `call? go()`: `T.x` is neither written nor marked.
+
+Limits:
+
+- A type parameter declared `Copy` counts as holding no view, so a read of it prints `copy` although the argument may be a `str` or a `View`. This is a guess, which the spec otherwise rules out. The owner should decide it.
+- "Holds a view" does not look into struct fields or `Buffer` elements. No access changes, because neither a struct nor a `Buffer` is `Copy`.
+- The `Copy` rule exists twice, in `flow/modes.cpp` and in the type checker. Slice 6 adds constraints, and one shared rule should follow.
+- `uses:` does not list a constant named only in a type, as the length in `[u8; size]`, or a field default used only in a local `const` initializer. An incremental checker would need both.
+- Two `impl` blocks of one generic type with different arguments print the same graph heading.
+- No test of the driver reaches status 70.
+
+## Consequences
+
+Slice 8 reads graphs. It must resolve every mark with slice 6's results and verify in resolved mode before it analyzes. Slice 9 inserts cleanup only where a value is still held, so a file that `close` consumed is not closed again. A new expression or statement form needs a lowering rule. Facts are only what a branch edge implies; joining and discarding them is for later slices.
