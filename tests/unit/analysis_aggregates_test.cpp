@@ -552,13 +552,12 @@ TEST(AnalysisAggregates, AMissingMemberOfABareTypeName) {
               (std::vector<std::string>{"NX0301", "NX0301"}));
 }
 
-// A constraint that names no interface is left to slice 6.
-TEST(AnalysisAggregates, AConstraintThatIsNoInterfaceIsHandedOff) {
+// A constraint that names no interface is NX0401.
+TEST(AnalysisAggregates, AConstraintThatIsNoInterfaceIsNX0401) {
     const Typed typed =
         type_check({{.path = "main", .text = "struct P { x: u8 }\nfn f<T: P>(x: T) {}\n"}});
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed),
-              (std::vector<HandoffReason>{HandoffReason::unchecked_interface}));
+    EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0401", "main", 2}}));
+    EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
 }
 
 }  // namespace

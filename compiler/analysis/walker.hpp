@@ -601,7 +601,9 @@ private:
     void check_closing_brace(StmtId block);
     void check_field_default(names::ModuleId module, MemberId member, ExprId value);
     void check_test(names::ModuleId module, StmtId body);
-    // Hands off the conformance to an interface that a struct, an enum or an impl declares.
+    // The conformance to an interface that a struct, an enum or an impl declares: NX0604 for Copy
+    // and Ordered, nothing for a name that is no constraint (NX0401 in check_bodies), else handed
+    // off.
     void unchecked(names::ModuleId module, const Path& interface);
 
     // The stack (walker.cpp).
@@ -1335,8 +1337,6 @@ private:
     std::map<std::pair<std::uint32_t, std::uint32_t>, TypeRef> said_;
     TypedParts typed_parts_;             // of typed_as
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
-    // The module and offset of each conformance that is handed off.
-    std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
     // By module and StmtId, of completes_normally.

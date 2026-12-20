@@ -191,3 +191,59 @@ TEST(NamesQueries, AMovedResolutionStillAnswers) {
     moved.reset();
     EXPECT_EQ(answers(checked, copy), before);
 }
+
+// The constraints of a parameter and the signatures of an interface come in the order written. A
+// constraint that is no interface, and a repeated signature, are left out.
+TEST(NamesQueries, ConstraintsAndInterfaceMethodsAreInWrittenOrder) {
+    const Checked checked =
+        names_fixture::check_one("interface I {\n"
+                                 "    fn a()\n"
+                                 "    static fn b()\n"
+                                 "}\n"
+                                 "fn f<T: Ordered + I + Copy, U>(take x: T) {}\n");
+    EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
+    const Queries queries{checked.map, checked.package, checked.resolution};
+    constexpr ModuleId kOnly{.index = 0};
+    const auto names_of = [&checked](const std::vector<SymbolId>& symbols) {
+        std::vector<std::string> names;
+        for (const SymbolId each : symbols) {
+            names.push_back(nex::names::symbol(checked.resolution, each).name);
+        }
+        return names;
+    };
+
+    const std::optional<SymbolId> first =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 0);
+    const std::optional<SymbolId> second =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 1);
+    ASSERT_TRUE(first && second);
+    EXPECT_EQ(names_of(queries.constraints_of(*first)),
+              (std::vector<std::string>{"Ordered", "I", "Copy"}));
+    EXPECT_EQ(names_of(queries.constraints_of(*second)), std::vector<std::string>{});
+
+    const std::optional<SymbolId> interface =
+        queries.declared(kOnly, SymbolKind::interface, nex::InterfaceId{.index = 0});
+    ASSERT_TRUE(interface.has_value());
+    EXPECT_EQ(names_of(queries.interface_methods(*interface)),
+              (std::vector<std::string>{"a", "b"}));
+    // Anything else has neither.
+    EXPECT_TRUE(queries.constraints_of(*interface).empty());
+    EXPECT_TRUE(queries.interface_methods(*first).empty());
+}
+
+TEST(NamesQueries, AConstraintThatIsNoInterfaceIsLeftOut) {
+    const Checked checked = names_fixture::check_one("struct P { x: u8 }\n"
+                                                     "interface I {}\n"
+                                                     "fn f<T: P + I, U: Missing>(take x: T) {}\n");
+    const Queries queries{checked.map, checked.package, checked.resolution};
+    constexpr ModuleId kOnly{.index = 0};
+    const std::optional<SymbolId> first =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 0);
+    const std::optional<SymbolId> second =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 1);
+    ASSERT_TRUE(first && second);
+    const std::vector<SymbolId> found = queries.constraints_of(*first);
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(nex::names::symbol(checked.resolution, found.front()).name, "I");
+    EXPECT_TRUE(queries.constraints_of(*second).empty());  // an unknown name: NX0301
+}

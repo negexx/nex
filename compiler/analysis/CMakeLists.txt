@@ -9,6 +9,7 @@ add_library(nex_analysis STATIC
     calls.cpp
     components.cpp
     constants.cpp
+    constraints.cpp
     context.cpp
     declarations.cpp
     exhaustiveness.cpp

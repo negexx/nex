@@ -3,6 +3,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
@@ -132,6 +133,8 @@ struct Context {
     Written written{};
     // The constants that a report of a cycle of needs has named, by SymbolId: each is said once.
     std::set<std::uint32_t> said_cycles;
+    // The constraints of the generic parameters asked about (constraints.hpp).
+    ConstraintMemo constraints;
 };
 
 // Notes a read of the type of the symbol. A constant that is being typed and has a type already, as

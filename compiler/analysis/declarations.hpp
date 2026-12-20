@@ -46,6 +46,9 @@ struct DeclaredTypes {
     // the name (S6): names holds them apart from the members of the type. A method that takes the
     // name of another member of the type is NX0303 and is not here.
     std::map<std::pair<TypeRef, std::string_view>, names::SymbolId> exact_methods;
+    // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
+    // are not in functions: a call of one is not a call of an implementation.
+    std::map<names::SymbolId, FnTypes> interface_methods;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14

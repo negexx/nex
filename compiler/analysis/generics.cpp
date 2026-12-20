@@ -49,6 +49,39 @@ enum class Rank : std::uint8_t { floats, wide_integers, integers, literal_contex
     return std::nullopt;
 }
 
+// What a function, a method or the method signature of an interface writes: its types, the site of
+// its declaration, and the number of generic parameters of its own.
+struct WrittenFunction {
+    const FnTypes* types;
+    names::SymbolSite site;
+    std::size_t count;
+};
+
+// nullopt for one whose types are not known. A signature of an interface has no body, so its types
+// are kept apart from those of the functions that a call names.
+[[nodiscard]] std::optional<WrittenFunction>
+written_function(const Context& context, const names::Symbol& named, names::SymbolId declared) {
+    const SyntaxTree& declaring = tree(context, *named.module);
+    if (const auto* sig = std::get_if<SigId>(&named.site)) {
+        const auto held = context.declared.interface_methods.find(declared);
+        if (held == context.declared.interface_methods.end()) {
+            return std::nullopt;
+        }
+        return WrittenFunction{
+            .types = &held->second,
+            .site = *sig,
+            .count = declaring.list(declaring.sig(*sig).data.signature.generics).size()};
+    }
+    const std::optional<FnId> fn = declaring_fn(declaring, named);
+    const auto types = fn_types(context, declared);
+    if (!fn || !types) {
+        return std::nullopt;
+    }
+    return WrittenFunction{.types = &types->get(),
+                           .site = *fn,
+                           .count = declaring.list(declaring.fn(*fn).signature.generics).size()};
+}
+
 // The signature that a table holds, or nothing where the declaration has none.
 [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
 held_signature(const std::optional<GenericSignature>& held) {
@@ -180,21 +213,20 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
     std::span<const TypeRef> params;
     TypeRef result{};
     std::optional<names::SymbolId> parent;
-    std::optional<FnId> fn;
+    std::optional<names::SymbolSite> site;  // of the function, where it has generics of its own
     std::size_t count = 0;
     if (is_case) {
         parent = named.parent;
         params = payload_types(context, declared);
         result = declared_type(context, *named.parent).value_or(of(TypeKind::error));
     } else {
-        const SyntaxTree& declaring = tree(context, *named.module);
-        fn = declaring_fn(declaring, named);
-        const auto types = fn_types(context, declared);
-        if (!fn || !types) {
+        const std::optional<WrittenFunction> function = written_function(context, named, declared);
+        if (!function) {
             return found();
         }
-        count = declaring.list(declaring.fn(*fn).signature.generics).size();
-        const FnTypes& written = types->get();
+        site = function->site;
+        count = function->count;
+        const FnTypes& written = *function->types;
         parent = written.owner;
         params = written.params;
         result = written.throws ? result_type(written.result, *written.throws) : written.result;
@@ -214,8 +246,8 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
         signature.owner_count = owner->get().owner_count;
         signature.declared_owner = owner->get().declared_owner;
     }
-    if (fn) {
-        declare_parameters(signature, *named.module, *fn, count);
+    if (site) {
+        declare_parameters(signature, *named.module, *site, count);
     }
 
     classify_parameters(signature, params, result, fixed);

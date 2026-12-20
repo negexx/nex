@@ -467,11 +467,23 @@ void declare_enum(Context& context, ModuleId module, EnumId id, std::vector<Nomi
     nominals.push_back(std::move(nominal));
 }
 
-// The signatures of an interface have no body and are not checked further, but their types are.
+// The signatures of an interface have no body and are not checked further, but their types are, and
+// are kept for the methods that names resolved.
 void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     const SyntaxTree& syntax = tree(context, module);
+    const std::optional<SymbolId> symbol =
+        context.queries.declared(module, SymbolKind::interface, id);
+    const std::vector<SymbolId> methods =
+        symbol ? context.queries.interface_methods(*symbol) : std::vector<SymbolId>{};
+    std::size_t next = 0;  // the methods are in the order of the signatures
     for (const SigId sig : syntax.list(syntax.interface_decl(id).sigs)) {
-        static_cast<void>(signature_types(context, module, syntax.sig(sig).data.signature));
+        FnTypes types = signature_types(context, module, syntax.sig(sig).data.signature);
+        const std::optional<SymbolId> own =
+            context.queries.declared(module, SymbolKind::method, sig);
+        if (own && next < methods.size() && methods[next] == *own) {
+            ++next;
+            context.declared.interface_methods.insert_or_assign(*own, std::move(types));
+        }
     }
 }
 

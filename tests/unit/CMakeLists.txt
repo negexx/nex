@@ -73,6 +73,8 @@ nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 # The recorded type arguments of generic uses (slice 6, task 2).
 nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cpp)
+# Constraint names, the signatures of interfaces and NX0604 (slice 6, task 9).
+nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).

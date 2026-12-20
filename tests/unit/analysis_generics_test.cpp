@@ -343,11 +343,13 @@ TEST(AnalysisGenerics, InterfacesAreHandedOff) {
     expect_handoffs("interface I { fn extra() -> u8 }\n"
                     "enum F: I { one }\n",
                     {HandoffReason::unchecked_interface});
-    // One for an impl whose path names no interface, not two.
-    expect_handoffs("struct Q { x: u8 }\n"
-                    "struct P { x: u8 }\n"
-                    "impl Q for P {}\n",
-                    {HandoffReason::unchecked_interface});
+    // An impl whose path names no interface is NX0401, once, and is not handed off.
+    const Typed none = type_check({{.path = "main",
+                                    .text = "struct Q { x: u8 }\n"
+                                            "struct P { x: u8 }\n"
+                                            "impl Q for P {}\n"}});
+    EXPECT_EQ(reported(none), (std::vector<Reported>{{"NX0401", "main", 3}}));
+    EXPECT_EQ(handoff_reasons(none), std::vector<HandoffReason>{});
 }
 
 TEST(AnalysisGenerics, AGenericParameterIsNoValue) {

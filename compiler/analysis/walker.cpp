@@ -57,17 +57,15 @@ void Walker::check_bodies() {
             check_item(module, syntax_tree.declaration_of(item));
         }
     }
-    // Name resolution leaves a constraint that names no interface to the checker, which has no
-    // rule for it yet. That of a conformance or an impl is recorded with it.
+    // Name resolution leaves a constraint, a conformance or an impl path that names no interface
+    // and no built-in constraint to the checker: NX0401.
     for (const names::DeferredLookup& lookup : context.resolution.get().deferred) {
         if (std::holds_alternative<std::monostate>(lookup.node) &&
-            lookup.reason == names::DeferReason::wrong_kind &&
-            !unchecked_.contains({lookup.module.index, lookup.name.begin})) {
+            lookup.reason == names::DeferReason::wrong_kind) {
             Context& writable = context_;
-            writable.result.handoffs.push_back(
-                Handoff{.module = lookup.module,
-                        .at = lookup.name,
-                        .reason = HandoffReason::unchecked_interface});
+            detail::report(
+                writable, lookup.module, kTypeMismatch, lookup.name,
+                std::format("`{}` is neither an interface nor a constraint", lookup.member));
         }
     }
 }
@@ -107,7 +105,23 @@ void Walker::check_item(ModuleId module, DeclId id) {
 void Walker::unchecked(ModuleId module, const Path& interface) {
     Context& context = context_;
     const Span name = tree(context, module).list(interface.segments).back();
-    unchecked_.emplace(module.index, name.begin);
+    for (const names::NameUse& use : uses_within(context, module, name)) {
+        if (use.kind != names::UseKind::constraint) {
+            continue;
+        }
+        if (std::holds_alternative<names::Deferred>(use.outcome)) {
+            return;  // a name that is no constraint, which check_bodies reports
+        }
+        const auto* resolved = std::get_if<names::Resolved>(&use.outcome);
+        if (resolved != nullptr &&
+            names::symbol(context.resolution, resolved->symbol).kind == SymbolKind::constraint) {
+            // Copy and Ordered hold for the built-in types alone (G6 and the Ordered ruling).
+            detail::report(context, module, kBuiltinConformance, name,
+                           std::format("`{}` cannot be declared for a type",
+                                       names::symbol(context.resolution, resolved->symbol).name));
+            return;
+        }
+    }
     context.result.handoffs.push_back(
         Handoff{.module = module, .at = name, .reason = HandoffReason::unchecked_interface});
 }
