@@ -1,0 +1,8 @@
+//! expect: ok
+//! covers: rule.indexed-write-reads-root
+// Reference: Evaluation order (p may still be read while it is borrowed to edit for the write).
+
+fn f(edit p: Buffer<usize>) {
+    p[0] = p[1]
+    p[0] = p.len
+}

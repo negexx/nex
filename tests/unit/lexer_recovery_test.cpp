@@ -145,8 +145,8 @@ void expect_rule_never_acts(std::string_view label, std::string_view lf_text) {
     expect_rule_never_acts_in(label, crlf_form(lf_text));
 }
 
-// How many files of pass/ the corpus has: 38 programs, nine of them directories.
-constexpr std::size_t kPassFiles = 46;
+// How many files of pass/ the corpus has: 39 programs, nine of them directories.
+constexpr std::size_t kPassFiles = 47;
 
 TEST(LexerRecoveryValid, EveryFileOfThePassCorpusLexesTheSameWithAndWithoutTheRule) {
     const std::filesystem::path pass = nex_test::repo_root() / "tests" / "conformance" / "pass";
