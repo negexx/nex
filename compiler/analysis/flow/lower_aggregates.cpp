@@ -186,14 +186,17 @@ void Lowerer::expression(const ExprFrame& frame, const ArrayLiteral& literal) {
 // An array literal of literals that is viewed where it stands is static data: it has no owner, and
 // none of its elements is evaluated. A ViewMut is formed of a place, so it is never one of these.
 bool Lowerer::static_view(const ExprFrame& frame) {
+    // Only an array literal is static data, so no other expression is asked for its types.
+    const auto* literal =
+        std::get_if<ArrayLiteral>(&tree().expr(without_parentheses(tree(), frame.expr)).data);
+    if (literal == nullptr) {
+        return false;
+    }
     const std::optional<TypeRef> converted = info(frame.expr).converted;
     if (!converted || analysis_.get().types.get(*converted).kind != TypeKind::view) {
         return false;
     }
-    const auto* literal =
-        std::get_if<ArrayLiteral>(&tree().expr(without_parentheses(tree(), frame.expr)).data);
-    const std::optional<std::uint64_t> nodes =
-        literal != nullptr ? literal_nodes(tree(), frame.expr) : std::nullopt;
+    const std::optional<std::uint64_t> nodes = literal_nodes(tree(), frame.expr);
     if (!nodes) {
         return false;
     }

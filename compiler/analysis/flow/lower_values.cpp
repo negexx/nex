@@ -315,6 +315,7 @@ void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
         work_.emplace_back(ExprFrame{
             .expr = paren.inner,
             .site = is_bare_binding(paren.inner) ? std::optional{Site::transfer} : std::nullopt,
+            .use = use_of(frame),
         });
         return;
     }
@@ -370,7 +371,8 @@ void Lowerer::expression(const ExprFrame& frame, const Binary& binary) {
 void Lowerer::expression(const ExprFrame& frame, const Member& member) {
     if (frame.step == 0) {
         work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
-        work_.emplace_back(ExprFrame{.expr = member.base, .site = std::nullopt});
+        work_.emplace_back(
+            ExprFrame{.expr = member.base, .site = std::nullopt, .use = use_of(frame)});
         return;
     }
     Value base = pop();

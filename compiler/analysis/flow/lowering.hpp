@@ -36,6 +36,8 @@ struct ExprFrame {
     ExprId expr;
     std::optional<Site> site;  // nullopt: a place
     std::uint32_t step{};
+    // Of a place: how it is used, which is how an index in it takes its base. read, edit or open.
+    Site use{Site::read};
 };
 
 // An expression that is branched on: &&, || and ! only choose the targets.
@@ -191,6 +193,15 @@ private:
     void start_loop(const ForFrame& frame);
     void finish_loop(const ForFrame& frame);
 
+    // ----- Indexing, ranges and assignment (lower_index.cpp) -----
+    void statement(const StmtFrame& frame, const Assignment& assignment);
+    void expression(const ExprFrame& frame, const Index& index);
+    // How the place of the frame is used: by its site, by the view that is formed of it, or as its
+    // parent uses it.
+    [[nodiscard]] Site use_of(const ExprFrame& frame) const;
+    // Whether an element is on the way to the place.
+    [[nodiscard]] bool is_indexed(ExprId place) const;
+
     // A statement that is not lowered emits nothing.
     template <class Node> void statement(const StmtFrame& /*frame*/, const Node& /*node*/) {}
 
@@ -297,6 +308,7 @@ private:
     Modes modes_;
     TypeRef boolean_{};     // of what a loop compares
     TypeRef handed_off_{};  // of a type that the tables do not give
+    TypeRef usize_{};       // of a length and of a bound
     // By struct, found as literals need them.
     std::map<names::SymbolId, std::vector<names::SymbolId>> defaulted_{};
 

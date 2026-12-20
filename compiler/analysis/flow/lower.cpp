@@ -1,5 +1,6 @@
 // The graphs of a package, the frame of a body and the statements. The expressions are in
-// lower_values.cpp, and the conditions, if and for in lower_control.cpp.
+// lower_values.cpp, the conditions, if and for in lower_control.cpp, and indexing, ranges and
+// assignment in lower_index.cpp.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/builder.hpp"
 #include "analysis/flow/flow.hpp"
@@ -39,7 +40,7 @@ namespace {
     std::unreachable();
 }
 
-// The checker interns bool and handed_off before it types a body, and the table is const here.
+// The checker interns bool, usize and handed_off, and the table is const here.
 [[nodiscard]] TypeRef interned(const TypeTable& types, TypeKind kind) noexcept {
     std::uint32_t index = 0;
     while (index < types.size() && types.get({.index = index}).kind != kind) {
@@ -55,7 +56,8 @@ Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, modes_{map, package, resolution, analysis},
       boolean_{interned(analysis.types, TypeKind::boolean)},
-      handed_off_{interned(analysis.types, TypeKind::handed_off)} {}
+      handed_off_{interned(analysis.types, TypeKind::handed_off)},
+      usize_{interned(analysis.types, TypeKind::usize)} {}
 
 Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver) {
     start(GraphKind::function, module, fn);
