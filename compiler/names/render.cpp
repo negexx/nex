@@ -136,6 +136,12 @@ using TypePiece = std::variant<TypeId, ExprId, std::string_view>;
 // so the pieces of a type are pushed from its end to its start.
 void append_type(std::string& out, const ModuleView& view, TypeId root) {
     const SyntaxTree& syntax = tree_of(view);
+    // A name with no type argument, which most types are, needs no stack.
+    if (const auto* named = std::get_if<NamedType>(&syntax.type(root).data);
+        named != nullptr && syntax.list(named->type_args).empty()) {
+        append_path(out, view, named->path);
+        return;
+    }
     std::vector<TypePiece> work{root};
     while (!work.empty()) {
         const TypePiece piece = work.back();
