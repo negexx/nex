@@ -15,7 +15,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 namespace names_diagnostic_work {
 
@@ -33,10 +32,8 @@ struct Retained {
     detail::Context context = detail::make_context(checked.map, checked.package);
     detail::run_stages(context);
     Retained all{.reports = context.reports.size(), .message_bytes = 0};
-    for (const detail::Report& report : context.reports) {
-        if (const auto* formatted = std::get_if<nex::Diagnostic>(&report.what)) {
-            all.message_bytes += formatted->message.size();
-        }
+    for (const nex::Diagnostic& formatted : context.reports.messages()) {
+        all.message_bytes += formatted.message.size();
     }
     return all;
 }

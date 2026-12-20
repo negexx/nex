@@ -127,7 +127,8 @@ void emit_diagnostics(Context& context, std::size_t max_diagnostics) {
         if (const auto* pending = std::get_if<Pending>(&report.what)) {
             diagnostics.push_back(format_pending(context, *pending));
         } else {
-            diagnostics.push_back(std::move(std::get<Diagnostic>(report.what)));
+            diagnostics.push_back(
+                std::move(selected.messages[std::get<Formatted>(report.what).index]));
         }
     }
     if (selected.first_left_out) {

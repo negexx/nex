@@ -434,3 +434,18 @@ TEST(NamesDiagnostics, TheNoteOfTheResolverIsTheNoteOfTheParser) {
         }
     }
 }
+
+// An import cycle is formatted as it is found. Under a low limit the note stands at the first
+// diagnostic left out, also when that one was a message already.
+TEST(NamesDiagnostics, TheNoteStandsAtTheFirstFormattedDiagnosticLeftOut) {
+    const Checked checked = check({{.path = "a", .text = "import b.{x}\n"},
+                                   {.path = "b", .text = "import a.{x}\n"},
+                                   {.path = "c", .text = "import d.{x}\n"},
+                                   {.path = "d", .text = "\nimport c.{x}\n"}},
+                                  false, 1);
+
+    const Diagnostics all = reported(checked);
+    ASSERT_EQ(all.size(), 2U);
+    EXPECT_EQ(all.back(),
+              (Reported{.code = nex::kErrorsNotReported.text(), .module = "d", .line = 2}));
+}
