@@ -607,7 +607,7 @@ A frame that has children pushes itself at its next step and then its children, 
 | `self` and field types, `$ret` | `Analysis::declared`, `Analysis::returned` |
 | Signatures | `Queries::function(module, fn)`: parameter symbols and `self_value` |
 
-In this task: parameters and `self` (take ones begun at entry in parameter order), `$ret`, block statements and their scopes, `let`, `var`, `const` (F12), `_ =`, expression statements, `return` with and without a value, expression bodies, `comptime assert` (F12), literals, names, paths with fields (an open field `.v?`), `self` and bare fields of `self`, parentheses (a bare binding inside is a transfer site), unary and non-short-circuit binary operators, conversions, `.len`, calls of functions and methods with their receivers and modes, `call?` with `access?` operands, built-in calls per F8 to F10, the normal end and exit chains (F6), work counts and dependencies.
+In this task: parameters and `self` (take ones begun at entry in parameter order), `$ret`, block statements and their scopes, `let`, `var`, `const` (F12), `_ =`, expression statements, `return` with and without a value, expression bodies, `comptime assert` (F12), literals, names, paths with fields (an open field `.v?`), `self` and bare fields of `self`, parentheses (a bare binding inside is a transfer site) *Superseded 20 December 2026 by the owner's ruling that parentheses are transparent ([ADR 0015](../decisions/0015-control-flow-form.md)).*, unary and non-short-circuit binary operators, conversions, `.len`, calls of functions and methods with their receivers and modes, `call?` with `access?` operands, built-in calls per F8 to F10, the normal end and exit chains (F6), work counts and dependencies.
 
 `flow_fixture.hpp` gains:
 
@@ -661,7 +661,7 @@ c3:
   jump c2
 ```
 
-  - `ReadArgumentsBorrowAndCopyArgumentsCopy`: `peek(b)` for `fn peek(b: Buffer<u8>)` gives `borrow read b`; `peek(make())` gives the call's temp begun, `borrow read %1`, and `end-scope %1` at the statement end; `count(n)` for `u8` gives `copy n`; `(b)` passed to a read parameter gives `move b` (a bare binding in parentheses).
+  - `ReadArgumentsBorrowAndCopyArgumentsCopy`: `peek(b)` for `fn peek(b: Buffer<u8>)` gives `borrow read b`; `peek(make())` gives the call's temp begun, `borrow read %1`, and `end-scope %1` at the statement end; `count(n)` for `u8` gives `copy n`; `(b)` passed to a read parameter gives `move b` (a bare binding in parentheses). *Superseded 20 December 2026 by the owner's ruling that parentheses are transparent ([ADR 0015](../decisions/0015-control-flow-form.md)).*
   - `EditArgumentsAndReceivers`: `fill(b)` with `edit b` gives `borrow edit b`; `c.bump()` with `edit fn bump()` gives `borrow edit c` as the first argument.
   - `ExpressionBodiesWriteTheResult`: `fn pass(take b: Buffer<u8>) -> Buffer<u8> => b` gives `move b`, `init $ret = %1`.
   - `ShadowedNamesAreDistinctLocals` (Review Focus 2) and `MethodsReadFieldsThroughSelf` (Review Focus 3): `struct Counter { n: u8, fn get() -> u8 => n }` gives `copy self.n`; a field of a `Box<T>` value in a generic method is `.v?` with type `?`.
