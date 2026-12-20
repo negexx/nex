@@ -120,6 +120,13 @@ void walk_constant(Context& context, std::vector<BodyFacts>& facts, ModuleId mod
     if (constant == nullptr || !own || !holds_name(context, module, *own)) {
         return;
     }
+    // What the walker does for a literal, which most initializers are, without making one.
+    if (std::holds_alternative<Literal>(syntax.expr(constant->init).data)) {
+        BodyFacts& stored = facts[module.index];
+        stored.expr_types[constant->init.index] =
+            type_of_expression(context, module, stored, constant->init);
+        return;
+    }
     const TypeScope types;
     BodyWalker walker{context, module_scope(module, types), facts[module.index]};
     walker.walk_expression(constant->init);
