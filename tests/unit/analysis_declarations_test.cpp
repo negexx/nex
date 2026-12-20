@@ -297,8 +297,9 @@ TEST(AnalysisDeclarations, ReturnedAndDeclaredTypesAreKept) {
                                      .text = "enum E { bad }\n"
                                              "fn g() -> u8 throws(E) { return 0 }\n"
                                              "fn h() -> u8 { return 0 }\n"
-                                             "fn v() {}\n"
-                                             "struct S { x: u8 = 1, fn get() -> u8 => x }\n"}});
+                                             "fn v() { let y = false }\n"
+                                             "struct S { x: u8 = 1, fn get() -> u8 => x }\n"
+                                             "const k = true\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
 
@@ -313,6 +314,9 @@ TEST(AnalysisDeclarations, ReturnedAndDeclaredTypesAreKept) {
     EXPECT_EQ(declared(typed, SymbolKind::self_value, "self"), "S");
     EXPECT_EQ(declared(typed, SymbolKind::struct_type, "S"), "S");
     EXPECT_EQ(declared(typed, SymbolKind::function, "g"), "none");
+    // Neither is annotated: the type is that of the value.
+    EXPECT_EQ(declared(typed, SymbolKind::local, "y"), "bool");
+    EXPECT_EQ(declared(typed, SymbolKind::constant, "k"), "bool");
 }
 
 // The signatures are declared again once their lengths are evaluated.
