@@ -92,23 +92,9 @@ TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bod
 // The last one pushed runs first.
 void Walker::push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
                        bool returned) {
-    const bool later = may_view_later(type, site);
     for (const ArrayElement body : bodies | std::views::reverse) {
-        if (!later && keeps_own_type(body.value, type)) {
-            push(body.value, std::nullopt, site, returned);
-        } else {
-            push(body.value, type, site, returned);
-        }
+        push(body.value, type, site, returned);
     }
-}
-
-bool Walker::awaits_arms(const ExprWork& work, std::span<const ArrayElement> bodies) {
-    std::vector<ExprId> values;
-    values.reserve(bodies.size());
-    for (const ArrayElement body : bodies) {
-        values.push_back(body.value);
-    }
-    return awaits_sources(Work{work}, values);
 }
 
 // What is all left to slice 6 may be a view, which the arms at a site of one then form.
@@ -160,12 +146,17 @@ void Walker::expression(const ExprWork& work, const Match& match) {
             set_type(work.expr, given ? *work.expected : of(TypeKind::void_type));
             return;
         }
-        if ((!given || type_table().has_handed_off(*work.expected)) && awaits_arms(work, bodies)) {
-            return;
-        }
         if (given) {
             work_.emplace_back(at_step(3));
             push_arms(bodies, *work.expected, work.site, work.returned);
+            return;
+        }
+        std::vector<ExprId> values;
+        values.reserve(bodies.size());
+        for (const ArrayElement body : bodies) {
+            values.push_back(body.value);
+        }
+        if (awaits_sources(Work{work}, values)) {
             return;
         }
         if (const std::optional<ExprId> lead = lead_arm(bodies)) {
@@ -194,9 +185,12 @@ void Walker::expression(const ExprWork& work, const Match& match) {
     const bool later = may_view_later(type, work.site);
     for (const ArrayElement body : bodies) {
         require_at(body.value, joined, work.site, span_of(body.value), kTypeMismatch);
-        join_value(joined, agreed, body.value, type_of(body.value), later);
+        join_value(joined, agreed, body.value, type_of(body.value), false, later);
     }
     set_type(work.expr, joined);
+    if (agreed) {
+        record_said(work.expr, agreed->type, joined);
+    }
 }
 
 // ----- Patterns -----

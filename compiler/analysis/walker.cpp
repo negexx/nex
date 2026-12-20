@@ -20,7 +20,9 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -284,33 +286,51 @@ namespace {
 
 }  // namespace
 
-void Walker::agree(Agreement& agreed, ExprId value, TypeRef actual, bool views) {
-    const TypeKind kind = kind_of(actual);
+bool Walker::agree_case(Agreement& agreed, ExprId value, TypeRef given) {
+    const auto has_none = [](TypeKind kind) {
+        return !is_unknown(kind) && !has_cases(kind) && kind != TypeKind::generic_param;
+    };
+    std::optional<TypeRef> other;
+    if (is_dot_case(value)) {
+        if (agreed.viewable) {
+            other = agreed.viewable;
+        } else if (agreed.numbers) {
+            other = literal_default(*agreed.numbers, false);
+        } else if (has_none(kind_of(agreed.type))) {
+            other = agreed.type;
+        } else {
+            agreed.cased = true;
+        }
+    } else if (agreed.cased && has_none(kind_of(given))) {
+        other = given;
+    }
+    if (other) {
+        report(kTypeMismatch, span_of(value),
+               std::format("a value of `{}` and a `.` case are not of one type", spell(*other)));
+    }
+    return !other;
+}
+
+void Walker::agree(Agreement& agreed, ExprId value, TypeRef said, bool views) {
+    const TypeKind kind = kind_of(said);
     if (kind == TypeKind::error) {
         return;
     }
     const Source source = source_of(ExprRef{.module = body_.module, .expr = value});
-    const bool number = source == Source::integers || source == Source::floats;
     // A number that took the handed-off type is still a number. Any other value that took it says
     // nothing.
-    const bool handed_number =
-        kind == TypeKind::handed_off && number && !sources_[body_.module.index][value.index].wraps;
-    if (kind == TypeKind::handed_off && !handed_number) {
+    const bool handed_number = kind == TypeKind::handed_off &&
+                               (source == Source::integers || source == Source::floats) &&
+                               is_number_form(value);
+    const TypeRef given = handed_number ? literal_default(source, false) : said;
+    if (!agree_case(agreed, value, given) || (kind == TypeKind::handed_off && !handed_number)) {
         return;
     }
-    const TypeRef given = handed_number ? literal_default(source, false) : actual;
-    if (views) {
-        const bool viewable = can_be_viewed(kind);
-        if (const std::optional<TypeRef> other = other_sort(agreed, given, viewable)) {
-            report_mismatch(kTypeMismatch, span_of(value), *other, given);
-            return;
-        }
-        if (viewable) {
-            return;
-        }
+    if (views && !agree_sort(agreed, value, given, can_be_viewed(kind))) {
+        return;
     }
     // What the values before this one say, spelled for the report.
-    const auto said = [this, &agreed] {
+    const auto before = [this, &agreed] {
         return agreed.numbers && kind_of(agreed.type) == TypeKind::handed_off
                    ? literal_default(*agreed.numbers, false)
                    : agreed.type;
@@ -318,22 +338,132 @@ void Walker::agree(Agreement& agreed, ExprId value, TypeRef actual, bool views) 
     if (handed_number) {
         if ((agreed.numbers && *agreed.numbers != source) ||
             !takes_number(kind_of(agreed.type), source)) {
-            report_mismatch(kTypeMismatch, span_of(value), said(), given);
+            report_mismatch(kTypeMismatch, span_of(value), before(), given);
         } else {
             agreed.numbers = source;
         }
         return;
     }
     // Where literals alone give the type, their i64, u64 and f64 are only what nothing gave them.
-    if (source != Source::itself && type_table().has_literal_type(actual)) {
+    if (source != Source::itself && type_table().has_literal_type(said)) {
         return;
     }
-    if (!goes_with(actual, agreed.type) ||
-        (agreed.numbers && !takes_number(kind, *agreed.numbers))) {
-        report_mismatch(kTypeMismatch, span_of(value), said(), actual);
+    if (!goes_with(said, agreed.type) || (agreed.numbers && !takes_number(kind, *agreed.numbers))) {
+        report_mismatch(kTypeMismatch, span_of(value), before(), said);
         return;
     }
-    agreed.type = type_table().filled(agreed.type, actual);
+    agreed.type = type_table().filled(agreed.type, said);
+}
+
+bool Walker::agree_sort(Agreement& agreed, ExprId value, TypeRef given, bool viewable) {
+    if (const std::optional<TypeRef> other = other_sort(agreed, given, viewable)) {
+        report_mismatch(kTypeMismatch, span_of(value), *other, given);
+        return false;
+    }
+    return !viewable;
+}
+
+bool Walker::is_dot_case(ExprId value) const noexcept {
+    ExprId at = without_parentheses(value);
+    if (const auto* call = std::get_if<Call>(&syntax().expr(at).data)) {
+        at = without_parentheses(call->callee);
+    }
+    return std::holds_alternative<ContextCase>(syntax().expr(at).data);
+}
+
+bool Walker::is_number_form(ExprId value) const {
+    const ExprData& data = syntax().expr(without_parentheses(value)).data;
+    // Of what literals give a type, a negation and a binary operator are arithmetic.
+    if (std::holds_alternative<Literal>(data) || std::holds_alternative<Unary>(data) ||
+        std::holds_alternative<Binary>(data)) {
+        return true;
+    }
+    const auto* path = std::get_if<PathExpr>(&data);
+    if (path == nullptr) {
+        return false;
+    }
+    const Context& context = context_;
+    const std::optional<names::SymbolId> named =
+        resolved(syntax().list(path->path.segments).back());
+    const std::optional<TypeRef> type = named ? declared_type(context, *named) : std::nullopt;
+    if (!type) {
+        return false;
+    }
+    const TypeKind kind = kind_of(*type);
+    return kind == TypeKind::untyped_integer || kind == TypeKind::untyped_float ||
+           is_integer(kind) || kind == TypeKind::f32 || kind == TypeKind::f64;
+}
+
+std::optional<Wrapping> Walker::wrapping(ExprId value) {
+    const auto* call = std::get_if<Call>(&syntax().expr(value).data);
+    if (call == nullptr || syntax().list(call->args).size() != 1) {
+        return std::nullopt;
+    }
+    const Context& context = context_;
+    const TypeRef type = type_of(value);
+    if (!type_table().has_handed_off(type)) {
+        return std::nullopt;
+    }
+    const ExprData& callee = syntax().expr(without_parentheses(call->callee)).data;
+    std::string_view name;
+    if (const auto* dotted = std::get_if<ContextCase>(&callee)) {
+        // Only a type that is an Option or a Result makes the case one of theirs.
+        if (kind_of(type) != TypeKind::option && kind_of(type) != TypeKind::result) {
+            return std::nullopt;
+        }
+        name = spelling(context, syntax().span(dotted->name));
+    } else if (const auto* path = std::get_if<PathExpr>(&callee)) {
+        const std::optional<names::SymbolId> named =
+            resolved(syntax().list(path->path.segments).back());
+        if (!named) {
+            return std::nullopt;
+        }
+        const names::Symbol& symbol = names::symbol(context.resolution, *named);
+        if (symbol.kind != names::SymbolKind::enum_case || symbol.module) {
+            return std::nullopt;
+        }
+        name = symbol.name;
+    }
+    return Wrapping{.kind = name == "some" ? TypeKind::option : TypeKind::result,
+                    .failure = name == "err",
+                    .payload = syntax().list(call->args).front()};
+}
+
+TypeRef Walker::wrapped(const Wrapping& wrap, TypeRef said) {
+    if (kind_of(said) == TypeKind::error) {
+        return said;
+    }
+    if (wrap.kind == TypeKind::option) {
+        return type_table().intern(TypeData{.kind = TypeKind::option,
+                                            .arguments = type_table().list(std::array{said}),
+                                            .length = {},
+                                            .symbol = {}});
+    }
+    // The other side of a Result is left to what it is joined with.
+    const TypeRef unknown = of(TypeKind::handed_off);
+    return result_type(wrap.failure ? unknown : said, wrap.failure ? said : unknown);
+}
+
+// Through the cases that wrap the value to what they hold, and back out.
+TypeRef Walker::said_of(ExprId value) {
+    std::vector<Wrapping> wraps;  // the outermost first
+    ExprId at = without_parentheses(value);
+    while (const std::optional<Wrapping> wrap = wrapping(at)) {
+        wraps.push_back(*wrap);
+        at = without_parentheses(wrap->payload);
+    }
+    const auto found = said_.find({body_.module.index, at.index});
+    TypeRef said = found == said_.end() ? type_of(at) : found->second;
+    for (const Wrapping& wrap : wraps | std::views::reverse) {
+        said = wrapped(wrap, said);
+    }
+    return said;
+}
+
+void Walker::record_said(ExprId expr, TypeRef said, TypeRef typed) {
+    if (said != typed) {
+        said_.insert_or_assign({body_.module.index, expr.index}, said);
+    }
 }
 
 std::optional<Agreement> Walker::agreement_of(TypeRef type) const {
@@ -344,15 +474,16 @@ std::optional<Agreement> Walker::agreement_of(TypeRef type) const {
 }
 
 void Walker::join_value(TypeRef& joined, std::optional<Agreement>& agreed, ExprId value,
-                        TypeRef actual, bool views) {
+                        TypeRef actual, bool spread, bool views) {
     join_lengths(joined, actual);
-    if (agreed && goes_with(actual, joined)) {
-        agree(*agreed, value, actual, views);
+    if (!agreed || !goes_with(actual, joined)) {
+        return;
     }
-}
-
-bool Walker::keeps_own_type(ExprId value, TypeRef asked) {
-    return type_table().has_handed_off(asked) && synthesizes(value);
+    TypeRef said = said_of(value);
+    if (spread) {
+        said = kind_of(said) == TypeKind::array ? type_table().argument(said, 0) : actual;
+    }
+    agree(*agreed, value, said, views);
 }
 
 // error and handed_off go with every type. A view is formed only at its sites, through require_at.

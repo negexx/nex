@@ -13,7 +13,6 @@
 #include <array>
 #include <cstddef>
 #include <format>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -85,10 +84,6 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
     const TypeRef type = annotated.value_or(type_of(init));
     set_binding(work.stmt, type);
     const auto local = context.queries.declared(body_.module, names::SymbolKind::local, work.stmt);
-    if (local) {  // what was assigned to it, where this types it again
-        assigned_.erase(assigned_.lower_bound({*local, std::size_t{0}}),
-                        assigned_.upper_bound({*local, std::numeric_limits<std::size_t>::max()}));
-    }
     if (constant && local) {
         // One with a mistake has no value, so that the mistake is reported once.
         const bool sound = work.reports == context.reports.size();
@@ -131,27 +126,22 @@ void Walker::statement(const StmtWork& work, const Assignment& assignment) {
         resume(work);
         push(assignment.place);
     } else if (work.step == 1) {
-        const TypeRef place = type_of(assignment.place);
-        const bool plain = assignment.op == AssignOp::assign;
-        if (plain && type_table().has_handed_off(place) &&
-            awaits_sources(Work{work}, std::array{assignment.value})) {
-            return;
-        }
         resume(work);
-        if (plain && keeps_own_type(assignment.value, place)) {
-            push(assignment.value);
-        } else {
-            push(assignment.value, place);
-        }
+        push(assignment.value, type_of(assignment.place));
     } else if (assignment.op == AssignOp::assign) {
         assign(assignment);
     } else {
+        const Context& context = context_;
+        const std::size_t reports = context.reports.size();
         const auto [op, token] = operator_of(assignment.op);
         check_operands(Operation{.op = op,
                                  .token = token,
                                  .lhs = assignment.place,
                                  .rhs = assignment.value,
                                  .at = syntax().span(syntax().stmt(work.stmt).span)});
+        if (reports == context.reports.size()) {
+            agree_compound(assignment);
+        }
     }
 }
 
@@ -233,10 +223,40 @@ void Walker::assign(const Assignment& assignment) {
         set_binding(local->stmt, known);
     }
     if (type_table().has_handed_off(part)) {
-        const auto [entry, added] =
-            assigned_.try_emplace({local->symbol, local->depth}, Agreement{.type = part});
-        agree(entry->second, assignment.value, value, false);
+        agree_assigned(*local, part, assignment.value);
     }
+}
+
+void Walker::agree_compound(const Assignment& assignment) {
+    const TypeRef place = type_of(assignment.place);
+    if (!type_table().has_handed_off(place)) {
+        return;
+    }
+    if (const std::optional<AssignedLocal> local = assigned_local(assignment.place)) {
+        agree_assigned(*local, place, assignment.value);
+    }
+}
+
+void Walker::agree_assigned(const AssignedLocal& local, TypeRef part, ExprId value) {
+    const auto [entry, added] =
+        assigned_.try_emplace({local.symbol, local.depth}, Agreement{.type = part});
+    const auto* binding = std::get_if<Binding>(&syntax().stmt(local.stmt).data);
+    if (added && binding != nullptr) {
+        TypeRef said = said_of(binding->init);
+        std::size_t depth = 0;
+        for (; depth < local.depth; ++depth) {
+            const TypeKind kind = kind_of(said);
+            if (kind != TypeKind::array && kind != TypeKind::buffer && kind != TypeKind::view &&
+                kind != TypeKind::view_mut) {
+                break;
+            }
+            said = type_table().argument(said, 0);
+        }
+        if (depth == local.depth) {
+            entry->second.type = type_table().filled(part, said);
+        }
+    }
+    agree(entry->second, value, said_of(value), false);
 }
 
 void Walker::statement(const StmtWork& /*work*/, const BlockStmt& block) {

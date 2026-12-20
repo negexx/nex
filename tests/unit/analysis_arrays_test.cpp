@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -872,18 +873,59 @@ TEST(AnalysisArrays, ADeclaredFieldOfAnOpenLengthStaysAsItIs) {
     EXPECT_EQ(found, std::vector<Reported>{});
 }
 
-// h is left to slice 6, and so is w.m's parameter. x is [u8; 2] and y is [u8; 3].
+// h is left to slice 6 and nothing is known of it, and neither is w.m's parameter. x is [u8; 2] and
+// y is [u8; 3]. A field of a generic struct is left to slice 6 too, and what it really is makes a
+// program valid or not: g.a is [u8; 2], g.c is u8, o.a is Option<u8>, r.a is a Result and s.a is
+// View<u8>.
 constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
                                    "struct W<R> {\n    r: R\n    fn m(v: R) {}\n}\n"
-                                   "enum F { f }\n"};
+                                   "enum F { f }\n"
+                                   "enum Q<T> { some(T), none }\n"
+                                   "fn id<T>(x: T) -> T { return x }\n"
+                                   "fn opt<T>(t: T) -> Option<T> { return .some(t) }\n"
+                                   "fn mv<T>(t: T) -> View<T> { return mv(t) }\n"
+                                   "fn two() -> [u8; 2] throws(E) { return [1, 2] }\n"
+                                   "const arr = [1, 2]\n"
+                                   "const num = 3\n"};
 
 [[nodiscard]] std::vector<Reported> with_handed_off(std::string_view statement) {
     return type_errors(std::format("{}{}fn f(x: [u8; 2], y: [u8; 3], v: View<u8>, "
                                    "s: Two<View<u8>, u8>, w: W<u8>, k: K, byte: u8, "
-                                   "half: f32, ob: Option<u8>) {{\n"
+                                   "half: f32, ob: Option<u8>, g: Two<[u8; 2], u8>, "
+                                   "o: Two<Option<u8>, u8>, r: Two<Result<[u8; 2], E>, u8>, "
+                                   "b: Two<bool, u8>, flag: bool, q: Two<Q<[u8; 2]>, u8>, "
+                                   "qv: Q<[u8; 2]>) {{\n"
                                    "let h = P.p(x)\n{}\n}}\n",
                                    kOpen, kHanded, statement));
 }
+
+// The statement with each handed-off field replaced by a value of the type that it really has.
+[[nodiscard]] std::string with_real_types(std::string statement) {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 6> kReal{{{"g.a", "x"},
+                                                                                  {"g.c", "byte"},
+                                                                                  {"o.a", "ob"},
+                                                                                  {"s.a", "v"},
+                                                                                  {"b.a", "flag"},
+                                                                                  {"q.a", "qv"}}};
+    for (const auto& [field, value] : kReal) {
+        for (std::size_t at = statement.find(field); at != std::string::npos;
+             at = statement.find(field, at)) {
+            statement.replace(at, field.size(), value);
+        }
+    }
+    return statement;
+}
+
+// Neither the statement nor what it is with the real types has a diagnostic.
+void expect_valid(std::string_view statement) {
+    SCOPED_TRACE(statement);
+    EXPECT_EQ(with_handed_off(with_real_types(std::string{statement})), std::vector<Reported>{});
+    EXPECT_EQ(with_handed_off(statement), std::vector<Reported>{});
+}
+
+// Three arms of three lengths, and three arms that are all [u8; 2].
+constexpr std::string_view kLiterals{
+    "match k { .one => [1, 2], .two => [3, 4], .three => [5, 6] }"};
 
 TEST(AnalysisArrays, AHandedOffElementDoesNotStopTheOthersFromBeingCompared) {
     const auto rejected = [](std::string_view pattern, std::array<std::string_view, 3> parts) {
@@ -953,34 +995,181 @@ TEST(AnalysisArrays, AHandedOffVariableIsGivenOneType) {
     rejected("var z = h\nz[0] = {}\nz[0] = {}\nz[0] = {}", {"h", "x", "y"});
 }
 
-// Each of these is valid for some type that slice 6 can find.
-TEST(AnalysisArrays, WhatSomeTypeOfAHandedOffValueTakesIsAccepted) {
+// Each of these is valid for the types that its values really have.
+TEST(AnalysisArrays, WhatTheTypesOfHandedOffValuesAllowIsAccepted) {
     for (const std::string_view statement : {
-             "let z = [h, x, x]",
-             "let z = [h, 1, byte, 2]",
-             "let z = [h, 1, 2]",
-             "let z = [h, 300, 1]",
-             "let z = [h, 1.5, half]",
-             "let z = [h, v, s.a]",
+             "let z = [g.a, x, x]",
+             "let z = [g.c, 1, byte, 2]",
+             "let z = [g.c, 200 - 199, num]",
+             "let z = [g.c, num + 1, arr[0]]",
+             "let z = [g.a, g.a, x]",
+             "let z = [v, s.a]",
              "let z = [s.a, v]",
-             "let z = [h, Option.some(1), ob]",
-             "let z = [h, ob, Option.some(1)]",
-             "let z = [h, Option.some(1), Option.some(18446744073709551615)]",
-             "let z = [h, [x], [h], [x]]",
-             "_ = same([h], [x], [x])",
-             "_ = same([h], [Option.some(1)], [ob])",
-             "var z = h\nz = 1\nz = byte\nz = 2",
-             "var z = h\nz = Option.some(1)\nz = ob",
-             "var z = h\nz = x\nz = h\nz = x",
+             "let z = [o.a, Option.some(1), ob]",
+             "let z = [o.a, ob, .none, .some(byte), Option.some(g.c)]",
+             "let z = [g.a, [x][0], x]",
+             "_ = same([g.c], [byte], [1])",
+             "_ = same([g.a], [x], [x])",
+             "var z = g.c\nz = 1\nz = byte\nz += 2\nz += num\nz -= g.c",
+             "var z = o.a\nz = Option.some(1)\nz = ob\nz = .none",
+             "var z = g.a\nz = x\nz = g.a\nz = x",
+             "var z = [g.a, x]\nz[0] = x\nz[1] = g.a",
+             "var z = [g.c, byte]\nz[0] += 1\nz[1] = 2",
+             // A generic function forms a view from each argument of a view parameter.
+             "views(g.a, x, y)",
              // A match whose handed-off arm may give a view forms it from each of the others.
              "let z = match k { .one => s.a, .two => x, .three => y }",
-             "var z = match k { .one => h, .two => x, .three => y }",
-             "w.m(match k { .one => h, .two => x, .three => y })",
-             "_ = same(1, h, 2)",
+             "var z = match k { .one => s.a, .two => x, .three => y }",
+             "views(s.a, match k { .one => s.a, .two => x, .three => y }, y)",
+             "_ = same(1, g.c, 2)",
+             // Negation and the logical operators are no arithmetic.
+             "let z = [b.a, !b.a, b.a && true, flag]",
+             // A case of another enum is no Option, whatever its name is.
+             "let z = [q.a, Q.none, Q.some(x)]",
+             "let z = [q.a, Q.some(x), qv]",
+             // The value of an err() is the error, not the success.
+             "let z = [r.a, Result.ok(x), Result.err(E.e)]",
+             "let z = [r.a, .ok(x), .err(E.e)]",
+             // Arithmetic on values that are left to slice 6 gives no i64.
+             "let z = [g.c, g.c + g.c, byte]",
+             "let z = [g.c, 1, g.c + g.c]",
+             "let z = [q.a, Q.none, .some(x), qv]",
          }) {
-        SCOPED_TRACE(statement);
-        EXPECT_EQ(with_handed_off(statement), std::vector<Reported>{});
+        expect_valid(statement);
     }
+}
+
+// An array that is made of literals is no number, however it is made.
+TEST(AnalysisArrays, AnArrayMadeOfLiteralsIsNoNumber) {
+    for (const std::string_view array :
+         {"M", "(M)", "id(M)", "[M, x][0]", "[[1, 2], [3, 4]][0]", "[M][0]", "two() catch M",
+          "match k { .one => arr, .two => arr, .three => arr }", "Two { a: M, c: byte }.a"}) {
+        for (const std::string_view pattern :
+             {"let z = [g.a, {}, x]", "let z = [x, {}, g.a]", "let z = [{}, g.a, x]",
+              "_ = match k {{ .one => g.a, .two => {}, .three => x }}",
+              "_ = match k {{ .one => {}, .two => g.a, .three => x }}",
+              "var z = g.a\nz = {}\nz = x", "var z = [g.a]\nz[0] = {}\nz[0] = x",
+              "_ = same(g.a, {}, [1, 2])", "let z = [[g.a], [{}], [x]]"}) {
+            std::string value{array};
+            if (const std::size_t at = value.find('M'); at != std::string::npos) {
+                value.replace(at, 1, kLiterals);
+            }
+            expect_valid(std::vformat(pattern, std::make_format_args(value)));
+        }
+    }
+    // Neither is an element of such an array, or what a match or a call of literals gives.
+    for (const std::string_view statement :
+         {"let z = [g.c, arr[0], byte]", "let z = [g.c, [1, 2][0] + 1, byte]",
+          "let z = [g.c, match k { .one => 1, .two => 2, .three => 3 }, byte]",
+          "let z = [g.c, id(1), byte]",
+          "let z = match k { .one => s.a, .two => x, .three => [[1, 2], [3, 4]][0] }"}) {
+        expect_valid(statement);
+    }
+    // A literal, a negation, arithmetic and a constant of a number are numbers.
+    for (const std::string_view number :
+         {"1", "(1)", "-1", "1 + 2", "num", "-num", "arr[0] + 1", "2.0"}) {
+        SCOPED_TRACE(number);
+        const std::vector<Reported> found =
+            with_handed_off(std::format("let z = [g.c, {}, true]", number));
+        ASSERT_EQ(found.size(), 1U);
+        EXPECT_EQ(found.front().code, "NX0401");
+    }
+}
+
+// A match at a view site whose type is partly left to slice 6 asks its arms for that view.
+TEST(AnalysisArrays, ANestedMatchAtAViewSiteFormsViews) {
+    constexpr std::string_view kInner{"match k { .one => x, .two => y, .three => x }"};
+    for (const std::string_view pattern :
+         {"let z = match k {{ .one => mv(g.c), .two => {}, .three => y }}",
+          "var z = match k {{ .one => mv(g.c), .two => ({}), .three => y }}",
+          "let z = match k {{ .one => mv(g.c), .two => match k {{ .one => {}, .two => y, "
+          ".three => x }}, .three => y }}",
+          "views(mv(g.c), {}, y)"}) {
+        expect_valid(std::vformat(pattern, std::make_format_args(kInner)));
+    }
+}
+
+// What a value says of the parts that its own type leaves open is compared too.
+TEST(AnalysisArrays, WhatAValueSaysOfAHandedOffPartIsCompared) {
+    const auto rejected = [](std::string_view pattern, std::array<std::string_view, 3> parts) {
+        expect_one_mismatch_in_every_order(pattern, parts, with_handed_off);
+    };
+    rejected("let z = [{}, {}, {}]",
+             {"g.a", "match k { .one => g.a, .two => x, .three => g.a }", "y"});
+    rejected("let z = [{}, {}, {}]", {"[g.a, x]", "[g.a, y]", "[g.a, g.a]"});
+    rejected("let z = [{}, {}, {}]", {"g.a", "Option.some(x)", "Option.some(y)"});
+    rejected("let z = [{}, {}, {}]",
+             {"g.a", "Option.some(Option.some(x))", "Option.some(Option.some(y))"});
+    rejected("var z = Option.some(g.a)\nz = {}\nz = {}\nz = {}",
+             {"Option.some(x)", "Option.some(y)", "Option.some(g.a)"});
+    rejected("let z = [{}, {}, {}]", {"[g.a, g.a]", "..[[g.a, x]]", "[g.a, y]"});
+    // A dot case of what is known to be an Option says what it holds.
+    rejected("let z = [{}, {}, {}]", {"opt(g.a)", ".some([x])", ".some([y])"});
+    rejected("let z = [{}, {}, {}]", {"r.a", "Result.ok(x)", "Result.ok(y)"});
+    rejected("let z = [{}, {}, {}]", {"r.a", "Result.err(x)", "Result.err(y)"});
+    // Arguments that are reported are not compared again.
+    const std::vector<Reported> found = with_handed_off("_ = same(x, true, g.a)");
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(found.front().code, "NX0401");
+}
+
+// A case written with a dot is of an enum, an Option or a Result, so of no type beside an array or
+// a scalar. Where the other stands first, the case has no expected type (NX0405).
+// Each order of the parts, in an array and in the arms of a match, is one report: NX0401, or NX0405
+// where the dot case leads.
+void expect_one_dot_case_report_in_every_order(std::array<std::string_view, 3> parts) {
+    std::ranges::sort(parts);
+    for (bool more = true; more; more = std::ranges::next_permutation(parts).found) {
+        for (const std::string_view pattern :
+             {"let z = [{}, {}, {}]", "_ = match k {{ .one => {}, .two => {}, .three => {} }}",
+              "let z = match k {{ .one => {}, .two => {}, .three => {} }}"}) {
+            const std::string statement =
+                std::vformat(pattern, std::make_format_args(parts[0], parts[1], parts[2]));
+            SCOPED_TRACE(statement);
+            const std::vector<Reported> found = with_handed_off(statement);
+            ASSERT_EQ(found.size(), 1U);
+            EXPECT_TRUE(found.front().code == "NX0401" || found.front().code == "NX0405");
+        }
+    }
+}
+
+TEST(AnalysisArrays, ACaseWrittenWithADotIsNoArray) {
+    expect_one_dot_case_report_in_every_order({"g.a", ".some(x)", "x"});
+    expect_one_dot_case_report_in_every_order({"g.a", ".none", "x"});
+    expect_one_dot_case_report_in_every_order({"g.a", ".some(x)", "true"});
+    expect_one_dot_case_report_in_every_order({"g.a", ".ok(x)", "1"});
+    expect_valid("let z = [o.a, .some(1), ob]");
+    expect_valid("let z = [o.a, .none, .some(g.c)]");
+}
+
+// The variable's type is what the values of its initializer say of it too.
+TEST(AnalysisArrays, AnAssignmentIsComparedWithWhatTheInitializerSays) {
+    for (const std::string_view statement :
+         {"var z = [g.a, x]\nz[0] = y", "var z = [g.a, x]\nz = [y, y]",
+          "var z = [[g.a], [x]]\nz[0][0] = y", "var z = Option.some(x)\nz = Option.some(y)",
+          "var z = [g.a, [x][0]]\nz[1] = y"}) {
+        SCOPED_TRACE(statement);
+        const std::vector<Reported> found = with_handed_off(statement);
+        ASSERT_EQ(found.size(), 1U);
+        EXPECT_EQ(found.front().code, "NX0401");
+    }
+}
+
+TEST(AnalysisArrays, ACompoundAssignmentGivesAValueOfTheVariablesType) {
+    for (const std::string_view statement :
+         {"var z = g.c\nz = true\nz += 1", "var z = g.c\nz += 1\nz = true",
+          "var z = g.c\nz += byte\nz = x", "var z = g.c\nz = x\nz -= byte",
+          "var z = [g.c]\nz[0] = true\nz[0] += 1", "var z = g.c\nz = 1\nz += true"}) {
+        SCOPED_TRACE(statement);
+        EXPECT_EQ(with_handed_off(statement).size(), 1U);
+    }
+    // One that is reported is not compared again.
+    const auto found = with_handed_off("var z = [g.a]\nz += x");
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(found.front().code, "NX0404");
+    // A part that is deeper than what the initializer says there is takes nothing from it. Slice 6
+    // refuses the index into a bool.
+    EXPECT_TRUE(with_handed_off("var z = [b.a, flag]\nz[0][0] = 5").empty());
 }
 
 }  // namespace

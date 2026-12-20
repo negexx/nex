@@ -596,7 +596,7 @@ void Walker::agree_arguments(const Callee& callee, const GenericSignature& signa
         }
         const auto [entry, added] =
             agreed.try_emplace(parameter, Agreement{.type = of(TypeKind::handed_off)});
-        agree(entry->second, arguments[at], type_of(arguments[at]), false);
+        agree(entry->second, arguments[at], said_of(arguments[at]), false);
     }
 }
 

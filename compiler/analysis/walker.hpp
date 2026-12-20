@@ -192,6 +192,14 @@ struct Agreement {
     // At a view site, the first value that can be viewed and the first that cannot.
     std::optional<TypeRef> viewable = std::nullopt;
     std::optional<TypeRef> unviewable = std::nullopt;
+    bool cased{};  // a case written with a dot is among the values
+};
+
+// A case that holds one value, `some`, `ok` or `err`, around what it is given.
+struct Wrapping {
+    TypeKind kind{TypeKind::option};  // or result
+    bool failure{};                   // it holds the error of a Result
+    ExprId payload;
 };
 
 // The variable that an assignment gives a value to, whose type is that of its initializer, and the
@@ -519,15 +527,31 @@ private:
     // The agreement of the values that are joined into the type, where it holds handed_off.
     [[nodiscard]] std::optional<Agreement> agreement_of(TypeRef type) const;
     // join_lengths(), and then agree() where there is an agreement and the value goes with joined.
+    // spread: the elements of the value are what is joined.
     void join_value(TypeRef& joined, std::optional<Agreement>& agreed, ExprId value, TypeRef actual,
-                    bool views);
-    // Where a value of actual is one of those that have to be of one type, which holds handed_off:
-    // NX0401 where no type takes it and those before it. views: the values stand where a view may
-    // be formed, so those that can be viewed are not compared with one another.
-    void agree(Agreement& agreed, ExprId value, TypeRef actual, bool views);
-    // Whether a value that is one of those is asked for nothing, to keep the type of its own that
-    // agree() looks at. Its sources are found by now.
-    [[nodiscard]] bool keeps_own_type(ExprId value, TypeRef asked);
+                    bool spread, bool views = false);
+    // Where a value that says it is of said is one of those that have to be of one type, which
+    // holds handed_off: NX0401 where no type takes it and those before it. views: the values stand
+    // where a view may be formed, so those that can be viewed are not compared with one another.
+    void agree(Agreement& agreed, ExprId value, TypeRef said, bool views);
+    // NX0401, and false, where a case written with a dot and a value of a type that has no cases
+    // are among them.
+    [[nodiscard]] bool agree_case(Agreement& agreed, ExprId value, TypeRef given);
+    // At a view site: NX0401 where the value and one before it differ in whether they can be
+    // viewed. Says whether what it is of is still to be compared.
+    [[nodiscard]] bool agree_sort(Agreement& agreed, ExprId value, TypeRef given, bool viewable);
+    // What the value says of its type: what it was typed as, with what its parts say where that
+    // leaves them to slice 6. It changes no recorded type.
+    [[nodiscard]] TypeRef said_of(ExprId value);
+    void record_said(ExprId expr, TypeRef said, TypeRef typed);
+    // record_said() for an array literal, whose elements the agreement is of.
+    void record_elements_said(ExprId literal, TypeData array, TypeRef typed,
+                              const std::optional<Agreement>& agreed);
+    [[nodiscard]] std::optional<Wrapping> wrapping(ExprId value);
+    [[nodiscard]] TypeRef wrapped(const Wrapping& wrap, TypeRef said);
+    [[nodiscard]] bool is_dot_case(ExprId value) const noexcept;
+    // Whether a value that literals give a type is one number, and not what holds some.
+    [[nodiscard]] bool is_number_form(ExprId value) const;
     // require() at a place that can form a view from the value, which then records it (arrays.cpp).
     void require_at(ExprId value, TypeRef expected, ViewSite site, Span at, DiagnosticCode code);
     // Records the view that is formed from an owner for a place of the expected type; false where
@@ -929,8 +953,6 @@ private:
                                                         TypeRef expected, ViewSite site);
     void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
                    bool returned);
-    // awaits_sources() for the bodies of the arms.
-    [[nodiscard]] bool awaits_arms(const ExprWork& work, std::span<const ArrayElement> bodies);
     // Whether the arms of a match can form a view that slice 6 finds.
     [[nodiscard]] bool may_view_later(TypeRef type, ViewSite site) const noexcept;
     // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
@@ -986,6 +1008,11 @@ private:
     // =, once the place and the value are typed. A variable that was declared without a type has
     // one type, which takes what each value that is assigned to it or to an element of it knows.
     void assign(const Assignment& assignment);
+    // +=, -= and the others give a value of the type of the place too.
+    void agree_compound(const Assignment& assignment);
+    // agree() for a value given to a part of the variable, which holds handed_off. The first one
+    // is compared with what the initializer says of that part.
+    void agree_assigned(const AssignedLocal& local, TypeRef part, ExprId value);
     [[nodiscard]] std::optional<AssignedLocal> assigned_local(ExprId place) const;
     void statement(const StmtWork& work, const ExprStmt& statement);
     void statement(const StmtWork& work, const BlockStmt& block);
@@ -1047,6 +1074,8 @@ private:
     // Of the values assigned to a variable whose type holds handed_off, by the variable and the
     // number of indexes to the place.
     std::map<std::pair<names::SymbolId, std::size_t>, Agreement> assigned_;
+    // Of said_of, by module and expression: where it is not the recorded type.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, TypeRef> said_;
     TypedParts typed_parts_;             // of typed_as
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
