@@ -13,8 +13,10 @@ add_library(nex_analysis STATIC
     declarations.cpp
     exhaustiveness.cpp
     expressions.cpp
+    flow/dominators.cpp
     flow/facts.cpp
     flow/print.cpp
+    flow/verify.cpp
     generics.cpp
     handling.cpp
     integer.cpp

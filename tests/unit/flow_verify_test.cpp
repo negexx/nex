@@ -1,0 +1,1032 @@
+// The verifier of control-flow graphs (slice 7 spec, Verifier), on graphs written by hand: each
+// fault alone, its valid neighbour, and the dominator tree that the rules stand on.
+#include "analysis/analysis.hpp"
+#include "analysis/flow/dominators.hpp"
+#include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
+#include "flow_fixture.hpp"
+#include "frontend/syntax.hpp"
+#include "support/source_map.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <random>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using flow_fixture::Draft;
+using nex::BinaryOp;
+using nex::UnaryOp;
+using nex::analysis::TypeKind;
+using nex::analysis::TypeRef;
+using nex::analysis::TypeTable;
+using nex::analysis::flow::Access;
+using nex::analysis::flow::Aggregate;
+using nex::analysis::flow::AggregateKind;
+using nex::analysis::flow::ArgumentMode;
+using nex::analysis::flow::Begin;
+using nex::analysis::flow::BinaryInstr;
+using nex::analysis::flow::BlockId;
+using nex::analysis::flow::Branch;
+using nex::analysis::flow::CalleeKind;
+using nex::analysis::flow::CallInstr;
+using nex::analysis::flow::CaseTest;
+using nex::analysis::flow::Const;
+using nex::analysis::flow::DefaultValue;
+using nex::analysis::flow::EndScope;
+using nex::analysis::flow::Graph;
+using nex::analysis::flow::Init;
+using nex::analysis::flow::Jump;
+using nex::analysis::flow::LocalId;
+using nex::analysis::flow::LocalKind;
+using nex::analysis::flow::Place;
+using nex::analysis::flow::Problem;
+using nex::analysis::flow::Projection;
+using nex::analysis::flow::ProjectionKind;
+using nex::analysis::flow::Read;
+using nex::analysis::flow::ReturnTerminator;
+using nex::analysis::flow::Root;
+using nex::analysis::flow::Rule;
+using nex::analysis::flow::Store;
+using nex::analysis::flow::TempId;
+using nex::analysis::flow::UnaryInstr;
+using nex::analysis::flow::Unreachable;
+using nex::analysis::flow::verify;
+using nex::analysis::flow::VerifyMode;
+using nex::analysis::flow::Wrap;
+using nex::analysis::flow::detail::Dominators;
+
+// A span that covers nothing.
+constexpr nex::Span kEmpty{.file = flow_fixture::kSpan.file, .begin = 1, .end = 1};
+
+[[nodiscard]] constexpr std::string_view rule_word(Rule rule) noexcept {
+    using enum Rule;
+    switch (rule) {
+        case structure:
+            return "structure";
+        case definitions:
+            return "definitions";
+        case scopes:
+            return "scopes";
+        case consumption:
+            return "consumption";
+        case spans:
+            return "spans";
+        case resolved:
+            return "resolved";
+    }
+    return "?";
+}
+
+// The rule and the block of each problem, such as "scopes b1"; messages are free text.
+[[nodiscard]] std::vector<std::string> problems(const Graph& graph, const TypeTable& types,
+                                                VerifyMode mode = VerifyMode::built) {
+    std::vector<std::string> found;
+    for (const Problem& problem : verify(graph, types, mode)) {
+        EXPECT_FALSE(problem.message.empty());
+        found.push_back(std::format("{} {}", rule_word(problem.rule),
+                                    problem.block ? std::format("b{}", problem.block->index)
+                                                  : std::string{"graph"}));
+    }
+    return found;
+}
+
+using Found = std::vector<std::string>;
+
+[[nodiscard]] Place bare(Root root) { return {.root = root, .projections = {}}; }
+
+[[nodiscard]] Projection step(std::string_view name, std::uint32_t position = 0) {
+    return {.kind = ProjectionKind::payload, .name = name, .position = position};
+}
+
+[[nodiscard]] Place inside(Root root, std::vector<Projection> steps) {
+    return {.root = root, .projections = std::move(steps)};
+}
+
+// A table with one type, so that what is drafted without a type has one.
+[[nodiscard]] TypeTable one_type() {
+    TypeTable types;
+    types.of(TypeKind::boolean);
+    return types;
+}
+
+// An instruction that makes a value of any type, such as an owned one.
+[[nodiscard]] DefaultValue define(TempId temp) { return {.result = temp, .field = {.index = 0}}; }
+
+// A test of a built-in case, which has no symbol.
+[[nodiscard]] CaseTest is_case(Place place, std::string_view name, BlockId match, BlockId other) {
+    return {.place = std::move(place), .name = name, .on_match = match, .on_other = other};
+}
+
+[[nodiscard]] LocalId marked_local(Draft& draft, std::string_view name, TypeRef type = {}) {
+    const LocalId local = draft.add_local(LocalKind::binding, name, type);
+    draft.graph.locals[local.index].marked = true;
+    return local;
+}
+
+// The first example of the spec:
+// fn save(take file: File, n: usize) throws(IoError) { if n == 0 { return } file.close()? }
+TEST(FlowVerify, AValidGraphHasNoProblem) {
+    TypeTable types;
+    const TypeRef usize = types.of(TypeKind::usize);
+    const TypeRef file_type = types.of(TypeKind::file);
+    const TypeRef error = types.of(TypeKind::io_error);
+    Draft draft;
+    const LocalId file = marked_local(draft, "file", file_type);
+    const LocalId n = draft.add_local(LocalKind::parameter, "n", usize);
+    const LocalId ret = draft.add_local(LocalKind::result, "", error);
+    const TempId read = draft.add_temp(usize, false);
+    const TempId zero = draft.add_temp(usize, false);
+    const TempId equal = draft.add_temp(types.of(TypeKind::boolean), false);
+    const TempId moved = draft.add_temp(file_type, true);
+    const TempId closed = draft.add_temp(error, false);
+    const TempId failed = draft.add_temp(error, false);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    const BlockId b4 = draft.add_block();
+    const BlockId c1 = draft.add_chain_block();
+    const BlockId c2 = draft.add_chain_block();
+    draft.emit(b0, Begin{.item = file});
+    draft.emit(b0, Read{.result = read, .access = Access::copy, .place = bare(n)});
+    draft.emit(b0, Const{.result = zero, .value = flow_fixture::kSpan});
+    draft.emit(b0, BinaryInstr{.result = equal, .op = BinaryOp::equal, .lhs = read, .rhs = zero});
+    draft.end(b0, Branch{.condition = equal, .on_true = b1, .on_false = b2});
+    draft.emit(b1, Init{.local = ret, .value = std::nullopt, .wrap = Wrap::ok});
+    draft.end(b1, Jump{.target = c2});
+    draft.emit(b2, Begin{.item = moved});
+    draft.emit(b2, Read{.result = moved, .access = Access::move, .place = bare(file)});
+    draft.emit(
+        b2,
+        CallInstr{.result = closed,
+                  .callee = {.kind = CalleeKind::builtin_member, .owner = "File", .name = "close"},
+                  .arguments = {{.value = moved, .mode = ArgumentMode::take}},
+                  .receiver = true});
+    draft.end(b2, is_case(bare(closed), "ok", b3, b4));
+    draft.emit(b3, EndScope{.item = moved});
+    draft.emit(b3, Init{.local = ret, .value = std::nullopt, .wrap = Wrap::ok});
+    draft.end(b3, Jump{.target = c2});
+    draft.emit(
+        b4, Read{.result = failed, .access = Access::copy, .place = inside(closed, {step("err")})});
+    draft.emit(b4, Init{.local = ret, .value = failed, .wrap = Wrap::err});
+    draft.end(b4, Jump{.target = c1});
+    draft.emit(c1, EndScope{.item = moved});
+    draft.end(c1, Jump{.target = c2});
+    draft.emit(c2, EndScope{.item = file});
+    draft.end(c2, ReturnTerminator{});
+    const Graph graph = draft.take();
+    EXPECT_EQ(problems(graph, types), Found{});
+    EXPECT_EQ(problems(graph, types, VerifyMode::resolved), Found{});
+}
+
+// Rule 1.
+
+TEST(FlowVerify, NoBlocks) {
+    const TypeTable types;
+    EXPECT_EQ(problems(Draft{}.take(), types), Found{"structure graph"});
+}
+
+TEST(FlowVerify, ABlockWithoutTerminator) {
+    const TypeTable types;
+    Draft draft;
+    draft.add_block();
+    EXPECT_EQ(problems(draft.take(), types), Found{"structure b0"});
+}
+
+TEST(FlowVerify, AJumpToAMissingBlock) {
+    const TypeTable types;
+    Draft draft;
+    const BlockId b0 = draft.add_block();
+    draft.end(b0, Jump{.target = {.index = 5}});
+    EXPECT_EQ(problems(draft.take(), types), Found{"structure b0"});
+}
+
+// Every ID that points outside its table is reported and never used as an index.
+TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
+    const LocalId no_local{.index = 7};
+    const TempId no_temp{.index = 7};
+    const BlockId nowhere{.index = 7};
+    {
+        SCOPED_TRACE("instructions");
+        const TypeTable types;
+        Draft draft;
+        const BlockId b0 = draft.add_block();
+        draft.emit(b0, Begin{.item = no_local});
+        draft.emit(b0, EndScope{.item = no_temp});
+        draft.emit(b0, Const{.result = no_temp, .value = true});
+        draft.emit(b0, Init{.local = no_local, .value = std::nullopt});
+        draft.emit(
+            b0,
+            Store{.place = {.root = no_local,
+                            .projections = {{.kind = ProjectionKind::element, .index = no_temp}}},
+                  .value = no_temp});
+        draft.end(b0, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types),
+                  (Found{"structure b0", "structure b0", "structure b0", "structure b0",
+                         "structure b0", "structure b0", "structure b0"}));
+    }
+    {
+        SCOPED_TRACE("terminators");
+        const TypeTable types;
+        Draft draft;
+        const BlockId b0 = draft.add_block();
+        const BlockId b1 = draft.add_block();
+        const BlockId b2 = draft.add_block();
+        draft.end(b0, Branch{.condition = no_temp, .on_true = b1, .on_false = nowhere});
+        draft.end(b1, is_case(bare(no_temp), "ok", nowhere, b2));
+        draft.end(b2, Jump{.target = b0});
+        EXPECT_EQ(problems(draft.take(), types),
+                  (Found{"structure b0", "structure b0", "structure b1", "structure b1"}));
+    }
+    {
+        SCOPED_TRACE("the graph's own");
+        const TypeTable types;
+        Draft draft;
+        const TypeRef none{.index = 99};
+        draft.add_local(LocalKind::binding, "x", none);
+        draft.add_temp(none, false);
+        draft.graph.parameters = {no_local};
+        draft.graph.result = no_local;
+        const BlockId b0 = draft.add_block();
+        draft.end(b0, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), (Found{"structure graph", "structure graph",
+                                                        "structure graph", "structure graph"}));
+    }
+}
+
+// Rule 2.
+
+TEST(FlowVerify, ATemporaryDefinedTwice) {
+    TypeTable types;
+    Draft draft;
+    const TempId value = draft.add_temp(types.of(TypeKind::boolean), false);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    draft.emit(b0, Const{.result = value, .value = true});
+    draft.end(b0, Jump{.target = b1});
+    draft.emit(b1, Const{.result = value, .value = false});
+    draft.end(b1, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"definitions b1"});
+}
+
+TEST(FlowVerify, AUseNotDominatedByItsDefinition) {
+    TypeTable types;
+    Draft draft;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    const TempId condition = draft.add_temp(boolean, false);
+    const TempId value = draft.add_temp(boolean, false);
+    const TempId negated = draft.add_temp(boolean, false);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    draft.emit(b0, Const{.result = condition, .value = true});
+    draft.end(b0, Branch{.condition = condition, .on_true = b1, .on_false = b2});
+    draft.emit(b1, Const{.result = value, .value = true});
+    draft.end(b1, Jump{.target = b3});
+    draft.end(b2, Jump{.target = b3});
+    draft.emit(b3, UnaryInstr{.result = negated, .op = UnaryOp::logical_not, .operand = value});
+    draft.end(b3, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"definitions b3"});
+}
+
+TEST(FlowVerify, AUseBeforeItsDefinitionInOneBlock) {
+    TypeTable types;
+    Draft draft;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    const TempId value = draft.add_temp(boolean, false);
+    const TempId negated = draft.add_temp(boolean, false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, UnaryInstr{.result = negated, .op = UnaryOp::logical_not, .operand = value});
+    draft.emit(b0, Const{.result = value, .value = true});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"definitions b0"});
+}
+
+TEST(FlowVerify, AnInstructionThatReadsItsOwnResult) {
+    TypeTable types;
+    Draft draft;
+    const TempId value = draft.add_temp(types.of(TypeKind::boolean), false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, UnaryInstr{.result = value, .op = UnaryOp::logical_not, .operand = value});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"definitions b0"});
+}
+
+TEST(FlowVerify, ATemporaryThatNoInstructionDefines) {
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    {
+        SCOPED_TRACE("read by a terminator");
+        Draft draft;
+        const TempId condition = draft.add_temp(boolean, false);
+        const BlockId b0 = draft.add_block();
+        const BlockId b1 = draft.add_block();
+        draft.end(b0, Branch{.condition = condition, .on_true = b1, .on_false = b1});
+        draft.end(b1, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), Found{"definitions b0"});
+    }
+    {
+        SCOPED_TRACE("named by nothing");
+        Draft draft;
+        draft.add_temp(boolean, false);
+        const BlockId b0 = draft.add_block();
+        draft.end(b0, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), Found{"definitions graph"});
+    }
+}
+
+// A temporary that one branch makes is begun before the branch, and ended where the branches have
+// joined: neither marker is a use, so neither has to follow the definition.
+TEST(FlowVerify, EndScopeIsNoUse) {
+    TypeTable types;
+    Draft draft;
+    const TempId condition = draft.add_temp(types.of(TypeKind::boolean), false);
+    const TempId made = draft.add_temp(types.of(TypeKind::file), true);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    draft.emit(b0, Const{.result = condition, .value = true});
+    draft.emit(b0, Begin{.item = made});
+    draft.end(b0, Branch{.condition = condition, .on_true = b1, .on_false = b2});
+    draft.emit(b1, define(made));
+    draft.end(b1, Jump{.target = b2});
+    draft.emit(b2, EndScope{.item = made});
+    draft.end(b2, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{});
+}
+
+// Rule 3.
+
+TEST(FlowVerify, StacksDifferAtAJoin) {
+    TypeTable types;
+    Draft draft;
+    const TempId condition = draft.add_temp(types.of(TypeKind::boolean), false);
+    const LocalId x = marked_local(draft, "x");
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    draft.emit(b0, Const{.result = condition, .value = true});
+    draft.end(b0, Branch{.condition = condition, .on_true = b1, .on_false = b2});
+    draft.emit(b1, Begin{.item = x});
+    draft.end(b1, Jump{.target = b3});
+    draft.end(b2, Jump{.target = b3});
+    draft.end(b3, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b3"});
+}
+
+// b0 to a head that branches to a body, which begins x and goes back, or to the return.
+[[nodiscard]] Graph loop(TypeTable& types, bool body_ends) {
+    Draft draft;
+    const TempId condition = draft.add_temp(types.of(TypeKind::boolean), false);
+    const LocalId x = marked_local(draft, "x");
+    const BlockId entry = draft.add_block();
+    const BlockId head = draft.add_block();
+    const BlockId body = draft.add_block();
+    const BlockId after = draft.add_block();
+    draft.emit(entry, Const{.result = condition, .value = true});
+    draft.end(entry, Jump{.target = head});
+    draft.end(head, Branch{.condition = condition, .on_true = body, .on_false = after});
+    draft.emit(body, Begin{.item = x});
+    if (body_ends) {
+        draft.emit(body, EndScope{.item = x});
+    }
+    draft.end(body, Jump{.target = head});
+    draft.end(after, ReturnTerminator{});
+    return draft.take();
+}
+
+TEST(FlowVerify, ALoopEndsWhatItBegins) {
+    TypeTable types;
+    EXPECT_EQ(problems(loop(types, true), types), Found{});
+    EXPECT_EQ(problems(loop(types, false), types), Found{"scopes b1"});
+}
+
+TEST(FlowVerify, AnEndScopeOutOfOrder) {
+    const TypeTable types = one_type();
+    Draft draft;
+    const LocalId a = marked_local(draft, "a");
+    const LocalId b = marked_local(draft, "b");
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, Begin{.item = a});
+    draft.emit(b0, Begin{.item = b});
+    draft.emit(b0, EndScope{.item = a});
+    draft.emit(b0, EndScope{.item = b});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b0"});
+}
+
+TEST(FlowVerify, AnEndScopeOfWhatIsNotOpen) {
+    const TypeTable types = one_type();
+    Draft draft;
+    const LocalId x = marked_local(draft, "x");
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, EndScope{.item = x});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b0"});
+}
+
+TEST(FlowVerify, AMarkedItemUsedAfterItsEnd) {
+    TypeTable types;
+    Draft draft;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    const TempId copy = draft.add_temp(boolean, false);
+    const LocalId x = marked_local(draft, "x", boolean);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, Begin{.item = x});
+    draft.emit(b0, EndScope{.item = x});
+    draft.emit(b0, Read{.result = copy, .access = Access::copy, .place = bare(x)});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b0"});
+}
+
+TEST(FlowVerify, AnOwnedTemporaryThatIsNeverBegun) {
+    TypeTable types;
+    Draft draft;
+    const TempId made = draft.add_temp(types.of(TypeKind::file), true);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, define(made));
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b0"});
+}
+
+TEST(FlowVerify, ReturnWithAnOpenItem) {
+    const TypeTable types = one_type();
+    Draft draft;
+    const LocalId x = marked_local(draft, "x");
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, Begin{.item = x});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b0"});
+}
+
+TEST(FlowVerify, ABeginOfAnOpenItem) {
+    const TypeTable types = one_type();
+    Draft draft;
+    const LocalId x = marked_local(draft, "x");
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, Begin{.item = x});
+    draft.emit(b0, Begin{.item = x});
+    draft.emit(b0, EndScope{.item = x});
+    draft.emit(b0, EndScope{.item = x});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{"scopes b0"});
+}
+
+// Rule 4.
+
+TEST(FlowVerify, AnOwnedTemporaryConsumedTwice) {
+    TypeTable types;
+    const TypeRef file = types.of(TypeKind::file);
+    {
+        SCOPED_TRACE("two inits");
+        Draft draft;
+        const TempId made = draft.add_temp(file, true);
+        const LocalId x = draft.add_local(LocalKind::binding, "x", file);
+        const BlockId b0 = draft.add_block();
+        const BlockId b1 = draft.add_block();
+        draft.emit(b0, Begin{.item = made});
+        draft.emit(b0, define(made));
+        draft.emit(b0, Init{.local = x, .value = made});
+        draft.end(b0, Jump{.target = b1});
+        draft.emit(b1, Init{.local = x, .value = made});
+        draft.emit(b1, EndScope{.item = made});
+        draft.end(b1, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), Found{"consumption b1"});
+    }
+    {
+        SCOPED_TRACE("two operands of one instruction");
+        Draft draft;
+        const TempId made = draft.add_temp(file, true);
+        const TempId pair = draft.add_temp(file, false);
+        const BlockId b0 = draft.add_block();
+        draft.emit(b0, Begin{.item = made});
+        draft.emit(b0, define(made));
+        draft.emit(b0, Aggregate{.result = pair,
+                                 .kind = AggregateKind::array,
+                                 .parts = {{.value = made}, {.value = made}}});
+        draft.emit(b0, EndScope{.item = made});
+        draft.end(b0, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), Found{"consumption b0"});
+    }
+    {
+        SCOPED_TRACE("taken and lent by one call");
+        Draft draft;
+        const TempId made = draft.add_temp(file, true);
+        const BlockId b0 = draft.add_block();
+        draft.emit(b0, Begin{.item = made});
+        draft.emit(b0, define(made));
+        draft.emit(b0, CallInstr{.arguments = {{.value = made, .mode = ArgumentMode::take},
+                                               {.value = made, .mode = ArgumentMode::lent}}});
+        draft.emit(b0, EndScope{.item = made});
+        draft.end(b0, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), Found{"consumption b0"});
+    }
+}
+
+// b0 makes %2 and branches; b1 consumes it, b2 does not; b3 borrows it. With the borrow in b2
+// instead, every other use dominates the consumption or is on another path from it.
+[[nodiscard]] Graph consumed_on_one_side(TypeTable& types, bool borrow_after) {
+    const TypeRef file = types.of(TypeKind::file);
+    Draft draft;
+    const TempId condition = draft.add_temp(types.of(TypeKind::boolean), false);
+    const TempId made = draft.add_temp(file, true);
+    const TempId loan = draft.add_temp(file, false);
+    const LocalId x = draft.add_local(LocalKind::binding, "x", file);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    const Read borrow{.result = loan, .access = Access::borrow_read, .place = bare(made)};
+    draft.emit(b0, Const{.result = condition, .value = true});
+    draft.emit(b0, Begin{.item = made});
+    draft.emit(b0, define(made));
+    if (!borrow_after) {
+        draft.emit(b0, borrow);
+    }
+    draft.end(b0, Branch{.condition = condition, .on_true = b1, .on_false = b2});
+    draft.emit(b1, Init{.local = x, .value = made});
+    draft.end(b1, Jump{.target = b3});
+    draft.end(b2, Jump{.target = b3});
+    if (borrow_after) {
+        draft.emit(b3, borrow);
+    }
+    draft.emit(b3, EndScope{.item = made});
+    draft.end(b3, ReturnTerminator{});
+    return draft.take();
+}
+
+TEST(FlowVerify, AUseAfterTheConsumptionThatDoesNotDominateIt) {
+    TypeTable types;
+    EXPECT_EQ(problems(consumed_on_one_side(types, false), types), Found{});
+    EXPECT_EQ(problems(consumed_on_one_side(types, true), types), Found{"consumption b3"});
+}
+
+// A Result in %1, made and begun in b0, which ends with that terminator. b1 and b2 are its edges.
+struct Tested {
+    Draft draft{};
+    TempId value{};
+    TempId payload{};
+    BlockId b0{};
+    BlockId b1{};
+    BlockId b2{};
+};
+
+[[nodiscard]] Tested result_in_three_blocks(TypeTable& types) {
+    Tested tested;
+    Draft& draft = tested.draft;
+    tested.value = draft.add_temp(types.of(TypeKind::file), true);
+    tested.payload = draft.add_temp(types.of(TypeKind::file), true);
+    tested.b0 = draft.add_block();
+    tested.b1 = draft.add_block();
+    tested.b2 = draft.add_block();
+    draft.emit(tested.b0, Begin{.item = tested.value});
+    draft.emit(tested.b0, define(tested.value));
+    return tested;
+}
+
+// The payload leaves place in that block, and both temporaries end there.
+void move_out(Tested& tested, BlockId block, Place place) {
+    tested.draft.emit(block, Begin{.item = tested.payload});
+    tested.draft.emit(
+        block, Read{.result = tested.payload, .access = Access::move, .place = std::move(place)});
+    tested.draft.emit(block, EndScope{.item = tested.payload});
+}
+
+// b0 tests %1 for name, and the edge in b1 or b2 takes the payload of taken.
+[[nodiscard]] Graph moved_on_an_edge(TypeTable& types, std::string_view name,
+                                     std::string_view taken, bool on_match) {
+    Tested tested = result_in_three_blocks(types);
+    tested.draft.end(tested.b0, is_case(bare(tested.value), name, tested.b1, tested.b2));
+    move_out(tested, on_match ? tested.b1 : tested.b2, inside(tested.value, {step(taken)}));
+    for (const BlockId block : {tested.b1, tested.b2}) {
+        tested.draft.emit(block, EndScope{.item = tested.value});
+        tested.draft.end(block, ReturnTerminator{});
+    }
+    return tested.draft.take();
+}
+
+TEST(FlowVerify, APayloadMovedWithoutItsTest) {
+    TypeTable types;
+    Tested tested = result_in_three_blocks(types);
+    move_out(tested, tested.b0, inside(tested.value, {step("ok")}));
+    tested.draft.emit(tested.b0, EndScope{.item = tested.value});
+    tested.draft.end(tested.b0, ReturnTerminator{});
+    tested.draft.end(tested.b1, Unreachable{});
+    tested.draft.end(tested.b2, Unreachable{});
+    EXPECT_EQ(problems(tested.draft.take(), types), Found{"consumption b0"});
+}
+
+TEST(FlowVerify, APayloadMovedOnTheWrongEdge) {
+    TypeTable types;
+    EXPECT_EQ(problems(moved_on_an_edge(types, "ok", "ok", true), types), Found{});
+    EXPECT_EQ(problems(moved_on_an_edge(types, "ok", "ok", false), types), Found{"consumption b2"});
+    EXPECT_EQ(problems(moved_on_an_edge(types, "ok", "err", true), types), Found{"consumption b1"});
+}
+
+TEST(FlowVerify, TheOtherCaseOfResultGuardsTheFailureEdge) {
+    TypeTable types;
+    EXPECT_EQ(problems(moved_on_an_edge(types, "err", "ok", false), types), Found{});
+    EXPECT_EQ(problems(moved_on_an_edge(types, "ok", "err", false), types), Found{});
+    EXPECT_EQ(problems(moved_on_an_edge(types, "none", "some", false), types), Found{});
+    // A user case, by any name, has a symbol, and its failure edge says nothing of the others.
+    Tested tested = result_in_three_blocks(types);
+    CaseTest test = is_case(bare(tested.value), "err", tested.b1, tested.b2);
+    test.symbol = nex::names::SymbolId{.index = 0};
+    tested.draft.end(tested.b0, test);
+    move_out(tested, tested.b2, inside(tested.value, {step("ok")}));
+    for (const BlockId block : {tested.b1, tested.b2}) {
+        tested.draft.emit(block, EndScope{.item = tested.value});
+        tested.draft.end(block, ReturnTerminator{});
+    }
+    EXPECT_EQ(problems(tested.draft.take(), types), Found{"consumption b2"});
+}
+
+// A test holds in the blocks that its edge dominates, and in no join after them.
+TEST(FlowVerify, ATestHoldsOnlyWhereItsEdgeDominates) {
+    TypeTable types;
+    for (const bool other_edge_joins : {false, true}) {
+        SCOPED_TRACE(other_edge_joins);
+        Tested tested = result_in_three_blocks(types);
+        Draft& draft = tested.draft;
+        const BlockId b3 = draft.add_block();
+        draft.end(tested.b0, is_case(bare(tested.value), "ok", tested.b1, tested.b2));
+        draft.end(tested.b1, Jump{.target = b3});
+        if (other_edge_joins) {
+            draft.end(tested.b2, Jump{.target = b3});
+        } else {
+            draft.emit(tested.b2, EndScope{.item = tested.value});
+            draft.end(tested.b2, ReturnTerminator{});
+        }
+        move_out(tested, b3, inside(tested.value, {step("ok")}));
+        draft.emit(b3, EndScope{.item = tested.value});
+        draft.end(b3, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types),
+                  other_edge_joins ? Found{"consumption b3"} : Found{});
+    }
+}
+
+// Both edges of one test lead to one block, which therefore knows nothing.
+TEST(FlowVerify, TwoEdgesOfOneTestIntoABlockHoldNothing) {
+    TypeTable types;
+    Tested tested = result_in_three_blocks(types);
+    tested.draft.end(tested.b0, is_case(bare(tested.value), "ok", tested.b1, tested.b1));
+    move_out(tested, tested.b1, inside(tested.value, {step("ok")}));
+    tested.draft.emit(tested.b1, EndScope{.item = tested.value});
+    tested.draft.end(tested.b1, ReturnTerminator{});
+    tested.draft.end(tested.b2, Unreachable{});
+    EXPECT_EQ(problems(tested.draft.take(), types), Found{"consumption b1"});
+}
+
+// %1.some.a.0 is moved after both tests of a nested pattern, one level after the other.
+[[nodiscard]] Graph nested(TypeTable& types, std::string_view outer, std::uint32_t position) {
+    Tested tested = result_in_three_blocks(types);
+    Draft& draft = tested.draft;
+    const BlockId b3 = draft.add_block();
+    draft.end(tested.b0, is_case(bare(tested.value), outer, tested.b1, tested.b2));
+    CaseTest inner = is_case(inside(tested.value, {step("some", position)}), "a", b3, tested.b2);
+    inner.symbol = nex::names::SymbolId{.index = 0};
+    draft.end(tested.b1, inner);
+    move_out(tested, b3, inside(tested.value, {step("some"), step("a")}));
+    for (const BlockId block : {tested.b2, b3}) {
+        draft.emit(block, EndScope{.item = tested.value});
+        draft.end(block, ReturnTerminator{});
+    }
+    return draft.take();
+}
+
+TEST(FlowVerify, ANestedPayloadNeedsEachOfItsTests) {
+    TypeTable types;
+    EXPECT_EQ(problems(nested(types, "some", 0), types), Found{});
+    // The outer test is of another case.
+    EXPECT_EQ(problems(nested(types, "other", 0), types), Found{"consumption b3"});
+    // The inner test is of another position of the outer payload.
+    EXPECT_EQ(problems(nested(types, "some", 1), types), Found{"consumption b3"});
+}
+
+// Rule 5.
+
+TEST(FlowVerify, AnEmptySpan) {
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    const auto graph = [boolean] {
+        Draft draft;
+        draft.add_local(LocalKind::binding, "x", boolean);
+        const TempId value = draft.add_temp(boolean, false);
+        const BlockId b0 = draft.add_block();
+        draft.emit(b0, Const{.result = value, .value = true});
+        draft.end(b0, ReturnTerminator{});
+        return draft.take();
+    };
+    EXPECT_EQ(problems(graph(), types), Found{});
+    {
+        SCOPED_TRACE("a local");
+        Graph faulty = graph();
+        faulty.locals.front().span = kEmpty;
+        EXPECT_EQ(problems(faulty, types), Found{"spans graph"});
+    }
+    {
+        SCOPED_TRACE("a temp");
+        Graph faulty = graph();
+        faulty.temps.front().span = kEmpty;
+        EXPECT_EQ(problems(faulty, types), Found{"spans graph"});
+    }
+    {
+        SCOPED_TRACE("an instruction");
+        Graph faulty = graph();
+        faulty.blocks.front().instructions.front().span = kEmpty;
+        EXPECT_EQ(problems(faulty, types), Found{"spans b0"});
+    }
+    {
+        SCOPED_TRACE("a terminator");
+        Graph faulty = graph();
+        faulty.blocks.front().terminator_span = kEmpty;
+        EXPECT_EQ(problems(faulty, types), Found{"spans b0"});
+    }
+    {
+        SCOPED_TRACE("a block");
+        Graph faulty = graph();
+        faulty.blocks.front().span = kEmpty;
+        EXPECT_EQ(problems(faulty, types), Found{"spans b0"});
+    }
+}
+
+// Rule 6.
+
+TEST(FlowVerify, OpenMarksPassBuiltAndFailResolved) {
+    TypeTable types;
+    const TypeRef open = types.of(TypeKind::handed_off);
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    Draft draft;
+    const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
+    draft.add_local(LocalKind::binding, "y", open);
+    const TempId transferred = draft.add_temp(boolean, false);
+    const TempId accessed = draft.add_temp(boolean, false);
+    const TempId called = draft.add_temp(boolean, false);
+    const TempId made = draft.add_temp(boolean, false);
+    const TempId field = draft.add_temp(boolean, false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, Read{.result = transferred, .access = Access::transfer_open, .place = bare(x)});
+    draft.emit(b0, Read{.result = accessed, .access = Access::access_open, .place = bare(x)});
+    draft.emit(b0, CallInstr{.result = called,
+                             .callee = {.kind = CalleeKind::open, .name = "go"},
+                             .arguments = {{.value = accessed, .mode = ArgumentMode::open}}});
+    draft.emit(b0, Aggregate{.result = made, .kind = AggregateKind::open_case, .name = "some"});
+    draft.emit(b0, Read{.result = field,
+                        .access = Access::copy,
+                        .place = inside(x, {{.kind = ProjectionKind::open_field, .name = "v"}})});
+    draft.end(b0, ReturnTerminator{});
+    const Graph graph = draft.take();
+    EXPECT_EQ(problems(graph, types), Found{});
+    EXPECT_EQ(problems(graph, types, VerifyMode::resolved),
+              (Found{"resolved graph", "resolved b0", "resolved b0", "resolved b0", "resolved b0",
+                     "resolved b0"}));
+}
+
+// The other places that can hold a mark: an open argument of a known callee, and the place of a
+// write or of a case test.
+TEST(FlowVerify, OpenMarksInArgumentsStoresAndCaseTests) {
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    Draft draft;
+    const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
+    const TempId value = draft.add_temp(boolean, false);
+    const Place field = inside(x, {{.kind = ProjectionKind::open_field, .name = "v"}});
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    draft.emit(b0, Const{.result = value, .value = true});
+    draft.emit(
+        b0, CallInstr{
+                .callee = {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"},
+                .arguments = {{.value = value, .mode = ArgumentMode::open}}});
+    draft.emit(b0, Store{.place = field, .value = value});
+    draft.end(b0, is_case(field, "ok", b1, b1));
+    draft.end(b1, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types, VerifyMode::resolved),
+              (Found{"resolved b0", "resolved b0", "resolved b0"}));
+}
+
+// b2 is reached by no edge. It reads a temporary that nothing defines, takes a payload with no
+// test, leaves x open and jumps into a block that has nothing open.
+[[nodiscard]] Graph with_an_unreached_block(TypeTable& types) {
+    Draft draft;
+    const TypeRef file = types.of(TypeKind::file);
+    const TempId undefined = draft.add_temp(file, true);
+    const TempId taken = draft.add_temp(file, true);
+    const LocalId x = marked_local(draft, "x", file);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    draft.end(b0, Jump{.target = b1});
+    draft.end(b1, ReturnTerminator{});
+    draft.emit(b2, Begin{.item = x});
+    draft.emit(b2, Init{.local = x, .value = undefined});
+    draft.emit(b2, Init{.local = x, .value = undefined});
+    draft.emit(
+        b2,
+        Read{.result = taken, .access = Access::move, .place = inside(undefined, {step("ok")})});
+    draft.end(b2, Jump{.target = b1});
+    return draft.take();
+}
+
+TEST(FlowVerify, UnreachedBlocksAreIgnoredForRulesTwoToFour) {
+    TypeTable types;
+    EXPECT_EQ(problems(with_an_unreached_block(types), types), Found{});
+}
+
+TEST(FlowVerify, UnreachedBlocksStillHaveSpansAndMarks) {
+    TypeTable types;
+    Graph graph = with_an_unreached_block(types);
+    graph.blocks[2].span = kEmpty;
+    graph.blocks[2].instructions.push_back(
+        {.data = CallInstr{.callee = {.kind = CalleeKind::open, .name = "go"}},
+         .span = flow_fixture::kSpan});
+    EXPECT_EQ(problems(graph, types, VerifyMode::resolved), (Found{"spans b2", "resolved b2"}));
+}
+
+TEST(FlowVerify, ProblemsComeInBlockThenInstructionOrder) {
+    TypeTable types;
+    Draft draft;
+    const LocalId x = marked_local(draft, "x");
+    const TempId value = draft.add_temp(types.of(TypeKind::boolean), false);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    draft.end(b0, Jump{.target = b1});
+    draft.emit(b1, Begin{.item = x});
+    draft.emit(b1, Const{.result = value, .value = true});
+    draft.emit(b1, Const{.result = value, .value = true});
+    draft.end(b1, ReturnTerminator{});
+    Graph graph = draft.take();
+    graph.blocks[b0.index].terminator_span = kEmpty;
+    graph.blocks[b1.index].instructions.front().span = kEmpty;
+    EXPECT_EQ(problems(graph, types),
+              (Found{"spans b0", "spans b1", "definitions b1", "scopes b1"}));
+}
+
+// 100,000 blocks in a chain, each beginning a local inside all before it, and an exit chain that
+// ends them. A walk that recurses would leave the stack, and a quadratic one the time limit.
+TEST(FlowVerify, LongChainsAreLinear) {
+    constexpr std::uint32_t kLength = 100'000;
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    Draft draft;
+    const TempId first = draft.add_temp(boolean, false);
+    std::vector<LocalId> locals;
+    BlockId block = draft.add_block();
+    draft.emit(block, Const{.result = first, .value = true});
+    for (std::uint32_t at = 0; at < kLength; ++at) {
+        const LocalId local = marked_local(draft, "x", boolean);
+        locals.push_back(local);
+        const TempId copy = draft.add_temp(boolean, false);
+        draft.emit(block, Begin{.item = local});
+        draft.emit(block, Read{.result = copy, .access = Access::copy, .place = bare(local)});
+        const BlockId next = draft.add_block();
+        draft.end(block, Jump{.target = next});
+        block = next;
+    }
+    for (const LocalId local : locals | std::views::reverse) {
+        draft.emit(block, EndScope{.item = local});
+        const BlockId next = draft.add_block();
+        draft.end(block, Jump{.target = next});
+        block = next;
+    }
+    const TempId last = draft.add_temp(boolean, false);
+    draft.emit(block, UnaryInstr{.result = last, .op = UnaryOp::logical_not, .operand = first});
+    draft.end(block, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{});
+}
+
+// Whether each block is reached from the entry on a path that does not pass removed.
+[[nodiscard]] std::vector<bool> reached_without(const Graph& graph,
+                                                std::optional<std::uint32_t> removed) {
+    std::vector<bool> reached(graph.blocks.size());
+    std::vector<std::uint32_t> waiting;
+    const auto reach = [&](BlockId block) {
+        if (block.index != removed && !reached[block.index]) {
+            reached[block.index] = true;
+            waiting.push_back(block.index);
+        }
+    };
+    reach(BlockId{.index = 0});
+    while (!waiting.empty()) {
+        const nex::analysis::flow::Terminator& end = graph.blocks[waiting.back()].terminator;
+        waiting.pop_back();
+        if (const auto* jump = std::get_if<Jump>(&end)) {
+            reach(jump->target);
+        } else if (const auto* branch = std::get_if<Branch>(&end)) {
+            reach(branch->on_true);
+            reach(branch->on_false);
+        }
+    }
+    return reached;
+}
+
+// count blocks, each ending in a return, a jump or a branch to blocks picked at random.
+[[nodiscard]] Graph random_graph(std::minstd_rand& random, std::uint32_t count) {
+    Draft draft;
+    for (std::uint32_t at = 0; at < count; ++at) {
+        draft.add_block();
+    }
+    const auto any = [&random, count] {
+        return BlockId{.index = static_cast<std::uint32_t>(random() % count)};
+    };
+    for (std::uint32_t at = 0; at < count; ++at) {
+        const auto shape = random() % 8;
+        if (shape == 0) {
+            draft.end({.index = at}, ReturnTerminator{});
+        } else if (shape < 3) {
+            draft.end({.index = at}, Jump{.target = any()});
+        } else {
+            const BlockId on_true = any();
+            draft.end({.index = at}, Branch{.on_true = on_true, .on_false = any()});
+        }
+    }
+    return draft.take();
+}
+
+// By block b: whether a dominates it, as no path from the entry to b passes by a.
+[[nodiscard]] std::vector<std::vector<bool>> dominance(const Graph& graph) {
+    const std::vector<bool> reached = reached_without(graph, std::nullopt);
+    std::vector<std::vector<bool>> dominates;
+    for (std::uint32_t a = 0; a < graph.blocks.size(); ++a) {
+        const std::vector<bool> passing = reached_without(graph, a);
+        std::vector<bool>& row = dominates.emplace_back(graph.blocks.size());
+        for (std::uint32_t b = 0; b < graph.blocks.size(); ++b) {
+            row[b] = reached[a] && reached[b] && (a == b || !passing[b]);
+        }
+    }
+    return dominates;
+}
+
+// The strict dominator of b that all its other strict dominators dominate.
+[[nodiscard]] std::optional<BlockId> nearest_dominator(const std::vector<std::vector<bool>>& over,
+                                                       std::uint32_t b) {
+    std::optional<BlockId> nearest;
+    for (std::uint32_t a = 0; a < over.size(); ++a) {
+        if (a != b && over[a][b] && (!nearest || over[nearest->index][a])) {
+            nearest = BlockId{.index = a};
+        }
+    }
+    return nearest;
+}
+
+// What the tree says of one block and each other.
+void expect_block(const Dominators& tree, const std::vector<std::vector<bool>>& over,
+                  std::uint32_t b) {
+    const BlockId block{.index = b};
+    EXPECT_EQ(tree.immediate(block), nearest_dominator(over, b)) << "b" << b;
+    for (const BlockId child : tree.children(block)) {
+        EXPECT_EQ(tree.immediate(child), block);
+    }
+    for (std::uint32_t a = 0; a < over.size(); ++a) {
+        if (tree.reached(block) && tree.reached({.index = a})) {
+            EXPECT_EQ(tree.dominates({.index = a}, block), over[a][b])
+                << "b" << a << " over b" << b;
+        }
+    }
+}
+
+// A preorder holds each reached block once, after its parent.
+void expect_preorder(const Dominators& tree, const std::vector<bool>& reached) {
+    std::vector<bool> seen(reached.size());
+    std::size_t children = 0;
+    for (const BlockId block : tree.preorder()) {
+        EXPECT_FALSE(seen[block.index]);
+        seen[block.index] = true;
+        const std::optional<BlockId> parent = tree.immediate(block);
+        EXPECT_TRUE(!parent || seen[parent->index]);
+        children += tree.children(block).size();
+    }
+    EXPECT_EQ(seen, reached);
+    EXPECT_EQ(children + 1, tree.preorder().size());
+}
+
+TEST(FlowVerify, TheDominatorTreeAgreesWithTheDefinition) {
+    std::minstd_rand random{20261220};
+    for (std::uint32_t round = 0; round < 2000; ++round) {
+        SCOPED_TRACE(round);
+        const Graph graph = random_graph(random, 1 + (round % 12));
+        const Dominators tree{graph};
+        const std::vector<bool> reached = reached_without(graph, std::nullopt);
+        const std::vector<std::vector<bool>> over = dominance(graph);
+        for (std::uint32_t b = 0; b < graph.blocks.size(); ++b) {
+            ASSERT_EQ(tree.reached({.index = b}), reached[b]) << "b" << b;
+            expect_block(tree, over, b);
+        }
+        expect_preorder(tree, reached);
+    }
+}
+
+}  // namespace

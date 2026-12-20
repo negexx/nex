@@ -1,6 +1,7 @@
-// What is read off a control-flow graph (slice 7 spec, The graph and Ownership of temporaries). It
-// is here once, so that the printer and every later analysis agree on it. The IDs of the graph, and
-// the targets of its terminators, must exist.
+// What is read off a control-flow graph (slice 7 spec, The graph, Ownership of temporaries and
+// Verifier). It is here once, so that the printer and every later analysis agree on it. The IDs of
+// the graph, and the targets of its terminators, must exist: verify, which checks that they do, is
+// the only function that takes a graph before that is known.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -39,6 +40,27 @@ struct Fact {
 [[nodiscard]] std::vector<TempId> consumed(const Instruction& instruction);
 // By block: whether it is reached from the entry. Iterative.
 [[nodiscard]] std::vector<bool> reachable(const Graph& graph);
+// Whether the type is not known and is written "?": the tables did not give it, or a part of it.
+[[nodiscard]] bool is_open_type(const TypeTable& types, TypeRef type) noexcept;
+
+// built: a graph as the lowering leaves it. resolved: one with no open mark left.
+enum class VerifyMode : std::uint8_t { built, resolved };
+// The rules of the spec's Verifier section, numbered as there.
+enum class Rule : std::uint8_t { structure = 1, definitions, scopes, consumption, spans, resolved };
+
+struct Problem {
+    Rule rule{};
+    std::optional<BlockId> block{};  // none for a problem of the graph, such as no entry
+    std::string message{};
+
+    friend bool operator==(const Problem&, const Problem&) = default;
+};
+
+// Every problem, in block order then instruction order. Where the graph breaks rule 1, only the
+// problems of that rule: the others read the graph through its IDs. Linear in the graph up to a
+// logarithm.
+[[nodiscard]] std::vector<Problem> verify(const Graph& graph, const TypeTable& types,
+                                          VerifyMode mode);
 
 struct PrintOptions {
     bool spans{true};  // " @line:column" after each local, instruction and terminator

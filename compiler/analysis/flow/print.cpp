@@ -247,7 +247,7 @@ private:
 
     [[nodiscard]] std::string type_name(TypeRef type) const {
         const TypeTable& types = types_.get();
-        if (types.has_handed_off(type) || types.get(type).kind == TypeKind::error) {
+        if (is_open_type(types, type)) {
             return "?";
         }
         return types.spell(type, resolution_.get());

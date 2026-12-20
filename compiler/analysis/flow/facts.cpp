@@ -1,9 +1,11 @@
 #include "analysis/analysis.hpp"
+#include "analysis/flow/dominators.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/literals.hpp"
 #include "frontend/syntax.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -69,7 +71,8 @@ std::optional<Fact> fact_of(const Graph& graph, const TypeTable& types, BlockId 
         }
         const std::optional<Relation> relation = relation_of(binary->op);
         const TypeKind kind = types.get(graph.temps[binary->lhs.index].type).kind;
-        if (!relation || (!detail::is_integer(kind) && kind != TypeKind::untyped_integer)) {
+        if (!relation ||
+            (!analysis::detail::is_integer(kind) && kind != TypeKind::untyped_integer)) {
             return std::nullopt;
         }
         return Fact{.left = binary->lhs,
@@ -125,17 +128,13 @@ std::vector<bool> reachable(const Graph& graph) {
     while (!waiting.empty()) {
         const Terminator& end = graph.blocks[waiting.back().index].terminator;
         waiting.pop_back();
-        if (const auto* jump = std::get_if<Jump>(&end)) {
-            reach(jump->target);
-        } else if (const auto* branch = std::get_if<Branch>(&end)) {
-            reach(branch->on_true);
-            reach(branch->on_false);
-        } else if (const auto* test = std::get_if<CaseTest>(&end)) {
-            reach(test->on_match);
-            reach(test->on_other);
-        }
+        std::ranges::for_each(detail::successors(end), reach);
     }
     return reached;
+}
+
+bool is_open_type(const TypeTable& types, TypeRef type) noexcept {
+    return types.has_handed_off(type) || types.get(type).kind == TypeKind::error;
 }
 
 }  // namespace nex::analysis::flow
