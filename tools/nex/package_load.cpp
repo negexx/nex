@@ -68,7 +68,11 @@ sources_under(const fs::path& root) {
         if (!relative.ends_with(kSourceExtension) && !entry->is_directory(unknown) && !unknown) {
             continue;
         }
-        const std::expected<bool, std::error_code> link = is_link(entry->path());
+        // A regular file is no link, which the library mostly knows from the listing, so only the
+        // rest are asked about: a call for every file of a package costs a quarter of a run.
+        const bool plain = entry->symlink_status(unknown).type() == fs::file_type::regular;
+        const std::expected<bool, std::error_code> link =
+            plain ? std::expected<bool, std::error_code>{false} : is_link(entry->path());
         if (!link) {
             return std::unexpected(link.error());
         }
