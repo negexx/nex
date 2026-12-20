@@ -1,6 +1,6 @@
 # Slice 7: control-flow form
 
-**Status** · Draft, awaiting the project owner's approval. The approach, the evaluation order of indexed access and the eight requirements under Goals are the owner's, 20 December 2026. The rest is proposed, and the choices most worth checking are listed under [Calls to check](#calls-to-check). Slice 7 of the [master plan](2026-12-12-nex-master-plan.md), backlog item #8, mode standard.
+**Status** · Revised after the project owner's review, awaiting approval. The approach, the evaluation order of indexed access, the eight requirements under Goals and the choices under [Reviewed choices](#reviewed-choices) are the owner's, 20 December 2026. Slice 7 of the [master plan](2026-12-12-nex-master-plan.md), backlog item #8, mode standard.
 
 ## Intent
 
@@ -23,7 +23,7 @@
 
 - Any ownership, borrow or move diagnostic (slice 8). The graph records what happens; it judges nothing.
 - Cleanup, drop flags, overflow and other trap edges, IR and interpretation (slice 9).
-- Deriving, joining or discarding facts, and removing a check (slices 8 to 11).
+- Propagating, joining or discarding facts, and removing a check (slices 8 to 11). The graph only says what a branch edge itself implies.
 - Constraint checking, instance lists and resolving `transfer?` or `access?` (slices 6 and 8).
 - Graphs for constants and `comptime assert`, which are evaluated at compile time.
 
@@ -61,7 +61,7 @@ One addition to `Analysis`: the `match` arms that no value reaches, which the ch
 
 There is one graph for each function and method with a body (expression bodies included, generic ones once and not per instance), for each `test` block and for each struct field default. A graph has parameters, locals, temporaries and blocks. A block is a list of instructions and one terminator.
 
-**Storage.** A *local* is a parameter, a binding, a join result (`$1`, written on several paths), a loop counter, or the return value `$ret`. A *temporary* (`%n`) is defined by exactly one instruction. Locals and temporaries have a type from the tables.
+**Storage.** A *local* is a parameter, a binding, a join result (`$1`, written on several paths), a loop counter, or the return value `$ret` of a function. A *temporary* (`%n`) is defined by exactly one instruction. Locals and temporaries have a type from the tables.
 
 **Places.** A root (a local or a temporary) and projections: a field, an element `[%i]`, or a payload of a case (`.ok`, `.err`, `.some`, or a position in a user case). A bare field name in a method is a field of `self`. Where the root is a borrow temporary, the place is inside what was borrowed.
 
@@ -83,11 +83,11 @@ The site decides the access. A transfer site of the [reference](../language/refe
 
 **Open names.** Where the checker handed a construct to slice 6, the tables hold no target or no type for it. The graph then names it as written and marks it with `?`: a field (`.v?`), a case construction (`case? .name`), a call (`call?`, with `access?` operands). A case test or a payload is by name already. A type that the tables do not give prints as `?`. This happens in accepted code that is not generic too, such as a field of a `Box<u8>`. Slice 6's draft substitutes inside the checker, so once it is merged the tables should leave no target or type open in an accepted program. This slice builds on slice 5's tables and keeps the marks.
 
-**Other instructions.** `const` (a literal or a named constant), `static` (a view of an array literal of literals, `[]` included, which has no owner), unary and binary operators, `convert`, `len`, `check-index`, `check-range`, `subview`, `call` (function, method, built-in), `aggregate` (struct, array with spreads, case), `default S.field`, `init L = v`, `store P = v` (a write that may replace a value, which slice 9 has to drop), `begin x` and `end-scope x`.
+**Other instructions.** `const` (a literal or a named constant), `static` (a view of an array literal of literals, `[]` included, which has no owner), unary and binary operators, `convert`, `len`, `check-index`, `check-range`, `subview`, `call` (function, method, built-in), `aggregate` (struct, array with spreads, case), `default S.field`, `init L = v`, `store P = v` (a write that may replace a value, which slice 9 has to drop), `fail-test`, `begin x` and `end-scope x`.
 
 **Terminators.** `jump`, `branch %c` (two edges), `case P .name` (two edges: it is that case, or it is not), `return`, `unreachable`.
 
-**Guard facts.** Each edge of a `branch` carries the relations that hold on it, such as `%1 < %2`, the false edge carrying the negation. Only comparisons of integers give facts: the negation of a float comparison does not hold for NaN. A passed `check-index` or `check-range` implies its own condition for what follows, with no edge.
+**Guard facts.** A `branch` edge has the relation that holds on it, such as `%1 < %2`. Facts are not stored. They are a function of the instruction that defines the condition and of which edge it is: where that instruction compares two integers, the true edge has the comparison and the false edge its negation, and otherwise there is no fact. One function computes them, for the printer and for every later analysis, so a graph cannot carry a reversed or unrelated fact. Only integers give facts, because the negation of a float comparison does not hold for NaN. A passed `check-index` or `check-range` implies its own condition for what follows, with no edge.
 
 **Spans.** Every block, instruction, terminator, local and temporary has a source span.
 
@@ -105,17 +105,35 @@ The site decides the access. A transfer site of the [reference](../language/refe
 
 **Loops.** `for i in a..b` evaluates `a`, then `b`, once. A hidden counter is tested `< b` at the head, with that fact on the body edge. Each pass begins a new `i`, ends it, and adds one to the counter.
 
-**`?` and `catch`.** Both test `case .ok` on the result. A bare binding operand is transferred first, as the reference says. The error edge of `?` writes `.err` to `$ret` and leaves. In a `test` block, where `?` takes any error type, `$ret` has no single type: the edge writes `.err` there, and the test fails after the same cleanup. The error edge of `catch` binds the capture, evaluates the handler and joins, unless the handler returns or throws.
+**`?` and `catch`.** Both test `case .ok` on the result. A bare binding operand is transferred first, as the reference says. The error edge of `?` writes `.err` to `$ret` and leaves. The error edge of `catch` binds the capture, evaluates the handler and joins, unless the handler returns or throws.
+
+**Tests.** A `test` block takes `?` with any error type, so its graph has no `$ret`. The error edge runs `fail-test %e`, which takes the error value and records the failure with its type, the `E` of that operand, and then leaves through the exit chain.
 
 **Returns.** `throws(E)` is normalized: `return v` writes `.ok(v)` to `$ret` and `throw e` writes `.err(e)`. A written `Result` type is stored as it is. A function has one `return` terminator.
 
 **Code that cannot run**, such as a statement after `return`, is lowered into blocks with no incoming edge, so every node of the source is in the graph and a forward analysis passes over it.
 
+## Ownership of temporaries
+
+A temporary is *owned*, and has markers, when its type is not known to be `Copy`. That covers the result of a call, an aggregate, `default S.field`, a constant of such a type, `move`, `transfer?` and `access?`. The exceptions own nothing: a *loan temporary*, the result of `borrow`, `view` or `subview`, and a `static` view.
+
+An owned temporary holds its value until an instruction **consumes** it. After that it holds nothing, so there is nothing for its `end-scope` to drop.
+
+| Instruction | Consumes |
+|---|---|
+| `init L = v`, `store P = v` | `v` |
+| `aggregate` | Every element, field and payload operand. A spread is not consumed: it copies the `Copy` elements of the array it reads |
+| `call`, `call?` | The arguments of `take` parameters and a `take` receiver, whether or not the call fails. A `read` or `edit` argument is a loan temporary or a copy, so `peek(make())` borrows the temporary, which ends with the statement |
+| A write of `$ret`, `fail-test` | The value |
+| `move P`, and `transfer? P` where it resolves to a move | What is at `P`; the result temporary then holds it |
+| A payload move, such as `move %2.ok` | That payload. What is left of the value is its other payloads, and for `Option` and `Result` that is nothing |
+| Operators, `convert`, `len`, the checks, `branch`, `case`, `borrow`, `view`, `subview`, `copy` | Nothing |
+
+What an `access?` operand of a `call?` consumes is open until slice 6 gives the modes.
+
 ## Scopes and exits
 
 `begin x` and `end-scope x` mark the start and end of storage, for bindings, pattern bindings, `take` parameters, owned temporaries and join results. `read` and `edit` parameters are lent and have no marker.
-
-A *value temporary* is the result of an instruction that produces or takes a value: a call, an aggregate, `move`, `transfer?` or `access?`. It is *owned*, and has markers, when its type is not known to be `Copy`. A *loan temporary*, the result of `borrow`, `view` or `subview`, owns nothing and has no marker, and neither does a `static` view.
 
 **`end-scope` never means destroy.** At that point the value may be live, moved, consumed or never written. Slice 8 finds out which, and slice 9 inserts cleanup only where a value is still held. A file that `close` consumed is not closed again.
 
@@ -166,11 +184,49 @@ check-index %2, %3
 store %1[%2] = %7
 ```
 
+```text
+// fn run(path: str) throws(IoError) {
+//     let file = File.open(path)?
+//     file.close()?
+// }
+b0: begin file
+    %1 = copy path
+    begin %2
+    %2 = call File.open(%1)      // owned: Result<File, IoError>
+    case %2 .ok -> b1, b2
+b1: begin %3
+    %3 = move %2.ok              // the file leaves the Result
+    init file = %3               // and enters the binding
+    end-scope %3                 // nothing left in %3
+    end-scope %2                 // nothing left in %2
+    begin %4
+    %4 = move file               // and leaves the binding
+    %5 = call File.close(%4)     // consumed, whether or not close fails
+    case %5 .ok -> b3, b4
+b2: %6 = copy %2.err
+    init $ret = .err(%6)
+    jump c1
+b3: end-scope %4
+    init $ret = .ok
+    jump c3
+b4: %7 = copy %5.err
+    init $ret = .err(%7)
+    jump c2
+c1: end-scope %2
+    jump c3
+c2: end-scope %4
+    jump c3
+c3: end-scope file               // never filled, or already moved: nothing is closed
+    return
+```
+
 The spans and the exact spelling are left out here.
 
 ## Printing
 
 Text for people, not a stable format, as for the interface. Graphs come in module path order, then source order. Blocks and temporaries are numbered in the order lowering makes them. A local is printed by its name, with `#2` and so on where a graph has the name twice. Each instruction and terminator ends with `@line:column`, with the file where it is not the graph's own. A block with no incoming edge is marked as unreached. The same input gives the same bytes.
+
+**Work counts and dependencies.** Building a graph also records the number of syntax nodes lowered, blocks, instructions and temporaries, and the functions, field defaults and constants that the graph refers to. `--emit=cfg` prints them after each graph, for the [INC1 harness](../backlog.md#incremental-checking).
 
 ## Verifier
 
@@ -179,21 +235,26 @@ It checks, in time linear in the graph up to a logarithm, and reports each probl
 1. There is an entry block, every block has one terminator and every target exists.
 2. Every temporary is defined once, and its definition dominates each use. `end-scope` is not a use.
 3. `begin` and `end-scope` nest, every predecessor of a block arrives with the same stack of open items, a local or temporary that has markers is used only while open, and `return` has nothing open.
-4. Every fact names integer values that are defined on that edge.
+4. An owned temporary is the operand of at most one consuming instruction, and every other use of it dominates that one. A payload is moved only in blocks that the test for its case dominates: the success edge of that test or, for `Option` and `Result`, the failure edge of the test for the other case.
 5. Every node has a span that is not empty.
 6. In *resolved* mode, no `?` mark remains: no open access, name or type.
 
-Rules 2 and 3 apply to the blocks reachable from the entry, and they ignore edges from unreached blocks. It does not check that a local is written before it is read; slice 8 tracks that. A problem found in a built graph is an internal error of the compiler (status 70), not a diagnostic. Slice 8 must resolve every open mark using slice 6's results and verify in resolved mode before it analyzes.
+Rules 2 to 4 apply to the blocks reachable from the entry, and they ignore edges from unreached blocks. It does not check that a local is written before it is read; slice 8 tracks that. A problem found in a built graph is an internal error of the compiler (status 70), not a diagnostic. Slice 8 must resolve every open mark using slice 6's results and verify in resolved mode before it analyzes.
 
 ## Testing
 
 - Golden output for each construct and lowering rule above, written before the code.
-- Hand-built malformed graphs, one for each verifier rule.
+- Hand-built malformed graphs, one for each verifier rule, a double consumption included.
+- The facts of each comparison operator on each edge, none for floats or for a condition that is no comparison, and the operands in their order.
+- **Path traces**, written by hand from the source before the code: for chosen outcomes of each branch, case test and `?`, the calls, writes, consumptions and scope ends in the order they run. A test-only walker follows the graph with those outcomes and compares. They cover branches, loops, short-circuiting, indexed writes, early returns and a failing `?`.
+- Each index and range bound is evaluated once: in the traces of plain and compound indexed access, a call used as an index or a bound appears once.
+- The work counts and dependencies of each graph match a hand-checked fixture.
+- Ownership transfers: from a `Result` payload into a binding and into `close`, and from a field default into its struct.
 - Every body of every accepted corpus program and unit-test program lowers and verifies, and prints the same bytes twice.
 - The order of the owner's cases: in `p[0] = clear_and_byte(p)` and `p[empty_index(p)] = 1` the base loan precedes the conflicting borrow.
 - Deep nesting, and 10,000 bindings each made with `?`, stay linear.
 
-Three corpus cases record the ownership verdicts for slice 8: `p[0] = clear_and_byte(p)` and `p[empty_index(p)] = 1` expect NX0204, and `p[0] = p[1]` with `p[0] = p.len` on a `Buffer<usize>` passes. Today's harness shows only that they are clean of syntax, name, type and result errors.
+Four corpus cases record the ownership verdicts for slice 8: `p[0] = clear_and_byte(p)` and `p[empty_index(p)] = 1` expect NX0204; a right side that moves `p`, as `p[0] = consume_byte(p)`, expects NX0203; and `p[0] = p[1]` with `p[0] = p.len` on a `Buffer<usize>` passes. Today's harness shows only that they are clean of syntax, name, type and result errors.
 
 ## Documentation
 
@@ -203,9 +264,9 @@ ADR 0015 (proposed), a Draft subsection of the reference on evaluation order, th
 
 File layout inside `flow/`, the data structures, the exact spelling of the printed form, and how the lowering keeps its work stack.
 
-## Calls to check
+## Reviewed choices
 
-These were not discussed, and each changes what gets built.
+Approved by the project owner, 20 December 2026.
 
 - A type parameter declared `Copy` is copied, not left open.
 - Evaluation order outside indexed access: left to right; a plain assignment evaluates the right side first and takes no loan; omitted field defaults come after the written fields.
@@ -214,4 +275,4 @@ These were not discussed, and each changes what gets built.
 - Unreached arms and dead statements are in the graph with no incoming edge.
 - Early exits share exit chains.
 - The receiver and parameter modes of built-in methods (`clear`, `try_push`, `close` and the rest) come from the built-in table, where slice 6's draft adds them. This slice uses that change and keeps no second copy, so it needs that one part of slice 6 first.
-- The three new corpus cases.
+- The new corpus cases, the nested move among them.
