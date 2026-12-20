@@ -84,6 +84,7 @@ bool Lowerer::is_local_const(names::SymbolId symbol) const {
 }
 
 bool Lowerer::is_bare_binding(ExprId expr) const {
+    expr = without_parentheses(tree(), expr);
     const ExprData& data = tree().expr(expr).data;
     if (std::holds_alternative<SelfExpr>(data)) {
         return true;
@@ -140,14 +141,15 @@ void Lowerer::leave(const ExprFrame& frame, Value value) {
     }
     const ExprInfo& known = info(frame.expr);
     const Span span = span_of(frame.expr);
-    if (known.converted && !std::holds_alternative<std::monostate>(value)) {
-        const Access access = analysis_.get().types.get(*known.converted).kind == TypeKind::view_mut
+    const std::optional<TypeRef> converted = converted_of(frame.expr);
+    if (converted && !std::holds_alternative<std::monostate>(value)) {
+        const Access access = analysis_.get().types.get(*converted).kind == TypeKind::view_mut
                                   ? Access::view_edit
                                   : Access::view_read;
         const auto* temp = std::get_if<TempId>(&value);
         Place viewed = temp != nullptr ? Place{.root = *temp, .projections = {}}
                                        : std::get<Place>(std::move(value));
-        values_.emplace_back(read(access, std::move(viewed), *known.converted, span));
+        values_.emplace_back(read(access, std::move(viewed), *converted, span));
         return;
     }
     values_.push_back(value_of(take(value, known.type, *frame.site, span)));
@@ -340,29 +342,14 @@ void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
     leave(frame, self_ ? Value{Place{.root = *self_, .projections = {}}} : Value{});
 }
 
+// Parentheses lower as what they hold, in the position they stand in: the same site, the same use
+// and the same conversion to a view. They make no instruction and no temporary, so the spans of the
+// graph are those of the inner expression.
 void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
-    const std::optional<TypeRef> formed = view_mut_of(frame);
-    if (frame.step == 0) {
-        // A binding that is converted to a view is borrowed, as without the parentheses.
-        const bool in_place = frame.in_place || info(frame.expr).converted.has_value();
-        work_.emplace_back(
-            ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1, .formed = frame.formed});
-        work_.emplace_back(ExprFrame{
-            .expr = paren.inner,
-            .site = !in_place && is_bare_binding(paren.inner) ? std::optional{Site::transfer}
-                                                              : std::nullopt,
-            .use = use_of(frame),
-            .formed = formed,
-            .in_place = in_place,
-        });
-        return;
+    if (const std::optional<TypeRef> converted = converted_of(frame.expr)) {
+        converted_.insert_or_assign(paren.inner.index, *converted);
     }
-    // A range in them was formed as the ViewMut already.
-    if (formed && is_range(paren.inner)) {
-        values_.push_back(pop());
-        return;
-    }
-    leave(frame, pop());
+    work_.emplace_back(ExprFrame{.expr = paren.inner, .site = frame.site, .use = frame.use});
 }
 
 void Lowerer::expression(const ExprFrame& frame, const Unary& unary) {
@@ -412,8 +399,7 @@ void Lowerer::expression(const ExprFrame& frame, const Member& member) {
         // A length is only read, whatever is done with it.
         work_.emplace_back(ExprFrame{.expr = member.base,
                                      .site = std::nullopt,
-                                     .use = is_length ? Site::read : use_of(frame),
-                                     .in_place = true});
+                                     .use = is_length ? Site::read : use_of(frame)});
         return;
     }
     Value base = pop();

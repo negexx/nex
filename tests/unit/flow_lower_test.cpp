@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -97,11 +99,8 @@ TEST(FlowLower, ReadArgumentsBorrowAndCopyArgumentsCopy) {
                                       "  end-scope %2\n"
                                       "  %4: u8 = copy n\n"
                                       "  call main.count(%4)\n"
-                                      "  begin %5\n"
-                                      "  %5: Buffer<u8> = move b\n"
-                                      "  %6: Buffer<u8> = borrow read %5\n"
-                                      "  call main.peek(%6)\n"
-                                      "  end-scope %5\n"
+                                      "  %5: Buffer<u8> = borrow read b\n"
+                                      "  call main.peek(%5)\n"
                                       "  jump c2\n"
                                       "c1:\n"
                                       "  return\n"
@@ -782,6 +781,173 @@ TEST(FlowLower, ParenthesesAroundAnOwnerThatIsIndexedOrReadDoNotMoveIt) {
     EXPECT_EQ(first_block(made, "set_element"),
               (Lines{"%1: Buffer<u8> = borrow edit x", "%2: usize = const 0", "%3: usize = len %1",
                      "check-index %2, %3", "%4: u8 = const 1", "store %1[%2] = %4", "jump c1"}));
+}
+
+// What each form puts an operand into, and the operand. {} stands where the operand is written.
+struct Form {
+    std::string_view name;
+    std::string_view function;  // a function f, with {} in the place that the parentheses go around
+    std::string_view operand;
+};
+
+constexpr std::string_view kDeclarations{"enum E { bad }\n"
+                                         "enum Shape { flat(u8), deep(Buffer<u8>) }\n"
+                                         "struct S {\n"
+                                         "    a: u8\n"
+                                         "    fn get() -> u8 => a\n"
+                                         "    edit fn bump() {}\n"
+                                         "    take fn eat() {}\n"
+                                         "}\n"
+                                         "fn peek(b: Buffer<u8>) {}\n"
+                                         "fn grow(edit b: Buffer<u8>) {}\n"
+                                         "fn eat(take b: Buffer<u8>) {}\n"
+                                         "fn see(v: View<u8>) {}\n"
+                                         "fn fill(edit w: ViewMut<u8>) {}\n"
+                                         "fn show(n: u8) {}\n"
+                                         "fn keep(take s: Shape) {}\n"
+                                         "fn one() {}\n"};
+
+// The owner's ruling: parentheses are transparent to ownership, access modes and place identity, so
+// a graph is the same with the operand in parentheses, or in two pairs, as without them.
+constexpr std::array kForms{
+    Form{.name = "read argument",
+         .function = "fn f(take x: Buffer<u8>) { peek({}) }",
+         .operand = "x"},
+    Form{.name = "edit argument",
+         .function = "fn f(edit x: Buffer<u8>) { grow({}) }",
+         .operand = "x"},
+    Form{.name = "take argument",
+         .function = "fn f(take x: Buffer<u8>) { eat({}) }",
+         .operand = "x"},
+    Form{.name = "read receiver", .function = "fn f(s: S) -> u8 => {}.get()", .operand = "s"},
+    Form{.name = "edit receiver", .function = "fn f(edit s: S) { {}.bump() }", .operand = "s"},
+    Form{.name = "take receiver", .function = "fn f(take s: S) { {}.eat() }", .operand = "s"},
+    Form{.name = "built-in receiver",
+         .function = "fn f(edit x: Buffer<u8>) { {}.clear() }",
+         .operand = "x"},
+    Form{.name = "scrutinee",
+         .function = "fn f(take o: Option<Buffer<u8>>) { match {} { .some(_) => one(), .none => "
+                     "one() } }",
+         .operand = "o"},
+    Form{.name = "scrutinee bound whole",
+         .function =
+             "fn f(take s: Shape) { match {} { .flat(n) => show(n), other => keep(other) } }",
+         .operand = "s"},
+    Form{.name = "field", .function = "fn f(s: S) -> u8 => {}.a", .operand = "s"},
+    Form{.name = "length", .function = "fn f(x: Buffer<u8>) -> usize => {}.len", .operand = "x"},
+    Form{.name = "index", .function = "fn f(x: Buffer<u8>) -> u8 => {}[0]", .operand = "x"},
+    Form{.name = "range",
+         .function = "fn f(x: Buffer<u8>) { let v: View<u8> = {}[1..] }",
+         .operand = "x"},
+    Form{.name = "indexed write",
+         .function = "fn f(edit x: Buffer<u8>) { {}[0] = 1 }",
+         .operand = "x"},
+    Form{.name = "field write", .function = "fn f(edit s: S) { {}.a = 1 }", .operand = "s"},
+    Form{.name = "view binding",
+         .function = "fn f(x: Buffer<u8>) { let v: View<u8> = {} }",
+         .operand = "x"},
+    Form{.name = "view result",
+         .function = "fn f(take x: Buffer<u8>) -> View<u8> { return {} }",
+         .operand = "x"},
+    Form{.name = "view argument", .function = "fn f(x: Buffer<u8>) { see({}) }", .operand = "x"},
+    Form{.name = "static view", .function = "fn f() { see({}) }", .operand = "[1, 2]"},
+    Form{.name = "ViewMut reborrow",
+         .function = "fn f(edit w: ViewMut<u8>) { fill({}) }",
+         .operand = "w"},
+    Form{.name = "ViewMut of an owner",
+         .function = "fn f(edit x: Buffer<u8>) { fill({}) }",
+         .operand = "x"},
+    Form{.name = "binding", .function = "fn f(take x: Buffer<u8>) { let c = {} }", .operand = "x"},
+    Form{.name = "result",
+         .function = "fn f(take x: Buffer<u8>) -> Buffer<u8> { return {} }",
+         .operand = "x"},
+    Form{.name = "discard", .function = "fn f(take x: Buffer<u8>) { _ = {} }", .operand = "x"},
+    Form{.name = "assignment",
+         .function = "fn f(take x: Buffer<u8>, edit y: Buffer<u8>) { y = {} }",
+         .operand = "x"},
+    Form{.name = "array element",
+         .function = "fn f(take x: Buffer<u8>) { let a = [{}] }",
+         .operand = "x"},
+    Form{.name = "operator", .function = "fn f(n: u8, m: u8) -> bool => {} < m", .operand = "n"},
+    Form{.name = "condition", .function = "fn f(b: bool) { if {} { one() } }", .operand = "b"},
+    Form{.name = "arm value",
+         .function =
+             "fn f(o: Option<u8>, take a: Buffer<u8>, take b: Buffer<u8>) { let y = match o { "
+             ".some(_) => {}, .none => b } }",
+         .operand = "a"},
+    Form{.name = "catch operand",
+         .function =
+             "fn f(take r: Result<Buffer<u8>, E>, take b: Buffer<u8>) { let y = {} catch b }",
+         .operand = "r"},
+    Form{.name = "catch fallback",
+         .function =
+             "fn f(take r: Result<Buffer<u8>, E>, take b: Buffer<u8>) { let y = r catch {} }",
+         .operand = "b"},
+    Form{.name = "question mark",
+         .function = "fn f(take r: Result<Buffer<u8>, E>) throws(E) { let y = {}? }",
+         .operand = "r"},
+};
+
+// The text of the form with the operand as written.
+[[nodiscard]] std::string with_operand(const Form& form, std::string_view operand) {
+    std::string text{form.function};
+    text.replace(text.find("{}"), 2, operand);
+    return text;
+}
+
+[[nodiscard]] std::string printed_with(const Form& form, std::string_view operand) {
+    const Lowered made = lowered_main(std::string{kDeclarations} + with_operand(form, operand));
+    return printed(made, "f");
+}
+
+TEST(FlowLower, ParenthesesLowerAsWhatTheyHold) {
+    for (const Form& form : kForms) {
+        SCOPED_TRACE(form.name);
+        const std::string plain = printed_with(form, form.operand);
+        EXPECT_FALSE(plain.empty());
+        EXPECT_EQ(printed_with(form, std::format("({})", form.operand)), plain);
+        EXPECT_EQ(printed_with(form, std::format("(({}))", form.operand)), plain);
+    }
+}
+
+// The same, as goldens from the rule: a parenthesized binding at a read or edit argument is
+// borrowed, in the receiver of an edit method it is borrowed to edit, and a ViewMut that is passed
+// on is reborrowed. Nothing is moved but where the unparenthesized binding is.
+TEST(FlowLower, AParenthesizedBindingIsBorrowedWhereItsSiteBorrows) {
+    const Lowered made = lowered_main(std::string{kDeclarations} +
+                                      "fn reads(take x: Buffer<u8>) { peek((x)) }\n"
+                                      "fn edits(edit x: Buffer<u8>) { grow(((x))) }\n"
+                                      "fn clears(edit x: Buffer<u8>) { (x).clear() }\n"
+                                      "fn reborrows(edit w: ViewMut<u8>) { fill((w)) }\n"
+                                      "fn takes(take x: Buffer<u8>) { eat((x)) }\n");
+    EXPECT_EQ(first_block(made, "reads"), (Lines{"begin x", "%1: Buffer<u8> = borrow read x",
+                                                 "call main.peek(%1)", "jump c2"}));
+    EXPECT_EQ(first_block(made, "edits"),
+              (Lines{"%1: Buffer<u8> = borrow edit x", "call main.grow(%1)", "jump c1"}));
+    EXPECT_EQ(first_block(made, "clears"),
+              (Lines{"%1: Buffer<u8> = borrow edit x", "call Buffer.clear(%1)", "jump c1"}));
+    EXPECT_EQ(first_block(made, "reborrows"),
+              (Lines{"%1: ViewMut<u8> = borrow edit w", "call main.fill(%1)", "jump c1"}));
+    EXPECT_EQ(first_block(made, "takes"),
+              (Lines{"begin x", "begin %1", "%1: Buffer<u8> = move x", "call main.eat(take %1)",
+                     "end-scope %1", "jump c2"}));
+}
+
+// The parentheses make no instruction, so the spans are those of what they hold.
+TEST(FlowLower, ParenthesesAddNoSpanOfTheirOwn) {
+    const Lowered made = lowered_main("fn peek(b: Buffer<u8>) {}\n"
+                                      "fn f(b: Buffer<u8>) {\n"
+                                      "    peek((b))\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f", {.spans = true, .work = false}),
+              "fn main.f @2:1\n"
+              "  param b: Buffer<u8> @2:6\n"
+              "b0:\n"
+              "  %1: Buffer<u8> = borrow read b @3:11\n"
+              "  call main.peek(%1) @3:5\n"
+              "  jump c1 @4:1\n"
+              "c1:\n"
+              "  return @4:1\n");
 }
 
 // An array whose length the checker left to slice 6 is not a known type, so the printer writes ?

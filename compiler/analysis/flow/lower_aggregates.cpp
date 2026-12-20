@@ -194,7 +194,7 @@ bool Lowerer::static_view(const ExprFrame& frame) {
     if (literal == nullptr) {
         return false;
     }
-    const std::optional<TypeRef> converted = info(frame.expr).converted;
+    const std::optional<TypeRef> converted = converted_of(frame.expr);
     if (!converted || analysis_.get().types.get(*converted).kind != TypeKind::view) {
         return false;
     }

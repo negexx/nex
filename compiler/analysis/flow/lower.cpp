@@ -158,6 +158,7 @@ void Lowerer::start(GraphKind kind, names::ModuleId module, GraphSite site) {
     throws_ = false;
     succeeds_empty_ = false;
     used_.clear();
+    converted_.clear();
 }
 
 Graph Lowerer::finish() {

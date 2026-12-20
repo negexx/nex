@@ -636,7 +636,7 @@ TEST(FlowHandling, TracesOfAFailingQuestionMark) {
 }
 
 // An owned temporary is moved into a local of the statement, so an arm that binds the whole value
-// does not consume what another arm reads. A parenthesized binding is such a temporary.
+// does not consume what another arm reads.
 TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
     const Lowered made = lowered_main("enum Shape { flat(u8), deep(Buffer<u8>) }\n"
                                       "fn make() -> Shape => make()\n"
@@ -646,12 +646,6 @@ TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
                                       "    match make() {\n"
                                       "        .flat(n) => show(n),\n"
                                       "        s => keep(s),\n"
-                                      "    }\n"
-                                      "}\n"
-                                      "fn g(take s: Shape) {\n"
-                                      "    match (s) {\n"
-                                      "        .flat(n) => show(n),\n"
-                                      "        other => keep(other),\n"
                                       "    }\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
@@ -690,11 +684,6 @@ TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
                                   "  jump b1\n"
                                   "c1:\n"
                                   "  return\n");
-    const std::string parenthesized = printed(made, "g");
-    auto blocks = block_lines(parenthesized);
-    EXPECT_EQ(blocks["b0"], (std::vector<std::string>{"begin s", "begin %1", "%1: Shape = move s",
-                                                      "begin $1", "init $1 = %1", "begin %4",
-                                                      "begin %5", "case $1 .flat -> b3, b2"}));
 }
 
 // The value of a match is in a local of the statement already, so it is tested and bound there.

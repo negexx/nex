@@ -39,12 +39,17 @@ namespace {
 
 // ----- Indexing and ranges -----
 
+std::optional<TypeRef> Lowerer::converted_of(ExprId expr) const {
+    const auto found = converted_.find(expr.index);
+    return found != converted_.end() ? std::optional{found->second} : info(expr).converted;
+}
+
 std::optional<TypeRef> Lowerer::view_mut_of(const ExprFrame& frame) const {
-    const std::optional<TypeRef> converted = info(frame.expr).converted;
+    const std::optional<TypeRef> converted = converted_of(frame.expr);
     if (converted && analysis_.get().types.get(*converted).kind == TypeKind::view_mut) {
         return converted;
     }
-    return frame.formed;
+    return std::nullopt;
 }
 
 bool Lowerer::is_range(ExprId expr) const {
@@ -72,15 +77,14 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
             subscript.is_range &&
             analysis_.get().types.get(info(frame.expr).type).kind == TypeKind::view_mut;
         const Site base = exclusive ? Site::edit : use_of(frame);
-        work_.emplace_back(
-            ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1, .formed = frame.formed});
+        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         if (subscript.upper) {
             work_.emplace_back(ExprFrame{.expr = *subscript.upper, .site = Site::read});
         }
         if (subscript.lower) {
             work_.emplace_back(ExprFrame{.expr = *subscript.lower, .site = Site::read});
         }
-        work_.emplace_back(ExprFrame{.expr = index.base, .site = base, .in_place = true});
+        work_.emplace_back(ExprFrame{.expr = index.base, .site = base});
         return;
     }
     // Popped last first. What is missing is then made in the order written.

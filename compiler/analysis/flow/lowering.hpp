@@ -55,12 +55,6 @@ struct ExprFrame {
     std::uint32_t step{};
     // Of a place: how it is used, which is how an index in it takes its base. read, edit or open.
     Site use{Site::read};
-    // The ViewMut that parentheses around the expression are converted to.
-    std::optional<TypeRef> formed = std::nullopt;
-    // A bare binding that parentheses around the expression hold is viewed, indexed or read where
-    // it is, and not moved: the expression is the base of a member, an index or a range, or it is
-    // converted to a view.
-    bool in_place{};
 };
 
 // An expression that is branched on: &&, || and ! only choose the targets.
@@ -272,8 +266,10 @@ private:
     // How the place of the frame is used: by its site, by the view that is formed of it, or as its
     // parent uses it.
     [[nodiscard]] Site use_of(const ExprFrame& frame) const;
-    // The ViewMut that the expression of the frame, or parentheses around it, are converted to.
+    // The ViewMut that the expression of the frame, or the parentheses around it, are converted to.
     [[nodiscard]] std::optional<TypeRef> view_mut_of(const ExprFrame& frame) const;
+    // The view type that the checker converted the expression to, or the parentheses around it.
+    [[nodiscard]] std::optional<TypeRef> converted_of(ExprId expr) const;
     // Whether the expression is a range, in parentheses or not.
     [[nodiscard]] bool is_range(ExprId expr) const;
     // Whether an element is on the way to the place.
@@ -371,8 +367,7 @@ private:
     [[nodiscard]] const ExprInfo& info(ExprId expr) const;
     [[nodiscard]] Span span_of(ExprId expr) const noexcept;
     [[nodiscard]] std::string_view spelled(Span span) const;
-    // Whether the expression is a name of a binding or self alone, which parentheses around it and
-    // `_ =` transfer.
+    // Whether the expression is a name of a binding or self alone, in parentheses or not.
     [[nodiscard]] bool is_bare_binding(ExprId expr) const;
     // Whether a binding symbol is a const statement, which has no storage.
     [[nodiscard]] bool is_local_const(names::SymbolId symbol) const;
@@ -403,6 +398,9 @@ private:
     bool throws_{};
     bool succeeds_empty_{};           // it throws, and its success is void
     std::set<names::SymbolId> used_;  // the symbols of graph_.dependencies
+    // The view type of each expression that has parentheses around it: the checker records the
+    // conversion on the outermost, and the parentheses lower as what they hold.
+    std::map<std::uint32_t, TypeRef> converted_;
 };
 
 }  // namespace nex::analysis::flow::detail
