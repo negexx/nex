@@ -480,6 +480,7 @@ nex build --release
 | Proposed command | Purpose | Stage |
 |---|---|---|
 | `nex check --json` | Structured diagnostics with codes, ranges, related locations and fix suggestions | First checker |
+| [`nex explain`](docs/plans/safety-and-effects.md#explaining-a-function) | Show why checks remain or can be removed and whether a function can allocate or trap | Developer release prototype |
 | `nex build`, `nex run` | Build or execute the selected target | First native output |
 | `nex test` | Run unit tests, examples and expected compilation failures | First native output |
 | `nex new`, `nex fmt` | Create a conventional project and format code consistently | Initial developer release |

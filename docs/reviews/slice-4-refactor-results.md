@@ -47,7 +47,7 @@ Each is accepted on B and G. The performance guard is reported under [measuremen
 |---|---|---|
 | 8 · `98d48ce` | `N/{bodies,context,imports,signatures,types}.cpp`, `N/{body_walker,context,signatures}.hpp`, `U/names_generic_test.cpp` | Direct includes of `generic_scope.hpp`; `declare_generics` and `resolve_signature` return their results; the generic scopes and the path store are passed as what is added to; `module_scope` is `constexpr noexcept` with a `static_assert`; `std::unreachable` for a closed switch. No suppression added |
 | 9 · `dc59d9a` | `N/cycles.cpp` | The entry order travels with its DFS frame and the distance with its BFS queue entry; a plain loop pops a component. Tarjan and the reverse BFS stay iterative; the ring, tie, path and depth tests are unchanged and pass |
-| 10 · `7468745`, `cc3522e` | `E/corpus_double.cpp` | Verdict, wrong diagnostics and wrong answer are separate functions; `from_chars`, `std::print`, the declaring header of `_dupenv_s`. A 530-line matrix of modes and inputs gave identical bytes and statuses on both compilers. One intended difference: a line that is no number exits 64 where it threw. The review moved `<stdlib.h>` out of an `extern "C"` block, which hid a tidy check, to a plain include with a `NOLINT` listed in the coding standard. That is a suppression the plan says to reject; the hidden one it replaces was not valid C++ |
+| 10 · `7468745`, `cc3522e` | `E/corpus_double.cpp` | Verdict, wrong diagnostics and wrong answer are separate functions; `from_chars`, `std::print`, the declaring header of `_dupenv_s`. A 530-line matrix of modes and inputs gave identical bytes and statuses on both compilers. One intended difference: a line that is no number exits 64 where it threw. The review replaced a hidden suppression with a visible one on `<stdlib.h>`; the merge of `main` then took the smaller one of `main`, `misc-include-cleaner` on the `_dupenv_s` call |
 | 10b · `9c601ad` | `U/names_{body,collect,diagnostic,generic_depth}_test.cpp` | Builders and per-case assertions extracted; hand-marked offsets and limit ranges unchanged; the same test names |
 | 10c · `5d4729e` | `U/names_{declared_type,generic,import}_test.cpp`, `U/package_command_test.cpp` | Guarded optionals, size-typed products, `constexpr` expected lists with mutable copies, all 720 permutations in plain loops; the same test names |
 | 11a · `4104ad1` | `N/{messages.hpp,messages.cpp,context.cpp,pending.hpp,CMakeLists.txt}` | Message formatting moved out of `context.cpp` |
@@ -167,11 +167,31 @@ All seven choices are ruled and applied; see [the owner's rulings](#the-owners-r
 
 One hypothesis stays apart, with nothing changed. By reading the code only: package counts narrow to 32 bits, which needs more than 4 billion entries, and an enumeration error is one NX0001 at the source root, whichever entry failed. No synthetic ID boundary or error double was built, because each needs a new seam in the product. No limit and no diagnostic was added. If wanted, decide the failure code first and add the seam with the checked narrowing.
 
-## Blocked until slice 3 is in `main`
+## Merge of `main`
 
-At the end of this work, on 20 December 2026, the local `main` (`8025000`) holds slice 3 (pull request 10) and a later `clang-tidy` fix (pull request 11). It was not merged into this branch. A trial merge, which changes nothing, conflicts in 12 files: `bodies.cpp`, `context.cpp` and `cycles.cpp` in `compiler/names`, `cpp-style.md`, `corpus_double.cpp` and seven unit test files. The results here are for the branch without that merge, so it needs its own gates, and the steps below start after it.
+On 20 December 2026, on the owner's word, `main` (`8025000`) was merged into this branch. It holds slice 3 (pull request 10) and a `clang-tidy` fix (pull request 11). Twelve files conflicted, because pull request 11 and this branch had fixed the same findings in their own ways.
 
-Steps 16 to 25: the test registration and file splits (16), the frontend-facing headers and the shared NX0105 wording (17), the optimization experiments (18 to 24) and the close (25). No frontend internal, shared test registration or frontend contract was changed. No optimization was tried.
+| Files | Resolution |
+|---|---|
+| `compiler/names/bodies.cpp` | The parameter order of `main` for `generics_of` |
+| `compiler/names/{context,cycles}.cpp` | The branch's. The code that `main` fixed in `context.cpp` had moved to `messages.cpp` and `report_list.cpp` |
+| Seven test files under `tests/unit` | The branch's. The changes of `main` there are refactors of the same code and one added assertion that the branch also has; no test name is lost |
+| `tests/e2e/corpus_double.cpp`, `docs/contracts/cpp-style.md` | The branch's functions, with the suppression and the documentation of `main` |
+
+| Check on the merged tree | Result |
+|---|---|
+| Debug and Release with clang-cl, MSVC and GCC | 0 warnings. 1,636 tests (the 1,627 of the branch and 9 new ones of `main`), 1 failure (environmental), 8 skips, 7 with GCC |
+| Tests off | Configures and builds |
+| `format-check` | Passes |
+| `tidy`, full pass | No finding. `clang-tidy` ran out of memory on `depth_test.cpp` while a capture of the 10 GB fixture ran beside it; that file passed on its own |
+| Outputs against the version before the merge | Identical on the 1,195 frozen fixtures with clang-cl and MSVC, and on the large ones with clang-cl (the MSVC large ones were not repeated). The only differences were on the 10 GB fixture, which runs out of memory when anything runs beside it; run alone, the versions before and after agree |
+| Review of the resolution, fresh Claude Sonnet 5.5 agent, read-only | Nothing lost and no semantic conflict; two stale sentences of this record, corrected |
+
+The measurements above are of the branch before the merge. The plan asks for a new baseline after slice 3, which comes before any optimization.
+
+## Steps 16 to 25
+
+Not started. Slice 3 is now in the branch, so it no longer blocks them: the test registration and file splits (16), the frontend-facing headers and the shared NX0105 wording (17), the optimization experiments (18 to 24) and the close (25).
 
 ## Branch review
 

@@ -191,6 +191,14 @@ Blocked by: 15.
 
 Slices 6 and 7 can proceed in either order after 5. Slices 13 and 14 can proceed in either order after 12.
 
+## Prototype milestones after type checking
+
+Track [safety proofs, checked guarantees and explanations](../plans/safety-and-effects.md) alongside the slices above. These checks govern the prototype claims. Slice 5 and the dependency graph stay unchanged.
+
+- [ ] **7–11.** Compare guard-based bounds decisions with a fully checked interpreter and native decoder. Exercise missing guards, joins and mutation. Preserve typed errors and reachable traps.
+- [ ] **12–13.** Check `@no_alloc` and `@no_trap` independently through calls, implicit cleanup and specialization. Diagnose the source of a possible effect or an unresolved dependency.
+- [ ] **14–15.** Compare `nex explain` text and JSON with the checker's decisions. Verify that cached reports agree with clean runs after edits to guards and callees on both targets.
+
 ## First work
 
 Slice 0 documents the proposed system. Slice 1 establishes the language reference and conformance corpus. Compiler implementation starts in slice 2.

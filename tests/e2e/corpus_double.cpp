@@ -37,11 +37,6 @@
 #include <string_view>
 #include <system_error>
 
-#ifdef _MSC_VER
-// NOLINTNEXTLINE(modernize-deprecated-headers): only the C header is sure to declare _dupenv_s
-#include <stdlib.h>
-#endif
-
 namespace {
 
 // The value of an environment variable, empty when it is not set. The name is a `const char*`
@@ -51,6 +46,7 @@ namespace {
     // getenv is deprecated under cl, and the warning set makes that an error.
     char* raw = nullptr;
     std::size_t size = 0;
+    // NOLINTNEXTLINE(misc-include-cleaner): its only header, <stdlib.h>, is rejected as deprecated
     if (_dupenv_s(&raw, &size, name) != 0 || raw == nullptr) {
         return {};
     }

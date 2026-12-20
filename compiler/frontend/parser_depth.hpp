@@ -1,6 +1,6 @@
 // The depth guard of the parser: one counter, shared by every recursive parsing function.
 //
-// The convention, written once; cpp-style.md, architecture.md and parser.cpp point here:
+// The convention, written once; cpp-style.md, architecture.md and the parser point here:
 //   - A function takes a DepthGuard, and names a DepthSite, where a level of nesting opens. Not
 //     every recursive function does: misc-no-recursion reports each function of a recursive cycle,
 //     so each carries the suppression line, but a function in a cycle may take no guard of its
@@ -11,7 +11,7 @@
 //     NX0104 once, at its first token, and the parse stops there, so there is no cascade.
 //   - The counter does not tell sites apart. A DepthSite only names the guard of a function, for
 //     the tests and the inventory: depth_inventory_test checks that every suppression of
-//     parser.cpp has a row of kSuppressedFunctions and the other way round, that every DepthSite
+//     the parser has a row of kSuppressedFunctions and the other way round, that every DepthSite
 //     has a guard and every guard names one, that a function that holds a guard holds one of the
 //     site of its row (parse_unary, with its prefix guard, is the one exception), that the site of
 //     every row is the site of a guard held in its cycle, and that no cycle is without a guard.
@@ -63,7 +63,7 @@ inline constexpr std::array kDepthSites{DepthSite::type, DepthSite::expression, 
 static_assert(kDepthSites.size() == static_cast<std::size_t>(DepthSite::pattern) + 1U,
               "every DepthSite is listed in kDepthSites, and `pattern` is the last one");
 
-// The functions of parser.cpp that carry the misc-no-recursion suppression, and the guard that
+// The functions of the parser that carry the misc-no-recursion suppression, and the guard that
 // bounds the cycle each is in. The cycles close at blocks: an expression can hold a block (a catch
 // handler, a match arm), a block holds statements, and a statement holds expressions, types and
 // blocks.
@@ -88,7 +88,7 @@ static_assert(kDepthSites.size() == static_cast<std::size_t>(DepthSite::pattern)
 // postfix expression are loops and open no level. The blocks, expressions and patterns that they
 // hold do.
 //
-// The same list as data, so that a test can compare it with the suppression lines of parser.cpp.
+// The same list as data, so that a test can compare it with the suppression lines of the parser.
 // bounded_by is the site of the guard that bounds the cycle of the function. It is verified for a
 // function that holds a guard, and for the others it is verified only to be the site of some guard
 // held in their cycle: which guard bounds a given path is for the reader.

@@ -167,7 +167,7 @@ void walk_function(Context& context, BodyFacts& facts, ModuleId module, FnId fn)
 
 // The generic parameters of a struct, which stage 5 declared, in one frame that the field defaults
 // share.
-[[nodiscard]] TypeScope generics_of(const Context& context, GenericScopes& scopes, ModuleId module,
+[[nodiscard]] TypeScope generics_of(GenericScopes& scopes, const Context& context, ModuleId module,
                                     StructId id) {
     std::vector<GenericName> declared;
     const SyntaxTree& syntax = tree(context, module);
@@ -190,7 +190,7 @@ void walk_struct(Context& context, BodyFacts& facts, ModuleId module, StructId i
         return;
     }
     const SyntaxTree& syntax = tree(context, module);
-    const TypeScope types = generics_of(context, context.tables->generic_scopes, module, id);
+    const TypeScope types = generics_of(context.tables->generic_scopes, context, module, id);
     BodyWalker defaults{context, module_scope(module, types), facts};
     for (const MemberId member : syntax.list(syntax.struct_decl(id).members)) {
         const MemberData& data = syntax.member(member).data;

@@ -11,7 +11,7 @@
 | 6 (C6) and 7 (C3, E2) | Done, by the owner's rulings of 19 December 2026 |
 | 8 to 15, with 10b and 10c | Done |
 | Decisions isolated from implementation | C7, C8 and C9 ruled and applied. Bounds and iteration: a hypothesis, nothing changed |
-| 16 to 25 | Waiting for slice 3 to be merged into `main` |
+| 16 to 25 | Not started. `main`, with slice 3, is merged into the branch |
 
 The per-step performance guard of steps 8 to 15 was measured for the block as a whole; see the [execution record](../reviews/slice-4-refactor-results.md#measurements).
 
