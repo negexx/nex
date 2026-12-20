@@ -77,7 +77,8 @@ void Lowerer::step(const CondFrame& frame) {
         work_.emplace_back(ExprFrame{.expr = frame.expr, .site = Site::read});
         return;
     }
-    branch_on(pop_temp().value(), frame.on_true, frame.on_false, span_of(frame.expr));
+    const TempId condition = needed(pop_temp(), frame.expr);
+    branch_on(condition, frame.on_true, frame.on_false, span_of(frame.expr));
 }
 
 // The fork rejoins, so what the statement makes from here on is begun before it: the region opens
@@ -198,8 +199,9 @@ void Lowerer::step(const ForFrame& frame) {
 void Lowerer::start_loop(const ForFrame& frame) {
     const auto& loop = std::get<For>(tree().stmt(frame.stmt).data);
     const Span span = tree().span(tree().stmt(frame.stmt).span);
-    const TempId upper = pop_temp().value();
-    const TempId lower = pop_temp().value();
+    const std::optional<TempId> last = pop_temp();
+    const TempId lower = needed(pop_temp(), loop.from);
+    const TempId upper = needed(last, loop.to);
     const TypeRef type = tables().bindings.at(frame.stmt);
 
     ForFrame after = frame;
@@ -269,6 +271,9 @@ ExprFrame Lowerer::handled(ExprId operand) const {
 Place Lowerer::tested(const Value& value, ExprId operand) {
     if (const auto* temp = std::get_if<TempId>(&value)) {
         return {.root = *temp};
+    }
+    if (std::holds_alternative<std::monostate>(value)) {
+        return {.root = needed(std::nullopt, operand)};
     }
     const auto& place = std::get<Place>(value);
     const auto* local = std::get_if<LocalId>(&place.root);

@@ -443,8 +443,8 @@ private:
         return std::format("{}default {}", defines(made.result), qualified(made.field));
     }
 
-    [[nodiscard]] std::string spelled(const OpenMember& made) const {
-        return std::format("{}member? {}", defines(made.result), made.name);
+    [[nodiscard]] std::string spelled(const OpenValue& made) const {
+        return std::format("{}value? {}", defines(made.result), made.name);
     }
 
     [[nodiscard]] std::string spelled(const Init& init) const {

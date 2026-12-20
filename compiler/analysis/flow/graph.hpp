@@ -198,10 +198,12 @@ struct DefaultValue {
     names::SymbolId field{};
 };
 
-// A member that is looked up once the type is known, as T.zero where T is a type parameter.
-struct OpenMember {
+// A value that is known once the types are, and that the graph has no instruction for: a member of
+// a type parameter, as T.zero, or an operand of no value beside an open one, which the checker has
+// yet to reject.
+struct OpenValue {
     TempId result{};
-    std::string_view name{};  // the path as the source writes it
+    std::string_view name{};  // the expression as the source writes it
 };
 
 enum class Wrap : std::uint8_t { none, ok, err };
@@ -237,7 +239,7 @@ struct EndScope {
 
 using InstructionData =
     std::variant<Read, Const, Static, UnaryInstr, BinaryInstr, Convert, Len, CheckIndex, CheckRange,
-                 Subview, CallInstr, Aggregate, DefaultValue, OpenMember, Init, Store, FailTest,
+                 Subview, CallInstr, Aggregate, DefaultValue, OpenValue, Init, Store, FailTest,
                  Begin, EndScope>;
 
 struct Instruction {

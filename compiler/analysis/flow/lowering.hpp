@@ -5,6 +5,9 @@
 // Each frame of an expression leaves exactly one Value when it finishes, and its parent takes them
 // in the order of the children. Frames of statements, blocks and patterns leave none.
 //
+// An instruction takes an operand through needed(), which gives an open value for one that had
+// none.
+//
 // An expression leaves a current block. Where no path goes on from it, as after a match whose arms
 // all leave, that block has no incoming edge, and what follows is lowered into it. The exception is
 // a block, which may leave none: it stands only as the body of an arm or the handler of a catch.
@@ -299,6 +302,11 @@ private:
     [[nodiscard]] std::optional<TempId> pop_temp();
     // The same for that many children, in their order.
     [[nodiscard]] std::vector<std::optional<TempId>> pop_temps(std::size_t count);
+    // A temporary for a value that the graph cannot give yet: see OpenValue.
+    [[nodiscard]] TempId open_value(ExprId expr, TypeRef type);
+    // The temporary of an operand that an instruction cannot do without. Where the operand gave no
+    // value, as a call of void that stands beside an open operand, it is an open value.
+    [[nodiscard]] TempId needed(std::optional<TempId> value, ExprId operand);
 
     // ----- Calls (lower_values.cpp) -----
     // What a call is made on: the base of a member, or the segments of a path before the name.
@@ -310,7 +318,7 @@ private:
 
     [[nodiscard]] Receiving receiving(ExprId callee) const;
     void start_call(const ExprFrame& frame, const Call& call);
-    void finish_conversion(const ExprFrame& frame);
+    void finish_conversion(const ExprFrame& frame, ExprId argument);
     void finish_call(const ExprFrame& frame, const Call& call);
     [[nodiscard]] Callee callee_of(const std::optional<Target>& target, ExprId callee,
                                    const Receiving& receiving) const;

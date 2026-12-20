@@ -1009,7 +1009,7 @@ TEST(FlowHandling, APathThroughATypeParameterLowersWhereverAValueStands) {
     }
 }
 
-TEST(FlowHandling, AnOpenMemberIsNamedAsItIsWritten) {
+TEST(FlowHandling, AnOpenValueIsNamedAsItIsWritten) {
     const Lowered made = lowered_main("fn f<T>() {\n"
                                       "    let a = T.x\n"
                                       "    let b = (T.y).z\n"
@@ -1020,12 +1020,12 @@ TEST(FlowHandling, AnOpenMemberIsNamedAsItIsWritten) {
                                   "b0:\n"
                                   "  begin a\n"
                                   "  begin %1\n"
-                                  "  %1: ? = member? T.x\n"
+                                  "  %1: ? = value? T.x\n"
                                   "  init a = %1\n"
                                   "  end-scope %1\n"
                                   "  begin b\n"
                                   "  begin %2\n"
-                                  "  %2: ? = member? T.y\n"
+                                  "  %2: ? = value? T.y\n"
                                   "  begin %3\n"
                                   "  %3: ? = transfer? %2.z?\n"
                                   "  init b = %3\n"
@@ -1040,6 +1040,61 @@ TEST(FlowHandling, AnOpenMemberIsNamedAsItIsWritten) {
                                   "c3:\n"
                                   "  end-scope b\n"
                                   "  jump c2\n");
+}
+
+// The checker asks nothing of an operand that stands beside an open one, so a call of void can
+// stand where an instruction takes a value. It has none, and the graph holds an open value for it.
+TEST(FlowHandling, AVoidOperandBesideAnOpenOneIsAnOpenValue) {
+    const Lowered made = lowered_main("fn use1(x: u8) {}\n"
+                                      "fn f<T>() {\n"
+                                      "    T.x += use1(1)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "b0:\n"
+                                  "  begin %1\n"
+                                  "  %1: ? = value? T.x\n"
+                                  "  %2: ? = borrow read %1\n"
+                                  "  %3: u8 = const 1\n"
+                                  "  call main.use1(%3)\n"
+                                  "  begin %4\n"
+                                  "  %4: ? = value? use1(1)\n"
+                                  "  begin %5\n"
+                                  "  %5: ? = add %2, %4\n"
+                                  "  store %1 = %5\n"
+                                  "  end-scope %5\n"
+                                  "  end-scope %4\n"
+                                  "  end-scope %1\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+}
+
+TEST(FlowHandling, AVoidOperandBesideAnOpenOneLowers) {
+    const std::string_view bodies[] = {
+        "fn f<T>(x: T) { _ = x < use1(1) }",
+        "fn f<T>(x: T) { if x == use1(1) {} }",
+        "fn f<T>() { _ = T.x + use1(1) }",
+        "fn f<T>() { _ = use1(1) == T.x }",
+        "fn f<T>(x: T) { var y = x\n y += use1(1) }",
+        "fn f<T>() { T.x += use1(1) }",
+        "fn f<T>(x: T) { _ = x[use1(1)] }",
+        "fn f<T>() { _ = T.x[0..use1(1)] }",
+        "fn f<T>(x: T) { for i in x..use1(1) {} }",
+        "fn f<T>(x: T) { for i in use1(1)..x {} }",
+        "fn f<T>(x: T) { x[use1(1)] = 1 }",
+        "fn f<T>(x: T) { _ = x[..^use1(1)] }",
+        "fn f<T>(x: T) -> u8 => x + use1(1)",
+        "struct W<V> { a: V, b: V = V.zero + use1(1) }",
+        "test \"t\" { _ = Opt.nothing.x + use1(1) }",
+    };
+    for (const std::string_view body : bodies) {
+        SCOPED_TRACE(body);
+        EXPECT_NO_THROW({
+            const Lowered made = lowered_main("enum Opt<V> { nothing, some(V) }\n"
+                                              "fn use1(x: u8) {}\n" +
+                                              std::string{body} + "\n");
+        });
+    }
 }
 
 // The checker asks nothing of ? on an open type, so it stands in a function that returns no Result.
@@ -1085,7 +1140,7 @@ TEST(FlowHandling, AQuestionMarkWithoutAResultLeaves) {
 }
 
 // An argument, the value of an arm and the fallback of a catch are not left out.
-TEST(FlowHandling, AnOpenMemberIsNotDropped) {
+TEST(FlowHandling, AnOpenValueIsNotDropped) {
     const Lowered made = lowered_main("enum K { a, b }\n"
                                       "fn g(x: u8) {}\n"
                                       "fn argument<T>() { g(T.x) }\n"
@@ -1094,13 +1149,13 @@ TEST(FlowHandling, AnOpenMemberIsNotDropped) {
                                       "}\n"
                                       "fn fallback<T>() { let v = T.x catch T.y }\n");
     const std::string argument = printed(made, "argument");
-    EXPECT_NE(argument.find("%1: ? = member? T.x\n"), std::string::npos);
+    EXPECT_NE(argument.find("%1: ? = value? T.x\n"), std::string::npos);
     EXPECT_NE(argument.find("call main.g(%2)\n"), std::string::npos);
     const std::string arm = printed(made, "arm");
-    EXPECT_NE(arm.find("member? T.x\n  init $1 = %"), std::string::npos);
-    EXPECT_NE(arm.find("member? T.y\n  init $1 = %"), std::string::npos);
+    EXPECT_NE(arm.find("value? T.x\n  init $1 = %"), std::string::npos);
+    EXPECT_NE(arm.find("value? T.y\n  init $1 = %"), std::string::npos);
     const std::string fallback = printed(made, "fallback");
-    EXPECT_NE(fallback.find("member? T.y\n  init $1 = %"), std::string::npos);
+    EXPECT_NE(fallback.find("value? T.y\n  init $1 = %"), std::string::npos);
 }
 
 }  // namespace

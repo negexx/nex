@@ -70,13 +70,15 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
         work_.emplace_back(ExprFrame{.expr = index.base, .site = base});
         return;
     }
-    // The base and each bound that is written have a value: none of them is void.
-    const auto written = [this](const std::optional<ExprId>& bound) {
-        return bound ? std::optional{pop_temp().value()} : std::nullopt;
+    // Popped last first. What is missing is then made in the order written.
+    const std::optional<TempId> last = subscript.upper ? pop_temp() : std::nullopt;
+    const std::optional<TempId> first = subscript.lower ? pop_temp() : std::nullopt;
+    const TempId base = needed(pop_temp(), index.base);
+    const auto written = [this](const std::optional<ExprId>& bound, std::optional<TempId> value) {
+        return bound ? std::optional{needed(value, *bound)} : std::nullopt;
     };
-    const std::optional<TempId> upper = written(subscript.upper);
-    const std::optional<TempId> lower = written(subscript.lower);
-    const TempId base = pop_temp().value();
+    const std::optional<TempId> lower = written(subscript.lower, first);
+    const std::optional<TempId> upper = written(subscript.upper, last);
 
     const Span span = span_of(frame.expr);
     const TempId length = temporary(usize_, span);
@@ -141,10 +143,9 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
     if (frame.step == 1) {
         if (compound) {
             // The old value, while the place stays below it for the write.
-            const TempId old = take(values_.back(), info(assignment.place).type, Site::read,
-                                    span_of(assignment.place))
-                                   .value();
-            values_.emplace_back(old);
+            const std::optional<TempId> old = take(values_.back(), info(assignment.place).type,
+                                                   Site::read, span_of(assignment.place));
+            values_.emplace_back(needed(old, assignment.place));
         }
         work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 2});
         work_.emplace_back(place_first ? value : place);
@@ -154,13 +155,13 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
     Value target = place_first ? Value{} : pop();
     std::optional<TempId> stored = pop_temp();
     if (compound) {
-        const TempId old = pop_temp().value();
+        const TempId old = needed(pop_temp(), assignment.place);
+        const TempId right = needed(stored, assignment.value);
         const TempId result = temporary(info(assignment.place).type, span);
-        builder_.emit(BinaryInstr{.result = result,
-                                  .op = compound_operator(assignment.op),
-                                  .lhs = old,
-                                  .rhs = stored.value()},
-                      span);
+        builder_.emit(
+            BinaryInstr{
+                .result = result, .op = compound_operator(assignment.op), .lhs = old, .rhs = right},
+            span);
         stored = result;
     }
     if (place_first) {
@@ -168,6 +169,9 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
     }
     // A value of void is not stored.
     if (stored) {
+        if (std::holds_alternative<std::monostate>(target)) {
+            target = needed(std::nullopt, assignment.place);
+        }
         const auto* temp = std::get_if<TempId>(&target);
         Place written = temp != nullptr ? Place{.root = *temp} : std::get<Place>(std::move(target));
         builder_.emit(Store{.place = std::move(written), .value = *stored}, span);

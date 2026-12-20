@@ -125,6 +125,17 @@ std::vector<std::optional<TempId>> Lowerer::pop_temps(std::size_t count) {
     return taken;
 }
 
+TempId Lowerer::open_value(ExprId expr, TypeRef type) {
+    const Span span = span_of(expr);
+    const TempId made = temporary(type, span);
+    builder_.emit(OpenValue{.result = made, .name = spelled(span)}, span);
+    return made;
+}
+
+TempId Lowerer::needed(std::optional<TempId> value, ExprId operand) {
+    return value ? *value : open_value(operand, handed_off_);
+}
+
 void Lowerer::leave(const ExprFrame& frame, Value value) {
     if (!frame.site) {
         values_.push_back(std::move(value));
@@ -306,10 +317,7 @@ void Lowerer::expression(const ExprFrame& frame, const PathExpr& path) {
     const TypeRef type = info(frame.expr).type;
     if (std::holds_alternative<std::monostate>(value) &&
         analysis_.get().types.get(type).kind != TypeKind::void_type) {
-        const Span span = span_of(frame.expr);
-        const TempId member = temporary(type, span);
-        builder_.emit(OpenMember{.result = member, .name = spelled(span)}, span);
-        value = member;
+        value = open_value(frame.expr, type);
     }
     leave(frame, std::move(value));
 }
@@ -344,7 +352,7 @@ void Lowerer::expression(const ExprFrame& frame, const Unary& unary) {
         work_.emplace_back(ExprFrame{.expr = unary.operand, .site = Site::read});
         return;
     }
-    const TempId operand = pop_temp().value();
+    const TempId operand = needed(pop_temp(), unary.operand);
     const TempId result = temporary(info(frame.expr).type, span);
     builder_.emit(UnaryInstr{.result = result, .op = unary.op, .operand = operand}, span);
     leave(frame, result);
@@ -361,8 +369,9 @@ void Lowerer::expression(const ExprFrame& frame, const Binary& binary) {
         work_.emplace_back(ExprFrame{.expr = binary.lhs, .site = Site::read});
         return;
     }
-    const TempId rhs = pop_temp().value();
-    const TempId lhs = pop_temp().value();
+    const std::optional<TempId> right = pop_temp();
+    const TempId lhs = needed(pop_temp(), binary.lhs);
+    const TempId rhs = needed(right, binary.rhs);
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
     builder_.emit(BinaryInstr{.result = result, .op = binary.op, .lhs = lhs, .rhs = rhs}, span);
@@ -377,6 +386,10 @@ void Lowerer::expression(const ExprFrame& frame, const Member& member) {
         return;
     }
     Value base = pop();
+    // A base of no value is as open as an operand of none.
+    if (std::holds_alternative<std::monostate>(base)) {
+        base = needed(std::nullopt, member.base);
+    }
     const std::optional<Target>& target = tables().targets[frame.expr.index];
     const TypeRef type = info(frame.expr).type;
     if (target && target->builtin_member == "len") {
@@ -396,7 +409,7 @@ void Lowerer::expression(const ExprFrame& frame, const Call& call) {
     }
     const std::optional<Target>& target = tables().targets[frame.expr.index];
     if (target && target->kind == TargetKind::conversion) {
-        finish_conversion(frame);
+        finish_conversion(frame, tree().list(call.args).front());
     } else if (builds_case(frame.expr, without_parentheses(tree(), call.callee))) {
         finish_case(frame, call);
     } else {
@@ -456,8 +469,8 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
     }
 }
 
-void Lowerer::finish_conversion(const ExprFrame& frame) {
-    const TempId operand = pop_temp().value();
+void Lowerer::finish_conversion(const ExprFrame& frame, ExprId argument) {
+    const TempId operand = needed(pop_temp(), argument);
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
     builder_.emit(Convert{.result = result, .operand = operand}, span);
@@ -474,8 +487,8 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
     const std::vector<std::optional<TempId>> taken = pop_temps(tree().list(call.args).size());
     CallInstr instruction{.callee = callee_of(target, callee, from)};
     if (from.base || from.segments != 0) {
-        instruction.arguments.push_back(
-            {.value = pop_temp().value(), .mode = argument_mode(receiver_of(modes))});
+        instruction.arguments.push_back({.value = needed(pop_temp(), from.base.value_or(callee)),
+                                         .mode = argument_mode(receiver_of(modes))});
         instruction.receiver = true;
     }
     for (std::size_t index = 0; index < taken.size(); ++index) {

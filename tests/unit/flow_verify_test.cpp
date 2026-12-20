@@ -49,7 +49,7 @@ using nex::analysis::flow::Init;
 using nex::analysis::flow::Jump;
 using nex::analysis::flow::LocalId;
 using nex::analysis::flow::LocalKind;
-using nex::analysis::flow::OpenMember;
+using nex::analysis::flow::OpenValue;
 using nex::analysis::flow::Place;
 using nex::analysis::flow::Problem;
 using nex::analysis::flow::Projection;
@@ -819,14 +819,14 @@ TEST(FlowVerify, OpenMarksInArgumentsStoresAndCaseTests) {
               (Found{"resolved b0", "resolved b0", "resolved b0"}));
 }
 
-// A member that is looked up once the type is known.
-TEST(FlowVerify, AnOpenMemberPassesBuiltAndFailsResolved) {
+// A value that is known once the types are.
+TEST(FlowVerify, AnOpenValuePassesBuiltAndFailsResolved) {
     TypeTable types;
     const TypeRef boolean = types.of(TypeKind::boolean);
     Draft draft;
-    const TempId member = draft.add_temp(boolean, false);
+    const TempId value = draft.add_temp(boolean, false);
     const BlockId b0 = draft.add_block();
-    draft.emit(b0, OpenMember{.result = member, .name = "T.zero"});
+    draft.emit(b0, OpenValue{.result = value, .name = "T.zero"});
     draft.end(b0, ReturnTerminator{});
     const Graph graph = draft.take();
     EXPECT_EQ(problems(graph, types), Found{});
