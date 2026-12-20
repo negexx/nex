@@ -435,6 +435,33 @@ TEST(FlowLower, SpansPointAtTheSource) {
                                                                   "  jump c1 @3:5\n");
 }
 
+// A literal and an open value are printed as they are written, and an instruction is one line: a
+// line break in the source, with the blanks around it, is one space. A string literal holds none.
+TEST(FlowLower, SourceTextIsPrintedOnOneLine) {
+    const Lowered made = lowered_main("fn use1(x: u8) {}\n"
+                                      "fn f<T>() {\n"
+                                      "    T.x += use1(\n"
+                                      "        1)\n"
+                                      "}\n"
+                                      "fn g() -> i8 {\n"
+                                      "    return -(\r\n"
+                                      "        1)\n"
+                                      "}\n"
+                                      "fn h() { print(\"two  spaces\") }\n");
+    const std::string open = printed(made, "f");
+    EXPECT_NE(open.find("  %4: ? = value? use1( 1)\n"), std::string::npos) << open;
+    EXPECT_EQ(printed(made, "g"), "fn main.g\n"
+                                  "  local $ret: i8\n"
+                                  "b0:\n"
+                                  "  %1: i8 = const -( 1)\n"
+                                  "  init $ret = %1\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+    const std::string literal = printed(made, "h");
+    EXPECT_NE(literal.find("  %1: str = const \"two  spaces\"\n"), std::string::npos) << literal;
+}
+
 TEST(FlowLower, LiteralsAndOperators) {
     const Lowered made = lowered_main("fn f(a: i8, b: bool) -> bool {\n"
                                       "    let x: i8 = -128\n"

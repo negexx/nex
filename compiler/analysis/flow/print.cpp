@@ -5,6 +5,7 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -21,7 +22,7 @@
 namespace nex::analysis::flow {
 namespace {
 
-constexpr std::string_view access_word(Access access) noexcept {
+[[nodiscard]] constexpr std::string_view access_word(Access access) noexcept {
     using enum Access;
     switch (access) {
         case copy:
@@ -44,7 +45,7 @@ constexpr std::string_view access_word(Access access) noexcept {
     std::unreachable();
 }
 
-constexpr std::string_view operator_word(BinaryOp op) noexcept {
+[[nodiscard]] constexpr std::string_view operator_word(BinaryOp op) noexcept {
     using enum BinaryOp;
     switch (op) {
         case multiply:
@@ -77,7 +78,7 @@ constexpr std::string_view operator_word(BinaryOp op) noexcept {
     std::unreachable();
 }
 
-constexpr std::string_view relation_sign(Relation relation) noexcept {
+[[nodiscard]] constexpr std::string_view relation_sign(Relation relation) noexcept {
     using enum Relation;
     switch (relation) {
         case equal:
@@ -96,7 +97,7 @@ constexpr std::string_view relation_sign(Relation relation) noexcept {
     std::unreachable();
 }
 
-constexpr std::string_view mode_word(AccessMode mode) noexcept {
+[[nodiscard]] constexpr std::string_view mode_word(AccessMode mode) noexcept {
     using enum AccessMode;
     switch (mode) {
         case implicit_read:
@@ -111,7 +112,7 @@ constexpr std::string_view mode_word(AccessMode mode) noexcept {
     std::unreachable();
 }
 
-constexpr std::string_view dependency_word(DependencyKind kind) noexcept {
+[[nodiscard]] constexpr std::string_view dependency_word(DependencyKind kind) noexcept {
     using enum DependencyKind;
     switch (kind) {
         case function:
@@ -132,6 +133,23 @@ void append_listed(std::string& out, std::size_t at, std::string_view part) {
         out += ", ";
     }
     out += part;
+}
+
+// Source text on one line: a run of blanks with a line break in it is one space. A string literal
+// holds no line break, so it stays as written.
+[[nodiscard]] std::string on_one_line(std::string_view text) {
+    constexpr std::string_view kBlanks = " \t\r\n";
+    std::string out;
+    while (!text.empty()) {
+        const std::size_t word = std::min(text.find_first_of(kBlanks), text.size());
+        out += text.substr(0, word);
+        text.remove_prefix(word);
+        const std::size_t length = std::min(text.find_first_not_of(kBlanks), text.size());
+        const std::string_view run = text.substr(0, length);
+        out += run.find_first_of("\r\n") == std::string_view::npos ? run : std::string_view{" "};
+        text.remove_prefix(length);
+    }
+    return out;
 }
 
 // The text of one graph. The names of its locals and blocks are found first, as an instruction may
@@ -318,7 +336,7 @@ private:
         if (const auto* literal = std::get_if<Span>(&made.value)) {
             const std::string_view text =
                 map_.get().text(literal->file).value_or(std::string_view{});
-            value = text.substr(literal->begin, literal->end - literal->begin);
+            value = on_one_line(text.substr(literal->begin, literal->end - literal->begin));
         } else if (const auto* id = std::get_if<names::SymbolId>(&made.value)) {
             // A local const is a local of its body, and no member of the module.
             const names::Symbol& named = names::symbol(resolution_.get(), *id);
@@ -451,7 +469,7 @@ private:
     }
 
     [[nodiscard]] std::string spelled(const OpenValue& made) const {
-        return std::format("{}value? {}", defines(made.result), made.name);
+        return std::format("{}value? {}", defines(made.result), on_one_line(made.name));
     }
 
     [[nodiscard]] std::string spelled(const Init& init) const {
