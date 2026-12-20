@@ -1,6 +1,6 @@
 # Slice 6: generics with constraints
 
-**Status** · Draft, awaiting the project owner's approval. The approach, the two pull requests, the `Ordered` ruling and conformance of built-in types were decided by the owner on 20 December 2026. Slice 6 of the [master plan](2026-12-12-nex-master-plan.md), mode standard.
+**Status** · Approved by the project owner, 20 December 2026. The approach, the two pull requests, the `Ordered` ruling and conformance of built-in types were decided by the owner on 20 December 2026. Slice 6 of the [master plan](2026-12-12-nex-master-plan.md), mode standard.
 
 ## Intent
 
