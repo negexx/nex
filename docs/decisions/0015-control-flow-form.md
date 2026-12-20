@@ -49,7 +49,7 @@ F1, F8 and F11 were flagged for the owner.
 | Subject | Decision |
 |---|---|
 | Owned temporary scrutinee | A `match` moves it into a hidden local of statement lifetime, and the arms test and bind through that local. Without it, an arm that binds the whole value would consume a temporary that its sibling arms use |
-| Forming a `ViewMut` | A range of type `ViewMut<T>`, or a place converted to one, borrows the base to edit, although nothing is written |
+| Forming a `ViewMut` | A range of type `ViewMut<T>`, or a range or place converted to one, borrows the base to edit, although nothing is written. A range of an owner that is converted is a `subview` of type `ViewMut<T>`, with no `view edit` after it, as `view edit` forms a view from an owner |
 | Case tests | A test is by name, because a built-in case has no symbol, and it is never marked `?` |
 | `test` blocks | `fail-test` takes the error value, whose type it keeps, and the graph keeps the string that names the test |
 | Operand with no value | A member or path read through a type parameter, or a `void` call beside an operand of open type, is defined by its own instruction, `%n: ? = value? <source>`, which the verifier rejects once types are resolved |

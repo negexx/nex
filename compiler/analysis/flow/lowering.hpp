@@ -45,6 +45,8 @@ struct ExprFrame {
     std::uint32_t step{};
     // Of a place: how it is used, which is how an index in it takes its base. read, edit or open.
     Site use{Site::read};
+    // The ViewMut that parentheses around the expression are converted to.
+    std::optional<TypeRef> formed{};
 };
 
 // An expression that is branched on: &&, || and ! only choose the targets.
@@ -254,6 +256,10 @@ private:
     // How the place of the frame is used: by its site, by the view that is formed of it, or as its
     // parent uses it.
     [[nodiscard]] Site use_of(const ExprFrame& frame) const;
+    // The ViewMut that the expression of the frame, or parentheses around it, are converted to.
+    [[nodiscard]] std::optional<TypeRef> view_mut_of(const ExprFrame& frame) const;
+    // Whether the expression is a range, in parentheses or not.
+    [[nodiscard]] bool is_range(ExprId expr) const;
     // Whether an element is on the way to the place.
     [[nodiscard]] bool is_indexed(ExprId place) const;
 

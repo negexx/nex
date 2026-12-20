@@ -341,13 +341,21 @@ void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
 }
 
 void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
+    const std::optional<TypeRef> formed = view_mut_of(frame);
     if (frame.step == 0) {
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        work_.emplace_back(
+            ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1, .formed = frame.formed});
         work_.emplace_back(ExprFrame{
             .expr = paren.inner,
             .site = is_bare_binding(paren.inner) ? std::optional{Site::transfer} : std::nullopt,
             .use = use_of(frame),
+            .formed = formed,
         });
+        return;
+    }
+    // A range in them was formed as the ViewMut already.
+    if (formed && is_range(paren.inner)) {
+        values_.push_back(pop());
         return;
     }
     leave(frame, pop());

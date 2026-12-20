@@ -39,10 +39,22 @@ namespace {
 
 // ----- Indexing and ranges -----
 
-Site Lowerer::use_of(const ExprFrame& frame) const {
+std::optional<TypeRef> Lowerer::view_mut_of(const ExprFrame& frame) const {
     const std::optional<TypeRef> converted = info(frame.expr).converted;
-    // An exclusive view grants writes to what it is formed of.
     if (converted && analysis_.get().types.get(*converted).kind == TypeKind::view_mut) {
+        return converted;
+    }
+    return frame.formed;
+}
+
+bool Lowerer::is_range(ExprId expr) const {
+    const auto* index = std::get_if<Index>(&tree().expr(without_parentheses(tree(), expr)).data);
+    return index != nullptr && index->subscript.is_range;
+}
+
+Site Lowerer::use_of(const ExprFrame& frame) const {
+    // An exclusive view grants writes to what it is formed of.
+    if (view_mut_of(frame)) {
         return Site::edit;
     }
     if (!frame.site) {
@@ -60,7 +72,8 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
             subscript.is_range &&
             analysis_.get().types.get(info(frame.expr).type).kind == TypeKind::view_mut;
         const Site base = exclusive ? Site::edit : use_of(frame);
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        work_.emplace_back(
+            ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1, .formed = frame.formed});
         if (subscript.upper) {
             work_.emplace_back(ExprFrame{.expr = *subscript.upper, .site = Site::read});
         }
@@ -106,9 +119,15 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
         lower ? bound(*lower, subscript.lower_from_end) : constant(std::uint64_t{0}, usize_, span);
     const TempId to = upper ? bound(*upper, subscript.upper_from_end) : length;
     builder_.emit(CheckRange{.lower = from, .upper = to, .length = length}, span);
-    const TempId result = temporary(info(frame.expr).type, span, TempKind::loan);
+    // A range of an owner that is converted to a ViewMut is one: no view is formed of the subview.
+    const std::optional<TypeRef> formed = view_mut_of(frame);
+    const TempId result = temporary(formed.value_or(info(frame.expr).type), span, TempKind::loan);
     builder_.emit(Subview{.result = result, .base = base, .lower = from, .upper = to}, span);
-    leave(frame, result);
+    if (formed) {
+        values_.emplace_back(result);
+    } else {
+        leave(frame, result);
+    }
 }
 
 // ----- Assignment -----

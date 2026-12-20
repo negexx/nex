@@ -306,6 +306,127 @@ TEST(FlowIndex, AnExclusiveViewBorrowsItsBaseToEdit) {
                                   "  jump c2\n");
 }
 
+// A range of an owner that is converted to a ViewMut is a subview of that type, of a base that is
+// borrowed to edit. No view is formed of the subview.
+TEST(FlowIndex, ARangeOfAnOwnerAsAViewMut) {
+    const Lowered made = lowered_main("fn fill(edit v: ViewMut<u8>) {}\n"
+                                      "fn f(edit p: Buffer<u8>, edit a: [u8; 4]) {\n"
+                                      "    fill(p[1..])\n"
+                                      "    fill(a[..2])\n"
+                                      "    let w: ViewMut<u8> = p[1..]\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param edit p: Buffer<u8>\n"
+                                  "  param edit a: [u8; 4]\n"
+                                  "  local w: ViewMut<u8>\n"
+                                  "b0:\n"
+                                  "  %1: Buffer<u8> = borrow edit p\n"
+                                  "  %2: usize = const 1\n"
+                                  "  %3: usize = len %1\n"
+                                  "  check-range %2, %3, %3\n"
+                                  "  %4: ViewMut<u8> = subview %1[%2..%3]\n"
+                                  "  call main.fill(%4)\n"
+                                  "  %5: [u8; 4] = borrow edit a\n"
+                                  "  %6: usize = const 2\n"
+                                  "  %7: usize = len %5\n"
+                                  "  %8: usize = const 0\n"
+                                  "  check-range %8, %6, %7\n"
+                                  "  %9: ViewMut<u8> = subview %5[%8..%6]\n"
+                                  "  call main.fill(%9)\n"
+                                  "  begin w\n"
+                                  "  %10: Buffer<u8> = borrow edit p\n"
+                                  "  %11: usize = const 1\n"
+                                  "  %12: usize = len %10\n"
+                                  "  check-range %11, %12, %12\n"
+                                  "  %13: ViewMut<u8> = subview %10[%11..%12]\n"
+                                  "  init w = %13\n"
+                                  "  jump c2\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope w\n"
+                                  "  jump c1\n");
+}
+
+// The checker records the conversion on the parentheses, and the range in them is formed the same.
+TEST(FlowIndex, ARangeInParenthesesAsAViewMut) {
+    const Lowered made = lowered_main("fn fill(edit v: ViewMut<u8>) {}\n"
+                                      "fn f(edit p: Buffer<u8>) {\n"
+                                      "    fill((p[1..]))\n"
+                                      "    let w: ViewMut<u8> = ((p[1..]))\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param edit p: Buffer<u8>\n"
+                                  "  local w: ViewMut<u8>\n"
+                                  "b0:\n"
+                                  "  %1: Buffer<u8> = borrow edit p\n"
+                                  "  %2: usize = const 1\n"
+                                  "  %3: usize = len %1\n"
+                                  "  check-range %2, %3, %3\n"
+                                  "  %4: ViewMut<u8> = subview %1[%2..%3]\n"
+                                  "  call main.fill(%4)\n"
+                                  "  begin w\n"
+                                  "  %5: Buffer<u8> = borrow edit p\n"
+                                  "  %6: usize = const 1\n"
+                                  "  %7: usize = len %5\n"
+                                  "  check-range %6, %7, %7\n"
+                                  "  %8: ViewMut<u8> = subview %5[%6..%7]\n"
+                                  "  init w = %8\n"
+                                  "  jump c2\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope w\n"
+                                  "  jump c1\n");
+}
+
+// A range that stays a View, a range of a ViewMut, which is one already, and an element in
+// parentheses, which is viewed.
+TEST(FlowIndex, OtherViewsAreFormedAsBefore) {
+    const Lowered made = lowered_main("fn fill(edit v: ViewMut<u8>) {}\n"
+                                      "fn see(v: View<u8>) {}\n"
+                                      "fn f(edit p: Buffer<u8>, edit m: ViewMut<u8>,\n"
+                                      "     edit g: [[u8; 2]; 2]) {\n"
+                                      "    see(p[1..])\n"
+                                      "    see((p[1..]))\n"
+                                      "    fill(m[1..])\n"
+                                      "    fill((g[0]))\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param edit p: Buffer<u8>\n"
+                                  "  param edit m: ViewMut<u8>\n"
+                                  "  param edit g: [[u8; 2]; 2]\n"
+                                  "b0:\n"
+                                  "  %1: Buffer<u8> = borrow read p\n"
+                                  "  %2: usize = const 1\n"
+                                  "  %3: usize = len %1\n"
+                                  "  check-range %2, %3, %3\n"
+                                  "  %4: View<u8> = subview %1[%2..%3]\n"
+                                  "  call main.see(%4)\n"
+                                  "  %5: Buffer<u8> = borrow read p\n"
+                                  "  %6: usize = const 1\n"
+                                  "  %7: usize = len %5\n"
+                                  "  check-range %6, %7, %7\n"
+                                  "  %8: View<u8> = subview %5[%6..%7]\n"
+                                  "  call main.see(%8)\n"
+                                  "  %9: ViewMut<u8> = borrow edit m\n"
+                                  "  %10: usize = const 1\n"
+                                  "  %11: usize = len %9\n"
+                                  "  check-range %10, %11, %11\n"
+                                  "  %12: ViewMut<u8> = subview %9[%10..%11]\n"
+                                  "  %13: ViewMut<u8> = borrow edit %12\n"
+                                  "  call main.fill(%13)\n"
+                                  "  %14: [[u8; 2]; 2] = borrow edit g\n"
+                                  "  %15: usize = const 0\n"
+                                  "  %16: usize = len %14\n"
+                                  "  check-index %15, %16\n"
+                                  "  %17: ViewMut<u8> = view edit %14[%15]\n"
+                                  "  call main.fill(%17)\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+}
+
 // clear edits its receiver, so every base of it is borrowed to edit.
 TEST(FlowIndex, TheBaseOfAReceiverIsTakenAsTheMethodTakesIt) {
     const Lowered made = lowered_main("fn f(edit g: [Buffer<u8>; 2]) {\n"
