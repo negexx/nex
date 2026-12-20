@@ -80,8 +80,10 @@ nex_add_analysis_test(flow_graph_test flow_graph_test.cpp)
 # The text of a control-flow graph, byte for byte.
 nex_add_analysis_test(flow_print_test flow_print_test.cpp)
 # The verifier and its dominator tree. A walk that recursed over its long chains would leave the
-# stack.
-nex_add_analysis_test(flow_verify_test flow_verify_test.cpp)
+# stack, and a quadratic one would run past the timeout.
+add_executable(flow_verify_test flow_verify_test.cpp)
+target_link_libraries(flow_verify_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(flow_verify_test PROPERTIES TIMEOUT 60)
 # Access modes and the graph builder. Patching each exit with every hoisted item again would run
 # past the timeout.
 add_executable(flow_builder_test flow_builder_test.cpp)

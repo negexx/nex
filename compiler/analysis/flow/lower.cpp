@@ -9,6 +9,7 @@
 #include "analysis/flow/modes.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
+#include "names/queries.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 

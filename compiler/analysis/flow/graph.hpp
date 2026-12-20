@@ -170,7 +170,7 @@ struct Argument {
 struct CallInstr {
     std::optional<TempId> result{};  // none for void
     Callee callee{};
-    std::vector<Argument> arguments{};  // the receiver first
+    std::vector<Argument> arguments{};  // the receiver first; a void argument has no operand
     bool receiver{};
 };
 

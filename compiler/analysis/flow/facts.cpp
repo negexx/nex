@@ -16,7 +16,7 @@ namespace nex::analysis::flow {
 namespace {
 
 // The relation of a comparison operator, none for another operator.
-constexpr std::optional<Relation> relation_of(BinaryOp op) noexcept {
+[[nodiscard]] constexpr std::optional<Relation> relation_of(BinaryOp op) noexcept {
     using enum BinaryOp;
     switch (op) {
         case equal:
@@ -37,7 +37,7 @@ constexpr std::optional<Relation> relation_of(BinaryOp op) noexcept {
 }
 
 // What holds where the relation does not. So of integers only: a NaN is in neither.
-constexpr Relation negated(Relation relation) noexcept {
+[[nodiscard]] constexpr Relation negated(Relation relation) noexcept {
     using enum Relation;
     switch (relation) {
         case equal:

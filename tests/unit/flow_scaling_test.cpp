@@ -99,7 +99,7 @@ TEST(FlowScaling, ALongElseIfChain) {
     text += "\n}\n";
     const Made made = made_in_time(std::move(text));
     ASSERT_EQ(made.graphs.graphs.size(), 1U);
-    // A block for each then, and for each else but the last, which there is not.
+    // At least two blocks for each if: its then, and the else or the join after it.
     EXPECT_GE(made.graphs.graphs.front().blocks.size(), 2 * kLinks);
 }
 
