@@ -973,3 +973,16 @@ TEST(NamesDeclaredTypes, InferredConstantsThroughEverySourceAreReadByAnEarlierOp
     EXPECT_EQ(reported(checked), (Diagnostics{unresolved(14), unresolved(15), unresolved(16),
                                               unresolved(17), unresolved(18)}));
 }
+
+// A second constant of one name is neither typed nor walked: the name keeps the type of the first,
+// and nothing in the second initializer is reported.
+TEST(NamesDeclaredTypes, ADuplicateConstantGivesNoTypeAndIsNotWalked) {
+    const Checked checked = check_one("struct S { n: u8 }\n"
+                                      "const b = a.missing\n"
+                                      "const a = S { n: 1 }\n"
+                                      "const a = nope\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved(2), Reported{.code = nex::names::kDuplicateDeclaration.text(),
+                                                   .module = "main",
+                                                   .line = 4}}));
+}
