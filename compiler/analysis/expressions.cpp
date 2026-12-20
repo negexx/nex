@@ -177,7 +177,8 @@ void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
     const std::string_view text = spelling(context, last);
     switch (names::symbol(context.resolution, *symbol).kind) {
         case SymbolKind::enum_case: {
-            const std::expected<CaseUse, TypeRef> use = path_case(work.expected, segments, *symbol);
+            const std::expected<CaseUse, TypeRef> use =
+                path_case(work.expected, segments, *symbol, 0);
             case_value(work.expr, use);
             if (use) {
                 std::vector<SegmentInfo> infos(

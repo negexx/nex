@@ -13,6 +13,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -283,6 +284,99 @@ TEST(AnalysisGenericTypes, AStaticCallThroughAnAliasHasTheArgumentsOfTheAlias) {
               std::vector<Reported>{});
     EXPECT_EQ(type_errors(declarations + "fn f() {\n    _ = Bytes.of(true)\n}\n"),
               (std::vector<Reported>{{"NX0401", "main", 7}}));
+}
+
+// ----- Cases and patterns of generic enums -----
+
+TEST(AnalysisGenericTypes, APayloadHasTheTypeOfItsArgument) {
+    EXPECT_EQ(type_errors("enum Box<T> { full(T), empty }\n"
+                          "fn f() {\n"
+                          "    let b: Box<u8> = .full(1)\n"
+                          "    let c: Box<u8> = .full(true)\n"
+                          "    let d: Box<u8> = .empty\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 4}}));
+}
+
+// A parameter inside a type of the payload has the argument too, and so does one that stands for a
+// parameter of the function that the use is in.
+TEST(AnalysisGenericTypes, ATypeOfAPayloadHasTheArgumentsInside) {
+    const std::string box{"enum Box<T> { full(Option<T>), empty }\ntype Bytes = Box<u8>\n"};
+    EXPECT_EQ(type_errors(box + "fn f() {\n"
+                                "    _ = Bytes.full(.some(1))\n"
+                                "    _ = Bytes.full(.some(true))\n"
+                                "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 5}}));
+    EXPECT_EQ(type_errors(box + "fn g<U>(take u: U) -> Box<U> {\n"
+                                "    return .full(.some(u))\n"
+                                "}\n"
+                                "fn h<U>(x: u8) {\n"
+                                "    let b: Box<U> = .full(.some(x))\n"
+                                "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
+}
+
+TEST(AnalysisGenericTypes, AThrownCaseHasTheTypesOfItsError) {
+    EXPECT_EQ(type_errors("enum Fail<T> { with(T) }\n"
+                          "fn f() throws(Fail<u8>) {\n"
+                          "    throw .with(true)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0503", "main", 3}}));
+}
+
+TEST(AnalysisGenericTypes, APatternBindsTheSubstitutedPayload) {
+    EXPECT_EQ(type_errors("enum Box<T> { full(T), empty }\n"
+                          "fn f(b: Box<u8>) -> u16 {\n"
+                          "    match b { .full(v) => { return v }, .empty => { return 0 } }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0504", "main", 3}}));
+}
+
+// The known gap of ADR 0012, section 7.
+TEST(AnalysisGenericTypes, ExhaustivenessLooksIntoGenericPayloads) {
+    const std::string box{"enum Box<T> { full(Option<T>), empty }\nfn f(b: Box<u8>) {\n"};
+    EXPECT_EQ(type_errors(box + "    match b { .full(.some(v)) => {} }\n}\n"),
+              (std::vector<Reported>{{"NX0402", "main", 3}}));
+    EXPECT_EQ(type_errors(
+                  box + "    match b { .full(.some(v)) => {}, .full(.none) => {}, .empty => {} }\n"
+                        "}\n"),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisGenericTypes, ACaseThatHoldsADifferentTypeIsRejected) {
+    EXPECT_EQ(type_errors("fn f(x: [u8; 2], y: [u8; 3]) {\n"
+                          "    var z: Option<[u8; 2]> = .some(x)\n"
+                          "    z = .some(y)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 3}}));
+    EXPECT_EQ(type_errors("enum Box<T> { full(T), empty }\n"
+                          "fn f(x: [u8; 2], y: [u8; 3]) {\n"
+                          "    var z: Box<[u8; 2]> = .full(x)\n"
+                          "    z = .full(y)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 4}}));
+}
+
+// The arguments are those of the type that the case makes: from the expected type or from an alias.
+TEST(AnalysisGenericTypes, ACaseOfAKnownTypeRecordsItsArguments) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum Maybe<T> { one(T), no }\n"
+                                             "type Bytes = Maybe<u8>\n"
+                                             "fn f() {\n"
+                                             "    let a: Maybe<bool> = .one(true)\n"
+                                             "    let b: Maybe<u32> = .no\n"
+                                             "    _ = Bytes.one(1)\n"
+                                             "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
+    const std::vector<std::pair<std::uint64_t, std::string>> expected{
+        {4, "bool"}, {5, "u32"}, {6, "u8"}};
+    for (const auto& [line, argument] : expected) {
+        const GenericUse use = use_at(typed, line);
+        EXPECT_EQ(name_of(typed, use), "Maybe");
+        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
+        EXPECT_TRUE(spelled(typed, use.arguments).empty());
+    }
 }
 
 }  // namespace

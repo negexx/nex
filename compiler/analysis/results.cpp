@@ -384,7 +384,7 @@ bool Walker::wrong_case(ExprId thrown, TypeRef failure) {
     if (symbol.kind != SymbolKind::enum_case || symbol.parent != owner) {
         return true;
     }
-    const std::size_t arity = case_of(failure, *found).payload.size();
+    const std::size_t arity = case_of(failure, *found, 0).payload.size();
     const auto* call = std::get_if<Call>(&syntax().expr(without_parentheses(thrown)).data);
     if (call == nullptr) {
         return arity != 0;
@@ -453,7 +453,7 @@ bool Walker::check_thrown_case(ExprId call, const Callee& callee,
         return false;
     }
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        const TypeRef payload = seen(callee.params[at], callee.substituted);
+        const TypeRef payload = callee.params[at];
         const TypeRef actual = type_of(arguments[at]);
         if (!goes_with(actual, payload)) {
             report_mismatch(kBadThrow, found->second, payload, actual);

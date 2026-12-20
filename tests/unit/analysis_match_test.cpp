@@ -553,8 +553,8 @@ TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
         std::format("{}fn f(b: Box<u8>) {{\n    _ = match b {{ .full(v) => 1, .empty => 0 }}\n}}\n",
                     kDeclarations));
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(binding_types(typed), std::vector<std::string>{"<handed off>"});
-    EXPECT_EQ(handoffs(typed), std::vector<HandoffReason>{HandoffReason::generic_literal});
+    EXPECT_EQ(binding_types(typed), std::vector<std::string>{"u8"});
+    EXPECT_EQ(handoffs(typed), std::vector<HandoffReason>{});
     EXPECT_EQ(
         type_errors(std::format("{}fn f(b: Box<u8>) {{\n    _ = match b {{ .full(v) => 1 }}\n}}\n",
                                 kDeclarations)),

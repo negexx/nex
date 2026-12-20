@@ -433,9 +433,6 @@ struct Callee {
     // Of a declared function or method, the access modes of its parameters.
     std::span<const AccessMode> modes;
     TypeRef result;  // Result<T, E> for a function that throws
-    // Of a case: the generic parameters of its type are not substituted, so a type of the payload
-    // that mentions one is handed off.
-    bool substituted{};
     // Set for a generic function or method, and for a method of a generic struct, whose params and
     // result are as declared.
     std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
@@ -465,8 +462,7 @@ struct CaseUse {
     names::SymbolId symbol;
     TypeRef type;
     std::span<const TypeRef> payload;
-    bool substituted{};  // as for Callee
-    bool wraps{};        // Option.some with no T to take
+    bool wraps{};  // Option.some with no T to take
 };
 
 // The parameters and the result of a built-in member, for one receiver type.
@@ -836,6 +832,9 @@ private:
     // owner: the parameters of the owner bound to its type arguments, and no other. For the
     // signature of a struct or enum, the instance is one of it.
     [[nodiscard]] ArrayRef receiver_state(const GenericSignature& signature, TypeRef receiver);
+    // What substitutes the parameters of a generic struct or enum in the declared types of its
+    // members with the type arguments of the instance; nullopt for any other type.
+    [[nodiscard]] std::optional<Inference> of_instance(TypeRef instance);
     // The declared type of the field, with the type arguments of the receiver.
     [[nodiscard]] TypeRef member_type(TypeRef receiver, names::SymbolId field);
     // The declared type with what the inference binds: error where it mentions a parameter that is
@@ -959,11 +958,8 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
     // A generic struct or enum that is not the one of its own declaration.
     [[nodiscard]] bool substitutes(TypeRef type) const;
-    // Whether a type of the payload of the case mentions a generic parameter. Found once for each
-    // case.
-    [[nodiscard]] bool depends(names::SymbolId enum_case, std::span<const TypeRef> payload);
-    // Of a payload or a field of a literal: the type as it is declared, or handed_off where it
-    // needs a substitution.
+    // Of a field of a literal, or of the payload of a case whose enum nothing gives arguments: the
+    // type as it is declared, or handed_off where it needs a substitution.
     [[nodiscard]] TypeRef seen(TypeRef declared, bool substituted);
     [[nodiscard]] const BuiltinSignature& builtin_signature(TypeRef receiver,
                                                             const names::BuiltinMember& member);
@@ -973,18 +969,26 @@ private:
     // once.
     [[nodiscard]] bool first_missing(TypeKind kind, std::optional<names::SymbolId> symbol,
                                      Span name);
+    // In these, given is the number of values that the use gives the case.
     // The case that .name names where expected is asked for.
     [[nodiscard]] std::expected<CaseUse, TypeRef> context_case(std::optional<TypeRef> expected,
-                                                               Span name);
+                                                               Span name, std::size_t given);
     // The case that a path names.
-    [[nodiscard]] std::expected<CaseUse, TypeRef>
-    path_case(std::optional<TypeRef> expected, const SegmentList& segments, names::SymbolId name);
-    [[nodiscard]] CaseUse case_of(TypeRef type, names::SymbolId name);
+    [[nodiscard]] std::expected<CaseUse, TypeRef> path_case(std::optional<TypeRef> expected,
+                                                            const SegmentList& segments,
+                                                            names::SymbolId name,
+                                                            std::size_t given);
+    [[nodiscard]] CaseUse case_of(TypeRef type, names::SymbolId name, std::size_t given);
+    // The payload of a declared case, with the type arguments of the enum in place: made once for
+    // each case and type. A use that gives another number of values is a mistake, for which the
+    // payload is as declared, so that it costs nothing for the type.
+    [[nodiscard]] std::span<const TypeRef> case_payload(TypeRef type, names::SymbolId name,
+                                                        std::size_t given);
     // A case that is declared with no payload. some, ok and err are declared with one, so .ok()
     // stays the success of Result<void, E>.
     [[nodiscard]] bool declares_no_payload(names::SymbolId name) const;
-    // Records the handoff of a case whose payload depends on generic parameters.
-    void note_generic_case(const CaseUse& use, Span at);
+    // Records the type arguments of a case of a generic enum, at the expression that makes it.
+    void record_case(ExprId at, const CaseUse& use);
     // A case that is not called.
     void case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use);
     void begin_literal(const ExprWork& work, const StructLiteral& literal);
@@ -1096,7 +1100,6 @@ private:
     std::reference_wrapper<Learned> learned_;
     bool missed_{};
     std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
-    std::map<names::SymbolId, bool> dependent_;      // of a case
     std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
     // The report of each missing member, by module, type and name.
@@ -1129,6 +1132,8 @@ private:
     // The argument that some, ok or err holds, by the type and whether it is the last one. The
     // payload of a CaseUse views it.
     std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;
+    // Of case_payload. The payload of a CaseUse views it too.
+    std::map<std::pair<names::SymbolId, TypeRef>, std::vector<TypeRef>> case_payloads_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
     std::map<TypeRef, bool> copy_;                          // of is_copy
     // Of the values assigned to a variable whose type holds handed_off, by the variable and the

@@ -333,7 +333,7 @@ void Walker::case_pattern(const PatternItem& item, const CasePattern& node,
         typing.shapes[item.shape].payload.push_back(first + at);
     }
     for (std::size_t at = payload.size(); at-- > 0;) {
-        const TypeRef type = matched ? seen(use->payload[at], use->substituted) : unknown;
+        const TypeRef type = matched ? use->payload[at] : unknown;
         stack.push_back(PatternItem{
             .pattern = payload[at], .type = type, .shape = first + static_cast<std::uint32_t>(at)});
     }
@@ -365,8 +365,9 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
         report(kTypeMismatch, name, std::format("`{}` has no cases", spell(type)));
         return std::unexpected{of(TypeKind::error)};
     }
+    const std::size_t given = syntax().list(node.payload).size();
     if (node.leading_dot) {
-        return context_case(type, name);
+        return context_case(type, name, given);
     }
 
     const std::optional<names::SymbolId> before =
@@ -399,9 +400,7 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
                std::format("`{}` is not a case of `{}`", spelling(context, name), spell(type)));
         return std::unexpected{of(TypeKind::error)};
     }
-    const CaseUse use = case_of(type, *symbol);
-    note_generic_case(use, name);
-    return use;
+    return case_of(type, *symbol, given);
 }
 
 std::uint32_t Walker::case_count(names::SymbolId enumeration) const {

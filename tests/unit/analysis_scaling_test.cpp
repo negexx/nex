@@ -204,6 +204,24 @@ TEST(AnalysisScaling, ManyUsesOfAGenericCaseWithManyPayloadTypes) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// A use that gives another number of values than its case holds takes no types for them, so a
+// mistake on each of many instances costs nothing for the payload.
+TEST(AnalysisScaling, ManyInstancesOfAGenericCaseWithManyPayloadTypes) {
+    std::string payload{"T"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        payload += ", T";
+    }
+    std::string uses;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(uses), "    let v{0}: B<[u8; {0}]> = .full()\n", at);
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("enum B<T> {{ full({}), empty }}\nfn g() {{\n{}}}\n",
+                                         payload, uses)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
 // A generic call costs no more for long signatures than its arguments: what a signature says of
 // its type parameters is found once, and so is what one set of argument types gives.
 TEST(AnalysisScaling, ManyCallsOfAGenericFunctionWithManyParameters) {
@@ -650,10 +668,10 @@ TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
     // One NX0401 for each function of the fifth form, of which the first are kept.
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
     // Three in the declarations: the body of nested, and the literal and the length of open. Then
-    // by form, 1, 1, 1, 2, 2, 1, 3, 2 and 1, which is 14 in each nine functions: the members of the
-    // instance in the sixth form have their types.
+    // by form, 1, 1, 1, 2, 2, 1, 1, 2 and 1, which is 12 in each nine functions: the members of the
+    // instance in the sixth form and the payload in the seventh have their types.
     static_assert(kSize % 9 == 1);
-    EXPECT_EQ(typed.analysis.handoffs.size(), 3 + (14 * (kSize / 9)) + 1);
+    EXPECT_EQ(typed.analysis.handoffs.size(), 3 + (12 * (kSize / 9)) + 1);
     EXPECT_LE(typed.analysis.types.lists(), 64 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
     expect_instances_of_uses(typed);

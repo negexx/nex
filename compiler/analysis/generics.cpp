@@ -251,19 +251,22 @@ ArrayRef Walker::receiver_state(const GenericSignature& signature, TypeRef recei
     return bindings_.resized(state_of(data_of(receiver).arguments), all);
 }
 
+std::optional<Inference> Walker::of_instance(TypeRef instance) {
+    const std::optional<names::SymbolId> symbol = data_of(instance).symbol;
+    const auto signature = symbol ? nominal_signature(*symbol) : std::nullopt;
+    if (!signature) {
+        return std::nullopt;
+    }
+    return Inference{.signature = *signature, .state = receiver_state(signature->get(), instance)};
+}
+
 TypeRef Walker::member_type(TypeRef receiver, names::SymbolId field) {
     const TypeRef declared = declared_type(context_, field).value_or(of(TypeKind::error));
     if (!type_table().mentions_generic(declared)) {
         return declared;
     }
-    const std::optional<names::SymbolId> symbol = data_of(receiver).symbol;
-    const auto signature = symbol ? nominal_signature(*symbol) : std::nullopt;
-    if (!signature) {
-        return of(TypeKind::error);
-    }
-    const Inference from{.signature = *signature,
-                         .state = receiver_state(signature->get(), receiver)};
-    return instantiated(from, declared);
+    const std::optional<Inference> from = of_instance(receiver);
+    return from ? instantiated(*from, declared) : of(TypeKind::error);
 }
 
 TypeRef Walker::instantiated(const Inference& from, TypeRef declared) {

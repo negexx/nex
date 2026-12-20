@@ -1,6 +1,7 @@
 // Members, cases and struct literals (spec, Calls, literals and patterns, Built-in members and
-// Deferred lookups of slice 4). Members have the type arguments of their receiver. What depends on
-// the generic parameters of a struct or enum in a case or a literal is handed off.
+// Deferred lookups of slice 4). Members and cases have the type arguments of their type. What
+// depends on the generic parameters of a struct in a literal, or of an enum that nothing gives
+// arguments, is handed off.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -65,15 +66,6 @@ bool Walker::substitutes(TypeRef type) const {
     const TypeData& data = data_of(type);
     return data.symbol && data.arguments != ListRef{} &&
            declared_type(context, *data.symbol) != type;
-}
-
-bool Walker::depends(SymbolId enum_case, std::span<const TypeRef> payload) {
-    const auto [at, added] = dependent_.try_emplace(enum_case);
-    if (added) {
-        at->second = std::ranges::any_of(
-            payload, [this](TypeRef type) { return type_table().mentions_generic(type); });
-    }
-    return at->second;
 }
 
 TypeRef Walker::seen(TypeRef declared, bool substituted) {
@@ -263,16 +255,12 @@ void Walker::expression(const ExprWork& work, const Member& access) {
 
 // ----- Cases -----
 
-CaseUse Walker::case_of(TypeRef type, SymbolId name) {
+CaseUse Walker::case_of(TypeRef type, SymbolId name, std::size_t given) {
     const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, name);
-    CaseUse use{.symbol = name,
-                .type = type,
-                .payload = {},
-                .substituted = substitutes(type),
-                .wraps = false};
+    CaseUse use{.symbol = name, .type = type, .payload = {}, .wraps = false};
     if (named.module) {
-        use.payload = payload_types(context, name);
+        use.payload = case_payload(type, name, given);
         return use;
     }
     // some and ok hold the first argument of the type and err the last; none holds nothing, and
@@ -291,19 +279,43 @@ CaseUse Walker::case_of(TypeRef type, SymbolId name) {
     return use;
 }
 
+std::span<const TypeRef> Walker::case_payload(TypeRef type, SymbolId name, std::size_t given) {
+    const std::span<const TypeRef> declared = payload_types(context_, name);
+    const bool unknown = kind_of(type) == TypeKind::handed_off;
+    if (given != declared.size() || !(unknown || substitutes(type))) {
+        return declared;
+    }
+    const auto [at, added] = case_payloads_.try_emplace({name, type});
+    if (!added) {
+        return at->second;
+    }
+    // Only a handed-off type is no instance of an enum.
+    const std::optional<Inference> from = unknown ? std::nullopt : of_instance(type);
+    at->second.reserve(declared.size());
+    for (const TypeRef part : declared) {
+        at->second.push_back(from ? instantiated(*from, part) : seen(part, true));
+    }
+    return at->second;
+}
+
+void Walker::record_case(ExprId at, const CaseUse& use) {
+    const TypeData& data = data_of(use.type);
+    if (data.kind != TypeKind::enumeration || !data.symbol || data.arguments == ListRef{}) {
+        return;
+    }
+    tables().generic_uses.insert_or_assign(
+        at.index,
+        GenericUse{.declaration = *data.symbol, .type_arguments = data.arguments, .arguments = {}});
+}
+
 bool Walker::declares_no_payload(SymbolId name) const {
     const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, name);
     return named.module ? payload_types(context_, name).empty() : named.name == "none";
 }
 
-void Walker::note_generic_case(const CaseUse& use, Span at) {
-    if (use.substituted && depends(use.symbol, use.payload)) {
-        hand_off(at, HandoffReason::generic_literal);
-    }
-}
-
-std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expected, Span name) {
+std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expected, Span name,
+                                                     std::size_t given) {
     const Context& context = context_;
     const std::string_view text = spelling(context, name);
     if (expected && kind_of(*expected) == TypeKind::error) {
@@ -328,15 +340,14 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
         report(kPrivateName, name, std::format("`{}` is private", text));
         return std::unexpected{of(TypeKind::error)};
     }
-    const CaseUse use = case_of(*expected, *found);
-    note_generic_case(use, name);
-    return use;
+    return case_of(*expected, *found, given);
 }
 
 // The type arguments come from an alias before the case, else from the expected type, else, for
 // Option.some alone, from the payload.
 std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expected,
-                                                  const SegmentList& segments, SymbolId name) {
+                                                  const SegmentList& segments, SymbolId name,
+                                                  std::size_t given) {
     Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, name);
     const Span at = segments.back();
@@ -357,9 +368,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
         if (kind_of(*known) == TypeKind::error) {
             return std::unexpected{*known};
         }
-        const CaseUse use = case_of(*known, name);
-        note_generic_case(use, at);
-        return use;
+        return case_of(*known, name, given);
     }
 
     const std::optional<TypeKind> wanted =
@@ -373,18 +382,10 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
         if (!named.module) {
             return std::unexpected{of(TypeKind::handed_off)};
         }
-        return CaseUse{.symbol = name,
-                       .type = of(TypeKind::handed_off),
-                       .payload = payload_types(context, name),
-                       .substituted = true,
-                       .wraps = false};
+        return case_of(of(TypeKind::handed_off), name, given);
     }
     if (named.name == "some") {
-        return CaseUse{.symbol = name,
-                       .type = of(TypeKind::error),
-                       .payload = {},
-                       .substituted = false,
-                       .wraps = true};
+        return CaseUse{.symbol = name, .type = of(TypeKind::error), .payload = {}, .wraps = true};
     }
     // none, ok or err in a constant made of literals, which gives them no type arguments.
     if (wanted == TypeKind::untyped_integer || wanted == TypeKind::untyped_float) {
@@ -405,7 +406,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
                                 .arguments = context.result.types.list(arguments),
                                 .length = {},
                                 .symbol = {}}),
-                   name);
+                   name, given);
 }
 
 void Walker::case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use) {
@@ -416,6 +417,7 @@ void Walker::case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use)
     tables().targets[expr.index] = Target{
         .kind = TargetKind::enum_case, .symbol = use->symbol, .builtin_member = {}, .type = {}};
     set_type(expr, use->type);
+    record_case(expr, *use);
     const std::size_t arity = use->wraps ? 1 : use->payload.size();
     if (arity != 0) {
         const Context& context = context_;
@@ -427,7 +429,7 @@ void Walker::case_value(ExprId expr, const std::expected<CaseUse, TypeRef>& use)
 }
 
 void Walker::expression(const ExprWork& work, const ContextCase& name) {
-    case_value(work.expr, context_case(work.expected, syntax().span(name.name)));
+    case_value(work.expr, context_case(work.expected, syntax().span(name.name), 0));
 }
 
 // ----- Struct literals -----
