@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -128,18 +129,23 @@ template <class Value, class Leaf, class Join>
     if (!member || !member->method) {
         return std::nullopt;
     }
-    CallModes modes{.receiver = receiver_mode(member->receiver),
-                    .params = member->modes | std::views::transform(param_mode) |
-                              std::ranges::to<std::vector>()};
-    // The table lists no parameter of expect.equal, which is checked by a rule of its own. The
-    // signature that the reference describes marks neither of the two, so both are read.
-    if (owner == "expect" && name == "equal") {
-        modes.params = {ParamMode::read, ParamMode::read};
-    }
-    return modes;
+    return CallModes{.receiver = receiver_mode(member->receiver),
+                     .params = builtin_params(owner, name, member->modes)};
 }
 
 }  // namespace
+
+std::vector<ParamMode> builtin_params(std::string_view owner, std::string_view name,
+                                      std::span<const AccessMode> listed) {
+    std::vector<ParamMode> params =
+        listed | std::views::transform(param_mode) | std::ranges::to<std::vector>();
+    // The table lists no parameter of expect.equal, which is checked by a rule of its own. The
+    // signature that the reference describes marks neither of the two, so both are read.
+    if (params.empty() && owner == "expect" && name == "equal") {
+        params = {ParamMode::read, ParamMode::read};
+    }
+    return params;
+}
 
 std::string_view builtin_type_name(TypeKind kind) noexcept {
     if (kind == TypeKind::array) {

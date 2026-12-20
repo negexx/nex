@@ -268,7 +268,7 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
                                   std::optional<ParamMode> receiver,
                                   const std::vector<ParamMode>& params) {
         const std::optional<CallModes> found =
-            modes.call_modes(target_of(typed, kind, symbol_kind, name));
+            modes.call_modes(target_of(typed, kind, symbol_kind, name), {});
         if (!found) {
             ADD_FAILURE() << "no modes of " << name;
             return;
@@ -290,11 +290,13 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
                  {read});
     // A signature of an interface names no implementation.
     EXPECT_FALSE(
-        modes.call_modes(target_of(typed, TargetKind::method, SymbolKind::method, "area")));
+        modes.call_modes(target_of(typed, TargetKind::method, SymbolKind::method, "area"), {}));
+    // A field of a built-in type is no call.
     EXPECT_FALSE(modes.call_modes(Target{.kind = TargetKind::builtin_member,
                                          .symbol = std::nullopt,
                                          .builtin_member = "len",
-                                         .type = {}}));
+                                         .type = {}},
+                                  "Buffer"));
 }
 
 // Of a built-in method, from the built-in table, by the name of its type and of the member. The
@@ -338,6 +340,17 @@ TEST(FlowBuilder, BuiltInMethodModes) {
     EXPECT_FALSE(modes_of("Buffer", "len"));
     EXPECT_FALSE(modes_of("Buffer", "frob"));
     EXPECT_FALSE(modes_of("", "clear"));
+}
+
+// The reading of both arguments of expect.equal stands in for what the table does not list: a row
+// that lists them decides.
+TEST(FlowBuilder, ListedParametersOfExpectEqualDecide) {
+    using nex::AccessMode;
+    using nex::analysis::flow::detail::builtin_params;
+    using enum ParamMode;
+    EXPECT_EQ(builtin_params("expect", "equal", {}), (std::vector{read, read}));
+    constexpr std::array kListed{AccessMode::edit, AccessMode::take};
+    EXPECT_EQ(builtin_params("expect", "equal", kListed), (std::vector{edit, take}));
 }
 
 // A builder over an empty graph. Every value is a bool, so that only the builder is in question.

@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -63,6 +64,10 @@ struct CallModes {
     std::vector<ParamMode> params;
 };
 
+// The parameter modes of a method of a built-in type, both by name, whose table row lists these.
+[[nodiscard]] std::vector<ParamMode> builtin_params(std::string_view owner, std::string_view name,
+                                                    std::span<const AccessMode> listed);
+
 // The name that the built-in table has for the type of a value of that kind: every array has one
 // type, which has no kind of its own among the shapes. Empty for a kind that is not built in.
 [[nodiscard]] std::string_view builtin_type_name(TypeKind kind) noexcept;
@@ -83,7 +88,7 @@ public:
     // argument. None for a signature of an interface, which names no implementation, for a field,
     // for what the table does not name and for what is no call.
     [[nodiscard]] std::optional<CallModes> call_modes(const Target& target,
-                                                      std::string_view owner = {}) const;
+                                                      std::string_view owner) const;
 
 private:
     // Of an enum: whether no case has a payload.
