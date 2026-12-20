@@ -214,7 +214,8 @@ void add_place(Named& named, const Place& place) {
     return temp_text(std::get<TempId>(item));
 }
 
-// Rule 1: there is an entry, each block has a terminator, and each ID points into its table.
+// Rule 1: there is an entry, each block has a terminator, each ID points into its table and each
+// element of a place has an index.
 class Structure {
 public:
     Structure(const Graph& graph, const TypeTable& types, Findings& findings)
@@ -267,6 +268,10 @@ private:
                 check_item(begin->item, where);
             } else if (const auto* end = std::get_if<EndScope>(&data)) {
                 check_item(end->item, where);
+            } else if (const auto* read = std::get_if<Read>(&data)) {
+                check_place(read->place, where);
+            } else if (const auto* store = std::get_if<Store>(&data)) {
+                check_place(store->place, where);
             }
             check_named(names[at], where);
         }
@@ -275,11 +280,23 @@ private:
             findings_.get().add(Rule::structure, last, "the block has no terminator");
         }
         check_named(names.back(), last);
+        if (const auto* test = std::get_if<CaseTest>(&block.terminator)) {
+            check_place(test->place, last);
+        }
         for (const BlockId target : successors(block.terminator)) {
             if (target.index >= graph_.get().blocks.size()) {
                 findings_.get().add(Rule::structure, last,
                                     std::format("there is no block {}", target.index));
             }
+        }
+    }
+
+    // An element is of an index, which is a temporary that holds it.
+    void check_place(const Place& place, Position where) {
+        if (std::ranges::any_of(place.projections, [](const Projection& step) {
+                return step.kind == ProjectionKind::element && !step.index;
+            })) {
+            findings_.get().add(Rule::structure, where, "an element has no index");
         }
     }
 

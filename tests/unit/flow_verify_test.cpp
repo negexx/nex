@@ -268,6 +268,61 @@ TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
     }
 }
 
+// An element needs the temporary that holds its index, wherever a place stands.
+TEST(FlowVerify, AnElementWithoutAnIndexIsMalformed) {
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    const Projection missing{.kind = ProjectionKind::element, .name = {}};
+    for (const VerifyMode mode : {VerifyMode::built, VerifyMode::resolved}) {
+        SCOPED_TRACE(mode == VerifyMode::built ? "built" : "resolved");
+        {
+            SCOPED_TRACE("a read");
+            Draft draft;
+            const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
+            const TempId value = draft.add_temp(boolean, false);
+            const BlockId b0 = draft.add_block();
+            draft.emit(
+                b0, Read{.result = value, .access = Access::copy, .place = inside(x, {missing})});
+            draft.end(b0, ReturnTerminator{});
+            EXPECT_EQ(problems(draft.take(), types, mode), Found{"structure b0"});
+        }
+        {
+            SCOPED_TRACE("a store");
+            Draft draft;
+            const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
+            const TempId value = draft.add_temp(boolean, false);
+            const BlockId b0 = draft.add_block();
+            draft.emit(b0, Const{.result = value, .value = true});
+            draft.emit(b0, Store{.place = inside(x, {missing}), .value = value});
+            draft.end(b0, ReturnTerminator{});
+            EXPECT_EQ(problems(draft.take(), types, mode), Found{"structure b0"});
+        }
+        {
+            SCOPED_TRACE("a case test, deep in a place");
+            Draft draft;
+            const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
+            const BlockId b0 = draft.add_block();
+            const BlockId b1 = draft.add_block();
+            draft.end(b0, is_case(inside(x, {step("ok"), missing}), "ok", b1, b1));
+            draft.end(b1, ReturnTerminator{});
+            EXPECT_EQ(problems(draft.take(), types, mode), Found{"structure b0"});
+        }
+    }
+    SCOPED_TRACE("the neighbour with an index");
+    Draft draft;
+    const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
+    const TempId index = draft.add_temp(boolean, false);
+    const TempId value = draft.add_temp(boolean, false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, Const{.result = index, .value = true});
+    draft.emit(b0, Read{.result = value,
+                        .access = Access::copy,
+                        .place = inside(
+                            x, {{.kind = ProjectionKind::element, .name = {}, .index = index}})});
+    draft.end(b0, ReturnTerminator{});
+    EXPECT_EQ(problems(draft.take(), types), Found{});
+}
+
 // Rule 2.
 
 TEST(FlowVerify, ATemporaryDefinedTwice) {
