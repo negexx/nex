@@ -291,7 +291,7 @@ private:
         }
     }
 
-    // An element is of an index, which is a temporary that holds it.
+    // An element step names the temporary that holds its index.
     void check_place(const Place& place, Position where) {
         if (std::ranges::any_of(place.projections, [](const Projection& step) {
                 return step.kind == ProjectionKind::element && !step.index;
