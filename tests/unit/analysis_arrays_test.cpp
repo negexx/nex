@@ -873,14 +873,11 @@ TEST(AnalysisArrays, ADeclaredFieldOfAnOpenLengthStaysAsItIs) {
     EXPECT_EQ(found, std::vector<Reported>{});
 }
 
-// h is left to slice 6 and nothing is known of it, and neither is w.m's parameter. x is [u8; 2] and
-// y is [u8; 3]. A field of a generic struct is left to slice 6 too, and what it really is makes a
-// program valid or not: g.a is [u8; 2], g.c is u8, o.a is Option<u8>, r.a is a Result and s.a is
-// View<u8>.
+// h is left to slice 6 and nothing is known of it. w, g, o, r, s, b, q, gs and gg are such values
+// too, so their members are left to it, and so is w.m's parameter. x is [u8; 2] and y is [u8; 3].
+// What a member really is makes a program valid or not: g.a is [u8; 2], g.c is u8, o.a is
+// Option<u8>, r.a is a Result and s.a is View<u8>.
 constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
-                                   "struct W<R> {\n    r: R\n    fn m(v: R) {}\n}\n"
-                                   "struct G<R> {\n    r: R\n"
-                                   "    fn at(i: usize) -> R { return self.r }\n}\n"
                                    "enum F { f }\n"
                                    "enum Q<T> { some(T), none }\n"
                                    "fn id<T>(x: T) -> T { return x }\n"
@@ -891,13 +888,12 @@ constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
                                    "const num = 3\n"};
 
 [[nodiscard]] std::vector<Reported> with_handed_off(std::string_view statement) {
-    return type_errors(std::format("{}{}fn f(x: [u8; 2], y: [u8; 3], v: View<u8>, "
-                                   "s: Two<View<u8>, u8>, w: W<u8>, k: K, byte: u8, "
-                                   "half: f32, ob: Option<u8>, g: Two<[u8; 2], u8>, "
-                                   "o: Two<Option<u8>, u8>, r: Two<Result<[u8; 2], E>, u8>, "
-                                   "b: Two<bool, u8>, flag: bool, q: Two<Q<[u8; 2]>, u8>, "
-                                   "qv: Q<[u8; 2]>, gs: [G<u8>; 2], gg: G<u8>) {{\n"
-                                   "let h = P.p(x)\n{}\n}}\n",
+    return type_errors(std::format("{}{}fn f(x: [u8; 2], y: [u8; 3], v: View<u8>, k: K, byte: u8, "
+                                   "half: f32, ob: Option<u8>, flag: bool, qv: Q<[u8; 2]>) {{\n"
+                                   "let h = P.p(x)\nlet w = P.p(x)\nlet g = P.p(x)\n"
+                                   "let o = P.p(x)\nlet r = P.p(x)\nlet s = P.p(x)\n"
+                                   "let b = P.p(x)\nlet q = P.p(x)\nlet gs = P.p(x)\n"
+                                   "let gg = P.p(x)\n{}\n}}\n",
                                    kOpen, kHanded, statement));
 }
 

@@ -147,6 +147,49 @@ TEST(AnalysisScaling, ManyUsesOfAMethodOfAGenericStructWithManyParameters) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// A method with generics of its own binds them beside those of its struct: the arguments of the
+// receiver are bound once for each receiver type, and recorded as the receiver's own, so no call
+// costs as much as the parameters.
+TEST(AnalysisScaling, ManyCallsOfAGenericMethodOfAStructWithManyTypeParameters) {
+    std::string bytes{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        bytes += ", u8";
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("struct P<{0}> {{\n    fn m<U>(u: U) {{}}\n}}\n"
+                                         "fn g(p: P<{1}>, x: u8) {{\n{2}}}\n",
+                                         numbered("A", ""), bytes,
+                                         repeated("    p.m(x)\n    p.m(true)\n    p.m(1)\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
+}
+
+// Each call is on a receiver of another type, which differs from the one before it in one argument:
+// binding the arguments of the receiver costs what is new of them. A quarter as many calls as
+// parameters is enough for the cost of each argument of each call to pass the timeout.
+TEST(AnalysisScaling, ManyReceiversThatEachDifferInOneOfManyTypeArguments) {
+    std::string bytes{"u8"};
+    std::string others{"V"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        bytes += ", u8";
+        std::format_to(std::back_inserter(others), ", A{}", at);
+    }
+    std::string calls;
+    for (std::size_t at = 0; at < kSize / 4; ++at) {
+        std::format_to(std::back_inserter(calls), "    let p{} = p{}.with(p{})\n", at + 1, at, at);
+    }
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("struct P<{0}> {{\n"
+                              "    fn with<V>(v: V) -> P<{1}> {{ return self.with(v) }}\n"
+                              "}}\n"
+                              "fn g(p0: P<{2}>) {{\n{3}}}\n",
+                              numbered("A", ""), others, bytes, calls)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
+}
+
 TEST(AnalysisScaling, ManyUsesOfAGenericCaseWithManyPayloadTypes) {
     std::string payload{"u8"};
     for (std::size_t at = 1; at < kSize; ++at) {
@@ -606,10 +649,11 @@ TEST(AnalysisScaling, ManyCallsThatUseInstancesWithManyArguments) {
     const Typed typed = measured_check(std::move(text));
     // One NX0401 for each function of the fifth form, of which the first are kept.
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
-    // Four in the declarations: the body of nested, and the literal and the length of open. Then by
-    // form, 1, 1, 1, 2, 2, 3, 3, 2 and 1, which is 16 in each nine functions.
+    // Three in the declarations: the body of nested, and the literal and the length of open. Then
+    // by form, 1, 1, 1, 2, 2, 1, 3, 2 and 1, which is 14 in each nine functions: the members of the
+    // instance in the sixth form have their types.
     static_assert(kSize % 9 == 1);
-    EXPECT_EQ(typed.analysis.handoffs.size(), 4 + (16 * (kSize / 9)) + 1);
+    EXPECT_EQ(typed.analysis.handoffs.size(), 3 + (14 * (kSize / 9)) + 1);
     EXPECT_LE(typed.analysis.types.lists(), 64 * kSize);
     EXPECT_LE(typed.analysis.types.size(), (4 * kSize) + (2 * kParameters) + 100);
     expect_instances_of_uses(typed);

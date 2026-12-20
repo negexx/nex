@@ -25,6 +25,15 @@ constexpr auto kBits = static_cast<std::size_t>(std::bit_width(kFanout - 1));
     return std::size_t{1} << (kBits * height);
 }
 
+// The height of the node of an array of the size.
+[[nodiscard]] constexpr std::size_t height_of(std::size_t size) noexcept {
+    std::size_t height = 0;
+    while (size > span_of_item(height + 1)) {
+        ++height;
+    }
+    return height;
+}
+
 }  // namespace
 
 std::size_t PersistentArrays::Hash::operator()(std::uint32_t at) const noexcept {
@@ -100,10 +109,7 @@ ArrayRef PersistentArrays::filled(std::size_t size, std::uint32_t element) {
     if (const std::optional<ArrayRef> found = filled_.find(key)) {
         return *found;
     }
-    std::uint8_t height = 0;
-    while (size > span_of_item(height + std::size_t{1})) {
-        ++height;
-    }
+    const auto height = static_cast<std::uint8_t>(height_of(size));
     std::array<std::uint32_t, kFanout> items{};
     items.fill(element);
     // What is left below the height reached, and the node of as many elements as one item there.
@@ -137,6 +143,64 @@ ArrayRef PersistentArrays::filled(std::size_t size, std::uint32_t element) {
     }
     const ArrayRef made = rest.value_or(ArrayRef{});
     filled_.insert(key, made);
+    return made;
+}
+
+// Only the last child that is kept differs from a child of the array or from an array of zeros, so
+// one way down is made anew.
+ArrayRef PersistentArrays::resized(ArrayRef array, std::size_t size) {
+    if (size == 0) {
+        return {};
+    }
+    const auto child_of = [this](ArrayRef parent, std::size_t at) {
+        return ArrayRef{.index = std::span{node(parent).items}[at]};
+    };
+    // The place of the item that leads on, among the items of an array of this height and size.
+    const auto last_kept = [this](ArrayRef from, std::size_t height, std::size_t target) {
+        const std::size_t held = node(from).height < height ? 1 : node(from).count;
+        return std::min(held, (target - 1) / span_of_item(height) + 1) - 1;
+    };
+    std::vector<std::pair<ArrayRef, std::size_t>> path;  // each with the size that it gets
+    ArrayRef next = array;
+    std::size_t target = size;
+    while (true) {
+        const std::size_t height = height_of(target);
+        // An array that is higher than the one to make holds it in its first child.
+        while (node(next).height > height) {
+            next = child_of(next, 0);
+        }
+        if (node(next).size == target || height == 0) {
+            break;
+        }
+        path.emplace_back(next, target);
+        const std::size_t at = last_kept(next, height, target);
+        if (node(next).height == height) {
+            next = child_of(next, at);
+        }
+        target = std::min(span_of_item(height), target - (at * span_of_item(height)));
+    }
+
+    std::array<std::uint32_t, kFanout> items{};
+    ArrayRef made = next;
+    if (node(next).size != target) {
+        std::ranges::copy(
+            std::span{node(next).items}.first(std::min<std::size_t>(node(next).count, target)),
+            items.begin());
+        made = stored(0, std::span{items}.first(target));
+    }
+    for (const auto& [from, outer] : path | std::views::reverse) {
+        const std::size_t height = height_of(outer);
+        const std::size_t below = span_of_item(height);
+        const std::size_t count = (outer + below - 1) / below;
+        const std::size_t at = last_kept(from, height, outer);
+        items = {};
+        std::ranges::copy(std::span{node(from).items}.first(at), items.begin());
+        items.at(at) = made.index;
+        for (std::size_t after = at + 1; after < count; ++after) {
+            items.at(after) = filled(std::min(below, outer - (after * below)), 0).index;
+        }
+        made = stored(static_cast<std::uint8_t>(height), std::span{items}.first(count));
+    }
     return made;
 }
 

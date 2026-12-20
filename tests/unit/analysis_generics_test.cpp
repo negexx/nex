@@ -298,8 +298,9 @@ TEST(AnalysisGenerics, AGenericBodyIsHandedOffNotReported) {
 
 TEST(AnalysisGenerics, TheFirstHandoffOfAPathCoversTheRest) {
     expect_handoffs("fn g<T>(a: T) {\n    _ = a.b.c.d\n}\n", {HandoffReason::generic_member});
-    expect_handoffs("struct W<T> { a: T }\nfn g(w: W<u8>) {\n    _ = w.a.b.c\n}\n",
-                    {HandoffReason::generic_member});
+    // A field of an instance has its type, so what follows it is looked up in that.
+    EXPECT_EQ(type_errors("struct W<T> { a: T }\nfn g(w: W<u8>) {\n    _ = w.a.b.c\n}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 3}}));
 }
 
 TEST(AnalysisGenerics, ReturningALiteralForTIsNX0504) {
@@ -320,8 +321,7 @@ TEST(AnalysisGenerics, AGenericCallThatReturnsTheWrongTypeIsNX0504) {
 TEST(AnalysisGenerics, AUserGenericStructIsHandedOff) {
     expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n",
                     {HandoffReason::generic_literal});
-    expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n",
-                    {HandoffReason::generic_member});
+    expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n", {});
 }
 
 TEST(AnalysisGenerics, UnfixedParameterIsHandedOff) {
@@ -407,13 +407,13 @@ TEST(AnalysisGenerics, AMemberAfterACaseIsAnUnknownMember) {
 
 constexpr std::string_view kMethods{"struct W {\n"
                                     "    x: u8\n"
-                                    "    fn two<U>(a: U, b: u8) -> U { return a }\n"
-                                    "    static fn one<U>(a: U) -> U { return a }\n"
+                                    "    fn two<U>(take a: U, b: u8) -> U { return a }\n"
+                                    "    static fn one<U>(take a: U) -> U { return a }\n"
                                     "}\n"
                                     "struct Box<K> {\n"
                                     "    v: K\n"
-                                    "    fn put<U>(k: K, u: U) -> U { return u }\n"
-                                    "    static fn of<U>(k: K, u: U) -> U { return u }\n"
+                                    "    fn put<U>(k: K, take u: U) -> U { return u }\n"
+                                    "    static fn of<U>(k: K, take u: U) -> U { return u }\n"
                                     "    fn again(k: K) {\n"
                                     "        let n: u8 = self.put(k, 1)\n"
                                     "    }\n"
@@ -436,18 +436,17 @@ TEST(AnalysisGenerics, GenericMethodsInferAsFunctionsDo) {
         declarations + "struct Point { x: u8 }\n");
 }
 
-// The parameters of the receiver's type are not substituted here, and the method's own are
-// inferred.
-TEST(AnalysisGenerics, AGenericMethodOfAGenericStructIsPartlyHandedOff) {
+// The receiver fixes the arguments of its type, so only the method's own are inferred; a static
+// call infers both.
+TEST(AnalysisGenerics, TheReceiverFixesTheOwnerAndTheCallItsOwn) {
     const Typed typed =
         type_check({{.path = "main",
                      .text = std::string{kMethods} + "fn f(b: Box<u8>) {\n"
                                                      "    let x: u16 = b.put(true, 2)\n"
                                                      "    let y: u16 = Box.of(true, 2)\n"
                                                      "}\n"}});
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed), (std::vector<HandoffReason>{HandoffReason::generic_member,
-                                                                  HandoffReason::generic_member}));
+    EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0401", "main", 15}}));
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
@@ -652,9 +651,9 @@ TEST(AnalysisGenerics, AConstantOfLiteralCasesIsTypedInEitherOrder) {
               std::vector<std::string>{"NX0405"});
 }
 
-// The binding states of two calls can be equal though one substitutes the parameters of the
-// receiver and the other does not: what is found for a state is then kept for each apart.
-TEST(AnalysisGenerics, AReceiverThatIsNotSubstitutedIsInferredApart) {
+// The calls of one method on receivers of two types start from two states, one of which binds the
+// parameter of the struct to itself: what is found for a state is then kept for each apart.
+TEST(AnalysisGenerics, AReceiverOfTheOwnTypeIsInferredApartFromAnInstance) {
     constexpr std::string_view kInside{"struct Box<T> {\n"
                                        "    fn join<U>(x: Result<T, U>) {}\n"
                                        "    fn f() { self.join(.ok(1)) }\n"

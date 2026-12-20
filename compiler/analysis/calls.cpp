@@ -224,17 +224,14 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
         skip_call(work, call, of(TypeKind::error));
         return;
     }
-    if (substitutes(receiver) && depends(*method.target.symbol, callee->params, callee->result)) {
-        callee->substituted = true;
-        if (!callee->generic) {  // else what is substituted gives the result
-            callee->result = of(TypeKind::handed_off);
-        }
+    if (callee->generic && callee->generic->get().owner) {
+        callee->receiver = receiver;
     }
     begin_checked_call(work, call, *callee,
                        names::symbol(context.resolution, *method.target.symbol).name);
 }
 
-// The type before the method gives no type arguments that are substituted here.
+// An alias before the method gives the type arguments of its struct; else the call infers them.
 void Walker::begin_static_call(const ExprWork& work, const Call& call, const SegmentList& segments,
                                names::SymbolId method) {
     const Context& context = context_;
@@ -280,13 +277,18 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         skip_call(work, call, of(TypeKind::handed_off));
         return;
     }
-    const std::optional<TypeRef> own = declared_type(context, *owner);
-    if (own && type_table().arity(*own) != 0 && depends(method, callee->params, callee->result)) {
-        hand_off(segments.back(), HandoffReason::generic_member);
-        callee->substituted = true;
-        if (!callee->generic) {  // else what is substituted gives the result
-            callee->result = of(TypeKind::handed_off);
+    if (callee->generic && callee->generic->get().owner &&
+        names::symbol(context.resolution, *before).kind == SymbolKind::type_alias) {
+        const TypeRef aliased = declared_type(context, *before).value_or(of(TypeKind::error));
+        if (kind_of(aliased) != TypeKind::structure) {
+            // What the alias stands for is reported or handed off where it is declared.
+            skip_call(work, call,
+                      of(kind_of(aliased) == TypeKind::handed_off ? TypeKind::handed_off
+                                                                  : TypeKind::error));
+            return;
         }
+        callee->receiver = aliased;
+        callee->generic = generic_signature(method, true);
     }
     begin_checked_call(work, call, *callee, named.name);
 }
@@ -458,9 +460,14 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
     }
     Callee checked = callee;
     if (checked.generic) {  // the count is wrong, so nothing is inferred
-        checked.result = checked.generic->get().in_result.empty()
-                             ? seen(checked.result, checked.substituted)
-                             : of(TypeKind::error);
+        const GenericSignature& signature = checked.generic->get();
+        if (!signature.in_result.empty()) {
+            checked.result = of(TypeKind::error);
+        } else if (checked.receiver) {
+            const Inference of_receiver{.signature = signature,
+                                        .state = receiver_state(signature, *checked.receiver)};
+            checked.result = instantiated(of_receiver, checked.result);
+        }
         checked.generic.reset();
     }
     set_type(work.expr, checked.result);

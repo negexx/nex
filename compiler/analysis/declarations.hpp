@@ -26,6 +26,8 @@ struct FnTypes {
     std::vector<AccessMode> modes;  // of the parameters
     TypeRef result;                 // void when no result is written
     std::optional<TypeRef> throws;
+    // Of a method that is declared in the body of a struct: the struct.
+    std::optional<names::SymbolId> owner = std::nullopt;
 };
 
 // What the declarations say, for the later stages.

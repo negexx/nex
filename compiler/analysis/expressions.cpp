@@ -274,11 +274,9 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
         declared = declared_type(context, *named.parent);
     }
     TypeRef type = declared.value_or(of(TypeKind::error));
-    // In an impl for an instance of a generic struct, a bare field needs its type arguments.
-    if (named.kind == SymbolKind::field && named.parent &&
-        declared_type(context, *named.parent) != body_.self_type) {
-        hand_off(segment_at(segments, head), HandoffReason::generic_member);
-        type = of(TypeKind::handed_off);
+    // A bare field has the type that the instance of its method or impl gives it.
+    if (named.kind == SymbolKind::field && body_.self_type) {
+        type = member_type(*body_.self_type, *value);
     }
     if (context.result.types.is_untyped(type)) {
         const std::optional<TypeRef> wanted = head + 1 == segments.size() ? expected : std::nullopt;

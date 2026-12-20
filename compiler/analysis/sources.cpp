@@ -341,7 +341,8 @@ void Walker::call_shape(Shape& shape, names::ModuleId module, const Call& call) 
         }
     } else if (const auto function = called_function(module, callee, shape)) {
         // A call of a generic function or method.
-        generic_shape(shape, *function, module, syntax_tree.list(call.args));
+        generic_shape(shape, *function, module, syntax_tree.list(call.args),
+                      path != nullptr && given_by_alias(context, module, *path));
     }
 }
 
@@ -418,10 +419,8 @@ std::optional<names::SymbolId> Walker::called_function(names::ModuleId module, E
     const names::Symbol& named = names::symbol(context.resolution, *value);
     const bool is_case = named.kind == SymbolKind::enum_case && named.parent;
     std::optional<TypeRef> type = declared_type(context, is_case ? *named.parent : *value);
-    // A bare field of an instantiated impl is handed off, and so is what follows it.
-    if (named.kind == SymbolKind::field && named.parent &&
-        declared_type(context, *named.parent) != body_.self_type) {
-        return std::nullopt;
+    if (named.kind == SymbolKind::field && body_.self_type) {
+        type = member_type(*body_.self_type, *value);
     }
     if (!type) {
         return std::nullopt;  // a constant of a cycle, or a local

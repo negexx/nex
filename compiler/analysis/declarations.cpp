@@ -379,13 +379,16 @@ struct Nominal {
     return types;
 }
 
-// A function or a method with a body. self is the type of its receiver, if it has one.
-void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self) {
+// A function or a method with a body. self is the type of its receiver, if it has one, and owner
+// the struct whose body declares it.
+void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self,
+                      std::optional<SymbolId> owner = std::nullopt) {
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
         return;  // a duplicate method, which is not resolved
     }
     FnTypes types = signature_types(context, module, tree(context, module).fn(fn).signature);
+    types.owner = owner;
     for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
         set_type(context, signature->params[index], types.params[index]);
         context.result.modules[module.index].bindings.insert_or_assign(
@@ -433,7 +436,7 @@ void declare_struct(Context& context, ModuleId module, StructId id,
             nominal.members.push_back(
                 Held{.type = type, .at = syntax.span(syntax.type(field->type).span)});
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
-            declare_function(context, module, method->fn, self);
+            declare_function(context, module, method->fn, self, *symbol);
         }
     }
     nominals.push_back(std::move(nominal));

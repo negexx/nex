@@ -18,27 +18,25 @@ namespace nex::analysis::detail {
 
 namespace {
 
-// What tells apart the keys of a memo beside their parts: whether the callee is substituted, which
-// of the parts are lists, and the value of the enum that the memo is by.
-[[nodiscard]] constexpr std::uint32_t flags_of(bool substituted, bool first_list, bool second_list,
+// What tells apart the keys of a memo beside their parts: which of the parts are lists, and the
+// value of the enum that the memo is by.
+[[nodiscard]] constexpr std::uint32_t flags_of(bool first_list, bool second_list,
                                                std::uint32_t rest) noexcept {
-    return static_cast<std::uint32_t>(substituted) |
-           (static_cast<std::uint32_t>(first_list) << 1U) |
-           (static_cast<std::uint32_t>(second_list) << 2U) | (rest << 3U);
+    return static_cast<std::uint32_t>(first_list) |
+           (static_cast<std::uint32_t>(second_list) << 1U) | (rest << 2U);
 }
 
 // The keys of the two memos.
 [[nodiscard]] std::array<std::uint32_t, 4> fragment_key(const Inference& into, const PartPair& pair,
                                                         Side side) {
     const std::uint32_t flags =
-        flags_of(into.substituted, pair.wanted.list, pair.found.list, std::to_underlying(side));
+        flags_of(pair.wanted.list, pair.found.list, std::to_underlying(side));
     return {into.signature.get().symbol.index, flags, pair.wanted.index, pair.found.index};
 }
 
 [[nodiscard]] std::array<std::uint32_t, 4> substitution_key(const Substitution& by,
                                                             const BoundPart& item) {
-    const std::uint32_t flags =
-        flags_of(by.from.get().substituted, item.part.list, false, std::to_underlying(by.unbound));
+    const std::uint32_t flags = flags_of(item.part.list, false, std::to_underlying(by.unbound));
     return {by.from.get().signature.get().symbol.index, flags, item.part.index, item.bound.index};
 }
 
@@ -51,7 +49,7 @@ bool Walker::mentions_generic(Part part) const noexcept {
 
 std::optional<Mentions> Walker::known_mentions(const GenericSignature& signature, Part part) {
     if (!mentions_generic(part)) {
-        return Mentions{.positions = bindings_.filled(signature.own.size(), 0), .linear = true};
+        return Mentions{.positions = bindings_.filled(parameters_of(signature), 0), .linear = true};
     }
     const auto found = mentions_.find({signature.symbol, part});
     return found == mentions_.end() ? std::nullopt : std::optional{found->second};
@@ -61,7 +59,7 @@ std::optional<Mentions> Walker::type_mentions(const GenericSignature& signature,
                                               std::vector<Part>& waiting) {
     const TypeData& data = data_of(type);
     if (data.kind == TypeKind::generic_param) {
-        const ArrayRef none = bindings_.filled(signature.own.size(), 0);
+        const ArrayRef none = bindings_.filled(parameters_of(signature), 0);
         return Mentions{.positions = is_own(signature, type)
                                          ? bindings_.set(none, position_of(signature, type), 1)
                                          : none,
@@ -131,7 +129,7 @@ Mentions Walker::mentions(const GenericSignature& signature, Part part) {
 std::optional<Fragment> Walker::type_fragment(const Inference& into, TypeRef pattern, TypeRef value,
                                               Side side) {
     const GenericSignature& signature = into.signature;
-    const ArrayRef none = bindings_.filled(signature.own.size(), 0);
+    const ArrayRef none = bindings_.filled(parameters_of(signature), 0);
     const auto bound = [this, side](TypeRef type) {
         return element_of(Bound{.type = type, .tentative = side == Side::result});
     };
@@ -140,15 +138,11 @@ std::optional<Fragment> Walker::type_fragment(const Inference& into, TypeRef pat
                         .fits = true};
     }
     const TypeData& expected = data_of(pattern);
-    // A parameter of the receiver's type, which is not substituted here.
-    if (expected.kind == TypeKind::generic_param && into.substituted) {
-        return Fragment{.bound = none, .fits = true};
-    }
     const TypeData& actual = data_of(value);
     if (is_unknown(actual.kind)) {
         // Every parameter that the pattern mentions is bound to what is not known.
         const ArrayRef positions = mentions(signature, part_of(pattern)).positions;
-        const ArrayRef all = bindings_.filled(signature.own.size(), bound(value));
+        const ArrayRef all = bindings_.filled(parameters_of(signature), bound(value));
         return Fragment{.bound = bindings_.restrict(all, positions), .fits = true};
     }
     if (expected.kind != actual.kind || expected.symbol != actual.symbol ||
@@ -168,7 +162,7 @@ std::optional<Fragment> Walker::known_fragment(const Inference& into, const Part
                                                Side side) {
     if (pair.wanted == pair.found && !mentions_generic(pair.wanted)) {
         const GenericSignature& signature = into.signature;
-        return Fragment{.bound = bindings_.filled(signature.own.size(), 0), .fits = true};
+        return Fragment{.bound = bindings_.filled(parameters_of(signature), 0), .fits = true};
     }
     return fragments_.find(fragment_key(into, pair, side));
 }
@@ -261,8 +255,7 @@ TypeRef Walker::substituted_parameter(const Inference& from, TypeRef parameter, 
     if (to && (unbound == Unbound::hinted || !is_open(to->type))) {
         return to->type;
     }
-    const bool hand_off = own ? unbound != Unbound::kept : from.substituted;
-    return hand_off ? of(TypeKind::handed_off) : parameter;
+    return own && unbound != Unbound::kept ? of(TypeKind::handed_off) : parameter;
 }
 
 bool Walker::is_parameter(Part part) const noexcept {
@@ -370,7 +363,7 @@ ListRef Walker::substitute(const Inference& from, ListRef list, Unbound unbound)
 std::uint32_t Walker::substitute_part(const Inference& from, Part part, Unbound unbound) {
     const GenericSignature& signature = from.signature;
     const Substitution by{
-        .from = from, .unbound = unbound, .none = bindings_.filled(signature.own.size(), 0)};
+        .from = from, .unbound = unbound, .none = bindings_.filled(parameters_of(signature), 0)};
     const BoundPart root{
         .part = part, .bound = bindings_.restrict(from.state, mentions(signature, part).positions)};
     std::vector<BoundPart> stack{root};

@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <numeric>
 #include <span>
 #include <string>
@@ -98,6 +99,34 @@ TEST(PersistentArrays, EqualArraysHaveOneHandleHoweverTheyWereBuilt) {
         expect_one_handle(length);
         expect_the_filled_one(length);
     }
+}
+
+// A resized array is the one of its first elements, with zeros after them where it is longer, at
+// every change of height.
+TEST(PersistentArrays, AResizedArrayIsTheOneOfItsElements) {
+    for (const std::uint32_t length : kLengths) {
+        for (const std::uint32_t size : kLengths) {
+            SCOPED_TRACE(std::format("{} to {}", length, size));
+            PersistentArrays arrays;
+            std::vector<std::uint32_t> elements = counting(length);
+            const ArrayRef made = arrays.resized(arrays.make(elements), size);
+            elements.resize(size, 0);
+            EXPECT_EQ(made, arrays.make(elements));
+        }
+    }
+}
+
+// It costs the nodes on one way down, not the elements.
+TEST(PersistentArrays, ResizingByOneMakesNoNodeForTheElementsItKeeps) {
+    PersistentArrays arrays;
+    const ArrayRef made = arrays.make(counting(65'536));
+    const std::size_t before = arrays.count();
+    const ArrayRef longer = arrays.resized(made, 65'537);
+    EXPECT_LE(arrays.count() - before, 8U);
+    EXPECT_EQ(arrays.node(longer).size, 65'537U);
+    EXPECT_EQ(arrays.node(longer).nonzero, 65'536U);
+    EXPECT_EQ(arrays.at(longer, 65'535), 65'536U);
+    EXPECT_EQ(arrays.resized(longer, 65'536), made);
 }
 
 TEST(PersistentArrays, TheEmptyArrayIsTheDefaultHandle) {

@@ -18,6 +18,7 @@
 namespace {
 
 using analysis_fixture::type_check;
+using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::analysis::GenericUse;
@@ -160,6 +161,128 @@ TEST(AnalysisGenericTypes, AGenericMethodAndAResultFixedCallRecordTheirOwnArgume
     const GenericUse made = use_at(typed, 8);
     EXPECT_EQ(name_of(typed, made), "make");
     EXPECT_EQ(spelled(typed, made.arguments), (std::vector<std::string>{"u16"}));
+}
+
+// ----- Members and methods of generic structs -----
+
+TEST(AnalysisGenericTypes, AGenericFieldHasTheTypeOfItsArgument) {
+    const std::string box{"struct Box<T> { v: T }\n"};
+    EXPECT_EQ(type_errors(box + "fn f(b: Box<u8>) -> u16 {\n    return b.v\n}\n"),
+              (std::vector<Reported>{{"NX0504", "main", 3}}));
+    EXPECT_EQ(type_errors(box + "fn f(b: Box<u8>) {\n    let x: u8 = b.v\n}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(box + "fn f(b: Box<u8>) {\n    let x: bool = b.v\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 3}}));
+}
+
+TEST(AnalysisGenericTypes, AMethodOfAGenericStructIsSubstituted) {
+    EXPECT_EQ(type_errors("struct Box<T: Copy> {\n"
+                          "    v: T\n"
+                          "    fn get() -> T { return self.v }\n"
+                          "}\n"
+                          "fn f(b: Box<u8>) {\n"
+                          "    let x: u8 = b.get()\n"
+                          "    let y: bool = b.get()\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
+}
+
+// The receiver fixes the arguments of its type for each call apart, whatever the other arguments of
+// the calls are alike.
+TEST(AnalysisGenericTypes, EachReceiverFixesTheArgumentsOfItsOwnCall) {
+    EXPECT_EQ(type_errors("struct Box<K> {\n"
+                          "    v: K\n"
+                          "    fn put(k: K) {}\n"
+                          "}\n"
+                          "fn f(a: Box<u8>, b: Box<u16>, x: u8) {\n"
+                          "    a.put(x)\n"
+                          "    b.put(x)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
+}
+
+// The arguments of the struct are recorded beside those that the method declares, for a receiver
+// and for a static call that infers them.
+TEST(AnalysisGenericTypes, AMethodOfAGenericStructRecordsTheArgumentsOfTheStruct) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "struct Pair<A, B> {\n"
+                                             "    a: A\n"
+                                             "    fn pick<U>(take u: U) -> U { return u }\n"
+                                             "    fn none() {}\n"
+                                             "    static fn both(a: A, b: B) {}\n"
+                                             "}\n"
+                                             "fn f(p: Pair<u8, bool>, x: u16) {\n"
+                                             "    _ = p.pick(x)\n"
+                                             "    p.none()\n"
+                                             "    Pair.both(x, true)\n"
+                                             "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    const std::vector<std::string> of_receiver{"u8", "bool"};
+    const GenericUse picked = use_at(typed, 8);
+    EXPECT_EQ(name_of(typed, picked), "pick");
+    EXPECT_EQ(spelled(typed, picked.type_arguments), of_receiver);
+    EXPECT_EQ(spelled(typed, picked.arguments), (std::vector<std::string>{"u16"}));
+    const GenericUse none = use_at(typed, 9);
+    EXPECT_EQ(name_of(typed, none), "none");
+    EXPECT_EQ(spelled(typed, none.type_arguments), of_receiver);
+    EXPECT_TRUE(spelled(typed, none.arguments).empty());
+    const GenericUse both = use_at(typed, 10);
+    EXPECT_EQ(spelled(typed, both.type_arguments), (std::vector<std::string>{"u16", "bool"}));
+    EXPECT_TRUE(spelled(typed, both.arguments).empty());
+}
+
+// A receiver of the body's own type binds each parameter of the struct to itself.
+TEST(AnalysisGenericTypes, SelfInAGenericBodyKeepsItsParameters) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "struct Box<K> {\n"
+                                             "    v: K\n"
+                                             "    fn put<U>(k: K, take u: U) -> U { return u }\n"
+                                             "    fn again(k: K) {\n"
+                                             "        let n: u8 = self.put(k, 1)\n"
+                                             "    }\n"
+                                             "}\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
+    const GenericUse use = use_at(typed, 5);
+    EXPECT_EQ(spelled(typed, use.type_arguments), (std::vector<std::string>{"K"}));
+    EXPECT_EQ(spelled(typed, use.arguments), (std::vector<std::string>{"u8"}));
+}
+
+TEST(AnalysisGenericTypes, ABareFieldInAnImplForAnInstance) {
+    EXPECT_EQ(type_errors("interface Get { fn get() -> u8 }\n"
+                          "struct Box<T> { v: T }\n"
+                          "impl Get for Box<u8> {\n"
+                          "    fn get() -> u8 {\n"
+                          "        let b: bool = v\n"
+                          "        return 0\n"
+                          "    }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 5}}));
+}
+
+// The known gap of ADR 0012: the field has the type that the instance gives it, so the two
+// lengths that are assigned to it are compared.
+TEST(AnalysisGenericTypes, AFieldOfAGenericStructJoinsAsAnyValue) {
+    EXPECT_EQ(type_errors("struct Z<T> { a: [T; 2] }\n"
+                          "fn f(z: Z<u8>, x: [u8; 2], y: [u8; 3]) {\n"
+                          "    var w = z\n"
+                          "    w.a = x\n"
+                          "    w.a = y\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 5}}));
+}
+
+// An alias before a static method gives the arguments of the struct, as a receiver does.
+TEST(AnalysisGenericTypes, AStaticCallThroughAnAliasHasTheArgumentsOfTheAlias) {
+    const std::string declarations{"struct Box<T> {\n"
+                                   "    v: T\n"
+                                   "    static fn of(take t: T) -> T { return Box.of(t) }\n"
+                                   "}\n"
+                                   "type Bytes = Box<u8>\n"};
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n    let b = Bytes.of(1)\n}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n    _ = Bytes.of(true)\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
 }
 
 }  // namespace

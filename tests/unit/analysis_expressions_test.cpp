@@ -315,8 +315,8 @@ TEST(AnalysisExpressions, MethodsAndTestsAreChecked) {
               one_in_main("NX0504", 4));
 }
 
-// A field of a generic struct has the type that the impl gives it, which slice 6 substitutes.
-TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplIsHandedOff) {
+// A field of a generic struct has the type that the instance of the impl gives it.
+TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplHasTheTypeOfTheInstance) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "struct P<T> { a: T }\n"
                                              "interface I { fn get() -> u8 }\n"
@@ -325,8 +325,9 @@ TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplIsHandedOff) {
                                              "}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
-    ASSERT_EQ(typed.analysis.handoffs.size(), 2U);  // the impl itself, which is unchecked, first
-    EXPECT_EQ(typed.analysis.handoffs.back().reason, nex::analysis::HandoffReason::generic_member);
+    ASSERT_EQ(typed.analysis.handoffs.size(), 1U);  // the impl itself, which is unchecked
+    EXPECT_EQ(typed.analysis.handoffs.back().reason,
+              nex::analysis::HandoffReason::unchecked_interface);
 }
 
 TEST(AnalysisExpressions, BlocksAreWalked) {

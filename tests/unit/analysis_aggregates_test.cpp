@@ -446,8 +446,8 @@ TEST(AnalysisAggregates, APrivateCaseFromAnotherModuleIsNX0302) {
               (std::vector<Reported>{{.code = "NX0302", .module = "main", .line = 3}}));
 }
 
-// What depends on the type parameters of a generic struct or enum is left to slice 6, and what
-// does not is checked.
+// A field and a method of an instance have its arguments in place. What depends on the type
+// parameters in a literal or a case is left to slice 6, and what does not is checked.
 TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
     const Typed literal = type_check({{.path = "main",
                                        .text = "struct Pair<T> { a: T, n: u8 }\n"
@@ -465,7 +465,7 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                              "    let a: u8 = p.a\n"
                                              "}\n"}});
     EXPECT_EQ(reported(field), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(field), (std::vector<HandoffReason>{HandoffReason::generic_member}));
+    EXPECT_TRUE(handoff_reasons(field).empty());
 
     const Typed method = type_check({{.path = "main",
                                       .text = "struct Pair<T> {\n"
@@ -480,10 +480,10 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                               "    _ = Box.full(true)\n"
                                               "}\n"}});
     EXPECT_EQ(reported(method), std::vector<Reported>{});
-    EXPECT_EQ(
-        handoff_reasons(method),
-        (std::vector<HandoffReason>{HandoffReason::generic_member, HandoffReason::generic_literal,
-                                    HandoffReason::generic_literal}));
+    // The method is checked with the arguments of its receiver; the cases are handed off.
+    EXPECT_EQ(handoff_reasons(method),
+              (std::vector<HandoffReason>{HandoffReason::generic_literal,
+                                          HandoffReason::generic_literal}));
 
     const Typed impl = type_check({{.path = "main",
                                     .text = "interface I { fn extra() -> u8 }\n"

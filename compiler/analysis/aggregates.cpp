@@ -1,6 +1,6 @@
 // Members, cases and struct literals (spec, Calls, literals and patterns, Built-in members and
-// Deferred lookups of slice 4). What depends on the generic parameters of a struct or enum is
-// handed off to slice 6, since nothing is substituted here.
+// Deferred lookups of slice 4). Members have the type arguments of their receiver. What depends on
+// the generic parameters of a struct or enum in a case or a literal is handed off.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -67,19 +67,11 @@ bool Walker::substitutes(TypeRef type) const {
            declared_type(context, *data.symbol) != type;
 }
 
-bool Walker::depends(SymbolId declared, std::span<const TypeRef> types,
-                     std::optional<TypeRef> result) {
-    const auto [at, added] = dependent_.try_emplace(declared);
+bool Walker::depends(SymbolId enum_case, std::span<const TypeRef> payload) {
+    const auto [at, added] = dependent_.try_emplace(enum_case);
     if (added) {
-        // What the method declares itself is inferred, and a case declares nothing.
-        const auto generic = generic_signature(declared);
-        const auto foreign = [this, &generic](TypeRef type) {
-            return type_table().mentions_generic(type) &&
-                   (!generic || std::ranges::any_of(mentioned(type), [&generic](TypeRef part) {
-                       return !std::ranges::binary_search(generic->get().own, part);
-                   }));
-        };
-        at->second = (result && foreign(*result)) || std::ranges::any_of(types, foreign);
+        at->second = std::ranges::any_of(
+            payload, [this](TypeRef type) { return type_table().mentions_generic(type); });
     }
     return at->second;
 }
@@ -152,19 +144,24 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
                            .method = method};
     }
     TypeRef type = of(TypeKind::error);
-    bool dependent = false;
     if (!method) {
-        type = declared_type(context, *found).value_or(type);
-        dependent = substitutes(receiver) && type_table().mentions_generic(type);
+        type = member_type(receiver, *found);
     } else if (const std::optional<Callee> callee = callee_of(*found)) {
         type = callee->result;
-        dependent = substitutes(receiver) && depends(*found, callee->params, callee->result);
+        if (callee->generic && callee->generic->get().owner &&
+            type_table().mentions_generic(type)) {
+            const GenericSignature& signature = callee->generic->get();
+            const Inference of_receiver{.signature = signature,
+                                        .state = receiver_state(signature, receiver)};
+            // The method's own parameters stay as they are: no call has inferred them.
+            type = substitute(of_receiver, type, Unbound::kept);
+        }
     }
     return FoundMember{.target = Target{.kind = method ? TargetKind::method : TargetKind::field,
                                         .symbol = found,
                                         .builtin_member = {},
                                         .type = {}},
-                       .type = dependent ? of(TypeKind::handed_off) : type,
+                       .type = type,
                        .method = method};
 }
 

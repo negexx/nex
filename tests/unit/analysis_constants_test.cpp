@@ -1208,7 +1208,6 @@ TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
     for (const std::string_view text : {
              "const n = id(b.value)",
              "const n: usize = id(b.value)",
-             "const n = b.value.method()",
              "const n = [id(b.value)]",
              "const n = S { n: id(b.value) }",
              "const n = Option.some(id(b.value))",
@@ -1232,7 +1231,7 @@ TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
     for (const std::string_view text : {
              "const n = b.value",
              "const n = (b.value) + 1",
-             "const n = u8(b.value)",
+             "const n = usize(b.value)",
              "const n = !(b.value == 1)",
              "const n = [b.value, 1]",
              "const n = S { n: b.value }",
@@ -1247,6 +1246,9 @@ TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
          }) {
         check(text, {});
     }
+    // A field of an instance has its type, so what is wrong with that type is said.
+    check("const n = b.value.method()", {"NX0301"});
+    check("const n = u8(b.value)", {"NX0403"});
 }
 
 // What typing finds wrong in a length is said once, by it: the length is not said again when it is

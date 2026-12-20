@@ -245,19 +245,27 @@ enum class CallForm : std::uint8_t {
     return segments[static_cast<std::ptrdiff_t>(index)];
 }
 
-// What the signature of a generic function or method says of its own type parameters. Found once
-// for each.
+// What the signature of a generic function or method says of the type parameters that a use of it
+// binds, and what a struct or enum says of its own. Found once for each.
+//
+// The parameters have positions in a binding state: the first owner_count are those of the struct
+// or enum that declares the method, and then come those of the declaration itself. A method of a
+// generic struct does not copy the parameters of the struct: it refers to its signature.
 struct GenericSignature {
     names::SymbolId symbol;
+    // Of a method that is declared in the body of a generic struct: the signature of the struct.
+    std::optional<std::reference_wrapper<const GenericSignature>> owner = std::nullopt;
     std::vector<TypeRef> own;  // the generic_param types that it declares, sorted
-    // By own: its place in the <...> of the declaration, which is its position in a state.
+    // By own: its place in the <...> of the declaration.
     std::vector<std::uint32_t> index;
-    // The parameters by position: the first owner_count, those of the struct or enum that
-    // declares it, and then its own. Two lists, so that no use has to split one.
+    // The parameters as two lists, those of the owner and the declaration's own, so that no use
+    // has to split one. For a struct or enum, declared_owner holds its parameters.
     std::uint32_t owner_count{};
     ListRef declared_owner;
     ListRef declared;
-    std::vector<bool> generic;       // by parameter: its type mentions one of them
+    // The rest is of a function or method. Where the receiver or an alias gives the arguments of
+    // the owner, the parameters of the owner are not counted among those that are inferred.
+    std::vector<bool> generic;       // by parameter: its type mentions one that is inferred
     std::vector<TypeRef> in_result;  // those that the result mentions
     // For each of in_result, the positions of the parameters that mention it: each set once.
     std::vector<std::vector<std::uint32_t>> groups;
@@ -265,16 +273,28 @@ struct GenericSignature {
     bool wraps{};           // the result is no parameter of its own, but puts them into a type
 };
 
-// Whether the parameter is one that the function declares.
-[[nodiscard]] inline bool is_own(const GenericSignature& signature, TypeRef type) noexcept {
-    return std::ranges::binary_search(signature.own, type);
+// The number of positions of a binding state of the signature.
+[[nodiscard]] inline std::size_t parameters_of(const GenericSignature& signature) noexcept {
+    return signature.owner ? signature.owner_count + signature.own.size() : signature.own.size();
 }
 
-// The position in a state of a parameter that the function declares.
+// Whether the parameter is one that the signature binds: one that it declares, or one of its owner.
+[[nodiscard]] inline bool is_own(const GenericSignature& signature, TypeRef type) noexcept {
+    return std::ranges::binary_search(signature.own, type) ||
+           (signature.owner && std::ranges::binary_search(signature.owner->get().own, type));
+}
+
+// The position in a state of a parameter that the signature binds.
 [[nodiscard]] inline std::size_t position_of(const GenericSignature& signature,
                                              TypeRef parameter) noexcept {
-    const auto at = std::ranges::lower_bound(signature.own, parameter) - signature.own.begin();
-    return signature.index[static_cast<std::size_t>(at)];
+    const auto found = std::ranges::lower_bound(signature.own, parameter);
+    if (found != signature.own.end() && *found == parameter) {
+        const std::size_t before = signature.owner ? signature.owner_count : 0;
+        return before + signature.index[static_cast<std::size_t>(found - signature.own.begin())];
+    }
+    const GenericSignature& owner = signature.owner->get();
+    const auto at = std::ranges::lower_bound(owner.own, parameter) - owner.own.begin();
+    return owner.index[static_cast<std::size_t>(at)];
 }
 
 // A type or a list of types: a part of what inference walks.
@@ -349,7 +369,7 @@ struct Solution {
 // What a solution is found for: the function, and what the call gives it before the literals.
 struct SolutionKey {
     names::SymbolId callee;
-    bool substituted{};  // as for Callee
+    ArrayRef state;  // what is bound before the arguments: what the receiver gives
     std::optional<TypeRef> expected;
     // The position and type of each argument that has a type of its own and fixes a parameter.
     std::vector<std::pair<std::uint32_t, TypeRef>> arguments;
@@ -362,14 +382,16 @@ struct SolutionKey {
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Inference {
     std::reference_wrapper<const GenericSignature> signature;
-    bool substituted{};                  // as for Callee
-    bool arranged{};                     // the pending arguments are in order and the others pushed
-    std::vector<std::uint32_t> pending;  // those arguments, in the order they are typed
-    std::size_t typed{};                 // of pending, those that are pushed
-    std::optional<std::reference_wrapper<Solution>> solution;  // once the others are typed
+    // The type arguments that the receiver or an alias gives the owner; unset where they are
+    // inferred.
+    std::optional<ListRef> receiver{};
+    bool arranged{};  // the pending arguments are in order and the others pushed
+    std::vector<std::uint32_t> pending{};  // those arguments, in the order they are typed
+    std::size_t typed{};                   // of pending, those that are pushed
+    std::optional<std::reference_wrapper<Solution>> solution{};  // once the others are typed
     // What is bound so far: by position of the parameter, 0 where it is unbound and else the number
     // of its bound. Equal bindings are one state, whatever the function.
-    ArrayRef state;
+    ArrayRef state{};
     bool mismatched{};  // a pending argument does not fit
 };
 
@@ -411,11 +433,15 @@ struct Callee {
     // Of a declared function or method, the access modes of its parameters.
     std::span<const AccessMode> modes;
     TypeRef result;  // Result<T, E> for a function that throws
-    // The generic parameters of the receiver's type are not substituted: a parameter that mentions
-    // one is handed off.
+    // Of a case: the generic parameters of its type are not substituted, so a type of the payload
+    // that mentions one is handed off.
     bool substituted{};
-    // Set for a generic function or method, whose params and result are as declared.
+    // Set for a generic function or method, and for a method of a generic struct, whose params and
+    // result are as declared.
     std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
+    // Of a method of a generic struct: the instance that the receiver or an alias names, whose
+    // type arguments the parameters of the struct have.
+    std::optional<TypeRef> receiver = std::nullopt;
 };
 
 // The number of arguments that the callee takes.
@@ -789,12 +815,34 @@ private:
     // Generic calls (generics.cpp).
     // The generic parameters that a type mentions, sorted. Found once for each type.
     [[nodiscard]] const std::vector<TypeRef>& mentioned(TypeRef type);
-    // nullopt for what declares no type parameters of its own.
+    // Of a function, method, struct or enum; nullopt for one that declares no type parameters and
+    // has no generic owner. owner_fixed: an alias gives the arguments of the owner, as a receiver
+    // does for every method that has one.
     [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
-    generic_signature(names::SymbolId function);
+    generic_signature(names::SymbolId declared, bool owner_fixed = false);
+    // The signature of a struct or enum: its parameters.
+    [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
+    nominal_signature(names::SymbolId nominal);
+    // Sets the list and the sorted parameters that the declaration at the site declares.
+    void declare_parameters(GenericSignature& signature, names::ModuleId module,
+                            names::SymbolSite site, std::size_t count);
     // The source of a call of a generic function, where the arguments decide it.
     void generic_shape(Shape& shape, names::SymbolId function, names::ModuleId module,
-                       std::span<const ExprId> arguments);
+                       std::span<const ExprId> arguments, bool owner_fixed);
+    // The binding state that binds each position to the type of the list at it. Found once for
+    // each node of a list. Iterative.
+    [[nodiscard]] ArrayRef state_of(ListRef arguments);
+    // The state that a use of the signature starts from, on a receiver of that instance of the
+    // owner: the parameters of the owner bound to its type arguments, and no other. For the
+    // signature of a struct or enum, the instance is one of it.
+    [[nodiscard]] ArrayRef receiver_state(const GenericSignature& signature, TypeRef receiver);
+    // The declared type of the field, with the type arguments of the receiver.
+    [[nodiscard]] TypeRef member_type(TypeRef receiver, names::SymbolId field);
+    // The declared type with what the inference binds: error where it mentions a parameter that is
+    // bound to error, and handed_off where it mentions one that nothing fixed.
+    [[nodiscard]] TypeRef instantiated(const Inference& from, TypeRef declared);
+    // The type of the parameter of a call, with what the inference binds.
+    [[nodiscard]] TypeRef parameter_type(const Inference& from, TypeRef parameter);
     // The number of a bound in a state, from 1, and the bound that a number names; none for 0.
     [[nodiscard]] std::uint32_t element_of(Bound bound);
     [[nodiscard]] std::optional<Bound> bound_of(std::uint32_t element) const;
@@ -901,8 +949,8 @@ private:
     void expression(const ExprWork& work, const ContextCase& name);
     void expression(const ExprWork& work, const StructLiteral& literal);
     // The field or instance method of that name that a type holds, a built-in one included;
-    // nullopt when it holds none. A type that depends on the generic parameters of the receiver's
-    // type, which are not substituted here, is handed_off. Reports nothing.
+    // nullopt when it holds none. Its type has the type arguments of the receiver in place of the
+    // parameters of the struct. Reports nothing.
     [[nodiscard]] std::optional<FoundMember> member(TypeRef receiver, std::string_view name);
     // member(), with what a lookup that fails means: a handoff, NX0301 or NX0302. The error is the
     // type that the expression then has.
@@ -911,11 +959,11 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
     // A generic struct or enum that is not the one of its own declaration.
     [[nodiscard]] bool substitutes(TypeRef type) const;
-    // Whether one of the types that a method or a case declares, or the result of the method,
-    // mentions a generic parameter that it does not declare itself. Found once for each symbol.
-    [[nodiscard]] bool depends(names::SymbolId declared, std::span<const TypeRef> types,
-                               std::optional<TypeRef> result = std::nullopt);
-    // The type as it is declared, or handed_off where it needs a substitution.
+    // Whether a type of the payload of the case mentions a generic parameter. Found once for each
+    // case.
+    [[nodiscard]] bool depends(names::SymbolId enum_case, std::span<const TypeRef> payload);
+    // Of a payload or a field of a literal: the type as it is declared, or handed_off where it
+    // needs a substitution.
     [[nodiscard]] TypeRef seen(TypeRef declared, bool substituted);
     [[nodiscard]] const BuiltinSignature& builtin_signature(TypeRef receiver,
                                                             const names::BuiltinMember& member);
@@ -1048,7 +1096,7 @@ private:
     std::reference_wrapper<Learned> learned_;
     bool missed_{};
     std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
-    std::map<names::SymbolId, bool> dependent_;      // of a method or a case
+    std::map<names::SymbolId, bool> dependent_;      // of a case
     std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
     // The report of each missing member, by module, type and name.
@@ -1056,26 +1104,27 @@ private:
              std::size_t>
         missing_;
     std::map<TypeRef, std::vector<TypeRef>> mentioned_;
-    std::map<names::SymbolId, std::optional<GenericSignature>> generics_;
+    // By symbol, and by whether the arguments of its owner are given.
+    std::map<std::pair<names::SymbolId, bool>, std::optional<GenericSignature>> generics_;
     std::map<SolutionKey, Solution> solutions_;
     PersistentArrays bindings_;  // the states of the inferences, and the masks of the signatures
     std::vector<Bound> bounds_;  // by number, from 1
     std::map<Bound, std::uint32_t> bound_numbers_;
     std::vector<std::optional<Tally>> tallies_;  // by node of bindings_
+    std::map<ListRef, ArrayRef> states_;         // of state_of, by node of a list of types
     // Equal bindings are one state whatever the function, so what is found for a state is kept by
-    // the function and Callee::substituted too. By function, substituted, state, parameter, value
-    // and whether a view may be formed there.
-    std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef, TypeRef, ViewSite>, Matched>
-        matched_;
-    // By function, substituted, state and parameter.
-    std::map<std::tuple<names::SymbolId, bool, ArrayRef, TypeRef>, Asked> asked_;
+    // the function too. By function, state, parameter, value and whether a view may be formed
+    // there.
+    std::map<std::tuple<names::SymbolId, ArrayRef, TypeRef, TypeRef, ViewSite>, Matched> matched_;
+    // By function, state and parameter.
+    std::map<std::tuple<names::SymbolId, ArrayRef, TypeRef>, Asked> asked_;
     std::map<std::pair<names::SymbolId, Part>, Mentions> mentions_;
     std::map<std::pair<names::SymbolId, ListRef>, std::vector<ArrayRef>> item_positions_;
-    // By function, substituted, side, part of the pattern and part of the value.
+    // By function, side, part of the pattern and part of the value.
     FlatMap<4, Fragment> fragments_;
     std::array<MergeMemo, 2> merged_;  // by Side, of the fragments that are merged into a state
-    // By function, substituted, how the unbound are written, part and what is bound of the
-    // parameters that it mentions: the index of the type or list that is made.
+    // By function, how the unbound are written, part and what is bound of the parameters that it
+    // mentions: the index of the type or list that is made.
     FlatMap<4, std::uint32_t> substitutions_;
     // The argument that some, ok or err holds, by the type and whether it is the last one. The
     // payload of a CaseUse views it.

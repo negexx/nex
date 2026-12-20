@@ -11,6 +11,7 @@
 #include "names/resolution.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -72,9 +73,34 @@ const std::vector<TypeRef>& Walker::mentioned(TypeRef type) {
     return at->second;
 }
 
+// Fills the lists, and the parameters in their sorted order, of a signature whose declaration has
+// these parameters of its own, in the order declared.
+void Walker::declare_parameters(GenericSignature& signature, names::ModuleId module,
+                                names::SymbolSite site, std::size_t count) {
+    Context& context = context_;
+    std::vector<TypeRef> by_position;
+    std::vector<std::pair<TypeRef, std::uint32_t>> declared_at;
+    by_position.reserve(count);
+    declared_at.reserve(count);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        by_position.push_back(context.result.types.intern(TypeData{
+            .kind = TypeKind::generic_param,
+            .arguments = {},
+            .length = {},
+            .symbol = context.queries.declared(module, SymbolKind::generic_param, site, index)}));
+        declared_at.emplace_back(by_position.back(), index);
+    }
+    signature.declared = context.result.types.list(by_position);
+    std::ranges::sort(declared_at);
+    for (const auto& [parameter, index] : declared_at) {
+        signature.own.push_back(parameter);
+        signature.index.push_back(index);
+    }
+}
+
 std::optional<std::reference_wrapper<const GenericSignature>>
-Walker::generic_signature(names::SymbolId function) {
-    const auto [at, added] = generics_.try_emplace(function);
+Walker::nominal_signature(names::SymbolId nominal) {
+    const auto [at, added] = generics_.try_emplace({nominal, false});
     const auto found = [&at] -> std::optional<std::reference_wrapper<const GenericSignature>> {
         if (!at->second) {
             return std::nullopt;
@@ -82,52 +108,85 @@ Walker::generic_signature(names::SymbolId function) {
         return *at->second;
     };
     Context& context = context_;
-    const names::Symbol& named = names::symbol(context.resolution, function);
-    if (!added || !named.module ||
-        (named.kind != SymbolKind::function && named.kind != SymbolKind::method)) {
+    const names::Symbol& named = names::symbol(context.resolution, nominal);
+    if (!added || !named.module) {
+        return found();
+    }
+    const SyntaxTree& declaring = tree(context, *named.module);
+    std::size_t count = 0;
+    if (const auto* structure = std::get_if<StructId>(&named.site)) {
+        count = declaring.list(declaring.struct_decl(*structure).generics).size();
+    } else if (const auto* enumeration = std::get_if<EnumId>(&named.site)) {
+        count = declaring.list(declaring.enum_decl(*enumeration).generics).size();
+    }
+    if (count == 0) {
+        return found();
+    }
+    GenericSignature& signature = at->second.emplace();
+    signature.symbol = nominal;
+    declare_parameters(signature, *named.module, named.site, count);
+    // The parameters of a struct or enum are those of an owner, also for its own members.
+    signature.owner_count = static_cast<std::uint32_t>(count);
+    signature.declared_owner = signature.declared;
+    signature.declared = context.result.types.list({});
+    return found();
+}
+
+std::optional<std::reference_wrapper<const GenericSignature>>
+Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
+    Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, declared);
+    if (named.kind == SymbolKind::struct_type || named.kind == SymbolKind::enum_type) {
+        return nominal_signature(declared);
+    }
+    if (!named.module || (named.kind != SymbolKind::function && named.kind != SymbolKind::method)) {
+        return std::nullopt;
+    }
+    // A method with a receiver is only called on one.
+    const bool fixed = named.kind == SymbolKind::method && (owner_fixed || !named.is_static);
+    const auto [at, added] = generics_.try_emplace({declared, fixed});
+    const auto found = [&at] -> std::optional<std::reference_wrapper<const GenericSignature>> {
+        if (!at->second) {
+            return std::nullopt;
+        }
+        return *at->second;
+    };
+    if (!added) {
         return found();
     }
     const SyntaxTree& declaring = tree(context, *named.module);
     const std::optional<FnId> fn = declaring_fn(declaring, named);
-    const auto types = fn_types(context, function);
+    const auto types = fn_types(context, declared);
     if (!fn || !types) {
         return found();
     }
     const std::size_t count = declaring.list(declaring.fn(*fn).signature.generics).size();
-    if (count == 0) {
+    const FnTypes& written = types->get();
+    const auto owner = written.owner ? nominal_signature(*written.owner) : std::nullopt;
+    if (count == 0 && !owner) {
         return found();
     }
 
     GenericSignature& signature = at->second.emplace();
-    signature.symbol = function;
-    std::vector<TypeRef> by_position;
-    std::vector<std::pair<TypeRef, std::uint32_t>> declared_at;
-    by_position.reserve(count);
-    declared_at.reserve(count);
-    for (std::uint32_t index = 0; index < count; ++index) {
-        by_position.push_back(context.result.types.intern(
-            TypeData{.kind = TypeKind::generic_param,
-                     .arguments = {},
-                     .length = {},
-                     .symbol = context.queries.declared(*named.module, SymbolKind::generic_param,
-                                                        *fn, index)}));
-        declared_at.emplace_back(by_position.back(), index);
+    signature.symbol = declared;
+    signature.declared_owner = context.result.types.list({});
+    if (owner) {
+        signature.owner = owner;
+        signature.owner_count = owner->get().owner_count;
+        signature.declared_owner = owner->get().declared_owner;
     }
-    const std::span all{by_position};
-    signature.declared_owner = context.result.types.list(all.first(signature.owner_count));
-    signature.declared = context.result.types.list(all.subspan(signature.owner_count));
-    std::ranges::sort(declared_at);
-    for (const auto& [parameter, index] : declared_at) {
-        signature.own.push_back(parameter);
-        signature.index.push_back(index);
-    }
+    declare_parameters(signature, *named.module, *fn, count);
 
+    // Whether a use infers the parameter: one of the owner is not where its arguments are given.
+    const auto inferred = [&signature, fixed](TypeRef part) {
+        return fixed ? std::ranges::binary_search(signature.own, part) : is_own(signature, part);
+    };
     std::map<TypeRef, std::vector<std::uint32_t>> positions;
     std::uint32_t position = 0;
-    for (const TypeRef param : types->get().params) {
+    for (const TypeRef param : written.params) {
         bool generic = false;
         for (const TypeRef part : mentioned(param)) {
-            if (is_own(signature, part)) {
+            if (inferred(part)) {
                 generic = true;
                 positions[part].push_back(position);
             }
@@ -135,13 +194,12 @@ Walker::generic_signature(names::SymbolId function) {
         signature.generic.push_back(generic);
         ++position;
     }
-    const FnTypes& declared = types->get();
     const TypeRef result =
-        declared.throws ? result_type(declared.result, *declared.throws) : declared.result;
-    signature.wraps = !is_own(signature, result);
+        written.throws ? result_type(written.result, *written.throws) : written.result;
+    signature.wraps = !inferred(result);
     std::set<std::vector<std::uint32_t>> groups;
     for (const TypeRef part : mentioned(result)) {
-        if (!is_own(signature, part)) {
+        if (!inferred(part)) {
             continue;
         }
         signature.in_result.push_back(part);
@@ -155,10 +213,79 @@ Walker::generic_signature(names::SymbolId function) {
     return found();
 }
 
+ArrayRef Walker::state_of(ListRef arguments) {
+    std::vector<ListRef> stack{arguments};
+    while (!stack.empty()) {
+        const ListRef list = stack.back();
+        if (states_.contains(list)) {
+            stack.pop_back();
+            continue;
+        }
+        const ListNode node = type_table().list_node(list);
+        std::array<std::uint32_t, kFanout> items{};
+        bool waits = false;
+        for (std::size_t at = 0; at < node.count; ++at) {
+            if (node.height == 0) {
+                items.at(at) = element_of(Bound{.type = value_at(node, at), .tentative = false});
+            } else if (const auto made = states_.find(child_at(node, at)); made != states_.end()) {
+                items.at(at) = made->second.index;
+            } else {
+                stack.push_back(child_at(node, at));
+                waits = true;
+            }
+        }
+        if (!waits) {
+            states_.emplace(list,
+                            bindings_.stored(node.height, std::span{items}.first(node.count)));
+            stack.pop_back();
+        }
+    }
+    return states_.at(arguments);
+}
+
+ArrayRef Walker::receiver_state(const GenericSignature& signature, TypeRef receiver) {
+    const std::size_t all = parameters_of(signature);
+    if (type_table().arity(receiver) != signature.owner_count) {
+        return bindings_.filled(all, 0);  // no instance of the owner
+    }
+    return bindings_.resized(state_of(data_of(receiver).arguments), all);
+}
+
+TypeRef Walker::member_type(TypeRef receiver, names::SymbolId field) {
+    const TypeRef declared = declared_type(context_, field).value_or(of(TypeKind::error));
+    if (!type_table().mentions_generic(declared)) {
+        return declared;
+    }
+    const std::optional<names::SymbolId> symbol = data_of(receiver).symbol;
+    const auto signature = symbol ? nominal_signature(*symbol) : std::nullopt;
+    if (!signature) {
+        return of(TypeKind::error);
+    }
+    const Inference from{.signature = *signature,
+                         .state = receiver_state(signature->get(), receiver)};
+    return instantiated(from, declared);
+}
+
+TypeRef Walker::instantiated(const Inference& from, TypeRef declared) {
+    if (!type_table().mentions_generic(declared)) {
+        return declared;
+    }
+    const ArrayRef relevant =
+        bindings_.restrict(from.state, mentions(from.signature, part_of(declared)).positions);
+    return tally(relevant).failed ? of(TypeKind::error)
+                                  : substitute(from, declared, Unbound::handed_off);
+}
+
+TypeRef Walker::parameter_type(const Inference& from, TypeRef parameter) {
+    return type_table().mentions_generic(parameter)
+               ? substitute(from, parameter, Unbound::handed_off)
+               : parameter;
+}
+
 // A parameter of the result that no argument mentions can only be fixed by the expected type.
 void Walker::generic_shape(Shape& shape, names::SymbolId function, names::ModuleId module,
-                           std::span<const ExprId> arguments) {
-    const auto generic = generic_signature(function);
+                           std::span<const ExprId> arguments, bool owner_fixed) {
+    const auto generic = generic_signature(function, owner_fixed);
     if (!generic) {
         return;
     }
@@ -348,10 +475,6 @@ bool Walker::unify_leaves(Inference& into, TypeRef pattern, TypeRef value, Side 
             continue;
         }
         const TypeData& expected = data_of(wanted);
-        // A parameter of the receiver's type, which is not substituted here.
-        if (expected.kind == TypeKind::generic_param && into.substituted) {
-            continue;
-        }
         const TypeData& actual = data_of(found);
         if (is_unknown(actual.kind)) {
             fits = bind_mentioned(into, wanted, found, side) && fits;
@@ -386,14 +509,14 @@ void Walker::begin_generic_call(const ExprWork& work, const Call& call, const Ca
         }
     }
     calls_.push_back(callee);
-    inferences_.push_back(Inference{.signature = signature,
-                                    .substituted = callee.substituted,
-                                    .arranged = false,
-                                    .pending = {},
-                                    .typed = 0,
-                                    .solution = std::nullopt,
-                                    .state = bindings_.filled(signature.own.size(), 0),
-                                    .mismatched = false});
+    Inference inference{.signature = signature};
+    if (callee.receiver) {
+        inference.receiver = data_of(*callee.receiver).arguments;
+        inference.state = receiver_state(signature, *callee.receiver);
+    } else {
+        inference.state = bindings_.filled(parameters_of(signature), 0);
+    }
+    inferences_.push_back(std::move(inference));
     resume(work);
     push_sources(generic);
 }
@@ -425,7 +548,7 @@ void Walker::arrange_generic_call(const ExprWork& work, const Call& call, Infere
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         if (!signature.generic[at]) {
-            push(arguments[at], seen(callee.params[at], callee.substituted),
+            push(arguments[at], parameter_type(inference, callee.params[at]),
                  parameter_site(callee.modes, at));
         } else if (synthesizes(arguments[at])) {
             push(arguments[at], std::nullopt, view_parameter_site(callee, at));
@@ -457,8 +580,8 @@ void Walker::continue_generic_call(const ExprWork& work, const Call& call) {
         const TypeRef value = type_of(arguments[last]);
         const ViewSite site = parameter_site(callee.modes, last);
         const GenericSignature& signature = inference.signature;
-        const auto [found, added] = matched_.try_emplace(
-            {signature.symbol, inference.substituted, inference.state, parameter, value, site});
+        const auto [found, added] =
+            matched_.try_emplace({signature.symbol, inference.state, parameter, value, site});
         if (added) {
             const bool fits = unify(inference, parameter, value, Side::argument, site);
             found->second = Matched{.state = inference.state, .fits = fits};
@@ -487,7 +610,7 @@ void Walker::solve(const ExprWork& work, const Call& call, Inference& inference,
     const GenericSignature& signature = inference.signature;
     const auto arguments = syntax().list(call.args);
     SolutionKey key{.callee = signature.symbol,
-                    .substituted = inference.substituted,
+                    .state = inference.state,
                     .expected = work.expected,
                     .arguments = {}};
     for (std::uint32_t at = 0; at < arguments.size(); ++at) {
@@ -504,7 +627,8 @@ void Walker::solve(const ExprWork& work, const Call& call, Inference& inference,
                 solution.mismatched.push_back(position);
             }
         }
-        if (work.expected && kind_of(*work.expected) != TypeKind::void_type) {
+        if (work.expected && kind_of(*work.expected) != TypeKind::void_type &&
+            !signature.in_result.empty()) {
             // A result that does not fit is reported by the place that expects the type.
             static_cast<void>(unify(inference, callee.result, *work.expected, Side::result));
         }
@@ -523,8 +647,7 @@ void Walker::solve(const ExprWork& work, const Call& call, Inference& inference,
 std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef parameter,
                                         ExprId argument) {
     const GenericSignature& signature = inference.signature;
-    const auto [found, added] =
-        asked_.try_emplace({signature.symbol, inference.substituted, inference.state, parameter});
+    const auto [found, added] = asked_.try_emplace({signature.symbol, inference.state, parameter});
     if (added) {
         // Whether every parameter that the type mentions is bound.
         const ArrayRef positions = mentions(signature, part_of(parameter)).positions;
@@ -563,7 +686,7 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
         const ExprId argument = arguments[at];
         const ViewSite site = parameter_site(callee.modes, at);
         if (!signature.generic[at]) {
-            require_at(argument, seen(callee.params[at], callee.substituted), site,
+            require_at(argument, parameter_type(inference, callee.params[at]), site,
                        span_of(argument), kTypeMismatch);
         } else if (may_form(site, kind_of(callee.params[at]))) {
             form_view(argument, substitute(inference, callee.params[at], Unbound::kept), site);
@@ -576,20 +699,38 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
     }
     set_type(work.expr, generic_result(inference, callee.result));
     record_use(work.expr, inference);
-    if (tally(inference.state).fixed < signature.own.size()) {
+    // What a receiver gives is not for the call to fix.
+    const bool fixed =
+        inference.receiver
+            ? tally(bindings_.restrict(inference.state,
+                                       mentions(signature, part_of(signature.declared)).positions))
+                      .fixed == signature.own.size()
+            : tally(inference.state).fixed == parameters_of(signature);
+    if (!fixed) {
         hand_off(span_of(work.expr), HandoffReason::unfixed_parameter);
     }
     calls_.pop_back();
     inferences_.pop_back();
 }
 
-// What nothing fixes is handed off.
+// What nothing fixes is handed off. The type arguments of the owner are those of the receiver where
+// there is one. Else they are written by the signature of the owner, whose positions are the first
+// of the state: what is made for them is then shared by every method of the struct.
 void Walker::record_use(ExprId at, const Inference& inference) {
     const GenericSignature& signature = inference.signature;
-    const GenericUse use{
-        .declaration = signature.symbol,
-        .type_arguments = substitute(inference, signature.declared_owner, Unbound::handed_off),
-        .arguments = substitute(inference, signature.declared, Unbound::handed_off)};
+    ListRef type_arguments = signature.declared_owner;
+    if (inference.receiver) {
+        type_arguments = *inference.receiver;
+    } else if (signature.owner) {
+        const Inference of_owner{.signature = *signature.owner,
+                                 .state =
+                                     bindings_.resized(inference.state, signature.owner_count)};
+        type_arguments = substitute(of_owner, type_arguments, Unbound::handed_off);
+    }
+    const GenericUse use{.declaration = signature.symbol,
+                         .type_arguments = type_arguments,
+                         .arguments =
+                             substitute(inference, signature.declared, Unbound::handed_off)};
     tables().generic_uses.insert_or_assign(at.index, use);
 }
 
@@ -628,10 +769,7 @@ TypeRef Walker::generic_result(Inference& inference, TypeRef declared) {
     if (!signature.in_result.empty() && refused) {
         return of(TypeKind::error);
     }
-    const ArrayRef relevant =
-        bindings_.restrict(inference.state, mentions(signature, part_of(declared)).positions);
-    return tally(relevant).failed ? of(TypeKind::error)
-                                  : substitute(inference, declared, Unbound::handed_off);
+    return instantiated(inference, declared);
 }
 
 }  // namespace nex::analysis::detail
