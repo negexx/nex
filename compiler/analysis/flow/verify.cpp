@@ -106,6 +106,8 @@ void add_place(Named& named, const Place& place) {
 
 [[nodiscard]] Named names_of(const DefaultValue& made) { return {.defined = made.result}; }
 
+[[nodiscard]] Named names_of(const OpenMember& made) { return {.defined = made.result}; }
+
 [[nodiscard]] Named names_of(const UnaryInstr& unary) {
     return {.defined = unary.result, .read = {unary.operand}};
 }
@@ -849,6 +851,8 @@ void check_spans(const Graph& graph, Findings& findings) {
         if (made->kind == AggregateKind::open_case) {
             return "a case is open";
         }
+    } else if (std::holds_alternative<OpenMember>(data)) {
+        return "a member is open";
     }
     return std::nullopt;
 }

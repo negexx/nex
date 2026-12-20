@@ -49,6 +49,7 @@ using nex::analysis::flow::Init;
 using nex::analysis::flow::Jump;
 using nex::analysis::flow::LocalId;
 using nex::analysis::flow::LocalKind;
+using nex::analysis::flow::OpenMember;
 using nex::analysis::flow::Place;
 using nex::analysis::flow::Problem;
 using nex::analysis::flow::Projection;
@@ -816,6 +817,20 @@ TEST(FlowVerify, OpenMarksInArgumentsStoresAndCaseTests) {
     draft.end(b1, ReturnTerminator{});
     EXPECT_EQ(problems(draft.take(), types, VerifyMode::resolved),
               (Found{"resolved b0", "resolved b0", "resolved b0"}));
+}
+
+// A member that is looked up once the type is known.
+TEST(FlowVerify, AnOpenMemberPassesBuiltAndFailsResolved) {
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    Draft draft;
+    const TempId member = draft.add_temp(boolean, false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, OpenMember{.result = member, .name = "T.zero"});
+    draft.end(b0, ReturnTerminator{});
+    const Graph graph = draft.take();
+    EXPECT_EQ(problems(graph, types), Found{});
+    EXPECT_EQ(problems(graph, types, VerifyMode::resolved), Found{"resolved b0"});
 }
 
 // b2 is reached by no edge. It reads a temporary that nothing defines, takes a payload with no

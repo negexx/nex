@@ -302,6 +302,15 @@ void Lowerer::expression(const ExprFrame& frame, const PathExpr& path) {
         value = emit_case(std::nullopt, segments.back(), {}, info(frame.expr).type,
                           span_of(frame.expr));
     }
+    // Nor has a member of a type parameter, or one that only a generic impl supplies.
+    const TypeRef type = info(frame.expr).type;
+    if (std::holds_alternative<std::monostate>(value) &&
+        analysis_.get().types.get(type).kind != TypeKind::void_type) {
+        const Span span = span_of(frame.expr);
+        const TempId member = temporary(type, span);
+        builder_.emit(OpenMember{.result = member, .name = spelled(span)}, span);
+        value = member;
+    }
     leave(frame, std::move(value));
 }
 

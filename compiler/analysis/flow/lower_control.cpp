@@ -512,10 +512,11 @@ void Lowerer::finish_propagate(const ExprFrame& frame, ExprId operand) {
     builder_.emit(Read{.result = error, .access = taken, .place = payload_of(result, "err")}, span);
     if (graph_.kind == GraphKind::test) {
         builder_.emit(FailTest{.error = error}, span);
-    } else {
-        builder_.emit(Init{.local = graph_.result.value(), .value = error, .wrap = Wrap::err},
-                      span);
+    } else if (graph_.result) {
+        builder_.emit(Init{.local = *graph_.result, .value = error, .wrap = Wrap::err}, span);
     }
+    // A function with no $ret cannot take the error. The checker lets ? stand in one only where the
+    // operand is open, so the edge just leaves.
     builder_.exit(span);
     if (owned) {
         builder_.end(error, span);  // pops it, and emits nothing

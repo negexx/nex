@@ -950,3 +950,157 @@ TEST(FlowHandling, OperandsThatNoPathLeavesAreStillLowered) {
 }
 
 }  // namespace
+
+namespace {
+
+// A path through a type parameter names what the type that it stands for supplies, so the tables
+// hold no target for it, and the graph holds an open member. Every place where a value is taken
+// meets one here.
+TEST(FlowHandling, APathThroughATypeParameterLowersWhereverAValueStands) {
+    const std::string_view head = "enum E { bad }\n"
+                                  "enum Opt<V> { nothing, some(V) }\n"
+                                  "struct S { v: u8 }\n"
+                                  "fn use1(x: u8) {}\n"
+                                  "fn use2(edit x: u8) {}\n";
+    const std::string_view bodies[] = {
+        "fn f<T>() { _ = T.zero == T.zero }",
+        "fn f<T>() { if T.flag {} }",
+        "fn f<T>() { var x = u8(1)\n x += T.one }",
+        "fn f<T>() { _ = (T.x).y }",
+        "fn f<T>(p: View<u8>) { _ = p[T.i] }",
+        "fn f<T>(p: View<u8>) { _ = p[T.a..T.b] }",
+        "fn f<T>(edit p: ViewMut<u8>) { p[T.i] = T.v }",
+        "fn f<T>() { for i in 0..T.n {} }",
+        "fn f<T>() { for i in T.lo..T.hi {} }",
+        "fn f<T>() { _ = -T.x }",
+        "fn f<T>() { _ = !T.a && T.b }",
+        "fn f<T>() { _ = u8(T.x) }",
+        "fn f<T>() { match T.zero { _ => {} } }",
+        "fn f<T>() { _ = T.x catch T.y }",
+        "fn f<T>() { (T.x).go() }",
+        "fn f<T>() { _ = T.x.len }",
+        "fn f<T>() { _ = (T.x).len }",
+        "fn f<T>() throws(E) { let a = T.x? }",
+        "fn f<T>() { let a = T.x\n _ = a }",
+        "fn f<T>() { var a = u8(1)\n a = T.x }",
+        "fn f<T>() { use1(T.x) }",
+        "fn f<T>(k: Opt<u8>) { let a = match k { .nothing => T.x, other => T.y }\n _ = a }",
+        "fn f<T>() -> u8 { return T.x }",
+        "fn f<T>() throws(E) { throw T.x }",
+        "fn f<T>() { let s = S { v: T.x }\n _ = s }",
+        "fn f<T>() { _ = [T.x, T.y] }",
+        "fn f<T>() { assert(T.x) }",
+        "fn f<T>() { _ = Opt.nothing.x == 1 }",
+        "fn f<T>() { T.x = 1 }",
+        "fn f<T>() { T.x += 1 }",
+        "fn f<T>() { (T.x).y = 1 }",
+        "fn f<T>() { use2(T.x) }",
+        "fn f<T>() { T.x[0] = T.x[1] }",
+        "fn f<T>() { _ = T.x catch |e| {} }",
+        // ? on what is open, in a function that has nowhere to put the error.
+        "fn f<T>() { let a = T.x? }",
+        "fn f<T>(take x: T) { let a = x? }",
+        "struct G<V> {\n v: V\n fn f() { let a = v.y? }\n }",
+    };
+    for (const std::string_view body : bodies) {
+        SCOPED_TRACE(body);
+        EXPECT_NO_THROW(
+            { const Lowered made = lowered_main(std::string{head} + std::string{body} + "\n"); });
+    }
+}
+
+TEST(FlowHandling, AnOpenMemberIsNamedAsItIsWritten) {
+    const Lowered made = lowered_main("fn f<T>() {\n"
+                                      "    let a = T.x\n"
+                                      "    let b = (T.y).z\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  local a: ?\n"
+                                  "  local b: ?\n"
+                                  "b0:\n"
+                                  "  begin a\n"
+                                  "  begin %1\n"
+                                  "  %1: ? = member? T.x\n"
+                                  "  init a = %1\n"
+                                  "  end-scope %1\n"
+                                  "  begin b\n"
+                                  "  begin %2\n"
+                                  "  %2: ? = member? T.y\n"
+                                  "  begin %3\n"
+                                  "  %3: ? = transfer? %2.z?\n"
+                                  "  init b = %3\n"
+                                  "  end-scope %3\n"
+                                  "  end-scope %2\n"
+                                  "  jump c3\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope a\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope b\n"
+                                  "  jump c2\n");
+}
+
+// The checker asks nothing of ? on an open type, so it stands in a function that returns no Result.
+// There its error edge leaves without a write.
+TEST(FlowHandling, AQuestionMarkWithoutAResultLeaves) {
+    const Lowered made = lowered_main("fn f<T>(take x: T) {\n"
+                                      "    let a = x?\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param take x: T\n"
+                                  "  local a: ?\n"
+                                  "b0:\n"
+                                  "  begin x\n"
+                                  "  begin a\n"
+                                  "  begin %1\n"
+                                  "  %1: T = transfer? x\n"
+                                  "  case %1 .ok -> b1, b2\n"
+                                  "b1:\n"
+                                  "  begin %2\n"
+                                  "  %2: ? = transfer? %1.ok\n"
+                                  "  init a = %2\n"
+                                  "  end-scope %2\n"
+                                  "  end-scope %1\n"
+                                  "  jump c3\n"
+                                  "b2:\n"
+                                  "  begin %3\n"
+                                  "  %3: ? = transfer? %1.err\n"
+                                  "  jump c5\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope x\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope a\n"
+                                  "  jump c2\n"
+                                  "c4:\n"
+                                  "  end-scope %1\n"
+                                  "  jump c3\n"
+                                  "c5:\n"
+                                  "  end-scope %3\n"
+                                  "  jump c4\n");
+}
+
+// An argument, the value of an arm and the fallback of a catch are not left out.
+TEST(FlowHandling, AnOpenMemberIsNotDropped) {
+    const Lowered made = lowered_main("enum K { a, b }\n"
+                                      "fn g(x: u8) {}\n"
+                                      "fn argument<T>() { g(T.x) }\n"
+                                      "fn arm<T>(k: K) {\n"
+                                      "    let v = match k { .a => T.x, .b => T.y }\n"
+                                      "}\n"
+                                      "fn fallback<T>() { let v = T.x catch T.y }\n");
+    const std::string argument = printed(made, "argument");
+    EXPECT_NE(argument.find("%1: ? = member? T.x\n"), std::string::npos);
+    EXPECT_NE(argument.find("call main.g(%2)\n"), std::string::npos);
+    const std::string arm = printed(made, "arm");
+    EXPECT_NE(arm.find("member? T.x\n  init $1 = %"), std::string::npos);
+    EXPECT_NE(arm.find("member? T.y\n  init $1 = %"), std::string::npos);
+    const std::string fallback = printed(made, "fallback");
+    EXPECT_NE(fallback.find("member? T.y\n  init $1 = %"), std::string::npos);
+}
+
+}  // namespace

@@ -198,6 +198,12 @@ struct DefaultValue {
     names::SymbolId field{};
 };
 
+// A member that is looked up once the type is known, as T.zero where T is a type parameter.
+struct OpenMember {
+    TempId result{};
+    std::string_view name{};  // the path as the source writes it
+};
+
 enum class Wrap : std::uint8_t { none, ok, err };
 
 struct Init {
@@ -229,9 +235,10 @@ struct EndScope {
     Item item{};
 };
 
-using InstructionData = std::variant<Read, Const, Static, UnaryInstr, BinaryInstr, Convert, Len,
-                                     CheckIndex, CheckRange, Subview, CallInstr, Aggregate,
-                                     DefaultValue, Init, Store, FailTest, Begin, EndScope>;
+using InstructionData =
+    std::variant<Read, Const, Static, UnaryInstr, BinaryInstr, Convert, Len, CheckIndex, CheckRange,
+                 Subview, CallInstr, Aggregate, DefaultValue, OpenMember, Init, Store, FailTest,
+                 Begin, EndScope>;
 
 struct Instruction {
     InstructionData data{};
