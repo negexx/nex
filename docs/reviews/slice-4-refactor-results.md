@@ -5,7 +5,7 @@ Plan: [slice-4-refactor.md](../plans/slice-4-refactor.md). Audit: [slice-4-audit
 ## Starting point
 
 - `main` at `4d4f469`. The audited revision `1382f22` is an ancestor. Between the two only `docs/backlog.md` and `docs/roadmap.md` changed, so every code finding of the audit applies unchanged.
-- The merge base of this branch and `refactor/slice-3` is `6662994`. Slice 3 is not in `main`, so steps 16 to 25 wait.
+- The merge base of this branch and `refactor/slice-3` is `6662994`. Slice 3 reached `main` later and was merged into this branch (see [the merge](#merge-of-main)), so steps 16 to 25 ran afterwards.
 - `4261d7f` adds the audit and the approved plan as they were reviewed.
 - Every build, probe, capture and measurement is outside the checkout. Builds, tests and tidy run at most three jobs.
 
@@ -159,7 +159,7 @@ The guard was then run for each step against the one before it: the same six wor
 
 ## Rejected experiments
 
-None. No optimization was tried: all of them wait for slice 3.
+Three trials were rejected, in steps 20, 23 and 24. See [steps 16 to 25](#rejected-trials).
 
 ## Owner decisions
 
@@ -187,11 +187,87 @@ On 20 December 2026, on the owner's word, `main` (`8025000`) was merged into thi
 | Outputs against the version before the merge | Identical on the 1,195 frozen fixtures with clang-cl and MSVC, and on the large ones with clang-cl (the MSVC large ones were not repeated). The only differences were on the 10 GB fixture, which runs out of memory when anything runs beside it; run alone, the versions before and after agree |
 | Review of the resolution, fresh Claude Sonnet 5.5 agent, read-only | Nothing lost and no semantic conflict; two stale sentences of this record, corrected |
 
-The measurements above are of the branch before the merge. The plan asks for a new baseline after slice 3, which comes before any optimization.
+The measurements above are of the branch before the merge. The new baseline after slice 3 is in [steps 16 to 25](#steps-16-to-25).
 
 ## Steps 16 to 25
 
-Not started. Slice 3 is now in the branch, so it no longer blocks them: the test registration and file splits (16), the frontend-facing headers and the shared NX0105 wording (17), the optimization experiments (18 to 24) and the close (25).
+Run on the owner's word after the merge. Steps 16 and 17 reorganise tests; 18 to 24 are the optimization experiments, one variable each; 25 is the close.
+
+### Rebaseline after slice 3
+
+The merged tree (`706b32b`) against the branch before the merge: resolver allocations and peaks are identical and end-to-end times are within noise. Parse sub-phases read up to 9% slower, which is slice 3's parser from `main`. Every experiment below is measured against the version accepted before it.
+
+### Steps 16 and 17 · tests
+
+| Step · commit | What changed |
+|---|---|
+| 16 · `9d57d6c` | `repo_root` in its own header; the message suite in `names_messages_test.cpp`; `names_render_test` no longer links the syntax test support. The test inventory, labels and timeouts are unchanged |
+| 17 · `48119bb` | One test holds the NX0105 text of the resolver to that of the parser. No formatter is shared by the two libraries, and the names code includes only the six frontend headers it did |
+
+### Accepted experiments
+
+Figures are medians of nine paired runs on both Release compilers (clang-cl / MSVC), with three allocation runs. Outputs were compared after steps 18, 19, 21 and 22: identical to the merged tree on the frozen fixtures, except the 10 GB fixture, which fails in both versions when memory is short (see the close).
+
+| Step · commit | Change | Gate and result |
+|---|---|---|
+| 18 · `ccc5a20` | The expression facts of the lengths stage are made only when a length or an unannotated constant needs them | Zero scratch for empty work: lengths phase peak -99.9% on `errors20000` (1,281,038 to 912 B), -26.5% on `names20000`; resolver peak -5.9% there; no package peak rose |
+| 19 · `99b0bc7` | The module name tables are keyed by views of the source | Collection allocations on `names20000` -25% (80,056 to 60,056), its peak -10%; resolver peak -9.45%; resolver time -8.6 / -18.7%, end to end -6.7 (within noise) / -10.5% |
+| 21 · `ac0502a` | A report that is already a message holds its index; the messages are kept apart | `errors20000`: resolver peak -37.9% (11,528,697 to 7,159,065 B), peak working set -20%, resolver time -13.0 / -11.5%, end to end -4.4 / -3.3%. A new test pins the NX0105 position when the first diagnostic left out was formatted |
+| 22 · `711006a` | A type that is one name is resolved without a work stack | `names20000` signature allocations 20,026 to 26; mixed-depth control -26%; no peak rose |
+| 22 · `8562dd7` | The same in the interface printer | `names20000` print allocations 20,027 to 27, print time -17 / -14%; mixed-depth control -56% |
+| 22 · `312b2a0` | A literal initializer's type is recorded without a body walker | `names20000` body allocations 60,003 to 3, resolver time -14.1 / -10.8%, end to end -4.5 (within noise) / -5.3%; mixed-depth control -35% |
+
+The mixed-depth control is new: 2,000 items in one module, with arrays nested 100 and 60 deep among one-name types, long signatures and calls on unknown receivers.
+
+Three figures outside the gates are recorded and not acted on. At step 19, on 20,000 short names, the clang-cl signature sub-phase read 11% slower twice while MSVC read 17% faster; the resolver as a whole stayed within 5%. At step 21 the MSVC print time of `line2000` read 11.7% slower twice and clang-cl 6.5% faster; printing did not change and the end-to-end time does not move. At step 21 the release phase of `errors20000` and `line2000` frees less, because less was allocated.
+
+### Rejected trials
+
+| Step | Trial | Why rejected |
+|---|---|---|
+| 20 | The constant order carries each constant's symbol | Resolver time -1.6 to -4.8% where 5% was needed; lengths phase peak +20%, resolver peak +4%. Its test of a duplicate constant holds for the old code and is kept (`9535a95`) |
+| 23 | The read buffer is not zeroed (heap, `make_unique_for_overwrite`) | No read-time gain, and the read phase peak +16% (400,897 to 466,265 B) |
+| 24 | Two reader threads ahead of one ordered publisher (prototype) | End to end -39.6 / -40.2% on `modules1000` and -38.4 / -33.8% on `imports1000`, but peak working set +12.5 to +13.4% where 5% is allowed, and reading one file 31 to 80% slower. One extra thread alone costs +11.5 to +11.9%, so no threaded loader fits the limit |
+
+Step 23 was preceded by temporary timers, never committed. Loading 1,000 files took about 110 ms (clang-cl, warm): about 40 ms in the status query before each open, 30 ms opening, 20 ms reading, 6 ms measuring the size by seeking, and 5 ms for everything else. The plan rules out changing the status checks, and no other duplicate cost reaches the 5% gate, so the loader is unchanged.
+
+### Close (step 25)
+
+**Final against the original.** The original (`4261d7f`), the merged tree and the final code (`312b2a0`), Release with clang-cl and MSVC, seven workloads, one warm-up, nine paired runs in alternating order, three allocation runs, 95% bootstrap intervals. A run that a build overlapped was discarded and run again. Outputs were identical in all three versions on every workload. Medians of the difference, final against original, clang-cl / MSVC:
+
+| Workload | End to end | Resolver time | Resolver heap peak | Peak working set |
+|---|---|---|---|---|
+| `names20000` | -15.5% / -16.7% | -23.6% / -30.6% | -13.3% (10.61 to 9.20 MB) | -7.7% / -6.6% |
+| `short20000` | -6.2% / -13.1% | -14.1% / -21.3% | -8.3% | -5.4% / -5.5% |
+| `errors20000` | -5.8% / -7.4% (intervals cross zero) | -15.9% / -16.7% | -37.0% | -19.3% / -19.2% |
+| `line2000` | -1.1% / -7.3% | -11.7% / +1.1% (noise) | -29.8% | +1.1% / +1.3% (noise) |
+| `modules1000` | +0.2% / +0.4% | -18.7% / -4.9% | -8.4% | -0.8% / -0.8% |
+| `imports1000` | +1.8% / -0.8% | within noise | -2.5% | -0.2% / -0.1% |
+| `mixed2000` | -3.2% / -3.6% | within noise | +2.6% | -0.8% / -0.6% |
+
+From the merged tree alone, the end-to-end gain is -17.9% / -19.6% on `names20000`, -9.3% / -15.8% on `short20000` and -8.4% / -6.6% on `errors20000`; the file families do not move.
+
+- **Guard.** No end-to-end time and no peak working set is more than 5% worse with an interval above zero, on either compiler.
+- **Phase peaks that rose** are the corrections already accepted: the lengths stage now builds the facts of the constants it needs (C1), so on `names20000` it holds 1.78 MB where it held 0.56 MB, and `mixed2000` rises 18% in that stage and 8.6% (48 KB) in the body stage, from the corrections recorded above (C1 and the flag of `d560eb7`). The resolver as a whole peaks lower on every workload but `mixed2000`, where it is 2.6% higher.
+- **The 1,000-file families** do not gain, and none was claimed: reading the files is 95% of their run.
+
+**Output comparison (B).** Each accepted experiment was captured on the 1,195 frozen fixtures and compared with the merged tree: 0 differences after steps 18, 19, 21 and 22 with clang-cl; the three fixtures of 100,000 files with clang-cl and the MSVC build on the frozen set at the end: 0 differences, except one fixture. The unit fixture with 100,000 duplicate members of a long name needs about 10 GB. It ran to the end with clang-cl after steps 19, 21 and 22, identical to the merged tree. The MSVC capture ran while the full tidy held memory, and both the merged tree and the final code ended it with the same crash; run alone afterwards, with 13 to 14 GB of commit free, both crashed again with the same status and no output. So the MSVC bytes of that fixture were not compared; the behaviour is the same in both.
+
+**Verification (G) at `312b2a0`, and after the last commit.**
+
+| Check | Result |
+|---|---|
+| clang-cl Debug and Release, MSVC Debug and Release | 0 warnings. 1,640 tests, 1 failure (environmental, see step 0), 8 skips |
+| GCC 15.2 (MinGW) Debug and Release | 0 warnings. 1,640 tests, the same failure, 7 skips |
+| Tests off | Builds, 0 warnings |
+| `format-check` | Passes |
+| `tidy`, pinned 23.1.7, full pass | 6 findings, all in test files left by steps 16, 17 and 21: five unused includes (`parse_fixture.hpp` in four files, `<array>` in one) and one test over the complexity limit. Fixed in `8452759`, which only touches those files; the six files then passed, and the clang-cl, MSVC and GCC Release trees were rebuilt and tested again (0 warnings, the same failure); the Debug trees were not |
+| Review, fresh Claude Sonnet 5.5 agent, read-only, steps 16 to 22 | No defect. Two cosmetic nits, deferred: the comment of `bind_module_name` does not say that a symbol with no name span is not bound, and `names_messages_test.cpp` has two adjacent anonymous namespaces |
+
+**Remaining owner choices.**
+
+- **A threaded loader.** The prototype of step 24 (two readers, one ordered publisher) makes a 1,000-file package 34 to 40% faster end to end, and costs about 0.9 MB of peak working set (+12.5 to +13.4%) and about 1 ms on a single file. The plan allows 5%. It would need a byte bound on the files in flight and tests of delayed completions, links, missing files, early EOF and large files before it could be merged. The prototype is outside the repository.
+- **The status query before each open.** It takes about 40 of the 110 ms of loading 1,000 files. Folding it into the open, or trusting the folder listing, changes what the status checks see, which the plan rules out; it is the largest remaining cost of the file families.
 
 ## Branch review
 

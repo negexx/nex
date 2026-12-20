@@ -1,6 +1,6 @@
 # Slice 4 refactor plan
 
-**Status** — In progress (approved 18 December 2026). The acceptance criteria below are unchanged; progress and evidence are in the [execution record](../reviews/slice-4-refactor-results.md).
+**Status** — Implemented, awaiting the owner's review (approved 18 December 2026). The acceptance criteria below are unchanged; progress and evidence are in the [execution record](../reviews/slice-4-refactor-results.md).
 
 ## Progress
 
@@ -11,7 +11,10 @@
 | 6 (C6) and 7 (C3, E2) | Done, by the owner's rulings of 19 December 2026 |
 | 8 to 15, with 10b and 10c | Done |
 | Decisions isolated from implementation | C7, C8 and C9 ruled and applied. Bounds and iteration: a hypothesis, nothing changed |
-| 16 to 25 | Not started. `main`, with slice 3, is merged into the branch |
+| 16 and 17 | Done |
+| 18 to 22 | 18, 19, 21 and 22 accepted; 20 rejected |
+| 23 and 24 | Measured and rejected; no loader change |
+| 25, close | Done: all presets, full tidy, outputs, final measurement and review; see the [close](../reviews/slice-4-refactor-results.md#close-step-25) |
 
 The per-step performance guard of steps 8 to 15 was measured for the block as a whole; see the [execution record](../reviews/slice-4-refactor-results.md#measurements).
 
