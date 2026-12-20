@@ -77,7 +77,7 @@ There is one graph for each function and method with a body (expression bodies i
 | `view read P`, `view edit P` | Forming a view from an owner |
 | `access? P` | An operand of a generic member call, whose modes are not known |
 
-The site decides the access. A transfer site of the [reference](../language/reference.md#implicit-transfer-sites) gives `copy`, `move` or `transfer?`. A read site gives `copy` for a `Copy` value that holds no view and `borrow read` otherwise. An `edit` site gives `borrow edit`. So an operator or a `read` argument does not move, with one exception that the reference makes: a bare binding inside parentheses, a `match` arm or a `catch` operand or fallback is a transfer site wherever the whole expression stands, so `peek((packet))` moves a non-`Copy` `packet`.
+The site decides the access. A transfer site of the [reference](../language/reference.md#implicit-transfer-sites) gives `copy`, `move` or `transfer?`. A read site gives `copy` for a `Copy` value that holds no view and `borrow read` otherwise. An `edit` site gives `borrow edit`. So an operator or a `read` argument does not move, with one exception that the reference makes: the value of a `match` arm or a `catch` operand or fallback is a transfer site wherever the whole expression stands. Parentheses are transparent: `(e)` lowers as `e` in every position, so `peek((packet))` borrows `packet` as `peek(packet)` does, and `let c = (packet)` moves it as `let c = packet` does. *Amended 20 December 2026 by the owner: parentheses are transparent.*
 
 `Copy` has three answers: yes, no, and open. A type parameter declared `Copy` is yes. A type that otherwise depends on a type parameter, or that was handed off, is open.
 
@@ -190,7 +190,7 @@ store %1[%2] = %7
 //     file.close()?
 // }
 b0: begin file
-    %1 = copy path
+    %1 = borrow read path          // a `str` holds a view. Amended 20 December 2026 by the owner: this said `copy path`
     begin %2
     %2 = call File.open(%1)      // owned: Result<File, IoError>
     case %2 .ok -> b1, b2
