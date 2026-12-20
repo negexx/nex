@@ -341,12 +341,13 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
 
     draft.end(b0, Branch{.condition = same, .on_true = b1, .on_false = b2});
     draft.end(b1, Branch{.condition = t19, .on_true = b3, .on_false = b4});
-    draft.end(b2, CaseTest{.place = place(t3),
-                           .symbol = named(resolution, SymbolKind::enum_case, "ok", "Result"),
-                           .name = "ok",
-                           .on_match = b3,
-                           .on_other = b4});
-    draft.end(b3, CaseTest{.place = place(t5), .name = "name", .on_match = b4, .on_other = b5});
+    // A test is by name: of a built-in case, which has no symbol, or of a user case.
+    draft.end(b2, CaseTest{.place = place(t3), .name = "ok", .on_match = b3, .on_other = b4});
+    draft.end(b3, CaseTest{.place = place(t5),
+                           .symbol = named(resolution, SymbolKind::enum_case, "worse", "E"),
+                           .name = "worse",
+                           .on_match = b4,
+                           .on_other = b5});
     draft.end(b4, Jump{.target = c1});
     draft.end(b6, Unreachable{});
     draft.end(c1, Jump{.target = b6});
@@ -439,7 +440,7 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
         "b2:\n"
         "  case %3 .ok -> b3, b4\n"
         "b3:\n"
-        "  case? %5 .name -> b4, b5\n"
+        "  case %5 .worse -> b4, b5\n"
         "b4:\n"
         "  jump c1\n"
         "b5:\n"

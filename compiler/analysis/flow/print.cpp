@@ -486,9 +486,8 @@ private:
                                blocks_[branch->on_false.index], fact_text(block, Edge::on_false));
         }
         if (const auto* test = std::get_if<CaseTest>(&end)) {
-            return std::format("{} {} .{} -> {}, {}", test->symbol ? "case" : "case?",
-                               place_name(test->place), test->name, blocks_[test->on_match.index],
-                               blocks_[test->on_other.index]);
+            return std::format("case {} .{} -> {}, {}", place_name(test->place), test->name,
+                               blocks_[test->on_match.index], blocks_[test->on_other.index]);
         }
         if (std::holds_alternative<ReturnTerminator>(end)) {
             return "return";

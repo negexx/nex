@@ -250,7 +250,8 @@ struct Branch {
 // Whether the place is that case.
 struct CaseTest {
     Place place{};
-    std::optional<names::SymbolId> symbol{};  // none: an open case, printed case?
+    // A user case; none for a built-in case. The test is by name, so it is never open.
+    std::optional<names::SymbolId> symbol{};
     std::string_view name{};
     BlockId on_match{};
     BlockId on_other{};
