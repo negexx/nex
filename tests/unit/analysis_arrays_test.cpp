@@ -879,6 +879,8 @@ TEST(AnalysisArrays, ADeclaredFieldOfAnOpenLengthStaysAsItIs) {
 // View<u8>.
 constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
                                    "struct W<R> {\n    r: R\n    fn m(v: R) {}\n}\n"
+                                   "struct G<R> {\n    r: R\n"
+                                   "    fn at(i: usize) -> R { return self.r }\n}\n"
                                    "enum F { f }\n"
                                    "enum Q<T> { some(T), none }\n"
                                    "fn id<T>(x: T) -> T { return x }\n"
@@ -894,7 +896,7 @@ constexpr std::string_view kHanded{"enum P<T> { p(T), q }\n"
                                    "half: f32, ob: Option<u8>, g: Two<[u8; 2], u8>, "
                                    "o: Two<Option<u8>, u8>, r: Two<Result<[u8; 2], E>, u8>, "
                                    "b: Two<bool, u8>, flag: bool, q: Two<Q<[u8; 2]>, u8>, "
-                                   "qv: Q<[u8; 2]>) {{\n"
+                                   "qv: Q<[u8; 2]>, gs: [G<u8>; 2], gg: G<u8>) {{\n"
                                    "let h = P.p(x)\n{}\n}}\n",
                                    kOpen, kHanded, statement));
 }
@@ -1034,6 +1036,17 @@ TEST(AnalysisArrays, WhatTheTypesOfHandedOffValuesAllowIsAccepted) {
              "let z = [g.c, g.c + g.c, byte]",
              "let z = [g.c, 1, g.c + g.c]",
              "let z = [q.a, Q.none, .some(x), qv]",
+             // A method that takes one value is no case that holds it.
+             "let z = [gs[0].at(0), byte]",
+             "let z = [(gg).at(0), byte]",
+             "var z = gs[0].at(0)\nz = byte",
+             "var z = g.c\nz = gs[0].at(0)\nz = byte",
+             "_ = match k { .one => g.c, .two => gs[0].at(0), .three => byte }",
+             "_ = same(g.c, gs[0].at(0), byte)",
+             "let z = [(mv(g.c)).get(0), o.a]",
+             "var z = [mv(g.c).get(0)]\nz[0] = o.a",
+             "let z = [[gs[0].at(0)], [byte]]",
+             "let z = [Option.some(gs[0].at(0)), Option.some(byte)]",
          }) {
         expect_valid(statement);
     }

@@ -424,6 +424,11 @@ std::optional<Wrapping> Walker::wrapping(ExprId value) {
         }
         name = symbol.name;
     }
+    // A wrapper is only what is known to be one: a method call, as of any other callee, has no name
+    // here and keeps the type that it has.
+    if (name != "some" && name != "ok" && name != "err") {
+        return std::nullopt;
+    }
     return Wrapping{.kind = name == "some" ? TypeKind::option : TypeKind::result,
                     .failure = name == "err",
                     .payload = syntax().list(call->args).front()};
