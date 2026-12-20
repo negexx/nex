@@ -1,6 +1,6 @@
 # Nex implementation roadmap
 
-**Project status · 20 December 2026.** Slices 0–5 are implemented. Slice 4 merged in PR #9 (`5c7ad27`). Its proposed refactor is awaiting approval. Slice 5 type checking was merged into `main` from `slice-5-types`. These are project milestones. A checkout of an earlier branch may only parse files.
+**Project status · 20 December 2026.** Slices 0–5 are implemented. Slice 4 merged in PR #9 (`5c7ad27`). Its proposed refactor is awaiting approval. Slice 5 type checking merged in PR #12. These are project milestones. A checkout of an earlier branch may only parse files.
 
 The [language overview](../Nex.md), [reference](language/reference.md) and [architecture](architecture.md) describe the design. The [master plan](specs/2026-12-12-nex-master-plan.md) and approved slice specifications define delivery. The [backlog](backlog.md) tracks the work and the separate evidence needed to claim that each migration problem has been addressed.
 
