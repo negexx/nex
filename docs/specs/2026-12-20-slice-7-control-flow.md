@@ -81,7 +81,7 @@ The site decides the access. A transfer site of the [reference](../language/refe
 
 `Copy` has three answers: yes, no, and open. A type parameter declared `Copy` is yes. A type that otherwise depends on a type parameter, or that was handed off, is open.
 
-**Open names.** Where the checker handed a construct to slice 6, the tables hold no target or no type for it. The graph then names it as written and marks it with `?`: a field (`.v?`), a case construction (`case? .name`), a call (`call?`, with `access?` operands). A case test or a payload is by name already. A type that the tables do not give prints as `?`. This happens in accepted code that is not generic too, such as a field of a `Box<u8>`.
+**Open names.** Where the checker handed a construct to slice 6, the tables hold no target or no type for it. The graph then names it as written and marks it with `?`: a field (`.v?`), a case construction (`case? .name`), a call (`call?`, with `access?` operands). A case test or a payload is by name already. A type that the tables do not give prints as `?`. This happens in accepted code that is not generic too, such as a field of a `Box<u8>`. Slice 6's draft substitutes inside the checker, so once it is merged the tables should leave no target or type open in an accepted program. This slice builds on slice 5's tables and keeps the marks.
 
 **Other instructions.** `const` (a literal or a named constant), `static` (a view of an array literal of literals, `[]` included, which has no owner), unary and binary operators, `convert`, `len`, `check-index`, `check-range`, `subview`, `call` (function, method, built-in), `aggregate` (struct, array with spreads, case), `default S.field`, `init L = v`, `store P = v` (a write that may replace a value, which slice 9 has to drop), `begin x` and `end-scope x`.
 
@@ -192,7 +192,6 @@ Rules 2 and 3 apply to the blocks reachable from the entry, and they ignore edge
 - Every body of every accepted corpus program and unit-test program lowers and verifies, and prints the same bytes twice.
 - The order of the owner's cases: in `p[0] = clear_and_byte(p)` and `p[empty_index(p)] = 1` the base loan precedes the conflicting borrow.
 - Deep nesting, and 10,000 bindings each made with `?`, stay linear.
-- A test that each built-in method has a receiver mode.
 
 Three corpus cases record the ownership verdicts for slice 8: `p[0] = clear_and_byte(p)` and `p[empty_index(p)] = 1` expect NX0204, and `p[0] = p[1]` with `p[0] = p.len` on a `Buffer<usize>` passes. Today's harness shows only that they are clean of syntax, name, type and result errors.
 
@@ -214,5 +213,5 @@ These were not discussed, and each changes what gets built.
 - Facts come from integer comparisons only.
 - Unreached arms and dead statements are in the graph with no incoming edge.
 - Early exits share exit chains.
-- Receiver modes of built-in methods (`clear`, `try_push`, `close` and the rest) are a small table in `flow/`, to keep `compiler/names/` unchanged while another branch edits it.
+- The receiver and parameter modes of built-in methods (`clear`, `try_push`, `close` and the rest) come from the built-in table, where slice 6's draft adds them. This slice uses that change and keeps no second copy, so it needs that one part of slice 6 first.
 - The three new corpus cases.
