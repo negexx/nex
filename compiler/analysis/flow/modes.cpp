@@ -1,7 +1,9 @@
 #include "analysis/flow/modes.hpp"
 
 #include "analysis/analysis.hpp"
+#include "analysis/context.hpp"
 #include "frontend/syntax.hpp"
+#include "names/builtins.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
@@ -12,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -117,7 +120,35 @@ template <class Value, class Leaf, class Join>
            std::ranges::to<std::vector>();
 }
 
+// Of a method of a built-in type, both by name; none for a field and for what the table does not
+// name.
+[[nodiscard]] std::optional<CallModes> builtin_modes(std::string_view owner,
+                                                     std::string_view name) {
+    const std::optional<names::BuiltinMember> member = names::find_builtin_member(owner, name);
+    if (!member || !member->method) {
+        return std::nullopt;
+    }
+    CallModes modes{.receiver = receiver_mode(member->receiver),
+                    .params = member->modes | std::views::transform(param_mode) |
+                              std::ranges::to<std::vector>()};
+    // The table lists no parameter of expect.equal, which is checked by a rule of its own. The
+    // signature that the reference describes marks neither of the two, so both are read.
+    if (owner == "expect" && name == "equal") {
+        modes.params = {ParamMode::read, ParamMode::read};
+    }
+    return modes;
+}
+
 }  // namespace
+
+std::string_view builtin_type_name(TypeKind kind) noexcept {
+    if (kind == TypeKind::array) {
+        return "[T; n]";
+    }
+    const auto found = std::ranges::find(analysis::detail::kBuiltinShapes, kind,
+                                         &analysis::detail::BuiltinShape::kind);
+    return found == analysis::detail::kBuiltinShapes.end() ? std::string_view{} : found->name;
+}
 
 Modes::Modes(const SourceMap& /*map*/, const names::Package& package,
              const names::Resolution& resolution, const Analysis& analysis)
@@ -171,10 +202,13 @@ bool Modes::holds_view(TypeRef type) {
                       [](bool left, bool right) { return left || right; });
 }
 
-std::optional<CallModes> Modes::call_modes(const Target& target) const {
+std::optional<CallModes> Modes::call_modes(const Target& target, std::string_view owner) const {
     if (target.kind == TargetKind::builtin_function) {
         // print and assert, the two that there are.
         return CallModes{.receiver = std::nullopt, .params = {ParamMode::read}};
+    }
+    if (target.kind == TargetKind::builtin_member) {
+        return builtin_modes(owner, target.builtin_member);
     }
     if ((target.kind != TargetKind::function && target.kind != TargetKind::method) ||
         !target.symbol) {

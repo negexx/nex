@@ -297,6 +297,49 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
                                          .type = {}}));
 }
 
+// Of a built-in method, from the built-in table, by the name of its type and of the member. The
+// table lists no parameter of expect.equal, which reads both arguments.
+TEST(FlowBuilder, BuiltInMethodModes) {
+    const Typed typed = typed_bindings();
+    const Modes modes{typed.checked.map, typed.checked.package, typed.checked.resolution,
+                      typed.analysis};
+    const auto modes_of = [&modes](std::string_view owner, std::string_view name) {
+        return modes.call_modes(Target{.kind = TargetKind::builtin_member,
+                                       .symbol = std::nullopt,
+                                       .builtin_member = name,
+                                       .type = {}},
+                                owner);
+    };
+    const auto expect_modes = [&modes_of](std::string_view owner, std::string_view name,
+                                          std::optional<ParamMode> receiver,
+                                          const std::vector<ParamMode>& params) {
+        const std::optional<CallModes> found = modes_of(owner, name);
+        if (!found) {
+            ADD_FAILURE() << "no modes of " << owner << "." << name;
+            return;
+        }
+        EXPECT_EQ(found->receiver, receiver) << owner << "." << name;
+        EXPECT_EQ(found->params, params) << owner << "." << name;
+    };
+    using enum ParamMode;
+    expect_modes("Buffer", "clear", edit, {});
+    expect_modes("Buffer", "try_reserve", edit, {read});
+    expect_modes("Buffer", "push_reserved", edit, {take});
+    expect_modes("Buffer", "try_push", edit, {take});
+    expect_modes("Buffer", "get", read, {read});
+    expect_modes("View", "get", read, {read});
+    expect_modes("[T; n]", "get", read, {read});
+    expect_modes("str", "bytes", read, {});
+    expect_modes("File", "open", std::nullopt, {read});
+    expect_modes("File", "close", take, {});
+    expect_modes("expect", "error", read, {read, read});
+    expect_modes("expect", "equal", read, {read, read});
+    // A field, and what the table does not name.
+    EXPECT_FALSE(modes_of("Buffer", "len"));
+    EXPECT_FALSE(modes_of("Buffer", "frob"));
+    EXPECT_FALSE(modes_of("", "clear"));
+}
+
 // A builder over an empty graph. Every value is a bool, so that only the builder is in question.
 struct Scaffold {
     TypeTable types;

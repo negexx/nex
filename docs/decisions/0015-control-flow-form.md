@@ -2,7 +2,7 @@
 
 **Proposed** · 20 December 2026 · Slice 7, control-flow form. Nothing here binds the project until the owner accepts it.
 
-This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not finished: calls of built-in methods have no access modes yet, and `clang-tidy` and the MSVC build have not run on it. There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not finished: `clang-tidy` and the MSVC build have not run on it. There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
 
 ## Context
 
@@ -30,14 +30,14 @@ A graph holds locals, temporaries and blocks of instructions, each block with on
 |---|---|
 | F1 | `Analysis` gained three things the lowering needs: the `match` arms that no value reaches, the declared type of `self` and of a field, and the type of the value a function returns (`Result<T, E>` with `throws`). The spec named only the first |
 | F2 | `$ret` exists for a function that returns a value or throws, and for a field default. A `test` block and a `void` function that does not throw have none |
-| F3 | Markers are for `let`, `var`, pattern bindings, `catch` captures, the `for` binding, `take` parameters and a `take` receiver, owned temporaries and join locals. `read` and `edit` parameters and receivers, the hidden loop counter and `$ret` have none. An owned temporary is begun just before the instruction that defines it, unless F5 moves it |
+| F3 | Markers are for `let`, `var`, pattern bindings, `catch` captures, the `for` binding, `take` parameters and a `take` receiver, owned temporaries, join locals and the hidden local of a `match` scrutinee (`$k`). `read` and `edit` parameters and receivers, the hidden loop counter and `$ret` have none. An owned temporary is begun just before the instruction that defines it, unless F5 moves it |
 | F4 | A temporary and a join local live to the end of their statement and end in reverse order of creation. An `if`, `for` or `match` statement includes its header. An expression body and a field default are one statement each. An expression body ends its temporaries in the exit chain, a field default before its jump |
 | F5 | Amended while building. While a `&&`, short-circuit disjunction, `match` or `catch` region of a statement is open, an item with statement lifetime made inside it is begun in the block where the outermost open region branched. One made after the region has closed is begun where it is defined. `?` does not rejoin, so it opens no region. The plan's wording also moved later items, which the verifier's scope rule rejects for a valid program |
 | F6 | Every exit, the normal end included, jumps to the chain block of the innermost open item. A chain block ends one item and jumps to its parent's. The chain of nothing is the one block with `return`. Chain blocks are made on demand |
 | F7 | A read site copies a value that is known to be `Copy` and holds no view, and borrows any other place. "Holds a view" means `View`, `ViewMut`, `str`, or an `Option`, `Result` or array of one. A temporary at a transfer site is used as it is, and consumed |
 | F8 | `print` and `assert` take their arguments at a read site |
 | F9 | The `expect` of `expect.equal` and `expect.error` is no operand |
-| F10 | Until the built-in table gives receiver and parameter modes, a call of a built-in method has a known callee and `access?` operands. `.len` is the `len` instruction |
+| F10 | A call of a built-in method takes its receiver and parameter modes from the built-in table (`compiler/names/builtins.cpp`), and the lowering keeps no copy of it. The table lists no parameter of `expect.equal`, so `flow/modes.cpp` reads both, as their described signature marks neither. `.len` is the `len` instruction, and it reads its base whatever is done with the length |
 | F11 | `Copy` has three answers, yes, no and open, computed in `flow/modes.cpp`. It mirrors the private rule of the type checker, which counts unknown as `Copy` |
 | F12 | A local `const` and a `comptime assert` lower to nothing. A use of the name is `const <name>` |
 | F13 | A fact comes from the instruction that defines the condition in the branch's own block. A condition defined elsewhere has no fact |
@@ -74,7 +74,6 @@ For slice 8, ownership:
 - A bare binding in parentheses is moved even where the parentheses are the base of a member or an index: `(p).len` moves a non-`Copy` `p`, and `(s).a = 1` moves `s` and writes into the temporary. The lowering follows the reference's table of [transfer sites](../language/reference.md#implicit-transfer-sites), which lists `(packet)`. The sentence there that parentheses pass their position through reads the other way.
 - A spread is a loan on its source, and the elements are copied when the array is built. No rule says what `[..a, change(a)]` holds.
 - The reference gives no rule or code for an index or a bound that edits or moves the base of a *read*, and no corpus case records one. The indexed *write* has its two codes.
-- Where the length of an element, as in `p[i].len`, is itself an `edit` or open operand, `p` is borrowed to edit or `access?`, although it is only read.
 
 For slice 6, what the checker accepts today:
 
@@ -86,7 +85,7 @@ For slice 6, what the checker accepts today:
 
 Limits:
 
-- A type parameter declared `Copy` counts as holding no view, so a read of it prints `copy` although the argument may be a `str` or a `View`. This is a guess, which the spec otherwise rules out. The owner should decide it.
+- The spec's [reviewed choices](../specs/2026-12-20-slice-7-control-flow.md#reviewed-choices) approve copying a type parameter declared `Copy`. What is open is only the assumption that such a type holds no view: a read of it prints `copy`, although the argument may be a `str` or a `View`. The owner should decide it.
 - "Holds a view" does not look into struct fields or `Buffer` elements. No access changes, because neither a struct nor a `Buffer` is `Copy`.
 - The `Copy` rule exists twice, in `flow/modes.cpp` and in the type checker. Slice 6 adds constraints, and one shared rule should follow.
 - `uses:` does not list a constant named only in a type, as the length in `[u8; size]`, or a field default used only in a local `const` initializer. An incremental checker would need both.

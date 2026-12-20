@@ -949,6 +949,114 @@ TEST(FlowHandling, OperandsThatNoPathLeavesAreStillLowered) {
     EXPECT_NE(printed(made, "caught").find("init $ret = .err(%"), std::string::npos);
 }
 
+// The first and third examples of the control-flow form's description.
+constexpr std::string_view kFiles{"import std.fs.{File, IoError}\n"
+                                  "fn save(take file: File, n: usize) throws(IoError) {\n"
+                                  "    if n == 0 { return }\n"
+                                  "    file.close()?\n"
+                                  "}\n"
+                                  "fn run(path: str) throws(IoError) {\n"
+                                  "    let file = File.open(path)?\n"
+                                  "    file.close()?\n"
+                                  "}\n"};
+
+// close takes its receiver, so the file is moved into a temporary that the call consumes. open
+// reads its path, and a str holds a view, so it is borrowed.
+TEST(FlowHandling, TheSpecExamples) {
+    const Lowered made = lowered_main(std::string{kFiles});
+    EXPECT_EQ(printed(made, "save"), "fn main.save\n"
+                                     "  param take file: File\n"
+                                     "  param n: usize\n"
+                                     "  local $ret: Result<void, IoError>\n"
+                                     "b0:\n"
+                                     "  begin file\n"
+                                     "  %1: usize = copy n\n"
+                                     "  %2: usize = const 0\n"
+                                     "  %3: bool = eq %1, %2\n"
+                                     "  branch %3 -> b1 [%1 == %2], b2 [%1 != %2]\n"
+                                     "b1:\n"
+                                     "  init $ret = .ok\n"
+                                     "  jump c2\n"
+                                     "b2:\n"
+                                     "  begin %4\n"
+                                     "  %4: File = move file\n"
+                                     "  %5: Result<void, IoError> = call File.close(take %4)\n"
+                                     "  case %5 .ok -> b3, b4\n"
+                                     "b3:\n"
+                                     "  end-scope %4\n"
+                                     "  init $ret = .ok\n"
+                                     "  jump c2\n"
+                                     "b4:\n"
+                                     "  %6: IoError = copy %5.err\n"
+                                     "  init $ret = .err(%6)\n"
+                                     "  jump c3\n"
+                                     "c1:\n"
+                                     "  return\n"
+                                     "c2:\n"
+                                     "  end-scope file\n"
+                                     "  jump c1\n"
+                                     "c3:\n"
+                                     "  end-scope %4\n"
+                                     "  jump c2\n");
+    EXPECT_EQ(printed(made, "run"), "fn main.run\n"
+                                    "  param path: str\n"
+                                    "  local $ret: Result<void, IoError>\n"
+                                    "  local file: File\n"
+                                    "b0:\n"
+                                    "  begin file\n"
+                                    "  %1: str = borrow read path\n"
+                                    "  begin %2\n"
+                                    "  %2: Result<File, IoError> = call File.open(%1)\n"
+                                    "  case %2 .ok -> b1, b2\n"
+                                    "b1:\n"
+                                    "  begin %3\n"
+                                    "  %3: File = move %2.ok\n"
+                                    "  init file = %3\n"
+                                    "  end-scope %3\n"
+                                    "  end-scope %2\n"
+                                    "  begin %5\n"
+                                    "  %5: File = move file\n"
+                                    "  %6: Result<void, IoError> = call File.close(take %5)\n"
+                                    "  case %6 .ok -> b3, b4\n"
+                                    "b2:\n"
+                                    "  %4: IoError = copy %2.err\n"
+                                    "  init $ret = .err(%4)\n"
+                                    "  jump c3\n"
+                                    "b3:\n"
+                                    "  end-scope %5\n"
+                                    "  init $ret = .ok\n"
+                                    "  jump c2\n"
+                                    "b4:\n"
+                                    "  %7: IoError = copy %6.err\n"
+                                    "  init $ret = .err(%7)\n"
+                                    "  jump c4\n"
+                                    "c1:\n"
+                                    "  return\n"
+                                    "c2:\n"
+                                    "  end-scope file\n"
+                                    "  jump c1\n"
+                                    "c3:\n"
+                                    "  end-scope %2\n"
+                                    "  jump c2\n"
+                                    "c4:\n"
+                                    "  end-scope %5\n"
+                                    "  jump c2\n");
+}
+
+// The file leaves the Result of open for the binding, and the binding for close, which consumes it
+// whether or not it fails.
+TEST(FlowHandling, OwnershipLeavesAResultPayloadForCloseOnce) {
+    const Lowered made = lowered_main(std::string{kFiles});
+    EXPECT_EQ(trace(made, "run", {true, true}),
+              (Events{"call File.open", "write file", "consume %3", "end %3", "end %2",
+                      "call File.close", "consume %5", "end %5", "write $ret", "end file"}));
+    const Events failed = trace(made, "run", {true, false});
+    EXPECT_EQ(failed, (Events{"call File.open", "write file", "consume %3", "end %3", "end %2",
+                              "call File.close", "consume %5", "write $ret", "consume %7", "end %5",
+                              "end file"}));
+    EXPECT_EQ(std::ranges::count(failed, "consume %5"), 1);
+}
+
 }  // namespace
 
 namespace {

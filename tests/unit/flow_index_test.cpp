@@ -306,24 +306,82 @@ TEST(FlowIndex, AnExclusiveViewBorrowsItsBaseToEdit) {
                                   "  jump c2\n");
 }
 
-// The modes of a built-in member are not known here, so neither is how its base is taken.
-TEST(FlowIndex, TheBaseOfAnOpenReceiverIsOpen) {
+// clear edits its receiver, so every base of it is borrowed to edit.
+TEST(FlowIndex, TheBaseOfAReceiverIsTakenAsTheMethodTakesIt) {
     const Lowered made = lowered_main("fn f(edit g: [Buffer<u8>; 2]) {\n"
                                       "    g[0].clear()\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "  param edit g: [Buffer<u8>; 2]\n"
                                   "b0:\n"
+                                  "  %1: [Buffer<u8>; 2] = borrow edit g\n"
+                                  "  %2: usize = const 0\n"
+                                  "  %3: usize = len %1\n"
+                                  "  check-index %2, %3\n"
+                                  "  %4: Buffer<u8> = borrow edit %1[%2]\n"
+                                  "  call Buffer.clear(%4)\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+}
+
+// A receiver of open type has no known mode, so neither is how its base is taken.
+TEST(FlowIndex, TheBaseOfAnOpenReceiverIsOpen) {
+    const Lowered made = lowered_main("fn f<T>(edit g: [T; 2]) {\n"
+                                      "    g[0].clear()\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param edit g: [T; 2]\n"
+                                  "b0:\n"
                                   "  begin %1\n"
-                                  "  %1: [Buffer<u8>; 2] = access? g\n"
+                                  "  %1: [T; 2] = access? g\n"
                                   "  %2: usize = const 0\n"
                                   "  %3: usize = len %1\n"
                                   "  check-index %2, %3\n"
                                   "  begin %4\n"
-                                  "  %4: Buffer<u8> = access? %1[%2]\n"
-                                  "  call Buffer.clear(%4)\n"
+                                  "  %4: T = access? %1[%2]\n"
+                                  "  begin %5\n"
+                                  "  %5: ? = call? clear(%4)\n"
+                                  "  end-scope %5\n"
                                   "  end-scope %4\n"
                                   "  end-scope %1\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+}
+
+// A length is only read, so its base is borrowed to read whatever the length is used for: here an
+// operand of a call whose modes are not known, and an edit argument.
+TEST(FlowIndex, TheBaseOfALengthIsBorrowedToRead) {
+    const Lowered made = lowered_main("fn bump(edit n: usize) {}\n"
+                                      "fn f<T>(w: T, edit p: [Buffer<u8>; 2]) {\n"
+                                      "    w.write(p[0].len)\n"
+                                      "    bump((p[1]).len)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param w: T\n"
+                                  "  param edit p: [Buffer<u8>; 2]\n"
+                                  "b0:\n"
+                                  "  begin %1\n"
+                                  "  %1: T = access? w\n"
+                                  "  %2: [Buffer<u8>; 2] = borrow read p\n"
+                                  "  %3: usize = const 0\n"
+                                  "  %4: usize = len %2\n"
+                                  "  check-index %3, %4\n"
+                                  "  %5: Buffer<u8> = borrow read %2[%3]\n"
+                                  "  %6: usize = len %5\n"
+                                  "  begin %7\n"
+                                  "  %7: ? = call? write(%1, %6)\n"
+                                  "  end-scope %7\n"
+                                  "  end-scope %1\n"
+                                  "  %8: [Buffer<u8>; 2] = borrow read p\n"
+                                  "  %9: usize = const 1\n"
+                                  "  %10: usize = len %8\n"
+                                  "  check-index %9, %10\n"
+                                  "  %11: Buffer<u8> = borrow read %8[%9]\n"
+                                  "  %12: usize = len %11\n"
+                                  "  %13: usize = borrow edit %12\n"
+                                  "  call main.bump(%13)\n"
                                   "  jump c1\n"
                                   "c1:\n"
                                   "  return\n");

@@ -1,6 +1,5 @@
 // The expressions of a body: where each value is, how its site takes it, and the calls.
 #include "analysis/analysis.hpp"
-#include "analysis/context.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/lowering.hpp"
@@ -394,10 +393,14 @@ void Lowerer::expression(const ExprFrame& frame, const Binary& binary) {
 }
 
 void Lowerer::expression(const ExprFrame& frame, const Member& member) {
+    const std::optional<Target>& target = tables().targets[frame.expr.index];
+    const bool is_length = target && target->builtin_member == "len";
     if (frame.step == 0) {
         work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
-        work_.emplace_back(
-            ExprFrame{.expr = member.base, .site = std::nullopt, .use = use_of(frame)});
+        // A length is only read, whatever is done with it.
+        work_.emplace_back(ExprFrame{.expr = member.base,
+                                     .site = std::nullopt,
+                                     .use = is_length ? Site::read : use_of(frame)});
         return;
     }
     Value base = pop();
@@ -405,9 +408,8 @@ void Lowerer::expression(const ExprFrame& frame, const Member& member) {
     if (std::holds_alternative<std::monostate>(base)) {
         base = needed(std::nullopt, member.base);
     }
-    const std::optional<Target>& target = tables().targets[frame.expr.index];
     const TypeRef type = info(frame.expr).type;
-    if (target && target->builtin_member == "len") {
+    if (is_length) {
         leave(frame, length(base, info(member.base).type, type, span_of(frame.expr)));
         return;
     }
@@ -466,8 +468,9 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
         }
         return;
     }
-    const std::optional<CallModes> modes = target ? modes_.call_modes(*target) : std::nullopt;
     const Receiving from = receiving(callee);
+    const std::optional<CallModes> modes =
+        target ? modes_.call_modes(*target, callee_of(target, callee, from).owner) : std::nullopt;
     work_.emplace_back(again);
     for (std::size_t index = arguments.size(); index-- > 0;) {
         work_.emplace_back(
@@ -495,12 +498,13 @@ void Lowerer::finish_conversion(const ExprFrame& frame, ExprId argument) {
 void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
     const ExprId callee = without_parentheses(tree(), call.callee);
     const std::optional<Target>& target = tables().targets[frame.expr.index];
-    const std::optional<CallModes> modes = target ? modes_.call_modes(*target) : std::nullopt;
     const Receiving from = receiving(callee);
 
     // A void argument gives no value, and so no operand.
     const std::vector<std::optional<TempId>> taken = pop_temps(tree().list(call.args).size());
     CallInstr instruction{.callee = callee_of(target, callee, from)};
+    const std::optional<CallModes> modes =
+        target ? modes_.call_modes(*target, instruction.callee.owner) : std::nullopt;
     if (from.base || from.segments != 0) {
         instruction.arguments.push_back({.value = needed(pop_temp(), from.base.value_or(callee)),
                                          .mode = argument_mode(receiver_of(modes))});
@@ -551,12 +555,7 @@ Callee Lowerer::callee_of(const std::optional<Target>& target, ExprId callee,
     if (from.base || from.segments != 0) {
         const TypeRef type = from.base ? info(*from.base).type
                                        : tables().paths.at(callee.index)[from.segments - 1].type;
-        const TypeKind kind = analysis_.get().types.get(type).kind;
-        // Every array has one built-in type, which has no kind of its own in the table of shapes.
-        owner = kind == TypeKind::array ? std::string_view{"[T; n]"}
-                                        : std::ranges::find(analysis::detail::kBuiltinShapes, kind,
-                                                            &analysis::detail::BuiltinShape::kind)
-                                              ->name;
+        owner = builtin_type_name(analysis_.get().types.get(type).kind);
     } else {
         // A static member or one of expect: the owner of what the name resolved to.
         const names::NameUse use =

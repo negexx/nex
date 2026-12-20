@@ -818,28 +818,40 @@ TEST(FlowLower, BuiltInCalls) {
     EXPECT_NE(expects.find("\n  call expect.equal(%1, %2)\n"), std::string::npos) << expects;
 }
 
-// The modes of a built-in member are not known, and its receiver comes first. Every array has one
-// built-in type.
+// A built-in method takes its receiver, which comes first, and its arguments as the built-in table
+// says. Every array has one built-in type.
 TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
-    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>) {\n"
+    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>, edit b: Buffer<Buffer<u8>>,\n"
+                                      "     take item: Buffer<u8>) {\n"
                                       "    _ = a.get(0)\n"
                                       "    _ = v.get(0)\n"
+                                      "    _ = b.try_push(item)\n"
                                       "}\n");
-    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param a: [u8; 2]\n"
-                                  "  param v: View<u8>\n"
-                                  "b0:\n"
-                                  "  begin %1\n"
-                                  "  %1: [u8; 2] = access? a\n"
-                                  "  %2: usize = const 0\n"
-                                  "  %3: Option<u8> = call [T; n].get(%1, %2)\n"
-                                  "  end-scope %1\n"
-                                  "  %4: View<u8> = access? v\n"
-                                  "  %5: usize = const 0\n"
-                                  "  %6: Option<u8> = call View.get(%4, %5)\n"
-                                  "  jump c1\n"
-                                  "c1:\n"
-                                  "  return\n");
+    EXPECT_EQ(printed(made, "f"),
+              "fn main.f\n"
+              "  param a: [u8; 2]\n"
+              "  param v: View<u8>\n"
+              "  param edit b: Buffer<Buffer<u8>>\n"
+              "  param take item: Buffer<u8>\n"
+              "b0:\n"
+              "  begin item\n"
+              "  %1: [u8; 2] = borrow read a\n"
+              "  %2: usize = const 0\n"
+              "  %3: Option<u8> = call [T; n].get(%1, %2)\n"
+              "  %4: View<u8> = borrow read v\n"
+              "  %5: usize = const 0\n"
+              "  %6: Option<u8> = call View.get(%4, %5)\n"
+              "  %7: Buffer<Buffer<u8>> = borrow edit b\n"
+              "  begin %8\n"
+              "  %8: Buffer<u8> = move item\n"
+              "  %9: Result<void, AllocError> = call Buffer.try_push(%7, take %8)\n"
+              "  end-scope %8\n"
+              "  jump c2\n"
+              "c1:\n"
+              "  return\n"
+              "c2:\n"
+              "  end-scope item\n"
+              "  jump c1\n");
 }
 
 TEST(FlowLower, TestsAndFieldDefaultsHaveGraphs) {

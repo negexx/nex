@@ -149,6 +149,40 @@ void check_unreachables(const flow::Graph& graph, const Matches& matches, Unreac
     }
 }
 
+// The calls of built-in methods in the graphs, and one line for each operand of theirs that is
+// open: the built-in table gives every mode.
+struct BuiltinCalls {
+    std::size_t seen{};
+    std::vector<std::string> open{};
+};
+
+void check_builtin_calls(const flow::Graph& graph, BuiltinCalls& found) {
+    std::vector<bool> unknown(graph.temps.size());
+    for (const flow::Block& block : graph.blocks) {
+        for (const flow::Instruction& instruction : block.instructions) {
+            const auto* read = std::get_if<flow::Read>(&instruction.data);
+            if (read != nullptr && read->access == flow::Access::access_open) {
+                unknown[read->result.index] = true;
+            }
+        }
+    }
+    for (const flow::Block& block : graph.blocks) {
+        for (const flow::Instruction& instruction : block.instructions) {
+            const auto* call = std::get_if<flow::CallInstr>(&instruction.data);
+            if (call == nullptr || call->callee.kind != flow::CalleeKind::builtin_member) {
+                continue;
+            }
+            ++found.seen;
+            for (const flow::Argument& argument : call->arguments) {
+                if (argument.mode == flow::ArgumentMode::open || unknown[argument.value.index]) {
+                    found.open.push_back(
+                        std::format("{}.{}", call->callee.owner, call->callee.name));
+                }
+            }
+        }
+    }
+}
+
 // Calls visit with every accepted program.
 template <class Visit> void for_each_program(Visit visit) {
     for (const Program& program : corpus()) {
@@ -164,6 +198,7 @@ template <class Visit> void for_each_program(Visit visit) {
 TEST(FlowClosure, EveryAcceptedBodyLowersAndVerifies) {
     std::size_t graphs = 0;
     Unreachables unreachables;
+    BuiltinCalls built_in;
     for_each_program([&](const Program& program) {
         const Typed& typed = program.typed;
         const flow::GraphSet set = built(typed);
@@ -180,6 +215,7 @@ TEST(FlowClosure, EveryAcceptedBodyLowersAndVerifies) {
                               << problem.message;
             }
             check_unreachables(graph, matches[graph.module.index], unreachables);
+            check_builtin_calls(graph, built_in);
         }
         graphs += set.graphs.size();
     });
@@ -187,6 +223,8 @@ TEST(FlowClosure, EveryAcceptedBodyLowersAndVerifies) {
     EXPECT_GT(graphs, corpus().size());
     EXPECT_GT(unreachables.seen, 0U);
     EXPECT_EQ(unreachables.stray, std::vector<std::string>{});
+    EXPECT_GT(built_in.seen, 0U);
+    EXPECT_EQ(built_in.open, std::vector<std::string>{});
 }
 
 // The check above fails for an unreachable that stands anywhere else.
