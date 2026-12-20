@@ -627,6 +627,7 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
 
 [[nodiscard]] std::vector<nex::SourceEntry> entries_of(std::span<const std::string> names) {
     std::vector<nex::SourceEntry> entries;
+    entries.reserve(names.size());
     for (const std::string& name : names) {
         entries.push_back(nex::SourceEntry{.relative = name, .file = fs::path{"root"} / name});
     }
@@ -635,6 +636,7 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
 
 [[nodiscard]] std::vector<std::string> relative_of(std::span<const nex::SourceEntry> entries) {
     std::vector<std::string> names;
+    names.reserve(entries.size());
     for (const nex::SourceEntry& entry : entries) {
         names.push_back(entry.relative);
         // A sort moves an entry as a whole: the file stays with its path.

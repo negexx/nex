@@ -1,5 +1,6 @@
 #include "nex/check.hpp"
 
+#include "analysis/analysis.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "names/package.hpp"
@@ -243,23 +244,30 @@ struct ParsedPackage {
     std::unreachable();
 }
 
-// Stages 3 to 7: the names of a package whose files all parsed. The limit on diagnostics is one for
-// the package. A printed form replaces the diagnostics only when there is no error.
-[[nodiscard]] CheckRun check_names(const LoadedPackage& loaded,
-                                   std::vector<names::ParsedModule> modules, const Request& request,
-                                   std::size_t max_errors) {
+// The names of a package whose files all parsed, and then its types when the names have no error.
+// The limit on diagnostics is one for the package. A printed form replaces the diagnostics only
+// when there is no error.
+[[nodiscard]] CheckRun check_semantics(const LoadedPackage& loaded,
+                                       std::vector<names::ParsedModule> modules,
+                                       const Request& request, std::size_t max_errors) {
     const names::Package package = names::make_package(std::move(modules), loaded.standalone);
     const names::Resolution resolution = names::resolve(loaded.map, package, max_errors);
-    if (request.emit && !has_error(resolution.diagnostics)) {
+    if (has_error(resolution.diagnostics)) {
+        return finish(loaded.map, resolution.diagnostics, request.json);
+    }
+    analysis::Options options;
+    options.max_diagnostics = max_errors;
+    const analysis::Analysis analysis = analysis::analyze(loaded.map, package, resolution, options);
+    if (request.emit && !has_error(analysis.diagnostics)) {
         return CheckRun{.status = 0,
                         .out = render_form(*request.emit, loaded.map, package, resolution),
                         .err = {}};
     }
-    return finish(loaded.map, resolution.diagnostics, request.json);
+    return finish(loaded.map, analysis.diagnostics, request.json);
 }
 
 // Every stage: what reading the package reported, or else what parsing its modules did, or else
-// what resolving its names did.
+// what resolving its names did, or else what checking its types did.
 [[nodiscard]] CheckRun check_package(const LoadedPackage& package, const Request& request) {
     if (!package.diagnostics.empty()) {
         return finish(package.map, package.diagnostics, request.json);
@@ -269,7 +277,7 @@ struct ParsedPackage {
     if (!parsed.diagnostics.empty()) {
         return finish(package.map, parsed.diagnostics, request.json);
     }
-    return check_names(package, std::move(parsed.modules), request, max_errors);
+    return check_semantics(package, std::move(parsed.modules), request, max_errors);
 }
 
 }  // namespace

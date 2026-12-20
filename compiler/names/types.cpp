@@ -245,7 +245,12 @@ Outcome resolve_constraint(Context& context, ModuleId module, const Path& path,
 
 std::optional<SymbolId> named_type_symbol(const Context& context, ModuleId module,
                                           TypeId type) noexcept {
-    return context.tables->type_symbols[module.index][type.index];
+    return named_type_symbol(*context.tables, module, type);
+}
+
+std::optional<SymbolId> named_type_symbol(const Tables& tables, ModuleId module,
+                                          TypeId type) noexcept {
+    return tables.type_symbols[module.index][type.index];
 }
 
 bool has_type_arguments(const Context& context, ModuleId module, TypeId type) {
@@ -290,15 +295,24 @@ void cache_alias_ends(Context& context) {
 }
 
 std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias) {
-    const auto found = context.tables->alias_ends.find(alias);
-    return found == context.tables->alias_ends.end() ? std::nullopt : found->second;
+    return follow_aliases(*context.tables, alias);
+}
+
+std::optional<AliasEnd> follow_aliases(const Tables& tables, SymbolId alias) {
+    const auto found = tables.alias_ends.find(alias);
+    return found == tables.alias_ends.end() ? std::nullopt : found->second;
 }
 
 std::optional<SymbolId> unaliased(const Context& context, SymbolId type) {
-    if (symbol(context.result, type).kind != SymbolKind::type_alias) {
+    return unaliased(*context.tables, context.result, type);
+}
+
+std::optional<SymbolId> unaliased(const Tables& tables, const Resolution& resolution,
+                                  SymbolId type) {
+    if (symbol(resolution, type).kind != SymbolKind::type_alias) {
         return type;
     }
-    return follow_aliases(context, type).transform([](const AliasEnd& end) { return end.type; });
+    return follow_aliases(tables, type).transform([](const AliasEnd& end) { return end.type; });
 }
 
 std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type) {
@@ -312,6 +326,15 @@ std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type) {
         return std::nullopt;
     }
     return end;
+}
+
+bool names_scalar_type(const Context& context, SymbolId type) {
+    if (numeric_type_of(context, type)) {
+        return true;
+    }
+    const std::optional<SymbolId> end = unaliased(context, type);
+    return end && symbol(context.result, *end).kind == SymbolKind::builtin_type &&
+           symbol(context.result, *end).name == "bool";
 }
 
 }  // namespace nex::names::detail

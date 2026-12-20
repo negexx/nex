@@ -1,0 +1,10 @@
+//! expect: NX0401 line 9
+//! covers: rule.catch-fallback-type
+// Reference: catch with a fallback value (the literal 0 is not the success type, View<u8>).
+
+enum ReadError { empty }
+
+fn read(input: View<u8>) -> View<u8> throws(ReadError) {
+    if input.len == 0 { throw .empty }
+    return read(input[1..]) catch 0
+}

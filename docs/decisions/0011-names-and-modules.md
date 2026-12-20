@@ -4,6 +4,8 @@
 
 This record fixes the decisions that slice 4 took inside the approved [spec](../specs/2026-12-17-slice-4-names-modules.md) and [plan](../plans/2026-12-17-slice-4-names-modules.md), and the behaviour found while building it. It describes the code of the slice at this revision. `nex check` now checks syntax and names. There is no type checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text, and the difference is listed below.
 
+**Later.** The slice 5 spec proposes a ruling for each open question below ([proposed rulings for ADR 0011](../specs/2026-12-18-slice-5-types.md#proposed-rulings-for-adr-0011)), and slice 5 builds that behaviour ([ADR 0012](0012-type-checking.md)), so the code now differs from what this record says about E3, E4a, E4b, the name order and `FnInfo::self_generic`. The status of this record is unchanged.
+
 ## Departures from the spec
 
 Each one is a place where the code does something other than what the approved spec says or implies. The four labelled E3 and E4a to E4c are open questions for the owner. Until the owner rules, the code keeps the behaviour described, and no ruling is assumed. The labels are those of the owner's review.

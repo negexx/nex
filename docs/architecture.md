@@ -1,28 +1,29 @@
 # Nex compiler architecture
 
-**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md), with the part that exists marked as such. [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Three libraries (`nex_support`, `nex_frontend`, `nex_names`) and the `nex` driver are built today.
+**Status** · Planned architecture for [Nex Draft 0.2](../Nex.md), with the part that exists marked as such. [ADR 0002](decisions/0002-cpp23-compiler.md) selects C++23. Four libraries (`nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`) and the `nex` driver are built today.
 
-- **Implemented (slices 2 to 4).** Slice 2: the build, the source map, diagnostics and the `nex check` driver shell. Slice 3: the lexer and the parser, so `nex check` reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). Slice 4: `nex check` takes a file or a package directory, reads its manifest and source files (NX0001 to NX0003, NX0306), parses them, resolves their names in `nex_names` (NX0301 to NX0305) and can print the interface and the dependency graph of the package (`--emit=interface` and `--emit=deps`) ([ADR 0011](decisions/0011-names-and-modules.md), proposed).
-- **Not implemented.** There is no type checker, ownership checker, origin analysis, control-flow graph, lowering, interpreter, native backend or code generation, and no benchmark. `nex check` exits 0 for a program with a type error or an ownership error. Every other stage, target and mode below describes the plan, and the [roadmap](roadmap.md) identifies which slice introduces each one.
+- **Implemented (slices 2 to 5).** Slice 2: the build, the source map, diagnostics and the `nex check` driver shell. Slice 3: the lexer and the parser, so `nex check` reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). Slice 4: `nex check` takes a file or a package directory, reads its manifest and source files (NX0001 to NX0003, NX0306), parses them, resolves their names in `nex_names` (NX0301 to NX0305) and can print the interface and the dependency graph of the package (`--emit=interface` and `--emit=deps`) ([ADR 0011](decisions/0011-names-and-modules.md), proposed). Slice 5: after a resolution with no error, `nex check` types signatures, constants and bodies in `nex_analysis`, evaluates required constants, and checks patterns and result handling (NX0401 to NX0408, NX0501 to NX0504, NX0701 to NX0703). It records the types in side tables for slice 7 ([ADR 0012](decisions/0012-type-checking.md), proposed).
+- **Not implemented.** There is no generic constraint checker, ownership checker, origin analysis, control-flow graph, lowering, interpreter, native backend or code generation, and no benchmark. `nex check` checks nothing inside a generic body that depends on a constraint, so it exits 0 for a program with a constraint error or an ownership error. Every other stage, target and mode below describes the plan, and the [roadmap](roadmap.md) identifies which slice introduces each one.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
 ## Pipeline
 
-### Implemented today (slice 4)
+### Implemented today (slice 5)
 
 ```text
 path → package loading (nex.toml, source files) → source snapshots → tokens → syntax trees
      → name resolution (declarations, imports and cycles, signatures, bodies)
+     → type checking (signatures, constants and bodies, patterns, result handling)
           ├─ diagnostics (text or JSON)
           └─ with no error, --emit=interface or --emit=deps
 ```
 
-`nex check` stops at the first stage that reports an error: reading, then parsing, then names. A check with no error found no syntax error and no name error, and nothing more. Names that need a type (a member of a value of unknown type, for example) are recorded as deferred lookups in `Resolution::deferred` and are not reported ([ADR 0011](decisions/0011-names-and-modules.md)).
+`nex check` stops at the first stage that reports an error: reading, then parsing, then names, then types. A rejected signature stops type checking before any body. A check with no error found no syntax error, no name error and no type error outside what is handed off to slice 6, and nothing more: constraints and ownership are not checked. Names that need a type (a member of a value of unknown type, for example) are recorded by name resolution as deferred lookups in `Resolution::deferred` ([ADR 0011](decisions/0011-names-and-modules.md)). Type checking resolves or reports each, or lists it in `Analysis::handoffs` for slice 6.
 
 ### Planned complete pipeline
 
-None of the stages after name resolution exists yet.
+None of the stages after type checking exists yet.
 
 ```text
 Nex files → source snapshots → tokens → syntax trees → declarations and imports
@@ -39,7 +40,7 @@ Planned example, for slices 8 to 10: the checker exports the fact that `payload`
 
 [ADR 0003](decisions/0003-language-surface.md) sets the call and binding rules. The [language reference](language/reference.md) defines user-facing behavior. The [feature catalogue](language/features.md) separates experiments from the compiler baseline.
 
-The table is the plan for the complete compiler. Of its rows, slice 4 implements the name part of the frontend row, and it prints the declared interface as written (modes and `from` clauses are copied from the source, not checked, inferred or exported as origin summaries). Everything else in the table is not implemented.
+The table is the plan for the complete compiler. Of its rows, slice 4 implements the name part of the frontend row, and it prints the declared interface as written (modes and `from` clauses are copied from the source, not checked, inferred or exported as origin summaries). Slice 5 implements the inference of leading-dot cases in the frontend row, and `const` evaluation, ignored results and contextual literal types in the analysis row. Everything else in the table is not implemented.
 
 | Stage | Required information and checks |
 |---|---|
@@ -60,14 +61,14 @@ For the [checked guarantees and explanation prototype](plans/safety-and-effects.
 
 ## CMake targets and data flow
 
-Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names` and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` and `nex_llvm` are planned and have no directory yet. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
+Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis` and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_ir`, `nex_lower`, `nex_ir_eval` and `nex_llvm` are planned and have no directory yet. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
 
 | Target and location | Direct project dependencies | Input and output |
 |---|---|---|
 | `nex_support` in `compiler/support/` | None | Own UTF-8 snapshots, file IDs, byte ranges, line maps and diagnostics. Render text or versioned JSON |
 | `nex_frontend` in `compiler/frontend/` | `nex_support` | Tokenize one file and parse it into a syntax tree of typed IDs, source ranges and syntax diagnostics (slice 3) |
 | `nex_names` in `compiler/names/` | `nex_frontend`, `nex_support` | Read a manifest from text. Resolve the parsed modules of a package into symbols, the outcome of each name use, deferred lookups, dependency edges and diagnostics (slice 4). Print the interface and the dependency graph. No file system access: the driver finds and reads the files |
-| `nex_analysis` in `compiler/analysis/` | `nex_frontend`, `nex_support` | Check types, constraints and patterns. Build control-flow graphs, track moves and borrows, validate every return and export checked origin summaries |
+| `nex_analysis` in `compiler/analysis/` | `nex_names`, `nex_frontend`, `nex_support` | Check types and patterns, evaluate required constants and check result handling. Return the type tables, the handoffs to slice 6 and diagnostics (slice 5). No file system access. Planned: check constraints, build control-flow graphs, track moves and borrows, validate every return and export checked origin summaries |
 | `nex_ir` in `compiler/ir/` | `nex_support` | Define typed instructions, blocks, target facts and source spans. Verify and print the representation |
 | `nex_lower` in `compiler/lower/` | `nex_analysis`, `nex_ir` | Convert checked bodies into Nex IR with cleanup edges, traps and concrete operations. Later emit reachable generic instances |
 | `nex_ir_eval` in `tests/ir/` | `nex_ir` | Interpret the supported subset in tests, recording results, traps and cleanup events |
@@ -116,6 +117,10 @@ Slice 3 built the tree and the parser. The decisions and the measurements behind
 
 The decisions behind this section (the tree storage and its numbers, the 8-byte spans, rule R, the shared depth counter and the stack margin, the recovery rules, the rescan costs and the diagnostic limit) are recorded in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md), which the maintainer accepted on 16 December 2026.
 
+## Type table and instances
+
+`Analysis::types` (`compiler/analysis/analysis.hpp`) interns types, so equal types have one `TypeRef`. The type arguments of a type are a list (`ListRef`) held in `PersistentArrays` (`persistent_arrays.hpp`): a trie of 16 items a node, whose shape follows from the length, with every node interned. Equal parts of two lists are one node, and two instances that differ in one argument differ in one path. Inference (`generics.cpp`, `substitution.cpp`) keeps what a call binds as such an array and walks declared and actual types by parts, keeping what each part or pair of parts gives. So in the usual case a call costs what it binds and changes, not the length of the instance. There are two exceptions, both quadratic over many calls and in the [backlog](backlog.md). A type that names a parameter twice is matched leaf by leaf. A type that names the parameters in an order far from the declared one, such as the bit-reversed order, can cost all of them on each call. The memos of these walks are hash maps (`flat_map.hpp`) that are only looked up and never walked, so no output depends on the hash. No walk recurses on the depth of its input.
+
 ## Toolchain
 
 | Area | Baseline | When needed |
@@ -131,7 +136,7 @@ The commands below are the build interface. Slice 2 implements the checker build
 
 ### Checker build
 
-From slice 2, the default `NEX_ENABLE_LLVM=OFF` configuration must skip LLVM discovery entirely. Planned: from slice 8, `nex check` performs ownership checking (today it checks syntax and names only). A checker-only driver should explain how to enable native output when asked to build an executable.
+From slice 2, the default `NEX_ENABLE_LLVM=OFF` configuration must skip LLVM discovery entirely. Planned: from slice 8, `nex check` performs ownership checking (today it checks syntax, names and types only). A checker-only driver should explain how to enable native output when asked to build an executable.
 
 ```sh
 cmake --preset clang-cl-debug
@@ -139,7 +144,7 @@ cmake --build --preset clang-cl-debug
 ctest --preset clang-cl-debug
 ```
 
-The presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support`, `nex_frontend`, `nex_names` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
+The presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
 
 On Windows, verify that the active compiler, standard library headers and x64 libraries come from the same MSVC toolset version. If the debug database service fails with C1902, try `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` in a fresh configuration using CMake 3.25 or newer with policy CMP0141 set to NEW.
 
@@ -184,11 +189,11 @@ First emit a checked addition function, run the LLVM verifier, produce a Windows
 
 ## Nex modes and cache boundaries
 
-The table is the plan. The only driver command today is `nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>`, and it runs the first three stages of the check below it: reading, parsing and names. `build`, `run`, `test`, `fmt` and `bench` do not exist, and neither do the `debug`, `release` and `size` modes. Nothing is cached: every run reads and checks the whole package again.
+The table is the plan. The only driver command today is `nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>`, and it runs these stages of the check below it: reading, parsing, names and types. `build`, `run`, `test`, `fmt` and `bench` do not exist, and neither do the `debug`, `release` and `size` modes. Nothing is cached: every run reads and checks the whole package again.
 
 | Mode | Planned work | Today |
 |---|---|---|
-| `check` | Analyze through ownership and report diagnostics. Skip code generation and linking | Reads, parses and resolves names. No type or ownership analysis. `--emit=interface` and `--emit=deps` print the declared interface and the import graph |
+| `check` | Analyze through ownership and report diagnostics. Skip code generation and linking | Reads, parses, resolves names and checks types. No constraint or ownership analysis. `--emit=interface` and `--emit=deps` print the declared interface and the import graph |
 | `debug` | Emit debuggable native code with the specified arithmetic, trap and cleanup behavior | Not implemented |
 | `release` | Optimize under those same semantics. Compare outputs and cleanup events against debug and interpreter results | Not implemented |
 | `size`, later | Optimize for deployment size and report the resulting throughput cost | Not implemented |

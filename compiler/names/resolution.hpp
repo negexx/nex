@@ -1,6 +1,7 @@
 // The result of name resolution, and what slice 5 reads: the symbols, the outcome of every name
 // use, the deferred lookups, the dependency edges and the diagnostics. Every ID is a dense index,
-// never a pointer into storage that grows.
+// never a pointer into storage that grows. The tables of the namespaces stay with the result, and
+// queries.hpp reads them.
 #pragma once
 
 #include "frontend/syntax.hpp"
@@ -9,12 +10,17 @@
 
 #include <compare>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 namespace nex::names {
+
+namespace detail {
+struct Tables;  // context.hpp
+}  // namespace detail
 
 // An index into Package::modules.
 struct ModuleId {
@@ -154,6 +160,8 @@ struct Resolution {
     std::vector<DependencyEdge> edges;      // module order, then source order of the imports
     bool signatures_rejected{};             // stage 6 stopped before the bodies
     std::vector<Diagnostic> diagnostics;    // ordered and limited
+    // Set by resolve and never changed after it, so the copies of a result share it.
+    std::shared_ptr<const detail::Tables> tables;
 };
 
 // The use whose name begins at that offset of the module's file. The uses must be in order, as

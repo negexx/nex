@@ -1,0 +1,341 @@
+// The type checker of slice 5: the types it gives, the tables it records for slice 7 and its
+// diagnostics. Types are interned, so two types are the same exactly when their IDs are equal.
+// The tables are keyed by syntax IDs, and the trees are not changed.
+#pragma once
+
+#include "analysis/persistent_arrays.hpp"
+#include "frontend/diagnostic_list.hpp"
+#include "frontend/syntax.hpp"
+#include "names/package.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <array>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis {
+
+// error: already reported, or not handled yet, and silent from then on. handed_off: left to slice
+// 6. The untyped kinds are those of the initializer of an unannotated constant.
+enum class TypeKind : std::uint8_t {
+    error,
+    handed_off,
+    untyped_integer,
+    untyped_float,
+    void_type,
+    boolean,
+    i8,
+    i16,
+    i32,
+    i64,
+    u8,
+    u16,
+    u32,
+    u64,
+    isize,
+    usize,
+    f32,
+    f64,
+    str,
+    string,
+    view,
+    view_mut,
+    buffer,
+    array,
+    option,
+    result,
+    alloc_error,
+    file,
+    io_error,
+    structure,
+    enumeration,
+    generic_param,
+};
+
+// The most bytes of a type that spell writes before it cuts the text with "...".
+inline constexpr std::size_t kMaxSpelledLength = 200;
+
+// An index into a TypeTable.
+struct TypeRef {
+    std::uint32_t index{};
+
+    friend auto operator<=>(const TypeRef&, const TypeRef&) = default;
+};
+
+// The type arguments of a type: a list in its TypeTable. Equal lists have one handle, and the
+// default is the empty one.
+struct ListRef {
+    std::uint32_t index{};
+
+    friend auto operator<=>(const ListRef&, const ListRef&) = default;
+};
+
+struct TypeData {
+    TypeKind kind{TypeKind::error};
+    ListRef arguments;                      // element; success then error; generic arguments
+    std::optional<std::uint64_t> length;    // array
+    std::optional<names::SymbolId> symbol;  // structure, enumeration, generic_param
+    bool open_length{};                     // array: its length is left to slice 6, and unknown
+
+    friend auto operator<=>(const TypeData&, const TypeData&) = default;
+};
+
+// Whether a type names an array of any length, which only an expected type does: a literal that
+// is indexed or spread is asked for one. hint: arrays and views alone lead to it.
+enum class Openness : std::uint8_t { closed, hint, mixed };
+
+// One node of an argument list: types at height 0, above it the lists that it is made of. A list
+// of up to kFanout types is one node, and lists that are equal in a part share the node of it.
+struct ListNode {
+    std::uint32_t size{};  // the types of the list
+    std::uint8_t height{};
+    std::uint8_t count{};  // the items in use
+    std::array<std::uint32_t, kFanout> items{};
+};
+
+// The type at a place of a node of height 0.
+[[nodiscard]] inline TypeRef value_at(const ListNode& node, std::size_t at) noexcept {
+    return TypeRef{.index = std::span{node.items}[at]};
+}
+
+// The list at a place of a node above height 0.
+[[nodiscard]] inline ListRef child_at(const ListNode& node, std::size_t at) noexcept {
+    return ListRef{.index = std::span{node.items}[at]};
+}
+
+// The interner. Numbers of types and of list nodes are given in the order of their first
+// interning.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
+class TypeTable {
+public:
+    TypeRef intern(TypeData data);
+    // The type of a kind that needs nothing else, such as a scalar or error.
+    TypeRef of(TypeKind kind);
+    // The list of these types. O(arguments).
+    ListRef list(std::span<const TypeRef> arguments);
+    // A node of the shape of like with other items, for a walk that rebuilds a list node by node:
+    // the items are types at height 0, and above it lists of the sizes of those of like.
+    ListRef rebuilt(const ListNode& like, std::span<const std::uint32_t> items);
+
+    // The reference stays valid for as long as the table.
+    [[nodiscard]] const TypeData& get(TypeRef type) const noexcept;
+
+    // The numbers in use are those below it.
+    [[nodiscard]] std::size_t size() const noexcept { return types_.size(); }
+
+    // The list nodes, that of the empty list among them.
+    [[nodiscard]] std::size_t lists() const noexcept { return arguments_.count(); }
+
+    [[nodiscard]] std::size_t arity(TypeRef type) const noexcept;
+    // O(log arity).
+    [[nodiscard]] TypeRef argument(TypeRef type, std::size_t at) const noexcept;
+    // All of them, in O(arity): for declared types, the dump and the tests, never per instance.
+    [[nodiscard]] std::vector<TypeRef> arguments(TypeRef type) const;
+    // For work over many instances: what is kept by ListRef is found once for a shared part.
+    [[nodiscard]] ListNode list_node(ListRef list) const noexcept;
+
+    // Whether the type, or a type of the list, is a generic parameter or holds one. Found when it
+    // is made.
+    [[nodiscard]] bool mentions_generic(TypeRef type) const noexcept {
+        return generic_types_[type.index] != 0;
+    }
+
+    [[nodiscard]] bool mentions_generic(ListRef list) const noexcept {
+        return generic_lists_[list.index] != 0;
+    }
+
+    // Whether the two are one type, where error and handed_off stand for any type at every depth
+    // (D2), and a length that is left to slice 6 may be any. Parts that are equal are not walked,
+    // and the answer for each other pair of list nodes is kept. Iterative.
+    [[nodiscard]] bool compatible(TypeRef left, TypeRef right);
+
+    // Whether a length that is left to slice 6 is in the type, at any depth. Found when the type is
+    // interned.
+    [[nodiscard]] bool has_open_length(TypeRef type) const noexcept {
+        return open_lengths_[type.index] != 0;
+    }
+
+    // type, with each length that it leaves to slice 6 replaced by the one that known has at the
+    // same place, where known has one. known goes with type, so no other part of the two differs
+    // but where one of them is error or handed_off. Where types are joined, each one is then
+    // compared with every length that those before it know, and not only with the first of them.
+    [[nodiscard]] TypeRef with_lengths(TypeRef type, TypeRef known);
+
+    // As with_lengths, and each part of type that is handed_off takes the part of known at the
+    // same place. It is what the values of a join say together, and is the type of nothing.
+    [[nodiscard]] TypeRef filled(TypeRef type, TypeRef known);
+
+    // Whether handed_off is in the type, at any depth. Found when the type is interned.
+    [[nodiscard]] bool has_handed_off(TypeRef type) const noexcept {
+        return handed_off_types_[type.index] != 0;
+    }
+
+    // Whether a type that a literal has when nothing gives it one, i64, u64, f64 or an untyped
+    // kind, is in the type, at any depth. Found when the type is interned.
+    [[nodiscard]] bool has_literal_type(TypeRef type) const noexcept {
+        return literal_types_[type.index] != 0;
+    }
+
+    // Found when the type is interned.
+    [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
+
+    // Whether the type is that of a constant made of literals: an untyped kind, or an array or an
+    // Option of such a type. Found when the type is interned.
+    [[nodiscard]] bool is_untyped(TypeRef type) const noexcept { return untyped_[type.index] != 0; }
+
+    // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
+    // parts spells each of them again, so the whole text can be exponentially long. Iterative.
+    [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
+
+private:
+    // What a part of the first type of a join takes from the second.
+    enum class Takes : std::uint8_t { lengths, handed_off };
+
+    // A pair of types, or of list nodes, that with_lengths or filled has yet to join.
+    struct Lengthening {
+        std::uint32_t type{};
+        std::uint32_t known{};
+        bool list{};
+    };
+
+    // Records what each list node that has been made since the last call holds.
+    void note_lists();
+
+    // What with_lengths or filled gives. Iterative.
+    [[nodiscard]] TypeRef join(TypeRef type, TypeRef known, Takes takes);
+    // That, where nothing under the pair is walked, or was walked already.
+    [[nodiscard]] std::optional<TypeRef> lengthened(TypeRef type, TypeRef known, Takes takes) const;
+    [[nodiscard]] std::optional<ListRef> lengthened(ListRef list, ListRef known, Takes takes) const;
+    // The join of a pair from what is under it; where something under it is not joined yet, that
+    // is added to waiting.
+    void lengthen_type(TypeRef type, TypeRef known, Takes takes, std::vector<Lengthening>& waiting);
+    void lengthen_list(ListRef list, ListRef known, Takes takes, std::vector<Lengthening>& waiting);
+
+    // A deque, so that interning a type invalidates no reference that get has given.
+    std::deque<TypeData> types_;
+    std::map<TypeData, TypeRef> refs_;
+    PersistentArrays arguments_;      // of TypeRef indexes
+    std::vector<Openness> openness_;  // by TypeRef
+    // The flags are bytes: a std::vector<bool> is slow to read in a debug standard library.
+    std::vector<std::uint8_t> untyped_;           // by TypeRef
+    std::vector<std::uint8_t> generic_types_;     // by TypeRef
+    std::vector<std::uint8_t> open_lengths_;      // by TypeRef
+    std::vector<std::uint8_t> handed_off_types_;  // by TypeRef
+    std::vector<std::uint8_t> literal_types_;     // by TypeRef
+    // By list node, that of the empty list first: whether each type in it is closed, and whether
+    // one of them mentions a generic parameter, has a length left to slice 6, holds handed_off or
+    // holds a type of literals.
+    std::vector<std::uint8_t> closed_lists_{1};
+    std::vector<std::uint8_t> generic_lists_{0};
+    std::vector<std::uint8_t> open_length_lists_{0};
+    std::vector<std::uint8_t> handed_off_lists_{0};
+    std::vector<std::uint8_t> literal_lists_{0};
+    std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
+    // Of with_lengths and filled.
+    std::map<std::tuple<TypeRef, TypeRef, Takes>, TypeRef> lengthened_types_;
+    std::map<std::tuple<ListRef, ListRef, Takes>, ListRef> lengthened_lists_;
+};
+
+struct ExprInfo {
+    TypeRef type;
+    std::optional<TypeRef> converted;
+};
+
+enum class TargetKind : std::uint8_t {
+    function,
+    method,
+    builtin_function,
+    builtin_member,
+    conversion,
+    enum_case,
+    field,
+    constant,
+    binding,
+};
+
+struct Target {
+    TargetKind kind{};
+    std::optional<names::SymbolId> symbol;  // none for a built-in member or a conversion
+    std::string_view builtin_member;        // views the built-in table
+    TypeRef type;                           // of a conversion: the target type
+};
+
+struct ParameterSite {
+    FnId fn;
+    std::uint32_t index{};
+
+    friend auto operator<=>(const ParameterSite&, const ParameterSite&) = default;
+};
+
+using BindingSite = std::variant<StmtId, PatternId, ExprId, ParameterSite>;
+
+struct SegmentInfo {
+    std::optional<Target> target;
+    TypeRef type;
+};
+
+// The tables of one module.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
+struct ModuleTypes {
+    std::vector<std::optional<ExprInfo>> expressions;         // by ExprId.index
+    std::vector<std::optional<Target>> targets;               // calls, members, cases, literals
+    std::vector<std::optional<Target>> patterns;              // by PatternId.index: the case named
+    std::map<std::uint32_t, std::vector<SegmentInfo>> paths;  // by ExprId.index of a PathExpr
+    std::map<BindingSite, TypeRef> bindings;
+};
+
+enum class HandoffReason : std::uint8_t {
+    generic_operation,
+    generic_member,
+    generic_impl_member,
+    generic_literal,
+    unfixed_parameter,
+    unchecked_interface,
+    // An array length or a comptime assert that is not evaluated: what it reads is handed off.
+    unevaluated_constant,
+};
+
+struct Handoff {
+    names::ModuleId module;
+    // Of a member or a case that is looked up, its name alone; where the path goes through a type
+    // parameter, from that parameter to the name. Of the rest, what is left open: an expression, a
+    // call or the name of an interface.
+    Span at;
+    HandoffReason reason{};
+};
+
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
+struct Analysis {
+    TypeTable types;
+    std::vector<ModuleTypes> modules;  // parallel to Package::modules
+    std::vector<Handoff> handoffs;     // module order, then offset
+    bool signatures_rejected{};
+    std::vector<Diagnostic> diagnostics;  // ordered and limited
+};
+
+inline constexpr std::uint64_t kMatchWorkLimit = 100'000;
+
+struct Options {
+    std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
+    std::uint64_t match_work_limit{kMatchWorkLimit};
+};
+
+// Types the package. The resolution must be one of this package with no error diagnostic. When a
+// signature is rejected, no body, module constant or comptime assert is checked.
+[[nodiscard]] Analysis analyze(const SourceMap& map, const names::Package& package,
+                               const names::Resolution& resolution, const Options& options = {});
+
+}  // namespace nex::analysis

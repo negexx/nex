@@ -41,6 +41,88 @@ function(nex_add_names_test name)
     gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
 endfunction()
 
+# Checker tests link nex_analysis, which brings in name resolution. Labels as for the front end
+# tests.
+function(nex_add_analysis_test name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE nex_analysis nex_options GTest::gtest_main)
+    gtest_discover_tests(${name} PROPERTIES LABELS "${nex_frontend_test_labels}")
+endfunction()
+
+# The declarations and the exact integers of the checker (slice 5, task 3).
+nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
+nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
+# Operators, conversions, conditions and for ranges (slice 5, task 5).
+nex_add_analysis_test(analysis_operators_test analysis_operators_test.cpp)
+# Structs, enums, members and the deferred lookups (slice 5, task 6).
+nex_add_analysis_test(analysis_aggregates_test analysis_aggregates_test.cpp)
+# The expression engine (slice 5, task 4). A sum and a chain of constants have 100,000 terms: those
+# two tests are slow and the rest run in the quick preset. A test is slow by its name in the filter.
+set(nex_slow_expressions
+    "AnalysisExpressions.ALongChainOfConstantsIsTyped:AnalysisExpressions.ADeepSumIsChecked")
+add_executable(analysis_expressions_test analysis_expressions_test.cpp)
+target_link_libraries(analysis_expressions_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_expressions_test TEST_FILTER "${nex_slow_expressions}"
+    PROPERTIES LABELS slow)
+gtest_discover_tests(analysis_expressions_test TEST_FILTER "-${nex_slow_expressions}")
+# The hash map of the memos of the checker.
+nex_add_analysis_test(flat_map_test flat_map_test.cpp)
+# The arrays that hold type arguments, and the lists of a TypeTable that are made of them.
+nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
+# Generic calls and the handoffs to slice 6 (slice 5, task 7).
+nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
+# Arrays, views and indexing (slice 5, task 8).
+nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
+# match, its patterns and exhaustiveness (slice 5, task 9).
+nex_add_analysis_test(analysis_match_test analysis_match_test.cpp)
+# throws, ?, throw, catch and the return forms (slice 5, task 10).
+nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
+# Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
+# each enclosing loop would run past the timeout.
+add_executable(analysis_handling_test analysis_handling_test.cpp)
+target_link_libraries(analysis_handling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_handling_test PROPERTIES TIMEOUT 60)
+# Calls, prints and operator diagnostics at a large size: quadratic work runs past the timeout. The
+# longest tests take up to about 40 s in a Debug build by clang-cl while other tests and builds run,
+# so 60 s left too little margin and the timeout is 120 s. A Debug build by cl takes twice the time
+# for the same linear work, up to 80 s for a test, so cl has a longer timeout still.
+add_executable(analysis_scaling_test analysis_scaling_test.cpp)
+target_link_libraries(analysis_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+# For <windows.h>, which its peak of memory needs: no min and max macros, and no more than is used.
+if(WIN32)
+    target_compile_definitions(analysis_scaling_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+set(nex_scaling_timeout 120)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    set(nex_scaling_timeout 180)
+endif()
+gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
+# Required constants and compile-time assertions (slice 5, task 12). The tests of large inputs,
+# chains of up to 100,000 constants among them, are slow and the rest run in the quick preset.
+string(CONCAT nex_slow_constants
+    "AnalysisConstants.LongChainsOfConstantsAreEvaluated:"
+    "AnalysisConstants.ALongChainThroughLengthsIsEvaluated:"
+    "AnalysisConstants.ALongConstantExpressionIsEvaluated:"
+    "AnalysisConstants.ALongChainOfMissedNeedsIsChecked:"
+    "AnalysisConstants.ManyDefaultsThatLiteralsLeaveAreCheap:"
+    "AnalysisConstants.AChainOfSpreadConstantsIsChecked")
+add_executable(analysis_constants_test analysis_constants_test.cpp)
+target_link_libraries(analysis_constants_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_constants_test TEST_FILTER "${nex_slow_constants}"
+    PROPERTIES LABELS slow TIMEOUT 60)
+gtest_discover_tests(analysis_constants_test TEST_FILTER "-${nex_slow_constants}"
+    PROPERTIES TIMEOUT 60)
+
+# The closure of the tables, their determinism (slice 5, task 13). The corpus is read as the
+# driver reads it, so it links nex_cli for the package loader.
+nex_add_analysis_test(analysis_closure_test analysis_closure_test.cpp)
+target_link_libraries(analysis_closure_test PRIVATE nex_cli nex_syntax_test_support)
+# Chains of 100,000 declarations, and a chain of 100,000 ifs, so it is slow. It is registered by
+# hand to have a time limit: following a chain again for every element would take far longer.
+add_executable(analysis_depth_test analysis_depth_test.cpp)
+target_link_libraries(analysis_depth_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(analysis_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+
 # Identifiers, module paths and the manifest (slice 4, task 1).
 nex_add_names_test(manifest_test manifest_test.cpp)
 nex_add_names_test(module_path_test module_path_test.cpp)
@@ -294,6 +376,8 @@ nex_add_names_test(names_declared_type_test names_declared_type_test.cpp)
 add_executable(names_declared_type_depth_test names_declared_type_depth_test.cpp)
 target_link_libraries(names_declared_type_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
 gtest_discover_tests(names_declared_type_depth_test PROPERTIES LABELS slow TIMEOUT 300)
+# The read-only lookup interface (slice 5, task 2).
+nex_add_names_test(names_queries_test names_queries_test.cpp)
 # What is retained of repeated diagnostics (slice 4 corrective work, A3). The depth test names a
 # type of 100,000 characters and fails it 100,000 times, so it is slow, and it has a time limit: a
 # message built for each repeat would need gigabytes.

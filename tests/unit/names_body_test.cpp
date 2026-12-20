@@ -22,6 +22,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -178,6 +179,16 @@ TEST(NamesBodies, DuplicateBindingIsRelatedToTheFirstAndStaysOutOfScope) {
             2U);
     }
     EXPECT_EQ(line_of(checked, resolved(checked, use_of(checked, "main", "n", 3))), 2U);
+}
+
+TEST(NamesBodies, AGenericParameterHidesAModuleItemInAnExpression) {
+    const auto checked = check_one("const T: u8 = 0\nfn f<T>(x: T) {\n    print(T)\n}\n");
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 3), DeferReason::generic_type);
+}
+
+TEST(NamesBodies, AParameterHidesAGenericParameterInAnExpression) {
+    const Checked checked = check_one("fn f<T>(T: u8) {\n    print(T)\n}\n");
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "T", 2)).kind, SymbolKind::param);
 }
 
 TEST(NamesBodies, LocalIsInScopeAfterItsInitializer) {
@@ -735,7 +746,7 @@ TEST(NamesBodies, WrongKindIsDeferred) {
                                             "    let m = records\n"
                                             "    let c = Counter()\n"
                                             "    let t = usize\n"
-                                            "    let b = bool(1)\n"
+                                            "    let b = str(1)\n"
                                             "}\n"},
                                    {.path = "records", .text = ""}});
     EXPECT_EQ(reported(checked), Diagnostics{});
@@ -743,7 +754,7 @@ TEST(NamesBodies, WrongKindIsDeferred) {
     EXPECT_EQ(deferred_reason(checked, "main", "records", 1), DeferReason::wrong_kind);
     EXPECT_EQ(deferred_reason(checked, "main", "Counter", 2), DeferReason::wrong_kind);
     EXPECT_EQ(deferred_reason(checked, "main", "usize"), DeferReason::wrong_kind);
-    EXPECT_EQ(deferred_reason(checked, "main", "bool"), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "str"), DeferReason::wrong_kind);
 }
 
 TEST(NamesBodies, NumericConversionResolvesTheType) {
@@ -757,6 +768,20 @@ TEST(NamesBodies, NumericConversionResolvesTheType) {
     EXPECT_EQ(type.kind, SymbolKind::builtin_type);
     EXPECT_EQ(type.name, "usize");
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "Index", 1)).kind, SymbolKind::type_alias);
+}
+
+// bool is a scalar too, so a call of it is the identity conversion, through an alias as well.
+TEST(NamesBodies, BoolConversionResolvesTheType) {
+    const Checked checked = check_one("type Flag = bool\n"
+                                      "fn f(x: bool) {\n"
+                                      "    print(bool(x))\n"
+                                      "    print(Flag(x))\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    const Symbol& type = resolved(checked, use_of(checked, "main", "bool", 2));
+    EXPECT_EQ(type.kind, SymbolKind::builtin_type);
+    EXPECT_EQ(type.name, "bool");
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "Flag", 1)).kind, SymbolKind::type_alias);
 }
 
 TEST(NamesBodies, StructLiteralFields) {
@@ -1034,6 +1059,27 @@ struct Marked {
 }
 
 // The line of the first match of needle in text.
+// The word at each place.
+[[nodiscard]] std::vector<std::string> words_at(std::string_view text,
+                                                std::span<const std::uint32_t> places) {
+    std::vector<std::string> words;
+    words.reserve(places.size());
+    for (const std::uint32_t begin : places) {
+        words.push_back(word_at(text, begin));
+    }
+    return words;
+}
+
+// The words of from that without does not hold, each as often as it is there beyond that, in order.
+[[nodiscard]] std::vector<std::string> left_over(std::vector<std::string> from,
+                                                 std::vector<std::string> without) {
+    std::ranges::sort(from);
+    std::ranges::sort(without);
+    std::vector<std::string> left;
+    std::ranges::set_difference(from, without, std::back_inserter(left));
+    return left;
+}
+
 [[nodiscard]] std::uint64_t line_containing(std::string_view text, std::string_view needle) {
     const std::size_t at = text.find(needle);
     if (at == std::string_view::npos) {
@@ -1124,33 +1170,18 @@ TEST(NamesBodies, EveryUseIsRecordedWhereItIsWritten) {
     EXPECT_EQ(reported(checked),
               Diagnostics{unresolved("main", line_containing(source.text, "only_in_g"))});
     const std::vector<nex::names::NameUse>& uses = checked.resolution.modules.front().uses;
-    const std::vector<std::string> recorded =
-        uses | std::views::transform([&source](const nex::names::NameUse& use) {
-            return word_at(source.text, use.name.begin);
-        }) |
+    const auto places =
+        uses |
+        std::views::transform([](const nex::names::NameUse& use) { return use.name.begin; }) |
         std::ranges::to<std::vector>();
-    const std::vector<std::string> expected = source.uses |
-                                              std::views::transform([&source](std::uint32_t begin) {
-                                                  return word_at(source.text, begin);
-                                              }) |
-                                              std::ranges::to<std::vector>();
+    const std::vector<std::string> recorded = words_at(source.text, places);
+    const std::vector<std::string> expected = words_at(source.text, source.uses);
     // The lists are long, so a gap is also shown by itself.
-    std::vector<std::string> missing;
-    std::vector<std::string> extra;
-    std::vector<std::string> sorted_recorded = recorded;
-    std::vector<std::string> sorted_expected = expected;
-    std::ranges::sort(sorted_recorded);
-    std::ranges::sort(sorted_expected);
-    std::ranges::set_difference(sorted_expected, sorted_recorded, std::back_inserter(missing));
-    std::ranges::set_difference(sorted_recorded, sorted_expected, std::back_inserter(extra));
-    EXPECT_EQ(missing, std::vector<std::string>{});
-    EXPECT_EQ(extra, std::vector<std::string>{});
+    EXPECT_EQ(left_over(expected, recorded), std::vector<std::string>{});
+    EXPECT_EQ(left_over(recorded, expected), std::vector<std::string>{});
     EXPECT_EQ(recorded, expected);
     // The same names at the same places, which the words alone would not tell apart.
-    EXPECT_EQ(uses | std::views::transform([](const nex::names::NameUse& use) {
-                  return use.name.begin;
-              }) | std::ranges::to<std::vector>(),
-              source.uses);
+    EXPECT_EQ(places, source.uses);
     // Binding names do not look anything up, so they are not uses.
     EXPECT_FALSE(has_use(checked, "x", 0));
 }

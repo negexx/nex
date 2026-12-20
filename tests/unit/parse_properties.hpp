@@ -70,7 +70,9 @@ constexpr std::uint64_t kWorkSlack = 64;
 // malformed byte is read, then read by the UTF-8 adapter, then given an error token, up to 3.7 a
 // byte in the fuzz of step 10c. So the fuzz, which feeds any bytes, may spend up to 4 for each byte
 // inside a malformed (`error`) token and 2 for every other byte: still linear, and a quadratic
-// lexer is far above it.
+// lexer is far above it. A quote with no closing quote on its line looks to the end of the line for
+// one, and the lexer then reads those bytes again, so they may cost 4 too (costly_bytes_of). A
+// later quote would have closed it, so a line pays this once.
 constexpr std::uint64_t kScanStepsPerByte = 2;
 constexpr std::uint64_t kScanStepsPerMalformedByte = 4;
 
@@ -212,24 +214,36 @@ inline void check_work(const nex::ParseResult& first, Analysis& analysis) {
     analysis.items = first.tree.items().size();
 }
 
-// The bytes inside the malformed (`error`) tokens of a token list.
-[[nodiscard]] inline std::uint64_t malformed_bytes_of(std::span<const nex::Token> tokens) noexcept {
+// The bytes that may cost kScanStepsPerMalformedByte, each counted once: those inside the malformed
+// (`error`) tokens of the tokens of source, and those on the line of an unclosed quote, which is an
+// error token of the quote alone, from the quote on.
+[[nodiscard]] inline std::uint64_t costly_bytes_of(std::string_view source,
+                                                   std::span<const nex::Token> tokens) noexcept {
     std::uint64_t bytes = 0;
+    std::size_t counted_to = 0;
     for (const nex::Token& token : tokens) {
-        bytes += token.kind == nex::TokenKind::error ? token.end - token.begin : 0U;
+        if (token.kind != nex::TokenKind::error || token.end <= counted_to) {
+            continue;
+        }
+        const std::size_t begin = std::max<std::size_t>(token.begin, counted_to);
+        const bool unclosed_quote = token.end - token.begin == 1 && source[token.begin] == '\'';
+        counted_to = unclosed_quote
+                         ? std::min(source.find_first_of("\r\n", token.begin), source.size())
+                         : token.end;
+        bytes += counted_to - begin;
     }
     return bytes;
 }
 
 // The lexer's own work: scan steps linear in the bytes (the bound per byte class: the strict one
-// for the bytes that are not malformed), bracket operations in the tokens. malformed_bytes is 0 for
-// a text that must have no malformed byte.
+// for the bytes that are not costly), bracket operations in the tokens. costly_bytes is 0 for a
+// text that must have no malformed byte.
 inline void check_lex_work(const nex::LexStats& stats, std::uint64_t bytes,
-                           std::uint64_t malformed_bytes, Analysis& analysis) {
+                           std::uint64_t costly_bytes, Analysis& analysis) {
     analysis.bytes = bytes;
     analysis.scan_steps = stats.bytes_examined;
-    const std::uint64_t bound = (kScanStepsPerByte * (bytes - std::min(bytes, malformed_bytes))) +
-                                (kScanStepsPerMalformedByte * std::min(bytes, malformed_bytes)) +
+    const std::uint64_t bound = (kScanStepsPerByte * (bytes - std::min(bytes, costly_bytes))) +
+                                (kScanStepsPerMalformedByte * std::min(bytes, costly_bytes)) +
                                 kWorkSlack;
     if (stats.bytes_examined > bound) {
         analysis.problems.push_back(
@@ -432,8 +446,10 @@ template <typename ParseOnce>
     check_error_nodes(first, tokens, analysis);
     check_recovery_breaks(fixture.map.text(fixture.id).value(), lexed.stats, analysis);
     check_work(first, analysis);
-    check_lex_work(lexed.stats, fixture.map.text(fixture.id).value().size(),
-                   scan_bound == ScanBound::any_bytes ? malformed_bytes_of(tokens) : 0U, analysis);
+    const std::string_view source = fixture.map.text(fixture.id).value();
+    check_lex_work(lexed.stats, source.size(),
+                   scan_bound == ScanBound::any_bytes ? costly_bytes_of(source, tokens) : 0U,
+                   analysis);
     check_diagnostics(first, analysis);
     check_renders(fixture, first, renderers, analysis);
     return analysis;

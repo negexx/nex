@@ -1,0 +1,283 @@
+// The types of declarations (slice 5 spec, R8, R14 and E4a): written types, signatures, fields and
+// payloads, the containment and alias cycles, and the order and limit of the diagnostics.
+#include "analysis/analysis.hpp"
+#include "analysis_fixture.hpp"
+#include "frontend/syntax.hpp"
+#include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using analysis_fixture::type_check;
+using analysis_fixture::type_errors;
+using analysis_fixture::Typed;
+using names_fixture::Reported;
+using nex::analysis::BindingSite;
+using nex::analysis::ParameterSite;
+using nex::analysis::TypeRef;
+
+// The types of the parameters of the function, in order.
+[[nodiscard]] std::vector<TypeRef> parameters(const Typed& typed, nex::FnId fn,
+                                              std::uint32_t count) {
+    std::vector<TypeRef> types;
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const auto found = typed.analysis.modules.front().bindings.find(
+            BindingSite{ParameterSite{.fn = fn, .index = index}});
+        if (found == typed.analysis.modules.front().bindings.end()) {
+            ADD_FAILURE() << "no binding for parameter " << index;
+            continue;
+        }
+        types.push_back(found->second);
+    }
+    return types;
+}
+
+[[nodiscard]] std::vector<std::string> spelled(const Typed& typed,
+                                               const std::vector<TypeRef>& types) {
+    std::vector<std::string> all;
+    all.reserve(types.size());
+    for (const TypeRef type : types) {
+        all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
+    }
+    return all;
+}
+
+struct Row {
+    std::string_view source;
+    std::uint64_t line{};
+};
+
+// Each source gives one NX0401, on the line of the row.
+void expect_one_nx0401(const std::vector<Row>& rows) {
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.source);
+        EXPECT_EQ(type_errors(std::string{row.source}),
+                  (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = row.line}}));
+    }
+}
+
+void expect_clean(const std::vector<std::string_view>& sources) {
+    for (const std::string_view source : sources) {
+        SCOPED_TRACE(source);
+        EXPECT_EQ(type_errors(std::string{source}), std::vector<Reported>{});
+    }
+}
+
+TEST(AnalysisDeclarations, TheFixtureDeclarationsAreClean) {
+    EXPECT_EQ(analysis_fixture::codes_in_body(analysis_fixture::kDecls, ""),
+              std::vector<std::string>{});
+}
+
+TEST(AnalysisDeclarations, ParametersGetTheirTypes) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "type B = View<u8>\n"
+                                             "struct Point { x: u8 }\n"
+                                             "fn f(a: B, b: Point, c: [u8; 3]) {}\n"}});
+    EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 3)),
+              (std::vector<std::string>{"View<u8>", "Point", "[u8; 3]"}));
+}
+
+TEST(AnalysisDeclarations, TheWrittenTypesAreSpelledAsTheReferenceWritesThem) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "import std.fs.{File, IoError}\n"
+                  "struct Pair<T> { a: T }\n"
+                  "fn f<T>(a: T, b: Pair<Buffer<String>>, c: ViewMut<f32>,\n"
+                  "        d: Result<void, AllocError>, e: Option<[[str; 2]; 3]>, g: File,\n"
+                  "        h: IoError, i: isize) {}\n"}});
+    EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 8)),
+              (std::vector<std::string>{"T", "Pair<Buffer<String>>", "ViewMut<f32>",
+                                        "Result<void, AllocError>", "Option<[[str; 2]; 3]>", "File",
+                                        "IoError", "isize"}));
+}
+
+TEST(AnalysisDeclarations, TheSameTypeIsInternedOnce) {
+    const Typed typed =
+        type_check({{.path = "main", .text = "fn f(a: View<u8>, b: View<u8>) {}\n"}});
+    const std::vector<TypeRef> types = parameters(typed, nex::FnId{.index = 0}, 2);
+    ASSERT_EQ(types.size(), 2U);
+    EXPECT_EQ(types[0], types[1]);
+}
+
+TEST(AnalysisDeclarations, ALiteralLengthInAnyRadix) {
+    const Typed typed =
+        type_check({{.path = "main", .text = "fn f(a: [u8; 0x10], b: [u8; 0b1_0000]) {}\n"}});
+    EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 2)),
+              (std::vector<std::string>{"[u8; 16]", "[u8; 16]"}));
+}
+
+TEST(AnalysisDeclarations, ALiteralLengthThatDoesNotFitUsizeIsNX0403) {
+    EXPECT_EQ(type_errors("fn f(a: [u8; 18446744073709551616]) {}\n"),
+              (std::vector<Reported>{{.code = "NX0403", .module = "main", .line = 1}}));
+    expect_clean({"fn f(a: [u8; 18446744073709551615]) {}"});
+}
+
+TEST(AnalysisDeclarations, AWrongNumberOfTypeArgumentsIsNX0401) {
+    expect_one_nx0401({
+        {.source = "fn f(a: Result<u8>) {}", .line = 1},
+        {.source = "fn f(a: View) {}", .line = 1},
+        {.source = "fn f(a: u8<bool>) {}", .line = 1},
+        {.source = "fn f(a: Option<u8, u8>) {}", .line = 1},
+        {.source = "type B = View", .line = 1},
+        {.source = "struct Pair<T> { a: T }\nfn f(a: Pair) {}", .line = 2},
+        {.source = "struct Pair<T> { a: T }\nfn f(a: Pair<u8, u8>) {}", .line = 2},
+        {.source = "type B = u8\nfn f(a: B<u8>) {}", .line = 2},
+        {.source = "fn f<T>(a: T<u8>) {}", .line = 1},
+    });
+    expect_clean({
+        "fn f(a: View<u8>) {}",
+        "struct Pair<T> { a: T }\nfn f(a: Pair<u8>) {}",
+        "fn f(a: Result<void, AllocError>) {}",
+    });
+}
+
+TEST(AnalysisDeclarations, EveryDeclaredTypeIsChecked) {
+    expect_one_nx0401({
+        {.source = "fn f() -> View { return 0 }", .line = 1},
+        {.source = "fn f() throws(Option) {}", .line = 1},
+        {.source = "struct S { a: View }", .line = 1},
+        {.source = "enum F { a(Buffer) }", .line = 1},
+        {.source = "struct S {\n    fn get(a: View) {}\n}", .line = 2},
+        {.source = "interface I {\n    fn a(x: Result<u8>)\n}", .line = 2},
+        {.source = "interface I {\n    fn a() -> View\n}", .line = 2},
+        {.source = "interface I { fn a() }\nimpl I for View {\n    fn a() {}\n}", .line = 2},
+        {.source = "const c: View = 1", .line = 1},
+    });
+}
+
+TEST(AnalysisDeclarations, AnInterfaceIsNoValueType) {
+    EXPECT_EQ(type_errors("interface I { fn a() }\nfn f(x: I) {}\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));
+    expect_one_nx0401({
+        {.source = "interface I { fn a() }\ntype J = I\nfn f(x: J) {}", .line = 2},
+        {.source = "interface I { fn a() }\nfn f(x: View<I>) {}", .line = 2},
+    });
+}
+
+TEST(AnalysisDeclarations, AStructThatContainsItselfIsReportedOnce) {
+    EXPECT_EQ(type_errors("struct A { b: B }\nstruct B { a: A }\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
+    expect_one_nx0401({
+        {.source = "struct C { x: Option<C> }", .line = 1},
+        {.source = "struct A { xs: [A; 2] }", .line = 1},
+        {.source = "struct A { n: u8, r: Result<u8, A> }", .line = 1},
+        {.source = "struct A {\n    n: u8,\n    a: A,\n}", .line = 3},
+        {.source = "enum L {\n    nil,\n    cons(u8, L),\n}", .line = 3},
+        {.source = "struct A { b: B }\nenum B { some(A) }", .line = 1},
+        {.source = "type R = [S; 1]\nstruct S { x: R }", .line = 2},
+        {.source = "struct A<T> { x: Option<A<T>> }", .line = 1},
+        {.source = "struct B { u: u8 }\nstruct A { b: B, c: C }\nstruct C { a: A }", .line = 2},
+        {.source = "struct A { a: A, b: B }\nstruct B { a: A }", .line = 1},
+        // Through a generic struct or enum that holds its parameter by value.
+        {.source = "struct Box<T> { v: T }\nstruct A { b: Box<A> }", .line = 2},
+        {.source = "enum M<T> { some(T) }\nstruct A { m: M<A> }", .line = 2},
+        {.source = "struct W<T> { v: Box<T> }\nstruct Box<T> { v: [T; 1] }\nstruct A { w: W<A> }",
+         .line = 3},
+        {.source = "struct Second<T, U> { u: U }\nstruct A { p: Second<u8, A> }", .line = 2},
+    });
+    expect_clean({
+        "struct D { xs: Buffer<D> }",
+        "struct G { xs: View<G> }",
+        "struct H { xs: ViewMut<H> }",
+        "struct Pair<T> { a: u8 }\nstruct A { p: Pair<A> }",
+        "struct Box<T> { v: T }\nstruct A { b: Box<Buffer<A>> }",
+        "struct Second<T, U> { u: U }\nstruct A { p: Second<A, u8> }",
+        "struct Ref<T> { v: View<T> }\nstruct Box<T> { v: T }\nstruct A { b: Box<Ref<A>> }",
+    });
+}
+
+TEST(AnalysisDeclarations, AnAliasCycleIsReportedOnce) {
+    EXPECT_EQ(type_errors("type A = B\ntype B = [A; 1]\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
+    expect_one_nx0401({
+        {.source = "type A = A", .line = 1},
+        {.source = "type A = View<A>", .line = 1},
+        {.source = "type C = D\ntype D = C\nfn f(x: C) {}", .line = 1},
+        {.source = "type E = F\ntype F = Option<F>\nstruct S { e: E }", .line = 2},
+    });
+}
+
+TEST(AnalysisDeclarations, ARejectedSignatureStopsBodies) {
+    const Typed typed = type_check(
+        {{.path = "main", .text = "struct C { x: Option<C> }\nfn f() {\n    let x = 5\n}\n"}});
+    EXPECT_TRUE(typed.analysis.signatures_rejected);
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
+}
+
+TEST(AnalysisDeclarations, OnlyASignaturePlaceRejectsTheSignatures) {
+    const Typed typed = type_check({{.path = "main", .text = "const c: View = 1\n"}});
+    EXPECT_FALSE(typed.analysis.signatures_rejected);
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 1U);
+}
+
+TEST(AnalysisDeclarations, DiagnosticsAreInModuleOrder) {
+    const Typed typed = type_check({{.path = "b", .text = "fn f(a: View) {}\n"},
+                                    {.path = "a", .text = "\nfn f(a: Option) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "a", .line = 2},
+                                     {.code = "NX0401", .module = "b", .line = 1}}));
+}
+
+TEST(AnalysisDeclarations, AnIdOfAnotherModuleIsNotTheIdThatAFunctionTakes) {
+    const Typed typed =
+        type_check({{.path = "users",
+                     .text = "pub struct UserId { pub value: u64 }\n"
+                             "pub fn find(id: UserId) -> u64 { return id.value }\n"},
+                    {.path = "orders", .text = "pub struct OrderId { pub value: u64 }\n"},
+                    {.path = "main",
+                     .text = "import users.{UserId, find}\n"
+                             "import orders.{OrderId}\n"
+                             "fn lookup() -> u64 {\n"
+                             "    _ = find(UserId { value: 1 })\n"
+                             "    return find(OrderId { value: 7 })\n"
+                             "}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 5}}));
+}
+
+TEST(AnalysisDeclarations, ALiteralPastU8IsNX0403WhereverAU8IsExpected) {
+    for (const std::string_view statement :
+         {"let x: u8 = 300", "take(300)", "let x = S { a: 300 }", "return 300"}) {
+        SCOPED_TRACE(statement);
+        EXPECT_EQ(type_errors(std::format("struct S {{ a: u8 }}\n"
+                                          "fn take(a: u8) {{}}\n"
+                                          "fn f() -> u8 {{\n"
+                                          "    {}\n"
+                                          "    return 255\n"
+                                          "}}\n",
+                                          statement)),
+                  (std::vector<Reported>{{.code = "NX0403", .module = "main", .line = 4}}));
+    }
+}
+
+TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "fn f(\n"
+                                             "    a: View,\n"
+                                             "    b: View,\n"
+                                             "    c: View,\n"
+                                             "    d: View,\n"
+                                             "    e: View,\n"
+                                             ") {}\n"}},
+                                   {.max_diagnostics = 3});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2},
+                                     {.code = "NX0401", .module = "main", .line = 3},
+                                     {.code = "NX0401", .module = "main", .line = 4},
+                                     {.code = "NX0105", .module = "main", .line = 5}}));
+    ASSERT_EQ(typed.analysis.diagnostics.size(), 4U);
+    EXPECT_EQ(typed.analysis.diagnostics.back().severity, nex::Severity::note);
+    EXPECT_EQ(typed.analysis.diagnostics.back().message, "2 further errors were not reported");
+    EXPECT_TRUE(typed.analysis.signatures_rejected);
+}
+
+}  // namespace

@@ -28,9 +28,11 @@ row.7 Changing a generic body in another module, two revisions that both pass an
 
 # Further rules of docs/language/reference.md
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
+rule.catch-block A catch block that throws converts an error, and the owned success is used once
 rule.catch-fallback expr catch fallback with static data as the fallback
 rule.catch-fallback-keeps-owner A catch fallback that views an owner keeps it borrowed, so consuming the owner while the result is live is rejected
 rule.catch-local-fallback A catch fallback that is a view of a local makes the result a local view, so returning it is rejected
+rule.catch-fallback-type A catch fallback that does not have the success type is rejected
 rule.comptime-assert A comptime assert is checked at compile time, a false condition is rejected
 rule.comptime-assert-message A second argument to comptime assert is a syntax error
 rule.conditions A condition must be bool, no integer truthiness
@@ -91,7 +93,10 @@ rule.result-error-holds-view The E of an explicit Result in a signature cannot h
 rule.result-error-holds-view-local The E of an explicit Result in a local annotation cannot hold a view
 rule.result-moved-by-question r? moves the whole Result, so a second r? is a use after move
 rule.result-question-moves-binding let file = r? moves a take Result binding and is accepted
+rule.result-every-path A result that one path drops is rejected
+rule.result-member A member of a Result is rejected
 rule.return-forms A path with no value in a function that needs one is rejected
+rule.self-containment A struct that holds itself by value is rejected
 rule.shadowing An inner block may shadow an outer name
 rule.static-data A view of static data can be returned on any path
 rule.struct-literals A struct literal must name every field that has no default
