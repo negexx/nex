@@ -57,6 +57,10 @@ struct ExprFrame {
     Site use{Site::read};
     // The ViewMut that parentheses around the expression are converted to.
     std::optional<TypeRef> formed = std::nullopt;
+    // A bare binding that parentheses around the expression hold is viewed, indexed or read where
+    // it is, and not moved: the expression is the base of a member, an index or a range, or it is
+    // converted to a view.
+    bool in_place{};
 };
 
 // An expression that is branched on: &&, || and ! only choose the targets.

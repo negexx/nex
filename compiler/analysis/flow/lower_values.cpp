@@ -343,13 +343,17 @@ void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
 void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
     const std::optional<TypeRef> formed = view_mut_of(frame);
     if (frame.step == 0) {
+        // A binding that is converted to a view is borrowed, as without the parentheses.
+        const bool in_place = frame.in_place || info(frame.expr).converted.has_value();
         work_.emplace_back(
             ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1, .formed = frame.formed});
         work_.emplace_back(ExprFrame{
             .expr = paren.inner,
-            .site = is_bare_binding(paren.inner) ? std::optional{Site::transfer} : std::nullopt,
+            .site = !in_place && is_bare_binding(paren.inner) ? std::optional{Site::transfer}
+                                                              : std::nullopt,
             .use = use_of(frame),
             .formed = formed,
+            .in_place = in_place,
         });
         return;
     }
@@ -408,7 +412,8 @@ void Lowerer::expression(const ExprFrame& frame, const Member& member) {
         // A length is only read, whatever is done with it.
         work_.emplace_back(ExprFrame{.expr = member.base,
                                      .site = std::nullopt,
-                                     .use = is_length ? Site::read : use_of(frame)});
+                                     .use = is_length ? Site::read : use_of(frame),
+                                     .in_place = true});
         return;
     }
     Value base = pop();

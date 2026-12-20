@@ -80,7 +80,7 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
         if (subscript.lower) {
             work_.emplace_back(ExprFrame{.expr = *subscript.lower, .site = Site::read});
         }
-        work_.emplace_back(ExprFrame{.expr = index.base, .site = base});
+        work_.emplace_back(ExprFrame{.expr = index.base, .site = base, .in_place = true});
         return;
     }
     // Popped last first. What is missing is then made in the order written.

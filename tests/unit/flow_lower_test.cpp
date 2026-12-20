@@ -12,6 +12,7 @@
 
 namespace {
 
+using flow_fixture::block_lines;
 using flow_fixture::Lowered;
 using flow_fixture::printed;
 using flow_fixture::trace;
@@ -717,6 +718,62 @@ TEST(FlowLower, DiscardsAndParentheses) {
                                   "c6:\n"
                                   "  end-scope e\n"
                                   "  jump c5\n");
+}
+
+// The reference: a parenthesized expression passes its position through, and forming a view, an
+// index, a range and a member read are uses that do not move a binding. So parentheses around an
+// owner change none of them: the owner is viewed, indexed or read where it is, and no temporary
+// takes its place.
+TEST(FlowLower, ParenthesesAroundAnOwnerDoNotMoveItWhereItIsOnlyViewedIndexedOrRead) {
+    using Lines = std::vector<std::string>;
+    const Lowered made = lowered_main("struct S {\n"
+                                      "    a: u8\n"
+                                      "}\n"
+                                      "fn see(v: View<u8>) {}\n"
+                                      "fn fill(edit w: ViewMut<u8>) {}\n"
+                                      "fn returned(take x: Buffer<u8>) -> View<u8> {\n"
+                                      "    return (x)\n"
+                                      "}\n"
+                                      "fn passed(x: Buffer<u8>) { see((x)) }\n"
+                                      "fn filled(edit x: Buffer<u8>) { fill((x)) }\n"
+                                      "fn bound(x: Buffer<u8>) {\n"
+                                      "    let v: View<u8> = (x)\n"
+                                      "}\n"
+                                      "fn nested(x: Buffer<u8>) {\n"
+                                      "    let v: View<u8> = ((x))\n"
+                                      "}\n"
+                                      "fn ranged(x: Buffer<u8>) {\n"
+                                      "    let v: View<u8> = (x)[1..]\n"
+                                      "}\n"
+                                      "fn length(x: Buffer<u8>) -> usize => (x).len\n"
+                                      "fn element(x: Buffer<u8>) -> u8 => (x)[0]\n"
+                                      "fn set(edit s: S) { (s).a = 1 }\n"
+                                      "fn set_element(edit x: Buffer<u8>) { (x)[0] = 1 }\n");
+    const auto first_block = [&made](std::string_view name) {
+        return block_lines(printed(made, name)).at("b0");
+    };
+    EXPECT_EQ(first_block("returned"),
+              (Lines{"begin x", "%1: View<u8> = view read x", "init $ret = %1", "jump c2"}));
+    EXPECT_EQ(first_block("passed"),
+              (Lines{"%1: View<u8> = view read x", "call main.see(%1)", "jump c1"}));
+    EXPECT_EQ(first_block("filled"),
+              (Lines{"%1: ViewMut<u8> = view edit x", "call main.fill(%1)", "jump c1"}));
+    EXPECT_EQ(first_block("bound"),
+              (Lines{"begin v", "%1: View<u8> = view read x", "init v = %1", "jump c2"}));
+    EXPECT_EQ(first_block("nested"), first_block("bound"));
+    EXPECT_EQ(first_block("ranged"),
+              (Lines{"begin v", "%1: Buffer<u8> = borrow read x", "%2: usize = const 1",
+                     "%3: usize = len %1", "check-range %2, %3, %3",
+                     "%4: View<u8> = subview %1[%2..%3]", "init v = %4", "jump c2"}));
+    EXPECT_EQ(first_block("length"), (Lines{"%1: Buffer<u8> = borrow read x", "%2: usize = len %1",
+                                            "init $ret = %2", "jump c1"}));
+    EXPECT_EQ(first_block("element"),
+              (Lines{"%1: Buffer<u8> = borrow read x", "%2: usize = const 0", "%3: usize = len %1",
+                     "check-index %2, %3", "%4: u8 = copy %1[%2]", "init $ret = %4", "jump c1"}));
+    EXPECT_EQ(first_block("set"), (Lines{"%1: u8 = const 1", "store s.a = %1", "jump c1"}));
+    EXPECT_EQ(first_block("set_element"),
+              (Lines{"%1: Buffer<u8> = borrow edit x", "%2: usize = const 0", "%3: usize = len %1",
+                     "check-index %2, %3", "%4: u8 = const 1", "store %1[%2] = %4", "jump c1"}));
 }
 
 TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {
