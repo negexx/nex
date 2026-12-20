@@ -2,14 +2,18 @@
 // work A3): a missing name is reported once for each module and place, at its first mention in
 // source order, so the repeats are not formatted or kept. The first tests bound what is retained,
 // and not the time or the memory of the process.
+#include "frontend/parser.hpp"
+#include "frontend/syntax_codes.hpp"
 #include "names/name_codes.hpp"
 #include "names/resolution.hpp"
 #include "names_diagnostic_work.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -186,6 +190,27 @@ void expect_no_message_for_each_item(const std::string& path, std::size_t items)
     EXPECT_EQ(checked.resolution.diagnostics.size(), items > 3 ? 4U : items);
     EXPECT_EQ(checked.resolution.diagnostics.front().message,
               std::format("module `{}` has no item `missing0`", path));
+}
+
+// What a parse of the text reports under the limit.
+[[nodiscard]] std::vector<nex::Diagnostic> parser_reports(std::string_view text,
+                                                          std::size_t limit) {
+    nex::SourceMap map;
+    const auto file = map.add("src/main.nex", std::string{text});
+    if (file) {
+        if (auto parsed = nex::parse(map, *file, limit)) {
+            return std::move(parsed->diagnostics);
+        }
+    }
+    ADD_FAILURE() << "the parse gave no result";
+    return {};
+}
+
+// What a resolution of the text reports under the limit.
+[[nodiscard]] std::vector<nex::Diagnostic> resolver_reports(std::string_view text,
+                                                            std::size_t limit) {
+    Checked checked = check({{.path = "main", .text = std::string{text}}}, false, limit);
+    return std::move(checked.resolution.diagnostics);
 }
 
 }  // namespace
@@ -377,5 +402,35 @@ TEST(NamesDiagnostics, MissingItemsOfAModuleWithALongPathKeepNoMessageEach) {
     }
     for (const std::size_t items : {1U, 50U, 300U}) {
         expect_no_message_for_each_item(path, items);
+    }
+}
+
+// The parser and the resolver each write their own NX0105 note (the front end ships no formatter to
+// share), so both are compared with one text.
+TEST(NamesDiagnostics, TheNoteOfTheResolverIsTheNoteOfTheParser) {
+    // Three errors of each kind: a limit of 2 leaves one out, a limit of 1 leaves two.
+    constexpr std::string_view kSyntax{"fn f( { }\nfn g( { }\nfn h( { }\n"};
+    constexpr std::string_view kNames{"fn f() {\n    a()\n    b()\n    c()\n}\n"};
+
+    struct Case {
+        std::size_t limit{};
+        std::string_view message;
+    };
+
+    constexpr std::array kCases{
+        Case{.limit = 2, .message = "1 further error was not reported"},
+        Case{.limit = 1, .message = "2 further errors were not reported"},
+    };
+    for (const auto& [limit, message] : kCases) {
+        for (const std::vector<nex::Diagnostic>& reports :
+             {parser_reports(kSyntax, limit), resolver_reports(kNames, limit)}) {
+            ASSERT_EQ(reports.size(), limit + 1);
+            const nex::Diagnostic& note = reports.back();
+            EXPECT_EQ(note.code.text(), nex::kErrorsNotReported.text()) << limit;
+            EXPECT_EQ(note.severity, nex::Severity::note) << limit;
+            EXPECT_EQ(note.message, message) << limit;
+            EXPECT_TRUE(note.related.empty()) << limit;
+            EXPECT_EQ(note.help, std::nullopt) << limit;
+        }
     }
 }
