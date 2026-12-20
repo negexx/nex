@@ -203,7 +203,8 @@ events_of(const nex::analysis::flow::Instruction& instruction, std::string_view 
 // The events of the path that the outcomes choose: true takes on_true or on_match. One string per
 // event: "call main.f", "write x" (init or store, the place as printed), "consume %4" (each
 // consumed temporary, after the event of its instruction), "end x", "fail-test". It stops at
-// return or unreachable and fails the test when it runs out of outcomes at a branch.
+// return or unreachable and fails the test when it runs out of outcomes at a branch, or has
+// outcomes left where it stops.
 [[nodiscard]] inline std::vector<std::string> trace(const Lowered& lowered, std::string_view name,
                                                     std::vector<bool> outcomes) {
     namespace flow = nex::analysis::flow;
@@ -235,6 +236,9 @@ events_of(const nex::analysis::flow::Instruction& instruction, std::string_view 
         if (jump != nullptr) {
             at = jump->target.index;
         } else if (branch == nullptr && test == nullptr) {
+            if (taken != outcomes.size()) {
+                ADD_FAILURE() << outcomes.size() - taken << " outcomes left over at " << labels[at];
+            }
             return events;
         } else if (taken == outcomes.size()) {
             ADD_FAILURE() << "no outcome for the branch of " << labels[at];

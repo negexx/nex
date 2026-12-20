@@ -178,7 +178,7 @@ TempId Lowerer::temporary(TypeRef type, Span span, TempKind kind) {
     return made;
 }
 
-TempId Lowerer::constant(std::variant<Span, names::SymbolId, bool> value, TypeRef type, Span span) {
+TempId Lowerer::constant(decltype(Const::value) value, TypeRef type, Span span) {
     const TempId result = temporary(type, span);
     builder_.emit(Const{.result = result, .value = value}, span);
     return result;
@@ -341,9 +341,8 @@ void Lowerer::expression(const ExprFrame& frame, const Unary& unary) {
 }
 
 void Lowerer::expression(const ExprFrame& frame, const Binary& binary) {
-    // These two branch, and are not lowered.
-    if (binary.op == BinaryOp::logical_and || binary.op == BinaryOp::logical_or) {
-        values_.emplace_back();
+    if (is_short_circuit(binary.op)) {
+        fork_value(frame, binary);
         return;
     }
     if (frame.step == 0) {

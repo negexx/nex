@@ -38,11 +38,13 @@ struct ExprFrame {
     std::uint32_t step{};
 };
 
+// An expression that is branched on: &&, || and ! only choose the targets.
 struct CondFrame {
     ExprId expr;
     BlockId on_true;
     BlockId on_false;
     std::uint32_t step{};
+    BlockId rest{};  // where the right operand of && and || is lowered
 };
 
 struct StmtFrame {
@@ -62,7 +64,44 @@ struct PatternFrame {
     std::uint32_t step{};
 };
 
-using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternFrame>;
+// A && or || whose value is used, once its condition is lowered: the two ways write the join local.
+struct JoinFrame {
+    ExprId expr;
+    std::optional<Site> site;
+    LocalId join;
+    BlockId on_true;
+    BlockId on_false;
+    BlockId joined;
+};
+
+struct IfFrame {
+    StmtId stmt;
+    BlockId then_block;
+    std::optional<BlockId> else_block;
+    BlockId join;
+    std::uint32_t step{};
+};
+
+struct ForFrame {
+    StmtId stmt;
+    std::uint32_t step{};
+    LocalId counter{};
+    std::optional<LocalId> binding{};
+    BlockId head{};
+    BlockId exit{};
+};
+
+using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternFrame, JoinFrame,
+                           IfFrame, ForFrame>;
+
+[[nodiscard]] constexpr bool is_short_circuit(BinaryOp op) noexcept {
+    return op == BinaryOp::logical_and || op == BinaryOp::logical_or;
+}
+
+// The closing brace of a block.
+[[nodiscard]] constexpr Span end_of(Span block) noexcept {
+    return {.file = block.file, .begin = block.end - 1, .end = block.end};
+}
 
 // Builds the graphs of one package, one body at a time. The arguments must outlive it and the
 // graphs, which view the source map and the resolution. The analysis is one of the package with no
@@ -99,8 +138,7 @@ private:
     // ----- Statements (lower.cpp) -----
     void step(const BlockFrame& frame);
     void step(const StmtFrame& frame);
-    // No construct that is lowered pushes one of these.
-    void step(const CondFrame& frame);
+    // No construct that is lowered pushes this one.
     void step(const PatternFrame& frame);
     void statement(const StmtFrame& frame, const Binding& binding);
     void statement(const StmtFrame& frame, const ConstStmt& constant);
@@ -109,6 +147,22 @@ private:
     void statement(const StmtFrame& frame, const Return& statement);
     void statement(const StmtFrame& frame, const BlockStmt& block);
     void statement(const StmtFrame& frame, const ComptimeAssert& assertion);
+
+    // ----- Control flow (lower_control.cpp) -----
+    void step(const CondFrame& frame);
+    void step(const JoinFrame& frame);
+    void step(const IfFrame& frame);
+    void step(const ForFrame& frame);
+    void statement(const StmtFrame& frame, const If& branch);
+    void statement(const StmtFrame& frame, const For& loop);
+    // Opens the region of a && or || and lowers its operands into the targets of the frame.
+    void fork(const CondFrame& frame, const Binary& binary);
+    // The same where the value is used.
+    void fork_value(const ExprFrame& frame, const Binary& binary);
+    // Ends the current block on the condition.
+    void branch_on(std::optional<TempId> condition, BlockId on_true, BlockId on_false, Span span);
+    void start_loop(const ForFrame& frame);
+    void finish_loop(const ForFrame& frame);
 
     // A statement that is not lowered emits nothing.
     template <class Node> void statement(const StmtFrame& /*frame*/, const Node& /*node*/) {}
@@ -166,8 +220,7 @@ private:
     [[nodiscard]] TempId read(Access access, Place place, TypeRef type, Span span);
     // A new temporary, begun here where it is owned.
     [[nodiscard]] TempId temporary(TypeRef type, Span span, TempKind kind = TempKind::value);
-    [[nodiscard]] TempId constant(std::variant<Span, names::SymbolId, bool> value, TypeRef type,
-                                  Span span);
+    [[nodiscard]] TempId constant(decltype(Const::value) value, TypeRef type, Span span);
     void depend(DependencyKind kind, names::SymbolId symbol);
 
     // ----- What the tables and the tree say -----
@@ -188,6 +241,7 @@ private:
     std::reference_wrapper<const Analysis> analysis_;
     names::Queries queries_;
     Modes modes_;
+    TypeRef boolean_{};  // of what a loop compares
 
     // Of the graph in hand.
     names::ModuleId module_{};
@@ -200,6 +254,7 @@ private:
     std::optional<LocalId> self_{};
     std::optional<StmtId> body_{};  // the block whose end is the end of the body
     bool throws_{};
+    bool succeeds_empty_{};             // it throws, and its success is void
     std::set<names::SymbolId> used_{};  // the symbols of graph_.dependencies
 };
 

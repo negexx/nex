@@ -1,5 +1,5 @@
 // The graphs of a package, the frame of a body and the statements. The expressions are in
-// lower_values.cpp.
+// lower_values.cpp, and the conditions, if and for in lower_control.cpp.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/builder.hpp"
 #include "analysis/flow/flow.hpp"
@@ -39,9 +39,13 @@ namespace {
     std::unreachable();
 }
 
-// The closing brace of a block.
-[[nodiscard]] constexpr Span end_of(Span block) noexcept {
-    return {.file = block.file, .begin = block.end - 1, .end = block.end};
+// The checker interns bool before it types a body, and the table is const here.
+[[nodiscard]] TypeRef boolean_in(const TypeTable& types) noexcept {
+    std::uint32_t index = 0;
+    while (index < types.size() && types.get({.index = index}).kind != TypeKind::boolean) {
+        ++index;
+    }
+    return {.index = index};
 }
 
 }  // namespace
@@ -49,7 +53,8 @@ namespace {
 Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const names::Resolution& resolution, const Analysis& analysis)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
-      queries_{map, package, resolution}, modes_{map, package, resolution, analysis} {}
+      queries_{map, package, resolution}, modes_{map, package, resolution, analysis},
+      boolean_{boolean_in(analysis.types)} {}
 
 Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver) {
     start(GraphKind::function, module, fn);
@@ -63,10 +68,13 @@ Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver>
         add_self(signature, *receiver, name);
     }
     add_parameters(signature, fn);
+    const TypeTable& types = analysis_.get().types;
     const TypeRef returned = analysis_.get().returned.at(signature.symbol);
-    if (analysis_.get().types.get(returned).kind != TypeKind::void_type) {
+    if (types.get(returned).kind != TypeKind::void_type) {
         graph_.result = builder_.local({.kind = LocalKind::result, .type = returned, .span = name});
     }
+    succeeds_empty_ = throws_ && types.get(returned).kind == TypeKind::result &&
+                      types.get(types.argument(returned, 0)).kind == TypeKind::void_type;
 
     const auto* block = std::get_if<StmtId>(&declared.body);
     const Span body = block != nullptr ? tree().span(tree().stmt(*block).span)
@@ -123,6 +131,7 @@ void Lowerer::start(GraphKind kind, names::ModuleId module, GraphSite site) {
     self_.reset();
     body_.reset();
     throws_ = false;
+    succeeds_empty_ = false;
     used_.clear();
 }
 
@@ -171,7 +180,7 @@ void Lowerer::expression_body(ExprId value) {
 
 void Lowerer::leave_body(std::optional<TempId> value, Span span) {
     // A success of void has no value, and is written all the same.
-    if (graph_.result && (value || throws_)) {
+    if (graph_.result && (value || succeeds_empty_)) {
         builder_.emit(
             Init{.local = *graph_.result, .value = value, .wrap = throws_ ? Wrap::ok : Wrap::none},
             span);
@@ -193,8 +202,12 @@ void Lowerer::step(const BlockFrame& frame) {
     if (frame.next == 0) {
         scopes_.emplace_back();
     }
-    // Nothing follows a statement that left the body.
-    if (frame.next < statements.size() && builder_.current()) {
+    if (frame.next < statements.size()) {
+        // What follows a statement that left cannot run, and is lowered all the same.
+        if (!builder_.current()) {
+            builder_.switch_to(
+                builder_.new_block(tree().span(tree().stmt(statements[frame.next]).span)));
+        }
         work_.emplace_back(BlockFrame{.block = frame.block, .next = frame.next + 1});
         work_.emplace_back(StmtFrame{.stmt = statements[frame.next]});
         return;
@@ -217,8 +230,6 @@ void Lowerer::step(const StmtFrame& frame) {
     std::visit([this, &frame](const auto& node) { statement(frame, node); },
                tree().stmt(frame.stmt).data);
 }
-
-void Lowerer::step(const CondFrame& /*frame*/) {}
 
 void Lowerer::step(const PatternFrame& /*frame*/) {}
 

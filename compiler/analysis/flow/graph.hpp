@@ -96,10 +96,10 @@ struct Read {
     Place place{};
 };
 
-// A literal by its source span, a named constant, or a synthesized bool.
+// A literal by its source span, a named constant, or a synthesized bool or integer.
 struct Const {
     TempId result{};
-    std::variant<Span, names::SymbolId, bool> value{};
+    std::variant<Span, names::SymbolId, bool, std::uint64_t> value{};
 };
 
 // A view of an array literal of literals, which has no owner.

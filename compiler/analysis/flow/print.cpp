@@ -315,8 +315,10 @@ private:
             // A local const is a local of its body, and no member of the module.
             const names::Symbol& named = names::symbol(resolution_.get(), *id);
             value = named.kind == names::SymbolKind::constant ? qualified(*id) : named.name;
+        } else if (const auto* truth = std::get_if<bool>(&made.value)) {
+            value = std::format("{}", *truth);
         } else {
-            value = std::format("{}", std::get<bool>(made.value));
+            value = std::format("{}", std::get<std::uint64_t>(made.value));
         }
         return std::format("{}const {}", defines(made.result), value);
     }
