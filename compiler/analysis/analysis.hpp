@@ -144,6 +144,9 @@ public:
     [[nodiscard]] TypeRef argument(TypeRef type, std::size_t at) const noexcept;
     // All of them, in O(arity): for declared types, the dump and the tests, never per instance.
     [[nodiscard]] std::vector<TypeRef> arguments(TypeRef type) const;
+    // The first `at` types of the list and the rest. O(1) where one of the two is empty, else
+    // O(size).
+    [[nodiscard]] std::pair<ListRef, ListRef> split(ListRef of, std::size_t at);
     // For work over many instances: what is kept by ListRef is found once for a shared part.
     [[nodiscard]] ListNode list_node(ListRef list) const noexcept;
 
@@ -210,6 +213,9 @@ private:
         std::uint32_t known{};
         bool list{};
     };
+
+    // The types of a list, in O(size).
+    [[nodiscard]] std::vector<TypeRef> elements(ListRef of) const;
 
     // Records what each list node that has been made since the last call holds.
     void note_lists();
@@ -287,6 +293,16 @@ struct SegmentInfo {
     TypeRef type;
 };
 
+// The type arguments of one use of a generic declaration (spec, What slice 7 sees).
+struct GenericUse {
+    names::SymbolId declaration;  // a function, method, struct, enum, or an interface method
+                                  // called through a constraint
+    ListRef type_arguments;  // of the struct or enum that declares the method or case, or of the
+                             // struct or enum itself; through a constraint, the one receiver type;
+                             // empty for a function
+    ListRef arguments;       // the declaration's own, in the order of its <...>
+};
+
 // The tables of one module.
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct ModuleTypes {
@@ -295,6 +311,10 @@ struct ModuleTypes {
     std::vector<std::optional<Target>> patterns;              // by PatternId.index: the case named
     std::map<std::uint32_t, std::vector<SegmentInfo>> paths;  // by ExprId.index of a PathExpr
     std::map<BindingSite, TypeRef> bindings;
+    // By ExprId.index: a call, a struct literal, a case.
+    std::map<std::uint32_t, GenericUse> generic_uses;
+    // By TypeId.index: a written type of a generic struct or enum, aliases included.
+    std::map<std::uint32_t, GenericUse> generic_types;
 };
 
 enum class HandoffReason : std::uint8_t {

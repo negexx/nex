@@ -99,7 +99,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
             .targets = std::vector<std::optional<Target>>(parsed.tree.expr_count()),
             .patterns = std::vector<std::optional<Target>>(parsed.tree.pattern_count()),
             .paths = {},
-            .bindings = {}});
+            .bindings = {},
+            .generic_uses = {},
+            .generic_types = {}});
         context.declared.written.emplace_back(parsed.tree.type_count());
     }
     context.declared.symbols.resize(resolution.symbols.size());

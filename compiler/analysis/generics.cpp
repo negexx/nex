@@ -100,17 +100,20 @@ Walker::generic_signature(names::SymbolId function) {
 
     GenericSignature& signature = at->second.emplace();
     signature.symbol = function;
+    std::vector<TypeRef> by_position;
     std::vector<std::pair<TypeRef, std::uint32_t>> declared_at;
+    by_position.reserve(count);
     declared_at.reserve(count);
     for (std::uint32_t index = 0; index < count; ++index) {
-        declared_at.emplace_back(context.result.types.intern(TypeData{
-                                     .kind = TypeKind::generic_param,
-                                     .arguments = {},
-                                     .length = {},
-                                     .symbol = context.queries.declared(
-                                         *named.module, SymbolKind::generic_param, *fn, index)}),
-                                 index);
+        by_position.push_back(context.result.types.intern(
+            TypeData{.kind = TypeKind::generic_param,
+                     .arguments = {},
+                     .length = {},
+                     .symbol = context.queries.declared(*named.module, SymbolKind::generic_param,
+                                                        *fn, index)}));
+        declared_at.emplace_back(by_position.back(), index);
     }
+    signature.declared = context.result.types.list(by_position);
     std::ranges::sort(declared_at);
     for (const auto& [parameter, index] : declared_at) {
         signature.own.push_back(parameter);
@@ -570,11 +573,22 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
         agree_arguments(callee, signature, arguments);
     }
     set_type(work.expr, generic_result(inference, callee.result));
+    record_use(work.expr, inference);
     if (tally(inference.state).fixed < signature.own.size()) {
         hand_off(span_of(work.expr), HandoffReason::unfixed_parameter);
     }
     calls_.pop_back();
     inferences_.pop_back();
+}
+
+// What nothing fixes is handed off.
+void Walker::record_use(ExprId at, const Inference& inference) {
+    const GenericSignature& signature = inference.signature;
+    const ListRef all = substitute(inference, signature.declared, Unbound::handed_off);
+    const auto [type_arguments, arguments] = type_table().split(all, signature.owner_count);
+    tables().generic_uses.insert_or_assign(at.index, GenericUse{.declaration = signature.symbol,
+                                                                .type_arguments = type_arguments,
+                                                                .arguments = arguments});
 }
 
 // The arguments of parameters that are declared with one type are of one type, unless views of

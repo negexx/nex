@@ -550,10 +550,12 @@ void Walker::forget(std::span<const NeedNode> members) {
         found.expressions[expr.index].reset();
         found.targets[expr.index].reset();
         found.paths.erase(expr.index);
+        found.generic_uses.erase(expr.index);
         sources_[module.index][expr.index] = {};
     }
     for (const auto& [module, type] : context.written.types) {
         context.declared.written[module.index][type.index].reset();
+        context.result.modules[module.index].generic_types.erase(type.index);
     }
     for (const SymbolId field : context.written.defaults) {
         evaluator_.forget(field);

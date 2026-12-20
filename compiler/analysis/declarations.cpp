@@ -210,6 +210,19 @@ array_length(Context& context, ModuleId module, ExprId length, Placement placeme
                                  .open_length = !length});
 }
 
+// Records the type arguments of a written type that is a generic struct or enum, or an alias of
+// one.
+void record_written(Context& context, ModuleId module, TypeId written, TypeRef type) {
+    const TypeData& data = context.result.types.get(type);
+    const bool nominal = data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
+    if (!nominal || !data.symbol || data.arguments == ListRef{}) {
+        return;
+    }
+    context.result.modules[module.index].generic_types.insert_or_assign(
+        written.index,
+        GenericUse{.declaration = *data.symbol, .type_arguments = data.arguments, .arguments = {}});
+}
+
 // ----- Declarations -----
 
 // Visits every declaration of the package, under its attributes, in diagnostic order.
@@ -765,6 +778,7 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
             result = array_type(context, module, *array, placement);
         }
         typed[step.type.index] = result;
+        record_written(context, module, step.type, result);
         context.written.types.emplace_back(module, step.type);
     }
     return typed[type.index].value_or(context.result.types.of(TypeKind::error));

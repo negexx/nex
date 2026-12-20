@@ -360,12 +360,19 @@ std::optional<std::uint32_t> Walker::substitute_list(const Substitution& by, con
 }
 
 TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound) {
+    return TypeRef{.index = substitute_part(from, part_of(type), unbound)};
+}
+
+ListRef Walker::substitute(const Inference& from, ListRef list, Unbound unbound) {
+    return ListRef{.index = substitute_part(from, part_of(list), unbound)};
+}
+
+std::uint32_t Walker::substitute_part(const Inference& from, Part part, Unbound unbound) {
     const GenericSignature& signature = from.signature;
     const Substitution by{
         .from = from, .unbound = unbound, .none = bindings_.filled(signature.own.size(), 0)};
     const BoundPart root{
-        .part = part_of(type),
-        .bound = bindings_.restrict(from.state, mentions(signature, part_of(type)).positions)};
+        .part = part, .bound = bindings_.restrict(from.state, mentions(signature, part).positions)};
     std::vector<BoundPart> stack{root};
     while (!stack.empty()) {
         const BoundPart item = stack.back();
@@ -380,7 +387,7 @@ TypeRef Walker::substitute(const Inference& from, TypeRef type, Unbound unbound)
             stack.pop_back();
         }
     }
-    return TypeRef{.index = known_substitution(by, root).value_or(type.index)};
+    return known_substitution(by, root).value_or(part.index);
 }
 
 }  // namespace nex::analysis::detail

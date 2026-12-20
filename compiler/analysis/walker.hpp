@@ -252,6 +252,10 @@ struct GenericSignature {
     std::vector<TypeRef> own;  // the generic_param types that it declares, sorted
     // By own: its place in the <...> of the declaration, which is its position in a state.
     std::vector<std::uint32_t> index;
+    // The parameters by position: first the owner_count of the struct or enum that declares it,
+    // then its own.
+    std::uint32_t owner_count{};
+    ListRef declared;
     std::vector<bool> generic;       // by parameter: its type mentions one of them
     std::vector<TypeRef> in_result;  // those that the result mentions
     // For each of in_result, the positions of the parameters that mention it: each set once.
@@ -851,6 +855,10 @@ private:
     // The type with what is bound in the place of each parameter. A part is rebuilt once for what
     // is bound of the parameters that it mentions. Iterative.
     [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
+    // The same for each type of a list.
+    [[nodiscard]] ListRef substitute(const Inference& from, ListRef list, Unbound unbound);
+    // substitute() of a type or a list: the index of what is made.
+    [[nodiscard]] std::uint32_t substitute_part(const Inference& from, Part part, Unbound unbound);
     [[nodiscard]] bool is_parameter(Part part) const noexcept;
     // The part under one whose bindings are bound, with what of them it mentions. A parameter
     // reads them as they are.
@@ -884,6 +892,8 @@ private:
                          std::span<const ExprId> arguments);
     void finish_generic_call(const ExprWork& work, const Call& call);
     [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared);
+    // Records the type arguments that the use at the expression has, in ModuleTypes::generic_uses.
+    void record_use(ExprId at, const Inference& inference);
 
     // Members, cases and struct literals (aggregates.cpp).
     void expression(const ExprWork& work, const Member& access);
