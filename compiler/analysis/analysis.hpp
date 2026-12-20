@@ -184,6 +184,10 @@ public:
     // what a use has given an expression that was typed before that was known.
     [[nodiscard]] TypeRef solved(TypeRef type, TypeRef known);
 
+    // Each part of type that is handed_off made error, the rest as it is: what a use that fixes
+    // nothing there gives. Iterative.
+    [[nodiscard]] TypeRef closed(TypeRef type);
+
     // Whether handed_off is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_handed_off(TypeRef type) const noexcept {
         return handed_off_types_[type.index] != 0;
@@ -208,7 +212,7 @@ public:
 
 private:
     // What a part of the first type of a join takes from the second.
-    enum class Takes : std::uint8_t { lengths, handed_off, solved };
+    enum class Takes : std::uint8_t { lengths, handed_off, solved, closed };
 
     // A pair of types, or of list nodes, that with_lengths or filled has yet to join.
     struct Lengthening {
@@ -248,6 +252,7 @@ private:
     std::vector<std::uint8_t> generic_lists_{0};
     std::vector<std::uint8_t> open_length_lists_{0};
     std::vector<std::uint8_t> handed_off_lists_{0};
+    TypeRef error_;  // that of closed, interned by its first call
     std::vector<std::uint8_t> literal_lists_{0};
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
     // Of with_lengths and filled.

@@ -237,12 +237,15 @@ bool TypeTable::compatible(TypeRef left, TypeRef right) {
 
 std::optional<TypeRef> TypeTable::lengthened(TypeRef type, TypeRef known, Takes takes) const {
     const bool fills = takes != Takes::lengths && has_handed_off(type);
-    if ((!has_open_length(type) && !fills) || type == known) {
+    if (takes == Takes::closed ? !fills : (!has_open_length(type) && !fills) || type == known) {
         return type;
     }
     const TypeData& data = get(type);
     const TypeData& other = get(known);
     if (fills && data.kind == TypeKind::handed_off) {
+        if (takes == Takes::closed) {
+            return error_;
+        }
         return other.kind == TypeKind::error && takes != Takes::solved ? type : known;
     }
     // Where one of them is error or handed_off, or a view is formed, there is nothing to take.
@@ -255,7 +258,8 @@ std::optional<TypeRef> TypeTable::lengthened(TypeRef type, TypeRef known, Takes 
 
 std::optional<ListRef> TypeTable::lengthened(ListRef list, ListRef known, Takes takes) const {
     const bool fills = takes != Takes::lengths && handed_off_lists_[list.index] != 0;
-    if ((open_length_lists_[list.index] == 0 && !fills) || list == known) {
+    if (takes == Takes::closed ? !fills
+                               : (open_length_lists_[list.index] == 0 && !fills) || list == known) {
         return list;
     }
     const auto found = lengthened_lists_.find({list, known, takes});
@@ -322,6 +326,12 @@ TypeRef TypeTable::filled(TypeRef type, TypeRef known) {
 }
 
 TypeRef TypeTable::solved(TypeRef type, TypeRef known) { return join(type, known, Takes::solved); }
+
+// The type is its own known one: the walk then takes nothing from it, and only closes.
+TypeRef TypeTable::closed(TypeRef type) {
+    error_ = of(TypeKind::error);
+    return join(type, type, Takes::closed);
+}
 
 TypeRef TypeTable::join(TypeRef type, TypeRef known, Takes takes) {
     if (const std::optional<TypeRef> found = lengthened(type, known, takes)) {

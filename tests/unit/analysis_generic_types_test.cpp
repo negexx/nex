@@ -514,16 +514,193 @@ TEST(AnalysisGenericTypes, ADeferredValueFixesNothingAndIsNotReported) {
               std::vector<Reported>{});
 }
 
-// Whether the type of an expression holds handed_off.
-[[nodiscard]] bool holds_handed_off(const Typed& typed) {
+// The records that hold handed_off, each as the table and the place in it.
+[[nodiscard]] std::vector<std::string> open_records(const Typed& typed) {
+    const TypeTable& types = typed.analysis.types;
+    std::vector<std::string> open;
+    const auto type = [&](TypeRef found, std::string_view table, std::uint32_t at) {
+        if (types.has_handed_off(found)) {
+            open.push_back(std::format("{} {}", table, at));
+        }
+    };
+    const auto list = [&](ListRef found, std::string_view table, std::uint32_t at) {
+        for (const TypeRef each : elements(types, found)) {
+            type(each, table, at);
+        }
+    };
     for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
-        for (const auto& info : module.expressions) {
-            if (info && typed.analysis.types.has_handed_off(info->type)) {
-                return true;
+        for (std::uint32_t at = 0; at < module.expressions.size(); ++at) {
+            if (const auto& info = module.expressions[at]) {
+                type(info->type, "expression", at);
+                type(info->converted.value_or(info->type), "converted", at);
+            }
+        }
+        for (const auto& [at, segments] : module.paths) {
+            for (const nex::analysis::SegmentInfo& segment : segments) {
+                type(segment.type, "path", at);
+            }
+        }
+        for (const auto& [site, bound] : module.bindings) {
+            type(bound, "binding", 0);
+        }
+        for (const auto* table : {&module.generic_uses, &module.generic_types}) {
+            for (const auto& [at, use] : *table) {
+                list(use.type_arguments, "use", at);
+                list(use.arguments, "use", at);
             }
         }
     }
-    return false;
+    return open;
+}
+
+// Programs in which a value is typed before the type that it has in a use is solved.
+constexpr std::string_view kSolved{
+    "enum E { a, b }\n"
+    "struct Pair<T, S> { t: T, s: S }\n"
+    "struct Box<T> { v: T }\n"
+    "enum Two<T> { one(T), none }\n"
+    "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(a) }\n"
+    "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {}\n"
+    "fn arrs<T>(take a: [T; 1], take b: Pair<T, u8>) {}\n"
+    "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {}\n"
+    "fn twos<T>(take a: Two<T>, take b: Pair<T, u8>) {}\n"
+    "fn tri<T>(take a: Option<T>, take b: Pair<T, u8>) -> T { return tri(a, b) }\n"
+    "fn want(take t: Two<bool>) {}\n"
+    "fn some<T>(take a: Option<T>) {}\n"
+    "fn keep<T>(take a: Option<T>, take b: Option<T>) {}\n"
+    "fn none_of<U>() -> Option<U> { return .none }\n"
+    "fn id<T>(take a: T) -> T { return a }\n"
+    "fn res<U>(take u: U) -> Result<U, E> { return .ok(u) }\n"
+    "fn low<U>() -> Option<U> throws(E) { return .none }\n"
+    "fn vs<T>(v: View<Option<T>>, take b: Pair<T, u8>) {}\n"};
+
+[[nodiscard]] Typed solved(std::string_view functions) {
+    return type_check({{.path = "main", .text = std::format("{}{}", kSolved, functions)}});
+}
+
+// The codes of the statements, in a function that has a u8 x, a bool b and an Option<u8> o. No
+// table holds handed_off after, wrong as the statements may be.
+[[nodiscard]] std::vector<std::string> solved_codes(std::string_view statements) {
+    const Typed typed =
+        solved(std::format("fn f(x: u8, b: bool, o: Option<u8>) {{\n    {}\n}}\n", statements));
+    EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+    std::vector<std::string> codes;
+    for (const Reported& each : reported(typed)) {
+        codes.push_back(each.code);
+    }
+    return codes;
+}
+
+TEST(AnalysisGenericTypes, ACaseTypedBeforeItsTypeIsSolvedIsStillChecked) {
+    using Codes = std::vector<std::string>;
+    for (const auto& [statements, codes] : std::vector<std::pair<std::string_view, Codes>>{
+             {"opts(.some(.zzz), mk(E.b))", {"NX0301"}},
+             {"opts(.some(.none), mk(x))", {"NX0405"}},
+             {"arrs([.zzz], mk(x))", {"NX0405"}},
+             {"boxes(Box { v: .zzz }, mk(x))", {"NX0405"}},
+             {"opts(.some(.zzz(1, true)), mk(x))", {"NX0405"}},
+             {"let r = tri(.some(.nope), mk(E.a))", {"NX0301"}},
+             {"opts(.some(.one(true)), mk(Two.one(x)))", {"NX0401"}},
+             {"twos(.one(true), mk(x))", {"NX0401"}},
+             {"twos(.one(x), mk(E.a))", {"NX0401"}},
+             // A call that nothing fixes, under a type that the mistake leaves unsolved.
+             {"opts(.some([.one(x), (low() catch Two.none)][0]), mk(Two.one(x)))", {"NX0401"}},
+             {"opts(.some(.b), mk(E.a))", {}},
+             {"arrs([.a], mk(E.b))", {}},
+             {"twos(.one(.a), mk(E.b))", {}},
+             {"opts(.some(.one(x)), mk(Two.one(x)))", {}},
+             {"boxes(Box { v: .b }, mk(E.a))", {}}}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(solved_codes(statements), codes);
+    }
+}
+
+// A literal or an operator that is typed before its type is solved takes it after.
+TEST(AnalysisGenericTypes, AValueTypedBeforeItsTypeIsSolvedIsCheckedAgainstIt) {
+    using Codes = std::vector<std::string>;
+    for (const auto& [statements, codes] : std::vector<std::pair<std::string_view, Codes>>{
+             {"keep(.some(1), .some(b))", {"NX0401"}},
+             {"keep(.some(1 + 2), .some(b))", {"NX0404"}},
+             {"keep(.some(-x), .some(b))", {"NX0404"}},
+             {"keep(.some(-(1 + 2)), .some(x))", {"NX0404"}},
+             {"keep(.some(-1), .some(x))", {"NX0403"}},
+             {"keep(.some(match o { .some(v) => 1, .none => 2 }), .some(b))", {"NX0401", "NX0401"}},
+             {"keep(.some([1][0]), .some(b))", {"NX0401"}},
+             {"keep(.some([1][0]), .some(x))", {}},
+             {"keep(.some(1 + 2), .none)", {"NX0405"}},
+             {"keep(.some(match o { .some(v) => 1, .none => 2 }), .some(x))", {}}}) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(solved_codes(statements), codes);
+    }
+}
+
+TEST(AnalysisGenericTypes, APartThatOneValueLeavesOpenIsSolvedByAnother) {
+    for (const std::string_view statements :
+         {"keep(.some(Two.none), .some(Two.one(x)))", "keep(.some(Two.none), .some(.one(x)))",
+          "keep(.some(id(Two.none)), .some(Two.one(x)))", "keep(res(.some(.a))?, .some(E.a))"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed =
+            solved(std::format("fn h(x: u8) throws(E) {{\n    {}\n}}\n", statements));
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+    }
+    EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nwant(r)"),
+              std::vector<std::string>{"NX0401"});
+    EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nlet s: Two<u8> = r"),
+              std::vector<std::string>{});
+    EXPECT_EQ(solved_codes("_ = tri(.some(Two.none), mk(Two.none))"),
+              std::vector<std::string>{"NX0405"});
+}
+
+TEST(AnalysisGenericTypes, NoRecordedTableHoldsHandedOffForASolvedUse) {
+    for (const std::string_view statements :
+         {"opts(none_of(), mk(x))", "opts((none_of()), mk(x))",
+          "opts(match o { .some(v) => none_of(), .none => .none }, mk(x))",
+          "opts(match o { .some(v) => .none, .none => .some(x) }, mk(x))", "twos(Two.none, mk(x))",
+          "opts(Option.none, mk(x))", "opts(Option.some(.a), mk(E.a))",
+          "opts(low() catch .none, mk(x))", "opts(low() catch Option.none, mk(x))",
+          "opts(.some([.none][0]), mk(Option.some(x)))", "vs([.none], mk(x))",
+          "let r = tri(.some(Two.none), mk(Two.one(x)))", "keep(.some(1 + 2), .some(x))",
+          "keep(.some(1), .some(2 - x))"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed =
+            solved(std::format("fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", statements));
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+    }
+    const Typed typed = solved("fn h(x: u8) throws(E) {\n    opts(low()?, mk(x))\n}\n");
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+}
+
+// The view that an argument forms stays recorded when its values take their types afterwards.
+TEST(AnalysisGenericTypes, AFilledViewArgumentKeepsItsConversion) {
+    for (const std::string_view statements :
+         {"vs([Option.some(x)], mk(x))", "vs([.none], mk(x))", "vs([Option.none], mk(x))"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed = solved(std::format("fn f(x: u8) {{\n    {}\n}}\n", statements));
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+        std::vector<std::string> views;
+        for (const auto& info : typed.analysis.modules.front().expressions) {
+            if (info && info->converted) {
+                views.push_back(
+                    typed.analysis.types.spell(*info->converted, typed.checked.resolution));
+            }
+        }
+        EXPECT_EQ(views, std::vector<std::string>{"View<Option<u8>>"});
+    }
+}
+
+// A value that is handed off as it is typed, such as a member of a type parameter, fixes nothing
+// for any use, however deep it is in the argument.
+TEST(AnalysisGenericTypes, AValueThatIsHandedOffInsideAnArgumentIsNotReported) {
+    for (const std::string_view statements :
+         {"some(.some(u.zzz))", "keep(.some(u.zzz), .none)", "keep(.none, .some(u.zzz))",
+          "some(Option.some(.some(u.zzz)))"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed = solved(std::format("fn h<U>(u: U) {{\n    {}\n}}\n", statements));
+        EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    }
 }
 
 constexpr std::string_view kPick{"fn pick<T>(take a: T, take b: T) -> T { return a }\n"
@@ -548,7 +725,7 @@ TEST(AnalysisGenericTypes, NoRecordedTypeHoldsHandedOff) {
                          .text = std::format("{}fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", kPick,
                                              statements)}});
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        EXPECT_FALSE(holds_handed_off(typed));
+        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
     }
 }
 

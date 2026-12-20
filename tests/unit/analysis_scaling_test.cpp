@@ -955,4 +955,43 @@ TEST(AnalysisScaling, AFormThatIsNoConstantInEachOfALongChainToAnOpenValue) {
               (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = kSize + 5}}));
 }
 
+// Text that is count of open, then the middle, then count of close.
+[[nodiscard]] std::string nested(std::string_view open, std::string_view middle,
+                                 std::string_view close, std::size_t count) {
+    std::string text;
+    for (std::size_t at = 0; at < count; ++at) {
+        text += open;
+    }
+    text += middle;
+    for (std::size_t at = 0; at < count; ++at) {
+        text += close;
+    }
+    return text;
+}
+
+// A use inside a use that waits for it, and a case inside a case that cannot be named yet, are
+// each finished once: a depth of them around many values costs what the values do.
+TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
+    constexpr std::size_t kDepth = 200;
+    std::string values{".some(x)"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        values += ", .none";
+    }
+    const std::string program =
+        std::format("struct Box<T> {{ v: T }}\n"
+                    "struct Pair<T, S> {{ t: T, s: S }}\n"
+                    "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
+                    "fn id<T>(take a: Box<T>) -> Box<T> {{ return a }}\n"
+                    "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {{}}\n"
+                    "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {{}}\n"
+                    "fn f(x: u8, big: [Option<u8>; {}], deep: {}) {{\n"
+                    "    boxes({}, mk(big))\n"
+                    "    opts({}, mk(deep))\n"
+                    "}}\n",
+                    kSize, nested("Option<", "u8", ">", kDepth - 1),
+                    nested("id(", std::format("Box {{ v: [{}] }}", values), ")", kDepth),
+                    nested(".some(", "x", ")", kDepth));
+    EXPECT_EQ(type_errors(program), std::vector<Reported>{});
+}
+
 }  // namespace

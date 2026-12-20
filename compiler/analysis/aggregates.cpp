@@ -340,6 +340,9 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
         report(kPrivateName, name, std::format("`{}` is private", text));
         return std::unexpected{of(TypeKind::error)};
     }
+    if (awaits_inference(*expected, *found)) {
+        return generic_case(*found);
+    }
     return case_of(*expected, *found, given);
 }
 
@@ -348,6 +351,34 @@ TypeRef Walker::deferred_case(Span name) {
         hand_off(name, HandoffReason::generic_operation);
     }
     return of(TypeKind::handed_off);
+}
+
+// Inside a generic use, a case that is handed off is one that the use has not solved: the fill
+// types it again with what it solves.
+void Walker::note_unnamed(ExprId expr, TypeRef type) {
+    if (!inferences_.empty() && kind_of(type) == TypeKind::handed_off) {
+        unnamed_.insert(expr.index);
+    }
+}
+
+// A case of a generic enum inside a generic use, where the expected type does not have all its
+// arguments solved: its own are inferred, so that its values fix what they can.
+bool Walker::awaits_inference(TypeRef expected, SymbolId name) const {
+    const Context& context = context_;
+    return !inferences_.empty() && type_table().has_handed_off(expected) &&
+           names::symbol(context.resolution, name).module.has_value();
+}
+
+CaseUse Walker::generic_case(SymbolId name) {
+    Context& context = context_;
+    const names::Symbol& named = names::symbol(context.resolution, name);
+    const std::optional<TypeRef> own =
+        named.parent ? declared_type(context, *named.parent) : std::nullopt;
+    return CaseUse{.symbol = name,
+                   .type = own.value_or(of(TypeKind::error)),
+                   .payload = payload_types(context_, name),
+                   .wraps = false,
+                   .generic = generic_signature(name)};
 }
 
 // The type arguments come from an alias before the case, else from the expected type, else, for
@@ -366,7 +397,8 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
     std::optional<TypeRef> known;
     if (before && names::symbol(context.resolution, *before).kind == SymbolKind::type_alias) {
         known = declared_type(context, *before);
-    } else if (expected && owner_of(*expected) == named.parent) {
+    } else if (expected && owner_of(*expected) == named.parent &&
+               !awaits_inference(*expected, name)) {
         known = expected;
     } else if (own && type_table().arity(*own) == 0) {
         known = own;
@@ -384,12 +416,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
         return std::unexpected{of(TypeKind::error)};
     }
     if (named.module) {
-        // A generic enum with no type arguments to take.
-        return CaseUse{.symbol = name,
-                       .type = own.value_or(of(TypeKind::error)),
-                       .payload = payload_types(context_, name),
-                       .wraps = false,
-                       .generic = generic_signature(name)};
+        return generic_case(name);  // a generic enum with no type arguments to take
     }
     if (wanted == TypeKind::handed_off) {
         return std::unexpected{deferred_case(at)};
@@ -423,6 +450,7 @@ void Walker::case_value(const ExprWork& work, const std::expected<CaseUse, TypeR
     const ExprId expr = work.expr;
     if (!use) {
         set_type(expr, use.error());
+        note_unnamed(expr, use.error());
         return;
     }
     tables().targets[expr.index] = Target{

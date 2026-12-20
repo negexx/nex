@@ -134,7 +134,20 @@ struct SourcesWork {
     std::vector<ExprRef> stack;  // what is left to look at
 };
 
-using Work = std::variant<ExprWork, StmtWork, SourcesWork, LengthWork>;
+// Checks a case that was typed again with the type that its use has solved, and fills its parts.
+// With no expression, what no fill has reached in a generic use is finished as deferred.
+struct FillWork {
+    std::optional<ExprId> expr;
+    TypeRef target;
+    ViewSite site{ViewSite::none};
+    // The reports before the case was typed again, or before the generic use; with the latter, the
+    // handoffs and the expressions recorded before it.
+    std::size_t reports{};
+    std::size_t handoffs{};
+    std::size_t records{};
+};
+
+using Work = std::variant<ExprWork, StmtWork, SourcesWork, LengthWork, FillWork>;
 
 // An operator between two operands: a binary expression, or a compound assignment.
 struct Operation {
@@ -423,6 +436,11 @@ struct Inference {
     // where one of them is unfixed. The state is left as sparse as the arguments made it, so that
     // what a list costs does not grow.
     Unbound unbound{};
+    // The reports, handoffs and recorded expressions before the arguments were typed.
+    std::size_t reports{};
+    std::size_t handoffs{};
+    std::size_t records{};
+    bool handed{};  // typing the arguments handed something off
 };
 
 // Which side of a call a type is matched for: an argument against its parameter, or the expected
@@ -480,6 +498,25 @@ struct FoundMember {
     Target target;
     TypeRef type;
     bool method{};
+};
+
+// What the fill of a solved use takes to an expression: the type that it has there.
+struct Filling {
+    ExprId expr;
+    TypeRef target;
+    ViewSite site{ViewSite::none};
+    bool check{};  // what it was compared with held what was not solved yet
+    bool quiet{};  // the use has a report, so nothing more is compared
+};
+
+// A generic use inside another whose type is not solved yet: it is finished when the fill of the
+// other reaches it with that type, so that it is checked once, against what is solved.
+// NOLINTNEXTLINE(bugprone-exception-escape): of its Inference
+struct Suspended {
+    Inference inference;
+    Callee callee;
+    std::span<const ExprId> arguments;  // of the syntax tree, or of the inference
+    TypeRef expected;                   // what it was typed with, which has what is not solved
 };
 
 // A case that an expression names, with the type that it makes and the types of its payload.
@@ -988,15 +1025,40 @@ private:
     [[nodiscard]] bool is_fixed(const Bound& bound) const noexcept;
     // poisoned: an argument or the expected type is error, so what depends on it is.
     [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared, bool poisoned);
-    // What was typed with a part handed off takes it from filled, by argument: the arguments and
-    // what gives each its value, but not the arguments of another call, which has its own.
-    void fill_arguments(std::span<const ExprId> arguments, std::span<const TypeRef> filled);
+    // Whether the expected type has parts that the use around may still solve.
+    [[nodiscard]] bool may_be_solved(std::optional<TypeRef> expected) const;
+    // Keeps a use whose expected type is not solved until the fill of the use around it.
+    void suspend(const ExprWork& work, std::span<const ExprId> arguments, bool poisoned);
+    // Checks and records a use whose expected type is final, and adds its arguments to parts.
+    void conclude(const ExprWork& use, const Callee& callee, Inference& inference,
+                  std::span<const ExprId> arguments, std::vector<Filling>& parts);
+    void resume_use(Suspended& use, const Filling& part, std::vector<Filling>& parts);
+    // Takes each solved type to an expression and to what gives it its value: what was typed with
+    // a part not solved takes it, a suspended use is concluded and a case that could not be named
+    // is typed. It stops at a concluded use, which has filled its own.
+    void fill(std::vector<Filling>& parts);
+    void fill_node(const Filling& part, std::vector<Filling>& parts);
     // The parts that give the expression its value, each with the type that it has in that of the
     // expression.
-    void fill_parts(ExprId expr, TypeRef type, std::vector<std::pair<ExprId, TypeRef>>& parts);
-    // The type of the use at the expression is known now.
-    void fill_case(ExprId call, const Call& node, TypeRef type,
-                   std::vector<std::pair<ExprId, TypeRef>>& parts);
+    void fill_parts(const Filling& part, TypeRef type, bool holed, std::vector<Filling>& parts);
+    void fill_case(const Filling& part, const Call& node, TypeRef type, bool holed,
+                   std::vector<Filling>& parts);
+    // Gives a literal number, negated or not, the type that it takes now; false for another.
+    [[nodiscard]] bool fill_number(const Filling& part);
+    void fill_operator(const Filling& part, std::vector<Filling>& parts);
+    // NX0401 where the expression, which was compared with a type that was not solved, is not of
+    // the solved one.
+    void check_filled(const Filling& part);
+    // What holds elements as type does, with that element.
+    [[nodiscard]] TypeRef of_elements(TypeRef type, TypeRef element);
+    // Records another type for an expression that is typed; a view formed of it stays.
+    void retype(ExprId expr, TypeRef type);
+    // Types a case again, with the type that says what it names.
+    void type_again(const Filling& part);
+    void step(const FillWork& work);
+    // Makes error what a mistake has left unsolved in the records of the expressions written
+    // since that many.
+    void close_records(std::size_t since);
     // Records the type arguments that the use at the expression has, in ModuleTypes::generic_uses.
     void record_use(ExprId at, const Inference& inference);
 
@@ -1047,8 +1109,13 @@ private:
     // A case that is not called.
     void case_value(const ExprWork& work, const std::expected<CaseUse, TypeRef>& use);
     // A case whose type is handed off. Inside a generic use, that type may be one that is not
-    // solved yet, which the case then takes. Else the case is handed off with it.
+    // solved yet: the case is then typed again once it is (note_unnamed). Else it is handed off.
     [[nodiscard]] TypeRef deferred_case(Span name);
+    void note_unnamed(ExprId expr, TypeRef type);
+    // Whether the case takes no arguments from the expected type, which is not solved.
+    [[nodiscard]] bool awaits_inference(TypeRef expected, names::SymbolId name) const;
+    // The case of a generic enum, whose arguments are inferred.
+    [[nodiscard]] CaseUse generic_case(names::SymbolId name);
     // The struct of a literal whose type arguments the literal infers: a generic one that no alias
     // names.
     [[nodiscard]] std::optional<names::SymbolId> inferred_struct(names::ModuleId module,
@@ -1183,6 +1250,11 @@ private:
     std::map<std::pair<names::SymbolId, std::vector<names::SymbolId>>, Constructor> constructors_;
     // Of the merges of close_unfixed.
     MergeMemo closing_;
+    // Of the generic use that is under way, by ExprId of the body's module: the uses inside it that
+    // wait for its solved types, those that are concluded, and the cases that could not be named.
+    std::map<std::uint32_t, Suspended> suspended_;
+    std::set<std::uint32_t> concluded_;
+    std::set<std::uint32_t> unnamed_;
     PersistentArrays bindings_;  // the states of the inferences, and the masks of the signatures
     std::vector<Bound> bounds_;  // by number, from 1
     std::map<Bound, std::uint32_t> bound_numbers_;

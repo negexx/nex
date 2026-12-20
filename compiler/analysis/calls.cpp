@@ -300,6 +300,7 @@ void Walker::begin_case_call(const ExprWork& work, const Call& call,
     if (!use) {
         set_callee_type(call.callee, use.error());
         skip_call(work, call, use.error());
+        note_unnamed(work.expr, use.error());
         return;
     }
     if (declares_no_payload(use->symbol)) {

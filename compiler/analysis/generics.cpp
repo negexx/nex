@@ -437,7 +437,7 @@ Tally Walker::tally(ArrayRef state) {
 }
 
 bool Walker::is_fixed(const Bound& bound) const noexcept {
-    return kind_of(bound.type) != TypeKind::handed_off && !is_open(bound.type);
+    return !type_table().has_handed_off(bound.type) && !is_open(bound.type);
 }
 
 // An argument replaces what the expected result alone gave, and anything known replaces error and
@@ -450,17 +450,33 @@ Combined Walker::combine(std::uint32_t bound, std::uint32_t added, Side side) {
     const Bound old = bounds_[bound - 1];
     const Bound value = bounds_[added - 1];
     const bool from_result = side == Side::result;
-    // An argument also replaces an array of any length, even with what is not known.
+    // An argument also replaces an array of any length, even with what is not known. Where the
+    // result gives error, what is not solved is so: its mistake is reported already.
     if ((is_unknown(kind_of(old.type)) && !is_unknown(kind_of(value.type))) ||
-        (!from_result && is_open(old.type))) {
+        (!from_result && is_open(old.type)) ||
+        (from_result && kind_of(old.type) == TypeKind::handed_off &&
+         kind_of(value.type) == TypeKind::error)) {
         return Combined{.element = added, .fits = true};
     }
-    if (from_result || is_unknown(kind_of(value.type))) {
+    const bool holed = type_table().has_handed_off(old.type);
+    if (is_unknown(kind_of(value.type)) || (from_result && !holed)) {
         return Combined{.element = bound, .fits = true};
     }
     const bool fits = type_table().compatible(value.type, old.type);
-    // The bound of those that fit knows each length that one of them knows.
-    const TypeRef joined = fits ? type_table().with_lengths(old.type, value.type) : old.type;
+    // The expected result only says what is not solved yet.
+    if (from_result) {
+        if (!fits) {
+            return Combined{.element = bound, .fits = true};
+        }
+        const Bound made{.type = type_table().solved(old.type, value.type),
+                         .tentative = old.tentative};
+        return Combined{.element = element_of(made), .fits = true};
+    }
+    // The bound of those that fit knows each length and each part that one of them knows.
+    TypeRef joined = fits ? type_table().with_lengths(old.type, value.type) : old.type;
+    if (fits && holed) {
+        joined = type_table().filled(joined, value.type);
+    }
     if (old.tentative) {
         const Bound made{.type = fits ? joined : value.type, .tentative = false};
         return Combined{.element = element_of(made), .fits = true};
@@ -580,7 +596,11 @@ void Walker::begin_generic_call(const ExprWork& work, std::span<const ExprId> ar
         }
     }
     calls_.push_back(callee);
+    const Context& context = context_;
     Inference inference{.signature = signature};
+    inference.reports = context.reports.size();
+    inference.handoffs = context.result.handoffs.size();
+    inference.records = context.written.expressions.size();
     if (callee.receiver) {
         inference.receiver = data_of(*callee.receiver).arguments;
         inference.state = receiver_state(signature, *callee.receiver);
@@ -751,18 +771,61 @@ void Walker::report_argument(const Inference& inference, TypeRef parameter, Expr
                     substitute(inference, parameter, Unbound::kept), type_of(argument));
 }
 
-// A parameter that is written as a view has its elements matched already, so here the view that the
-// argument forms is only recorded.
+// A use inside another whose expected type is not solved waits for it. Else it is concluded, and
+// what it has solved is taken to its arguments.
 void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> arguments) {
+    Context& context = context_;
+    Inference& inference = inferences_.back();
+    inference.handed = context.result.handoffs.size() > inference.handoffs;
+    const bool inside = inferences_.size() > 1;
+    if (inside && may_be_solved(work.expected)) {
+        const bool poisoned = std::ranges::any_of(arguments, [this](ExprId argument) {
+            return kind_of(type_of(argument)) == TypeKind::error;
+        });
+        suspend(work, arguments, poisoned);
+    } else {
+        std::vector<Filling> parts;
+        conclude(work, calls_.back(), inference, arguments, parts);
+        if (inside) {
+            concluded_.insert(work.expr.index);
+        } else if (!suspended_.empty() || !unnamed_.empty() || !concluded_.empty()) {
+            // It runs after the cases that the fill types again.
+            work_.emplace_back(FillWork{.expr = std::nullopt,
+                                        .target = of(TypeKind::error),
+                                        .reports = inference.reports,
+                                        .handoffs = inference.handoffs,
+                                        .records = inference.records});
+        }
+        fill(parts);
+    }
+    calls_.pop_back();
+    inferences_.pop_back();
+}
+
+// Its type has what is not solved as handed_off, which the use around it solves.
+void Walker::suspend(const ExprWork& work, std::span<const ExprId> arguments, bool poisoned) {
     Inference& inference = inferences_.back();
     const Callee& callee = calls_.back();
+    set_type(work.expr, generic_result(inference, callee.result, poisoned));
+    suspended_.insert_or_assign(
+        work.expr.index, Suspended{.inference = std::move(inference),
+                                   .callee = callee,
+                                   .arguments = arguments,
+                                   .expected = work.expected.value_or(of(TypeKind::handed_off))});
+}
+
+// A parameter that is written as a view has its elements matched already, so here the view that the
+// argument forms is only recorded.
+void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& inference,
+                      std::span<const ExprId> arguments, std::vector<Filling>& parts) {
+    const Context& context = context_;
     const GenericSignature& signature = inference.signature;
     const auto is_error = [this](TypeRef type) { return kind_of(type) == TypeKind::error; };
-    bool poisoned = work.expected && is_error(*work.expected);
+    bool poisoned = use.expected && is_error(*use.expected);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         poisoned = poisoned || (signature.generic[at] && is_error(given_by(arguments[at])));
     }
-    close_unfixed(work, arguments, inference);
+    close_unfixed(use, arguments, inference);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const ExprId argument = arguments[at];
         const ViewSite site = parameter_site(callee.modes, at);
@@ -780,18 +843,62 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> a
     if (!inference.mismatched && (!solution || solution->get().mismatched.empty())) {
         agree_arguments(callee, signature, arguments);
     }
-    set_type(work.expr, generic_result(inference, callee.result, poisoned));
-    record_use(work.expr, inference);
-    std::vector<TypeRef> filled;
-    filled.reserve(arguments.size());
-    for (std::size_t at = 0; at < arguments.size(); ++at) {
-        filled.push_back(type_table().has_handed_off(type_of(arguments[at]))
-                             ? parameter_type(inference, callee.params[at])
-                             : of(TypeKind::handed_off));
+    retype(use.expr, generic_result(inference, callee.result, poisoned));
+    record_use(use.expr, inference);
+    // What is wrong is reported already where there is a report, so nothing more is compared.
+    const bool quiet = context.reports.size() != inference.reports;
+    const bool waiting = !suspended_.empty() || !unnamed_.empty();
+    for (std::size_t at = arguments.size(); at-- > 0;) {
+        const std::optional<ExprInfo>& info = tables().expressions[arguments[at].index];
+        const bool holed =
+            info && (type_table().has_handed_off(info->type) ||
+                     (info->converted && type_table().has_handed_off(*info->converted)));
+        if (holed || waiting) {
+            parts.push_back(Filling{.expr = arguments[at],
+                                    .target = parameter_type(inference, callee.params[at]),
+                                    .site = parameter_site(callee.modes, at),
+                                    .check = holed,
+                                    .quiet = quiet});
+        }
     }
-    fill_arguments(arguments, filled);
-    calls_.pop_back();
-    inferences_.pop_back();
+}
+
+// The type that is now expected of it may bind what nothing else did.
+void Walker::resume_use(Suspended& use, const Filling& part, std::vector<Filling>& parts) {
+    Inference& inference = use.inference;
+    const GenericSignature& signature = inference.signature;
+    const TypeKind kind = kind_of(part.target);
+    TypeRef expected = part.target;
+    // Where it says nothing of the result that the use does not have, the use is solved as far as
+    // it can be: solving it again with error would only fill its state.
+    if (const TypeRef result = type_of(part.expr);
+        type_table().filled(result, part.target) == result && type_table().has_handed_off(result)) {
+        expected = use.expected;
+    } else if (signature.in_result && kind != TypeKind::void_type &&
+               !unify(inference, use.callee.result, part.target, Side::result)) {
+        inference.incomplete = true;  // whoever expects the type reports that it is not one of it
+    }
+    conclude(ExprWork{.expr = part.expr, .step = 0, .expected = expected, .site = part.site},
+             use.callee, inference, use.arguments, parts);
+    // The callee of a case has the type of the case.
+    const std::optional<Target>& target = tables().targets[part.expr.index];
+    if (const auto* call = std::get_if<Call>(&syntax().expr(part.expr).data);
+        call != nullptr && target && target->kind == TargetKind::enum_case) {
+        set_callee_type(call->callee, type_of(part.expr));
+    } else if (const auto found = tables().paths.find(part.expr.index);
+               found != tables().paths.end()) {
+        found->second.back().type = type_of(part.expr);
+    }
+}
+
+// Result<T, _> of a known T asks only for any error, which the use around has no part in.
+bool Walker::may_be_solved(std::optional<TypeRef> expected) const {
+    if (!expected || !type_table().has_handed_off(*expected)) {
+        return false;
+    }
+    return kind_of(*expected) != TypeKind::result ||
+           type_table().has_handed_off(type_table().argument(*expected, 0)) ||
+           kind_of(type_table().argument(*expected, 1)) != TypeKind::handed_off;
 }
 
 void Walker::infer_case(const ExprWork& work, const CaseUse& use) {
@@ -804,6 +911,10 @@ void Walker::infer_case(const ExprWork& work, const CaseUse& use) {
     inferences_.push_back(Inference{.signature = signature,
                                     .arranged = true,
                                     .state = bindings_.filled(parameters_of(signature), 0)});
+    const Context& context = context_;
+    inferences_.back().reports = context.reports.size();
+    inferences_.back().handoffs = context.result.handoffs.size();
+    inferences_.back().records = context.written.expressions.size();
     solve(work, {}, inferences_.back(), calls_.back());
     finish_generic_call(work, {});
 }
@@ -822,16 +933,9 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
             bindings_.restrict(wanted, mentions(signature, part_of(signature.declared)).positions);
     }
 
-    bool deferred = false;
-    if (work.expected && type_table().has_handed_off(*work.expected)) {
-        const bool any_error =
-            kind_of(*work.expected) == TypeKind::result &&
-            !type_table().has_handed_off(type_table().argument(*work.expected, 0)) &&
-            kind_of(type_table().argument(*work.expected, 1)) == TypeKind::handed_off;
-        deferred = !any_error;
-    }
+    bool deferred = may_be_solved(work.expected);
     for (std::size_t at = 0; at < arguments.size() && !deferred; ++at) {
-        deferred = signature.generic[at] && synthesizes(arguments[at]) &&
+        deferred = signature.generic[at] && (inference.handed || synthesizes(arguments[at])) &&
                    type_table().has_handed_off(given_by(arguments[at]));
     }
 
@@ -866,8 +970,17 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
             bindings_
                 .merge(inference.state, bindings_.restrict(wanted, inference.state), closing_,
                        [this](std::uint32_t bound, std::uint32_t added) {
-                           const bool kept = is_fixed(bounds_[bound - 1]);
-                           return Combined{.element = kept ? bound : added, .fits = true};
+                           const Bound& old = bounds_[bound - 1];
+                           if (is_fixed(old)) {
+                               return Combined{.element = bound, .fits = true};
+                           }
+                           // Its other parts stay, so that what is filled from it has none open.
+                           if (type_table().has_handed_off(old.type)) {
+                               const Bound made{.type = type_table().closed(old.type),
+                                                .tentative = false};
+                               return Combined{.element = element_of(made), .fits = true};
+                           }
+                           return Combined{.element = added, .fits = true};
                        })
                 .array;
     }
@@ -963,49 +1076,186 @@ TypeRef Walker::generic_result(Inference& inference, TypeRef declared, bool pois
                     : substitute(inference, declared, inference.unbound);
 }
 
-// The stack holds the expressions that are left, each with the type that it takes.
-void Walker::fill_arguments(std::span<const ExprId> arguments, std::span<const TypeRef> filled) {
-    std::vector<std::pair<ExprId, TypeRef>> parts;
-    for (std::size_t at = arguments.size(); at-- > 0;) {
-        parts.emplace_back(arguments[at], filled[at]);
-    }
+void Walker::fill(std::vector<Filling>& parts) {
     while (!parts.empty()) {
-        auto [expr, target] = parts.back();
+        const Filling part = parts.back();
         parts.pop_back();
-        const TypeRef typed = type_of(expr);
-        if (!type_table().has_handed_off(typed)) {
-            continue;
+        if (unnamed_.erase(part.expr.index) != 0) {
+            type_again(part);
+        } else if (auto use = suspended_.extract(part.expr.index)) {
+            resume_use(use.mapped(), part, parts);
+            check_filled(part);
+        } else if (concluded_.contains(part.expr.index)) {
+            check_filled(part);
+        } else {
+            fill_node(part, parts);
         }
-        // A view that the value forms has the elements of the array.
-        const bool view =
-            kind_of(target) == TypeKind::view || kind_of(target) == TypeKind::view_mut;
-        if (view && kind_of(typed) == TypeKind::array) {
-            target = any_length(type_table().argument(target, 0));
-        }
-        const TypeRef type = type_table().solved(typed, target);
-        set_type(expr, type);
-        said_.erase({body_.module.index, expr.index});
-        fill_parts(expr, type, parts);
     }
 }
 
-void Walker::fill_parts(ExprId expr, TypeRef type, std::vector<std::pair<ExprId, TypeRef>>& parts) {
-    const ExprData& data = syntax().expr(expr).data;
+void Walker::fill_node(const Filling& part, std::vector<Filling>& parts) {
+    const std::optional<ExprInfo>& info = tables().expressions[part.expr.index];
+    if (!info) {
+        return;  // such as the callee of a call
+    }
+    const TypeRef typed = info->type;
+    const bool holed = type_table().has_handed_off(typed);
+    const TypeKind wanted = kind_of(part.target);
+    const bool view = wanted == TypeKind::view || wanted == TypeKind::view_mut;
+    TypeRef type = typed;
+    // A number that is filled is checked against its type after it has it.
+    const bool number = holed && fill_number(part);
+    if (number) {
+        type = type_of(part.expr);
+    } else if (holed) {
+        // A view that the value forms has the elements of the array.
+        const TypeRef target = view && kind_of(typed) == TypeKind::array
+                                   ? any_length(type_table().argument(part.target, 0))
+                                   : part.target;
+        type = type_table().solved(typed, target);
+        retype(part.expr, type);
+    }
+    if (std::optional<ExprInfo>& kept = tables().expressions[part.expr.index];
+        view && kept && kept->converted && type_table().has_handed_off(*kept->converted)) {
+        kept->converted = type_table().solved(*kept->converted, part.target);
+    }
+    check_filled(part);
+    if (!number) {
+        fill_parts(part, type, holed, parts);
+    }
+}
+
+// A literal, negated or not, that was typed with no type to take.
+bool Walker::fill_number(const Filling& part) {
+    const TypeKind wanted = kind_of(part.target);
+    if (wanted == TypeKind::handed_off) {
+        return false;
+    }
+    const ExprData& data = syntax().expr(part.expr).data;
+    std::vector<ExprId> chain{part.expr};
+    const bool negated =
+        std::holds_alternative<Unary>(data) && std::get<Unary>(data).op == UnaryOp::negate;
+    if (negated) {
+        chain.push_back(std::get<Unary>(data).operand);
+        while (const auto* paren = std::get_if<Paren>(&syntax().expr(chain.back()).data)) {
+            chain.push_back(paren->inner);
+        }
+    }
+    const auto* literal = std::get_if<Literal>(&syntax().expr(chain.back()).data);
+    if (literal == nullptr ||
+        (literal->kind != LiteralKind::integer && literal->kind != LiteralKind::floating)) {
+        return false;
+    }
+    const TypeRef type = number_type(span_of(part.expr), chain.back(), negated, part.target);
+    for (const ExprId each : chain) {
+        retype(each, type);
+    }
+    return true;
+}
+
+// Only what was compared with a type that is not solved: a view has its elements compared.
+void Walker::check_filled(const Filling& part) {
+    if (!part.check || part.quiet) {
+        return;
+    }
+    const std::optional<ExprInfo>& info = tables().expressions[part.expr.index];
+    if (!info) {
+        return;
+    }
+    TypeRef actual = info->converted.value_or(info->type);
+    TypeRef expected = part.target;
+    const TypeData& wanted = data_of(expected);
+    // Of a view, and of an array of any length such as a base is asked for, only the elements
+    // are compared.
+    const bool elements = wanted.kind == TypeKind::view || wanted.kind == TypeKind::view_mut ||
+                          (wanted.kind == TypeKind::array && !wanted.length && !wanted.open_length);
+    if (elements && kind_of(actual) == TypeKind::array) {
+        actual = type_table().argument(actual, 0);
+        expected = type_table().argument(expected, 0);
+    }
+    require(actual, expected, span_of(part.expr), kTypeMismatch);
+}
+
+// An array is of any length, and what holds no elements stays as it is.
+TypeRef Walker::of_elements(TypeRef type, TypeRef element) {
     const TypeKind kind = kind_of(type);
+    if (kind == TypeKind::array) {
+        return any_length(element);
+    }
+    if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::buffer) {
+        return type;
+    }
+    TypeData data = data_of(type);
+    Context& context = context_;
+    data.arguments = context.result.types.list(std::array{element});
+    return context.result.types.intern(data);
+}
+
+void Walker::retype(ExprId expr, TypeRef type) {
+    std::optional<ExprInfo>& info = tables().expressions[expr.index];
+    if (!info) {
+        set_type(expr, type);
+        return;
+    }
+    info->type = type;
+    said_.erase({body_.module.index, expr.index});
+}
+
+// Each part is compared too where the node was compared with what was not solved, or held it.
+void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
+                        std::vector<Filling>& parts) {
+    const ExprData& data = syntax().expr(part.expr).data;
+    const TypeKind kind = kind_of(type);
+    const bool check = part.check || holed;
+    const auto add = [&parts, &part, check](ExprId expr, TypeRef target, ViewSite site) {
+        parts.push_back(Filling{
+            .expr = expr, .target = target, .site = site, .check = check, .quiet = part.quiet});
+    };
+    const auto result = [this](TypeRef success, ExprId operand) {
+        const TypeRef of_operand = type_of(operand);
+        if (kind_of(of_operand) != TypeKind::result) {
+            return of_operand;  // it gives no value to fill
+        }
+        Context& context = context_;
+        return context.result.types.intern(
+            TypeData{.kind = TypeKind::result,
+                     .arguments = context.result.types.list(
+                         std::array{success, type_table().argument(of_operand, 1)}),
+                     .length = {},
+                     .symbol = {}});
+    };
     if (const auto* paren = std::get_if<Paren>(&data)) {
-        parts.emplace_back(paren->inner, type);
+        add(paren->inner, type, part.site);
     } else if (const auto* array = std::get_if<ArrayLiteral>(&data)) {
         const TypeRef element =
             kind == TypeKind::array ? type_table().argument(type, 0) : of(TypeKind::error);
         for (const ArrayElement each : syntax().list(array->elements)) {
-            parts.emplace_back(each.value, each.spread ? any_length(element) : element);
+            add(each.value, each.spread ? any_length(element) : element, ViewSite::none);
         }
     } else if (const auto* match = std::get_if<Match>(&data)) {
         for (const Arm arm : syntax().list(match->arms)) {
-            parts.emplace_back(arm.body, type);
+            add(arm.body, type, part.site);
+        }
+    } else if (const auto* index = std::get_if<Index>(&data)) {
+        const TypeRef base = type_of(index->base);
+        // A range has the elements of its base, and an index gives one of them.
+        const bool ranged = kind == TypeKind::array || kind == TypeKind::view ||
+                            kind == TypeKind::view_mut || kind == TypeKind::buffer;
+        if (!index->subscript.is_range) {
+            add(index->base, of_elements(base, type), ViewSite::none);
+        } else {
+            add(index->base, ranged ? of_elements(base, type_table().argument(type, 0)) : base,
+                ViewSite::none);
+        }
+    } else if (const auto* propagated = std::get_if<Propagate>(&data)) {
+        add(propagated->operand, result(type, propagated->operand), ViewSite::none);
+    } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
+        add(caught->lhs, result(type, caught->lhs), ViewSite::none);
+        if (!std::holds_alternative<BlockExpr>(syntax().expr(caught->handler).data)) {
+            add(caught->handler, type, part.site);
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
-        fill_case(expr, *call, type, parts);
+        fill_case(part, *call, type, holed, parts);
     } else if (const auto* literal = std::get_if<StructLiteral>(&data)) {
         const std::optional<names::SymbolId> structure = literal_struct(*literal);
         if (!structure) {
@@ -1016,48 +1266,155 @@ void Walker::fill_parts(ExprId expr, TypeRef type, std::vector<std::pair<ExprId,
             initialized_fields(*structure, fields);
         for (std::size_t at = 0; at < fields.size(); ++at) {
             if (const std::optional<names::SymbolId> field = initialized[at]) {
-                parts.emplace_back(fields[static_cast<std::ptrdiff_t>(at)].value,
-                                   kind == TypeKind::structure ? member_type(type, *field)
-                                                               : of(TypeKind::error));
+                add(fields[static_cast<std::ptrdiff_t>(at)].value,
+                    kind == TypeKind::structure ? member_type(type, *field) : of(TypeKind::error),
+                    ViewSite::value);
             }
         }
-        record_instance(expr, type);
+        record_instance(part.expr, type);
     } else if (std::holds_alternative<ContextCase>(data) ||
                std::holds_alternative<PathExpr>(data)) {
-        record_instance(expr, type);
-    } else if (std::holds_alternative<Literal>(data) &&
-               (is_integer(kind) || kind == TypeKind::f32 || kind == TypeKind::f64)) {
-        // A number that took its type after it was typed is still to be checked against it.
-        set_type(expr, number_type(span_of(expr), expr, false, type));
-    } else if (const auto* unary = std::get_if<Unary>(&data);
-               unary != nullptr && unary->op == UnaryOp::negate && is_integer(kind)) {
-        const ExprId operand = without_parentheses(unary->operand);
-        if (std::holds_alternative<Literal>(syntax().expr(operand).data)) {
-            set_type(expr, number_type(span_of(expr), operand, true, type));
-            set_type(unary->operand, type_of(expr));
-            set_type(operand, type_of(expr));
+        record_instance(part.expr, type);
+        if (const auto found = tables().paths.find(part.expr.index);
+            holed && found != tables().paths.end()) {
+            found->second.back().type = type;
         }
+    } else if (holed) {
+        fill_operator(part, parts);
     }
 }
 
 // Of a call, only a case is what gives its value: the payload of it takes the types that the type
 // of the case gives it.
-void Walker::fill_case(ExprId call, const Call& node, TypeRef type,
-                       std::vector<std::pair<ExprId, TypeRef>>& parts) {
-    const std::optional<Target>& target = tables().targets[call.index];
+void Walker::fill_case(const Filling& part, const Call& node, TypeRef type, bool holed,
+                       std::vector<Filling>& parts) {
+    const std::optional<Target>& target = tables().targets[part.expr.index];
     if (!target || target->kind != TargetKind::enum_case || !target->symbol) {
         return;
     }
     const names::SymbolId symbol = *target->symbol;
     const auto arguments = syntax().list(node.args);
     const TypeKind kind = kind_of(type);
-    set_callee_type(node.callee, type);
-    record_instance(call, type);
+    if (holed) {
+        set_callee_type(node.callee, type);
+    }
+    record_instance(part.expr, type);
     const std::span<const TypeRef> payload = has_cases(kind)
                                                  ? case_of(type, symbol, arguments.size()).payload
                                                  : std::span<const TypeRef>{};
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        parts.emplace_back(arguments[at], at < payload.size() ? payload[at] : of(TypeKind::error));
+        parts.push_back(Filling{.expr = arguments[at],
+                                .target = at < payload.size() ? payload[at] : of(TypeKind::error),
+                                .site = ViewSite::value,
+                                .check = part.check || holed,
+                                .quiet = part.quiet});
+    }
+}
+
+// What the case was typed as is taken back. Its values keep their types: they are compared again,
+// and what is not solved in them is filled after.
+void Walker::type_again(const Filling& part) {
+    const Context& context = context_;
+    ExprId at = part.expr;
+    const auto take_back = [this](ExprId expr) {
+        tables().expressions[expr.index].reset();
+        tables().targets[expr.index].reset();
+        tables().paths.erase(expr.index);
+    };
+    take_back(at);
+    if (const auto* call = std::get_if<Call>(&syntax().expr(at).data)) {
+        for (at = call->callee;; at = std::get<Paren>(syntax().expr(at).data).inner) {
+            take_back(at);
+            if (!std::holds_alternative<Paren>(syntax().expr(at).data)) {
+                break;
+            }
+        }
+    }
+    work_.emplace_back(FillWork{.expr = part.expr,
+                                .target = part.target,
+                                .site = part.site,
+                                .reports = context.reports.size()});
+    work_.emplace_back(
+        ExprWork{.expr = part.expr, .step = 0, .expected = part.target, .site = part.site});
+}
+
+// With no expression: a use or a case that no fill has reached is one whose type stays unsolved.
+void Walker::step(const FillWork& work) {
+    const Context& context = context_;
+    std::vector<Filling> parts;
+    if (work.expr) {
+        const Filling part{.expr = *work.expr,
+                           .target = work.target,
+                           .site = work.site,
+                           .check = true,
+                           .quiet = context.reports.size() != work.reports};
+        const std::optional<Target>& target = tables().targets[part.expr.index];
+        const auto* call = std::get_if<Call>(&syntax().expr(part.expr).data);
+        if (call != nullptr && !target) {
+            // It names no case of the type: its values have none to take.
+            for (const ExprId argument : syntax().list(call->args)) {
+                parts.push_back(Filling{.expr = argument, .target = of(TypeKind::error)});
+            }
+        } else {
+            fill_node(part, parts);
+        }
+        fill(parts);
+        return;
+    }
+    if (suspended_.empty() && unnamed_.empty()) {
+        concluded_.clear();
+        if (context.reports.size() > work.reports &&
+            context.result.handoffs.size() == work.handoffs) {
+            close_records(work.records);
+        }
+        return;
+    }
+    work_.emplace_back(work);
+    const std::uint32_t index = suspended_.empty() ? *unnamed_.begin() : suspended_.begin()->first;
+    const ExprId expr{.index = index};
+    if (!suspended_.empty()) {
+        hand_off(span_of(expr), HandoffReason::generic_operation);
+    }
+    parts.push_back(Filling{.expr = expr, .target = of(TypeKind::handed_off)});
+    fill(parts);
+}
+
+// Only a program that is reported has any, so no table of a program that is accepted changes.
+void Walker::close_records(std::size_t since) {
+    Context& context = context_;
+    TypeTable& types = context.result.types;
+    const auto close = [&types](TypeRef& type) {
+        if (types.has_handed_off(type)) {
+            type = types.closed(type);
+        }
+    };
+    // A list is closed as the arguments of a type that holds it.
+    const auto close_list = [this, &types](ListRef& list) {
+        const TypeRef holder = types.intern(
+            TypeData{.kind = TypeKind::option, .arguments = list, .length = {}, .symbol = {}});
+        if (types.has_handed_off(holder)) {
+            list = data_of(types.closed(holder)).arguments;
+        }
+    };
+    const std::span all{context.written.expressions};
+    for (const auto& [module, expr] : all.subspan(std::min(since, all.size()))) {
+        ModuleTypes& records = context.result.modules[module.index];
+        if (std::optional<ExprInfo>& info = records.expressions[expr.index]) {
+            close(info->type);
+            if (info->converted) {
+                close(*info->converted);
+            }
+        }
+        if (const auto path = records.paths.find(expr.index); path != records.paths.end()) {
+            for (SegmentInfo& segment : path->second) {
+                close(segment.type);
+            }
+        }
+        if (const auto use = records.generic_uses.find(expr.index);
+            use != records.generic_uses.end()) {
+            close_list(use->second.type_arguments);
+            close_list(use->second.arguments);
+        }
     }
 }
 
