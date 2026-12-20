@@ -218,8 +218,8 @@ TEST(FlowIndex, ReadingAnElement) {
                                   "  jump c1\n");
 }
 
-// A field of an element, an edit argument and an element of an element: each base is borrowed to
-// edit.
+// A field of an element, plain or in parentheses, an edit argument and an element of an element:
+// each base is borrowed to edit.
 TEST(FlowIndex, AWriteBorrowsEveryBaseToEdit) {
     const Lowered made =
         lowered_main("struct P { n: u8 }\n"
@@ -228,6 +228,7 @@ TEST(FlowIndex, AWriteBorrowsEveryBaseToEdit) {
                      "    a[0].n = 1\n"
                      "    bump(b[1])\n"
                      "    g[0][1] = 2\n"
+                     "    (a[1]).n = 3\n"
                      "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "  param edit a: [P; 2]\n"
@@ -256,6 +257,12 @@ TEST(FlowIndex, AWriteBorrowsEveryBaseToEdit) {
                                   "  check-index %13, %14\n"
                                   "  %15: u8 = const 2\n"
                                   "  store %12[%13] = %15\n"
+                                  "  %16: [P; 2] = borrow edit a\n"
+                                  "  %17: usize = const 1\n"
+                                  "  %18: usize = len %16\n"
+                                  "  check-index %17, %18\n"
+                                  "  %19: u8 = const 3\n"
+                                  "  store %16[%17].n = %19\n"
                                   "  jump c1\n"
                                   "c1:\n"
                                   "  return\n");
