@@ -717,8 +717,7 @@ void Evaluator::path(const Frame& frame) {
         finish(frame, value, 1);
         return;
     }
-    if (const std::optional<ValueId> value =
-            member_value(results_.back(), segments[at - 1].type, segments[at].target)) {
+    if (const std::optional<ValueId> value = member_value(results_.back(), segments[at].target)) {
         results_.back() = *value;
         ++frames_.back().step;
     }
@@ -811,22 +810,11 @@ void Evaluator::in_cycle(SymbolId read) {
                        names::symbol(context.resolution, defined).name));
 }
 
-bool Evaluator::open_length(TypeRef type) const noexcept {
-    const Context& context = context_;
-    return context.result.types.get(type).open_length;
-}
-
-std::optional<ValueId> Evaluator::member_value(ValueId base, TypeRef base_type,
-                                               const std::optional<Target>& target) {
+std::optional<ValueId> Evaluator::member_value(ValueId base, const std::optional<Target>& target) {
     if (target && target->kind == TargetKind::field && target->symbol) {
         return field_value(base, *target->symbol);
     }
     if (target && target->kind == TargetKind::builtin_member && target->builtin_member == "len") {
-        if (open_length(base_type)) {
-            left_open_ = true;
-            fail();
-            return std::nullopt;
-        }
         if (const auto* elements = std::get_if<Elements>(&get(base))) {
             const std::uint64_t length = length_of(*elements);
             return add(Value{ExactInteger::parse(std::to_string(length)).value_or(ExactInteger{})});
@@ -887,9 +875,7 @@ void Evaluator::member(const Frame& frame, const Member& node) {
         await(std::span{&node.base, 1});
         return;
     }
-    const TypeRef base = type_of(Frame{.module = frame.module, .expr = node.base});
-    if (const std::optional<ValueId> value =
-            member_value(results_.back(), base, target_of(frame))) {
+    if (const std::optional<ValueId> value = member_value(results_.back(), target_of(frame))) {
         finish(frame, *value, 1);
     }
 }
@@ -1079,13 +1065,6 @@ void Evaluator::element(const Frame& frame, const Index& node) {
     const std::uint64_t length = length_of(*elements);
     const bool from_end = subscript.lower_from_end;
     const bool outside = from_end ? *index == 0 || *index > length : *index >= length;
-    // Where the length is left open, an index from the end or past the elements waits for it.
-    if ((from_end || outside) &&
-        open_length(type_of(Frame{.module = frame.module, .expr = node.base}))) {
-        left_open_ = true;
-        fail();
-        return;
-    }
     if (outside) {
         report(frame.module, kBadIndex, span_of(frame.module, *subscript.lower),
                std::format("outside an array of length {}", length));

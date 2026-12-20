@@ -682,9 +682,9 @@ std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, Exp
             left_open = evaluator_.left_open();
         }
     }
-    if (left_open) {
-        hand_off(span_of(length), HandoffReason::unevaluated_constant);
-    } else if (!result && !context.failed_length) {
+    // One that reads what is handed off has no value and is not reported here: the array that it
+    // makes is handed off, as the value that it reads is.
+    if (!result && !left_open && !context.failed_length) {
         context.failed_length.emplace(module, span_of(length));
     }
     // What is wrong with a length in a signature is wrong with the signature (plan decision D6).
@@ -761,9 +761,8 @@ void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asse
 // NX0703 at the comptime that begins the assert.
 void Walker::verify_assert(ExprId condition, Span at) {
     const auto value = evaluator_.evaluate(body_.module, condition, of(TypeKind::boolean));
-    if (!value && evaluator_.left_open()) {
-        hand_off(span_of(condition), HandoffReason::unevaluated_constant);
-    } else if (value && evaluator_.is_false(*value)) {
+    // One that reads what is handed off has no value, and is not reported.
+    if (value && evaluator_.is_false(*value)) {
         constexpr std::uint32_t kKeywordLength = 8;  // comptime
         report(kAssertFalse,
                Span{.file = at.file, .begin = at.begin, .end = at.begin + kKeywordLength},

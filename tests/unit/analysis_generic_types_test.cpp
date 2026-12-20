@@ -8,7 +8,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -25,78 +24,18 @@ using names_fixture::Reported;
 using nex::analysis::GenericUse;
 using nex::analysis::ListRef;
 using nex::analysis::TypeRef;
-using nex::analysis::TypeTable;
 
 [[nodiscard]] std::vector<Reported> reported(const Typed& typed) {
     return names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
 }
 
-// The types of a list, in its order.
-[[nodiscard]] std::vector<TypeRef> elements(const TypeTable& types, ListRef list) {
-    std::vector<TypeRef> found;
-    std::vector<ListRef> left{list};  // the nodes to read, the next one last
-    while (!left.empty()) {
-        const nex::analysis::ListNode node = types.list_node(left.back());
-        left.pop_back();
-        if (node.height == 0) {
-            for (std::size_t at = 0; at < node.count; ++at) {
-                found.push_back(nex::analysis::value_at(node, at));
-            }
-            continue;
-        }
-        for (std::size_t at = node.count; at-- > 0;) {
-            left.push_back(nex::analysis::child_at(node, at));
-        }
-    }
-    return found;
-}
-
 // Each type of the list, spelled.
 [[nodiscard]] std::vector<std::string> spelled(const Typed& typed, ListRef list) {
     std::vector<std::string> all;
-    for (const TypeRef type : elements(typed.analysis.types, list)) {
+    for (const TypeRef type : analysis_fixture::elements(typed.analysis.types, list)) {
         all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
     }
     return all;
-}
-
-// The records that hold handed_off, each as the table and the place in it.
-[[nodiscard]] std::vector<std::string> open_records(const Typed& typed) {
-    const TypeTable& types = typed.analysis.types;
-    std::vector<std::string> open;
-    const auto type = [&](TypeRef found, std::string_view table, std::uint32_t at) {
-        if (types.has_handed_off(found)) {
-            open.push_back(std::format("{} {}", table, at));
-        }
-    };
-    const auto list = [&](ListRef found, std::string_view table, std::uint32_t at) {
-        for (const TypeRef each : elements(types, found)) {
-            type(each, table, at);
-        }
-    };
-    for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
-        for (std::uint32_t at = 0; at < module.expressions.size(); ++at) {
-            if (const auto& info = module.expressions[at]) {
-                type(info->type, "expression", at);
-                type(info->converted.value_or(info->type), "converted", at);
-            }
-        }
-        for (const auto& [at, segments] : module.paths) {
-            for (const nex::analysis::SegmentInfo& segment : segments) {
-                type(segment.type, "path", at);
-            }
-        }
-        for (const auto& [site, bound] : module.bindings) {
-            type(bound, "binding", 0);
-        }
-        for (const auto* table : {&module.generic_uses, &module.generic_types}) {
-            for (const auto& [at, use] : *table) {
-                list(use.type_arguments, "use", at);
-                list(use.arguments, "use", at);
-            }
-        }
-    }
-    return open;
 }
 
 // What holds handed_off after the analysis is covered by a Handoff. Every program here is checked
@@ -104,7 +43,7 @@ using nex::analysis::TypeTable;
 [[nodiscard]] Typed type_check(std::vector<names_fixture::Module> modules) {
     Typed typed = analysis_fixture::type_check(std::move(modules));
     if (typed.analysis.handoffs.empty()) {
-        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+        analysis_fixture::expect_closed(typed);
     }
     return typed;
 }
@@ -767,7 +706,7 @@ constexpr std::string_view kSolved{
 [[nodiscard]] std::vector<std::string> solved_codes(std::string_view statements) {
     const Typed typed =
         solved(std::format("fn f(x: u8, b: bool, o: Option<u8>) {{\n    {}\n}}\n", statements));
-    EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+    analysis_fixture::expect_closed(typed);
     std::vector<std::string> codes;
     for (const Reported& each : reported(typed)) {
         codes.push_back(each.code);
@@ -871,7 +810,7 @@ TEST(AnalysisGenericTypes, APartThatOneValueLeavesOpenIsSolvedByAnother) {
         const Typed typed =
             solved(std::format("fn h(x: u8) throws(E) {{\n    {}\n}}\n", statements));
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+        analysis_fixture::expect_closed(typed);
     }
     EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nwant(r)"),
               std::vector<std::string>{"NX0401"});
@@ -895,11 +834,11 @@ TEST(AnalysisGenericTypes, NoRecordedTableHoldsHandedOffForASolvedUse) {
         const Typed typed =
             solved(std::format("fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", statements));
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+        analysis_fixture::expect_closed(typed);
     }
     const Typed typed = solved("fn h(x: u8) throws(E) {\n    opts(low()?, mk(x))\n}\n");
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+    analysis_fixture::expect_closed(typed);
 }
 
 // The view that an argument forms stays recorded when its values take their types afterwards.
@@ -955,7 +894,7 @@ TEST(AnalysisGenericTypes, NoRecordedTypeHoldsHandedOff) {
                          .text = std::format("{}fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", kPick,
                                              statements)}});
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+        analysis_fixture::expect_closed(typed);
     }
 }
 
@@ -963,6 +902,88 @@ TEST(AnalysisGenericTypes, NoRecordedTypeHoldsHandedOff) {
 TEST(AnalysisGenericTypes, AFilledLiteralIsStillChecked) {
     EXPECT_EQ(codes_in_body(kPick, "let x: u8 = 1\nkeep(.some(300), .some(x))"),
               std::vector<std::string>{"NX0403"});
+}
+
+// A length through a field of a generic struct is a number that slice 5 could not read, and is
+// evaluated now: 2 here.
+constexpr std::string_view kOpenN{"struct Open<T> { n: T }\n"
+                                  "const open: Open<usize> = Open { n: 2 }\n"};
+
+[[nodiscard]] Typed with_open_n(std::string_view declarations) {
+    return type_check({{.path = "main", .text = std::format("{}{}", kOpenN, declarations)}});
+}
+
+TEST(AnalysisGenericTypes, ALengthThroughAGenericFieldIsEvaluated) {
+    const Typed wrong = with_open_n("fn f(a: [u8; open.n]) {\n    let b: [u8; 3] = a\n}\n");
+    EXPECT_EQ(reported(wrong), (std::vector<Reported>{{"NX0401", "main", 4}}));
+    const Typed right = with_open_n("fn f(a: [u8; open.n]) {\n    let b: [u8; 2] = a\n}\n");
+    EXPECT_EQ(reported(right), std::vector<Reported>{});
+    analysis_fixture::expect_closed(right);
+}
+
+TEST(AnalysisGenericTypes, AnAssertThroughAGenericFieldIsEvaluated) {
+    const Typed wrong = with_open_n("comptime assert(open.n == 3)\n");
+    EXPECT_EQ(reported(wrong), (std::vector<Reported>{{"NX0703", "main", 3}}));
+    const Typed right = with_open_n("comptime assert(open.n == 2)\n");
+    EXPECT_EQ(reported(right), std::vector<Reported>{});
+    analysis_fixture::expect_closed(right);
+}
+
+// What does not depend on the length is checked where the length is not known too: a length that
+// reads what nothing fixes has no value and makes no handoff, and the array is of no known type.
+TEST(AnalysisGenericTypes, ALengthThatReadsWhatNothingFixesIsNotHandedOff) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum Gap<T> { g, held(T) }\n"
+                                             "const b = Gap.g.value\n"
+                                             "fn f(a: [u8; b.value]) {}\n"
+                                             "comptime assert(b.value == 4)\n"}});
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
+        EXPECT_NE(handoff.reason, nex::analysis::HandoffReason::unevaluated_constant);
+    }
+    for (const std::string& record : analysis_fixture::open_records(typed)) {
+        EXPECT_FALSE(record.contains("open length")) << record;
+    }
+}
+
+// The known gaps of slice 5 (ADR 0012, Consequences) with a length that is read through a field of
+// a generic struct in the place of one that slice 5 left open: each is reported once, at the value
+// that does not go with what came before, NX0401 but for a number that does not fit (NX0403).
+TEST(AnalysisGenericTypes, TheKnownGapsOfSliceFiveAreRejected) {
+    struct Row {
+        std::string_view statements;
+        std::uint64_t line;  // of the statements, from 1
+        std::string_view code = "NX0401";
+    };
+
+    const std::vector<Row> rows{
+        // Two variables that are tied only by a value.
+        {.statements = "var z = a\nvar u = z\nz = x\nu = y", .line = 4},
+        {.statements = "var z = w.n\nvar u = z\nz = x\nu = y", .line = 4},
+        // A field of a generic struct.
+        {.statements = "var z = Open { n: a }\nz.n = x\nz.n = y", .line = 3},
+        {.statements = "var z = Open { n: w.n }\nvar u = z.n\nz.n = x\nu = y", .line = 4},
+        // Assignments at two depths.
+        {.statements = "var z = [a]\nz[0] = x\nz = [y]", .line = 3},
+        {.statements = "var z = [w.n]\nz[0] = x\nz = [y]", .line = 3},
+        // A number that does not fit what a later value says, and one that literals give through
+        // an index.
+        {.statements = "let z = [n8.n, 300, byte]", .line = 1, .code = "NX0403"},
+        {.statements = "let z = [nb.n, arr[0], true]", .line = 1},
+        {.statements = "let z = [a, 300]", .line = 1},
+        {.statements = "let z = [w.n, arr[0]]", .line = 1},
+    };
+    constexpr std::string_view kHead{
+        "fn f(a: [u8; open.n], x: [u8; 2], y: [u8; 3], "
+        "w: Open<[u8; open.n]>, n8: Open<u8>, nb: Open<bool>, byte: u8) {\n"};
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.statements);
+        const Typed typed =
+            with_open_n(std::format("const arr = [1, 2]\n{}{}\n}}\n", kHead, row.statements));
+        // kOpenN and arr are three lines, and the statements begin on the line after the head.
+        EXPECT_EQ(reported(typed),
+                  (std::vector<Reported>{{std::string{row.code}, "main", 4 + row.line}}));
+    }
 }
 
 }  // namespace

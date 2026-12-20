@@ -88,7 +88,7 @@ struct TypeData {
     ListRef arguments;                      // element; success then error; generic arguments
     std::optional<std::uint64_t> length;    // array
     std::optional<names::SymbolId> symbol;  // structure, enumeration, generic_param
-    bool open_length{};                     // array: its length is left to slice 6, and unknown
+    bool open_length{};                     // array: never set since slice 6
 
     friend auto operator<=>(const TypeData&, const TypeData&) = default;
 };
@@ -333,7 +333,8 @@ enum class HandoffReason : std::uint8_t {
     generic_literal,
     unfixed_parameter,
     unchecked_interface,
-    // An array length or a comptime assert that is not evaluated: what it reads is handed off.
+    // Never produced since slice 6: a length or an assert that reads what is handed off has no
+    // value and is not reported, and what it reads is handed off by its own handoff.
     unevaluated_constant,
 };
 

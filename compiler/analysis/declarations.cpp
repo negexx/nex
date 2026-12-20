@@ -199,15 +199,13 @@ array_length(Context& context, ModuleId module, ExprId length, Placement placeme
     if (types.get(element).kind == TypeKind::error) {
         return types.of(TypeKind::error);
     }
-    if (!length && length.error() != TypeKind::handed_off) {
+    if (!length) {
         return types.of(length.error());
     }
-    // One whose length is left open is still an array of its elements.
     return types.intern(TypeData{.kind = TypeKind::array,
                                  .arguments = types.list(std::array{element}),
-                                 .length = length ? std::optional{*length} : std::nullopt,
-                                 .symbol = {},
-                                 .open_length = !length});
+                                 .length = *length,
+                                 .symbol = {}});
 }
 
 // Records the type arguments of a written type that is a generic struct or enum, or an alias of
