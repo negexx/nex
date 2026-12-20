@@ -140,7 +140,8 @@ std::vector<bool> reachable(const Graph& graph) {
 }
 
 bool is_open_type(const TypeTable& types, TypeRef type) noexcept {
-    return types.has_handed_off(type) || types.get(type).kind == TypeKind::error;
+    return types.has_handed_off(type) || types.has_open_length(type) ||
+           types.get(type).kind == TypeKind::error;
 }
 
 }  // namespace nex::analysis::flow

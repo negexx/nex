@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -836,6 +837,44 @@ TEST(FlowVerify, AnOpenValuePassesBuiltAndFailsResolved) {
     const Graph graph = draft.take();
     EXPECT_EQ(problems(graph, types), Found{});
     EXPECT_EQ(problems(graph, types, VerifyMode::resolved), Found{"resolved b0"});
+}
+
+// A length that the checker left to slice 6 leaves a type open, as handed_off does, at any depth.
+TEST(FlowVerify, AnOpenArrayLengthIsAnOpenType) {
+    TypeTable types;
+    const std::array<TypeRef, 1> element{types.of(TypeKind::u8)};
+    const TypeRef open_array = types.intern({.kind = TypeKind::array,
+                                             .arguments = types.list(element),
+                                             .length = std::nullopt,
+                                             .symbol = std::nullopt,
+                                             .open_length = true});
+    const TypeRef known_array = types.intern({.kind = TypeKind::array,
+                                              .arguments = types.list(element),
+                                              .length = 2,
+                                              .symbol = std::nullopt,
+                                              .open_length = false});
+    const auto wrapped = [&types](TypeRef part) {
+        const std::array<TypeRef, 1> argument{part};
+        return types.intern({.kind = TypeKind::option,
+                             .arguments = types.list(argument),
+                             .length = std::nullopt,
+                             .symbol = std::nullopt,
+                             .open_length = false});
+    };
+    Draft draft;
+    draft.add_local(LocalKind::binding, "a", known_array);
+    draft.add_local(LocalKind::binding, "b", open_array);
+    draft.add_local(LocalKind::binding, "c", wrapped(known_array));
+    draft.add_local(LocalKind::binding, "d", wrapped(open_array));
+    const TempId temp = draft.add_temp(wrapped(open_array), false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, OpenValue{.result = temp, .name = "x"});
+    draft.end(b0, ReturnTerminator{});
+    const Graph graph = draft.take();
+    EXPECT_EQ(problems(graph, types), Found{});
+    // The locals b and d, the temporary and the value that defines it.
+    EXPECT_EQ(problems(graph, types, VerifyMode::resolved),
+              (Found{"resolved graph", "resolved graph", "resolved graph", "resolved b0"}));
 }
 
 // b2 is reached by no edge. It reads a temporary that nothing defines, takes a payload with no

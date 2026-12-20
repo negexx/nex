@@ -48,7 +48,8 @@ struct Fact {
 [[nodiscard]] std::vector<TempId> consumed(const Instruction& instruction);
 // By block: whether it is reached from the entry. Iterative.
 [[nodiscard]] std::vector<bool> reachable(const Graph& graph);
-// Whether the type is not known and is written "?": the tables did not give it, or a part of it.
+// Whether the type is not known and is written "?": it is an error, or it has a part that was
+// handed off or an array length that is left to slice 6, at any depth.
 [[nodiscard]] bool is_open_type(const TypeTable& types, TypeRef type) noexcept;
 
 // built: a graph as the lowering leaves it. resolved: one with no open mark left.

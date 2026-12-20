@@ -1,5 +1,6 @@
 // The lowering of straight-line bodies: each golden is written from its source by hand, and every
 // lowered graph verifies (flow_fixture::lowered).
+#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "flow_fixture.hpp"
 
@@ -774,6 +775,30 @@ TEST(FlowLower, ParenthesesAroundAnOwnerDoNotMoveItWhereItIsOnlyViewedIndexedOrR
     EXPECT_EQ(first_block("set_element"),
               (Lines{"%1: Buffer<u8> = borrow edit x", "%2: usize = const 0", "%3: usize = len %1",
                      "check-index %2, %3", "%4: u8 = const 1", "store %1[%2] = %4", "jump c1"}));
+}
+
+// An array whose length the checker left to slice 6 is not a known type, so the printer writes ?
+// for it as for a handed-off one, and the resolved mode of the verifier rejects each place that
+// holds it (spec, Verifier rule 6).
+TEST(FlowLower, AnOpenArrayLengthIsAnOpenType) {
+    const Lowered made = lowered_main("struct Box<T> {\n"
+                                      "    value: usize\n"
+                                      "}\n"
+                                      "const box = Box { value: 3 }\n"
+                                      "fn f(whole: Option<[u8; box.value]>, n: usize) {}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param whole: ?\n"
+                                  "  param n: usize\n"
+                                  "b0:\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+    const nex::analysis::flow::Graph* graph = flow_fixture::graph_of(made, "f");
+    ASSERT_NE(graph, nullptr);
+    const auto problems = nex::analysis::flow::verify(*graph, made.typed.analysis.types,
+                                                      nex::analysis::flow::VerifyMode::resolved);
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_EQ(problems.front().rule, nex::analysis::flow::Rule::resolved);
 }
 
 TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {
