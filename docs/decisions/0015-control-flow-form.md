@@ -2,7 +2,7 @@
 
 **Proposed** · 20 December 2026 · Slice 7, control-flow form. Nothing here binds the project until the owner accepts it.
 
-This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not merged. `clang-tidy` is clean over the whole tree and the full gate passed on `clang-cl-debug` and `msvc-debug` (results in the [backlog](../backlog.md)). There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+This record fixes the decisions that slice 7 took inside the approved [spec](../specs/2026-12-20-slice-7-control-flow.md) and [plan](../plans/2026-12-20-slice-7-control-flow.md), and the rulings made while building it. It describes the code as it is now. The slice is not merged. `clang-tidy` ran once over the whole tree, every finding was fixed and the files with findings, and those edited after, were checked again; the full gate passed on `clang-cl-debug` and `msvc-debug` (what was run is in the [backlog](../backlog.md)). There is no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
 
 ## Context
 
