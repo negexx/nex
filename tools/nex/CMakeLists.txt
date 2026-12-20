@@ -13,10 +13,13 @@ else()
     set(nex_native_path native_path_posix.cpp)
 endif()
 
+# The package loader reads files on threads (ADR 0014).
+find_package(Threads REQUIRED)
+
 add_library(nex_cli STATIC check.cpp package_load.cpp package_root.cpp source_input.cpp ${nex_native_path})
 target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_cli PUBLIC nex_support nex_options)
-target_link_libraries(nex_cli PRIVATE nex_frontend nex_names)
+target_link_libraries(nex_cli PRIVATE nex_frontend nex_names Threads::Threads)
 
 add_executable(nex main.cpp ${nex_stdio_mode})
 target_link_libraries(nex PRIVATE nex_cli nex_options)

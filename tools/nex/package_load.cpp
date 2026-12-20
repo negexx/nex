@@ -8,16 +8,21 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <iosfwd>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -90,9 +95,177 @@ sources_under(const fs::path& root) {
     return in_path_order(std::move(sources));
 }
 
+// What is made of one source file before it is added to the package: its path as a diagnostic shows
+// it, its module path (none when the name is no module path, and then the file is not read), and
+// its text or why there is none.
+struct Fetched {
+    std::string path;
+    std::optional<std::string> module;
+    std::optional<std::expected<std::string, Diagnostic>> text;  // set exactly when module is
+    std::uintmax_t reserved{};                                   // bytes held until it is taken
+};
+
+// The source files of a package, handed over in the order of the list whatever order they are read
+// in. With no reader thread a file is read when it is asked for. With reader threads, they read
+// ahead of the caller, at most files_in_flight files ahead, and holding at most bytes_in_flight
+// bytes for files that the caller has not taken, besides the file that it waits for: a reader
+// reserves the measured size of a file before it reads it, and waits for room unless the file is
+// the next one to be taken. So the caller's file is always read, and none of this can wait for
+// itself. What a read throws is kept and thrown again where the caller takes that file.
+class Reads {
+public:
+    Reads(std::span<const SourceEntry> sources, std::string_view root_path, std::uintmax_t limit,
+          const LoadPolicy& policy)
+        : sources_{sources}, root_path_{root_path}, limit_{limit}, policy_{policy},
+          ring_(std::max<std::size_t>(policy.files_in_flight, 1)) {
+        if (sources.size() < policy.parallel_from) {
+            return;
+        }
+        for (std::size_t made = 0; made < policy.readers; ++made) {
+            try {
+                readers_.emplace_back([this] { work(); });
+            } catch (const std::system_error&) {
+                break;  // fewer threads, down to none, which reads on demand
+            }
+        }
+    }
+
+    Reads(const Reads&) = delete;
+    Reads& operator=(const Reads&) = delete;
+    Reads(Reads&&) = delete;
+    Reads& operator=(Reads&&) = delete;
+
+    // Readers wait for room or for work, so they are told to stop before the threads are joined,
+    // which the member that holds them does after this body.
+    ~Reads() {
+        {
+            const std::scoped_lock lock{mutex_};
+            stopping_ = true;
+        }
+        changed_.notify_all();
+    }
+
+    // The file at index, the indexes being taken in order from 0.
+    [[nodiscard]] Fetched take(std::size_t index) {
+        if (readers_.empty()) {
+            return fetch(index, false);
+        }
+        std::unique_lock lock{mutex_};
+        Slot& slot = ring_[index % ring_.size()];
+        changed_.wait(lock, [&slot] { return slot.ready; });
+        Slot taken = std::move(slot);
+        slot = Slot{};
+        taken_ = index + 1;
+        if (taken.fetched) {
+            reserved_ -= taken.fetched->reserved;
+        }
+        lock.unlock();
+        changed_.notify_all();
+        if (taken.failure) {
+            std::rethrow_exception(taken.failure);
+        }
+        return std::move(*taken.fetched);
+    }
+
+private:
+    // A file read, or what its read threw, until it is taken.
+    struct Slot {
+        std::optional<Fetched> fetched;
+        std::exception_ptr failure;
+        bool ready{};
+    };
+
+    // Thrown inside a reader that is told to stop while it waits, and caught by it.
+    struct Stopped {};
+
+    void work() {
+        for (;;) {
+            std::size_t index = 0;
+            {
+                std::unique_lock lock{mutex_};
+                changed_.wait(lock, [this] {
+                    return stopping_ || next_ >= sources_.size() || next_ < taken_ + ring_.size();
+                });
+                if (stopping_ || next_ >= sources_.size()) {
+                    return;
+                }
+                index = next_++;
+            }
+            Slot done;
+            try {
+                done.fetched = fetch(index, true);
+            } catch (const Stopped&) {
+                return;
+            } catch (...) {
+                done.failure = std::current_exception();
+            }
+            done.ready = true;
+            {
+                const std::scoped_lock lock{mutex_};
+                ring_[index % ring_.size()] = std::move(done);
+            }
+            changed_.notify_all();
+        }
+    }
+
+    // Reserves bytes for the file at index, or waits until there is room or the file is the next to
+    // be taken. Returns what is reserved in all with this file.
+    [[nodiscard]] std::uintmax_t reserve(std::size_t index, std::uintmax_t bytes) {
+        std::unique_lock lock{mutex_};
+        changed_.wait(lock, [&] {
+            return stopping_ || index == taken_ || reserved_ + bytes <= policy_.bytes_in_flight;
+        });
+        if (stopping_) {
+            throw Stopped{};
+        }
+        reserved_ += bytes;
+        return reserved_;
+    }
+
+    [[nodiscard]] Fetched fetch(std::size_t index, bool ahead) {
+        const SourceEntry& entry = sources_[index];
+        Fetched made{.path = path_inside(root_path_, entry.relative),
+                     .module = names::module_path_of(entry.relative),
+                     .text = std::nullopt,
+                     .reserved = 0};
+        if (!made.module) {
+            return made;
+        }
+        std::expected<OpenedSource, Diagnostic> opened = open_source(made.path, entry.file);
+        if (!opened) {
+            made.text = std::unexpected(std::move(opened.error()));
+            return made;
+        }
+        // A file over the limit is not read, so it holds nothing.
+        if (opened->size <= limit_) {
+            made.reserved = opened->size;
+        }
+        const std::uintmax_t together = ahead ? reserve(index, made.reserved) : made.reserved;
+        if (policy_.before_read) {
+            policy_.before_read(index, together);
+        }
+        made.text = read_text_bytes(made.path, opened->input, opened->size, limit_);
+        return made;
+    }
+
+    std::span<const SourceEntry> sources_;
+    std::string_view root_path_;
+    std::uintmax_t limit_;
+    const LoadPolicy& policy_;
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<Slot> ring_;  // the file at index is in slot index % size, taken_ <= index < next_
+    std::size_t next_{};      // the next file a reader takes up
+    std::size_t taken_{};     // the files that the caller has taken: the one that it waits for
+    std::uintmax_t reserved_{};
+    bool stopping_{};
+    std::vector<std::jthread> readers_;  // last, so that they are joined first
+};
+
 // Reads every source file under root, which a diagnostic shows as root_path, into the package.
 void load_sources(LoadedPackage& package, std::string_view root_path, const fs::path& root,
-                  std::uintmax_t limit) {
+                  std::uintmax_t limit, const LoadPolicy& policy) {
     const std::expected<std::vector<SourceEntry>, std::error_code> sources = sources_under(root);
     if (!sources) {
         // At the source root and not at the entry that failed: which entry the walk meets first
@@ -104,19 +277,22 @@ void load_sources(LoadedPackage& package, std::string_view root_path, const fs::
         package.diagnostics.push_back(bad_package(root_path, "source root has no .nex file"));
         return;
     }
-    for (const auto& [relative, file] : *sources) {
-        const std::string path = path_inside(root_path, relative);
-        std::optional<std::string> module_path = names::module_path_of(relative);
-        if (!module_path) {
-            package.diagnostics.push_back(names::not_a_module_path(path));
+    Reads reads{*sources, root_path, limit, policy};
+    for (std::size_t index = 0; index < sources->size(); ++index) {
+        Fetched fetched = reads.take(index);
+        if (!fetched.module) {
+            package.diagnostics.push_back(names::not_a_module_path(fetched.path));
             continue;
         }
-        std::expected<FileId, Diagnostic> id = read_source(path, file, limit, package.map);
+        std::expected<FileId, Diagnostic> id =
+            fetched.text->has_value()
+                ? add_text(fetched.path, std::move(**fetched.text), package.map)
+                : std::unexpected(std::move(fetched.text->error()));
         if (!id) {
             package.diagnostics.push_back(std::move(id.error()));
             continue;
         }
-        package.modules.push_back(LoadedModule{.path = std::move(*module_path), .file = *id});
+        package.modules.push_back(LoadedModule{.path = std::move(*fetched.module), .file = *id});
     }
     package.modules = in_module_order(std::move(package.modules));
 }
@@ -146,7 +322,7 @@ std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules) {
 }
 
 LoadedPackage load_directory(std::string_view argument, const fs::path& directory,
-                             std::uintmax_t limit) {
+                             std::uintmax_t limit, const LoadPolicy& policy) {
     LoadedPackage package;
     const std::expected<SourceRoot, Diagnostic> root =
         find_source_root(argument, directory, limit, package.map);
@@ -154,7 +330,7 @@ LoadedPackage load_directory(std::string_view argument, const fs::path& director
         package.diagnostics.push_back(root.error());
         return package;
     }
-    load_sources(package, root->shown, root->path, limit);
+    load_sources(package, root->shown, root->path, limit, policy);
     return package;
 }
 

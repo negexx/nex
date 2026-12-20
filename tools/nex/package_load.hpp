@@ -6,8 +6,10 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <iosfwd>
 #include <string>
 #include <string_view>
@@ -45,13 +47,37 @@ struct LoadedPackage {
 // The modules in byte order of their module paths, whatever order they were read in.
 [[nodiscard]] std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules);
 
+// How many source files a package has before they are read ahead by other threads, and how far
+// that goes. Below kParallelFromFiles the files are read one by one by the caller: starting a
+// thread costs more than it saves. The numbers are measured; see ADR 0014.
+inline constexpr std::size_t kParallelFromFiles{64};
+inline constexpr std::size_t kReaderThreads{2};
+// The files that may be read or waiting for the loader to take them, and the bytes of those files.
+// The file that the loader waits for is read whatever the bytes, so a file larger than the bytes
+// is still read, alone.
+inline constexpr std::size_t kFilesInFlight{64};
+inline constexpr std::uintmax_t kBytesInFlight{16UZ * 1024UZ * 1024UZ};
+
+// How the files of a package directory are read. The defaults are what nex check uses; a test sets
+// the fields to reach each path.
+struct LoadPolicy {
+    std::size_t parallel_from{kParallelFromFiles};  // fewer source files are read by the caller
+    std::size_t readers{kReaderThreads};            // threads that read, besides the caller
+    std::size_t files_in_flight{kFilesInFlight};
+    std::uintmax_t bytes_in_flight{kBytesInFlight};
+    // For tests: called with the index of a source file, in path order, and the bytes reserved by
+    // the files in flight with this one, on the thread that reads the file and before it does.
+    // A hook that throws is an exception from the read.
+    std::function<void(std::size_t index, std::uintmax_t reserved)> before_read;
+};
+
 // Reads the package in directory, which the argument names. The path of a diagnostic is the
 // path_inside the argument of the path inside the package with "/". A directory with neither
 // nex.toml nor src/ is NX0003 at the argument, and so is a nex.toml that is no file, at its path.
 // Directory symbolic links under the source root are not followed.
 [[nodiscard]] LoadedPackage load_directory(std::string_view argument,
                                            const std::filesystem::path& directory,
-                                           std::uintmax_t limit);
+                                           std::uintmax_t limit, const LoadPolicy& policy = {});
 
 // Reads the one file that the argument names (NX0001, NX0002). Its module path is
 // standalone_module_path of the argument.

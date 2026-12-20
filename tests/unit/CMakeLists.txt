@@ -21,6 +21,9 @@ target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann
 # check_command_test.
 nex_add_unit_test(package_command_test package_command_test.cpp)
 target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
+# Reading the files of a package one by one or ahead by other threads (ADR 0014).
+nex_add_unit_test(package_load_parallel_test package_load_parallel_test.cpp)
+target_link_libraries(package_load_parallel_test PRIVATE nex_cli)
 
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
 # repo_root.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
