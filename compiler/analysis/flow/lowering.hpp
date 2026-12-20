@@ -271,7 +271,6 @@ private:
     // The view type that the checker converted the expression to, or the parentheses around it.
     [[nodiscard]] std::optional<TypeRef> converted_of(ExprId expr) const;
     // Whether the expression is a range, in parentheses or not.
-    [[nodiscard]] bool is_range(ExprId expr) const;
     // Whether an element is on the way to the place.
     [[nodiscard]] bool is_indexed(ExprId place) const;
 
@@ -366,6 +365,9 @@ private:
     [[nodiscard]] const ModuleTypes& tables() const noexcept;
     [[nodiscard]] const ExprInfo& info(ExprId expr) const;
     [[nodiscard]] Span span_of(ExprId expr) const noexcept;
+    // The span of what the expression holds when it has parentheses around it: they make no
+    // instruction, so a read, a view or a value that they hold starts at the inner expression.
+    [[nodiscard]] Span value_span(ExprId expr) const noexcept;
     [[nodiscard]] std::string_view spelled(Span span) const;
     // Whether the expression is a name of a binding or self alone, in parentheses or not.
     [[nodiscard]] bool is_bare_binding(ExprId expr) const;

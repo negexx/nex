@@ -288,7 +288,7 @@ Place Lowerer::tested(const Value& value, ExprId operand) {
         graph_.locals[local->index].kind == LocalKind::join) {
         return place;
     }
-    return {.root = given(take(place, info(operand).type, Site::read, span_of(operand))),
+    return {.root = given(take(place, info(operand).type, Site::read, value_span(operand))),
             .projections = {}};
 }
 

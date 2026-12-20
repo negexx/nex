@@ -311,7 +311,8 @@ void Lowerer::statement(const StmtFrame& frame, const Discard& discard) {
     const Value value = pop();
     // A place that is named and not used is still read.
     if (std::holds_alternative<Place>(value)) {
-        static_cast<void>(take(value, info(discard.expr).type, Site::read, span_of(discard.expr)));
+        static_cast<void>(
+            take(value, info(discard.expr).type, Site::read, value_span(discard.expr)));
     }
     builder_.end_statement(tree().span(tree().stmt(frame.stmt).span));
 }

@@ -52,11 +52,6 @@ std::optional<TypeRef> Lowerer::view_mut_of(const ExprFrame& frame) const {
     return std::nullopt;
 }
 
-bool Lowerer::is_range(ExprId expr) const {
-    const auto* index = std::get_if<Index>(&tree().expr(without_parentheses(tree(), expr)).data);
-    return index != nullptr && index->subscript.is_range;
-}
-
 Site Lowerer::use_of(const ExprFrame& frame) const {
     // An exclusive view grants writes to what it is formed of.
     if (view_mut_of(frame)) {
@@ -168,7 +163,7 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
         if (compound) {
             // The old value, while the place stays below it for the write.
             const std::optional<TempId> old = take(values_.back(), info(assignment.place).type,
-                                                   Site::read, span_of(assignment.place));
+                                                   Site::read, value_span(assignment.place));
             values_.emplace_back(needed(old, assignment.place));
         }
         work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 2});

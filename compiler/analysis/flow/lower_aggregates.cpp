@@ -204,7 +204,7 @@ bool Lowerer::static_view(const ExprFrame& frame) {
     }
     // The expression itself is counted already.
     graph_.work.nodes += *nodes - 1;
-    const Span span = span_of(frame.expr);
+    const Span span = value_span(frame.expr);
     const TempId result = temporary(*converted, span, TempKind::static_view);
     const auto elements = static_cast<std::uint32_t>(tree().list(literal->elements).size());
     builder_.emit(Static{.result = result, .elements = elements}, span);

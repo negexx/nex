@@ -74,6 +74,10 @@ const ExprInfo& Lowerer::info(ExprId expr) const { return given(tables().express
 
 Span Lowerer::span_of(ExprId expr) const noexcept { return tree().span(tree().expr(expr).span); }
 
+Span Lowerer::value_span(ExprId expr) const noexcept {
+    return span_of(without_parentheses(tree(), expr));
+}
+
 std::string_view Lowerer::spelled(Span span) const {
     return map_.get().text(span.file).value().substr(span.begin, span.end - span.begin);
 }
@@ -124,7 +128,7 @@ std::vector<std::optional<TempId>> Lowerer::pop_temps(std::size_t count) {
 }
 
 TempId Lowerer::open_value(ExprId expr, TypeRef type) {
-    const Span span = span_of(expr);
+    const Span span = value_span(expr);
     const TempId made = temporary(type, span);
     builder_.emit(OpenValue{.result = made, .name = spelled(span)}, span);
     return made;

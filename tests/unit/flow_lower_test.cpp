@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <format>
 #include <string>
 #include <string_view>
@@ -805,11 +806,42 @@ constexpr std::string_view kDeclarations{"enum E { bad }\n"
                                          "fn fill(edit w: ViewMut<u8>) {}\n"
                                          "fn show(n: u8) {}\n"
                                          "fn keep(take s: Shape) {}\n"
-                                         "fn one() {}\n"};
+                                         "fn one() {}\n"
+                                         "fn nothing() {}\n"
+                                         "struct H {\n"
+                                         "    buf: Buffer<u8>\n"
+                                         "    r: Result<u8, E>\n"
+                                         "}\n"
+                                         "fn mkh() -> H => mkh()\n"};
 
 // The owner's ruling: parentheses are transparent to ownership, access modes and place identity, so
 // a graph is the same with the operand in parentheses, or in two pairs, as without them.
 constexpr std::array kForms{
+    Form{.name = "field converted to a view",
+         .function = "fn f(h: H) { see({}) }",
+         .operand = "h.buf"},
+    Form{.name = "field of a call converted to a view",
+         .function = "fn f() { see({}) }",
+         .operand = "mkh().buf"},
+    Form{.name = "range converted to a ViewMut",
+         .function = "fn f(edit x: Buffer<u8>) { fill({}) }",
+         .operand = "x[1..]"},
+    Form{.name = "open value, right operand",
+         .function = "fn f<T>(x: T) { let b = x == {} }",
+         .operand = "nothing()"},
+    Form{.name = "open value, left operand",
+         .function = "fn f<T>(x: T) { let b = {} == x }",
+         .operand = "nothing()"},
+    Form{.name = "open value, condition",
+         .function = "fn f<T>(x: T) { if x == {} { one() } }",
+         .operand = "nothing()"},
+    Form{.name = "scrutinee that is a field",
+         .function = "fn f(h: H) { match {} { .ok(_) => one(), .err(_) => one() } }",
+         .operand = "h.r"},
+    Form{.name = "question mark on a field",
+         .function = "fn f(h: H) throws(E) { let y = {}? }",
+         .operand = "h.r"},
+    Form{.name = "discard of a field", .function = "fn f(h: H) { _ = {} }", .operand = "h.r"},
     Form{.name = "read argument",
          .function = "fn f(take x: Buffer<u8>) { peek({}) }",
          .operand = "x"},
@@ -948,6 +980,57 @@ TEST(FlowLower, ParenthesesAddNoSpanOfTheirOwn) {
               "  jump c1 @4:1\n"
               "c1:\n"
               "  return @4:1\n");
+}
+
+// The line of a printed graph that holds the text, or an empty string.
+[[nodiscard]] std::string line_with(const std::string& text, std::string_view needle) {
+    const std::size_t at = text.find(needle);
+    if (at == std::string::npos) {
+        return {};
+    }
+    const std::size_t before = text.rfind('\n', at);
+    const std::size_t begin = before == std::string::npos ? 0 : before + 1;
+    return text.substr(begin, text.find('\n', at) - begin);
+}
+
+// A read, an array that is viewed and a value that the checker left open come from the expression
+// inside the parentheses, so their spans start at what the parentheses hold. The `?` and the
+// `match` are the parenthesized expression's own results only where it is their operand, so they
+// keep the span of the whole expression, which starts at the parenthesis.
+TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
+    const Lowered made = lowered_main("enum E { bad }\n"
+                                      "struct H {\n"
+                                      "    r: Result<u8, E>\n"
+                                      "}\n"
+                                      "fn see(v: View<u8>) {}\n"
+                                      "fn one() {}\n"
+                                      "fn nothing() {}\n"
+                                      "fn tried(h: H) throws(E) {\n"
+                                      "    let y = (h.r)?\n"
+                                      "}\n"
+                                      "fn matched(h: H) {\n"
+                                      "    match (h.r) { .ok(_) => one(), .err(_) => one() }\n"
+                                      "}\n"
+                                      "fn dropped(h: H) {\n"
+                                      "    _ = (h.r)\n"
+                                      "}\n"
+                                      "fn viewed() {\n"
+                                      "    see(([1, 2]))\n"
+                                      "}\n"
+                                      "fn open<T>(x: T) {\n"
+                                      "    let b = x == (nothing())\n"
+                                      "}\n");
+    const nex::analysis::flow::PrintOptions spans{.spans = true, .work = false};
+    EXPECT_TRUE(line_with(printed(made, "tried", spans), "copy h.r").ends_with("copy h.r @9:14"));
+    EXPECT_TRUE(
+        line_with(printed(made, "matched", spans), "copy h.r").ends_with("copy h.r @12:12"));
+    EXPECT_TRUE(
+        line_with(printed(made, "dropped", spans), "copy h.r").ends_with("copy h.r @15:10"));
+    EXPECT_TRUE(line_with(printed(made, "viewed", spans), "static").ends_with("static [2] @18:10"));
+    EXPECT_TRUE(
+        line_with(printed(made, "open", spans), "value?").ends_with("value? nothing() @21:19"));
+    // The `?` is the whole expression, which starts at the parenthesis.
+    EXPECT_TRUE(line_with(printed(made, "tried", spans), "case %1 .ok").ends_with("@9:13"));
 }
 
 // An array whose length the checker left to slice 6 is not a known type, so the printer writes ?
