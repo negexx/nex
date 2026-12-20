@@ -1,0 +1,75 @@
+import records.{DecodeError, payload}
+
+const limit_c: u8 = 80
+comptime assert(limit_c > 0)
+
+fn max<T: Ordered + Copy>(a: T, b: T) -> T {
+    if a < b {
+        return b
+    }
+    return a
+}
+
+interface Sink {
+    edit fn record(celsius: u8)
+}
+
+struct Report: Sink {
+    peak: Option<u8> = .none,
+    alerts: usize = 0,
+
+    pub edit fn record(celsius: u8) {
+        let next = match peak {
+            .none => celsius,
+            .some(previous) => max(previous, celsius),
+        }
+        peak = .some(next)
+        if celsius >= limit_c {
+            alerts += 1
+        }
+    }
+
+    fn display() {
+        match peak {
+            .none => print("Heartbeat"),
+            .some(value) => {
+                print("Peak (°C)")
+                print(value)
+                print("Readings at or above the limit")
+                print(alerts)
+            }
+        }
+    }
+}
+
+fn scan<T: Sink>(packet: View<u8>, edit sink: T) throws(DecodeError) {
+    let readings = payload(packet)?
+    for i in 0..readings.len {
+        sink.record(readings[i])
+    }
+}
+
+fn main() throws(DecodeError) {
+    // Two frames arrived together. Only the first belongs in this report.
+    let packet: [u8; 6] = [3, 72, 81, 80, 1, 99]
+    var report = Report {}
+    scan(packet, report)?
+    report.display()
+}
+
+test "include the limit and exclude the next frame" {
+    var report = Report {}
+    scan([3, 72, 81, 80, 1, 99], report)?
+    expect.equal(report.alerts, 2)
+    let correct_peak = match report.peak {
+        .some(value) => value == 81,
+        .none => false,
+    }
+    expect.equal(correct_peak, true)
+}
+
+test "a partial packet leaves the report untouched" {
+    var report = Report {}
+    expect.error(scan([2, 95], report), .truncated)
+    expect.equal(report.alerts, 0)
+}

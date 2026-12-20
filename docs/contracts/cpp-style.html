@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <title>C&plus;&plus; coding standard</title>
+            <style>
+/* From extension vscode.github */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.vscode-dark img[src$=\#gh-light-mode-only],
+.vscode-light img[src$=\#gh-dark-mode-only],
+.vscode-high-contrast:not(.vscode-high-contrast-light) img[src$=\#gh-light-mode-only],
+.vscode-high-contrast-light img[src$=\#gh-dark-mode-only] {
+	display: none;
+}
+
+</style>
+            
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/Microsoft/vscode/extensions/markdown-language-features/media/markdown.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/Microsoft/vscode/extensions/markdown-language-features/media/highlight.css">
+<style>
+            body {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, 'Ubuntu', 'Droid Sans', sans-serif;
+                font-size: 14px;
+                line-height: 1.6;
+            }
+        </style>
+        <style>
+.task-list-item {
+    list-style-type: none;
+}
+
+.task-list-item-checkbox {
+    margin-left: -20px;
+    vertical-align: middle;
+    pointer-events: none;
+}
+</style>
+<style>
+:root {
+  --color-note: #0969da;
+  --color-tip: #1a7f37;
+  --color-warning: #9a6700;
+  --color-severe: #bc4c00;
+  --color-caution: #d1242f;
+  --color-important: #8250df;
+}
+
+</style>
+<style>
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-note: #2f81f7;
+    --color-tip: #3fb950;
+    --color-warning: #d29922;
+    --color-severe: #db6d28;
+    --color-caution: #f85149;
+    --color-important: #a371f7;
+  }
+}
+
+</style>
+<style>
+.markdown-alert {
+  padding: 0.5rem 1rem;
+  margin-bottom: 16px;
+  color: inherit;
+  border-left: .25em solid #888;
+}
+
+.markdown-alert>:first-child {
+  margin-top: 0
+}
+
+.markdown-alert>:last-child {
+  margin-bottom: 0
+}
+
+.markdown-alert .markdown-alert-title {
+  display: flex;
+  font-weight: 500;
+  align-items: center;
+  line-height: 1
+}
+
+.markdown-alert .markdown-alert-title .octicon {
+  margin-right: 0.5rem;
+  display: inline-block;
+  overflow: visible !important;
+  vertical-align: text-bottom;
+  fill: currentColor;
+}
+
+.markdown-alert.markdown-alert-note {
+  border-left-color: var(--color-note);
+}
+
+.markdown-alert.markdown-alert-note .markdown-alert-title {
+  color: var(--color-note);
+}
+
+.markdown-alert.markdown-alert-important {
+  border-left-color: var(--color-important);
+}
+
+.markdown-alert.markdown-alert-important .markdown-alert-title {
+  color: var(--color-important);
+}
+
+.markdown-alert.markdown-alert-warning {
+  border-left-color: var(--color-warning);
+}
+
+.markdown-alert.markdown-alert-warning .markdown-alert-title {
+  color: var(--color-warning);
+}
+
+.markdown-alert.markdown-alert-tip {
+  border-left-color: var(--color-tip);
+}
+
+.markdown-alert.markdown-alert-tip .markdown-alert-title {
+  color: var(--color-tip);
+}
+
+.markdown-alert.markdown-alert-caution {
+  border-left-color: var(--color-caution);
+}
+
+.markdown-alert.markdown-alert-caution .markdown-alert-title {
+  color: var(--color-caution);
+}
+
+</style>
+        
+        </head>
+        <body class="vscode-body vscode-light">
+            <span id="markdown-mermaid" aria-hidden="true" data-config="{&quot;darkModeTheme&quot;:&quot;vscode&quot;,&quot;lightModeTheme&quot;:&quot;vscode&quot;,&quot;maxTextSize&quot;:50000,&quot;clickDrag&quot;:&quot;alt&quot;,&quot;showControls&quot;:&quot;onHoverOrFocus&quot;,&quot;resizable&quot;:true,&quot;maxHeight&quot;:&quot;&quot;,&quot;interactiveEditing&quot;:false}"></span>
+				<h1 id="c-coding-standard">C++ coding standard</h1>
+<p>Status: stable interface, added 13 December 2026 under <a href="../decisions/0008-cpp-coding-standard.html">ADR 0008</a>. It binds all C++ in this repository: the corpus checker (<code>tests/conformance/tools/corpus_lint.cpp</code> and <code>corpus_lint.hpp</code>) and its test, the <code>nex_support</code> library and the <code>nex</code> driver, and their tests. No language checker exists yet.</p>
+<p>The compiler is C++23 (<a href="../decisions/0002-cpp23-compiler.html">ADR 0002</a>) and most of its code will be written by agents. This file says which C++ is acceptable, so that code is modern, uniform and checked by tools instead of by memory. Readers who write C++ for this repository read it first. Reviewers use the <a href="#review-checklist">checklist</a>.</p>
+<h2 id="scope">Scope</h2>
+<p>All C++ the project owns: compiler libraries, the driver, tools (<code>corpus_lint</code>), and tests, including test helpers. Fixtures and Nex corpus programs are not C++. Third-party code and LLVM are not edited here and are included as system headers (see <a href="#warnings">Warnings</a>).</p>
+<h2 id="language-level">Language level</h2>
+<ul>
+<li>
+<p>C++23, and nothing newer. No C++26 language or library feature, and no use of a feature-test macro above the C++23 value.</p>
+</li>
+<li>
+<p>No compiler extensions. CMake sets <code>CXX_STANDARD 23</code>, <code>CXX_STANDARD_REQUIRED ON</code> and <code>CMAKE_CXX_EXTENSIONS OFF</code> (<code>-std=c++23</code>, never <code>-std=gnu++23</code>). No <code>__attribute__</code>, <code>__declspec</code>, <code>__builtin_*</code>, <code>__int128</code>, statement expressions or other vendor syntax in project code. <code>#pragma once</code> is the one non-standard directive that needs no reason, because <code>cl</code>, <code>clang-cl</code>, GCC and Clang all accept it. A <code>#pragma warning</code> that silences a warning follows the suppression rule below.</p>
+</li>
+<li>
+<p>Each compiler gets the switch that means C++23, checked on 13 December 2026:</p>
+<table>
+<thead>
+<tr>
+<th>Compiler</th>
+<th>Switch</th>
+<th><code>__cplusplus</code> seen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MSVC <code>cl</code> 19.51</td>
+<td><code>/std:c++23preview /Zc:__cplusplus</code></td>
+<td>202302</td>
+</tr>
+<tr>
+<td><code>clang-cl</code> 23.1.7</td>
+<td><code>/std:c++23preview /Zc:__cplusplus</code></td>
+<td>202302</td>
+</tr>
+<tr>
+<td><code>g++</code> 15.2, <code>clang++</code></td>
+<td><code>-std=c++23</code></td>
+<td>202302</td>
+</tr>
+</tbody>
+</table>
+<p>MSVC 19.51 has no <code>/std:c++23</code> (it ignores the option with warning D9002). Never use <code>/std:c++latest</code>: it selects the C++26 draft (<code>__cplusplus</code> 202400 on <code>cl</code>, 202700 on <code>clang-cl</code>). The <code>g++</code> and <code>clang++</code> builds are the gate for &quot;nothing above C++23&quot;, because the MSVC switch is a preview.</p>
+</li>
+<li>
+<p>A standard library facility may be used when <code>cl</code>, <code>clang-cl</code> and <code>g++</code> all build it. These compiled and ran under all three on 13 December 2026: <code>std::print</code> and <code>println</code> (to <code>stdout</code>, <code>stderr</code> and an <code>std::ostream&amp;</code>), <code>std::format</code>, <code>std::expected</code>, <code>std::optional::transform</code>, <code>std::variant</code>, <code>std::span</code>, <code>std::byteswap</code>, <code>std::bit_cast</code>, <code>std::to_underlying</code>, <code>std::unreachable</code>, <code>std::source_location</code>, <code>std::pmr</code>, <code>std::ranges::sort</code>, <code>fold_left</code>, <code>contains</code> and <code>to</code>, <code>views::split</code>, <code>zip</code>, <code>iota</code>, <code>take</code>, <code>drop</code>, <code>transform</code> and <code>enumerate</code>, <code>string_view::contains</code>, defaulted <code>&lt;=&gt;</code>, concepts, <code>using enum</code>, deducing <code>this</code> and designated initializers. MinGW <code>g++</code> 15.2 needs <code>-lstdc++exp</code> to link <code>std::print</code>.</p>
+</li>
+</ul>
+<h2 id="naming">Naming</h2>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Rule</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Types: class, struct, enum, union, alias, concept, template parameter</td>
+<td><code>PascalCase</code></td>
+<td><code>Report</code>, <code>Registry</code>, <code>Revisions</code></td>
+</tr>
+<tr>
+<td>Functions, methods, variables, parameters, data members, namespaces</td>
+<td><code>snake_case</code></td>
+<td><code>split_lines</code>, <code>block_size</code></td>
+</tr>
+<tr>
+<td>Enumerators</td>
+<td><code>snake_case</code></td>
+<td><code>Kind::at_line</code></td>
+</tr>
+<tr>
+<td>Private and protected data members of a class</td>
+<td><code>snake_case_</code> with a trailing underscore. Members of a plain <code>struct</code> have none</td>
+<td><code>count_</code></td>
+</tr>
+<tr>
+<td>Constants: every <code>constexpr</code> variable and every <code>const</code> variable at namespace or class scope</td>
+<td><code>kPascalCase</code></td>
+<td><code>kMaxNumber</code></td>
+</tr>
+<tr>
+<td>Macros (see the macro rule)</td>
+<td><code>UPPER_SNAKE_CASE</code></td>
+<td>none in the repository</td>
+</tr>
+<tr>
+<td>Files</td>
+<td><code>snake_case.cpp</code>, <code>snake_case.hpp</code>. A test is <code>&lt;unit&gt;_test.cpp</code></td>
+<td><code>corpus_lint_test.cpp</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>readability-identifier-naming</code> enforces everything above except file names. A name says what the thing is, not its type: no Hungarian prefixes and no <code>m_</code>.</p>
+<h2 id="layout">Layout</h2>
+<p><code>.clang-format</code> owns layout and is the only authority on it: LLVM base style, 4-space indent, 100 columns, attached braces, <code>T* p</code> and <code>const T&amp;</code>, operators at the end of a broken line, no single-line <code>if</code> or loop, <code>#include</code> blocks sorted and regrouped (project headers, other third-party headers, then the C++ standard library). Long string literals are not split. <code>.editorconfig</code> keeps other editors and file types consistent: UTF-8, LF, a 100-column limit for C++, final newline, no trailing whitespace (Markdown excepted), the fixtures under <code>tests/conformance/tools/fixtures/</code> untouched. <code>.gitattributes</code> makes the working tree LF to match.</p>
+<p>Braces are required on every <code>if</code>, <code>else</code>, <code>for</code> and <code>while</code> body (<code>readability-braces-around-statements</code>). Headers start with <code>#pragma once</code>.</p>
+<h2 id="idiom-rules">Idiom rules</h2>
+<p>Write the &quot;use&quot; form. The &quot;not&quot; form is what older code does. Each row has a reason; a rule bends only for a reason that a reviewer can read in a comment.</p>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Use</th>
+<th>Not</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pure helpers</td>
+<td><code>constexpr</code> (or <code>consteval</code> when the call must happen at compile time) and <code>noexcept</code> on a function that computes from its arguments and cannot fail</td>
+<td>a plain function that could be <code>constexpr</code>, or a missing <code>noexcept</code> on code that cannot throw</td>
+<td>The compiler can check it at compile time, and callers know there is no failure path. Add <code>noexcept</code> only where nothing can throw (no allocation, no <code>at</code>)</td>
+</tr>
+<tr>
+<td>Non-owning parameters</td>
+<td><code>std::string_view</code>, <code>std::span&lt;const T&gt;</code></td>
+<td><code>const std::string&amp;</code>, <code>const char*</code>, <code>const std::vector&lt;T&gt;&amp;</code>, pointer plus length</td>
+<td>One parameter takes every contiguous source without a copy. Never store one past the owner's life (<a href="../architecture.html#host-implementation-rules">views in the architecture</a>)</td>
+</tr>
+<tr>
+<td>Algorithms</td>
+<td><code>std::ranges</code> algorithms (<code>all_of</code>, <code>find</code>, <code>contains</code>, <code>sort</code> with a projection such as <code>&amp;Source::name</code>, <code>fold_left</code>) and <code>std::views</code> (<code>split</code>, <code>zip</code>, <code>iota</code>, <code>take</code>, <code>drop</code>, <code>transform</code>) ending in <code>std::ranges::to</code></td>
+<td><code>std::all_of(x.begin(), x.end(), ...)</code>, hand-written index loops, comparison lambdas that only project a member</td>
+<td>The range and the member are named once, and an iterator pair cannot be mismatched. Keep a plain loop when the pipeline reads worse</td>
+</tr>
+<tr>
+<td>Prefix, suffix, membership</td>
+<td><code>starts_with</code>, <code>ends_with</code>, <code>contains</code> on <code>std::string</code> and <code>std::string_view</code>, and <code>std::ranges::contains</code></td>
+<td><code>substr(0, n) == x</code>, <code>rfind(x, 0) == 0</code>, <code>find(x) != npos</code>, <code>front() == c</code>, <code>back() == c</code>, <code>std::find(...) != end</code></td>
+<td>It says what it means and cannot read past the end</td>
+</tr>
+<tr>
+<td>Predicates</td>
+<td>A small named <code>constexpr</code> predicate: <code>is_digit</code>, <code>is_lowercase</code></td>
+<td>A character-range test written inline inside a larger expression</td>
+<td>The name documents the intent and the test exists once</td>
+</tr>
+<tr>
+<td>Absence and failure</td>
+<td><code>std::optional</code>, <code>std::expected&lt;T, E&gt;</code> (with <code>transform</code>, <code>and_then</code>, <code>value_or</code>) and <code>std::variant</code></td>
+<td>A sentinel value (<code>-1</code>, <code>npos</code>, a <code>Kind::invalid</code> enumerator), a <code>bool</code> plus an out-parameter, a null pointer meaning &quot;none&quot;</td>
+<td>The type makes the caller handle the failure case</td>
+</tr>
+<tr>
+<td>Enumerations</td>
+<td><code>enum class</code>, <code>using enum</code> where a function names many cases, <code>std::to_underlying</code> for the number</td>
+<td>Unscoped <code>enum</code>, <code>static_cast&lt;int&gt;(e)</code></td>
+<td>No implicit conversion to int and no names leaking into the enclosing scope</td>
+</tr>
+<tr>
+<td>Decomposition</td>
+<td>Structured bindings: <code>const auto&amp; [name, path]</code>, <code>const auto [it, inserted] = map.emplace(...)</code></td>
+<td><code>.first</code>, <code>.second</code>, <code>std::get&lt;0&gt;</code></td>
+<td>The names say what the parts are</td>
+</tr>
+<tr>
+<td>Results</td>
+<td><code>[[nodiscard]]</code> on every function whose result is its purpose or that returns an error (<code>optional</code>, <code>expected</code>, a status, a resource). Exempt: a <code>bool</code> predicate local to one <code>.cpp</code>, and a function called for its effect that also hands back a convenience value (the test's <code>Suite::check_problems</code> in <code>corpus_lint_test.cpp</code>, which has no <code>[[nodiscard]]</code>)</td>
+<td>A result that can be dropped silently</td>
+<td>An ignored error is a bug the compiler can report. A const member function that returns a value always has it (<code>modernize-use-nodiscard</code>)</td>
+</tr>
+<tr>
+<td>Aggregates</td>
+<td>Designated initializers: <code>Entry{.id = id, .line = n, .programs = 0}</code>. Name every member, or give each a default member initializer</td>
+<td>Positional braces for an aggregate with two or more members</td>
+<td>The argument order cannot be wrong, and <code>-Wmissing-field-initializers</code> stays quiet</td>
+</tr>
+<tr>
+<td>Comparison</td>
+<td>A defaulted <code>operator==</code> and <code>operator&lt;=&gt;</code></td>
+<td>A hand-written set of <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td>
+<td>The compiler writes them and keeps them in step with the members</td>
+</tr>
+<tr>
+<td>Text output</td>
+<td><code>std::format</code>, <code>std::print</code>, <code>std::println</code>, also to an <code>std::ostream&amp;</code></td>
+<td><code>operator&lt;&lt;</code> chains, <code>printf</code>, <code>sprintf</code>, string <code>+</code> with <code>std::to_string</code></td>
+<td>Checked at compile time, one format string per message. A stream stays fine as a sink and for <code>getline</code></td>
+</tr>
+<tr>
+<td>Library facilities</td>
+<td><code>std::filesystem</code> for paths, <code>std::source_location</code> for the call site, <code>std::bit_cast</code> to reinterpret bits, <code>std::byteswap</code> for byte order, <code>std::unreachable()</code> after a switch over an <code>enum class</code> that handles every case</td>
+<td>String paths, <code>__FILE__</code> and <code>__LINE__</code>, <code>reinterpret_cast</code> or <code>memcpy</code> punning, hand shifts or <code>_byteswap_*</code>, <code>__builtin_unreachable</code>, <code>__assume(0)</code></td>
+<td>Portable and checkable. <code>std::unreachable()</code> is undefined behavior when reached, so use it only where the value space is closed. Otherwise return an error</td>
+</tr>
+<tr>
+<td>Constraints</td>
+<td>Concepts and <code>requires</code></td>
+<td>SFINAE, <code>std::enable_if</code>, tag dispatch used as a constraint</td>
+<td>The error names the requirement that failed</td>
+</tr>
+<tr>
+<td>Overload pairs</td>
+<td>Deducing <code>this</code> (<code>this auto&amp;&amp; self</code>) where it replaces a <code>const</code> and non-<code>const</code> (or reference-qualified) pair with one body</td>
+<td>Two member functions with the same body</td>
+<td>One definition</td>
+</tr>
+<tr>
+<td>Ownership</td>
+<td><code>std::unique_ptr</code> with <code>std::make_unique</code>, containers, RAII types. A raw pointer or reference is non-owning. A re-seatable non-null reference member is <code>std::reference_wrapper</code></td>
+<td><code>new</code>, <code>delete</code>, <code>malloc</code>, an owning raw pointer, a reference or <code>const</code> data member</td>
+<td>The destructor releases the resource on every path, errors included. Reference and <code>const</code> members delete assignment</td>
+</tr>
+<tr>
+<td>Arrays</td>
+<td><code>std::array</code>, <code>std::vector</code>, <code>std::span</code></td>
+<td><code>T[N]</code>, a pointer plus a count, pointer arithmetic such as <code>argv[i]</code> on a raw pointer</td>
+<td>The size travels with the data. <code>main</code> wraps <code>argv</code> in a <code>std::span</code></td>
+</tr>
+<tr>
+<td><code>auto</code></td>
+<td><code>auto</code> when the type is on the right (<code>make_unique</code>, a cast, an iterator, a structured binding, a lambda) or is noise (a <code>std::views</code> adaptor type)</td>
+<td><code>auto</code> for a plain value whose type the reader must guess (<code>auto n = 0</code>)</td>
+<td>The type is spelled where it documents the code</td>
+</tr>
+<tr>
+<td>Constness</td>
+<td><code>const</code> on every variable, by-reference parameter and member function that does not change, and <code>constexpr</code> where possible</td>
+<td>Mutable by default</td>
+<td>A reader sees what changes (<code>misc-const-correctness</code>)</td>
+</tr>
+<tr>
+<td>Aliases</td>
+<td><code>using Registry = std::map&lt;...&gt;;</code></td>
+<td><code>typedef</code></td>
+<td>Reads left to right and works for templates</td>
+</tr>
+<tr>
+<td>Casts</td>
+<td><code>static_cast</code>, <code>const_cast</code>, <code>std::bit_cast</code>. No cast at all where the conversion is implicit and safe</td>
+<td>C-style <code>(T)x</code> and functional <code>T(x)</code> casts</td>
+<td>Each cast names its conversion and can be searched (<code>-Wold-style-cast</code>)</td>
+</tr>
+<tr>
+<td>Null</td>
+<td><code>nullptr</code></td>
+<td><code>NULL</code>, <code>0</code></td>
+<td>It has a pointer type</td>
+</tr>
+<tr>
+<td>Macros</td>
+<td>None, except <code>#pragma once</code> in place of include-guard macros. Constants are <code>constexpr</code>, operations are functions, conditions are <code>if constexpr</code></td>
+<td><code>#define</code> constants and function-like macros, <code>#ifndef</code> guards</td>
+<td>Macros ignore scope and types. Reading <code>__cplusplus</code> or a feature-test macro is fine</td>
+</tr>
+<tr>
+<td>Namespaces</td>
+<td>Qualified names (<code>std::ranges::all_of</code>), anonymous namespaces for file-local code, <code>namespace fs = std::filesystem;</code> in a <code>.cpp</code>, and a literal namespace such as <code>using namespace std::string_view_literals;</code> inside a function or in a <code>.cpp</code></td>
+<td><code>using namespace std;</code> or any <code>using namespace</code> at file or header scope except a literal namespace in a <code>.cpp</code>; <code>static</code> on file-local functions</td>
+<td>A header cannot change the meaning of its includer's names</td>
+</tr>
+<tr>
+<td>Values</td>
+<td>Immutable value types, results returned by value, structs of values passed by value or <code>const&amp;</code>. A function may take a non-<code>const</code> reference to a parameter it mutates by design (a sink or accumulator such as <code>Report&amp;</code>)</td>
+<td>An out-parameter that delivers a result, a mutable global, a singleton</td>
+<td>Easier to reason about and to test</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td>Recoverable errors are values: <code>std::expected&lt;T, E&gt;</code> or a diagnostic sink, as in the <a href="../architecture.html#host-implementation-rules">architecture</a>. Exceptions only for an unrecoverable failure at a process boundary, such as a tool that cannot read its input</td>
+<td><code>throw</code> for an expected outcome (bad source text, a failed check), exceptions as control flow</td>
+<td>Compiler errors are data that tests can compare. <a href="../decisions/0002-cpp23-compiler.html">ADR 0002</a> does not decide an exception policy and slice 2 may refine this row. LLVM in <code>nex_llvm</code> is built without RTTI and exceptions, so code that links it neither throws nor catches nor uses <code>dynamic_cast</code> or <code>typeid</code></td>
+</tr>
+<tr>
+<td>Includes</td>
+<td>Include what the file uses, directly. Project headers in quotes first, then third-party headers in angle brackets, then the standard library</td>
+<td>Relying on a transitive include</td>
+<td>The file builds with all three standard libraries (<code>misc-include-cleaner</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="canonical-example">Canonical example</h3>
+<p>An illustration of the style change, from the corpus checker's predicates before the refactor of 14 December 2026. The two versions behave the same. The checker now derives the widths from <code>kCodePrefix</code> and <code>kCodeDigits</code> instead of the literals shown.</p>
+<p>Before, C++11 to C++17 style:</p>
+<pre><code class="language-cpp"><span class="hljs-function"><span class="hljs-type">bool</span> <span class="hljs-title">is_digit</span><span class="hljs-params">(<span class="hljs-type">char</span> c)</span> </span>{ <span class="hljs-keyword">return</span> c &gt;= <span class="hljs-string">&#x27;0&#x27;</span> &amp;&amp; c &lt;= <span class="hljs-string">&#x27;9&#x27;</span>; }
+
+<span class="hljs-function"><span class="hljs-type">bool</span> <span class="hljs-title">all_digits</span><span class="hljs-params">(std::string_view text)</span> </span>{
+    <span class="hljs-keyword">return</span> !text.<span class="hljs-built_in">empty</span>() &amp;&amp; std::<span class="hljs-built_in">all_of</span>(text.<span class="hljs-built_in">begin</span>(), text.<span class="hljs-built_in">end</span>(), is_digit);
+}
+
+<span class="hljs-comment">// [a-z][a-z0-9_.-]*</span>
+<span class="hljs-function"><span class="hljs-type">bool</span> <span class="hljs-title">is_valid_id</span><span class="hljs-params">(std::string_view id)</span> </span>{
+    <span class="hljs-keyword">if</span> (id.<span class="hljs-built_in">empty</span>() || id.<span class="hljs-built_in">front</span>() &lt; <span class="hljs-string">&#x27;a&#x27;</span> || id.<span class="hljs-built_in">front</span>() &gt; <span class="hljs-string">&#x27;z&#x27;</span>) <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">return</span> std::<span class="hljs-built_in">all_of</span>(id.<span class="hljs-built_in">begin</span>(), id.<span class="hljs-built_in">end</span>(), [](<span class="hljs-type">char</span> c) {
+        <span class="hljs-built_in">return</span> (c &gt;= <span class="hljs-string">&#x27;a&#x27;</span> &amp;&amp; c &lt;= <span class="hljs-string">&#x27;z&#x27;</span>) || <span class="hljs-built_in">is_digit</span>(c) || c == <span class="hljs-string">&#x27;_&#x27;</span> || c == <span class="hljs-string">&#x27;.&#x27;</span> || c == <span class="hljs-string">&#x27;-&#x27;</span>;
+    });
+}
+
+<span class="hljs-comment">// NX followed by exactly four digits.</span>
+<span class="hljs-function"><span class="hljs-type">bool</span> <span class="hljs-title">is_code</span><span class="hljs-params">(std::string_view text)</span> </span>{
+    <span class="hljs-keyword">return</span> text.<span class="hljs-built_in">size</span>() == <span class="hljs-number">6</span> &amp;&amp; text.<span class="hljs-built_in">substr</span>(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>) == <span class="hljs-string">&quot;NX&quot;</span> &amp;&amp; <span class="hljs-built_in">all_digits</span>(text.<span class="hljs-built_in">substr</span>(<span class="hljs-number">2</span>));
+}
+
+<span class="hljs-comment">// A registry row starts with &quot;| NXnnnn |&quot;.</span>
+<span class="hljs-function"><span class="hljs-type">bool</span> <span class="hljs-title">is_registry_row</span><span class="hljs-params">(std::string_view line)</span> </span>{
+    <span class="hljs-keyword">return</span> line.<span class="hljs-built_in">size</span>() &gt;= <span class="hljs-number">10</span> &amp;&amp; line.<span class="hljs-built_in">substr</span>(<span class="hljs-number">0</span>, <span class="hljs-number">4</span>) == <span class="hljs-string">&quot;| NX&quot;</span> &amp;&amp; <span class="hljs-built_in">all_digits</span>(line.<span class="hljs-built_in">substr</span>(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)) &amp;&amp;
+           line.<span class="hljs-built_in">substr</span>(<span class="hljs-number">8</span>, <span class="hljs-number">2</span>) == <span class="hljs-string">&quot; |&quot;</span>;
+}
+</code></pre>
+<p>After, C++23 style:</p>
+<pre><code class="language-cpp"><span class="hljs-function"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">bool</span> <span class="hljs-title">is_digit</span><span class="hljs-params">(<span class="hljs-type">char</span> c)</span> <span class="hljs-keyword">noexcept</span> </span>{ <span class="hljs-keyword">return</span> c &gt;= <span class="hljs-string">&#x27;0&#x27;</span> &amp;&amp; c &lt;= <span class="hljs-string">&#x27;9&#x27;</span>; }
+
+<span class="hljs-function"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">bool</span> <span class="hljs-title">is_lowercase</span><span class="hljs-params">(<span class="hljs-type">char</span> c)</span> <span class="hljs-keyword">noexcept</span> </span>{ <span class="hljs-keyword">return</span> c &gt;= <span class="hljs-string">&#x27;a&#x27;</span> &amp;&amp; c &lt;= <span class="hljs-string">&#x27;z&#x27;</span>; }
+
+<span class="hljs-function"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">bool</span> <span class="hljs-title">all_digits</span><span class="hljs-params">(std::string_view text)</span> <span class="hljs-keyword">noexcept</span> </span>{
+    <span class="hljs-keyword">return</span> !text.<span class="hljs-built_in">empty</span>() &amp;&amp; std::ranges::<span class="hljs-built_in">all_of</span>(text, is_digit);
+}
+
+<span class="hljs-comment">// [a-z][a-z0-9_.-]*</span>
+<span class="hljs-function"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">bool</span> <span class="hljs-title">is_valid_id</span><span class="hljs-params">(std::string_view id)</span> <span class="hljs-keyword">noexcept</span> </span>{
+    <span class="hljs-keyword">return</span> !id.<span class="hljs-built_in">empty</span>() &amp;&amp; <span class="hljs-built_in">is_lowercase</span>(id.<span class="hljs-built_in">front</span>()) &amp;&amp; std::ranges::<span class="hljs-built_in">all_of</span>(id.<span class="hljs-built_in">substr</span>(<span class="hljs-number">1</span>), [](<span class="hljs-type">char</span> c) {
+        <span class="hljs-keyword">return</span> <span class="hljs-built_in">is_lowercase</span>(c) || <span class="hljs-built_in">is_digit</span>(c) || std::<span class="hljs-built_in">string_view</span>(<span class="hljs-string">&quot;_.-&quot;</span>).<span class="hljs-built_in">contains</span>(c);
+    });
+}
+
+<span class="hljs-comment">// NX followed by exactly four digits.</span>
+<span class="hljs-function"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">bool</span> <span class="hljs-title">is_code</span><span class="hljs-params">(std::string_view text)</span> <span class="hljs-keyword">noexcept</span> </span>{
+    <span class="hljs-keyword">return</span> text.<span class="hljs-built_in">size</span>() == <span class="hljs-number">6</span> &amp;&amp; text.<span class="hljs-built_in">starts_with</span>(<span class="hljs-string">&quot;NX&quot;</span>) &amp;&amp; <span class="hljs-built_in">all_digits</span>(text.<span class="hljs-built_in">substr</span>(<span class="hljs-number">2</span>));
+}
+
+<span class="hljs-comment">// A registry row starts with &quot;| NXnnnn |&quot;.</span>
+<span class="hljs-function"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">bool</span> <span class="hljs-title">is_registry_row</span><span class="hljs-params">(std::string_view line)</span> <span class="hljs-keyword">noexcept</span> </span>{
+    <span class="hljs-keyword">return</span> line.<span class="hljs-built_in">size</span>() &gt;= <span class="hljs-number">10</span> &amp;&amp; line.<span class="hljs-built_in">starts_with</span>(<span class="hljs-string">&quot;| &quot;</span>) &amp;&amp; <span class="hljs-built_in">is_code</span>(line.<span class="hljs-built_in">substr</span>(<span class="hljs-number">2</span>, <span class="hljs-number">6</span>)) &amp;&amp;
+           line.<span class="hljs-built_in">substr</span>(<span class="hljs-number">8</span>).<span class="hljs-built_in">starts_with</span>(<span class="hljs-string">&quot; |&quot;</span>);
+}
+</code></pre>
+<p>What changed: the helpers are <code>constexpr</code> and <code>noexcept</code>; <code>std::ranges::all_of(text, is_digit)</code> replaces the iterator pair; the character ranges have names (<code>is_lowercase</code>) and the punctuation is one <code>contains</code>; <code>starts_with</code> replaces <code>substr</code> comparisons, and a registry-row test reuses the code predicate instead of repeating its digits. These are file-local predicates, so <code>[[nodiscard]]</code> is optional on them (see the Results row).</p>
+<h2 id="warnings">Warnings</h2>
+<p>Every build of project code, in every configuration (Debug, Release, tests, tools), uses the sets below with warnings as errors. A warning that appears is fixed, not tolerated. On 13 December 2026 each flag was tried on a probe file with one construct per flag. Every flag fired except two: <code>-Wpedantic</code> on <code>clang-cl</code> never fired, and Clang's <code>-Wnull-dereference</code> fires only on a literal null dereference. The project's own code, and a file that includes every standard header the project may use, also built clean with every flag, so the standard libraries added no noise.</p>
+<h3 id="msvc-cl-1951">MSVC <code>cl</code> (19.51)</h3>
+<pre><code class="language-text">/std:c++23preview /EHsc /W4 /WX /permissive- /Zc:__cplusplus /utf-8
+/w14062 /w14242 /w14263 /w14265 /w14287 /w14296 /w14311 /w14365 /w14555 /w14619 /w14668
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Warning</th>
+<th>What it catches</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/W4 /WX</code></td>
+<td>all level 1 to 4</td>
+<td>The base level, as errors</td>
+</tr>
+<tr>
+<td><code>/permissive-</code></td>
+<td></td>
+<td>Standard conformance mode</td>
+</tr>
+<tr>
+<td><code>/Zc:__cplusplus</code></td>
+<td></td>
+<td>Makes <code>__cplusplus</code> report the real level, so the C++23 switch is testable</td>
+</tr>
+<tr>
+<td><code>/utf-8</code></td>
+<td></td>
+<td>Source and execution character sets are UTF-8</td>
+</tr>
+<tr>
+<td><code>/w14062</code></td>
+<td>C4062</td>
+<td>An enumerator not handled in a <code>switch</code> without a <code>default</code></td>
+</tr>
+<tr>
+<td><code>/w14242</code></td>
+<td>C4242</td>
+<td>A conversion that can lose data</td>
+</tr>
+<tr>
+<td><code>/w14263</code></td>
+<td>C4263</td>
+<td>A member function that overrides nothing</td>
+</tr>
+<tr>
+<td><code>/w14265</code></td>
+<td>C4265</td>
+<td>Virtual functions with a non-virtual, non-trivial destructor</td>
+</tr>
+<tr>
+<td><code>/w14287</code></td>
+<td>C4287</td>
+<td>An unsigned compared with a negative constant</td>
+</tr>
+<tr>
+<td><code>/w14296</code></td>
+<td>C4296</td>
+<td>A comparison that is always true or false</td>
+</tr>
+<tr>
+<td><code>/w14311</code></td>
+<td>C4311</td>
+<td>A pointer cast that truncates</td>
+</tr>
+<tr>
+<td><code>/w14365</code></td>
+<td>C4365</td>
+<td>A signed and unsigned conversion. This is MSVC's <code>-Wsign-conversion</code>, and <code>/W4</code> omits it</td>
+</tr>
+<tr>
+<td><code>/w14555</code></td>
+<td>C4555</td>
+<td>An expression with no effect</td>
+</tr>
+<tr>
+<td><code>/w14619</code></td>
+<td>C4619</td>
+<td>A <code>#pragma warning</code> naming a warning that does not exist</td>
+</tr>
+<tr>
+<td><code>/w14668</code></td>
+<td>C4668</td>
+<td>An undefined macro in <code>#if</code></td>
+</tr>
+</tbody>
+</table>
+<p>Dropped from the usual MSVC list because a probe could not make them fire, or because they cannot apply here: <code>/w14254</code> (no trigger found), <code>/we4289</code> (only fires under <code>/Zc:forScope-</code>, which <code>/permissive-</code> rules out), <code>/w14545</code>, <code>/w14546</code>, <code>/w14547</code>, <code>/w14549</code> (comma-operator forms, no trigger found), <code>/w14640</code> (only fires under <code>/Zc:threadSafeInit-</code>), <code>/w14826</code> (no trigger on x64, where <code>/W4</code> already reports C4312), <code>/w14905</code>, <code>/w14906</code>, <code>/w14928</code> (Windows <code>LPSTR</code> casts and chained conversions; old-style casts are already banned).</p>
+<h3 id="clang-cl-2317"><code>clang-cl</code> (23.1.7)</h3>
+<pre><code class="language-text">/std:c++23preview /EHsc /W4 /WX /permissive- /Zc:__cplusplus /utf-8
+-Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Woverloaded-virtual
+-Wnon-virtual-dtor -Wnull-dereference -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough
+-Wcast-qual -Wextra-semi
+</code></pre>
+<p><code>clang-cl</code> ignores the <code>/w14xxx</code> options, so it takes the Clang family instead. The <code>-W</code> options are accepted directly.</p>
+<h3 id="gcc-g-152-and-clang-clang">GCC (<code>g++</code> 15.2) and Clang (<code>clang++</code>)</h3>
+<pre><code class="language-text">-std=c++23 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast
+-Woverloaded-virtual -Wnon-virtual-dtor -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough
+-Wcast-qual -Wextra-semi -Werror
+</code></pre>
+<p>GCC adds <code>-Wcast-align=strict -Wuseless-cast -Wduplicated-cond -Wduplicated-branches -Wlogical-op</code>. Clang adds <code>-Wnull-dereference</code>.</p>
+<p>Left out, with the evidence:</p>
+<ul>
+<li><code>-Wnull-dereference</code> for GCC. GCC reports it only with optimization, and on 15.2 at <code>-O2</code> it reported false positives inside inlined <code>libstdc++</code> code (<code>std::istreambuf_iterator</code> in <code>read_file</code>), which a user cannot fix. Clang's version built clean at <code>-O2</code> in <code>clang-cl</code> and <code>clang++</code>, but it fires only on a literal null dereference (<code>*static_cast&lt;int*&gt;(nullptr)</code>). The null dereferences that matter are found by <code>clang-analyzer-core.NullDereference</code> in clang-tidy.</li>
+<li>Plain <code>-Wcast-align</code>. It never fires on x86-64: GCC needs <code>=strict</code>, and Clang skips <code>reinterpret_cast</code>. GCC gets <code>=strict</code>, which a probe made fire. <code>reinterpret_cast</code> is also reported by <code>cppcoreguidelines-pro-type-reinterpret-cast</code>.</li>
+</ul>
+<p>Probe results for the other flags: each fired on a one-construct probe in the compiler that uses it, except <code>-Wpedantic</code> on <code>clang-cl</code>, where no trigger was found (it fired on <code>g++</code>).</p>
+<p>Not verified: GCC and Clang on Linux x86-64 (the second target). The flags are the same, and <code>g++</code> 15.2 and <code>clang++</code> 23.1.7 built and ran <code>corpus_lint_test</code> on Windows with them.</p>
+<h3 id="suppressions">Suppressions</h3>
+<ul>
+<li>No <code>/wd</code>, <code>-Wno-...</code>, <code>#pragma warning(disable...)</code>, <code>#pragma GCC diagnostic ignored</code> or <code>-Wno-error=...</code>, in a build file or a source file, without a comment on the same or the previous line that names the reason. Scope a suppression to the single statement, with push and pop.</li>
+<li>A blanket suppression (a whole file, a whole directory, a global flag) is not allowed.</li>
+<li>Fix the code first. A warning in project code is a finding, not noise.</li>
+<li>The same applies to clang-tidy <code>NOLINT</code> (see <a href="#nolint-in-use">NOLINT in use</a>).</li>
+</ul>
+<h3 id="system-headers">System headers</h3>
+<p>Third-party and LLVM headers are included as system or external headers, so their warnings never fail the build: <code>SYSTEM</code> on <code>target_include_directories</code>, or an imported target (CMake marks its include path as system); <code>-isystem</code> for GCC and Clang, <code>/external:I &lt;dir&gt; /external:W0</code> for <code>cl</code>, and <code>/external:env:INCLUDE /external:W0</code> for the toolchain's own headers. The MSVC standard library headers gave no warning under the sets above with or without <code>/external:env:INCLUDE /external:W0</code>. LLVM headers appear only in <code>nex_llvm</code> (<a href="../architecture.html#cmake-targets-and-data-flow">architecture</a>).</p>
+<h3 id="library-hardening">Library hardening</h3>
+<p><code>cppcoreguidelines-pro-bounds-avoid-unchecked-container-access</code> is off, so no static check proves that an index is in range. Test builds turn on the standard library's own checks: <code>_GLIBCXX_ASSERTIONS</code> for libstdc++ and <code>_MSVC_STL_HARDENING=1</code> for MSVC's STL (Debug builds with <code>/MDd</code> already have checked iterators). The MSVC library defaults <code>_MSVC_STL_HARDENING</code> to 0 (<code>yvals.h</code> in toolset 14.51.36231), so a build that does not define it has no checks: on 13 December 2026 an out-of-range <code>std::vector</code> index read past the end without it and stopped the program with it (a <code>/MD /O2</code> probe, exit code 0xC0000409). The test commands in <a href="../../tests/conformance/README.html"><code>tests/conformance/README.md</code></a> define both macros. <code>corpus_lint_test</code> built and passed with both defined. Use a size guard before an <code>operator[]</code> that the code cannot prove in range.</p>
+<h3 id="what-cmake-provides">What CMake provides</h3>
+<p>Slice 2 applies this section through one <code>INTERFACE</code> library that every target links, tests included, so no target can leave the set out. It sets <code>CXX_STANDARD 23</code> and <code>CMAKE_CXX_EXTENSIONS OFF</code>, chooses the flag set by compiler id, adds <code>-Werror</code> or <code>/WX</code> in every configuration, defines the hardening macros in test builds, and exports <code>compile_commands.json</code>. It also provides two targets: <code>format-check</code> (<code>clang-format --dry-run --Werror</code> over every project source) and <code>tidy</code> (<code>clang-tidy</code> over this platform's project sources with the checked-in <code>.clang-tidy</code>, less the deliberate exclusions in item 3 of the <a href="#tooling-gate">Tooling gate</a>). Both must pass. The commands in <a href="../../tests/conformance/README.html"><code>tests/conformance/README.md</code></a> apply the same sets by hand, without CMake.</p>
+<h2 id="tooling-gate">Tooling gate</h2>
+<p>A C++ step is not done until all of these pass, and the step reports their output:</p>
+<ol>
+<li>The change builds with the strict sets above under <code>cl</code> and <code>clang-cl</code>, and under <code>g++</code> for code that must stay portable, with warnings as errors.</li>
+<li><code>clang-format --dry-run --Werror</code> reports nothing on every C++ file in the change.</li>
+<li><code>clang-tidy</code> reports nothing on every C++ file in the change. <code>.clang-tidy</code> makes every diagnostic an error. Three behaviours of the <code>tidy</code> target are deliberate: with <code>NEX_BUILD_TESTS=OFF</code> it skips the test sources; it skips the other platform's <code>stdio_mode_*</code> and <code>native_path_*</code> file, because each host checks its own; and it is registered only for <code>cl</code> and <code>clang-cl</code> builds, because it reads their compile database, so any other preset gets a <code>tidy</code> target that says so and fails.</li>
+<li>The tests pass.</li>
+</ol>
+<p>The commands, including the Windows environment that clang-tidy needs, are in <a href="../../tests/conformance/README.html#format-and-tidy-gate"><code>tests/conformance/README.md</code></a>. clang-format and clang-tidy are pinned to 23.1.7 (the LLVM release in the <a href="../architecture.html#verified-local-toolchain">verified toolchain</a>), because both change their output between releases.</p>
+<h3 id="clang-tidy-configuration">clang-tidy configuration</h3>
+<p><code>.clang-tidy</code> enables <code>bugprone-*</code>, <code>clang-analyzer-*</code>, <code>cppcoreguidelines-*</code>, <code>misc-*</code>, <code>modernize-*</code>, <code>performance-*</code>, <code>portability-*</code> and <code>readability-*</code>, and names the checks that carry the idiom rules so that nobody drops them by editing a wildcard: <code>modernize-use-ranges</code>, <code>modernize-use-starts-ends-with</code>, <code>modernize-use-nodiscard</code>, <code>modernize-use-string-view</code>, <code>modernize-use-constraints</code>, <code>modernize-use-std-print</code>, <code>modernize-avoid-c-arrays</code>, <code>readability-use-std-min-max</code>, <code>readability-make-member-function-const</code>. <code>readability-identifier-naming</code> carries the naming table. <code>HeaderFilterRegex</code> covers only this repository's headers.</p>
+<p>Checks that are turned off. The counts are diagnostics on <code>corpus_lint.cpp</code> and its test when the check was run alone on 13 December 2026.</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Reason</th>
+<th>Hits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>modernize-use-trailing-return-type</code></td>
+<td>The codebase writes the return type first; the owner asked for it off</td>
+<td>38</td>
+</tr>
+<tr>
+<td><code>readability-magic-numbers</code>, <code>cppcoreguidelines-avoid-magic-numbers</code></td>
+<td>The <code>6</code> and <code>10</code> in the canonical example's <code>is_code</code> and <code>is_registry_row</code> are literal there, and a named constant for each would hurt a three-line predicate. The checker itself now derives them from <code>kCodePrefix</code> and <code>kCodeDigits</code>. Tests and tables are literal by nature</td>
+<td>5</td>
+</tr>
+<tr>
+<td><code>readability-identifier-length</code></td>
+<td><code>c</code>, <code>i</code>, <code>a</code> and <code>b</code> are normal names in a three-line lambda or loop. Review judges names</td>
+<td>14</td>
+</tr>
+<tr>
+<td><code>bugprone-easily-swappable-parameters</code></td>
+<td>Flags every adjacent pair of same-typed parameters, such as <code>Report::add(path, line, id, message)</code>. A strong type for each would be churn. Tests and review catch swapped arguments</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>cppcoreguidelines-owning-memory</code></td>
+<td>Needs <code>gsl::owner</code>, which the project does not use, so it cannot report anything useful. The no-owning-pointer rule is checked by review and by <code>modernize-make-unique</code>, <code>cppcoreguidelines-no-malloc</code> and <code>cppcoreguidelines-avoid-c-arrays</code></td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>performance-enum-size</code></td>
+<td>Asks for <code>: std::uint8_t</code> on every enum to save bytes. That is layout tuning, which needs a measurement, and this standard is about readability</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>portability-avoid-pragma-once</code></td>
+<td>Asks for include guards. The standard requires <code>#pragma once</code></td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>cppcoreguidelines-pro-bounds-avoid-unchecked-container-access</code></td>
+<td>Flags every <code>operator[]</code> and wants <code>.at()</code>, which throws. Bounds come from size guards and <a href="#library-hardening">library hardening</a></td>
+<td>14</td>
+</tr>
+<tr>
+<td><code>readability-trailing-comma</code></td>
+<td>Wants a trailing comma in every multi-line braced list, and clang-format then puts each element on its own line. Layout belongs to clang-format</td>
+<td>13</td>
+</tr>
+</tbody>
+</table>
+<p>One option is set: <code>bugprone-exception-escape.CheckMain: false</code>. A tool's <code>main</code> calls a function that catches <code>std::exception</code> and prints it (<code>run_cli</code> in <code>corpus_lint</code>), but the check still follows a throw from the handler's own <code>std::println</code> out of <code>main</code> (checked on 13 December 2026 with the option on).</p>
+<h3 id="nolint-in-use">NOLINT in use</h3>
+<p>Form: <code>// NOLINTNEXTLINE(check-name): reason</code> on the line directly above the code, with the reason on that one line. A <code>NOLINT</code> with no check name, or with no reason, is a finding. These are the only ones in the repository:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Check</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stdio_mode_windows.cpp</code>, on <code>#include &lt;io.h&gt;</code> and on the <code>_setmode</code> line</td>
+<td><code>misc-include-cleaner</code></td>
+<td>The UCRT declares <code>_setmode</code> in <code>corecrt_io.h</code> and <code>_fileno</code> in <code>stdio.h</code>, MinGW has only <code>io.h</code>, and <code>&lt;stdio.h&gt;</code> is itself rejected by <code>modernize-deprecated-headers</code>, so no one portable header satisfies the check for both toolchains</td>
+</tr>
+<tr>
+<td><code>compiler/frontend/parser.cpp</code>, on each recursive-descent function (one line directly above the function's name line)</td>
+<td><code>misc-no-recursion</code></td>
+<td>Bounded by the parser depth guard: every cycle of recursive functions contains a function that takes a <code>DepthGuard</code> (the convention is written once in <code>compiler/frontend/parser_depth.hpp</code>), and the architecture mandates recursive descent (<a href="../architecture.html#syntax-tree-and-recovery">syntax tree and recovery</a>). The check reports each function of a recursive cycle at its definition</td>
+</tr>
+<tr>
+<td><code>native_path_windows.cpp</code>, on <code>#include &lt;windows.h&gt;</code></td>
+<td><code>misc-include-cleaner</code></td>
+<td><code>stringapiset.h</code>, <code>errhandlingapi.h</code> and <code>winnls.h</code> are included for what the file uses, but none of them compiles alone: the target architecture macros come from <code>windows.h</code> (<code>No Target Architecture</code> otherwise under <code>cl</code> and <code>clang-cl</code>), so it is included first and the check sees it as unused. The same include is wrapped in <code>#pragma warning(push)</code>, <code>#pragma warning(disable : 4668)</code> and <code>pop</code>, because the SDK headers use undefined macros in <code>#if</code>, which <code>/w14668</code> makes an error under <code>cl</code>. The pragmas sit under <code>#ifdef _MSC_VER</code>, because <code>g++</code> reports them as unknown</td>
+</tr>
+</tbody>
+</table>
+<p>A suppression that a rewrite avoids is rewritten instead. For example, with the MSVC standard library <code>misc-include-cleaner</code> reports <code>operator&quot;&quot;sv</code> as having no header, however the literal namespace is brought in, so a string-view literal is written <code>std::string_view(&quot;_.-&quot;)</code> and needs no <code>NOLINT</code>.</p>
+<h2 id="review-checklist">Review checklist</h2>
+<p>A reviewer reads the diff against these questions and reports each &quot;no&quot; as a finding. The idiom rows are the table above, so the checklist names the rule and not the reason.</p>
+<ol>
+<li><strong>Gate.</strong> Does the step show build output with no warnings under the strict sets, a clean <code>clang-format --dry-run --Werror</code> and a clean <code>clang-tidy</code>? A step that only says &quot;passes&quot; without the output is incomplete.</li>
+<li><strong>Level.</strong> Is everything C++23, with no extension and no C++26 name? Are <code>/std:c++23preview</code> (not <code>latest</code>) and <code>-std=c++23</code> used?</li>
+<li><strong>Suppressions.</strong> Is every <code>NOLINT</code>, <code>#pragma warning</code>, <code>-Wno-</code> and <code>/wd</code> justified by a comment naming the reason, scoped to one statement, and listed in this file?</li>
+<li><strong>Helpers.</strong> Are pure helpers <code>constexpr</code> and <code>noexcept</code>? Are non-owning parameters <code>std::string_view</code> or <code>std::span</code>?</li>
+<li><strong>Ranges.</strong> Do <code>std::ranges</code> algorithms and views replace iterator pairs and index loops where they read better? Is a projection used instead of a lambda that only picks a member?</li>
+<li><strong>Strings.</strong> Do <code>starts_with</code>, <code>ends_with</code> and <code>contains</code> replace <code>substr</code>, <code>find</code> and <code>rfind</code> comparisons? Are character-range tests behind a named predicate?</li>
+<li><strong>Absence.</strong> Do <code>std::optional</code>, <code>std::expected</code> and <code>std::variant</code> replace sentinels, out-parameters and null pointers meaning &quot;none&quot;?</li>
+<li><strong>Types.</strong> <code>enum class</code> everywhere? Structured bindings instead of <code>.first</code> and <code>.second</code>? Designated initializers for aggregates? Defaulted <code>==</code> and <code>&lt;=&gt;</code> instead of hand-written sets?</li>
+<li><strong>Results.</strong> Is <code>[[nodiscard]]</code> on every function that returns an error or a result (file-local <code>bool</code> predicates excepted)?</li>
+<li><strong>Output.</strong> Does <code>std::format</code>, <code>std::print</code> or <code>std::println</code> replace <code>printf</code>, <code>operator&lt;&lt;</code> chains and <code>std::to_string</code> concatenation?</li>
+<li><strong>Facilities.</strong> Are <code>std::filesystem</code>, <code>std::source_location</code>, <code>std::bit_cast</code>, <code>std::byteswap</code> and <code>std::unreachable</code> used where they fit, and <code>std::unreachable</code> only after an exhaustive switch?</li>
+<li><strong>Templates.</strong> Concepts and <code>requires</code>, not SFINAE or <code>enable_if</code>? Deducing <code>this</code> where it removes a duplicate overload pair?</li>
+<li><strong>Ownership.</strong> Is every owner a <code>std::unique_ptr</code>, a container or an RAII type? No <code>new</code>, <code>delete</code>, <code>malloc</code>, owning raw pointer, C array, or pointer arithmetic? Are views never stored past their owner?</li>
+<li><strong>Const and values.</strong> Is everything <code>const</code> that can be? Are results returned by value rather than through out-parameters? No mutable globals?</li>
+<li><strong>Casts and null.</strong> No C-style cast, no <code>NULL</code>, <code>typedef</code> replaced by <code>using</code>?</li>
+<li><strong>Macros and namespaces.</strong> No new macro and no <code>using namespace</code> outside a literal namespace in a <code>.cpp</code> or function?</li>
+<li><strong>Errors.</strong> Are recoverable errors values? Does an exception appear only at a process boundary? Does code that links LLVM neither throw nor use RTTI?</li>
+<li><strong>Names.</strong> Do names follow the naming table, with <code>auto</code> only where the type is obvious?</li>
+<li><strong>Includes.</strong> Does every file include what it uses and nothing else, in the project, third-party, standard order?</li>
+<li><strong>Tests.</strong> Does each behavior change have a test that failed first, and does the test file follow the same rules?</li>
+</ol>
+<h2 id="verified-on-13-december-2026">Verified on 13 December 2026</h2>
+<p>Windows 11 x86-64 with the <a href="../architecture.html#verified-local-toolchain">local toolchain</a>: MSVC <code>cl</code> 19.51.36256 (toolset 14.51), <code>clang-cl</code> and clang-format and clang-tidy 23.1.7, MinGW <code>g++</code> 15.2.0.</p>
+<ul>
+<li><code>corpus_lint_test</code> built with no warning and passed under <code>cl</code> (also at <code>/O2</code> with <code>/D_MSVC_STL_HARDENING=1</code>, and as a Debug build with <code>/MDd /Od</code>), <code>clang-cl</code> (also at <code>/O2</code>), <code>g++</code> (<code>-O0</code>, <code>-O2</code>, <code>-O3</code>, and <code>-O2 -D_GLIBCXX_ASSERTIONS</code>) and <code>clang++</code> (<code>-O2</code>), each with the sets above.</li>
+<li>The <code>corpus_lint</code> command line gave the same output and exit code as the version before this change on all 30 fixture directories, with each of the three registries (90 runs), and on the real corpus as it stood at the time. With stdout and stderr redirected to files, the new tool's output was byte-identical to the previous version's on those runs and on the usage and unreadable-input cases, under <code>cl</code>, <code>clang-cl</code> and <code>g++</code>. Console output of non-UTF-8 paths on Windows was not tested: <code>std::println</code> transcodes when stdout is a console, so only piped output is claimed to be identical.</li>
+<li>On 13 December 2026, <code>corpus_lint.cpp</code> and <code>corpus_lint_test.cpp</code>, the checker's two C++ files at that date, were clang-format clean and clang-tidy clean. Later C++ is checked by the <a href="#tooling-gate">Tooling gate</a>, not by this record.</li>
+<li>No measurement is claimed: build times and run times were not recorded or compared.</li>
+</ul>
+
+            
+            
+        </body>
+        </html>

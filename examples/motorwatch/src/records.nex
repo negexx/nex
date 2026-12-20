@@ -1,0 +1,26 @@
+pub enum DecodeError { missing_length, truncated }
+
+// One byte counts the readings. The next frame may already be in the buffer.
+pub fn payload(input: View<u8>) -> View<u8> from input throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+
+    let count = usize(input[0])
+    let body = input[1..]
+    if count > body.len {
+        throw .truncated
+    }
+    return body[..count]
+}
+
+test "a missing header differs from a heartbeat" {
+    expect.error(payload([]), .missing_length)
+    let heartbeat: [u8; 1] = [0]
+    let data = payload(heartbeat)?
+    expect.equal(data.len, 0)
+}
+
+test "wait for the rest of a partial frame" {
+    expect.error(payload([3, 72, 81]), .truncated)
+}
