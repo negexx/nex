@@ -142,6 +142,8 @@ Analysis finish(Context context) {
     std::ranges::stable_sort(context.result.handoffs, {}, [](const Handoff& handoff) noexcept {
         return std::tuple{handoff.module, handoff.at.begin};
     });
+    context.result.unreached_arms = std::move(context.unreached_arms);
+    context.result.declared = std::move(context.declared.symbols);
     return std::move(context.result);
 }
 

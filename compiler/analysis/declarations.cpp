@@ -17,6 +17,7 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -381,6 +382,16 @@ void declare_function(Context& context, ModuleId module, FnId fn, std::optional<
     if (self) {
         set_type(context, signature->self_value, *self);
     }
+    TypeRef returned = types.result;
+    if (types.throws) {
+        const std::array arguments{types.result, *types.throws};
+        returned =
+            context.result.types.intern(TypeData{.kind = TypeKind::result,
+                                                 .arguments = context.result.types.list(arguments),
+                                                 .length = {},
+                                                 .symbol = {}});
+    }
+    context.result.returned.insert_or_assign(signature->symbol, returned);
     context.declared.functions.insert_or_assign(signature->symbol, std::move(types));
 }
 

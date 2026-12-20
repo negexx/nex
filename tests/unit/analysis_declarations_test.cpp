@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
+#include "names/resolution.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
 
@@ -10,6 +11,7 @@
 
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +25,8 @@ using names_fixture::Reported;
 using nex::analysis::BindingSite;
 using nex::analysis::ParameterSite;
 using nex::analysis::TypeRef;
+using nex::names::SymbolId;
+using nex::names::SymbolKind;
 
 // The types of the parameters of the function, in order.
 [[nodiscard]] std::vector<TypeRef> parameters(const Typed& typed, nex::FnId fn,
@@ -48,6 +52,35 @@ using nex::analysis::TypeRef;
         all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
     }
     return all;
+}
+
+// The one symbol of the kind and the name that a module declares: built-ins have the names too.
+[[nodiscard]] SymbolId symbol_of(const Typed& typed, SymbolKind kind, std::string_view name) {
+    std::optional<SymbolId> found;
+    for (std::uint32_t index = 0; index < typed.checked.resolution.symbols.size(); ++index) {
+        const nex::names::Symbol& symbol = typed.checked.resolution.symbols[index];
+        if (symbol.module && symbol.kind == kind && symbol.name == name) {
+            EXPECT_FALSE(found.has_value()) << "two symbols named " << name;
+            found = SymbolId{.index = index};
+        }
+    }
+    EXPECT_TRUE(found.has_value()) << "no symbol named " << name;
+    return found.value_or(SymbolId{});
+}
+
+// The type that the function returns, spelled; "none" where there is none.
+[[nodiscard]] std::string returned(const Typed& typed, SymbolKind kind, std::string_view name) {
+    const auto found = typed.analysis.returned.find(symbol_of(typed, kind, name));
+    return found == typed.analysis.returned.end()
+               ? std::string{"none"}
+               : typed.analysis.types.spell(found->second, typed.checked.resolution);
+}
+
+// What the declarations say of the symbol, spelled; "none" where they say nothing.
+[[nodiscard]] std::string declared(const Typed& typed, SymbolKind kind, std::string_view name) {
+    const std::optional<TypeRef> type =
+        typed.analysis.declared.at(symbol_of(typed, kind, name).index);
+    return type ? typed.analysis.types.spell(*type, typed.checked.resolution) : std::string{"none"};
 }
 
 struct Row {
@@ -257,6 +290,39 @@ TEST(AnalysisDeclarations, ALiteralPastU8IsNX0403WhereverAU8IsExpected) {
                                           statement)),
                   (std::vector<Reported>{{.code = "NX0403", .module = "main", .line = 4}}));
     }
+}
+
+TEST(AnalysisDeclarations, ReturnedAndDeclaredTypesAreKept) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum E { bad }\n"
+                                             "fn g() -> u8 throws(E) { return 0 }\n"
+                                             "fn h() -> u8 { return 0 }\n"
+                                             "fn v() {}\n"
+                                             "struct S { x: u8 = 1, fn get() -> u8 => x }\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              std::vector<Reported>{});
+
+    EXPECT_EQ(returned(typed, SymbolKind::function, "g"), "Result<u8, E>");
+    EXPECT_EQ(returned(typed, SymbolKind::function, "h"), "u8");
+    EXPECT_EQ(returned(typed, SymbolKind::function, "v"), "void");
+    EXPECT_EQ(returned(typed, SymbolKind::method, "get"), "u8");
+    EXPECT_EQ(typed.analysis.returned.size(), 4U);
+
+    ASSERT_EQ(typed.analysis.declared.size(), typed.checked.resolution.symbols.size());
+    EXPECT_EQ(declared(typed, SymbolKind::field, "x"), "u8");
+    EXPECT_EQ(declared(typed, SymbolKind::self_value, "self"), "S");
+    EXPECT_EQ(declared(typed, SymbolKind::struct_type, "S"), "S");
+    EXPECT_EQ(declared(typed, SymbolKind::function, "g"), "none");
+}
+
+// The signatures are declared again once their lengths are evaluated.
+TEST(AnalysisDeclarations, AReturnedTypeHasItsEvaluatedLength) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const n: usize = 1 + 1\n"
+                                             "fn f() -> [u8; n] { return [0, 0] }\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              std::vector<Reported>{});
+    EXPECT_EQ(returned(typed, SymbolKind::function, "f"), "[u8; 2]");
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {
