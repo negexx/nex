@@ -245,7 +245,7 @@ struct Jump { BlockId target; };
 struct Branch { TempId condition; BlockId on_true; BlockId on_false; };
 struct CaseTest {
     Place place;
-    std::optional<names::SymbolId> symbol;  // none: an open case, printed case?
+    std::optional<names::SymbolId> symbol;  // a user case; none for a built-in case. The test is by name (spec), never open.
     std::string_view name;
     BlockId on_match;
     BlockId on_other;
@@ -378,7 +378,7 @@ struct PrintOptions {
 | `DefaultValue` | `%n: T = default main.Point.x` |
 | `Init`, `Store` | `init x = %3`, `init $ret = .ok(%3)`, `init $ret = .ok`, `init $ret = .err(%6)`, `store %1[%2] = %7` |
 | Others | `fail-test %6`, `begin x`, `end-scope %4` |
-| Terminators | `jump b3`, `branch %3 -> b1 [%1 == %2], b2 [%1 != %2]` (facts from `fact_of`, none: `branch %3 -> b1, b2`), `case %5 .ok -> b3, b4`, open `case? %5 .name -> b3, b4`, `return`, `unreachable`, and a block with no terminator yet `<none>` |
+| Terminators | `jump b3`, `branch %3 -> b1 [%1 == %2], b2 [%1 != %2]` (facts from `fact_of`, none: `branch %3 -> b1, b2`), `case %5 .ok -> b3, b4`, (with or without a symbol: a case test is by name), `return`, `unreachable`, and a block with no terminator yet `<none>` |
 | Work, with `work` | `work: nodes <n>, blocks <n>, instructions <n>, temporaries <n>` then `uses: fn main.f, default main.Point.x, const main.LIMIT` or `uses: none` |
 
 - [ ] **Step 1: Failing tests** in `FlowPrint`, on hand-built graphs (`Draft`) over a resolution from `names_fixture::check` so names spell:
@@ -439,7 +439,7 @@ Algorithm notes that the signatures do not determine:
 - Rule 2 and rule 4 use `dominates` plus the instruction index within one block. Edges from blocks that are not reached are ignored.
 - Rule 3: open stacks are interned nodes of a trie, `(parent node, item) -> node` in a `std::map`, so two stacks compare in O(1). Propagate in reverse postorder; every predecessor must arrive with the same node. "Used only while open": record each use of a marked item with the node current at the use, then walk the trie once with an explicit stack keeping a count per item, and check the uses at each node. `return` must be reached with the root node. A `begin` of an item that is open already is a problem.
 - Rule 4, payloads: walk the dominator tree in preorder with an explicit stack and keep, by place, the case tests that hold on the path: a block S holds `P is .c` when its only reached predecessor ends in `case P .c` with S as `on_match`, and, for `Option` and `Result`, `P is .ok` on the `on_other` edge of `case P .err` (and the reverse, and `.some` from `.none`). A `move` or `transfer?` of `P.c` needs `P is .c` there.
-- Rule 6 (resolved only): no `transfer?`, `access?`, `call?`, `case?`, `aggregate case?`, open field, and no temp or local type that prints `?`.
+- Rule 6 (resolved only): no `transfer?`, `access?`, `call?`, `aggregate case?`, open field, and no temp or local type that prints `?`.
 
 - [ ] **Step 1: Failing tests** in `FlowVerify`, each on a `Draft` graph that is valid but for one fault, asserting exactly `{Problem{rule, block, ...}}` by rule and block (messages are free text):
   - `AValidGraphHasNoProblem` (the spec's first example, hand-built).
@@ -448,7 +448,7 @@ Algorithm notes that the signatures do not determine:
   - Rule 3: `StacksDifferAtAJoin`, `AnEndScopeOutOfOrder`, `AMarkedItemUsedAfterItsEnd`, `ReturnWithAnOpenItem`, `ABeginOfAnOpenItem`.
   - Rule 4: `AnOwnedTemporaryConsumedTwice` (two `init`s of one `%n`), `AUseAfterTheConsumptionThatDoesNotDominateIt`, `APayloadMovedWithoutItsTest`, `APayloadMovedOnTheWrongEdge`, `TheOtherCaseOfResultGuardsTheFailureEdge` (valid: `.ok` moved on the `on_other` edge of `case P .err`).
   - Rule 5: `AnEmptySpan` (one each on a local, a temp, an instruction, a terminator, a block).
-  - Rule 6: `OpenMarksPassBuiltAndFailResolved` (a `transfer?`, an `access?`, a `call?`, a `case?`, an open field, a `?` type: no problem in `built`, six in `resolved`).
+  - Rule 6: `OpenMarksPassBuiltAndFailResolved` (a `transfer?`, an `access?`, a `call?`, an `aggregate case?`, an open field, a `?` type: no problem in `built`, six in `resolved`).
   - `UnreachedBlocksAreIgnoredForRulesTwoToFour`: an unreached block with a use of an undefined temp and an edge to a join with another stack: no problem.
   - `LongChainsAreLinear` (in this file, quick): a graph of 100,000 blocks in a chain and 100,000 nested begins verifies with no problem.
 - [ ] **Step 2: Run** the red step, then `ctest --preset clang-cl-debug -j 3 -R FlowVerify`. Expected: the build fails.
