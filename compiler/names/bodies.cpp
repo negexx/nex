@@ -12,9 +12,11 @@
 #include "names/signatures.hpp"
 #include "names/types.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -230,14 +232,30 @@ void walk_item(Context& context, BodyFacts& facts, ModuleId module, DeclId id) {
     }
 }
 
+// Whether a constant of the order has no annotation, so that its type is to be inferred.
+[[nodiscard]] bool infers_a_type(const Context& context,
+                                 std::span<const std::pair<ModuleId, DeclId>> order) {
+    return std::ranges::any_of(order, [&context](const std::pair<ModuleId, DeclId>& named) {
+        const DeclData& data = tree(context, named.first).decl(named.second).data;
+        const auto* constant = std::get_if<ConstDecl>(&data);
+        return constant != nullptr && !constant->type;
+    });
+}
+
 }  // namespace
 
 void resolve_signature_lengths(Context& context) {
     set_declared_types(context);
-    std::vector<BodyFacts> facts = empty_facts(context);
     context.tables->constant_order = constant_order(context);
+    const std::span<const PendingLength> lengths = pending_lengths(context);
+    // The facts have a slot for every expression of the package, so they are made only when there
+    // is a type to infer or a length to walk.
+    if (lengths.empty() && !infers_a_type(context, context.tables->constant_order)) {
+        return;
+    }
+    std::vector<BodyFacts> facts = empty_facts(context);
     infer_constant_types(context, context.tables->constant_order, facts);
-    for (const PendingLength& pending : pending_lengths(context)) {
+    for (const PendingLength& pending : lengths) {
         BodyWalker walker{
             context,
             module_scope(pending.module, length_scope(context, pending), pending.placement),
