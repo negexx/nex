@@ -1,6 +1,6 @@
 # Slice 6: generics with constraints
 
-**Status** · Draft, awaiting the project owner's approval. The approach, the two pull requests and the `Ordered` ruling were decided by the owner on 20 December 2026. Slice 6 of the [master plan](2026-12-12-nex-master-plan.md), mode standard.
+**Status** · Draft, awaiting the project owner's approval. The approach, the two pull requests, the `Ordered` ruling and conformance of built-in types were decided by the owner on 20 December 2026. Slice 6 of the [master plan](2026-12-12-nex-master-plan.md), mode standard.
 
 ## Intent
 
@@ -16,7 +16,7 @@ Slice 5 types everything that does not depend on a type parameter and hands the 
 
 ## Non-goals
 
-- Code generation and specialization (slice 13). Ownership, moves and origins (slice 8). Control-flow graphs (slice 7).
+- Code generation and specialization (slice 13). Ownership, moves, borrows and origins (slice 8). Control-flow graphs (slice 7).
 - A compare method for `Ordered`, and `@derive(Copy)`.
 - New syntax. `compiler/frontend/` does not change.
 - Timing or work counters in the checker.
@@ -82,14 +82,28 @@ A call through a constraint has the parameter types, modes, result and `throws` 
 
 ## Conformance
 
-For each method signature of a declared interface the type needs one method of that name, from its body or an `impl`, with:
+The same rules hold for built-in and user-declared types. For each method signature of a declared interface the type needs one method of that name (from its body, from an `impl`, or built into the type) with:
 
 - the same receiver (`read`, `edit`, `take` or `static`),
 - the same number of parameters, with the same types and modes,
 - the same result type and the same `throws`,
 - the same number of generic parameters, with the same constraints in order.
 
-Parameter names, attributes and `pub` do not matter: a declared conformance makes the method callable through the interface. A missing or different method is NX0603, once per method, at the interface name of the declaration. Built-in members do not count, because they have no modes until slice 8. A second declaration of one interface for one type is NX0303. A broken conformance still counts for constraints, so one mistake is reported once. `from` clauses in interfaces are compared by slice 8.
+Parameter names, attributes and `pub` do not matter: a declared conformance makes the method callable through the interface. A missing or different method is NX0603, once per method, at the interface name of the declaration. A second declaration of one interface for one type is NX0303. A broken conformance still counts for constraints, so one mistake is reported once. `from` clauses in interfaces are compared by slice 8.
+
+### Built-in types
+
+The built-in table of `nex_names` records the receiver mode and the parameter modes of each method, as the [described signatures](../language/reference.md#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. So this is accepted:
+
+```nex
+interface Closable {
+    take fn close() throws(IoError)
+}
+
+impl Closable for File { }
+```
+
+A method that needs a `Copy` element (`get`) counts only where the element is `Copy`. A field such as `len` never satisfies a method. In this slice only conformance reads the modes. Slice 8 enforces them.
 
 ## Instances
 
@@ -117,7 +131,7 @@ The type tables stay keyed as they are. A generic body's types name its type par
 | Part | Change |
 |---|---|
 | `compiler/analysis/` | Substitution, constraint and conformance checks, the instance step. Handoffs and what only they needed are removed |
-| `compiler/names/` | A query for the constraints of a generic parameter and the signatures of an interface |
+| `compiler/names/` | A query for the constraints of a generic parameter and the signatures of an interface. Receiver and parameter modes in the built-in table (ADR 0011, E3) |
 | `tools/nex/` | `--emit=instances` |
 
 ## Delivery
@@ -132,7 +146,7 @@ Two pull requests, each passing the whole gate.
 - Reference: amend [Ordered and Copy constraints](../language/reference.md#ordered-and-copy-constraints), which today lets a struct satisfy `Ordered` by declaring it. Add conformance, the body rules, NX0602 for generic types and the instance limit.
 - [Diagnostic codes](../contracts/diagnostic-codes.md): widen NX0303, NX0401, NX0404, NX0405, NX0601 and NX0602. Add NX0603, NX0604 and NX0605.
 - ADR 0014 records the decisions taken while building. Update the architecture and the roadmap.
-- The corpus runner expects NX06xx. New cases: `min` with `f64`, a satisfied interface constraint, a missing method, conformance by accident, a declared `Ordered`.
+- The corpus runner expects NX06xx. New cases: `min` with `f64`, a satisfied interface constraint, a missing method, conformance by accident, a declared `Ordered`, `File` as `Closable`.
 
 ## Testing
 
@@ -140,6 +154,7 @@ Test first, the accepted and the rejected form of each rule with code and line.
 
 - The three master plan boxes and [SEM3](../backlog.md#semantic-checks): every former handoff resolved or diagnosed, a valid ordered scalar, a missing constraint, an unsupported operator, a forbidden view, and the exact instance set of a hand-checked fixture.
 - The known gaps of ADR 0012, each now rejected.
+- The built-in modes against the reference, table-driven. A built-in method with the wrong mode in the interface is NX0603.
 - Scaling tests for many instances, deep substitution and the instance limit.
 - Build, `ctest`, `format-check`, and `tidy` once at the end of each pull request.
 
@@ -157,7 +172,7 @@ These are proposals of this spec that the reference does not settle.
 | G2 | `Ordered` gives the four order comparisons, not `==` or `!=` |
 | G3 | A conforming method matches the signature exactly. A method that cannot fail does not satisfy a `throws` signature |
 | G4 | A method without `pub` satisfies an interface and is callable through it |
-| G5 | Built-in members do not satisfy an interface yet |
+| G5 | `get` satisfies an interface only for a `Copy` element, and a built-in field satisfies no method |
 | G6 | `Copy` cannot be declared by conformance, as `Ordered` cannot |
 | G7 | Every non-generic function is a root, called or not |
 | G8 | The instance limit is 10,000 |
