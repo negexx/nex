@@ -169,6 +169,8 @@ One hypothesis stays apart, with nothing changed. By reading the code only: pack
 
 ## Blocked until slice 3 is in `main`
 
+At the end of this work, on 20 December 2026, the local `main` (`8025000`) holds slice 3 (pull request 10) and a later `clang-tidy` fix (pull request 11). It was not merged into this branch. A trial merge, which changes nothing, conflicts in 12 files: `bodies.cpp`, `context.cpp` and `cycles.cpp` in `compiler/names`, `cpp-style.md`, `corpus_double.cpp` and seven unit test files. The results here are for the branch without that merge, so it needs its own gates, and the steps below start after it.
+
 Steps 16 to 25: the test registration and file splits (16), the frontend-facing headers and the shared NX0105 wording (17), the optimization experiments (18 to 24) and the close (25). No frontend internal, shared test registration or frontend contract was changed. No optimization was tried.
 
 ## Branch review
