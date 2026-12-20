@@ -1,0 +1,95 @@
+// How an instruction takes a value (slice 7 spec, Values; reference, implicit transfer sites):
+// whether its type is Copy and holds a view, the access that its site gives, and the modes that a
+// callee declares. What is not known is open, and never guessed.
+#pragma once
+
+#include "analysis/analysis.hpp"
+#include "analysis/flow/graph.hpp"
+#include "names/package.hpp"
+#include "names/resolution.hpp"
+#include "support/source_map.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace nex::analysis::flow::detail {
+
+enum class Copyness : std::uint8_t { yes, no, open };
+
+// Where a value is taken. transfer: an implicit transfer site of the reference. open: an operand
+// whose modes are not known.
+enum class Site : std::uint8_t { transfer, read, edit, view_read, view_edit, open };
+
+[[nodiscard]] constexpr Access transfer_of(Copyness copy) noexcept {
+    switch (copy) {
+        case Copyness::yes:
+            return Access::copy;
+        case Copyness::no:
+            return Access::move;
+        case Copyness::open:
+            return Access::transfer_open;
+    }
+    std::unreachable();
+}
+
+// A read copies a Copy value that holds no view, and borrows anything else.
+[[nodiscard]] constexpr Access access_at(Site site, Copyness copy, bool holds_view) noexcept {
+    switch (site) {
+        case Site::transfer:
+            return transfer_of(copy);
+        case Site::read:
+            return copy == Copyness::yes && !holds_view ? Access::copy : Access::borrow_read;
+        case Site::edit:
+            return Access::borrow_edit;
+        case Site::view_read:
+            return Access::view_read;
+        case Site::view_edit:
+            return Access::view_edit;
+        case Site::open:
+            return Access::access_open;
+    }
+    std::unreachable();
+}
+
+enum class ParamMode : std::uint8_t { read, edit, take };
+
+struct CallModes {
+    std::optional<ParamMode> receiver;  // none: a static call or a function
+    std::vector<ParamMode> params;
+};
+
+// What the types and the declarations of an accepted package say. Found once for each type, and
+// iteratively. The arguments must outlive it.
+class Modes {
+public:
+    Modes(const SourceMap& map, const names::Package& package, const names::Resolution& resolution,
+          const Analysis& analysis);
+
+    [[nodiscard]] Copyness copyness(TypeRef type);
+    // Whether a View, a ViewMut or a str is the type, or is in it through Option, Result and
+    // arrays. A struct is never Copy, so what its fields hold changes no access.
+    [[nodiscard]] bool holds_view(TypeRef type);
+    // Of a function or a method, from its declaration; print and assert read their argument. None
+    // for a signature of an interface, which names no implementation, for a built-in member and for
+    // what is no call.
+    [[nodiscard]] std::optional<CallModes> call_modes(const Target& target) const;
+
+private:
+    // Of an enum: whether no case has a payload.
+    [[nodiscard]] bool payload_free(names::SymbolId enumeration);
+    // Of a generic parameter: whether a constraint of it is the built-in Copy.
+    [[nodiscard]] bool declared_copy(names::SymbolId parameter) const;
+
+    std::reference_wrapper<const names::Package> package_;
+    std::reference_wrapper<const names::Resolution> resolution_;
+    std::reference_wrapper<const TypeTable> types_;
+    std::map<TypeRef, Copyness> copy_;
+    std::map<TypeRef, bool> view_;
+    std::map<names::SymbolId, bool> payload_free_;
+};
+
+}  // namespace nex::analysis::flow::detail

@@ -1,0 +1,240 @@
+#include "analysis/flow/modes.hpp"
+
+#include "analysis/analysis.hpp"
+#include "frontend/syntax.hpp"
+#include "names/package.hpp"
+#include "names/resolution.hpp"
+#include "support/source_map.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis::flow::detail {
+namespace {
+
+// The value of a type, found once for each type. leaf gives the value of a type that its kind
+// decides, and none where its arguments decide it: join over them, from empty. Only Option, Result
+// and arrays are left to their arguments, so a type has two at most. Iterative.
+template <class Value, class Leaf, class Join>
+[[nodiscard]] Value from_parts(const TypeTable& types, std::map<TypeRef, Value>& known,
+                               TypeRef type, Value empty, Leaf leaf, Join join) {
+    std::vector<TypeRef> waiting{type};
+    while (!waiting.empty()) {
+        const TypeRef at = waiting.back();
+        if (known.contains(at)) {
+            waiting.pop_back();
+            continue;
+        }
+        std::optional<Value> found = leaf(types.get(at));
+        if (!found) {
+            Value all = empty;
+            bool waits = false;
+            for (std::size_t index = 0; index < types.arity(at); ++index) {
+                const TypeRef part = types.argument(at, index);
+                if (const auto of_part = known.find(part); of_part != known.end()) {
+                    all = join(all, of_part->second);
+                } else {
+                    waiting.push_back(part);
+                    waits = true;
+                }
+            }
+            if (waits) {
+                continue;
+            }
+            found = all;
+        }
+        known.emplace(at, *found);
+        waiting.pop_back();
+    }
+    return known.at(type);
+}
+
+// A part that is not Copy decides, then a part that is not known.
+[[nodiscard]] constexpr Copyness both(Copyness left, Copyness right) noexcept {
+    if (left == Copyness::no || right == Copyness::no) {
+        return Copyness::no;
+    }
+    return left == Copyness::open || right == Copyness::open ? Copyness::open : Copyness::yes;
+}
+
+// The list of the generic parameters that a declaration writes.
+[[nodiscard]] GenericListId generics_at(const SyntaxTree& tree,
+                                        const names::SymbolSite& site) noexcept {
+    if (const auto* fn = std::get_if<FnId>(&site)) {
+        return tree.fn(*fn).signature.generics;
+    }
+    if (const auto* structure = std::get_if<StructId>(&site)) {
+        return tree.struct_decl(*structure).generics;
+    }
+    if (const auto* enumeration = std::get_if<EnumId>(&site)) {
+        return tree.enum_decl(*enumeration).generics;
+    }
+    if (const auto* signature = std::get_if<SigId>(&site)) {
+        return tree.sig(*signature).data.signature.generics;
+    }
+    return {};
+}
+
+[[nodiscard]] constexpr ParamMode param_mode(AccessMode written) noexcept {
+    switch (written) {
+        case AccessMode::implicit_read:
+        case AccessMode::read:
+            return ParamMode::read;
+        case AccessMode::edit:
+            return ParamMode::edit;
+        case AccessMode::take:
+            return ParamMode::take;
+    }
+    std::unreachable();
+}
+
+// A method with no word reads its receiver, and a static one has none.
+[[nodiscard]] constexpr std::optional<ParamMode> receiver_mode(Receiver written) noexcept {
+    switch (written) {
+        case Receiver::none:
+        case Receiver::read:
+            return ParamMode::read;
+        case Receiver::edit:
+            return ParamMode::edit;
+        case Receiver::take:
+            return ParamMode::take;
+        case Receiver::static_fn:
+            return std::nullopt;
+    }
+    std::unreachable();
+}
+
+[[nodiscard]] std::vector<ParamMode> param_modes(const SyntaxTree& tree, FnId fn) {
+    return tree.list(tree.fn(fn).signature.params) |
+           std::views::transform([](const Param& written) { return param_mode(written.mode); }) |
+           std::ranges::to<std::vector>();
+}
+
+}  // namespace
+
+Modes::Modes(const SourceMap& /*map*/, const names::Package& package,
+             const names::Resolution& resolution, const Analysis& analysis)
+    : package_{package}, resolution_{resolution}, types_{analysis.types} {}
+
+Copyness Modes::copyness(TypeRef type) {
+    const auto leaf = [this](const TypeData& data) -> std::optional<Copyness> {
+        using enum TypeKind;
+        switch (data.kind) {
+            case option:
+            case result:
+                return std::nullopt;
+            case view_mut:
+            case array:
+            case buffer:
+            case string:
+            case file:
+            case structure:  // no struct is Copy until @derive(Copy) exists
+                return Copyness::no;
+            case enumeration:
+                return data.symbol && payload_free(*data.symbol) ? Copyness::yes : Copyness::no;
+            case generic_param:
+                return data.symbol && declared_copy(*data.symbol) ? Copyness::yes : Copyness::open;
+            case error:
+            case handed_off:
+                return Copyness::open;
+            default:
+                return Copyness::yes;  // the scalars, void, str, View, the error types, untyped
+        }
+    };
+    return from_parts(types_.get(), copy_, type, Copyness::yes, leaf, both);
+}
+
+bool Modes::holds_view(TypeRef type) {
+    const auto leaf = [](const TypeData& data) -> std::optional<bool> {
+        using enum TypeKind;
+        switch (data.kind) {
+            case option:
+            case result:
+            case array:
+                return std::nullopt;
+            case view:
+            case view_mut:
+            case str:
+                return true;
+            default:
+                return false;
+        }
+    };
+    return from_parts(types_.get(), view_, type, false, leaf,
+                      [](bool left, bool right) { return left || right; });
+}
+
+std::optional<CallModes> Modes::call_modes(const Target& target) const {
+    if (target.kind == TargetKind::builtin_function) {
+        // print and assert, the two that there are.
+        return CallModes{.receiver = std::nullopt, .params = {ParamMode::read}};
+    }
+    if ((target.kind != TargetKind::function && target.kind != TargetKind::method) ||
+        !target.symbol) {
+        return std::nullopt;
+    }
+    const names::Symbol& callee = names::symbol(resolution_.get(), *target.symbol);
+    if (!callee.module) {
+        return std::nullopt;
+    }
+    const SyntaxTree& tree = package_.get().modules[callee.module->index].tree;
+    if (const auto* fn = std::get_if<FnId>(&callee.site)) {
+        return CallModes{.receiver = std::nullopt, .params = param_modes(tree, *fn)};
+    }
+    if (const auto* member = std::get_if<MemberId>(&callee.site)) {
+        if (const auto* method = std::get_if<MethodDecl>(&tree.member(*member).data)) {
+            return CallModes{.receiver = receiver_mode(method->receiver),
+                             .params = param_modes(tree, method->fn)};
+        }
+    }
+    return std::nullopt;
+}
+
+bool Modes::payload_free(names::SymbolId enumeration) {
+    const auto [found, added] = payload_free_.try_emplace(enumeration, false);
+    if (added) {
+        const names::Symbol& named = names::symbol(resolution_.get(), enumeration);
+        const auto* declared = std::get_if<EnumId>(&named.site);
+        if (named.module && declared != nullptr) {
+            const SyntaxTree& tree = package_.get().modules[named.module->index].tree;
+            found->second = std::ranges::all_of(tree.list(tree.enum_decl(*declared).cases),
+                                                [&tree](const EnumCase& enum_case) {
+                                                    return tree.list(enum_case.payload).empty();
+                                                });
+        }
+    }
+    return found->second;
+}
+
+bool Modes::declared_copy(names::SymbolId parameter) const {
+    const names::Symbol& named = names::symbol(resolution_.get(), parameter);
+    if (!named.module) {
+        return false;
+    }
+    const std::uint32_t module = named.module->index;
+    const SyntaxTree& tree = package_.get().modules[module].tree;
+    const GenericParam written = tree.list(generics_at(tree, named.site))[named.index];
+    return std::ranges::any_of(tree.list(written.constraints), [&](const Path& constraint) {
+        const Span last = tree.list(constraint.segments).back();
+        const std::optional<names::NameUse> use =
+            names::use_at(resolution_.get().modules[module], last.begin);
+        if (!use) {
+            return false;
+        }
+        const auto* resolved = std::get_if<names::Resolved>(&use->outcome);
+        if (resolved == nullptr) {
+            return false;
+        }
+        const names::Symbol& constrained = names::symbol(resolution_.get(), resolved->symbol);
+        return constrained.kind == names::SymbolKind::constraint && constrained.name == "Copy";
+    });
+}
+
+}  // namespace nex::analysis::flow::detail
