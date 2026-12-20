@@ -23,7 +23,7 @@ The first end-to-end milestone is slice 11. A C application calls a checked Nex 
 | 2 · Compiler foundation | 1 · Checker | 1 | CMake and Ninja build a C++23 driver without LLVM. CTest validates source locations and structured diagnostics |
 | 3 · Lexing and parsing | 1 | 2 | Valid examples parse deterministically. Independent syntax errors retain their ranges |
 | 4 · Modules | 1 | 3 | Implemented in #9. Load a package, resolve declarations, imports and visibility, and print declared interfaces and dependencies |
-| 5 · Type checking | 1 | 4 | In progress. Check the decoder, matches, numeric loop and constants. Reject type and result errors. Account for all deferred lookups |
+| 5 · Type checking | 1 | 4 | Implemented in #12. Check the decoder, matches, numeric loop and constants. Reject type and result errors. Account for all deferred lookups |
 | 6 · Generic constraints | 1 | 5 | Verify constrained bodies and enumerate concrete instances without generating code |
 | 7 · Control flow | 1 | 5 | Print deterministic per-function graphs with moves, branches, exits and source spans |
 | 8 · Ownership | 1 | 7, plus 6 for generics | Validate returned origins across modules and diagnose invalidation at the borrow, conflict and last use |
