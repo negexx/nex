@@ -87,6 +87,8 @@ nex_add_analysis_test(flow_verify_test flow_verify_test.cpp)
 add_executable(flow_builder_test flow_builder_test.cpp)
 target_link_libraries(flow_builder_test PRIVATE nex_analysis nex_options GTest::gtest_main)
 gtest_discover_tests(flow_builder_test PROPERTIES TIMEOUT 60)
+# The lowering of straight-line bodies: golden graphs from source texts, each verified.
+nex_add_analysis_test(flow_lower_test flow_lower_test.cpp)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for

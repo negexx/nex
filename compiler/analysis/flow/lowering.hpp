@@ -1,0 +1,206 @@
+// The lowering of checked syntax into graphs (slice 7 spec, Lowering rules). One stack of frames
+// walks a body, so no depth of the source becomes depth of the call stack. A frame that has
+// children pushes itself at its next step and then its children, the last child first.
+//
+// Each frame of an expression leaves exactly one Value when it finishes, and its parent takes them
+// in the order of the children. Frames of statements and blocks leave none.
+#pragma once
+
+#include "analysis/analysis.hpp"
+#include "analysis/flow/builder.hpp"
+#include "analysis/flow/graph.hpp"
+#include "analysis/flow/modes.hpp"
+#include "frontend/syntax.hpp"
+#include "names/package.hpp"
+#include "names/queries.hpp"
+#include "names/resolution.hpp"
+#include "support/source_map.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis::flow::detail {
+
+// What an expression leaves for its parent: nothing (void, or it diverged), a temporary or a place
+// that is not read yet.
+using Value = std::variant<std::monostate, TempId, Place>;
+
+struct ExprFrame {
+    ExprId expr;
+    std::optional<Site> site;  // nullopt: a place
+    std::uint32_t step{};
+};
+
+struct CondFrame {
+    ExprId expr;
+    BlockId on_true;
+    BlockId on_false;
+    std::uint32_t step{};
+};
+
+struct StmtFrame {
+    StmtId stmt;
+    std::uint32_t step{};
+};
+
+struct BlockFrame {
+    StmtId block;
+    std::uint32_t next{};  // the statement to lower next
+};
+
+struct PatternFrame {
+    PatternId pattern;
+    Place place;
+    BlockId on_other;
+    std::uint32_t step{};
+};
+
+using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternFrame>;
+
+// Builds the graphs of one package, one body at a time. The arguments must outlive it and the
+// graphs, which view the source map and the resolution. The analysis is one of the package with no
+// error diagnostic.
+class Lowerer {
+public:
+    Lowerer(const SourceMap& map, const names::Package& package,
+            const names::Resolution& resolution, const Analysis& analysis);
+    // The builder refers to the graph of this object.
+    Lowerer(const Lowerer&) = delete;
+    Lowerer& operator=(const Lowerer&) = delete;
+    Lowerer(Lowerer&&) = delete;
+    Lowerer& operator=(Lowerer&&) = delete;
+    ~Lowerer() = default;
+
+    // None of the three sets the span of the graph: the declaration has it.
+    [[nodiscard]] Graph function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver);
+    [[nodiscard]] Graph test(names::ModuleId module, DeclId test);
+    [[nodiscard]] Graph field_default(names::ModuleId module, MemberId field);
+
+private:
+    // ----- The graph in hand (lower.cpp) -----
+    void start(GraphKind kind, names::ModuleId module, GraphSite site);
+    [[nodiscard]] Graph finish();
+    void add_self(const names::Signature& signature, Receiver receiver, Span span);
+    void add_parameters(const names::Signature& signature, FnId fn);
+    // Lowers a body that is one expression, as one statement that returns it.
+    void expression_body(ExprId value);
+    // Leaves the body: what it returns is written to $ret first.
+    void leave_body(std::optional<TempId> value, Span span);
+    // Pops frames until the stack is empty; a frame re-pushes itself at its next step.
+    void run();
+
+    // ----- Statements (lower.cpp) -----
+    void step(const BlockFrame& frame);
+    void step(const StmtFrame& frame);
+    // No construct that is lowered pushes one of these.
+    void step(const CondFrame& frame);
+    void step(const PatternFrame& frame);
+    void statement(const StmtFrame& frame, const Binding& binding);
+    void statement(const StmtFrame& frame, const ConstStmt& constant);
+    void statement(const StmtFrame& frame, const Discard& discard);
+    void statement(const StmtFrame& frame, const ExprStmt& statement);
+    void statement(const StmtFrame& frame, const Return& statement);
+    void statement(const StmtFrame& frame, const BlockStmt& block);
+    void statement(const StmtFrame& frame, const ComptimeAssert& assertion);
+
+    // A statement that is not lowered emits nothing.
+    template <class Node> void statement(const StmtFrame& /*frame*/, const Node& /*node*/) {}
+
+    // ----- Expressions (lower_values.cpp) -----
+    void step(const ExprFrame& frame);
+    void expression(const ExprFrame& frame, const Literal& literal);
+    void expression(const ExprFrame& frame, const PathExpr& path);
+    void expression(const ExprFrame& frame, const SelfExpr& self);
+    void expression(const ExprFrame& frame, const Paren& paren);
+    void expression(const ExprFrame& frame, const Unary& unary);
+    void expression(const ExprFrame& frame, const Binary& binary);
+    void expression(const ExprFrame& frame, const Member& member);
+    void expression(const ExprFrame& frame, const Call& call);
+
+    // An expression that is not lowered emits nothing and has no value.
+    template <class Node> void expression(const ExprFrame& /*frame*/, const Node& /*node*/) {
+        values_.emplace_back();
+    }
+
+    // Leaves the value for the parent, as the site of the frame takes it, or as the view that the
+    // checker says is formed there.
+    void leave(const ExprFrame& frame, Value value);
+    [[nodiscard]] Value pop();
+    // The temporary of a child that was lowered at a site; none for no value.
+    [[nodiscard]] std::optional<TempId> pop_temp();
+
+    // ----- Calls (lower_values.cpp) -----
+    // What a call is made on: the base of a member, or the segments of a path before the name.
+    // Neither for a function, a static method and a case.
+    struct Receiving {
+        std::optional<ExprId> base{};
+        std::size_t segments{};
+    };
+
+    [[nodiscard]] Receiving receiving(ExprId callee) const;
+    void start_call(const ExprFrame& frame, const Call& call);
+    void finish_conversion(const ExprFrame& frame);
+    void finish_call(const ExprFrame& frame, const Call& call);
+    [[nodiscard]] Callee callee_of(const std::optional<Target>& target, ExprId callee,
+                                   const Receiving& receiving) const;
+
+    // ----- Places and temporaries (lower_values.cpp) -----
+    // The value that the segments before end name, not read yet: a place, or the temporary of a
+    // constant. None where no segment before end names a value.
+    [[nodiscard]] Value path_value(ExprId path, std::size_t end);
+    [[nodiscard]] Value head_value(const Target& target, TypeRef type, Span name, Span at);
+    void project(Value& value, const std::optional<Target>& target, TypeRef type, Span name) const;
+    // The length of the value, which is read for it.
+    [[nodiscard]] Value length(const Value& base, TypeRef base_type, TypeRef type, Span span);
+    // The temporary that holds the value as the site takes it, by an instruction of its own where a
+    // place is read or a temporary is borrowed. The type is that of a place. None for no value.
+    [[nodiscard]] std::optional<TempId> take(const Value& value, TypeRef type, Site site,
+                                             Span span);
+    [[nodiscard]] TempId read(Access access, Place place, TypeRef type, Span span);
+    // A new temporary, begun here where it is owned.
+    [[nodiscard]] TempId temporary(TypeRef type, Span span, TempKind kind = TempKind::value);
+    [[nodiscard]] TempId constant(std::variant<Span, names::SymbolId, bool> value, TypeRef type,
+                                  Span span);
+    void depend(DependencyKind kind, names::SymbolId symbol);
+
+    // ----- What the tables and the tree say -----
+    [[nodiscard]] const SyntaxTree& tree() const noexcept;
+    [[nodiscard]] const ModuleTypes& tables() const noexcept;
+    [[nodiscard]] const ExprInfo& info(ExprId expr) const;
+    [[nodiscard]] Span span_of(ExprId expr) const noexcept;
+    [[nodiscard]] std::string_view spelled(Span span) const;
+    // Whether the expression is a name of a binding or self alone, which parentheses around it and
+    // `_ =` transfer.
+    [[nodiscard]] bool is_bare_binding(ExprId expr) const;
+    // Whether a binding symbol is a const statement, which has no storage.
+    [[nodiscard]] bool is_local_const(names::SymbolId symbol) const;
+
+    std::reference_wrapper<const SourceMap> map_;
+    std::reference_wrapper<const names::Package> package_;
+    std::reference_wrapper<const names::Resolution> resolution_;
+    std::reference_wrapper<const Analysis> analysis_;
+    names::Queries queries_;
+    Modes modes_;
+
+    // Of the graph in hand.
+    names::ModuleId module_{};
+    Graph graph_{};
+    GraphBuilder builder_{graph_};
+    std::vector<Frame> work_{};
+    std::vector<Value> values_{};
+    std::map<names::SymbolId, LocalId> locals_{};
+    std::vector<std::vector<LocalId>> scopes_{};  // the bindings of each open block, in order
+    std::optional<LocalId> self_{};
+    std::optional<StmtId> body_{};  // the block whose end is the end of the body
+    bool throws_{};
+    std::set<names::SymbolId> used_{};  // the symbols of graph_.dependencies
+};
+
+}  // namespace nex::analysis::flow::detail

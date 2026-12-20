@@ -1,0 +1,907 @@
+// The lowering of straight-line bodies: each golden is written from its source by hand, and every
+// lowered graph verifies (flow_fixture::lowered).
+#include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
+#include "flow_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using flow_fixture::Lowered;
+using flow_fixture::printed;
+using flow_fixture::trace;
+using nex::analysis::flow::PrintOptions;
+
+// The graphs of one module "main".
+[[nodiscard]] Lowered lowered_main(std::string text) {
+    return flow_fixture::lowered({{.path = "main", .text = std::move(text)}});
+}
+
+constexpr std::string_view kAdd{"fn add(a: u8, take b: Buffer<u8>) -> u8 {\n"
+                                "    let c = a + 1\n"
+                                "    consume(b)\n"
+                                "    return c\n"
+                                "}\n"
+                                "fn consume(take b: Buffer<u8>) { }\n"};
+
+constexpr std::string_view kAddGraph{"fn main.add\n"
+                                     "  param a: u8\n"
+                                     "  param take b: Buffer<u8>\n"
+                                     "  local $ret: u8\n"
+                                     "  local c: u8\n"
+                                     "b0:\n"
+                                     "  begin b\n"
+                                     "  begin c\n"
+                                     "  %1: u8 = copy a\n"
+                                     "  %2: u8 = const 1\n"
+                                     "  %3: u8 = add %1, %2\n"
+                                     "  init c = %3\n"
+                                     "  begin %4\n"
+                                     "  %4: Buffer<u8> = move b\n"
+                                     "  call main.consume(take %4)\n"
+                                     "  end-scope %4\n"
+                                     "  %5: u8 = copy c\n"
+                                     "  init $ret = %5\n"
+                                     "  jump c3\n"
+                                     "c1:\n"
+                                     "  return\n"
+                                     "c2:\n"
+                                     "  end-scope b\n"
+                                     "  jump c1\n"
+                                     "c3:\n"
+                                     "  end-scope c\n"
+                                     "  jump c2\n"};
+
+TEST(FlowLower, StraightLineCodeIsLeftToRight) {
+    const Lowered made = lowered_main(std::string{kAdd});
+    EXPECT_EQ(printed(made, "add"), kAddGraph);
+    EXPECT_EQ(printed(made, "consume"), "fn main.consume\n"
+                                        "  param take b: Buffer<u8>\n"
+                                        "b0:\n"
+                                        "  begin b\n"
+                                        "  jump c2\n"
+                                        "c1:\n"
+                                        "  return\n"
+                                        "c2:\n"
+                                        "  end-scope b\n"
+                                        "  jump c1\n");
+}
+
+TEST(FlowLower, ReadArgumentsBorrowAndCopyArgumentsCopy) {
+    const Lowered made = lowered_main("fn peek(b: Buffer<u8>) {}\n"
+                                      "fn count(n: u8) {}\n"
+                                      "fn make() -> Buffer<u8> => make()\n"
+                                      "fn reads(take b: Buffer<u8>, n: u8) {\n"
+                                      "    peek(b)\n"
+                                      "    peek(make())\n"
+                                      "    count(n)\n"
+                                      "    peek((b))\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "reads"), "fn main.reads\n"
+                                      "  param take b: Buffer<u8>\n"
+                                      "  param n: u8\n"
+                                      "b0:\n"
+                                      "  begin b\n"
+                                      "  %1: Buffer<u8> = borrow read b\n"
+                                      "  call main.peek(%1)\n"
+                                      "  begin %2\n"
+                                      "  %2: Buffer<u8> = call main.make()\n"
+                                      "  %3: Buffer<u8> = borrow read %2\n"
+                                      "  call main.peek(%3)\n"
+                                      "  end-scope %2\n"
+                                      "  %4: u8 = copy n\n"
+                                      "  call main.count(%4)\n"
+                                      "  begin %5\n"
+                                      "  %5: Buffer<u8> = move b\n"
+                                      "  %6: Buffer<u8> = borrow read %5\n"
+                                      "  call main.peek(%6)\n"
+                                      "  end-scope %5\n"
+                                      "  jump c2\n"
+                                      "c1:\n"
+                                      "  return\n"
+                                      "c2:\n"
+                                      "  end-scope b\n"
+                                      "  jump c1\n");
+}
+
+TEST(FlowLower, EditArgumentsAndReceivers) {
+    const Lowered made = lowered_main("struct Counter {\n"
+                                      "    n: u8\n"
+                                      "    fn get() -> u8 => n\n"
+                                      "    edit fn bump() {}\n"
+                                      "    edit fn add(m: u8) {}\n"
+                                      "    take fn finish() {}\n"
+                                      "}\n"
+                                      "fn fill(edit b: Buffer<u8>) {}\n"
+                                      "fn make() -> Counter => make()\n"
+                                      "fn f(edit b: Buffer<u8>, take c: Counter) {\n"
+                                      "    fill(b)\n"
+                                      "    c.bump()\n"
+                                      "    c.add(c.n)\n"
+                                      "    let x = make().get()\n"
+                                      "    c.finish()\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param edit b: Buffer<u8>\n"
+                                  "  param take c: Counter\n"
+                                  "  local x: u8\n"
+                                  "b0:\n"
+                                  "  begin c\n"
+                                  "  %1: Buffer<u8> = borrow edit b\n"
+                                  "  call main.fill(%1)\n"
+                                  "  %2: Counter = borrow edit c\n"
+                                  "  call main.Counter.bump(%2)\n"
+                                  "  %3: Counter = borrow edit c\n"
+                                  "  %4: u8 = copy c.n\n"
+                                  "  call main.Counter.add(%3, %4)\n"
+                                  "  begin x\n"
+                                  "  begin %5\n"
+                                  "  %5: Counter = call main.make()\n"
+                                  "  %6: Counter = borrow read %5\n"
+                                  "  %7: u8 = call main.Counter.get(%6)\n"
+                                  "  init x = %7\n"
+                                  "  end-scope %5\n"
+                                  "  begin %8\n"
+                                  "  %8: Counter = move c\n"
+                                  "  call main.Counter.finish(take %8)\n"
+                                  "  end-scope %8\n"
+                                  "  jump c3\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope c\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope x\n"
+                                  "  jump c2\n");
+}
+
+// The body leaves its one statement, so the exit chain ends what the statement made.
+TEST(FlowLower, ExpressionBodiesWriteTheResult) {
+    const Lowered made = lowered_main("fn pass(take b: Buffer<u8>) -> Buffer<u8> => b\n");
+    EXPECT_EQ(printed(made, "pass"), "fn main.pass\n"
+                                     "  param take b: Buffer<u8>\n"
+                                     "  local $ret: Buffer<u8>\n"
+                                     "b0:\n"
+                                     "  begin b\n"
+                                     "  begin %1\n"
+                                     "  %1: Buffer<u8> = move b\n"
+                                     "  init $ret = %1\n"
+                                     "  jump c3\n"
+                                     "c1:\n"
+                                     "  return\n"
+                                     "c2:\n"
+                                     "  end-scope b\n"
+                                     "  jump c1\n"
+                                     "c3:\n"
+                                     "  end-scope %1\n"
+                                     "  jump c2\n");
+}
+
+TEST(FlowLower, ShadowedNamesAreDistinctLocals) {
+    const Lowered made = lowered_main("fn show(n: u8) {}\n"
+                                      "fn f(n: u8) {\n"
+                                      "    {\n"
+                                      "        let n: u8 = 2\n"
+                                      "        {\n"
+                                      "            let n: u8 = 3\n"
+                                      "            show(n)\n"
+                                      "        }\n"
+                                      "        show(n)\n"
+                                      "    }\n"
+                                      "    show(n)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param n: u8\n"
+                                  "  local n#2: u8\n"
+                                  "  local n#3: u8\n"
+                                  "b0:\n"
+                                  "  begin n#2\n"
+                                  "  %1: u8 = const 2\n"
+                                  "  init n#2 = %1\n"
+                                  "  begin n#3\n"
+                                  "  %2: u8 = const 3\n"
+                                  "  init n#3 = %2\n"
+                                  "  %3: u8 = copy n#3\n"
+                                  "  call main.show(%3)\n"
+                                  "  end-scope n#3\n"
+                                  "  %4: u8 = copy n#2\n"
+                                  "  call main.show(%4)\n"
+                                  "  end-scope n#2\n"
+                                  "  %5: u8 = copy n\n"
+                                  "  call main.show(%5)\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+}
+
+TEST(FlowLower, EveryExitEndsTheOpenBindings) {
+    const Lowered made = lowered_main("fn f(take b: Buffer<u8>) {\n"
+                                      "    let x: u8 = 1\n"
+                                      "    {\n"
+                                      "        let y: u8 = 2\n"
+                                      "        return\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param take b: Buffer<u8>\n"
+                                  "  local x: u8\n"
+                                  "  local y: u8\n"
+                                  "b0:\n"
+                                  "  begin b\n"
+                                  "  begin x\n"
+                                  "  %1: u8 = const 1\n"
+                                  "  init x = %1\n"
+                                  "  begin y\n"
+                                  "  %2: u8 = const 2\n"
+                                  "  init y = %2\n"
+                                  "  jump c4\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope b\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope x\n"
+                                  "  jump c2\n"
+                                  "c4:\n"
+                                  "  end-scope y\n"
+                                  "  jump c3\n");
+}
+
+TEST(FlowLower, MethodsReadFieldsThroughSelf) {
+    const Lowered made = lowered_main("struct Counter {\n"
+                                      "    n: u8\n"
+                                      "    fn get() -> u8 => n\n"
+                                      "    fn named() -> u8 => self.n\n"
+                                      "    take fn into() -> Counter => self\n"
+                                      "}\n"
+                                      "interface Reset {\n"
+                                      "    edit fn reset()\n"
+                                      "}\n"
+                                      "impl Reset for Counter {\n"
+                                      "    edit fn reset() {\n"
+                                      "        let was = n\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "struct Box<T> {\n"
+                                      "    v: T\n"
+                                      "    fn mine() -> T => v\n"
+                                      "    fn other<U>(b: Box<U>) -> U => b.v\n"
+                                      "}\n");
+    constexpr std::string_view kBody{"  local $ret: u8\n"
+                                     "b0:\n"
+                                     "  %1: u8 = copy self.n\n"
+                                     "  init $ret = %1\n"
+                                     "  jump c1\n"
+                                     "c1:\n"
+                                     "  return\n"};
+    EXPECT_EQ(printed(made, "Counter.get"),
+              "fn main.Counter.get\n  param self: Counter\n" + std::string{kBody});
+    EXPECT_EQ(printed(made, "Counter.named"),
+              "fn main.Counter.named\n  param self: Counter\n" + std::string{kBody});
+    EXPECT_EQ(printed(made, "Counter.into"), "fn main.Counter.into\n"
+                                             "  param take self: Counter\n"
+                                             "  local $ret: Counter\n"
+                                             "b0:\n"
+                                             "  begin self\n"
+                                             "  begin %1\n"
+                                             "  %1: Counter = move self\n"
+                                             "  init $ret = %1\n"
+                                             "  jump c3\n"
+                                             "c1:\n"
+                                             "  return\n"
+                                             "c2:\n"
+                                             "  end-scope self\n"
+                                             "  jump c1\n"
+                                             "c3:\n"
+                                             "  end-scope %1\n"
+                                             "  jump c2\n");
+    EXPECT_EQ(printed(made, "Counter.reset"), "fn main.Counter.reset\n"
+                                              "  param edit self: Counter\n"
+                                              "  local was: u8\n"
+                                              "b0:\n"
+                                              "  begin was\n"
+                                              "  %1: u8 = copy self.n\n"
+                                              "  init was = %1\n"
+                                              "  jump c2\n"
+                                              "c1:\n"
+                                              "  return\n"
+                                              "c2:\n"
+                                              "  end-scope was\n"
+                                              "  jump c1\n");
+    EXPECT_EQ(printed(made, "Box.mine"), "fn main.Box.mine\n"
+                                         "  param self: Box<T>\n"
+                                         "  local $ret: T\n"
+                                         "b0:\n"
+                                         "  begin %1\n"
+                                         "  %1: T = transfer? self.v\n"
+                                         "  init $ret = %1\n"
+                                         "  jump c2\n"
+                                         "c1:\n"
+                                         "  return\n"
+                                         "c2:\n"
+                                         "  end-scope %1\n"
+                                         "  jump c1\n");
+    EXPECT_EQ(printed(made, "Box.other"), "fn main.Box.other\n"
+                                          "  param self: Box<T>\n"
+                                          "  param b: Box<U>\n"
+                                          "  local $ret: U\n"
+                                          "b0:\n"
+                                          "  begin %1\n"
+                                          "  %1: ? = transfer? b.v?\n"
+                                          "  init $ret = %1\n"
+                                          "  jump c2\n"
+                                          "c1:\n"
+                                          "  return\n"
+                                          "c2:\n"
+                                          "  end-scope %1\n"
+                                          "  jump c1\n");
+}
+
+// A generic member call has no target, so no mode of it is known; a call of an interface signature
+// is known, and its modes and its result are not.
+TEST(FlowLower, OpenCallsAreMarked) {
+    const Lowered made = lowered_main("interface Show {\n"
+                                      "    static fn of(n: u8) -> u8\n"
+                                      "}\n"
+                                      "fn poke<T>(x: T, n: u8) {\n"
+                                      "    x.frob(n)\n"
+                                      "    _ = Show.of(n)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "poke"), "fn main.poke\n"
+                                     "  param x: T\n"
+                                     "  param n: u8\n"
+                                     "b0:\n"
+                                     "  begin %1\n"
+                                     "  %1: T = access? x\n"
+                                     "  %2: u8 = access? n\n"
+                                     "  begin %3\n"
+                                     "  %3: ? = call? frob(%1, %2)\n"
+                                     "  end-scope %3\n"
+                                     "  end-scope %1\n"
+                                     "  %4: u8 = access? n\n"
+                                     "  begin %5\n"
+                                     "  %5: ? = call main.Show.of(%4)\n"
+                                     "  end-scope %5\n"
+                                     "  jump c1\n"
+                                     "c1:\n"
+                                     "  return\n");
+}
+
+// The nodes of add: the body block, let, a + 1, a, 1, the statement of the call, the call, b, the
+// return and c. The callee names the call's target and is not lowered.
+TEST(FlowLower, WorkAndUses) {
+    const Lowered made = lowered_main(std::string{kAdd});
+    EXPECT_EQ(printed(made, "add", {.spans = false, .work = true}),
+              std::string{kAddGraph} + "work: nodes 10, blocks 4, instructions 14, temporaries 5\n"
+                                       "uses: fn main.consume\n");
+
+    // Each use once, in the order that the instructions make it. Nodes: the block, two statements,
+    // two calls and their two arguments.
+    const Lowered twice = lowered_main("const LIMIT: u8 = 3\n"
+                                       "fn g(n: u8) {}\n"
+                                       "fn f() {\n"
+                                       "    g(LIMIT)\n"
+                                       "    g(LIMIT)\n"
+                                       "}\n");
+    EXPECT_EQ(printed(twice, "f", {.spans = false, .work = true}),
+              "fn main.f\n"
+              "b0:\n"
+              "  %1: u8 = const main.LIMIT\n"
+              "  call main.g(%1)\n"
+              "  %2: u8 = const main.LIMIT\n"
+              "  call main.g(%2)\n"
+              "  jump c1\n"
+              "c1:\n"
+              "  return\n"
+              "work: nodes 7, blocks 2, instructions 4, temporaries 2\n"
+              "uses: const main.LIMIT, fn main.g\n");
+}
+
+TEST(FlowLower, TraceOfStraightLineCode) {
+    const Lowered made = lowered_main(std::string{kAdd});
+    EXPECT_EQ(trace(made, "add", {}),
+              (std::vector<std::string>{"write c", "consume %3", "call main.consume", "consume %4",
+                                        "end %4", "write $ret", "consume %5", "end c", "end b"}));
+}
+
+TEST(FlowLower, SpansPointAtTheSource) {
+    const Lowered made = lowered_main("fn f(n: u8) -> u8 {\n"
+                                      "    let m = n\n"
+                                      "    return m\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f", {.spans = true, .work = false}), "fn main.f @1:1\n"
+                                                                  "  param n: u8 @1:6\n"
+                                                                  "  local $ret: u8 @1:4\n"
+                                                                  "  local m: u8 @2:9\n"
+                                                                  "b0:\n"
+                                                                  "  begin m @2:9\n"
+                                                                  "  %1: u8 = copy n @2:13\n"
+                                                                  "  init m = %1 @2:5\n"
+                                                                  "  %2: u8 = copy m @3:12\n"
+                                                                  "  init $ret = %2 @3:5\n"
+                                                                  "  jump c2 @3:5\n"
+                                                                  "c1:\n"
+                                                                  "  return @3:5\n"
+                                                                  "c2:\n"
+                                                                  "  end-scope m @3:5\n"
+                                                                  "  jump c1 @3:5\n");
+}
+
+TEST(FlowLower, LiteralsAndOperators) {
+    const Lowered made = lowered_main("fn f(a: i8, b: bool) -> bool {\n"
+                                      "    let x: i8 = -128\n"
+                                      "    let y = -a\n"
+                                      "    let z = !b\n"
+                                      "    let s = \"hi\"\n"
+                                      "    var t = true\n"
+                                      "    return a * 2 == y\n"
+                                      "}\n");
+    // The negated literal is one constant: 128 alone is no value of i8.
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param a: i8\n"
+                                  "  param b: bool\n"
+                                  "  local $ret: bool\n"
+                                  "  local x: i8\n"
+                                  "  local y: i8\n"
+                                  "  local z: bool\n"
+                                  "  local s: str\n"
+                                  "  local t: bool\n"
+                                  "b0:\n"
+                                  "  begin x\n"
+                                  "  %1: i8 = const -128\n"
+                                  "  init x = %1\n"
+                                  "  begin y\n"
+                                  "  %2: i8 = copy a\n"
+                                  "  %3: i8 = neg %2\n"
+                                  "  init y = %3\n"
+                                  "  begin z\n"
+                                  "  %4: bool = copy b\n"
+                                  "  %5: bool = not %4\n"
+                                  "  init z = %5\n"
+                                  "  begin s\n"
+                                  "  %6: str = const \"hi\"\n"
+                                  "  init s = %6\n"
+                                  "  begin t\n"
+                                  "  %7: bool = const true\n"
+                                  "  init t = %7\n"
+                                  "  %8: i8 = copy a\n"
+                                  "  %9: i8 = const 2\n"
+                                  "  %10: i8 = mul %8, %9\n"
+                                  "  %11: i8 = copy y\n"
+                                  "  %12: bool = eq %10, %11\n"
+                                  "  init $ret = %12\n"
+                                  "  jump c6\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope x\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope y\n"
+                                  "  jump c2\n"
+                                  "c4:\n"
+                                  "  end-scope z\n"
+                                  "  jump c3\n"
+                                  "c5:\n"
+                                  "  end-scope s\n"
+                                  "  jump c4\n"
+                                  "c6:\n"
+                                  "  end-scope t\n"
+                                  "  jump c5\n");
+}
+
+TEST(FlowLower, ConversionsAndLengths) {
+    const Lowered made = lowered_main("struct Pair {\n"
+                                      "    bytes: [u8; 2]\n"
+                                      "}\n"
+                                      "fn make() -> Buffer<u8> => make()\n"
+                                      "fn f(n: u8, s: str, p: Pair, take b: Buffer<u8>) {\n"
+                                      "    let wide = u32(n)\n"
+                                      "    let a = b.len\n"
+                                      "    let c = s.len\n"
+                                      "    let d = p.bytes.len\n"
+                                      "    let e = make().len\n"
+                                      "    let g = \"ab\".len\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param n: u8\n"
+                                  "  param s: str\n"
+                                  "  param p: Pair\n"
+                                  "  param take b: Buffer<u8>\n"
+                                  "  local wide: u32\n"
+                                  "  local a: usize\n"
+                                  "  local c: usize\n"
+                                  "  local d: usize\n"
+                                  "  local e: usize\n"
+                                  "  local g: usize\n"
+                                  "b0:\n"
+                                  "  begin b\n"
+                                  "  begin wide\n"
+                                  "  %1: u8 = copy n\n"
+                                  "  %2: u32 = convert %1\n"
+                                  "  init wide = %2\n"
+                                  "  begin a\n"
+                                  "  %3: Buffer<u8> = borrow read b\n"
+                                  "  %4: usize = len %3\n"
+                                  "  init a = %4\n"
+                                  "  begin c\n"
+                                  "  %5: str = borrow read s\n"
+                                  "  %6: usize = len %5\n"
+                                  "  init c = %6\n"
+                                  "  begin d\n"
+                                  "  %7: [u8; 2] = borrow read p.bytes\n"
+                                  "  %8: usize = len %7\n"
+                                  "  init d = %8\n"
+                                  "  begin e\n"
+                                  "  begin %9\n"
+                                  "  %9: Buffer<u8> = call main.make()\n"
+                                  "  %10: Buffer<u8> = borrow read %9\n"
+                                  "  %11: usize = len %10\n"
+                                  "  init e = %11\n"
+                                  "  end-scope %9\n"
+                                  "  begin g\n"
+                                  "  %12: str = const \"ab\"\n"
+                                  "  %13: usize = len %12\n"
+                                  "  init g = %13\n"
+                                  "  jump c8\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope b\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope wide\n"
+                                  "  jump c2\n"
+                                  "c4:\n"
+                                  "  end-scope a\n"
+                                  "  jump c3\n"
+                                  "c5:\n"
+                                  "  end-scope c\n"
+                                  "  jump c4\n"
+                                  "c6:\n"
+                                  "  end-scope d\n"
+                                  "  jump c5\n"
+                                  "c7:\n"
+                                  "  end-scope e\n"
+                                  "  jump c6\n"
+                                  "c8:\n"
+                                  "  end-scope g\n"
+                                  "  jump c7\n");
+}
+
+// A local const is a name for its value, and it and a comptime assert run nothing.
+TEST(FlowLower, ConstantsAreReadWhereTheyAreNamed) {
+    const Lowered made = lowered_main("const LIMIT: u8 = 3\n"
+                                      "const TABLE: [u8; 2] = [1, 2]\n"
+                                      "fn peek(t: [u8; 2]) {}\n"
+                                      "fn f() {\n"
+                                      "    const HERE: u8 = 4\n"
+                                      "    comptime assert(HERE == 4)\n"
+                                      "    let a = LIMIT\n"
+                                      "    let b = HERE\n"
+                                      "    peek(TABLE)\n"
+                                      "    let c = TABLE.len\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f", {.spans = false, .work = true}),
+              "fn main.f\n"
+              "  local a: u8\n"
+              "  local b: u8\n"
+              "  local c: usize\n"
+              "b0:\n"
+              "  begin a\n"
+              "  %1: u8 = const main.LIMIT\n"
+              "  init a = %1\n"
+              "  begin b\n"
+              "  %2: u8 = const HERE\n"
+              "  init b = %2\n"
+              "  begin %3\n"
+              "  %3: [u8; 2] = const main.TABLE\n"
+              "  %4: [u8; 2] = borrow read %3\n"
+              "  call main.peek(%4)\n"
+              "  end-scope %3\n"
+              "  begin c\n"
+              "  begin %5\n"
+              "  %5: [u8; 2] = const main.TABLE\n"
+              "  %6: [u8; 2] = borrow read %5\n"
+              "  %7: usize = len %6\n"
+              "  init c = %7\n"
+              "  end-scope %5\n"
+              "  jump c4\n"
+              "c1:\n"
+              "  return\n"
+              "c2:\n"
+              "  end-scope a\n"
+              "  jump c1\n"
+              "c3:\n"
+              "  end-scope b\n"
+              "  jump c2\n"
+              "c4:\n"
+              "  end-scope c\n"
+              "  jump c3\n"
+              // The block, six statements and, of them, a, b, TABLE, the call and TABLE.len.
+              "work: nodes 12, blocks 5, instructions 21, temporaries 7\n"
+              "uses: const main.LIMIT, const main.TABLE, fn main.peek\n");
+}
+
+TEST(FlowLower, DiscardsAndParentheses) {
+    const Lowered made = lowered_main("struct Pair {\n"
+                                      "    n: u8\n"
+                                      "}\n"
+                                      "fn make() -> Buffer<u8> => make()\n"
+                                      "fn f(take a: Buffer<u8>, take b: Buffer<u8>, p: Pair) {\n"
+                                      "    _ = a\n"
+                                      "    _ = make()\n"
+                                      "    _ = p.n\n"
+                                      "    let c = (b)\n"
+                                      "    let d = ((p.n))\n"
+                                      "    let e = ((c))\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param take a: Buffer<u8>\n"
+                                  "  param take b: Buffer<u8>\n"
+                                  "  param p: Pair\n"
+                                  "  local c: Buffer<u8>\n"
+                                  "  local d: u8\n"
+                                  "  local e: Buffer<u8>\n"
+                                  "b0:\n"
+                                  "  begin a\n"
+                                  "  begin b\n"
+                                  "  begin %1\n"
+                                  "  %1: Buffer<u8> = move a\n"
+                                  "  end-scope %1\n"
+                                  "  begin %2\n"
+                                  "  %2: Buffer<u8> = call main.make()\n"
+                                  "  end-scope %2\n"
+                                  "  %3: u8 = copy p.n\n"
+                                  "  begin c\n"
+                                  "  begin %4\n"
+                                  "  %4: Buffer<u8> = move b\n"
+                                  "  init c = %4\n"
+                                  "  end-scope %4\n"
+                                  "  begin d\n"
+                                  "  %5: u8 = copy p.n\n"
+                                  "  init d = %5\n"
+                                  "  begin e\n"
+                                  "  begin %6\n"
+                                  "  %6: Buffer<u8> = move c\n"
+                                  "  init e = %6\n"
+                                  "  end-scope %6\n"
+                                  "  jump c6\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope a\n"
+                                  "  jump c1\n"
+                                  "c3:\n"
+                                  "  end-scope b\n"
+                                  "  jump c2\n"
+                                  "c4:\n"
+                                  "  end-scope c\n"
+                                  "  jump c3\n"
+                                  "c5:\n"
+                                  "  end-scope d\n"
+                                  "  jump c4\n"
+                                  "c6:\n"
+                                  "  end-scope e\n"
+                                  "  jump c5\n");
+}
+
+TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {
+    const Lowered made = lowered_main("fn see(v: View<u8>) {}\n"
+                                      "fn fill(edit w: ViewMut<u8>) {}\n"
+                                      "fn make() -> Buffer<u8> => make()\n"
+                                      "fn f(edit b: Buffer<u8>) {\n"
+                                      "    see(b)\n"
+                                      "    fill(b)\n"
+                                      "    see(make())\n"
+                                      "    let v: View<u8> = b\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param edit b: Buffer<u8>\n"
+                                  "  local v: View<u8>\n"
+                                  "b0:\n"
+                                  "  %1: View<u8> = view read b\n"
+                                  "  call main.see(%1)\n"
+                                  "  %2: ViewMut<u8> = view edit b\n"
+                                  "  call main.fill(%2)\n"
+                                  "  begin %3\n"
+                                  "  %3: Buffer<u8> = call main.make()\n"
+                                  "  %4: View<u8> = view read %3\n"
+                                  "  call main.see(%4)\n"
+                                  "  end-scope %3\n"
+                                  "  begin v\n"
+                                  "  %5: View<u8> = view read b\n"
+                                  "  init v = %5\n"
+                                  "  jump c2\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope v\n"
+                                  "  jump c1\n");
+}
+
+// throws(E) is Result<T, E>: a returned value is wrapped, and a void success is written where the
+// body returns or ends.
+TEST(FlowLower, ThrowingFunctionsWrapWhatTheyReturn) {
+    const Lowered made = lowered_main("enum E { bad }\n"
+                                      "fn value(n: u8) -> u8 throws(E) { return n }\n"
+                                      "fn bare() throws(E) { return }\n"
+                                      "fn falls() throws(E) {}\n"
+                                      "fn kept(r: Result<u8, E>) -> Result<u8, E> { return r }\n");
+    EXPECT_EQ(printed(made, "value"), "fn main.value\n"
+                                      "  param n: u8\n"
+                                      "  local $ret: Result<u8, E>\n"
+                                      "b0:\n"
+                                      "  %1: u8 = copy n\n"
+                                      "  init $ret = .ok(%1)\n"
+                                      "  jump c1\n"
+                                      "c1:\n"
+                                      "  return\n");
+    constexpr std::string_view kSuccess{"  local $ret: Result<void, E>\n"
+                                        "b0:\n"
+                                        "  init $ret = .ok\n"
+                                        "  jump c1\n"
+                                        "c1:\n"
+                                        "  return\n"};
+    EXPECT_EQ(printed(made, "bare"), "fn main.bare\n" + std::string{kSuccess});
+    EXPECT_EQ(printed(made, "falls"), "fn main.falls\n" + std::string{kSuccess});
+    EXPECT_EQ(printed(made, "kept"), "fn main.kept\n"
+                                     "  param r: Result<u8, E>\n"
+                                     "  local $ret: Result<u8, E>\n"
+                                     "b0:\n"
+                                     "  %1: Result<u8, E> = copy r\n"
+                                     "  init $ret = %1\n"
+                                     "  jump c1\n"
+                                     "c1:\n"
+                                     "  return\n");
+}
+
+// A void call gives no value, so there is no operand for it and nothing to write.
+TEST(FlowLower, VoidValuesAreNoOperands) {
+    const Lowered made = lowered_main("fn id<T>(take x: T) {}\n"
+                                      "fn nothing() {}\n"
+                                      "fn f() {\n"
+                                      "    id(nothing())\n"
+                                      "    let x = nothing()\n"
+                                      "    _ = nothing()\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  local x: void\n"
+                                  "b0:\n"
+                                  "  call main.nothing()\n"
+                                  "  call main.id()\n"
+                                  "  begin x\n"
+                                  "  call main.nothing()\n"
+                                  "  call main.nothing()\n"
+                                  "  jump c2\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope x\n"
+                                  "  jump c1\n");
+}
+
+// The built-in functions read their argument, and the receiver of expect is no operand.
+TEST(FlowLower, BuiltInCalls) {
+    const Lowered made = lowered_main("fn f(n: u8, s: str) {\n"
+                                      "    print(n)\n"
+                                      "    print(s)\n"
+                                      "    assert(n == 0)\n"
+                                      "}\n"
+                                      "test \"expects\" {\n"
+                                      "    expect.equal(1, 2)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param n: u8\n"
+                                  "  param s: str\n"
+                                  "b0:\n"
+                                  "  %1: u8 = copy n\n"
+                                  "  call print(%1)\n"
+                                  "  %2: str = borrow read s\n"
+                                  "  call print(%2)\n"
+                                  "  %3: u8 = copy n\n"
+                                  "  %4: u8 = const 0\n"
+                                  "  %5: bool = eq %3, %4\n"
+                                  "  call assert(%5)\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+    const std::string expects = printed(made, "\"expects\"");
+    EXPECT_NE(expects.find("\n  call expect.equal(%1, %2)\n"), std::string::npos) << expects;
+}
+
+// The modes of a built-in member are not known, and its receiver comes first. Every array has one
+// built-in type.
+TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
+    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>) {\n"
+                                      "    _ = a.get(0)\n"
+                                      "    _ = v.get(0)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param a: [u8; 2]\n"
+                                  "  param v: View<u8>\n"
+                                  "b0:\n"
+                                  "  begin %1\n"
+                                  "  %1: [u8; 2] = access? a\n"
+                                  "  %2: usize = const 0\n"
+                                  "  %3: Option<u8> = call [T; n].get(%1, %2)\n"
+                                  "  end-scope %1\n"
+                                  "  %4: View<u8> = access? v\n"
+                                  "  %5: usize = const 0\n"
+                                  "  %6: Option<u8> = call View.get(%4, %5)\n"
+                                  "  jump c1\n"
+                                  "c1:\n"
+                                  "  return\n");
+}
+
+TEST(FlowLower, TestsAndFieldDefaultsHaveGraphs) {
+    const Lowered made = lowered_main("struct S {\n"
+                                      "    a: u8 = 3\n"
+                                      "    b: u8\n"
+                                      "}\n"
+                                      "test \"two  words\" {\n"
+                                      "    let x: u8 = 1\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "S.a"), "default main.S.a\n"
+                                    "  local $ret: u8\n"
+                                    "b0:\n"
+                                    "  %1: u8 = const 3\n"
+                                    "  init $ret = %1\n"
+                                    "  jump c1\n"
+                                    "c1:\n"
+                                    "  return\n");
+    EXPECT_EQ(printed(made, "\"two  words\""), "test \"two  words\"\n"
+                                               "  local x: u8\n"
+                                               "b0:\n"
+                                               "  begin x\n"
+                                               "  %1: u8 = const 1\n"
+                                               "  init x = %1\n"
+                                               "  jump c2\n"
+                                               "c1:\n"
+                                               "  return\n"
+                                               "c2:\n"
+                                               "  end-scope x\n"
+                                               "  jump c1\n");
+}
+
+TEST(FlowLower, GraphsComeInModuleThenSourceOrder) {
+    const Lowered made =
+        flow_fixture::lowered({{.path = "util", .text = "pub fn g() {}\npub const LIMIT: u8 = 1\n"},
+                               {.path = "main",
+                                .text = "import util\n"
+                                        "struct S {\n"
+                                        "    fn m() {}\n"
+                                        "    a: u8 = util.LIMIT\n"
+                                        "}\n"
+                                        "test \"t\" {}\n"
+                                        "@export\n"
+                                        "fn f() {\n"
+                                        "    util.g()\n"
+                                        "}\n"}});
+    std::string headings;
+    for (const nex::analysis::flow::Graph& graph : made.graphs.graphs) {
+        const std::string text = flow_fixture::text_of(made, graph, {.spans = true, .work = false});
+        headings += text.substr(0, text.find('\n') + 1);
+    }
+    EXPECT_EQ(headings, "fn main.S.m @3:5\n"
+                        "default main.S.a @4:5\n"
+                        "test \"t\" @6:1\n"
+                        "fn main.f @8:1\n"
+                        "fn util.g @1:1\n");
+    const std::string f = printed(made, "f", {.spans = false, .work = true});
+    EXPECT_NE(f.find("\n  call util.g()\n"), std::string::npos) << f;
+    EXPECT_NE(f.find("\nuses: fn util.g\n"), std::string::npos) << f;
+    const std::string a = printed(made, "S.a", {.spans = false, .work = true});
+    EXPECT_NE(a.find("\n  %1: u8 = const util.LIMIT\n"), std::string::npos) << a;
+    EXPECT_NE(a.find("\nuses: const util.LIMIT\n"), std::string::npos) << a;
+}
+
+}  // namespace

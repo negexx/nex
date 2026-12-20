@@ -1,11 +1,12 @@
-// What is read off a control-flow graph (slice 7 spec, The graph, Ownership of temporaries and
-// Verifier). It is here once, so that the printer and every later analysis agree on it. The IDs of
-// the graph, and the targets of its terminators, must exist: verify, which checks that they do, is
-// the only function that takes a graph before that is known.
+// The control-flow graphs of a package, and what is read off one (slice 7 spec, The graph,
+// Ownership of temporaries and Verifier), here once, so that every analysis agrees on it. The IDs
+// of the graph, and the targets of its terminators, must exist: verify, which checks that they do,
+// is the only function that takes a graph before that is known.
 #pragma once
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
@@ -15,6 +16,12 @@
 #include <vector>
 
 namespace nex::analysis::flow {
+
+// The graphs of every function and method with a body, test block and field default, in module
+// path order, then source order. The analysis must be one of this package with no error
+// diagnostic. Generic bodies once, not per instance.
+[[nodiscard]] GraphSet build_graphs(const SourceMap& map, const names::Package& package,
+                                    const names::Resolution& resolution, const Analysis& analysis);
 
 // The two edges of a branch.
 enum class Edge : std::uint8_t { on_true, on_false };

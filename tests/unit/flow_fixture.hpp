@@ -1,14 +1,29 @@
-// Shared by the control-flow graph tests: a graph written by hand, one thing at a time.
+// Shared by the control-flow graph tests: a graph written by hand, one thing at a time, and the
+// graphs that are lowered from the texts of a package.
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis_fixture.hpp"
+#include "names_fixture.hpp"
 #include "support/source_map.hpp"
 
+#include <gtest/gtest.h>
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <ranges>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace flow_fixture {
 
@@ -60,5 +75,176 @@ private:
         return static_cast<std::uint32_t>(size - 1);
     }
 };
+
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
+struct Lowered {
+    analysis_fixture::Typed typed;
+    nex::analysis::flow::GraphSet graphs;
+};
+
+[[nodiscard]] inline std::string text_of(const Lowered& lowered,
+                                         const nex::analysis::flow::Graph& graph,
+                                         nex::analysis::flow::PrintOptions options) {
+    return nex::analysis::flow::print(graph, lowered.typed.checked.map,
+                                      lowered.typed.checked.resolution,
+                                      lowered.typed.analysis.types, options);
+}
+
+// The graphs of the modules, which must type check with no diagnostic; every graph verifies in
+// built mode (ADD_FAILURE with the problems otherwise).
+[[nodiscard]] inline Lowered lowered(std::vector<names_fixture::Module> modules) {
+    namespace flow = nex::analysis::flow;
+    Lowered made{.typed = analysis_fixture::type_check(std::move(modules)), .graphs = {}};
+    const analysis_fixture::Typed& typed = made.typed;
+    if (!typed.checked.resolution.diagnostics.empty() || !typed.analysis.diagnostics.empty()) {
+        EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+                  std::vector<names_fixture::Reported>{});
+        return made;
+    }
+    made.graphs = flow::build_graphs(typed.checked.map, typed.checked.package,
+                                     typed.checked.resolution, typed.analysis);
+    for (const flow::Graph& graph : made.graphs.graphs) {
+        const std::vector<flow::Problem> problems =
+            flow::verify(graph, typed.analysis.types, flow::VerifyMode::built);
+        if (problems.empty()) {
+            continue;
+        }
+        std::string found;
+        for (const flow::Problem& problem : problems) {
+            found += std::format("block {}: {}\n",
+                                 problem.block ? std::to_string(problem.block->index) : "-",
+                                 problem.message);
+        }
+        ADD_FAILURE() << found << text_of(made, graph, {.spans = false, .work = false});
+    }
+    return made;
+}
+
+// The graph of that name in module "main" ("add", "Counter.bump", "\"name\"" for a test);
+// ADD_FAILURE and nullptr when there is none.
+[[nodiscard]] inline const nex::analysis::flow::Graph* graph_of(const Lowered& lowered,
+                                                                std::string_view name) {
+    const nex::names::Resolution& resolution = lowered.typed.checked.resolution;
+    for (const nex::analysis::flow::Graph& graph : lowered.graphs.graphs) {
+        if (lowered.typed.checked.package.modules[graph.module.index].path != "main") {
+            continue;
+        }
+        std::string own{graph.name};
+        if (graph.symbol) {
+            const nex::names::Symbol& symbol = nex::names::symbol(resolution, *graph.symbol);
+            own = symbol.parent
+                      ? std::format("{}.{}", nex::names::symbol(resolution, *symbol.parent).name,
+                                    symbol.name)
+                      : symbol.name;
+        }
+        if (own == name) {
+            return &graph;
+        }
+    }
+    ADD_FAILURE() << "no graph " << name;
+    return nullptr;
+}
+
+// The printed graph of that name, with spans and work off unless asked.
+[[nodiscard]] inline std::string printed(const Lowered& lowered, std::string_view name,
+                                         nex::analysis::flow::PrintOptions options = {
+                                             .spans = false, .work = false}) {
+    const nex::analysis::flow::Graph* graph = graph_of(lowered, name);
+    return graph != nullptr ? text_of(lowered, *graph, options) : std::string{};
+}
+
+// The lines of each block of a printed graph, the terminator last, by the block's label.
+[[nodiscard]] inline std::map<std::string, std::vector<std::string>, std::less<>>
+block_lines(std::string_view text) {
+    std::map<std::string, std::vector<std::string>, std::less<>> blocks;
+    std::vector<std::string>* block = nullptr;
+    for (const auto part : std::views::split(text, '\n')) {
+        const std::string_view line{part};
+        if (line.starts_with("  ")) {
+            if (block != nullptr) {
+                block->emplace_back(line.substr(2));
+            }
+        } else if (const std::size_t colon = line.find(':'); colon != std::string_view::npos) {
+            block = &blocks[std::string{line.substr(0, colon)}];
+        }
+    }
+    return blocks;
+}
+
+// What an instruction, printed as line, adds to a trace.
+[[nodiscard]] inline std::vector<std::string>
+events_of(const nex::analysis::flow::Instruction& instruction, std::string_view line) {
+    namespace flow = nex::analysis::flow;
+    std::vector<std::string> events;
+    // The place that init and store write, between the word and " = ".
+    const auto written = [line] {
+        const std::size_t from = line.find(' ') + 1;
+        return line.substr(from, line.find(" = ") - from);
+    };
+    if (std::holds_alternative<flow::Init>(instruction.data) ||
+        std::holds_alternative<flow::Store>(instruction.data)) {
+        events.push_back(std::format("write {}", written()));
+    } else if (std::holds_alternative<flow::CallInstr>(instruction.data)) {
+        const std::size_t result = line.find(" = call");
+        const std::string_view call =
+            result == std::string_view::npos ? line : line.substr(result + 3);
+        events.emplace_back(call.substr(0, call.find('(')));
+    } else if (std::holds_alternative<flow::EndScope>(instruction.data)) {
+        events.push_back(std::format("end {}", line.substr(line.find(' ') + 1)));
+    } else if (std::holds_alternative<flow::FailTest>(instruction.data)) {
+        events.emplace_back("fail-test");
+    }
+    for (const flow::TempId temp : flow::consumed(instruction)) {
+        events.push_back(std::format("consume %{}", temp.index + 1));
+    }
+    return events;
+}
+
+// The events of the path that the outcomes choose: true takes on_true or on_match. One string per
+// event: "call main.f", "write x" (init or store, the place as printed), "consume %4" (each
+// consumed temporary, after the event of its instruction), "end x", "fail-test". It stops at
+// return or unreachable and fails the test when it runs out of outcomes at a branch.
+[[nodiscard]] inline std::vector<std::string> trace(const Lowered& lowered, std::string_view name,
+                                                    std::vector<bool> outcomes) {
+    namespace flow = nex::analysis::flow;
+    std::vector<std::string> events;
+    const flow::Graph* graph = graph_of(lowered, name);
+    if (graph == nullptr) {
+        return events;
+    }
+    // The labels of the printer: body blocks count from 0 and chain blocks from 1.
+    std::vector<std::string> labels;
+    std::uint32_t body = 0;
+    std::uint32_t chain = 0;
+    for (const flow::Block& block : graph->blocks) {
+        labels.push_back(block.chain ? std::format("c{}", ++chain) : std::format("b{}", body++));
+    }
+    const auto lines = block_lines(text_of(lowered, *graph, {.spans = false, .work = false}));
+    std::size_t taken = 0;
+    std::uint32_t at = 0;
+    for (;;) {
+        const flow::Block& block = graph->blocks[at];
+        const std::vector<std::string>& text = lines.find(labels[at])->second;
+        for (std::size_t index = 0; index < block.instructions.size(); ++index) {
+            std::ranges::move(events_of(block.instructions[index], text[index]),
+                              std::back_inserter(events));
+        }
+        const auto* jump = std::get_if<flow::Jump>(&block.terminator);
+        const auto* branch = std::get_if<flow::Branch>(&block.terminator);
+        const auto* test = std::get_if<flow::CaseTest>(&block.terminator);
+        if (jump != nullptr) {
+            at = jump->target.index;
+        } else if (branch == nullptr && test == nullptr) {
+            return events;
+        } else if (taken == outcomes.size()) {
+            ADD_FAILURE() << "no outcome for the branch of " << labels[at];
+            return events;
+        } else if (outcomes[taken++]) {
+            at = branch != nullptr ? branch->on_true.index : test->on_match.index;
+        } else {
+            at = branch != nullptr ? branch->on_false.index : test->on_other.index;
+        }
+    }
+}
 
 }  // namespace flow_fixture
