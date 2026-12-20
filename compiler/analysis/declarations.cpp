@@ -497,6 +497,8 @@ void declare_exact_method(Context& context, ModuleId module, TypeRef target, FnI
                           bool last_pass) {
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
+        // Names resolves every method of an impl for an exact type, so a method with no signature
+        // is one that names rejected as a duplicate, and it has said so (NX0303) already.
         return;
     }
     const Span at = tree(context, module).span(tree(context, module).fn(fn).signature.name);

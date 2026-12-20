@@ -473,6 +473,31 @@ TEST(AnalysisGenericTypes, AnImplMethodMayNotTakeTheNameOfAnotherMember) {
                                                   "}\n"
                                                   "fn f(a: Box<u8>) {\n    _ = a.extra()\n}\n"};
     EXPECT_EQ(type_errors(twice), (std::vector<Reported>{{"NX0303", "main", 8}}));
+    // Two methods of one impl, and a static one against an instance one or a field or a case.
+    EXPECT_EQ(type_errors(std::string{kExtra} + "struct Box<T> { v: T }\n"
+                                                "impl I for Box<u8> {\n"
+                                                "    fn extra() -> u8 { return 0 }\n"
+                                                "    fn extra() -> u8 { return 1 }\n"
+                                                "}\n"),
+              (std::vector<Reported>{{"NX0303", "main", 5}}));
+    EXPECT_EQ(type_errors(std::string{kExtra} + "struct Box<T> { v: T }\n"
+                                                "impl I for Box<u8> {\n"
+                                                "    fn extra() -> u8 { return 0 }\n"
+                                                "    static fn extra() -> u8 { return 1 }\n"
+                                                "}\n"),
+              (std::vector<Reported>{{"NX0303", "main", 5}}));
+    EXPECT_EQ(type_errors("interface S { static fn v() -> u8 }\n"
+                          "struct Box<T> { v: T }\n"
+                          "impl S for Box<u8> {\n"
+                          "    static fn v() -> u8 { return 0 }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0303", "main", 4}}));
+    EXPECT_EQ(type_errors("interface S { static fn one() -> u8 }\n"
+                          "enum Pick<T> { one(T), none }\n"
+                          "impl S for Pick<u8> {\n"
+                          "    static fn one() -> u8 { return 0 }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0303", "main", 4}}));
     // Another instance, or one impl, has no such trouble.
     EXPECT_EQ(type_errors(std::string{kExtra} + "struct Box<T> { v: T }\n"
                                                 "impl I for Box<u8> {\n"
