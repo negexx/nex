@@ -14,8 +14,8 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -53,13 +53,14 @@ void order_diagnostics(Context& context) {
     for (std::size_t at = 0; at < kept; ++at) {
         Report& report = context.reports[at];
         auto* own = std::get_if<std::string>(&report.message);
-        diagnostics.push_back(Diagnostic{
-            .code = report.code,
-            .severity = Severity::error,
-            .message = own != nullptr ? std::move(*own) : std::get<1>(report.message).get(),
-            .primary = report.at,
-            .related = {},
-            .help = std::nullopt});
+        diagnostics.push_back(
+            Diagnostic{.code = report.code,
+                       .severity = Severity::error,
+                       .message = own != nullptr ? std::move(*own)
+                                                 : std::string(std::get<1>(report.message).get()),
+                       .primary = report.at,
+                       .related = {},
+                       .help = std::nullopt});
     }
     if (kept < context.reports.size()) {
         diagnostics.push_back(

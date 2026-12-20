@@ -143,6 +143,18 @@ bool given_by_alias(const Context& context, names::ModuleId module, const PathEx
     return before != nullptr && before->kind == SymbolKind::type_alias;
 }
 
+// The source of a literal, and whether an integer one needs more than an i64.
+void literal_of(Shape& shape, const Context& context, ExprRef at, const Literal& literal) {
+    shape.base = literal_source(literal.kind);
+    if (literal.kind == LiteralKind::integer) {
+        const SyntaxTree& syntax_tree = tree(context, at.module);
+        const Span at_literal = syntax_tree.span(syntax_tree.expr(at.expr).span);
+        const std::optional<ExactInteger> value =
+            ExactInteger::parse(spelling(context, at_literal));
+        shape.wide = value && !integer_fits(*value, TypeKind::i64);
+    }
+}
+
 }  // namespace
 
 bool Walker::push_sources(std::span<const ExprId> roots) {
@@ -250,13 +262,7 @@ Shape Walker::shape_of(ExprRef at) {
     const auto part = [at](ExprId expr) { return ExprRef{.module = at.module, .expr = expr}; };
     Shape shape;
     if (const auto* literal = std::get_if<Literal>(&data)) {
-        shape.base = literal_source(literal->kind);
-        if (literal->kind == LiteralKind::integer) {
-            const Span at_literal = syntax_tree.span(syntax_tree.expr(at.expr).span);
-            const std::optional<ExactInteger> value =
-                ExactInteger::parse(spelling(context, at_literal));
-            shape.wide = value && !integer_fits(*value, TypeKind::i64);
-        }
+        literal_of(shape, context, at, *literal);
     } else if (const auto* paren = std::get_if<Paren>(&data)) {
         shape.parts = {part(paren->inner)};
         shape.passes_array = true;

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -708,22 +709,31 @@ void expect_one_mismatch_in_every_order(std::string_view pattern,
     }
 }
 
-// A length that reads what is handed off is not evaluated, and the array is no array of an open
-// length (no type has one): it is handed off, as the value that its length reads. What the other
-// values say is still compared.
-TEST(AnalysisArrays, AnArrayOfAnUnevaluatedLengthIsHandedOffAndNotOfAnOpenLength) {
-    for (const std::string_view statement :
-         {"let z = [a, x, y]", "let z = [x, a, y]", "let z = [x, y, a]", "let z = [..a, x, y]",
-          "var z = a\nz = x\nz = y"}) {
+// Each statement is one NX0401, or none at all.
+void expect_one_mismatch_each(std::span<const std::string_view> statements) {
+    for (const std::string_view statement : statements) {
         SCOPED_TRACE(statement);
         const std::vector<Reported> found = with_open_lengths(statement);
         ASSERT_EQ(found.size(), 1U);
         EXPECT_EQ(found.front().code, "NX0401");
     }
-    for (const std::string_view statement : {"let z = [a, c, x]", "let z = [a, x, a]"}) {
+}
+
+void expect_none_each(std::span<const std::string_view> statements) {
+    for (const std::string_view statement : statements) {
         SCOPED_TRACE(statement);
         EXPECT_EQ(with_open_lengths(statement), std::vector<Reported>{});
     }
+}
+
+// A length that reads what is handed off is not evaluated, and the array is no array of an open
+// length (no type has one): it is handed off, as the value that its length reads. What the other
+// values say is still compared.
+TEST(AnalysisArrays, AnArrayOfAnUnevaluatedLengthIsHandedOffAndNotOfAnOpenLength) {
+    expect_one_mismatch_each(std::to_array<std::string_view>(
+        {"let z = [a, x, y]", "let z = [x, a, y]", "let z = [x, y, a]", "let z = [..a, x, y]",
+         "var z = a\nz = x\nz = y"}));
+    expect_none_each(std::to_array<std::string_view>({"let z = [a, c, x]", "let z = [a, x, a]"}));
     const Typed typed =
         type_check({{.path = "main",
                      .text = std::format("{}fn f(a: [u8; b.value], x: [u8; 2]) {{\n"

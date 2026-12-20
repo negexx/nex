@@ -74,6 +74,18 @@ using nex::analysis::TypeRef;
     return nex::names::symbol(typed.checked.resolution, use.declaration).name;
 }
 
+// The use of a declaration of this name on each line has exactly this one type argument of its
+// owner, and no argument of its own.
+void expect_owner_arguments(const Typed& typed, std::string_view name,
+                            const std::vector<std::pair<std::uint64_t, std::string>>& expected) {
+    for (const auto& [line, argument] : expected) {
+        const GenericUse use = use_at(typed, line);
+        EXPECT_EQ(name_of(typed, use), name);
+        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
+        EXPECT_TRUE(spelled(typed, use.arguments).empty());
+    }
+}
+
 // What generic_types holds for one written type.
 struct Written {
     std::vector<std::string> type_arguments;
@@ -531,14 +543,7 @@ TEST(AnalysisGenericTypes, ACaseOfAKnownTypeRecordsItsArguments) {
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     EXPECT_TRUE(typed.analysis.handoffs.empty());
-    const std::vector<std::pair<std::uint64_t, std::string>> expected{
-        {4, "bool"}, {5, "u32"}, {6, "u8"}};
-    for (const auto& [line, argument] : expected) {
-        const GenericUse use = use_at(typed, line);
-        EXPECT_EQ(name_of(typed, use), "Maybe");
-        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
-        EXPECT_TRUE(spelled(typed, use.arguments).empty());
-    }
+    expect_owner_arguments(typed, "Maybe", {{4, "bool"}, {5, "u32"}, {6, "u8"}});
 }
 
 // ----- Inferred type arguments -----
@@ -555,14 +560,23 @@ constexpr std::string_view kBoxes{"struct Box<T> {\n"
     return codes_in_body(kBoxes, statements);
 }
 
+// Each statement after kBoxes gives exactly these codes.
+void expect_codes_of(
+    const std::vector<std::pair<std::string_view, std::vector<std::string>>>& rows) {
+    for (const auto& [statements, expected] : rows) {
+        SCOPED_TRACE(statements);
+        EXPECT_EQ(codes_of(statements), expected);
+    }
+}
+
 TEST(AnalysisGenericTypes, ALiteralInfersItsArguments) {
-    EXPECT_EQ(codes_of("let b: Box<u16> = Box { v: 1 }"), std::vector<std::string>{});
-    EXPECT_EQ(codes_of("_ = Box { v: true }"), std::vector<std::string>{});
-    EXPECT_EQ(codes_of("let b = Box { v: 1 }"), std::vector<std::string>{"NX0405"});
-    EXPECT_EQ(codes_of("let b: Box<u8> = Box { v: true }"), std::vector<std::string>{"NX0401"});
-    // A field that is wrong is the one mistake, not what it leaves unfixed.
-    EXPECT_EQ(codes_of("_ = Box { w: 1 }"), std::vector<std::string>{"NX0407"});
-    EXPECT_EQ(codes_of("_ = Box { }"), std::vector<std::string>{"NX0407"});
+    expect_codes_of({{"let b: Box<u16> = Box { v: 1 }", {}},
+                     {"_ = Box { v: true }", {}},
+                     {"let b = Box { v: 1 }", {"NX0405"}},
+                     {"let b: Box<u8> = Box { v: true }", {"NX0401"}},
+                     // A field that is wrong is the one mistake, not what it leaves unfixed.
+                     {"_ = Box { w: 1 }", {"NX0407"}},
+                     {"_ = Box { }", {"NX0407"}}});
 
     const Typed typed = type_check({{.path = "main",
                                      .text = "struct Box<T> { v: T }\n"
@@ -572,13 +586,7 @@ TEST(AnalysisGenericTypes, ALiteralInfersItsArguments) {
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     EXPECT_TRUE(typed.analysis.handoffs.empty());
-    for (const auto& [line, argument] :
-         std::vector<std::pair<std::uint64_t, std::string>>{{3, "u16"}, {4, "u8"}}) {
-        const GenericUse use = use_at(typed, line);
-        EXPECT_EQ(name_of(typed, use), "Box");
-        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
-        EXPECT_TRUE(spelled(typed, use.arguments).empty());
-    }
+    expect_owner_arguments(typed, "Box", {{3, "u16"}, {4, "u8"}});
 }
 
 // The fields of a literal are given in any order, and a parameter that none of them mentions is
@@ -601,15 +609,15 @@ TEST(AnalysisGenericTypes, TheFieldsOfALiteralAreInAnyOrder) {
 }
 
 TEST(AnalysisGenericTypes, ACaseInfersItsArguments) {
-    EXPECT_EQ(codes_of("_ = Two.one(true)"), std::vector<std::string>{});
-    EXPECT_EQ(codes_of("let t = Two.one(1)"), std::vector<std::string>{"NX0405"});
-    EXPECT_EQ(codes_of("_ = Two.none"), std::vector<std::string>{"NX0405"});
-    EXPECT_EQ(codes_of("let t: Two<u8> = Two.one(1)\nlet u: Two<bool> = Two.none"),
-              std::vector<std::string>{});
-    EXPECT_EQ(codes_of("let x: u8 = Two.one(1)"), std::vector<std::string>{"NX0401"});
-    // A case that is not called, or with a wrong number of values, is that mistake alone.
-    EXPECT_EQ(codes_of("let f = Two.one"), std::vector<std::string>{"NX0401"});
-    EXPECT_EQ(codes_of("_ = Two.one()"), std::vector<std::string>{"NX0401"});
+    expect_codes_of({{"_ = Two.one(true)", {}},
+                     {"let t = Two.one(1)", {"NX0405"}},
+                     {"_ = Two.none", {"NX0405"}},
+                     {"let t: Two<u8> = Two.one(1)\nlet u: Two<bool> = Two.none", {}},
+                     {"let x: u8 = Two.one(1)", {"NX0401"}},
+                     // A case that is not called, or with a wrong number of values, is that
+                     // mistake alone.
+                     {"let f = Two.one", {"NX0401"}},
+                     {"_ = Two.one()", {"NX0401"}}});
 
     const Typed typed = type_check({{.path = "main",
                                      .text = "enum Two<T> { one(T), none }\n"
@@ -618,13 +626,7 @@ TEST(AnalysisGenericTypes, ACaseInfersItsArguments) {
                                              "    let t: Two<u16> = Two.none\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    for (const auto& [line, argument] :
-         std::vector<std::pair<std::uint64_t, std::string>>{{3, "u8"}, {4, "u16"}}) {
-        const GenericUse use = use_at(typed, line);
-        EXPECT_EQ(name_of(typed, use), "Two");
-        EXPECT_EQ(spelled(typed, use.type_arguments), std::vector<std::string>{argument});
-        EXPECT_TRUE(spelled(typed, use.arguments).empty());
-    }
+    expect_owner_arguments(typed, "Two", {{3, "u8"}, {4, "u16"}});
 }
 
 TEST(AnalysisGenericTypes, AStaticCallInfersTheOwnersArguments) {

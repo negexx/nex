@@ -393,7 +393,7 @@ bool Walker::awaits_inference(TypeRef expected, SymbolId name) const {
 }
 
 CaseUse Walker::generic_case(SymbolId name) {
-    Context& context = context_;
+    const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, name);
     const std::optional<TypeRef> own =
         named.parent ? declared_type(context, *named.parent) : std::nullopt;

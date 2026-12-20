@@ -158,7 +158,7 @@ ArrayRef PersistentArrays::resized(ArrayRef array, std::size_t size) {
     // The place of the item that leads on, among the items of an array of this height and size.
     const auto last_kept = [this](ArrayRef from, std::size_t height, std::size_t target) {
         const std::size_t held = node(from).height < height ? 1 : node(from).count;
-        return std::min(held, (target - 1) / span_of_item(height) + 1) - 1;
+        return std::min(held, ((target - 1) / span_of_item(height)) + 1) - 1;
     };
     std::vector<std::pair<ArrayRef, std::size_t>> path;  // each with the size that it gets
     ArrayRef next = array;

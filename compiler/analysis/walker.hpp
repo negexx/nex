@@ -321,6 +321,9 @@ struct Constructor {
         const std::size_t before = signature.owner ? signature.owner_count : 0;
         return before + signature.index[static_cast<std::size_t>(found - signature.own.begin())];
     }
+    if (!signature.owner) {
+        return 0;  // not reached: the caller has checked that the signature binds the parameter
+    }
     const GenericSignature& owner = signature.owner->get();
     const auto at = std::ranges::lower_bound(owner.own, parameter) - owner.own.begin();
     return owner.index[static_cast<std::size_t>(at)];
@@ -420,16 +423,20 @@ struct Inference {
     std::reference_wrapper<const GenericSignature> signature;
     // The type arguments that the receiver or an alias gives the owner; unset where they are
     // inferred.
+    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
     std::optional<ListRef> receiver{};
     bool arranged{};  // the pending arguments are in order and the others pushed
+    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
     std::vector<std::uint32_t> pending{};  // those arguments, in the order they are typed
     std::size_t typed{};                   // of pending, those that are pushed
+    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
     std::optional<std::reference_wrapper<Solution>> solution{};  // once the others are typed
     // What is bound so far: by position of the parameter, 0 where it is unbound and else the number
     // of its bound. Equal bindings are one state, whatever the function.
     ArrayRef state{};
     bool mismatched{};  // a pending argument does not fit
     // Of a struct literal: the values of its known fields, which are the arguments.
+    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
     std::vector<ExprId> values{};
     // Of a literal with a missing, unknown or repeated field, which is its mistake: nothing is
     // then reported as unfixed.
@@ -835,6 +842,13 @@ private:
     void expression(const ExprWork& work, const Call& call);
     void begin_call(const ExprWork& work, const Call& call);
     void begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path);
+    // A call of a path that begins at a value: a method, or something that is no function.
+    void begin_value_path_call(const ExprWork& work, const Call& call, const SegmentList& segments,
+                               std::size_t head);
+    // A call of a name that only an impl for an exact type supplies, through an alias; false where
+    // the name is none of those.
+    [[nodiscard]] bool begin_exact_call(const ExprWork& work, const Call& call,
+                                        const SegmentList& segments);
     // After the base of a member callee is typed.
     void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
     void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
@@ -889,12 +903,16 @@ private:
     // Sets the list and the sorted parameters that the declaration at the site declares.
     void declare_parameters(GenericSignature& signature, names::ModuleId module,
                             names::SymbolSite site, std::size_t count);
+    // Sets which parameters the arguments mention (generic, groups) and whether the result takes
+    // part (in_result, wraps, result_unfixed). fixed: the owner's parameters are not inferred.
+    void classify_parameters(GenericSignature& signature, std::span<const TypeRef> params,
+                             TypeRef result, bool fixed);
     // Of the literals of the struct that give these fields, in this order. Found once for each.
     [[nodiscard]] const Constructor& constructor(names::SymbolId structure,
                                                  std::span<const names::SymbolId> fields);
     // The source of a use of a generic declaration, where the arguments decide it.
-    void generic_shape(Shape& shape, const GenericSignature& signature, names::ModuleId module,
-                       std::span<const ExprId> arguments);
+    static void generic_shape(Shape& shape, const GenericSignature& signature,
+                              names::ModuleId module, std::span<const ExprId> arguments);
     // The binding state that binds each position to the type of the list at it. Found once for
     // each node of a list. Iterative.
     [[nodiscard]] ArrayRef state_of(ListRef arguments);
@@ -1020,6 +1038,9 @@ private:
     // mistake already. What is bound to a type that is deferred elsewhere is left as it is.
     void close_unfixed(const ExprWork& work, std::span<const ExprId> arguments,
                        Inference& inference);
+    // The NX0405 of a use for the first parameter of wanted that held does not fix.
+    void report_unfixed(const ExprWork& work, const GenericSignature& signature, ArrayRef held,
+                        ArrayRef wanted, bool deferred);
     // The first position at which wanted has an element and held no bound that counts: any bound
     // where deferred, and else one that is fixed. O(kFanout * height).
     [[nodiscard]] std::size_t first_unfixed(ArrayRef held, ArrayRef wanted, bool deferred);
@@ -1052,14 +1073,21 @@ private:
     void fill_parts(const Filling& part, TypeRef type, bool holed, std::vector<Filling>& parts);
     void fill_case(const Filling& part, const Call& node, TypeRef type, bool holed,
                    std::vector<Filling>& parts);
+    // Of an index, a range of it, or the fields of a struct literal.
+    void fill_indexed(const Filling& part, const Index& index, TypeRef type, bool holed,
+                      std::vector<Filling>& parts);
+    void fill_fields(const Filling& part, const StructLiteral& literal, TypeRef type, bool holed,
+                     std::vector<Filling>& parts);
+    // The result type of the operand of a `?` or `catch` that gives this success value.
+    [[nodiscard]] TypeRef with_success(TypeRef success, ExprId operand);
     // Gives a literal number, negated or not, the type that it takes now; false for another.
     [[nodiscard]] bool fill_number(const Filling& part);
     void fill_operator(const Filling& part, std::vector<Filling>& parts);
     // NX0401 where the expression, which was compared with a type that was not solved, is not of
     // the solved one.
     void check_filled(const Filling& part);
-    // What holds elements as type does, with that element.
-    [[nodiscard]] TypeRef of_elements(TypeRef type, TypeRef element);
+    // What holds elements as holder does, with that element.
+    [[nodiscard]] TypeRef of_elements(TypeRef holder, TypeRef element);
     // Records another type for an expression that is typed; a view formed of it stays.
     void retype(ExprId expr, TypeRef type);
     // Types a case again, with the type that says what it names.

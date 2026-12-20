@@ -100,7 +100,6 @@ void Walker::begin_call(const ExprWork& work, const Call& call) {
 
 void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path) {
     const Context& context = context_;
-    const ExprId named = without_parentheses(call.callee);
     const SegmentList segments = syntax().list(path.path.segments);
     if (names_no_value(segments.back())) {
         set_callee_type(call.callee, of(TypeKind::error));
@@ -108,40 +107,13 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
         return;
     }
     if (const std::optional<std::size_t> head = value_head(segments)) {
-        const std::expected<FoundMember, TypeRef> found =
-            value_path(named, segments, *head, std::nullopt);
-        if (!found) {
-            set_callee_type(call.callee, found.error());
-            skip_call(work, call, found.error());
-        } else if (found->method) {
-            begin_method_call(work, call, tables().paths.at(named.index)[segments.size() - 2].type,
-                              *found);
-        } else {
-            set_callee_type(call.callee, found->type);
-            not_a_function(work, call);
-        }
+        begin_value_path_call(work, call, segments, *head);
         return;
     }
     const std::optional<names::SymbolId> symbol = resolved(segments.back());
     if (!symbol) {
-        if (deferred_reason(segments.back()) == names::DeferReason::generic_type &&
-            segments.size() > 1) {
-            const std::optional<names::SymbolId> before =
-                resolved(segment_at(segments, segments.size() - 2));
-            const std::optional<names::SymbolId> exact =
-                before ? exact_static(*before, spelling(context, segments.back())) : std::nullopt;
-            if (exact) {
-                // An impl for the exact type that the alias stands for supplies it.
-                if (context.queries.is_visible(*exact, body_.module)) {
-                    begin_static_call(work, call, segments, *exact);
-                } else {
-                    report(kPrivateName, segments.back(),
-                           std::format("`{}` is private", spelling(context, segments.back())));
-                    set_callee_type(call.callee, of(TypeKind::error));
-                    skip_call(work, call, of(TypeKind::error));
-                }
-                return;
-            }
+        if (begin_exact_call(work, call, segments)) {
+            return;
         }
         const TypeRef type = unresolved_path(segments);
         set_callee_type(call.callee, type);
@@ -196,6 +168,48 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
     }
     set_callee_type(call.callee, of(TypeKind::error));
     skip_call(work, call, of(TypeKind::error));
+}
+
+void Walker::begin_value_path_call(const ExprWork& work, const Call& call,
+                                   const SegmentList& segments, std::size_t head) {
+    const ExprId named = without_parentheses(call.callee);
+    const std::expected<FoundMember, TypeRef> found =
+        value_path(named, segments, head, std::nullopt);
+    if (!found) {
+        set_callee_type(call.callee, found.error());
+        skip_call(work, call, found.error());
+    } else if (found->method) {
+        begin_method_call(work, call, tables().paths.at(named.index)[segments.size() - 2].type,
+                          *found);
+    } else {
+        set_callee_type(call.callee, found->type);
+        not_a_function(work, call);
+    }
+}
+
+bool Walker::begin_exact_call(const ExprWork& work, const Call& call, const SegmentList& segments) {
+    const Context& context = context_;
+    if (deferred_reason(segments.back()) != names::DeferReason::generic_type ||
+        segments.size() <= 1) {
+        return false;
+    }
+    const std::optional<names::SymbolId> before =
+        resolved(segment_at(segments, segments.size() - 2));
+    const std::optional<names::SymbolId> exact =
+        before ? exact_static(*before, spelling(context, segments.back())) : std::nullopt;
+    if (!exact) {
+        return false;
+    }
+    // An impl for the exact type that the alias stands for supplies it.
+    if (context.queries.is_visible(*exact, body_.module)) {
+        begin_static_call(work, call, segments, *exact);
+    } else {
+        report(kPrivateName, segments.back(),
+               std::format("`{}` is private", spelling(context, segments.back())));
+        set_callee_type(call.callee, of(TypeKind::error));
+        skip_call(work, call, of(TypeKind::error));
+    }
+    return true;
 }
 
 void Walker::begin_member_call(const ExprWork& work, const Call& call, const Member& access) {

@@ -6,7 +6,6 @@
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
-#include "analysis/literals.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
@@ -48,6 +47,35 @@ enum class Rank : std::uint8_t { floats, wide_integers, integers, literal_contex
         }
     }
     return std::nullopt;
+}
+
+// The signature that a table holds, or nothing where the declaration has none.
+[[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
+held_signature(const std::optional<GenericSignature>& held) {
+    if (!held) {
+        return std::nullopt;
+    }
+    return *held;
+}
+
+// Whether the arguments of the owner are given, by a receiver or an alias, and not inferred. A
+// method with a receiver is only called on one.
+[[nodiscard]] bool owner_given(const names::Symbol& named, bool is_case, bool owner_fixed) {
+    if (is_case) {
+        return owner_fixed;
+    }
+    return named.kind == SymbolKind::method && (owner_fixed || !named.is_static);
+}
+
+// A part of a node that is filled: compared too where the node was compared with what was not
+// solved, or held it.
+void add_part(std::vector<Filling>& parts, const Filling& node, bool holed, ExprId expr,
+              TypeRef target, ViewSite site) {
+    parts.push_back(Filling{.expr = expr,
+                            .target = target,
+                            .site = site,
+                            .check = node.check || holed,
+                            .quiet = node.quiet});
 }
 
 }  // namespace
@@ -104,12 +132,7 @@ void Walker::declare_parameters(GenericSignature& signature, names::ModuleId mod
 std::optional<std::reference_wrapper<const GenericSignature>>
 Walker::nominal_signature(names::SymbolId nominal) {
     const auto [at, added] = generics_.try_emplace({nominal, false});
-    const auto found = [&at] -> std::optional<std::reference_wrapper<const GenericSignature>> {
-        if (!at->second) {
-            return std::nullopt;
-        }
-        return *at->second;
-    };
+    const auto found = [&at] { return held_signature(at->second); };
     Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, nominal);
     if (!added || !named.module) {
@@ -147,17 +170,9 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
         (named.kind != SymbolKind::function && named.kind != SymbolKind::method && !is_case)) {
         return std::nullopt;
     }
-    // A method with a receiver is only called on one.
-    const bool fixed = is_case
-                           ? owner_fixed
-                           : named.kind == SymbolKind::method && (owner_fixed || !named.is_static);
+    const bool fixed = owner_given(named, is_case, owner_fixed);
     const auto [at, added] = generics_.try_emplace({declared, fixed});
-    const auto found = [&at] -> std::optional<std::reference_wrapper<const GenericSignature>> {
-        if (!at->second) {
-            return std::nullopt;
-        }
-        return *at->second;
-    };
+    const auto found = [&at] { return held_signature(at->second); };
     if (!added) {
         return found();
     }
@@ -203,6 +218,12 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
         declare_parameters(signature, *named.module, *fn, count);
     }
 
+    classify_parameters(signature, params, result, fixed);
+    return found();
+}
+
+void Walker::classify_parameters(GenericSignature& signature, std::span<const TypeRef> params,
+                                 TypeRef result, bool fixed) {
     // Whether a use infers the parameter: one of the owner is not where its arguments are given.
     const auto inferred = [&signature, fixed](TypeRef part) {
         return fixed ? std::ranges::binary_search(signature.own, part) : is_own(signature, part);
@@ -234,7 +255,6 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
         }
     }
     signature.groups.assign(groups.begin(), groups.end());
-    return found();
 }
 
 // The result mentions every parameter of the struct, so what is found here costs what the fields
@@ -248,7 +268,11 @@ const Constructor& Walker::constructor(names::SymbolId structure,
         return made;
     }
     Context& context = context_;
-    const GenericSignature& nominal = nominal_signature(structure)->get();
+    const auto found = nominal_signature(structure);
+    if (!found) {
+        return made;  // not reached: only a generic struct has a literal that is inferred
+    }
+    const GenericSignature& nominal = found->get();
     GenericSignature& signature = made.signature;
     signature.symbol = structure;
     signature.owner = nominal;
@@ -774,7 +798,7 @@ void Walker::report_argument(const Inference& inference, TypeRef parameter, Expr
 // A use inside another whose expected type is not solved waits for it. Else it is concluded, and
 // what it has solved is taken to its arguments.
 void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> arguments) {
-    Context& context = context_;
+    const Context& context = context_;
     Inference& inference = inferences_.back();
     inference.handed = context.result.handoffs.size() > inference.handoffs;
     const bool inside = inferences_.size() > 1;
@@ -905,6 +929,9 @@ bool Walker::may_be_solved(std::optional<TypeRef> expected) const {
 }
 
 void Walker::infer_case(const ExprWork& work, const CaseUse& use) {
+    if (!use.generic) {
+        return;  // not reached: a case is inferred only where its enum has parameters
+    }
     const GenericSignature& signature = use.generic->get();
     calls_.push_back(Callee{.form = CallForm::parameters,
                             .params = use.payload,
@@ -953,17 +980,7 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
         inference.mismatched || inference.incomplete ||
         (solution && (!solution->get().mismatched.empty() || solution->get().expected_refused));
     if (!refused) {
-        const std::size_t position = first_unfixed(held, wanted, deferred);
-        const ListRef list =
-            position < signature.owner_count ? signature.declared_owner : signature.declared;
-        const TypeRef parameter = type_table().element(
-            list, position < signature.owner_count ? position : position - signature.owner_count);
-        Context& context = context_;
-        const auto [message, added] = context.unfixed.try_emplace(parameter);
-        if (added) {
-            message->second = std::format("nothing fixes `{}`", spell(parameter));
-        }
-        report_shared(context, body_.module, kCannotInfer, span_of(work.expr), message->second);
+        report_unfixed(work, signature, held, wanted, deferred);
     }
     inference.unbound = Unbound::failed;
     // What an argument left open or handed off, and nothing else fixed, is error too. Only what is
@@ -987,6 +1004,21 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
                        })
                 .array;
     }
+}
+
+void Walker::report_unfixed(const ExprWork& work, const GenericSignature& signature, ArrayRef held,
+                            ArrayRef wanted, bool deferred) {
+    const std::size_t position = first_unfixed(held, wanted, deferred);
+    const ListRef list =
+        position < signature.owner_count ? signature.declared_owner : signature.declared;
+    const TypeRef parameter = type_table().element(
+        list, position < signature.owner_count ? position : position - signature.owner_count);
+    Context& context = context_;
+    const auto [message, added] = context.unfixed.try_emplace(parameter);
+    if (added) {
+        message->second = std::format("nothing fixes `{}`", spell(parameter));
+    }
+    report_shared(context, body_.module, kCannotInfer, span_of(work.expr), message->second);
 }
 
 std::size_t Walker::first_unfixed(ArrayRef held, ArrayRef wanted, bool deferred) {
@@ -1032,8 +1064,9 @@ void Walker::record_use(ExprId at, const Inference& inference) {
                                      bindings_.resized(inference.state, signature.owner_count)};
         type_arguments = substitute(of_owner, type_arguments, inference.unbound);
     }
-    const GenericUse use{.declaration =
-                             signature.of_type ? signature.owner->get().symbol : signature.symbol,
+    const GenericUse use{.declaration = signature.of_type && signature.owner
+                                            ? signature.owner->get().symbol
+                                            : signature.symbol,
                          .type_arguments = type_arguments,
                          .arguments = substitute(inference, signature.declared, inference.unbound)};
     tables().generic_uses.insert_or_assign(at.index, use);
@@ -1085,7 +1118,7 @@ void Walker::fill(std::vector<Filling>& parts) {
         parts.pop_back();
         if (unnamed_.erase(part.expr.index) != 0) {
             type_again(part);
-        } else if (auto use = suspended_.extract(part.expr.index)) {
+        } else if (const auto use = suspended_.extract(part.expr.index)) {
             resume_use(use.mapped(), part, parts);
             check_filled(part);
         } else if (concluded_.contains(part.expr.index)) {
@@ -1232,15 +1265,15 @@ void Walker::check_filled(const Filling& part) {
 }
 
 // An array is of any length, and what holds no elements stays as it is.
-TypeRef Walker::of_elements(TypeRef type, TypeRef element) {
-    const TypeKind kind = kind_of(type);
+TypeRef Walker::of_elements(TypeRef holder, TypeRef element) {
+    const TypeKind kind = kind_of(holder);
     if (kind == TypeKind::array) {
         return any_length(element);
     }
     if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::buffer) {
-        return type;
+        return holder;
     }
-    TypeData data = data_of(type);
+    TypeData data = data_of(holder);
     Context& context = context_;
     data.arguments = context.result.types.list(std::array{element});
     return context.result.types.intern(data);
@@ -1256,77 +1289,51 @@ void Walker::retype(ExprId expr, TypeRef type) {
     said_.erase({body_.module.index, expr.index});
 }
 
+// The result type of an operand of `?` or `catch` that gives this success value.
+TypeRef Walker::with_success(TypeRef success, ExprId operand) {
+    const TypeRef of_operand = type_of(operand);
+    if (kind_of(of_operand) != TypeKind::result) {
+        return of_operand;  // it gives no value to fill
+    }
+    Context& context = context_;
+    return context.result.types.intern(TypeData{.kind = TypeKind::result,
+                                                .arguments = context.result.types.list(std::array{
+                                                    success, type_table().argument(of_operand, 1)}),
+                                                .length = {},
+                                                .symbol = {}});
+}
+
 // Each part is compared too where the node was compared with what was not solved, or held it.
 void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
                         std::vector<Filling>& parts) {
     const ExprData& data = syntax().expr(part.expr).data;
-    const TypeKind kind = kind_of(type);
-    const bool check = part.check || holed;
-    const auto add = [&parts, &part, check](ExprId expr, TypeRef target, ViewSite site) {
-        parts.push_back(Filling{
-            .expr = expr, .target = target, .site = site, .check = check, .quiet = part.quiet});
-    };
-    const auto result = [this](TypeRef success, ExprId operand) {
-        const TypeRef of_operand = type_of(operand);
-        if (kind_of(of_operand) != TypeKind::result) {
-            return of_operand;  // it gives no value to fill
-        }
-        Context& context = context_;
-        return context.result.types.intern(
-            TypeData{.kind = TypeKind::result,
-                     .arguments = context.result.types.list(
-                         std::array{success, type_table().argument(of_operand, 1)}),
-                     .length = {},
-                     .symbol = {}});
-    };
     if (const auto* paren = std::get_if<Paren>(&data)) {
-        add(paren->inner, type, part.site);
+        add_part(parts, part, holed, paren->inner, type, part.site);
     } else if (const auto* array = std::get_if<ArrayLiteral>(&data)) {
         const TypeRef element =
-            kind == TypeKind::array ? type_table().argument(type, 0) : of(TypeKind::error);
+            kind_of(type) == TypeKind::array ? type_table().argument(type, 0) : of(TypeKind::error);
         for (const ArrayElement each : syntax().list(array->elements)) {
-            add(each.value, each.spread ? any_length(element) : element, ViewSite::none);
+            add_part(parts, part, holed, each.value, each.spread ? any_length(element) : element,
+                     ViewSite::none);
         }
     } else if (const auto* match = std::get_if<Match>(&data)) {
         for (const Arm arm : syntax().list(match->arms)) {
-            add(arm.body, type, part.site);
+            add_part(parts, part, holed, arm.body, type, part.site);
         }
     } else if (const auto* index = std::get_if<Index>(&data)) {
-        const TypeRef base = type_of(index->base);
-        // A range has the elements of its base, and an index gives one of them.
-        const bool ranged = kind == TypeKind::array || kind == TypeKind::view ||
-                            kind == TypeKind::view_mut || kind == TypeKind::buffer;
-        if (!index->subscript.is_range) {
-            add(index->base, of_elements(base, type), ViewSite::none);
-        } else {
-            add(index->base, ranged ? of_elements(base, type_table().argument(type, 0)) : base,
-                ViewSite::none);
-        }
+        fill_indexed(part, *index, type, holed, parts);
     } else if (const auto* propagated = std::get_if<Propagate>(&data)) {
-        add(propagated->operand, result(type, propagated->operand), ViewSite::none);
+        add_part(parts, part, holed, propagated->operand, with_success(type, propagated->operand),
+                 ViewSite::none);
     } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
-        add(caught->lhs, result(type, caught->lhs), ViewSite::none);
+        add_part(parts, part, holed, caught->lhs, with_success(type, caught->lhs), ViewSite::none);
         if (!std::holds_alternative<BlockExpr>(syntax().expr(caught->handler).data)) {
-            add(caught->handler, type, part.site);
+            add_part(parts, part, holed, caught->handler, type, part.site);
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
         fill_case(part, *call, type, holed, parts);
     } else if (const auto* literal = std::get_if<StructLiteral>(&data)) {
-        const std::optional<names::SymbolId> structure = literal_struct(*literal);
-        if (!structure) {
-            return;
-        }
-        const FieldInitList fields = syntax().list(literal->fields);
-        const std::vector<std::optional<names::SymbolId>> initialized =
-            initialized_fields(*structure, fields);
-        for (std::size_t at = 0; at < fields.size(); ++at) {
-            if (const std::optional<names::SymbolId> field = initialized[at]) {
-                add(fields[static_cast<std::ptrdiff_t>(at)].value,
-                    kind == TypeKind::structure ? member_type(type, *field) : of(TypeKind::error),
-                    ViewSite::value);
-            }
-        }
-        record_instance(part.expr, type);
+        fill_fields(part, *literal, type, holed, parts);
     } else if (std::holds_alternative<ContextCase>(data) ||
                std::holds_alternative<PathExpr>(data)) {
         record_instance(part.expr, type);
@@ -1337,6 +1344,41 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
     } else if (holed) {
         fill_operator(part, parts);
     }
+}
+
+// A range has the elements of its base, and an index gives one of them.
+void Walker::fill_indexed(const Filling& part, const Index& index, TypeRef type, bool holed,
+                          std::vector<Filling>& parts) {
+    const TypeKind kind = kind_of(type);
+    const TypeRef base = type_of(index.base);
+    const bool ranged = kind == TypeKind::array || kind == TypeKind::view ||
+                        kind == TypeKind::view_mut || kind == TypeKind::buffer;
+    if (!index.subscript.is_range) {
+        add_part(parts, part, holed, index.base, of_elements(base, type), ViewSite::none);
+        return;
+    }
+    add_part(parts, part, holed, index.base,
+             ranged ? of_elements(base, type_table().argument(type, 0)) : base, ViewSite::none);
+}
+
+// The fields that the literal gives take the types that the struct gives them.
+void Walker::fill_fields(const Filling& part, const StructLiteral& literal, TypeRef type,
+                         bool holed, std::vector<Filling>& parts) {
+    const std::optional<names::SymbolId> structure = literal_struct(literal);
+    if (!structure) {
+        return;
+    }
+    const FieldInitList fields = syntax().list(literal.fields);
+    const std::vector<std::optional<names::SymbolId>> initialized =
+        initialized_fields(*structure, fields);
+    const bool known = kind_of(type) == TypeKind::structure;
+    for (std::size_t at = 0; at < fields.size(); ++at) {
+        if (const std::optional<names::SymbolId> field = initialized[at]) {
+            add_part(parts, part, holed, fields[static_cast<std::ptrdiff_t>(at)].value,
+                     known ? member_type(type, *field) : of(TypeKind::error), ViewSite::value);
+        }
+    }
+    record_instance(part.expr, type);
 }
 
 // Of a call, only a case is what gives its value: the payload of it takes the types that the type
