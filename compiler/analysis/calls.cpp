@@ -124,6 +124,25 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
     }
     const std::optional<names::SymbolId> symbol = resolved(segments.back());
     if (!symbol) {
+        if (deferred_reason(segments.back()) == names::DeferReason::generic_type &&
+            segments.size() > 1) {
+            const std::optional<names::SymbolId> before =
+                resolved(segment_at(segments, segments.size() - 2));
+            const std::optional<names::SymbolId> exact =
+                before ? exact_static(*before, spelling(context, segments.back())) : std::nullopt;
+            if (exact) {
+                // An impl for the exact type that the alias stands for supplies it.
+                if (context.queries.is_visible(*exact, body_.module)) {
+                    begin_static_call(work, call, segments, *exact);
+                } else {
+                    report(kPrivateName, segments.back(),
+                           std::format("`{}` is private", spelling(context, segments.back())));
+                    set_callee_type(call.callee, of(TypeKind::error));
+                    skip_call(work, call, of(TypeKind::error));
+                }
+                return;
+            }
+        }
         const TypeRef type = unresolved_path(segments);
         set_callee_type(call.callee, type);
         skip_call(work, call, type);

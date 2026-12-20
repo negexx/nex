@@ -34,9 +34,6 @@ namespace {
 using names::SymbolId;
 using names::SymbolKind;
 
-// The built-in array type, which no type position names.
-constexpr std::string_view kArray{"[T; n]"};
-
 [[nodiscard]] const BuiltinShape* shape_named(std::string_view name) noexcept {
     const auto found = std::ranges::find(kBuiltinShapes, name, &BuiltinShape::name);
     return found == kBuiltinShapes.end() ? nullptr : &*found;
@@ -44,21 +41,7 @@ constexpr std::string_view kArray{"[T; n]"};
 
 }  // namespace
 
-std::optional<SymbolId> Walker::owner_of(TypeRef type) const {
-    const Context& context = context_;
-    const TypeData& data = data_of(type);
-    if (data.kind == TypeKind::structure || data.kind == TypeKind::enumeration) {
-        return data.symbol;
-    }
-    if (data.kind == TypeKind::array) {
-        return context.queries.builtin(kArray);
-    }
-    const auto found = std::ranges::find(kBuiltinShapes, data.kind, &BuiltinShape::kind);
-    if (found == kBuiltinShapes.end()) {
-        return std::nullopt;
-    }
-    return context.queries.builtin(found->name);
-}
+std::optional<SymbolId> Walker::owner_of(TypeRef type) const { return type_owner(context_, type); }
 
 bool Walker::substitutes(TypeRef type) const {
     const Context& context = context_;
@@ -109,7 +92,7 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
     const std::optional<SymbolId> found =
         owner ? context.queries.member_of(*owner, name) : std::nullopt;
     if (!found) {
-        return std::nullopt;
+        return exact_member(receiver, name);
     }
     const names::Symbol& named = names::symbol(context.resolution, *found);
     if (named.kind == SymbolKind::enum_case || named.is_static) {
@@ -151,6 +134,46 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
                        .method = method};
 }
 
+std::optional<FoundMember> Walker::exact_member(TypeRef receiver, std::string_view name) {
+    const Context& context = context_;
+    const auto found = context.declared.exact_methods.find({receiver, name});
+    if (found == context.declared.exact_methods.end() ||
+        names::symbol(context.resolution, found->second).is_static) {
+        return std::nullopt;
+    }
+    const std::optional<Callee> callee = callee_of(found->second);
+    return FoundMember{.target = Target{.kind = TargetKind::method,
+                                        .symbol = found->second,
+                                        .builtin_member = {},
+                                        .type = {}},
+                       .type = callee ? callee->result : of(TypeKind::error),
+                       .method = true};
+}
+
+bool Walker::exact_may_supply(TypeRef receiver, std::string_view name) {
+    const Context& context = context_;
+    return std::ranges::any_of(context.declared.exact_methods, [&](const auto& entry) {
+        return entry.first.second == name && type_table().compatible(receiver, entry.first.first);
+    });
+}
+
+std::optional<SymbolId> Walker::exact_static(SymbolId type, std::string_view name) const {
+    const Context& context = context_;
+    if (names::symbol(context.resolution, type).kind != SymbolKind::type_alias) {
+        return std::nullopt;
+    }
+    const std::optional<TypeRef> aliased = declared_type(context, type);
+    if (!aliased) {
+        return std::nullopt;
+    }
+    const auto found = context.declared.exact_methods.find({*aliased, name});
+    if (found == context.declared.exact_methods.end() ||
+        !names::symbol(context.resolution, found->second).is_static) {
+        return std::nullopt;
+    }
+    return found->second;
+}
+
 std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span name) {
     const Context& context = context_;
     const TypeKind kind = kind_of(receiver);
@@ -165,9 +188,9 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     const std::string_view text = spelling(context, name);
     const std::optional<FoundMember> found = member(receiver, text);
     if (!found) {
-        const std::optional<SymbolId> owner = owner_of(receiver);
-        if (owner && context.queries.generic_impl_supplies(*owner, text)) {
-            hand_off(name, HandoffReason::generic_impl_member);
+        // What a handed-off part of the receiver is decides which impl it has.
+        if (type_table().has_handed_off(receiver) && exact_may_supply(receiver, text)) {
+            hand_off(name, HandoffReason::generic_member);
             return std::unexpected{of(TypeKind::handed_off)};
         }
         missing_member(receiver, name);

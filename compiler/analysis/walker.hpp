@@ -1080,6 +1080,15 @@ private:
     // nullopt when it holds none. Its type has the type arguments of the receiver in place of the
     // parameters of the struct. Reports nothing.
     [[nodiscard]] std::optional<FoundMember> member(TypeRef receiver, std::string_view name);
+    // The instance method that an impl for exactly that type has (S6). Reports nothing.
+    [[nodiscard]] std::optional<FoundMember> exact_member(TypeRef receiver, std::string_view name);
+    // Whether an impl for a type that the receiver may be, where its handed-off parts say nothing,
+    // has a method of that name.
+    [[nodiscard]] bool exact_may_supply(TypeRef receiver, std::string_view name);
+    // The static method of that name that an impl has for exactly the type that the alias stands
+    // for; nullopt for any other type, the bare generic one included.
+    [[nodiscard]] std::optional<names::SymbolId> exact_static(names::SymbolId type,
+                                                              std::string_view name) const;
     // member(), with what a lookup that fails means: a handoff, NX0301 or NX0302. The error is the
     // type that the expression then has.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_member(TypeRef receiver, Span name);

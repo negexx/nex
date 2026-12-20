@@ -493,10 +493,9 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                             "    _ = v.extra()\n"
                                             "}\n"}});
     EXPECT_EQ(reported(impl), std::vector<Reported>{});
-    // The impl itself is unchecked, and comes first.
+    // The method is found on the type of the impl, so only the impl itself is unchecked.
     EXPECT_EQ(handoff_reasons(impl),
-              (std::vector<HandoffReason>{HandoffReason::unchecked_interface,
-                                          HandoffReason::generic_impl_member}));
+              std::vector<HandoffReason>{HandoffReason::unchecked_interface});
 }
 
 // A call through an interface name: no implementation is named, so what it gives and whether its

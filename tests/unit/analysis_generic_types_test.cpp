@@ -339,6 +339,151 @@ TEST(AnalysisGenericTypes, AStaticCallThroughAnAliasHasTheArgumentsOfTheAlias) {
               (std::vector<Reported>{{"NX0401", "main", 7}}));
 }
 
+// ----- Methods of impls for exact types (S6) -----
+
+constexpr std::string_view kExtra{"interface I { fn extra() -> u8 }\n"};
+
+TEST(AnalysisGenericTypes, AnImplForAnInstanceIsFoundOnThatTypeOnly) {
+    const std::string declarations{"interface I { fn extra() -> u8 }\n"
+                                   "struct Box<T> { v: T }\n"
+                                   "impl I for Box<u8> {\n"
+                                   "    fn extra() -> u8 { return 0 }\n"
+                                   "}\n"};
+    EXPECT_EQ(type_errors(declarations + "fn f(a: Box<u8>, b: Box<u16>) {\n"
+                                         "    let x: u8 = a.extra()\n"
+                                         "    _ = b.extra()\n"
+                                         "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 8}}));
+    // The method is typed as the impl declares it, and the bare type has none.
+    EXPECT_EQ(type_errors(declarations + "fn f(a: Box<u8>) {\n    let x: bool = a.extra()\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
+    EXPECT_EQ(type_errors(declarations + "fn f(a: Box<u8>) {\n    _ = a.extra(1)\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
+    EXPECT_EQ(type_errors(declarations + "fn f(a: Box<u8>) {\n    _ = a.extra\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 7}}));
+}
+
+TEST(AnalysisGenericTypes, AnImplForAnInstanceOfAnArrayOrABuiltInIsFoundOnThatTypeOnly) {
+    const std::string array{std::string{kExtra} +
+                            "impl I for [u8; 2] {\n    fn extra() -> u8 { return 0 }\n}\n"};
+    EXPECT_EQ(type_errors(array + "fn f(a: [u8; 2], b: [u8; 3]) {\n"
+                                  "    _ = a.extra()\n"
+                                  "    _ = b.extra()\n"
+                                  "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 7}}));
+    const std::string buffer{std::string{kExtra} +
+                             "impl I for Buffer<u8> {\n    fn extra() -> u8 { return 0 }\n}\n"};
+    EXPECT_EQ(type_errors(buffer + "fn f(a: Buffer<u8>, b: Buffer<u16>) {\n"
+                                   "    _ = a.extra()\n"
+                                   "    _ = b.extra()\n"
+                                   "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 7}}));
+    const std::string view{std::string{kExtra} +
+                           "impl I for View<u8> {\n    fn extra() -> u8 { return 0 }\n}\n"};
+    EXPECT_EQ(type_errors(view + "fn f(a: View<u8>, b: View<u16>) {\n"
+                                 "    _ = a.extra()\n"
+                                 "    _ = b.extra()\n"
+                                 "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 7}}));
+}
+
+TEST(AnalysisGenericTypes, AnImplForAnAliasIsFoundOnWhatTheAliasStandsFor) {
+    EXPECT_EQ(type_errors(std::string{kExtra} + "struct Box<T> { v: T }\n"
+                                                "type Bytes = Box<u8>\n"
+                                                "impl I for Bytes {\n"
+                                                "    fn extra() -> u8 { return 0 }\n"
+                                                "}\n"
+                                                "fn f(a: Box<u8>, b: Bytes, c: Box<u16>) {\n"
+                                                "    _ = a.extra()\n"
+                                                "    _ = b.extra()\n"
+                                                "    _ = c.extra()\n"
+                                                "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 10}}));
+}
+
+TEST(AnalysisGenericTypes, AStaticMethodOfAnInstanceIsReachedThroughAnAlias) {
+    const std::string declarations{"interface S { static fn make() -> u8 }\n"
+                                   "struct Box<T> { v: T }\n"
+                                   "impl S for Box<u8> {\n"
+                                   "    static fn make() -> u8 { return 0 }\n"
+                                   "}\n"
+                                   "type Bytes = Box<u8>\n"
+                                   "type Words = Box<u16>\n"};
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n"
+                                         "    let v: u8 = Bytes.make()\n"
+                                         "    _ = Box.make()\n"
+                                         "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 10}}));
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n    _ = Words.make()\n}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 9}}));
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n    let v: bool = Bytes.make()\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 9}}));
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n    _ = Bytes.make(1)\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 9}}));
+    EXPECT_EQ(type_errors(declarations + "fn f() {\n    _ = Bytes.make\n}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 9}}));
+    // An instance method is no static one, and the other way round.
+    EXPECT_EQ(type_errors(declarations + "fn f(a: Box<u8>) {\n    _ = a.make()\n}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 9}}));
+    EXPECT_EQ(type_errors(std::string{kExtra} + "struct Box<T> { v: T }\n"
+                                                "impl I for Box<u8> {\n"
+                                                "    fn extra() -> u8 { return 0 }\n"
+                                                "}\n"
+                                                "type Bytes = Box<u8>\n"
+                                                "fn f() {\n    _ = Bytes.extra()\n}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 8}}));
+}
+
+// G9: a method of such an impl may not take the name of a member of its type, nor of another impl
+// for the same type. It is NX0303 at the name of the impl method, and the later of two impls.
+TEST(AnalysisGenericTypes, AnImplMethodMayNotTakeTheNameOfAnotherMember) {
+    const std::string field{std::string{kExtra} + "struct Box<T> { v: T }\n"
+                                                  "impl I for Box<u8> {\n"
+                                                  "    fn v() -> u8 { return 0 }\n"
+                                                  "}\n"};
+    EXPECT_EQ(type_errors(field), (std::vector<Reported>{{"NX0303", "main", 4}}));
+    const std::string method{"interface L { fn get() -> u8 }\n"
+                             "struct Box<T> {\n"
+                             "    v: T\n"
+                             "    fn get() -> u8 { return 0 }\n"
+                             "}\n"
+                             "impl L for Box<u8> {\n"
+                             "    fn get() -> u8 { return 1 }\n"
+                             "}\n"};
+    EXPECT_EQ(type_errors(method), (std::vector<Reported>{{"NX0303", "main", 7}}));
+    // A member of a built-in type, and of an array.
+    EXPECT_EQ(type_errors("interface L { fn len() -> usize }\n"
+                          "impl L for Buffer<u8> {\n"
+                          "    fn len() -> usize { return 0 }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0303", "main", 3}}));
+    EXPECT_EQ(type_errors("interface L { fn len() -> usize }\n"
+                          "impl L for [u8; 2] {\n"
+                          "    fn len() -> usize { return 0 }\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0303", "main", 3}}));
+    // Of two impls for one type, the later keeps no name that the earlier has.
+    const std::string twice{std::string{kExtra} + "interface J { fn extra() -> u8 }\n"
+                                                  "struct Box<T> { v: T }\n"
+                                                  "impl I for Box<u8> {\n"
+                                                  "    fn extra() -> u8 { return 0 }\n"
+                                                  "}\n"
+                                                  "impl J for Box<u8> {\n"
+                                                  "    fn extra() -> u8 { return 1 }\n"
+                                                  "}\n"
+                                                  "fn f(a: Box<u8>) {\n    _ = a.extra()\n}\n"};
+    EXPECT_EQ(type_errors(twice), (std::vector<Reported>{{"NX0303", "main", 8}}));
+    // Another instance, or one impl, has no such trouble.
+    EXPECT_EQ(type_errors(std::string{kExtra} + "struct Box<T> { v: T }\n"
+                                                "impl I for Box<u8> {\n"
+                                                "    fn extra() -> u8 { return 0 }\n"
+                                                "}\n"
+                                                "impl I for Box<u16> {\n"
+                                                "    fn extra() -> u8 { return 1 }\n"
+                                                "}\n"),
+              std::vector<Reported>{});
+}
+
 // ----- Cases and patterns of generic enums -----
 
 TEST(AnalysisGenericTypes, APayloadHasTheTypeOfItsArgument) {

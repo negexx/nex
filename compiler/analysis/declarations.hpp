@@ -12,6 +12,8 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nex::analysis::detail {
@@ -40,6 +42,10 @@ struct DeclaredTypes {
     std::vector<std::optional<TypeRef>> symbols;
     std::map<names::SymbolId, FnTypes> functions;              // by function or method
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;  // by enum case
+    // The methods of impls whose target has type arguments or is an array, by that exact type and
+    // the name (S6): names holds them apart from the members of the type. A method that takes the
+    // name of another member of the type is NX0303 and is not here.
+    std::map<std::pair<TypeRef, std::string_view>, names::SymbolId> exact_methods;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14
@@ -62,6 +68,9 @@ void resolve_unit(Context& context, const LengthUnit& unit);
 // The signature of a function or method that has a body.
 [[nodiscard]] std::optional<std::reference_wrapper<const FnTypes>>
 fn_types(const Context& context, names::SymbolId function);
+// The symbol whose namespace holds the members of a type: the struct or enum itself, the built-in
+// type of the kind, and a single one for every array. nullopt for a type with no members.
+[[nodiscard]] std::optional<names::SymbolId> type_owner(const Context& context, TypeRef type);
 // The payload types of an enum case, in order; empty for a case with none.
 [[nodiscard]] std::span<const TypeRef> payload_types(const Context& context,
                                                      names::SymbolId enum_case);

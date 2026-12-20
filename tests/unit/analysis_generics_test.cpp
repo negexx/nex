@@ -365,24 +365,34 @@ TEST(AnalysisGenerics, AMemberOfAGenericParameterIsHandedOff) {
     expect_handoffs("fn h<T>() {\n    _ = T.zzz.more\n}\n", {HandoffReason::generic_member});
 }
 
-TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsHandedOff) {
+// The static method of an impl for one instance is not a member of the bare generic type (S6): it
+// is NX0301 there, and no member is handed off.
+TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsNotOfTheBareType) {
     const std::string declarations{"interface I { static fn extra() -> u8 }\n"
                                    "struct S<T> {}\n"
                                    "impl I for S<u8> {\n"
                                    "    static fn extra() -> u8 { return 0 }\n"
                                    "}\n"};
-    // The one of the impl itself comes first.
-    expect_handoffs(declarations + "fn f() {\n    let v: u8 = S.extra()\n}\n",
-                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
-    expect_handoffs(declarations + "fn f() {\n    _ = S.extra\n}\n",
-                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+    for (const std::string_view statement : {"let v: u8 = S.extra()", "_ = S.extra"}) {
+        SCOPED_TRACE(statement);
+        const Typed typed = type_check(
+            {{.path = "main",
+              .text = std::format("{}fn f() {{\n    {}\n}}\n", declarations, statement)}});
+        EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0301", "main", 7}}));
+        // The one of the impl itself.
+        EXPECT_EQ(handoff_reasons(typed),
+                  std::vector<HandoffReason>{HandoffReason::unchecked_interface});
+    }
 }
 
-TEST(AnalysisGenerics, AMemberFromAnArrayImplIsHandedOff) {
-    expect_handoffs("interface I { fn m() }\n"
-                    "impl I for [u8; 2] {\n    fn m() {}\n}\n"
-                    "fn f(a: [u8; 2]) {\n    a.m()\n}\n",
-                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+TEST(AnalysisGenerics, AMemberFromAnArrayImplIsFoundOnThatArrayOnly) {
+    const std::string declarations{"interface I { fn m() }\n"
+                                   "impl I for [u8; 2] {\n    fn m() {}\n}\n"};
+    expect_handoffs(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n",
+                    {HandoffReason::unchecked_interface});
+    const Typed other =
+        type_check({{.path = "main", .text = declarations + "fn f(a: [u8; 3]) {\n    a.m()\n}\n"}});
+    EXPECT_EQ(reported(other), (std::vector<Reported>{{"NX0301", "main", 6}}));
 }
 
 TEST(AnalysisGenerics, AMemberAfterACaseIsAnUnknownMember) {
