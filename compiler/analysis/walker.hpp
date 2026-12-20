@@ -183,6 +183,25 @@ struct SourceMark {
     bool wraps{};
 };
 
+// What the values that have to be of one type say of it, where it is left to slice 6 or a part of
+// it is.
+struct Agreement {
+    TypeRef type;  // handed_off where no value has said anything
+    // Of the values that are numbers and took the handed-off type: integers or floats.
+    std::optional<Source> numbers = std::nullopt;
+    // At a view site, the first value that can be viewed and the first that cannot.
+    std::optional<TypeRef> viewable = std::nullopt;
+    std::optional<TypeRef> unviewable = std::nullopt;
+};
+
+// The variable that an assignment gives a value to, whose type is that of its initializer, and the
+// number of indexes between it and the place.
+struct AssignedLocal {
+    StmtId stmt;
+    names::SymbolId symbol;
+    std::size_t depth{};
+};
+
 // The patterns of a match, as they are typed.
 struct PatternTyping {
     std::vector<PatternShape> shapes;
@@ -497,6 +516,18 @@ private:
     // joined leaves to slice 6, where actual goes with joined, as such or as a view of it. Those
     // that follow are then compared with them, so their order does not matter.
     void join_lengths(TypeRef& joined, TypeRef actual);
+    // The agreement of the values that are joined into the type, where it holds handed_off.
+    [[nodiscard]] std::optional<Agreement> agreement_of(TypeRef type) const;
+    // join_lengths(), and then agree() where there is an agreement and the value goes with joined.
+    void join_value(TypeRef& joined, std::optional<Agreement>& agreed, ExprId value, TypeRef actual,
+                    bool views);
+    // Where a value of actual is one of those that have to be of one type, which holds handed_off:
+    // NX0401 where no type takes it and those before it. views: the values stand where a view may
+    // be formed, so those that can be viewed are not compared with one another.
+    void agree(Agreement& agreed, ExprId value, TypeRef actual, bool views);
+    // Whether a value that is one of those is asked for nothing, to keep the type of its own that
+    // agree() looks at. Its sources are found by now.
+    [[nodiscard]] bool keeps_own_type(ExprId value, TypeRef asked);
     // require() at a place that can form a view from the value, which then records it (arrays.cpp).
     void require_at(ExprId value, TypeRef expected, ViewSite site, Span at, DiagnosticCode code);
     // Records the view that is formed from an owner for a place of the expected type; false where
@@ -824,6 +855,9 @@ private:
     [[nodiscard]] std::optional<TypeRef> asked_of(const Inference& inference, TypeRef parameter,
                                                   ExprId argument);
     void report_argument(const Inference& inference, TypeRef parameter, ExprId argument);
+    // agree() for the arguments of parameters of one type.
+    void agree_arguments(const Callee& callee, const GenericSignature& signature,
+                         std::span<const ExprId> arguments);
     void finish_generic_call(const ExprWork& work, const Call& call);
     [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared);
 
@@ -895,6 +929,10 @@ private:
                                                         TypeRef expected, ViewSite site);
     void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
                    bool returned);
+    // awaits_sources() for the bodies of the arms.
+    [[nodiscard]] bool awaits_arms(const ExprWork& work, std::span<const ArrayElement> bodies);
+    // Whether the arms of a match can form a view that slice 6 finds.
+    [[nodiscard]] bool may_view_later(TypeRef type, ViewSite site) const noexcept;
     // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
     void bind_patterns(ExprId expr);
     [[nodiscard]] TypeRef scrutinee_type(ExprId scrutinee, PatternTyping& typing);
@@ -945,6 +983,10 @@ private:
     void statement(const StmtWork& work, const ConstStmt& constant);
     void statement(const StmtWork& work, const Discard& discard);
     void statement(const StmtWork& work, const Assignment& assignment);
+    // =, once the place and the value are typed. A variable that was declared without a type has
+    // one type, which takes what each value that is assigned to it or to an element of it knows.
+    void assign(const Assignment& assignment);
+    [[nodiscard]] std::optional<AssignedLocal> assigned_local(ExprId place) const;
     void statement(const StmtWork& work, const ExprStmt& statement);
     void statement(const StmtWork& work, const BlockStmt& block);
     void statement(const StmtWork& work, const If& branch);
@@ -1002,7 +1044,10 @@ private:
     std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
     std::map<TypeRef, bool> copy_;                          // of is_copy
-    TypedParts typed_parts_;                                // of typed_as
+    // Of the values assigned to a variable whose type holds handed_off, by the variable and the
+    // number of indexes to the place.
+    std::map<std::pair<names::SymbolId, std::size_t>, Agreement> assigned_;
+    TypedParts typed_parts_;             // of typed_as
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The module and offset of each conformance that is handed off.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unchecked_;

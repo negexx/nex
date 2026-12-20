@@ -11,10 +11,14 @@
 #include "names/resolution.hpp"
 
 #include <array>
+#include <cstddef>
 #include <format>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace nex::analysis::detail {
 
@@ -81,6 +85,10 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
     const TypeRef type = annotated.value_or(type_of(init));
     set_binding(work.stmt, type);
     const auto local = context.queries.declared(body_.module, names::SymbolKind::local, work.stmt);
+    if (local) {  // what was assigned to it, where this types it again
+        assigned_.erase(assigned_.lower_bound({*local, std::size_t{0}}),
+                        assigned_.upper_bound({*local, std::numeric_limits<std::size_t>::max()}));
+    }
     if (constant && local) {
         // One with a mistake has no value, so that the mistake is reported once.
         const bool sound = work.reports == context.reports.size();
@@ -123,11 +131,20 @@ void Walker::statement(const StmtWork& work, const Assignment& assignment) {
         resume(work);
         push(assignment.place);
     } else if (work.step == 1) {
+        const TypeRef place = type_of(assignment.place);
+        const bool plain = assignment.op == AssignOp::assign;
+        if (plain && type_table().has_handed_off(place) &&
+            awaits_sources(Work{work}, std::array{assignment.value})) {
+            return;
+        }
         resume(work);
-        push(assignment.value, type_of(assignment.place));
+        if (plain && keeps_own_type(assignment.value, place)) {
+            push(assignment.value);
+        } else {
+            push(assignment.value, place);
+        }
     } else if (assignment.op == AssignOp::assign) {
-        require(type_of(assignment.value), type_of(assignment.place), span_of(assignment.value),
-                kTypeMismatch);
+        assign(assignment);
     } else {
         const auto [op, token] = operator_of(assignment.op);
         check_operands(Operation{.op = op,
@@ -135,6 +152,90 @@ void Walker::statement(const StmtWork& work, const Assignment& assignment) {
                                  .lhs = assignment.place,
                                  .rhs = assignment.value,
                                  .at = syntax().span(syntax().stmt(work.stmt).span)});
+    }
+}
+
+std::optional<AssignedLocal> Walker::assigned_local(ExprId place) const {
+    const Context& context = context_;
+    ExprId at = without_parentheses(place);
+    std::size_t depth = 0;
+    // A range keeps the elements, so it is no step towards them.
+    while (const auto* index = std::get_if<Index>(&syntax().expr(at).data)) {
+        depth += index->subscript.is_range ? 0U : 1U;
+        at = without_parentheses(index->base);
+    }
+    const auto* path = std::get_if<PathExpr>(&syntax().expr(at).data);
+    if (path == nullptr) {
+        return std::nullopt;
+    }
+    const SegmentList segments = syntax().list(path->path.segments);
+    const std::optional<std::size_t> head = value_head(segments);
+    // A field has the type that its struct declares, and a generic one is handed off.
+    if (!head || *head + 1 != segments.size()) {
+        return std::nullopt;
+    }
+    const std::optional<names::SymbolId> named = resolved(segments.back());
+    if (!named) {
+        return std::nullopt;
+    }
+    const names::Symbol& symbol = names::symbol(context.resolution, *named);
+    const auto* stmt = std::get_if<StmtId>(&symbol.site);
+    if (symbol.kind != names::SymbolKind::local || stmt == nullptr) {
+        return std::nullopt;
+    }
+    const auto* binding = std::get_if<Binding>(&syntax().stmt(*stmt).data);
+    if (binding == nullptr || binding->type) {
+        return std::nullopt;
+    }
+    return AssignedLocal{.stmt = *stmt, .symbol = *named, .depth = depth};
+}
+
+// The type of the variable is read here and not from the place, which was typed before the value:
+// an assignment in the value may have added to it.
+void Walker::assign(const Assignment& assignment) {
+    const Context& context = context_;
+    const TypeRef value = type_of(assignment.value);
+    TypeRef part = type_of(assignment.place);
+    // A place with nothing left to slice 6 in it has nothing to learn.
+    const bool open = type_table().has_open_length(part) || type_table().has_handed_off(part);
+    const std::optional<AssignedLocal> local =
+        open ? assigned_local(assignment.place) : std::nullopt;
+    const std::optional<TypeRef> whole =
+        local ? declared_type(context, local->symbol) : std::nullopt;
+    std::vector<TypeRef> layers;  // the arrays and views down to the part, the outermost first
+    if (whole) {
+        TypeRef at = *whole;
+        for (std::size_t step = 0; step < local->depth; ++step) {
+            const TypeKind kind = kind_of(at);
+            if (kind == TypeKind::array || kind == TypeKind::buffer || kind == TypeKind::view ||
+                kind == TypeKind::view_mut) {
+                layers.push_back(at);
+                at = type_table().argument(at, 0);
+            }
+        }
+        // Where a step is no array, the place is what it was typed as: refused, or handed off.
+        if (layers.size() == local->depth || kind_of(at) == TypeKind::handed_off) {
+            part = at;
+        }
+    }
+    require(value, part, span_of(assignment.value), kTypeMismatch);
+    if (!whole || !goes_with(value, part)) {
+        return;
+    }
+    TypeRef known = part;
+    join_lengths(known, value);
+    if (known != part) {
+        for (const TypeRef layer : layers | std::views::reverse) {
+            TypeData data = data_of(layer);
+            data.arguments = type_table().list(std::array{known});
+            known = type_table().intern(data);
+        }
+        set_binding(local->stmt, known);
+    }
+    if (type_table().has_handed_off(part)) {
+        const auto [entry, added] =
+            assigned_.try_emplace({local->symbol, local->depth}, Agreement{.type = part});
+        agree(entry->second, assignment.value, value, false);
     }
 }
 

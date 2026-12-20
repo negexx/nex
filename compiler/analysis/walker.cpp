@@ -6,6 +6,7 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
+#include "analysis/literals.hpp"
 #include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -251,6 +252,107 @@ void Walker::join_lengths(TypeRef& joined, TypeRef actual) {
     } else if (goes_with(actual, joined)) {
         joined = types.with_lengths(joined, actual);
     }
+}
+
+namespace {
+
+[[nodiscard]] constexpr bool can_be_viewed(TypeKind kind) noexcept {
+    using enum TypeKind;
+    return kind == array || kind == buffer || kind == view || kind == view_mut || kind == str;
+}
+
+// Whether a number with no type of its own can be of the type, or the type is not known.
+[[nodiscard]] bool takes_number(TypeKind kind, Source numbers) noexcept {
+    using enum TypeKind;
+    if (is_unknown(kind)) {
+        return true;
+    }
+    return numbers == Source::floats ? kind == f32 || kind == f64 || kind == untyped_float
+                                     : is_integer(kind) || kind == untyped_integer;
+}
+
+// At a view site, a value that can be viewed and one that cannot are never of one type. Gives the
+// type of the value of the other sort, and where there is none records this one.
+[[nodiscard]] std::optional<TypeRef> other_sort(Agreement& agreed, TypeRef type, bool viewable) {
+    const std::optional<TypeRef> other = viewable ? agreed.unviewable : agreed.viewable;
+    std::optional<TypeRef>& first = viewable ? agreed.viewable : agreed.unviewable;
+    if (!other && !first) {
+        first = type;
+    }
+    return other;
+}
+
+}  // namespace
+
+void Walker::agree(Agreement& agreed, ExprId value, TypeRef actual, bool views) {
+    const TypeKind kind = kind_of(actual);
+    if (kind == TypeKind::error) {
+        return;
+    }
+    const Source source = source_of(ExprRef{.module = body_.module, .expr = value});
+    const bool number = source == Source::integers || source == Source::floats;
+    // A number that took the handed-off type is still a number. Any other value that took it says
+    // nothing.
+    const bool handed_number =
+        kind == TypeKind::handed_off && number && !sources_[body_.module.index][value.index].wraps;
+    if (kind == TypeKind::handed_off && !handed_number) {
+        return;
+    }
+    const TypeRef given = handed_number ? literal_default(source, false) : actual;
+    if (views) {
+        const bool viewable = can_be_viewed(kind);
+        if (const std::optional<TypeRef> other = other_sort(agreed, given, viewable)) {
+            report_mismatch(kTypeMismatch, span_of(value), *other, given);
+            return;
+        }
+        if (viewable) {
+            return;
+        }
+    }
+    // What the values before this one say, spelled for the report.
+    const auto said = [this, &agreed] {
+        return agreed.numbers && kind_of(agreed.type) == TypeKind::handed_off
+                   ? literal_default(*agreed.numbers, false)
+                   : agreed.type;
+    };
+    if (handed_number) {
+        if ((agreed.numbers && *agreed.numbers != source) ||
+            !takes_number(kind_of(agreed.type), source)) {
+            report_mismatch(kTypeMismatch, span_of(value), said(), given);
+        } else {
+            agreed.numbers = source;
+        }
+        return;
+    }
+    // Where literals alone give the type, their i64, u64 and f64 are only what nothing gave them.
+    if (source != Source::itself && type_table().has_literal_type(actual)) {
+        return;
+    }
+    if (!goes_with(actual, agreed.type) ||
+        (agreed.numbers && !takes_number(kind, *agreed.numbers))) {
+        report_mismatch(kTypeMismatch, span_of(value), said(), actual);
+        return;
+    }
+    agreed.type = type_table().filled(agreed.type, actual);
+}
+
+std::optional<Agreement> Walker::agreement_of(TypeRef type) const {
+    if (!type_table().has_handed_off(type)) {
+        return std::nullopt;
+    }
+    return Agreement{.type = type};
+}
+
+void Walker::join_value(TypeRef& joined, std::optional<Agreement>& agreed, ExprId value,
+                        TypeRef actual, bool views) {
+    join_lengths(joined, actual);
+    if (agreed && goes_with(actual, joined)) {
+        agree(*agreed, value, actual, views);
+    }
+}
+
+bool Walker::keeps_own_type(ExprId value, TypeRef asked) {
+    return type_table().has_handed_off(asked) && synthesizes(value);
 }
 
 // error and handed_off go with every type. A view is formed only at its sites, through require_at.

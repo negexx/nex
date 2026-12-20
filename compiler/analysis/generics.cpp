@@ -564,12 +564,40 @@ void Walker::finish_generic_call(const ExprWork& work, const Call& call) {
             form_view(argument, substitute(inference, callee.params[at], Unbound::kept), site);
         }
     }
+    // An argument that is reported does not have them compared again.
+    const std::optional<std::reference_wrapper<Solution>>& solution = inference.solution;
+    if (!inference.mismatched && (!solution || solution->get().mismatched.empty())) {
+        agree_arguments(callee, signature, arguments);
+    }
     set_type(work.expr, generic_result(inference, callee.result));
     if (tally(inference.state).fixed < signature.own.size()) {
         hand_off(span_of(work.expr), HandoffReason::unfixed_parameter);
     }
     calls_.pop_back();
     inferences_.pop_back();
+}
+
+// The arguments of parameters that are declared with one type are of one type, unless views of
+// them are formed. What a type parameter is bound to holds handed_off only where one of them does.
+void Walker::agree_arguments(const Callee& callee, const GenericSignature& signature,
+                             std::span<const ExprId> arguments) {
+    const auto partly = [this, &signature, &arguments](std::size_t at) {
+        return signature.generic[at] && type_table().has_handed_off(type_of(arguments[at]));
+    };
+    if (std::ranges::none_of(std::views::iota(std::size_t{0}, arguments.size()), partly)) {
+        return;
+    }
+    std::map<TypeRef, Agreement> agreed;  // by the type of the parameter
+    for (std::size_t at = 0; at < arguments.size(); ++at) {
+        const TypeRef parameter = callee.params[at];
+        const ViewSite site = parameter_site(callee.modes, at);
+        if (!signature.generic[at] || may_form(site, kind_of(parameter))) {
+            continue;
+        }
+        const auto [entry, added] =
+            agreed.try_emplace(parameter, Agreement{.type = of(TypeKind::handed_off)});
+        agree(entry->second, arguments[at], type_of(arguments[at]), false);
+    }
 }
 
 // error where an argument does not fit, or has no type, and the result depends on it: then the

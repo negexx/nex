@@ -165,6 +165,10 @@ void Walker::push_elements(std::span<const ArrayElement> elements, TypeRef eleme
     const TypeKind kind = kind_of(element);
     std::optional<TypeRef> spread;
     for (const ArrayElement each : elements | std::views::reverse) {
+        if (keeps_own_type(each.value, element)) {
+            push(each.value);
+            continue;
+        }
         if (!each.spread) {
             push(each.value, element);
             continue;
@@ -178,7 +182,8 @@ void Walker::push_elements(std::span<const ArrayElement> elements, TypeRef eleme
 
 void Walker::begin_array(const ExprWork& work, std::span<const ArrayElement> elements,
                          std::optional<TypeRef> element) {
-    if (!element || is_open(*element)) {
+    const bool given = element && !is_open(*element);
+    if (!given || type_table().has_handed_off(*element)) {
         if (!element && elements.empty()) {
             report(kCannotInfer, span_of(work.expr), "`[]` needs an expected array or view type");
             set_type(work.expr, of(TypeKind::error));
@@ -192,6 +197,8 @@ void Walker::begin_array(const ExprWork& work, std::span<const ArrayElement> ele
         if (awaits_sources(Work{work}, values)) {
             return;
         }
+    }
+    if (!given) {
         if (const std::optional<ArrayElement> lead = lead_element(elements)) {
             work_.emplace_back(ExprWork{
                 .expr = work.expr, .step = 2, .expected = work.expected, .site = work.site});
@@ -268,11 +275,12 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
             element = type_table().argument(element, 0);
         }
     }
+    std::optional<Agreement> agreed = agreement_of(element);
     for (const ArrayElement each : elements) {
         const TypeRef type = type_of(each.value);
         if (!each.spread) {
             require(type, element, span_of(each.value), kTypeMismatch);
-            join_lengths(element, type);
+            join_value(element, agreed, each.value, type, false);
             add(1);
             continue;
         }
@@ -280,7 +288,7 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         if (data.kind == TypeKind::array) {
             const TypeRef spread = type_table().argument(type, 0);
             require(spread, element, span_of(each.value), kTypeMismatch);
-            join_lengths(element, spread);
+            join_value(element, agreed, each.value, spread, false);
             // No expression has an array of any length.
             open = open || data.open_length;
             add(data.length.value_or(0));

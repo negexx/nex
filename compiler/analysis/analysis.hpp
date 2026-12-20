@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -173,6 +174,21 @@ public:
     // compared with every length that those before it know, and not only with the first of them.
     [[nodiscard]] TypeRef with_lengths(TypeRef type, TypeRef known);
 
+    // As with_lengths, and each part of type that is handed_off takes the part of known at the
+    // same place. It is what the values of a join say together, and is the type of nothing.
+    [[nodiscard]] TypeRef filled(TypeRef type, TypeRef known);
+
+    // Whether handed_off is in the type, at any depth. Found when the type is interned.
+    [[nodiscard]] bool has_handed_off(TypeRef type) const noexcept {
+        return handed_off_types_[type.index] != 0;
+    }
+
+    // Whether a type that a literal has when nothing gives it one, i64, u64, f64 or an untyped
+    // kind, is in the type, at any depth. Found when the type is interned.
+    [[nodiscard]] bool has_literal_type(TypeRef type) const noexcept {
+        return literal_types_[type.index] != 0;
+    }
+
     // Found when the type is interned.
     [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
 
@@ -185,7 +201,10 @@ public:
     [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
 
 private:
-    // A pair of types, or of list nodes, that with_lengths has yet to join.
+    // What a part of the first type of a join takes from the second.
+    enum class Takes : std::uint8_t { lengths, handed_off };
+
+    // A pair of types, or of list nodes, that with_lengths or filled has yet to join.
     struct Lengthening {
         std::uint32_t type{};
         std::uint32_t known{};
@@ -195,13 +214,15 @@ private:
     // Records what each list node that has been made since the last call holds.
     void note_lists();
 
-    // What with_lengths gives where nothing under the pair is walked, or was walked already.
-    [[nodiscard]] std::optional<TypeRef> lengthened(TypeRef type, TypeRef known) const;
-    [[nodiscard]] std::optional<ListRef> lengthened(ListRef list, ListRef known) const;
+    // What with_lengths or filled gives. Iterative.
+    [[nodiscard]] TypeRef join(TypeRef type, TypeRef known, Takes takes);
+    // That, where nothing under the pair is walked, or was walked already.
+    [[nodiscard]] std::optional<TypeRef> lengthened(TypeRef type, TypeRef known, Takes takes) const;
+    [[nodiscard]] std::optional<ListRef> lengthened(ListRef list, ListRef known, Takes takes) const;
     // The join of a pair from what is under it; where something under it is not joined yet, that
     // is added to waiting.
-    void lengthen_type(TypeRef type, TypeRef known, std::vector<Lengthening>& waiting);
-    void lengthen_list(ListRef list, ListRef known, std::vector<Lengthening>& waiting);
+    void lengthen_type(TypeRef type, TypeRef known, Takes takes, std::vector<Lengthening>& waiting);
+    void lengthen_list(ListRef list, ListRef known, Takes takes, std::vector<Lengthening>& waiting);
 
     // A deque, so that interning a type invalidates no reference that get has given.
     std::deque<TypeData> types_;
@@ -209,18 +230,23 @@ private:
     PersistentArrays arguments_;      // of TypeRef indexes
     std::vector<Openness> openness_;  // by TypeRef
     // The flags are bytes: a std::vector<bool> is slow to read in a debug standard library.
-    std::vector<std::uint8_t> untyped_;        // by TypeRef
-    std::vector<std::uint8_t> generic_types_;  // by TypeRef
-    std::vector<std::uint8_t> open_lengths_;   // by TypeRef
-    // By list node, that of the empty list first: whether each type in it is closed, whether one
-    // of them mentions a generic parameter, and whether one has a length left to slice 6.
+    std::vector<std::uint8_t> untyped_;           // by TypeRef
+    std::vector<std::uint8_t> generic_types_;     // by TypeRef
+    std::vector<std::uint8_t> open_lengths_;      // by TypeRef
+    std::vector<std::uint8_t> handed_off_types_;  // by TypeRef
+    std::vector<std::uint8_t> literal_types_;     // by TypeRef
+    // By list node, that of the empty list first: whether each type in it is closed, and whether
+    // one of them mentions a generic parameter, has a length left to slice 6, holds handed_off or
+    // holds a type of literals.
     std::vector<std::uint8_t> closed_lists_{1};
     std::vector<std::uint8_t> generic_lists_{0};
     std::vector<std::uint8_t> open_length_lists_{0};
+    std::vector<std::uint8_t> handed_off_lists_{0};
+    std::vector<std::uint8_t> literal_lists_{0};
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
-    // Of with_lengths.
-    std::map<std::pair<TypeRef, TypeRef>, TypeRef> lengthened_types_;
-    std::map<std::pair<ListRef, ListRef>, ListRef> lengthened_lists_;
+    // Of with_lengths and filled.
+    std::map<std::tuple<TypeRef, TypeRef, Takes>, TypeRef> lengthened_types_;
+    std::map<std::tuple<ListRef, ListRef, Takes>, ListRef> lengthened_lists_;
 };
 
 struct ExprInfo {
