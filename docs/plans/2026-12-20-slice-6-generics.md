@@ -92,7 +92,7 @@ Binding for every task. Tasks 8 and 16 record them in ADR 0014 (`docs/decisions/
 
 ## Task 1: Built-in receiver and parameter modes
 
-The orchestrating session implements this one now (slice 7 waits for it). It is listed so later tasks can name it.
+Done in `d8bc7fd` (slice 7 needed it early). It is listed so later tasks can name it.
 
 **Files:**
 - Modify: `compiler/names/builtins.hpp`, `compiler/names/builtins.cpp`
@@ -101,8 +101,8 @@ The orchestrating session implements this one now (slice 7 waits for it). It is 
 **Interfaces:**
 - Produces: `names::BuiltinMember` gains `Receiver receiver{};` (`Receiver::none` for a field; `static_fn`, `read`, `edit` or `take` for a method) and `std::span<const AccessMode> modes;` parallel to `params`. The analysis keeps passing `modes = {}` for built-ins, so view forming does not change.
 
-- [ ] **Step 1: The table-driven test** asserts one line per member, `"<type>.<member> <receiver> <modes...>"`, against the reference's described signatures: `str.len -`, `str.bytes read`, `View.get read read`, `Buffer.clear edit`, `Buffer.try_reserve edit read`, `Buffer.push_reserved edit take`, `Buffer.try_push edit take`, `File.open static read`, `File.close take`, `[T; n].get read read`, `expect.error read read read`, `expect.equal read`; and `modes.size() == params.size()`, `is_static == (receiver == static_fn)`, `method == (receiver != none)`.
-- [ ] **Step 2: Red, implement, gate, commit** `feat(names): receiver and parameter modes of built-in members`.
+- [x] **Step 1: The table-driven test** asserts one line per member, `"<type>.<member> <receiver> <modes...>"`, against the reference's described signatures: `str.len -`, `str.bytes read`, `View.get read read`, `Buffer.clear edit`, `Buffer.try_reserve edit read`, `Buffer.push_reserved edit take`, `Buffer.try_push edit take`, `File.open static read`, `File.close take`, `[T; n].get read read`, `expect.error read read read`, `expect.equal read`; and `modes.size() == params.size()`, `is_static == (receiver == static_fn)`, `method == (receiver != none)`.
+- [x] **Step 2: Red, implement, gate, commit** `feat(names): receiver and parameter modes of built-in members`.
 
 ## Task 2: The recorded type arguments of generic uses
 
