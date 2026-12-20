@@ -213,6 +213,15 @@ void expect_no_message_for_each_item(const std::string& path, std::size_t items)
     return std::move(checked.resolution.diagnostics);
 }
 
+// The NX0105 note with this text, and nothing beside it.
+void expect_note(const nex::Diagnostic& note, std::string_view message) {
+    EXPECT_EQ(note.code.text(), nex::kErrorsNotReported.text()) << message;
+    EXPECT_EQ(note.severity, nex::Severity::note) << message;
+    EXPECT_EQ(note.message, message);
+    EXPECT_TRUE(note.related.empty()) << message;
+    EXPECT_EQ(note.help, std::nullopt) << message;
+}
+
 }  // namespace
 
 // ----- One missing member, repeated -----
@@ -425,12 +434,7 @@ TEST(NamesDiagnostics, TheNoteOfTheResolverIsTheNoteOfTheParser) {
         for (const std::vector<nex::Diagnostic>& reports :
              {parser_reports(kSyntax, limit), resolver_reports(kNames, limit)}) {
             ASSERT_EQ(reports.size(), limit + 1);
-            const nex::Diagnostic& note = reports.back();
-            EXPECT_EQ(note.code.text(), nex::kErrorsNotReported.text()) << limit;
-            EXPECT_EQ(note.severity, nex::Severity::note) << limit;
-            EXPECT_EQ(note.message, message) << limit;
-            EXPECT_TRUE(note.related.empty()) << limit;
-            EXPECT_EQ(note.help, std::nullopt) << limit;
+            expect_note(reports.back(), message);
         }
     }
 }

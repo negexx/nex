@@ -35,7 +35,6 @@
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
-#include "parse_fixture.hpp"
 #include "parse_properties.hpp"
 #include "program_generator.hpp"
 #include "repo_root.hpp"
