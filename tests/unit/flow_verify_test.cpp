@@ -905,7 +905,7 @@ TEST(FlowVerify, AnOpenArrayLengthIsAnOpenType) {
                                              .open_length = true});
     const TypeRef known_array = types.intern({.kind = TypeKind::array,
                                               .arguments = types.list(element),
-                                              .length = 2,
+                                              .length = std::uint64_t{2},
                                               .symbol = std::nullopt,
                                               .open_length = false});
     const auto wrapped = [&types](TypeRef part) {
