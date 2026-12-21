@@ -805,7 +805,6 @@ constexpr std::string_view kDeclarations{"enum E { bad }\n"
                                          "fn show(n: u8) {}\n"
                                          "fn keep(take s: Shape) {}\n"
                                          "fn one() {}\n"
-
                                          "struct H {\n"
                                          "    buf: Buffer<u8>\n"
                                          "    r: Result<u8, E>\n"
@@ -993,7 +992,6 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
                                       "}\n"
                                       "fn see(v: View<u8>) {}\n"
                                       "fn one() {}\n"
-                                      "fn nothing() {}\n"
                                       "fn tried(h: H) throws(E) {\n"
                                       "    let y = (h.r)?\n"
                                       "}\n"
@@ -1005,17 +1003,16 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
                                       "}\n"
                                       "fn viewed() {\n"
                                       "    see(([1, 2]))\n"
-                                      "}\n"
-                                      "");
+                                      "}\n");
     const nex::analysis::flow::PrintOptions spans{.spans = true, .work = false};
-    EXPECT_TRUE(line_with(printed(made, "tried", spans), "copy h.r").ends_with("copy h.r @9:14"));
+    EXPECT_TRUE(line_with(printed(made, "tried", spans), "copy h.r").ends_with("copy h.r @8:14"));
     EXPECT_TRUE(
-        line_with(printed(made, "matched", spans), "copy h.r").ends_with("copy h.r @12:12"));
+        line_with(printed(made, "matched", spans), "copy h.r").ends_with("copy h.r @11:12"));
     EXPECT_TRUE(
-        line_with(printed(made, "dropped", spans), "copy h.r").ends_with("copy h.r @15:10"));
-    EXPECT_TRUE(line_with(printed(made, "viewed", spans), "static").ends_with("static [2] @18:10"));
+        line_with(printed(made, "dropped", spans), "copy h.r").ends_with("copy h.r @14:10"));
+    EXPECT_TRUE(line_with(printed(made, "viewed", spans), "static").ends_with("static [2] @17:10"));
     // The `?` is the whole expression, which starts at the parenthesis.
-    EXPECT_TRUE(line_with(printed(made, "tried", spans), "case %1 .ok").ends_with("@9:13"));
+    EXPECT_TRUE(line_with(printed(made, "tried", spans), "case %1 .ok").ends_with("@8:13"));
 }
 
 TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {

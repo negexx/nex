@@ -162,6 +162,7 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
+                 .owner = names::symbol(context.resolution, *symbol).parent,
                  .kind = BodyKind::field_default,
                  .handoffs = context.result.handoffs.size()};
     const TypeRef expected = declared_type(context, *symbol).value_or(of(TypeKind::error));

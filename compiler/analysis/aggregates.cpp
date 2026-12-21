@@ -100,17 +100,20 @@ std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::str
     const auto [slot, added] = constrained_.try_emplace(std::tuple{*data.symbol, name, is_static});
     if (added) {
         for (const SymbolId interface : constraints_of(context, *data.symbol).interfaces) {
-            for (const SymbolId method : context.queries.interface_methods(interface)) {
-                const names::Symbol& named = names::symbol(context.resolution, method);
-                if (named.name != name || named.is_static != is_static) {
-                    continue;
-                }
-                if (!slot->second.found) {
-                    slot->second.found = method;
-                } else if (*slot->second.found != method &&
-                           !same_signature(context, *slot->second.found, method)) {
-                    slot->second.conflict = true;
-                }
+            // The one member of that name: a signature that repeats a name is no member.
+            const std::optional<SymbolId> method = context.queries.member_of(interface, name);
+            if (!method) {
+                continue;
+            }
+            const names::Symbol& named = names::symbol(context.resolution, *method);
+            if (named.kind != SymbolKind::method || named.is_static != is_static) {
+                continue;
+            }
+            if (!slot->second.found) {
+                slot->second.found = *method;
+            } else if (*slot->second.found != *method &&
+                       !same_signature(context, *slot->second.found, *method)) {
+                slot->second.conflict = true;
             }
         }
     }
@@ -141,14 +144,15 @@ std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::str
 
 std::optional<TypeRef> Walker::generic_named(Span name) {
     const Context& context = context_;
-    if (!body_.function) {
+    const std::optional<SymbolId> scope = body_.function ? body_.function : body_.owner;
+    if (!scope) {
         return std::nullopt;
     }
-    if (scope_function_ != body_.function) {
-        scope_function_ = body_.function;
+    if (scope_function_ != scope) {
+        scope_function_ = scope;
         scope_names_.clear();
         // The parameters of the struct first, so that those of the function hide them.
-        if (const auto signature = generic_signature(*body_.function)) {
+        if (const auto signature = generic_signature(*scope)) {
             const auto add = [this, &context](TypeRef parameter) {
                 if (const std::optional<SymbolId> symbol = data_of(parameter).symbol) {
                     scope_names_.insert_or_assign(names::symbol(context.resolution, *symbol).name,

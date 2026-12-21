@@ -94,6 +94,21 @@ TEST(AnalysisScaling, ManyCallsOfAFunctionWithManyParameters) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// The method of a constraint is found by its name, not by a scan of the interface: each of the
+// methods is called once through a constraint, with the methods of the interface in the thousands.
+TEST(AnalysisScaling, ManyCallsThroughAConstraintOfAnInterfaceWithManyMethods) {
+    std::string methods;
+    std::string calls;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(methods),
+                       "    fn m{0}() -> u8\n    static fn s{0}() -> u8\n", at);
+        std::format_to(std::back_inserter(calls), "    _ = x.m{0}()\n    _ = T.s{0}()\n", at);
+    }
+    EXPECT_EQ(type_errors(std::format("interface Big {{\n{}}}\nfn g<T: Big>(x: T) {{\n{}}}\n",
+                                      methods, calls)),
+              std::vector<Reported>{});
+}
+
 TEST(AnalysisScaling, ManyPrintsOfAnEnumWithManyCases) {
     EXPECT_EQ(type_errors(std::format("enum E {{ {} }}\nfn g(e: E) {{\n{}}}\n", numbered("c", ""),
                                       repeated("    print(e)\n"))),

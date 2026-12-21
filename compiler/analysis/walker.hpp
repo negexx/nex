@@ -68,6 +68,8 @@ struct Body {
     // Of a function or method: its symbol, whose parameters and receiver say what a return of a
     // part of one needs, and whose type parameters the names in the body stand for.
     std::optional<names::SymbolId> function = std::nullopt;
+    // Of a field default: the struct, whose type parameters the names in the default stand for.
+    std::optional<names::SymbolId> owner = std::nullopt;
     BodyKind kind{BodyKind::function};
     std::size_t handoffs{};  // recorded before it
 };
@@ -1380,7 +1382,7 @@ private:
     std::map<TypeRef, bool> copy_;                          // of is_copy
     // Of constraint_member, by type parameter, name and whether the method is static.
     std::map<std::tuple<names::SymbolId, std::string_view, bool>, ConstraintLookup> constrained_;
-    // The type parameters that generic_named looks in: those of this function, by name.
+    // The type parameters that generic_named looks in: those of this function or struct, by name.
     std::optional<names::SymbolId> scope_function_;
     std::map<std::string_view, TypeRef> scope_names_;
     // Of the values assigned to a variable whose type holds handed_off, by the variable and the

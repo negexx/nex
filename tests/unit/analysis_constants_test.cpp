@@ -1165,6 +1165,16 @@ TEST(AnalysisConstants, AFormOnTheWayToAValueIsSaidOnceForEachConstant) {
                                       "const x = D1 {{ }}.n\n",
                                       kHead)),
               one_in_main("NX0701", 6));
+    // Before slice 6 this input read `const b = Gap.g.value`, a value that was handed off, which
+    // was not evaluated, so D1 and y were each reported (lines 6 and 7). With a known b the
+    // evaluation reaches y first, where it is said once; D1 reads that constant and says nothing
+    // more. Two constants that are wrong on their own are one report each.
+    EXPECT_EQ(type_errors(std::format("{}const y: usize = D2 {{ }}.m + helper()\n"
+                                      "const x = y\n"
+                                      "const z: usize = helper()\n",
+                                      kHead)),
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 5},
+                                     {.code = "NX0701", .module = "main", .line = 7}}));
 }
 
 // What is no constant form is none whatever its type, and the type says nothing about it. The forms

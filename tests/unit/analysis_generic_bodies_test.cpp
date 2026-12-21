@@ -365,4 +365,29 @@ TEST(AnalysisGenericBodies, ACallThroughAConstraintRecordsTheUse) {
     EXPECT_EQ(found, (std::vector<std::string>{"add <T> <>", "pick <T> <bool>", "make <T> <>"}));
 }
 
+// The default of a field of a generic struct is a body: the parameters of the struct are the names
+// in it, and what its constraints give is all that they stand for. Checked once for the struct.
+TEST(AnalysisGenericBodies, AFieldDefaultOfAGenericStructIsCheckedAgainstTheConstraints) {
+    EXPECT_EQ(type_errors("interface Z { static fn zero() -> u8 }\n"
+                          "struct W<T: Z> {\n"
+                          "    n: bool = T.zero()\n"
+                          "    m: bool = T.nope()\n"
+                          "    k: u8 = T.zero()\n"
+                          "}\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3},
+                                     {.code = "NX0301", .module = "main", .line = 4}}));
+    // One report for the struct, whoever builds it.
+    EXPECT_EQ(type_errors("interface Z { static fn zero() -> u8 }\n"
+                          "struct W<T: Z> {\n"
+                          "    m: u8 = T.nope()\n"
+                          "}\n"
+                          "fn f<U: Z, V: Z>(a: W<U>, b: W<V>) {}\n"),
+              one_in_main("NX0301", 3));
+}
+
+// A literal names a struct: a type parameter is none (NX0407).
+TEST(AnalysisGenericBodies, ALiteralOfAParameterIsNX0407) {
+    EXPECT_EQ(type_errors("fn f<T>() {\n    _ = T { v: 1 }\n}\n"), one_in_main("NX0407", 2));
+}
+
 }  // namespace
