@@ -17,7 +17,6 @@ namespace {
 
 using analysis_fixture::type_check;
 using analysis_fixture::Typed;
-using names_fixture::Module;
 using names_fixture::Reported;
 using nex::analysis::kMaxInstances;
 using nex::analysis::kMaxSpelledLength;
@@ -227,17 +226,39 @@ TEST(AnalysisInstances, ATypeThatHoldsALargerOneOfItselfStops) {
     EXPECT_EQ(typed.analysis.instances.size(), kMaxInstances);
 }
 
-// Types whose spellings pass 200 bytes and differ only after it: the lines are cut, and the ones
-// that are then equal are numbered, in the order of their instances.
-TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
+// The 60 names of the parameters of Big, and two lists of its 60 arguments that differ only in the
+// last.
+struct BigArguments {
     std::string parameters;
     std::string same;
     std::string other;
-    for (std::size_t at = 0; at < 60; ++at) {
-        parameters += std::format("{}A{}", at == 0 ? "" : ", ", at);
-        same += std::format("{}u8", at == 0 ? "" : ", ");
-        other += std::format("{}{}", at == 0 ? "" : ", ", at == 59 ? "u16" : "u8");
+};
+
+[[nodiscard]] BigArguments big_arguments() {
+    constexpr std::size_t kCount = 60;
+    BigArguments big;
+    for (std::size_t at = 0; at < kCount; ++at) {
+        const std::string_view separator = at == 0 ? "" : ", ";
+        const std::string_view last = at + 1 == kCount ? "u16" : "u8";
+        big.parameters += std::format("{}A{}", separator, at);
+        big.same += std::format("{}u8", separator);
+        big.other += std::format("{}{}", separator, last);
     }
+    return big;
+}
+
+// The line is the prefix, at most 200 bytes of arguments, and the number that it has.
+void expect_cut_and_numbered(std::string_view line, std::string_view prefix, std::size_t number) {
+    EXPECT_TRUE(line.starts_with(prefix)) << line;
+    const std::string suffix = std::format(" #{}", number);
+    ASSERT_TRUE(line.ends_with(suffix)) << line;
+    EXPECT_LE(line.size() - prefix.size() - suffix.size(), kMaxSpelledLength) << line;
+}
+
+// Types whose spellings pass 200 bytes and differ only after it: the lines are cut, and the ones
+// that are then equal are numbered, in the order of their instances.
+TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
+    const BigArguments big = big_arguments();
     const Typed typed = type_check({{.path = "main",
                                      .text = std::format("struct Big<{0}> {{\n}}\n"
                                                          "fn id<T>(take x: T) {{\n}}\n"
@@ -245,19 +266,14 @@ TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
                                                          "    id(a)\n"
                                                          "    id(b)\n"
                                                          "}}\n",
-                                                         parameters, same, other)}});
+                                                         big.parameters, big.same, big.other)}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 0U);
     EXPECT_EQ(typed.analysis.instances.size(), 4U);
     const std::vector<std::string> lines = lines_of(listed(typed));
     ASSERT_EQ(lines.size(), 4U);
     // fn lines first, then type lines.
     for (std::size_t at = 0; at < lines.size(); ++at) {
-        const std::string_view prefix = at < 2 ? "fn main.id" : "type main.Big";
-        EXPECT_TRUE(lines[at].starts_with(prefix)) << lines[at];
-        const std::string number = std::format(" #{}", (at % 2) + 1);
-        ASSERT_TRUE(lines[at].ends_with(number)) << lines[at];
-        // The prefix and the number around at most 200 bytes of arguments.
-        EXPECT_LE(lines[at].size() - prefix.size() - number.size(), kMaxSpelledLength) << lines[at];
+        expect_cut_and_numbered(lines[at], at < 2 ? "fn main.id" : "type main.Big", (at % 2) + 1);
     }
     EXPECT_EQ(lines[0].substr(0, lines[0].size() - 2), lines[1].substr(0, lines[1].size() - 2));
     EXPECT_NE(lines[0], lines[1]);

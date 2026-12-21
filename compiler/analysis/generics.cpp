@@ -4,6 +4,7 @@
 // NX0405. Constraints are not checked yet.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/persistent_arrays.hpp"
@@ -61,6 +62,9 @@ struct WrittenFunction {
 // are kept apart from those of the functions that a call names.
 [[nodiscard]] std::optional<WrittenFunction>
 written_function(const Context& context, const names::Symbol& named, names::SymbolId declared) {
+    if (!named.module) {
+        return std::nullopt;
+    }
     const SyntaxTree& declaring = tree(context, *named.module);
     if (const auto* sig = std::get_if<SigId>(&named.site)) {
         const auto held = context.declared.interface_methods.find(declared);
@@ -848,7 +852,8 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> a
             work_.emplace_back(FillWork{.expr = std::nullopt,
                                         .target = of(TypeKind::error),
                                         .reports = inference.reports,
-                                        .records = inference.records});
+                                        .records = inference.records,
+                                        .held = {}});
         }
         fill(parts);
     }
@@ -1238,7 +1243,8 @@ void Walker::fill_untyped_array(const Filling& part, const ArrayLiteral& literal
                                 .target = part.target,
                                 .site = part.site,
                                 .reports = part.quiet ? 0 : context.reports.size(),
-                                .rejoin = true});
+                                .rejoin = true,
+                                .held = {}});
     for (const ArrayElement each : syntax().list(literal.elements)) {
         parts.push_back(Filling{.expr = each.value,
                                 .target = each.spread ? spread : element,
@@ -1383,12 +1389,7 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         add_part(parts, part, holed, propagated->operand, with_success(type, propagated->operand),
                  ViewSite::none);
     } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
-        add_part(parts, part, holed, caught->lhs, with_success(type, caught->lhs), ViewSite::none);
-        // A handler that is typed again at the end of the use is filled then.
-        if (!std::holds_alternative<BlockExpr>(syntax().expr(caught->handler).data) &&
-            !catches_.contains(part.expr.index)) {
-            add_part(parts, part, holed, caught->handler, type, part.site);
-        }
+        fill_catch(part, *caught, type, holed, parts);
     } else if (const auto* call = std::get_if<Call>(&data)) {
         fill_case(part, *call, type, holed, parts);
     } else if (const auto* literal = std::get_if<StructLiteral>(&data)) {
@@ -1402,6 +1403,17 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         }
     } else if (holed) {
         fill_operator(part, parts);
+    }
+}
+
+// The operand of a catch is a result whose success has the type, and so is its fallback.
+void Walker::fill_catch(const Filling& part, const CatchExpr& caught, TypeRef type, bool holed,
+                        std::vector<Filling>& parts) {
+    add_part(parts, part, holed, caught.lhs, with_success(type, caught.lhs), ViewSite::none);
+    // A handler that is typed again at the end of the use is filled then.
+    if (!std::holds_alternative<BlockExpr>(syntax().expr(caught.handler).data) &&
+        !catches_.contains(part.expr.index)) {
+        add_part(parts, part, holed, caught.handler, type, part.site);
     }
 }
 
@@ -1492,7 +1504,8 @@ void Walker::type_again(const Filling& part) {
     work_.emplace_back(FillWork{.expr = part.expr,
                                 .target = part.target,
                                 .site = part.site,
-                                .reports = context.reports.size()});
+                                .reports = context.reports.size(),
+                                .held = {}});
     // Where nothing is known, the case is one that nothing names. That is not said again where the
     // use has a report.
     std::optional<TypeRef> expected = part.target;

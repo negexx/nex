@@ -817,7 +817,7 @@ std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal>
     std::vector<bool> direct;
     std::map<TypeRef, std::uint32_t> type_nodes;
     std::vector<std::pair<TypeRef, std::uint32_t>> pending;
-    const auto add_node = [&holders, &direct]() {
+    const auto add_node = [&holders, &direct] {
         holders.emplace_back();
         direct.push_back(false);
         return static_cast<std::uint32_t>(holders.size() - 1);
@@ -856,20 +856,22 @@ std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal>
     // Everything that leads to a view holds one.
     std::vector<bool> holds(holders.size());
     std::vector<std::uint32_t> reached;
-    for (std::uint32_t node = 0; node < holders.size(); ++node) {
-        if (direct[node]) {
+    const auto reach = [&holds, &reached](std::uint32_t node) {
+        if (!holds[node]) {
             holds[node] = true;
             reached.push_back(node);
+        }
+    };
+    for (std::uint32_t node = 0; node < holders.size(); ++node) {
+        if (direct[node]) {
+            reach(node);
         }
     }
     while (!reached.empty()) {
         const std::uint32_t node = reached.back();
         reached.pop_back();
         for (const std::uint32_t holder : holders[node]) {
-            if (!holds[holder]) {
-                holds[holder] = true;
-                reached.push_back(holder);
-            }
+            reach(holder);
         }
     }
     std::set<SymbolId> found;

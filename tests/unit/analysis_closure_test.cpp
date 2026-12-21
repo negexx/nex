@@ -190,6 +190,51 @@ TEST(AnalysisClosure, EveryValueExpressionHasATypeAndNoRecordedTypeHoldsHandedOf
     std::ranges::for_each(checked_written(), expect_typed);
 }
 
+// Each of these puts the placeholder of inference in a table of the analysis.
+[[nodiscard]] nex::analysis::TypeRef holed(nex::analysis::Analysis& analysis) {
+    return analysis.types.of(TypeKind::handed_off);
+}
+
+void hole_an_expression(nex::analysis::Analysis& analysis) {
+    for (auto& info : analysis.modules.front().expressions) {
+        if (info) {
+            info->type = holed(analysis);
+            return;
+        }
+    }
+}
+
+void hole_a_use(nex::analysis::Analysis& analysis) {
+    const nex::analysis::TypeRef open = holed(analysis);
+    analysis.modules.front().generic_uses.begin()->second.type_arguments =
+        analysis.types.list(std::array{open});
+}
+
+void hole_an_instance(nex::analysis::Analysis& analysis) {
+    const nex::analysis::TypeRef open = holed(analysis);
+    analysis.instances.front().type_arguments = analysis.types.list(std::array{open});
+}
+
+void hole_a_declared_type(nex::analysis::Analysis& analysis) {
+    analysis.declared.front().emplace(holed(analysis));
+}
+
+void hole_a_returned_type(nex::analysis::Analysis& analysis) {
+    analysis.returned.begin()->second = holed(analysis);
+}
+
+// The open records of a closed program after one corruption.
+[[nodiscard]] std::vector<std::string> open_after(void (*corrupt)(nex::analysis::Analysis&)) {
+    Typed typed = analysis_fixture::type_check({{.path = "main",
+                                                 .text = "fn id<T>(take x: T) -> T {\n"
+                                                         "    return x\n"
+                                                         "}\n"
+                                                         "fn f() -> u8 { return id(1) }\n"}});
+    EXPECT_EQ(analysis_fixture::open_records(typed), std::vector<std::string>{});
+    corrupt(typed.analysis);
+    return analysis_fixture::open_records(typed);
+}
+
 // What the two tests above ask for is not met without the targets and types that are recorded:
 // a program that is closed has neither a lookup nor an expression left open, and one whose tables
 // are taken away has both.
@@ -210,51 +255,17 @@ TEST(AnalysisClosure, AProgramWithoutItsTablesIsNotClosed) {
     tables.paths.clear();
     EXPECT_NE(joined(open_lookups(program)), "");
 
-    // A recorded type that holds the placeholder of inference is found, in a table of each kind.
-    const auto open_after = [](const auto& corrupt) {
-        Typed typed = analysis_fixture::type_check({{.path = "main",
-                                                     .text = "fn id<T>(take x: T) -> T {\n"
-                                                             "    return x\n"
-                                                             "}\n"
-                                                             "fn f() -> u8 { return id(1) }\n"}});
-        EXPECT_EQ(analysis_fixture::open_records(typed), std::vector<std::string>{});
-        corrupt(typed.analysis);
-        return analysis_fixture::open_records(typed);
-    };
-    const auto holed = [](nex::analysis::Analysis& analysis) {
-        return analysis.types.of(TypeKind::handed_off);
-    };
-    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
-                  for (auto& info : analysis.modules.front().expressions) {
-                      if (info) {
-                          info->type = holed(analysis);
-                          break;
-                      }
-                  }
-              }),
-              std::vector<std::string>{});
-    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
-                  const nex::analysis::TypeRef open = holed(analysis);
-                  analysis.modules.front().generic_uses.begin()->second.type_arguments =
-                      analysis.types.list(std::array{open});
-              }),
-              std::vector<std::string>{});
-    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
-                  const nex::analysis::TypeRef open = holed(analysis);
-                  analysis.instances.front().type_arguments = analysis.types.list(std::array{open});
-              }),
-              std::vector<std::string>{});
-    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
-                  analysis.declared.front().emplace(holed(analysis));
-              }),
-              std::vector<std::string>{});
-    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
-                  analysis.returned.begin()->second = holed(analysis);
-              }),
-              std::vector<std::string>{});
-
     std::ranges::for_each(tables.expressions, [](auto& info) { info.reset(); });
     EXPECT_NE(joined(untyped_expressions(program)), "");
+}
+
+// A recorded type that holds the placeholder of inference is found, in a table of each kind.
+TEST(AnalysisClosure, ARecordedTypeThatIsOpenIsFoundInEveryTable) {
+    for (void (*corrupt)(nex::analysis::Analysis&) :
+         {&hole_an_expression, &hole_a_use, &hole_an_instance, &hole_a_declared_type,
+          &hole_a_returned_type}) {
+        EXPECT_NE(open_after(corrupt), std::vector<std::string>{});
+    }
 }
 
 // ----- Determinism -----

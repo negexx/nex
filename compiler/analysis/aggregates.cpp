@@ -88,8 +88,35 @@ const BuiltinSignature& Walker::builtin_signature(TypeRef receiver,
     return at->second;
 }
 
-// The methods of the interfaces that the parameter declares, in the order written: the first of the
-// name, and whether another of them has a signature that differs from it. Found once for each name.
+namespace {
+
+// The first method of the name, static or not, in the interfaces that the parameter declares, in
+// the order written, and whether another of them has a signature that differs from it.
+ConstraintLookup search_constraints(Context& context, SymbolId parameter, std::string_view name,
+                                    bool is_static) {
+    ConstraintLookup lookup;
+    for (const SymbolId interface : constraints_of(context, parameter).interfaces) {
+        // The one member of that name: a signature that repeats a name is no member.
+        const std::optional<SymbolId> method = context.queries.member_of(interface, name);
+        if (!method) {
+            continue;
+        }
+        const names::Symbol& named = names::symbol(context.resolution, *method);
+        if (named.kind != SymbolKind::method || named.is_static != is_static) {
+            continue;
+        }
+        if (!lookup.found) {
+            lookup.found = *method;
+        } else if (*lookup.found != *method && !same_signature(context, *lookup.found, *method)) {
+            lookup.conflict = true;
+        }
+    }
+    return lookup;
+}
+
+}  // namespace
+
+// The methods of the interfaces that the parameter declares: found once for each name.
 std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::string_view name,
                                                      bool is_static, std::optional<Span> at) {
     Context& context = context_;
@@ -99,23 +126,7 @@ std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::str
     }
     const auto [slot, added] = constrained_.try_emplace(std::tuple{*data.symbol, name, is_static});
     if (added) {
-        for (const SymbolId interface : constraints_of(context, *data.symbol).interfaces) {
-            // The one member of that name: a signature that repeats a name is no member.
-            const std::optional<SymbolId> method = context.queries.member_of(interface, name);
-            if (!method) {
-                continue;
-            }
-            const names::Symbol& named = names::symbol(context.resolution, *method);
-            if (named.kind != SymbolKind::method || named.is_static != is_static) {
-                continue;
-            }
-            if (!slot->second.found) {
-                slot->second.found = *method;
-            } else if (*slot->second.found != *method &&
-                       !same_signature(context, *slot->second.found, *method)) {
-                slot->second.conflict = true;
-            }
-        }
+        slot->second = search_constraints(context, *data.symbol, name, is_static);
     }
     const ConstraintLookup& lookup = slot->second;
     if (!lookup.found || lookup.conflict) {

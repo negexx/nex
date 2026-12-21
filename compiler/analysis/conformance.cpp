@@ -199,6 +199,21 @@ struct Lookup {
     return {.method = std::nullopt, .why = "has no such method"};
 }
 
+// Whether two generic parameters stand for each other: those of the methods by position, any other
+// one by being the same.
+[[nodiscard]] bool same_parameter(const Context& context, const TypeData& a, const TypeData& b,
+                                  const Method& wanted_method, const Method& given_method) {
+    if (!a.symbol || !b.symbol) {
+        return false;
+    }
+    const names::Symbol& x = names::symbol(context.resolution, *a.symbol);
+    const names::Symbol& y = names::symbol(context.resolution, *b.symbol);
+    if (wanted_method.symbol && x.parent == wanted_method.symbol) {
+        return given_method.symbol && y.parent == given_method.symbol && x.index == y.index;
+    }
+    return a.symbol == b.symbol;
+}
+
 // Whether the two types are one, where the generic parameters of the two methods stand for each
 // other by position, and what is not known stands for any type. A type shares its parts, so each
 // pair is looked at once.
@@ -222,15 +237,7 @@ struct Lookup {
             return false;
         }
         if (a.kind == TypeKind::generic_param) {
-            if (!a.symbol || !b.symbol) {
-                return false;
-            }
-            const names::Symbol& x = names::symbol(context.resolution, *a.symbol);
-            const names::Symbol& y = names::symbol(context.resolution, *b.symbol);
-            const bool own = wanted_method.symbol && x.parent == wanted_method.symbol;
-            if (own ? !(given_method.symbol && y.parent == given_method.symbol &&
-                        x.index == y.index)
-                    : a.symbol != b.symbol) {
+            if (!same_parameter(context, a, b, wanted_method, given_method)) {
                 return false;
             }
             continue;
@@ -346,6 +353,61 @@ void note(Context& context, DeclaredConformance declaration) {
     held.declared.push_back(declaration);
 }
 
+// Notes the conformance that a path declares for a type.
+void declare_one(Context& context, ModuleId module, const Path& path, std::optional<TypeRef> type,
+                 bool exact, std::optional<ImplId> impl) {
+    Span at{};
+    const std::optional<SymbolId> named = named_by(context, module, path, at);
+    if (!type) {
+        return;
+    }
+    const bool built_in =
+        named && names::symbol(context.resolution, *named).kind == SymbolKind::constraint;
+    const bool interface =
+        named && names::symbol(context.resolution, *named).kind == SymbolKind::interface;
+    note(context, DeclaredConformance{.module = module,
+                                      .at = at,
+                                      .named = built_in || interface ? named : std::nullopt,
+                                      .built_in = built_in,
+                                      .type = *type,
+                                      .exact = exact,
+                                      .repeated = false,
+                                      .impl = impl});
+}
+
+// The conformance clause of a struct or an enum, which declares it for all the instances.
+template <typename Id>
+void declare_clause(Context& context, ModuleId module, SymbolKind kind, Id id,
+                    const std::optional<Path>& conformance) {
+    if (!conformance) {
+        return;
+    }
+    const auto symbol = context.queries.declared(module, kind, id);
+    declare_one(context, module, *conformance,
+                symbol ? declared_type(context, *symbol) : std::nullopt, false, std::nullopt);
+}
+
+// Finds the declarations of one module, in the order of the source.
+void declare_in(Context& context, ModuleId module) {
+    const SyntaxTree& syntax = tree(context, module);
+    for (const DeclId item : syntax.items()) {
+        const DeclData& data = syntax.decl(syntax.declaration_of(item)).data;
+        if (const auto* structure = std::get_if<StructId>(&data)) {
+            declare_clause(context, module, SymbolKind::struct_type, *structure,
+                           syntax.struct_decl(*structure).conformance);
+        } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+            declare_clause(context, module, SymbolKind::enum_type, *enumeration,
+                           syntax.enum_decl(*enumeration).conformance);
+        } else if (const auto* impl = std::get_if<ImplId>(&data)) {
+            const ImplDecl& declaration = syntax.impl_decl(*impl);
+            const TypeRef target =
+                type_of_written(context, module, declaration.type, Placement::other);
+            declare_one(context, module, declaration.path, target,
+                        is_exact_target(context.result.types, target), *impl);
+        }
+    }
+}
+
 // Finds the declarations once, in the order of the modules and of the source.
 void build(Context& context) {
     if (context.conformances.built) {
@@ -354,52 +416,7 @@ void build(Context& context) {
     context.conformances.built = true;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
-        const ModuleId module{.index = index};
-        const SyntaxTree& syntax = tree(context, module);
-        const auto declare = [&](const Path& path, std::optional<TypeRef> type, bool exact,
-                                 std::optional<ImplId> impl) {
-            Span at{};
-            const std::optional<SymbolId> named = named_by(context, module, path, at);
-            if (!type) {
-                return;
-            }
-            const bool built_in =
-                named && names::symbol(context.resolution, *named).kind == SymbolKind::constraint;
-            const bool interface =
-                named && names::symbol(context.resolution, *named).kind == SymbolKind::interface;
-            note(context, DeclaredConformance{.module = module,
-                                              .at = at,
-                                              .named = built_in || interface ? named : std::nullopt,
-                                              .built_in = built_in,
-                                              .type = *type,
-                                              .exact = exact,
-                                              .repeated = false,
-                                              .impl = impl});
-        };
-        for (const DeclId item : syntax.items()) {
-            const DeclData& data = syntax.decl(syntax.declaration_of(item)).data;
-            if (const auto* structure = std::get_if<StructId>(&data)) {
-                if (const auto& conformance = syntax.struct_decl(*structure).conformance) {
-                    const auto symbol =
-                        context.queries.declared(module, SymbolKind::struct_type, *structure);
-                    declare(*conformance, symbol ? declared_type(context, *symbol) : std::nullopt,
-                            false, std::nullopt);
-                }
-            } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-                if (const auto& conformance = syntax.enum_decl(*enumeration).conformance) {
-                    const auto symbol =
-                        context.queries.declared(module, SymbolKind::enum_type, *enumeration);
-                    declare(*conformance, symbol ? declared_type(context, *symbol) : std::nullopt,
-                            false, std::nullopt);
-                }
-            } else if (const auto* impl = std::get_if<ImplId>(&data)) {
-                const ImplDecl& declaration = syntax.impl_decl(*impl);
-                const TypeRef target =
-                    type_of_written(context, module, declaration.type, Placement::other);
-                declare(declaration.path, target, is_exact_target(context.result.types, target),
-                        *impl);
-            }
-        }
+        declare_in(context, ModuleId{.index = index});
     }
 }
 
@@ -448,7 +465,7 @@ void build(Context& context) {
 }
 
 void check_one(Context& context, const DeclaredConformance& declaration) {
-    if (has_error(context, declaration.type)) {
+    if (!declaration.named || has_error(context, declaration.type)) {
         return;
     }
     const SymbolId interface = *declaration.named;
@@ -541,17 +558,20 @@ void check_conformances(Context& context) {
     build(context);
     for (std::size_t at = 0; at < context.conformances.declared.size(); ++at) {
         const DeclaredConformance declaration = context.conformances.declared[at];
+        if (!declaration.named) {
+            continue;
+        }
         if (declaration.built_in) {
             // Copy and Ordered hold for the built-in types alone (G6 and the Ordered ruling).
             report(context, declaration.module, kBuiltinConformance, declaration.at,
                    std::format("`{}` cannot be declared for a type",
                                names::symbol(context.resolution, *declaration.named).name));
-        } else if (declaration.named && declaration.repeated) {
+        } else if (declaration.repeated) {
             report(context, declaration.module, kDuplicateName, declaration.at,
                    std::format("`{}` is already declared for `{}`",
                                names::symbol(context.resolution, *declaration.named).name,
                                context.result.types.spell(declaration.type, context.resolution)));
-        } else if (declaration.named) {
+        } else {
             check_one(context, declaration);
         }
     }

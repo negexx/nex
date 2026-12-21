@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,43 +67,73 @@ TEST(AnalysisConstraints, CopyAndOrderedOnAParameterAreNotNX0604) {
     EXPECT_EQ(type_errors("fn f<T: Ordered + Copy>(take x: T) {}\n"), std::vector<Reported>{});
 }
 
-// What a parameter declares: the two built-in constraints as flags, the interfaces in the order
-// written, and nothing for a name that is no constraint.
-TEST(AnalysisConstraints, AParameterDeclaresFlagsAndInterfacesInOrder) {
-    const names_fixture::Checked checked =
-        names_fixture::check_one("interface I { fn a() }\n"
-                                 "interface J {}\n"
-                                 "struct P { x: u8 }\n"
-                                 "fn f<T: Ordered + J + I + Copy, U: I + P, V>(take x: T) {}\n");
-    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
-    Context context = make_context(checked.map, checked.package, checked.resolution, {});
-    const auto parameter = [&context](std::uint32_t index) {
-        return context.queries.declared(nex::names::ModuleId{.index = 0},
-                                        nex::names::SymbolKind::generic_param,
-                                        nex::FnId{.index = 0}, index);
-    };
-    const auto interfaces_of = [&](std::uint32_t index) {
+// The generic parameters of the function f of a program that has no name error, with the
+// constraints that each declares.
+class Parameters {
+public:
+    explicit Parameters(std::string_view text)
+        : checked_(names_fixture::check_one(std::string{text})),
+          context_(make_context(checked_.map, checked_.package, checked_.resolution, {})) {}
+
+    [[nodiscard]] const names_fixture::Checked& checked() const { return checked_; }
+
+    [[nodiscard]] const ParamConstraints& constraints(std::uint32_t index) {
+        return constraints_of(context_, parameter(index));
+    }
+
+    [[nodiscard]] std::vector<std::string> interfaces(std::uint32_t index) {
         std::vector<std::string> names;
-        for (const nex::names::SymbolId each :
-             constraints_of(context, parameter(index).value_or(nex::names::SymbolId{}))
-                 .interfaces) {
-            names.push_back(nex::names::symbol(checked.resolution, each).name);
+        for (const SymbolId each : constraints(index).interfaces) {
+            names.push_back(nex::names::symbol(checked_.resolution, each).name);
         }
         return names;
-    };
+    }
 
-    const ParamConstraints& first = constraints_of(context, parameter(0).value_or(SymbolId{}));
-    EXPECT_TRUE(first.copy);
-    EXPECT_TRUE(first.ordered);
-    EXPECT_EQ(interfaces_of(0), (std::vector<std::string>{"J", "I"}));
-    // P is no constraint: it is left out (NX0401 is reported where it is written).
-    const ParamConstraints& second = constraints_of(context, parameter(1).value_or(SymbolId{}));
-    EXPECT_FALSE(second.copy);
-    EXPECT_FALSE(second.ordered);
-    EXPECT_EQ(interfaces_of(1), std::vector<std::string>{"I"});
-    EXPECT_EQ(interfaces_of(2), std::vector<std::string>{});
-    // Found once: the answer is the same object, and the first answer is still valid.
-    EXPECT_EQ(&constraints_of(context, parameter(0).value_or(SymbolId{})), &first);
+private:
+    [[nodiscard]] SymbolId parameter(std::uint32_t index) const {
+        return context_.queries
+            .declared(nex::names::ModuleId{.index = 0}, nex::names::SymbolKind::generic_param,
+                      nex::FnId{.index = 0}, index)
+            .value_or(SymbolId{});
+    }
+
+    names_fixture::Checked checked_;
+    Context context_;
+};
+
+constexpr std::string_view kParameters{
+    "interface I { fn a() }\n"
+    "interface J {}\n"
+    "struct P { x: u8 }\n"
+    "fn f<T: Ordered + J + I + Copy, U: I + P, V>(take x: T) {}\n"};
+
+// What a parameter declares: the two built-in constraints as flags.
+TEST(AnalysisConstraints, AParameterDeclaresTheTwoBuiltInConstraintsAsFlags) {
+    Parameters declared{kParameters};
+    ASSERT_EQ(names_fixture::reported(declared.checked()), std::vector<Reported>{});
+    EXPECT_TRUE(declared.constraints(0).copy);
+    EXPECT_TRUE(declared.constraints(0).ordered);
+    EXPECT_FALSE(declared.constraints(1).copy);
+    EXPECT_FALSE(declared.constraints(1).ordered);
+    EXPECT_FALSE(declared.constraints(2).copy);
+}
+
+// The interfaces in the order written, and nothing for a name that is no constraint: P is left out
+// (NX0401 is reported where it is written).
+TEST(AnalysisConstraints, AParameterDeclaresItsInterfacesInOrder) {
+    Parameters declared{kParameters};
+    ASSERT_EQ(names_fixture::reported(declared.checked()), std::vector<Reported>{});
+    EXPECT_EQ(declared.interfaces(0), (std::vector<std::string>{"J", "I"}));
+    EXPECT_EQ(declared.interfaces(1), std::vector<std::string>{"I"});
+    EXPECT_EQ(declared.interfaces(2), std::vector<std::string>{});
+}
+
+// Found once: the answer is the same object, and the first answer is still valid.
+TEST(AnalysisConstraints, TheConstraintsOfAParameterAreFoundOnce) {
+    Parameters declared{kParameters};
+    ASSERT_EQ(names_fixture::reported(declared.checked()), std::vector<Reported>{});
+    const ParamConstraints& first = declared.constraints(0);
+    EXPECT_EQ(&declared.constraints(0), &first);
     EXPECT_EQ(first.interfaces.size(), 2U);
 }
 
@@ -469,44 +500,82 @@ TEST(AnalysisConstraints, AGenericWithNoConstraintAcceptsWhatItIsGiven) {
               std::vector<Reported>{});
 }
 
-TEST(AnalysisConstraints, ViewBearingIsFoundOncePerType) {
-    const names_fixture::Checked checked =
-        names_fixture::check_one("struct Holder { v: View<u8> }\n"
-                                 "struct Plain { v: u8 }\n"
-                                 "struct Box<T> { v: T }\n");
-    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
-    Context context = make_context(checked.map, checked.package, checked.resolution, {});
-    declare_types(context);
-    nex::analysis::TypeTable& types = context.result.types;
-    const auto struct_of = [&](std::string_view name, std::vector<nex::analysis::TypeRef> args) {
-        const auto symbol = context.queries.declared(
-            nex::names::ModuleId{.index = 0}, nex::names::SymbolKind::struct_type,
-            nex::StructId{.index = name == "Holder" ? 0U : (name == "Plain" ? 1U : 2U)});
+// Types made over a program with a struct that holds a view (Holder), one that holds a number
+// (Plain) and a generic one (Box).
+class ViewShapes {
+public:
+    ViewShapes()
+        : checked_(names_fixture::check_one("struct Holder { v: View<u8> }\n"
+                                            "struct Plain { v: u8 }\n"
+                                            "struct Box<T> { v: T }\n")),
+          context_(make_context(checked_.map, checked_.package, checked_.resolution, {})),
+          u8_(context_.result.types.of(TypeKind::u8)),
+          view_(of_kind(TypeKind::view, std::array{u8_})) {
+        declare_types(context_);
+    }
+
+    [[nodiscard]] const names_fixture::Checked& checked() const { return checked_; }
+
+    [[nodiscard]] nex::analysis::TypeRef u8() const { return u8_; }
+
+    [[nodiscard]] nex::analysis::TypeRef view() const { return view_; }
+
+    // A type of the kind with the arguments.
+    [[nodiscard]] nex::analysis::TypeRef of_kind(TypeKind kind,
+                                                 std::span<const nex::analysis::TypeRef> args) {
+        nex::analysis::TypeTable& types = context_.result.types;
+        return types.intern(nex::analysis::TypeData{
+            .kind = kind, .arguments = types.list(args), .length = {}, .symbol = {}});
+    }
+
+    // The struct declared at that place, in the order written, over the arguments.
+    [[nodiscard]] nex::analysis::TypeRef struct_at(std::uint32_t index,
+                                                   std::span<const nex::analysis::TypeRef> args) {
+        nex::analysis::TypeTable& types = context_.result.types;
+        const auto symbol = context_.queries.declared(nex::names::ModuleId{.index = 0},
+                                                      nex::names::SymbolKind::struct_type,
+                                                      nex::StructId{.index = index});
         return types.intern(nex::analysis::TypeData{.kind = TypeKind::structure,
                                                     .arguments = types.list(args),
                                                     .length = {},
                                                     .symbol = symbol});
-    };
-    const nex::analysis::TypeRef u8 = types.of(TypeKind::u8);
-    const nex::analysis::TypeRef view =
-        types.intern(nex::analysis::TypeData{.kind = TypeKind::view,
-                                             .arguments = types.list(std::array{u8}),
-                                             .length = {},
-                                             .symbol = {}});
-    EXPECT_FALSE(nex::analysis::detail::view_bearing(context, u8));
-    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, view));
-    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, struct_of("Holder", {})));
-    EXPECT_FALSE(nex::analysis::detail::view_bearing(context, struct_of("Plain", {})));
-    EXPECT_FALSE(nex::analysis::detail::view_bearing(context, struct_of("Box", {u8})));
-    const nex::analysis::TypeRef boxed = struct_of("Box", {view});
-    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, boxed));
-    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, types.get(boxed).arguments));
+    }
+
+    [[nodiscard]] bool bearing(nex::analysis::TypeRef type) {
+        return nex::analysis::detail::view_bearing(context_, type);
+    }
+
+    // Whether the arguments of the type hold a view.
+    [[nodiscard]] bool bearing_arguments(nex::analysis::TypeRef type) {
+        return nex::analysis::detail::view_bearing(context_,
+                                                   context_.result.types.get(type).arguments);
+    }
+
+private:
+    names_fixture::Checked checked_;
+    Context context_;
+    nex::analysis::TypeRef u8_;
+    nex::analysis::TypeRef view_;
+};
+
+TEST(AnalysisConstraints, ViewBearingIsFoundForScalarsViewsAndOptions) {
+    ViewShapes shapes;
+    ASSERT_EQ(names_fixture::reported(shapes.checked()), std::vector<Reported>{});
+    EXPECT_FALSE(shapes.bearing(shapes.u8()));
+    EXPECT_TRUE(shapes.bearing(shapes.view()));
     // An Option of one holds one too.
-    EXPECT_TRUE(nex::analysis::detail::view_bearing(
-        context, types.intern(nex::analysis::TypeData{.kind = TypeKind::option,
-                                                      .arguments = types.list(std::array{view}),
-                                                      .length = {},
-                                                      .symbol = {}})));
+    EXPECT_TRUE(shapes.bearing(shapes.of_kind(TypeKind::option, std::array{shapes.view()})));
+}
+
+TEST(AnalysisConstraints, ViewBearingIsFoundOncePerTypeForStructs) {
+    ViewShapes shapes;
+    ASSERT_EQ(names_fixture::reported(shapes.checked()), std::vector<Reported>{});
+    EXPECT_TRUE(shapes.bearing(shapes.struct_at(0, {})));
+    EXPECT_FALSE(shapes.bearing(shapes.struct_at(1, {})));
+    EXPECT_FALSE(shapes.bearing(shapes.struct_at(2, std::array{shapes.u8()})));
+    const nex::analysis::TypeRef boxed = shapes.struct_at(2, std::array{shapes.view()});
+    EXPECT_TRUE(shapes.bearing(boxed));
+    EXPECT_TRUE(shapes.bearing_arguments(boxed));
 }
 
 }  // namespace

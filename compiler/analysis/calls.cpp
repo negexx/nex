@@ -9,6 +9,7 @@
 #include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
 #include "names/resolution.hpp"
+#include "support/source_map.hpp"
 
 #include <algorithm>
 #include <array>
@@ -284,9 +285,9 @@ void Walker::begin_constraint_static_call(const ExprWork& work, const Call& call
     const Context& context = context_;
     const std::optional<FoundMember> found =
         constraint_member(parameter, spelling(context, name), true, name);
-    std::optional<Callee> callee =
-        found && found->target.symbol ? callee_of(*found->target.symbol) : std::nullopt;
-    if (!callee) {
+    const std::optional<names::SymbolId> symbol = found ? found->target.symbol : std::nullopt;
+    std::optional<Callee> callee = symbol ? callee_of(*symbol) : std::nullopt;
+    if (!found || !symbol || !callee) {
         // Reported where it is looked up.
         set_callee_type(call.callee, of(TypeKind::error));
         skip_call(work, call, of(TypeKind::error));
@@ -298,7 +299,7 @@ void Walker::begin_constraint_static_call(const ExprWork& work, const Call& call
         at != tables().paths.end()) {
         at->second.front().type = parameter;
     }
-    mark_constrained(work, *found->target.symbol, parameter, *callee);
+    mark_constrained(work, *symbol, parameter, *callee);
     begin_checked_call(work, call, *callee, spelling(context, name));
 }
 

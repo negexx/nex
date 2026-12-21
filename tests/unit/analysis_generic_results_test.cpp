@@ -4,14 +4,13 @@
 #include "analysis_fixture.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <variant>
 #include <vector>
 
 namespace {
@@ -25,8 +24,9 @@ constexpr std::string_view kSink{"import std.fs.{File, IoError}\n"
                                  "fn sink<T>(take value: T) {\n"
                                  "}\n"};
 
-[[nodiscard]] std::vector<Reported> unhandled_at(std::vector<std::uint64_t> lines) {
+[[nodiscard]] std::vector<Reported> unhandled_at(const std::vector<std::uint64_t>& lines) {
     std::vector<Reported> all;
+    all.reserve(lines.size());
     for (const std::uint64_t line : lines) {
         all.push_back(Reported{.code = "NX0501", .module = "main", .line = line});
     }

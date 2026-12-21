@@ -15,7 +15,6 @@
 #include <format>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -166,14 +165,40 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
     (item.list ? context.uses.view_lists : context.uses.view_types)[item.index] = holds ? 2 : 1;
 }
 
+// Puts the parts of the type or the list whose state is needed into `parts`. A type that is a view,
+// a `str` or a holder is a view by itself, which is the answer, and then has no parts to look at.
+[[nodiscard]] bool view_parts(const Context& context, ViewItem item, std::vector<ViewItem>& parts) {
+    const TypeTable& types = context.result.types;
+    if (item.list) {
+        const ListNode node = types.list_node(ListRef{.index = item.index});
+        for (std::size_t at = 0; at < node.count; ++at) {
+            parts.push_back(node.height == 0
+                                ? ViewItem{.list = false, .index = value_at(node, at).index}
+                                : ViewItem{.list = true, .index = child_at(node, at).index});
+        }
+        return false;
+    }
+    const TypeData& data = types.get(TypeRef{.index = item.index});
+    const bool aggregate = data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
+    if (data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
+        data.kind == TypeKind::str ||
+        (aggregate && data.symbol && context.declared.view_holders.contains(*data.symbol))) {
+        return true;
+    }
+    if (data.arguments != ListRef{}) {
+        parts.push_back(ViewItem{.list = true, .index = data.arguments.index});
+    }
+    return false;
+}
+
 // Whether the type or the list holds a view. A type is looked at once, and so is a node of a list,
 // whichever types and lists share it.
 [[nodiscard]] bool view_found(Context& context, ViewItem first) {
     if (const std::uint8_t known = view_state(context, first); known != 0) {
         return known == 2;
     }
-    const TypeTable& types = context.result.types;
     std::vector<ViewItem> stack{first};
+    std::vector<ViewItem> parts;
     std::vector<ViewItem> unknown;
     while (!stack.empty()) {
         const ViewItem item = stack.back();
@@ -181,30 +206,14 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
             stack.pop_back();
             continue;
         }
-        bool holds = false;
+        parts.clear();
         unknown.clear();
-        const auto look = [&](ViewItem part) {
+        bool holds = view_parts(context, item, parts);
+        for (const ViewItem part : parts) {
             const std::uint8_t found = view_state(context, part);
+            holds = holds || found == 2;
             if (found == 0) {
                 unknown.push_back(part);
-            } else if (found == 2) {
-                holds = true;
-            }
-        };
-        if (item.list) {
-            const ListNode node = types.list_node(ListRef{.index = item.index});
-            for (std::size_t at = 0; at < node.count; ++at) {
-                look(node.height == 0 ? ViewItem{.list = false, .index = value_at(node, at).index}
-                                      : ViewItem{.list = true, .index = child_at(node, at).index});
-            }
-        } else {
-            const TypeData& data = types.get(TypeRef{.index = item.index});
-            holds = data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
-                    data.kind == TypeKind::str ||
-                    ((data.kind == TypeKind::structure || data.kind == TypeKind::enumeration) &&
-                     data.symbol && context.declared.view_holders.contains(*data.symbol));
-            if (!holds && data.arguments != ListRef{}) {
-                look(ViewItem{.list = true, .index = data.arguments.index});
             }
         }
         if (holds || unknown.empty()) {
@@ -317,10 +326,12 @@ bool check_use(Context& context, names::ModuleId module, Span at, const GenericU
         report_view(context, module, at, use.arguments, use.declaration, placement)) {
         return false;
     }
-    return !((!owner_from_receiver && report_missed(context, module, at, use.type_arguments,
-                                                    positions.owner, use.declaration, placement)) ||
-             report_missed(context, module, at, use.arguments, positions.own, use.declaration,
-                           placement));
+    if (!owner_from_receiver && report_missed(context, module, at, use.type_arguments,
+                                              positions.owner, use.declaration, placement)) {
+        return false;
+    }
+    return !report_missed(context, module, at, use.arguments, positions.own, use.declaration,
+                          placement);
 }
 
 void note_written(Context& context, names::ModuleId module, TypeId type, TypeRef typed,

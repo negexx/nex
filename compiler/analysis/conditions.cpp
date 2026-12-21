@@ -27,11 +27,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <set>
-#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -90,7 +90,7 @@ private:
     // Whether a Result is among the arguments of the list. A node of a list is read once, whichever
     // lists share it, and the parameters that count as results that it holds are put in
     // through_constraints_.
-    [[nodiscard]] bool holds_result(ListRef list);
+    [[nodiscard]] bool holds_result(ListRef root);
     void add_use(const GenericUse& use, names::ModuleId module, std::uint32_t at, bool written);
     void scan_uses();
     // Claims the parameter if nothing has, and then every parameter that its condition reaches.
@@ -262,10 +262,13 @@ void Solver::spread(TypeRef seed, std::optional<Drop> witness) {
 void Solver::visit(TypeRef parameter, std::vector<TypeRef>& pending) {
     const TypeTable& table = types();
     const TypeData& data = table.get(parameter);
-    if (!data.symbol || !symbol(*data.symbol).parent) {
+    if (!data.symbol) {
         return;
     }
     const names::Symbol& named = symbol(*data.symbol);
+    if (!named.parent) {
+        return;
+    }
     const SymbolId key = *named.parent;
     const SymbolKind kind = symbol(key).kind;
     const bool owner = kind == SymbolKind::struct_type || kind == SymbolKind::enum_type;
@@ -324,8 +327,13 @@ void Solver::report_own(const Mistake& mistake) {
                            symbol(mistake.declaration).name));
         return;
     }
-    const names::Symbol& parameter = symbol(*types().get(*mistake.parameter).symbol);
-    const std::optional<Drop>& witness = claimed_.at(*mistake.parameter);
+    const TypeRef type = *mistake.parameter;
+    const std::optional<SymbolId> id = types().get(type).symbol;
+    if (!id) {
+        return;
+    }
+    const names::Symbol& parameter = symbol(*id);
+    const std::optional<Drop>& witness = claimed_.at(type);
     std::vector<RelatedLocation> related;
     if (witness) {
         related.push_back(RelatedLocation{
@@ -341,8 +349,16 @@ void Solver::report_own(const Mistake& mistake) {
 
 void Solver::report_owner(const Mistake& mistake) {
     Context& context = context_;
-    const names::Symbol& parameter = symbol(*types().get(*mistake.parameter).symbol);
-    const std::optional<Drop>& witness = claimed_.at(*mistake.parameter);
+    if (!mistake.parameter) {
+        return;
+    }
+    const TypeRef type = *mistake.parameter;
+    const std::optional<SymbolId> id = types().get(type).symbol;
+    if (!id) {
+        return;
+    }
+    const names::Symbol& parameter = symbol(*id);
+    const std::optional<Drop>& witness = claimed_.at(type);
     std::vector<RelatedLocation> related;
     if (witness) {
         related.push_back(RelatedLocation{

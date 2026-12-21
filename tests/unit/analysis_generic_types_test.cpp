@@ -768,10 +768,8 @@ TEST(AnalysisGenericTypes, WhatNothingSolvesInsideAnArgumentIsReported) {
 // with the success, the handler is typed with nothing reported until the use has solved that, and
 // is typed again then. Where nothing fixes the parameter the use is reported once (NX0405) and what
 // the handler does with the name (a member, a pattern, a case) adds nothing.
-struct Found {
-    std::string_view code;
-    std::uint64_t line{};  // of the statements, the first being 1
-};
+// The code, and the line of the statements, the first being 1.
+using Found = std::pair<std::string_view, std::uint64_t>;
 
 [[nodiscard]] std::vector<Reported> solved_reports(std::string_view statements) {
     const Typed typed =
@@ -786,10 +784,7 @@ struct Found {
 }
 
 TEST(AnalysisGenericTypes, TheFailureOfACatchIsCheckedOnceTheUseHasSolvedIt) {
-    struct Row {
-        std::string_view statements;
-        std::vector<Found> expected;
-    };
+    using Row = std::pair<std::string_view, std::vector<Found>>;
 
     const std::vector<Row> rows{
         // The failure is fixed by the arguments or the signature: as with a concrete failure.
@@ -869,9 +864,10 @@ TEST(AnalysisGenericTypes, TheFailureOfACatchIsCheckedOnceTheUseHasSolvedIt) {
     for (const auto& [statements, expected] : rows) {
         SCOPED_TRACE(statements);
         std::vector<Reported> want;
+        want.reserve(expected.size());
         for (const Found& each : expected) {
             want.push_back(
-                Reported{.code = std::string{each.code}, .module = "main", .line = each.line});
+                Reported{.code = std::string{each.first}, .module = "main", .line = each.second});
         }
         EXPECT_EQ(solved_reports(statements), want);
     }

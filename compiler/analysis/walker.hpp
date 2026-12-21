@@ -152,7 +152,7 @@ struct FillWork {
     bool rejoin{};  // the expression is an array literal that is typed again from its parts
     // Of the net that runs again after handlers are typed again: what was reported when they were
     // typed first, which is kept unless it is reported again, and the reports before they were.
-    std::vector<Report> held{};
+    std::vector<Report> held;
     std::size_t held_from{};
 };
 
@@ -1110,6 +1110,8 @@ private:
     // Of an index, a range of it, or the fields of a struct literal.
     void fill_indexed(const Filling& part, const Index& index, TypeRef type, bool holed,
                       std::vector<Filling>& parts);
+    void fill_catch(const Filling& part, const CatchExpr& caught, TypeRef type, bool holed,
+                    std::vector<Filling>& parts);
     void fill_fields(const Filling& part, const StructLiteral& literal, TypeRef type, bool holed,
                      std::vector<Filling>& parts);
     // The result type of the operand of a `?` or `catch` that gives this success value.

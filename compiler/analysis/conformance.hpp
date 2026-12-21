@@ -32,6 +32,7 @@ struct DeclaredConformance {
 
 // What is declared, found once when first asked, in the order of the declarations, and what has
 // been answered since.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::set allocate when moved
 struct Conformances {
     bool built{};
     std::vector<DeclaredConformance> declared;

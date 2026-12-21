@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -93,56 +94,84 @@ struct RegionUses {
     return found;
 }
 
+// Where the regions of one module are collected, and what they are collected from.
+struct RegionScan {
+    std::reference_wrapper<const Context> context;
+    ModuleId module;
+    std::reference_wrapper<const SyntaxTree> syntax;
+    std::vector<Region> found;
+};
+
+void add_region(RegionScan& scan, std::optional<SymbolId> symbol, LocalSpan span) {
+    if (symbol) {
+        scan.found.push_back(Region{.span = scan.syntax.get().span(span), .symbol = *symbol});
+    }
+}
+
+[[nodiscard]] bool has_generics(const SyntaxTree& syntax, FnId fn) {
+    return !syntax.list(syntax.fn(fn).signature.generics).empty();
+}
+
+void add_function_region(RegionScan& scan, FnId fn, LocalSpan span) {
+    if (const auto signature = scan.context.get().queries.function(scan.module, fn)) {
+        add_region(scan, signature->symbol, span);
+    }
+}
+
+// The methods of a struct or an impl: all of them where the owner is generic, else those with type
+// parameters of their own.
+void add_method_regions(RegionScan& scan, const auto& members, bool generic_owner) {
+    for (const MemberId member : members) {
+        const auto* method = std::get_if<MethodDecl>(&scan.syntax.get().member(member).data);
+        if (method != nullptr && (generic_owner || has_generics(scan.syntax, method->fn))) {
+            add_function_region(scan, method->fn, scan.syntax.get().member(member).span);
+        }
+    }
+}
+
+void add_struct_regions(RegionScan& scan, StructId structure, LocalSpan span) {
+    const StructDecl& declaration = scan.syntax.get().struct_decl(structure);
+    const bool generic = !scan.syntax.get().list(declaration.generics).empty();
+    if (generic) {
+        add_region(
+            scan,
+            scan.context.get().queries.declared(scan.module, SymbolKind::struct_type, structure),
+            span);
+    }
+    add_method_regions(scan, scan.syntax.get().list(declaration.members), generic);
+}
+
+// Notes an item, and the methods that it holds.
+void add_item_regions(RegionScan& scan, const DeclNode& node) {
+    if (const auto* fn = std::get_if<FnId>(&node.data)) {
+        if (has_generics(scan.syntax, *fn)) {
+            add_function_region(scan, *fn, node.span);
+        }
+    } else if (const auto* structure = std::get_if<StructId>(&node.data)) {
+        add_struct_regions(scan, *structure, node.span);
+    } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
+        if (!scan.syntax.get().list(scan.syntax.get().enum_decl(*enumeration).generics).empty()) {
+            add_region(scan,
+                       scan.context.get().queries.declared(scan.module, SymbolKind::enum_type,
+                                                           *enumeration),
+                       node.span);
+        }
+    } else if (const auto* impl = std::get_if<ImplId>(&node.data)) {
+        add_method_regions(scan, scan.syntax.get().list(scan.syntax.get().impl_decl(*impl).methods),
+                           false);
+    }
+}
+
 // The generic regions of a module, by where they begin, the outer first: a function with type
 // parameters, a struct or enum with them, and a method of such a struct or with type parameters of
 // its own.
 [[nodiscard]] std::vector<Region> regions_of(const Context& context, ModuleId module) {
     const SyntaxTree& syntax = tree(context, module);
-    std::vector<Region> regions;
-    const auto add = [&](std::optional<SymbolId> symbol, LocalSpan span) {
-        if (symbol) {
-            regions.push_back(Region{.span = syntax.span(span), .symbol = *symbol});
-        }
-    };
-    const auto has_generics = [&syntax](FnId fn) {
-        return !syntax.list(syntax.fn(fn).signature.generics).empty();
-    };
-    const auto add_function = [&](FnId fn, LocalSpan span) {
-        if (const auto signature = context.queries.function(module, fn)) {
-            add(signature->symbol, span);
-        }
-    };
-    const auto add_methods = [&](const auto& members, bool generic_owner) {
-        for (const MemberId member : members) {
-            const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data);
-            if (method != nullptr && (generic_owner || has_generics(method->fn))) {
-                add_function(method->fn, syntax.member(member).span);
-            }
-        }
-    };
+    RegionScan scan{.context = context, .module = module, .syntax = syntax, .found = {}};
     for (const DeclId item : syntax.items()) {
-        const DeclNode& node = syntax.decl(syntax.declaration_of(item));
-        if (const auto* fn = std::get_if<FnId>(&node.data)) {
-            if (has_generics(*fn)) {
-                add_function(*fn, node.span);
-            }
-        } else if (const auto* structure = std::get_if<StructId>(&node.data)) {
-            const StructDecl& declaration = syntax.struct_decl(*structure);
-            const bool generic = !syntax.list(declaration.generics).empty();
-            if (generic) {
-                add(context.queries.declared(module, SymbolKind::struct_type, *structure),
-                    node.span);
-            }
-            add_methods(syntax.list(declaration.members), generic);
-        } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
-            if (!syntax.list(syntax.enum_decl(*enumeration).generics).empty()) {
-                add(context.queries.declared(module, SymbolKind::enum_type, *enumeration),
-                    node.span);
-            }
-        } else if (const auto* impl = std::get_if<ImplId>(&node.data)) {
-            add_methods(syntax.list(syntax.impl_decl(*impl).methods), false);
-        }
+        add_item_regions(scan, syntax.decl(syntax.declaration_of(item)));
     }
+    std::vector<Region> regions = std::move(scan.found);
     std::ranges::sort(regions, [](const Region& one, const Region& other) {
         return one.span.begin != other.span.begin ? one.span.begin < other.span.begin
                                                   : one.span.end > other.span.end;
@@ -220,13 +249,84 @@ std::optional<ArrayRef> Walker::instance_state(const GenericSignature& signature
     return state;
 }
 
+namespace {
+
+// Whether there is nothing to list: an error has been reported, so nothing is printed, or no use of
+// a generic was recorded.
+[[nodiscard]] bool nothing_to_list(const Context& context) {
+    return !context.reports.empty() ||
+           std::ranges::all_of(context.result.modules, [](const ModuleTypes& tables) {
+               return tables.generic_uses.empty() && tables.generic_types.empty();
+           });
+}
+
+// Puts the uses of a module in the innermost generic region that holds them, or among the roots
+// where no region does.
+void place_uses(const Context& context, ModuleId module, std::vector<Located>& roots,
+                std::map<SymbolId, RegionUses>& inside) {
+    const std::vector<Located> uses = uses_of(context, module);
+    if (uses.empty()) {
+        return;
+    }
+    const std::vector<Region> regions = regions_of(context, module);
+    std::vector<const Region*> open;  // the regions that hold the use, the innermost last
+    std::size_t next = 0;
+    for (const Located& use : uses) {
+        for (; next < regions.size() && regions[next].span.begin <= use.span.begin; ++next) {
+            while (!open.empty() && open.back()->span.end <= regions[next].span.begin) {
+                open.pop_back();
+            }
+            open.push_back(&regions[next]);
+        }
+        while (!open.empty() && open.back()->span.end <= use.span.begin) {
+            open.pop_back();
+        }
+        if (open.empty()) {
+            roots.push_back(use);
+        } else {
+            inside[open.back()->symbol].uses.push_back(use);
+        }
+    }
+}
+
+// The instances reached so far, by declaration and arguments, and whether the limit has been said.
+struct Reached {
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> keys;
+    bool limited{};
+};
+
+// Adds the instance that a use reaches, if there is one and it is new. Past the limit, the use that
+// would add another says so, once.
+void reach_instance(Context& context, Reached& reached, const Located& at,
+                    const std::optional<Instance>& found) {
+    if (!found) {
+        return;
+    }
+    const std::tuple key{found->declaration.index, found->type_arguments.index,
+                         found->arguments.index};
+    if (reached.keys.contains(key)) {
+        return;
+    }
+    std::vector<Instance>& instances = context.result.instances;
+    if (instances.size() >= kMaxInstances) {
+        if (!reached.limited) {
+            reached.limited = true;
+            report(context, at.module, kInstanceLimit, at.span,
+                   std::format("more than {} generic instances are reached: this use would add "
+                               "another, which this compiler does not list",
+                               kMaxInstances));
+        }
+        return;
+    }
+    reached.keys.insert(key);
+    instances.push_back(*found);
+}
+
+}  // namespace
+
 void Walker::list_instances() {
     Context& context = context_;
-    // An error has been reported: nothing is printed, so nothing is listed.
-    if (!context.reports.empty() ||
-        std::ranges::all_of(context.result.modules, [](const ModuleTypes& tables) {
-            return tables.generic_uses.empty() && tables.generic_types.empty();
-        })) {
+    if (nothing_to_list(context)) {
         return;
     }
     // The uses outside every generic region are the roots; the others stand in the innermost
@@ -235,67 +335,20 @@ void Walker::list_instances() {
     std::map<SymbolId, RegionUses> inside;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
-        const ModuleId module{.index = index};
-        const std::vector<Located> uses = uses_of(context, module);
-        if (uses.empty()) {
-            continue;
-        }
-        const std::vector<Region> regions = regions_of(context, module);
-        std::vector<const Region*> open;  // the regions that hold the use, the innermost last
-        std::size_t next = 0;
-        for (const Located& use : uses) {
-            for (; next < regions.size() && regions[next].span.begin <= use.span.begin; ++next) {
-                while (!open.empty() && open.back()->span.end <= regions[next].span.begin) {
-                    open.pop_back();
-                }
-                open.push_back(&regions[next]);
-            }
-            while (!open.empty() && open.back()->span.end <= use.span.begin) {
-                open.pop_back();
-            }
-            if (open.empty()) {
-                roots.push_back(use);
-            } else {
-                inside[open.back()->symbol].uses.push_back(use);
-            }
-        }
+        place_uses(context, ModuleId{.index = index}, roots, inside);
     }
 
     TypeTable& types = type_table();
-    std::vector<Instance>& instances = context.result.instances;
-    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> reached;
-    bool limited = false;
-    const auto reach = [&](const Located& at, const GenericUse& use) {
-        const std::optional<Instance> found = instance_of(use);
-        if (!found) {
-            return;
-        }
-        const std::tuple key{found->declaration.index, found->type_arguments.index,
-                             found->arguments.index};
-        if (reached.contains(key)) {
-            return;
-        }
-        if (instances.size() >= kMaxInstances) {
-            if (!limited) {
-                limited = true;
-                detail::report(context, at.module, kInstanceLimit, at.span,
-                               std::format("more than {} generic instances are reached: this use "
-                                           "would add another, which this compiler does not list",
-                                           kMaxInstances));
-            }
-            return;
-        }
-        reached.insert(key);
-        instances.push_back(*found);
-    };
-
+    const std::vector<Instance>& instances = context.result.instances;
+    Reached reached;
     for (const Located& root : roots) {
-        reach(root, root.use);
+        reach_instance(context, reached, root, instance_of(root.use));
     }
     // First in, first out: an instance gives the instances that its own uses reach, and those are
     // reached after the ones that are already waiting.
-    for (std::size_t next = 0; next < instances.size(); ++next) {
-        const Instance instance = instances[next];  // the vector grows below
+    std::size_t next = 0;
+    while (next < instances.size()) {
+        const Instance instance = instances[next++];  // the vector grows below
         const auto region = inside.find(instance.declaration);
         const auto signature =
             region != inside.end() ? generic_signature(instance.declaration) : std::nullopt;
@@ -314,9 +367,10 @@ void Walker::list_instances() {
         region->second.expanded = true;
         for (const Located& at : region->second.uses) {
             if (first || at.varies) {
-                reach(at, GenericUse{.declaration = at.use.declaration,
+                const GenericUse use{.declaration = at.use.declaration,
                                      .type_arguments = inside_instance(at.use.type_arguments),
-                                     .arguments = inside_instance(at.use.arguments)});
+                                     .arguments = inside_instance(at.use.arguments)};
+                reach_instance(context, reached, at, instance_of(use));
             }
         }
     }
@@ -372,7 +426,7 @@ std::string render_instances(const Analysis& analysis, const names::Resolution& 
     }
     // Sorted by text; instances whose lines are equal stay in the order they were reached.
     std::vector<std::size_t> order(lines.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::ranges::iota(order, std::size_t{0});
     std::ranges::stable_sort(order, {},
                              [&lines](std::size_t at) { return std::string_view{lines[at]}; });
     std::string text;

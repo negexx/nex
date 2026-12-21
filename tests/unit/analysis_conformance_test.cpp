@@ -5,7 +5,6 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis_fixture.hpp"
-#include "frontend/syntax.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
@@ -14,10 +13,12 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -112,7 +113,7 @@ struct SignatureRow {
 }
 
 TEST(AnalysisConformance, EachPartOfTheSignatureIsCompared) {
-    constexpr std::array rows{
+    constexpr std::array kRows{
         SignatureRow{.interface = "fn m()", .method = "edit fn m() {}", .conforms = false},
         SignatureRow{.interface = "fn m()", .method = "take fn m() {}", .conforms = false},
         SignatureRow{.interface = "fn m()", .method = "static fn m() {}", .conforms = false},
@@ -166,7 +167,7 @@ TEST(AnalysisConformance, EachPartOfTheSignatureIsCompared) {
                      .method = "fn m<A, B>(take a: A, take b: B) -> B { return b }",
                      .conforms = true},
     };
-    for (const SignatureRow& row : rows) {
+    for (const SignatureRow& row : kRows) {
         SCOPED_TRACE(std::string{row.interface} + " / " + std::string{row.method});
         EXPECT_EQ(signature_errors(row), row.conforms
                                              ? std::vector<Reported>{}
@@ -293,6 +294,7 @@ TEST(AnalysisConformance, ARepeatAcrossModulesDoesNotDependOnTheOrderGiven) {
          {std::array<std::size_t, 3>{0, 1, 2}, std::array<std::size_t, 3>{2, 1, 0},
           std::array<std::size_t, 3>{1, 0, 2}}) {
         std::vector<names_fixture::Module> given;
+        given.reserve(order.size());
         for (const std::size_t at : order) {
             given.push_back(modules[at]);
         }
@@ -369,35 +371,41 @@ TEST(AnalysisConformance, PrivacyIsJudgedFromTheDeclaringModule) {
 // What conforms() and implementation() answer, on the declarations of a package.
 class ConformanceQueries : public ::testing::Test {
 protected:
+    ConformanceQueries()
+        : checked_(names_fixture::check_one("import std.fs.{File, IoError}\n"
+                                            "interface Closable {\n"
+                                            "    take fn close() throws(IoError)\n"
+                                            "}\n"
+                                            "interface I {\n"
+                                            "    fn a() -> u8\n"
+                                            "}\n"
+                                            "struct P: I {\n"
+                                            "    fn a() -> u8 { return 0 }\n"
+                                            "}\n"
+                                            "struct Q {\n"
+                                            "    fn a() -> u16 { return 0 }\n"
+                                            "}\n"
+                                            "struct R: I {}\n"
+                                            "struct Box<T> { v: T }\n"
+                                            "impl I for Box<u8> {\n"
+                                            "    fn a() -> u8 { return 1 }\n"
+                                            "}\n"
+                                            "impl Closable for File {}\n"
+                                            "fn f<U: I>(take x: U) {}\n")),
+          context_(make_context(checked_.map, checked_.package, checked_.resolution, {})) {}
+
     void SetUp() override {
-        checked_.emplace(names_fixture::check_one("import std.fs.{File, IoError}\n"
-                                                  "interface Closable {\n"
-                                                  "    take fn close() throws(IoError)\n"
-                                                  "}\n"
-                                                  "interface I {\n"
-                                                  "    fn a() -> u8\n"
-                                                  "}\n"
-                                                  "struct P: I {\n"
-                                                  "    fn a() -> u8 { return 0 }\n"
-                                                  "}\n"
-                                                  "struct Q {\n"
-                                                  "    fn a() -> u16 { return 0 }\n"
-                                                  "}\n"
-                                                  "struct R: I {}\n"
-                                                  "struct Box<T> { v: T }\n"
-                                                  "impl I for Box<u8> {\n"
-                                                  "    fn a() -> u8 { return 1 }\n"
-                                                  "}\n"
-                                                  "impl Closable for File {}\n"
-                                                  "fn f<U: I>(take x: U) {}\n"));
-        ASSERT_EQ(names_fixture::reported(*checked_), std::vector<Reported>{});
-        context_.emplace(make_context(checked_->map, checked_->package, checked_->resolution, {}));
-        declare_types(*context_);
+        ASSERT_EQ(names_fixture::reported(checked_), std::vector<Reported>{});
+        declare_types(context_);
     }
 
+    [[nodiscard]] const names_fixture::Checked& checked() const { return checked_; }
+
+    [[nodiscard]] Context& context() { return context_; }
+
     [[nodiscard]] std::optional<SymbolId> named(std::string_view name) {
-        for (std::uint32_t index = 0; index < checked_->resolution.symbols.size(); ++index) {
-            const nex::names::Symbol& each = checked_->resolution.symbols[index];
+        for (std::uint32_t index = 0; index < checked().resolution.symbols.size(); ++index) {
+            const nex::names::Symbol& each = checked().resolution.symbols[index];
             if (each.name == name && each.module &&
                 (each.kind == SymbolKind::struct_type || each.kind == SymbolKind::interface ||
                  each.kind == SymbolKind::generic_param)) {
@@ -409,11 +417,11 @@ protected:
 
     [[nodiscard]] TypeRef type_of(std::string_view name) {
         const std::optional<SymbolId> found = named(name);
-        return found ? declared_type(*context_, *found).value_or(TypeRef{}) : TypeRef{};
+        return found ? declared_type(context(), *found).value_or(TypeRef{}) : TypeRef{};
     }
 
     [[nodiscard]] TypeRef instance(std::string_view name, TypeKind argument) {
-        auto& types = context_->result.types;
+        auto& types = context().result.types;
         const std::array arguments{types.of(argument)};
         return types.intern(TypeData{.kind = TypeKind::structure,
                                      .arguments = types.list(arguments),
@@ -421,68 +429,72 @@ protected:
                                      .symbol = named(name)});
     }
 
-    std::optional<names_fixture::Checked> checked_;
-    std::optional<Context> context_;
+private:
+    names_fixture::Checked checked_;
+    Context context_;
 };
 
 TEST_F(ConformanceQueries, ADeclaredTypeConforms) {
     const SymbolId interface = named("I").value_or(SymbolId{});
-    EXPECT_TRUE(conforms(*context_, type_of("P"), interface));
-    EXPECT_FALSE(conforms(*context_, type_of("Q"), interface));
+    EXPECT_TRUE(conforms(context(), type_of("P"), interface));
+    EXPECT_FALSE(conforms(context(), type_of("Q"), interface));
     // A conformance whose method is missing (NX0603) still counts.
-    EXPECT_TRUE(conforms(*context_, type_of("R"), interface));
+    EXPECT_TRUE(conforms(context(), type_of("R"), interface));
     // A broken conformance would still count; a matching method alone is no declaration.
-    EXPECT_FALSE(conforms(*context_, context_->result.types.of(TypeKind::u8), interface));
+    EXPECT_FALSE(conforms(context(), context().result.types.of(TypeKind::u8), interface));
     // An impl for one instance holds for that instance only.
-    EXPECT_TRUE(conforms(*context_, instance("Box", TypeKind::u8), interface));
-    EXPECT_FALSE(conforms(*context_, instance("Box", TypeKind::u16), interface));
-    EXPECT_FALSE(conforms(*context_, type_of("Box"), interface));
+    EXPECT_TRUE(conforms(context(), instance("Box", TypeKind::u8), interface));
+    EXPECT_FALSE(conforms(context(), instance("Box", TypeKind::u16), interface));
+    EXPECT_FALSE(conforms(context(), type_of("Box"), interface));
     // A built-in type declares by an impl for that type.
-    EXPECT_TRUE(conforms(*context_, context_->result.types.of(TypeKind::file),
+    EXPECT_TRUE(conforms(context(), context().result.types.of(TypeKind::file),
                          named("Closable").value_or(SymbolId{})));
-    EXPECT_FALSE(conforms(*context_, context_->result.types.of(TypeKind::file), interface));
+    EXPECT_FALSE(conforms(context(), context().result.types.of(TypeKind::file), interface));
 }
 
 TEST_F(ConformanceQueries, AParameterConformsByItsConstraints) {
     const SymbolId interface = named("I").value_or(SymbolId{});
-    auto& types = context_->result.types;
+    auto& types = context().result.types;
     const TypeRef parameter = types.intern(TypeData{
         .kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = named("U")});
-    EXPECT_TRUE(conforms(*context_, parameter, interface));
-    EXPECT_FALSE(conforms(*context_, parameter, named("Closable").value_or(SymbolId{})));
+    EXPECT_TRUE(conforms(context(), parameter, interface));
+    EXPECT_FALSE(conforms(context(), parameter, named("Closable").value_or(SymbolId{})));
 }
 
 TEST_F(ConformanceQueries, TheImplementationIsTheMethodThatMatches) {
     const SymbolId interface = named("I").value_or(SymbolId{});
-    const std::vector<SymbolId> methods = context_->queries.interface_methods(interface);
+    const std::vector<SymbolId> methods = context().queries.interface_methods(interface);
     ASSERT_EQ(methods.size(), 1U);
     const std::optional<nex::analysis::Target> own =
-        implementation(*context_, type_of("P"), methods[0]);
+        implementation(context(), type_of("P"), methods[0]);
     ASSERT_TRUE(own.has_value());
     EXPECT_EQ(own->kind, TargetKind::method);
     ASSERT_TRUE(own->symbol.has_value());
-    EXPECT_EQ(nex::names::symbol(checked_->resolution, *own->symbol).name, "a");
+    EXPECT_EQ(nex::names::symbol(checked().resolution, *own->symbol).name, "a");
     // Found again, the same answer.
-    EXPECT_EQ(implementation(*context_, type_of("P"), methods[0])->symbol, own->symbol);
+    const std::optional<nex::analysis::Target> again =
+        implementation(context(), type_of("P"), methods[0]);
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(again->symbol, own->symbol);
     // A method with another result is none, and so is a type with none.
-    EXPECT_FALSE(implementation(*context_, type_of("Q"), methods[0]).has_value());
+    EXPECT_FALSE(implementation(context(), type_of("Q"), methods[0]).has_value());
     EXPECT_FALSE(
-        implementation(*context_, context_->result.types.of(TypeKind::u8), methods[0]).has_value());
+        implementation(context(), context().result.types.of(TypeKind::u8), methods[0]).has_value());
     // The one of an impl for an instance is found on that instance.
     const std::optional<nex::analysis::Target> exact =
-        implementation(*context_, instance("Box", TypeKind::u8), methods[0]);
+        implementation(context(), instance("Box", TypeKind::u8), methods[0]);
     ASSERT_TRUE(exact.has_value());
     EXPECT_EQ(exact->kind, TargetKind::method);
     EXPECT_NE(exact->symbol, own->symbol);
-    EXPECT_FALSE(implementation(*context_, instance("Box", TypeKind::u16), methods[0]).has_value());
+    EXPECT_FALSE(implementation(context(), instance("Box", TypeKind::u16), methods[0]).has_value());
 }
 
 TEST_F(ConformanceQueries, ABuiltInMemberImplementsAMethod) {
     const std::vector<SymbolId> methods =
-        context_->queries.interface_methods(named("Closable").value_or(SymbolId{}));
+        context().queries.interface_methods(named("Closable").value_or(SymbolId{}));
     ASSERT_EQ(methods.size(), 1U);
     const std::optional<nex::analysis::Target> close =
-        implementation(*context_, context_->result.types.of(TypeKind::file), methods[0]);
+        implementation(context(), context().result.types.of(TypeKind::file), methods[0]);
     ASSERT_TRUE(close.has_value());
     EXPECT_EQ(close->kind, TargetKind::builtin_member);
     EXPECT_EQ(close->builtin_member, "close");
