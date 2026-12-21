@@ -91,6 +91,10 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .mistyped_lengths = {},
                     .failed_length = {},
                     .said_cycles = {}};
+    // Who reads the finished tables cannot intern, and may have to name a type that they leave
+    // open, or that of a length, which a range with no bound has nowhere else.
+    static_cast<void>(context.result.types.of(TypeKind::handed_off));
+    static_cast<void>(context.result.types.of(TypeKind::usize));
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());
     for (const names::ParsedModule& parsed : package.modules) {
@@ -139,6 +143,8 @@ Analysis finish(Context context) {
     std::ranges::stable_sort(context.result.handoffs, {}, [](const Handoff& handoff) noexcept {
         return std::tuple{handoff.module, handoff.at.begin};
     });
+    context.result.unreached_arms = std::move(context.unreached_arms);
+    context.result.declared = std::move(context.declared.symbols);
     return std::move(context.result);
 }
 

@@ -21,7 +21,7 @@ The order follows the [cppreference language index](https://cppreference.com/cpp
 | [Definitions and uniqueness](#definitions-and-uniqueness) | The Nex counterpart to the one-definition rule |
 | [Name lookup](#name-lookup) | Modules, methods and receiver permissions |
 | [Qualified](#qualified-lookup) · [Unqualified](#unqualified-lookup) · [Argument-dependent lookup](#argument-dependent-lookup) | How the compiler chooses a declaration |
-| [As-if rule](#as-if-rule) | Observable behavior, evaluation order and optimization |
+| [As-if rule](#as-if-rule) · [Evaluation order](#evaluation-order) | Observable behavior, evaluation order and optimization |
 | [Undefined behavior](#undefined-behavior) | Rejection, recoverable failure, traps and foreign obligations |
 | [Memory](#memory) · [Multithreading](#multithreading) | Allocation, aliasing and thread transfer |
 | [Character sets and encodings](#character-sets-and-encodings) | UTF-8, bytes and source locations |
@@ -102,7 +102,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 | `.get` · `.missing_length` | Enum case inferred from a known expected type |
 | `->` · `=>` | Function result type, match arm or proposed expression body |
 | `<T>` · `T: A + B` | Type arguments and intersection of constraints |
-| `=` · `+=` · `-=` | Initialization or assignment and compound update |
+| `=` · `+=` · `-=` · `*=` · `/=` · `%=` | Initialization or assignment and compound update |
 | `+ - * / %` · `== != < <= > >=` | Arithmetic and comparison |
 | `!` · `&&` · two vertical bars | Boolean negation, short-circuit conjunction and disjunction |
 | `..` · `^1` | Half-open range or slice and proposed from-end indexing |
@@ -315,6 +315,63 @@ send(connect()?, read_message()?)?
 Evaluate arguments and field initializers from left to right. If `connect` fails, skip `read_message`. If the second call fails, release the acquired connection before propagating. Enter `send` only when both operands succeed. Boolean conjunction and disjunction short-circuit.
 
 A bounds check may disappear after a proof of safety. Constructing a fresh packet into its result storage avoids a separate temporary. Returning a named packet can still require relocation. Verify physical costs in generated code.
+
+### Evaluation order
+
+**Draft.** These rules fix what an accepted program may observe: which calls run, in what order, and which trap or failure comes first. A part of an expression that is evaluated is evaluated once.
+
+| Form | Order |
+|---|---|
+| Call | The receiver, then the arguments from left to right, each one completely before the next. The call starts after the last one. A `take` argument moves its binding when it is evaluated, not when the call starts |
+| Case and array literal | The payload values or elements from left to right. A spread is evaluated in its place among the elements |
+| Struct literal | The fields written, in the order written, then the defaults of the omitted fields in the order the struct declares them |
+| Binary operator | The left operand, then the right operand, then the operation. `&&` and the other short-circuit operator evaluate the right operand only when the left one does not decide the result |
+| Index `v[i]` | `v`, then `i`, then the bounds check, then the element |
+| Range `v[a..b]` | `v`, then `a`, then `b`, then the range check. A from-end bound is counted from the length of `v` after both bounds are evaluated |
+| `match` | The scrutinee, once. The arms are tried in the order written, and only the first one that matches runs |
+| `?` and `catch` | The operand first. On `.err`, `?` leaves at once and nothing after it is evaluated, and `catch` evaluates its fallback or block, only then |
+| `if` | The condition, then one branch. The condition of an `else if` is evaluated only when the ones before it are false |
+| `for i in a..b` | `a`, then `b`, once each, before the first pass |
+
+An operand whose value is copied or moved takes that value when it is evaluated. A later part of the same expression that changes the binding does not change it. Parentheses add no evaluation step. The base of an index or a range is lent, not copied: the element is read, or the view formed, after the index or bounds are evaluated.
+
+The order of an assignment depends on its target.
+
+- A target with an index in it, as in `p[i] = v`, `g[i][j] = v` or `g[i].a = v`: the base, then each index with its bounds check from the left, then the right side, then the write. An index out of range therefore traps before the right side runs.
+- A target with no index, as in `x = v` or `s.a = v`: the right side, then the target. In `make().a = next()`, `next` runs before `make`.
+- A compound assignment, `+=`, `-=`, `*=`, `/=` or `%=`: the target with its checks, then its current value, then the right side, then the operation and the write.
+
+A read of an element or a range lends its base from before the first index or bound until the element or view exists. A write to an element lends its base to edit from before the index is evaluated until the element is written. The base may still be read in that span, as in `p[0] = p[1]`. An index or a right side that edits the base is rejected (NX0204), and one that moves it is rejected (NX0203). No compiler checks these two rules yet.
+
+**Not settled.** A spread lends its source to the literal. No rule says yet what `[..a, change(a)]` holds, so a program must not depend on it. An index or a bound that edits or moves the base of a read, as in `a[grow(a)]` where `grow` edits `a`, has no rule yet either.
+
+```nex
+fn bump(edit x: u8) -> u8 {
+    x = 10
+    return 1
+}
+
+fn order(edit p: Buffer<u8>) -> u8 {
+    var x: u8 = 1
+    let sum = x + bump(x)        // 2: the left operand is read before the call
+    x = 1
+    x += bump(x)                 // x is 2: the current value is read before the right side
+    p[0] = p[1]                  // accepted: p may be read while it is lent to the write
+    p[p.len - 1] = sum
+    return x
+}
+```
+
+```text
+fn clear_and_byte(edit packet: Buffer<u8>) -> u8 {
+    packet.clear()
+    return 0
+}
+
+fn store_first(edit p: Buffer<u8>) {
+    p[0] = clear_and_byte(p)     // rejected (NX0204): the right side edits p while p is lent to the write
+}
+```
 
 ## Undefined behavior
 
@@ -847,12 +904,12 @@ fn dup(take packet: Buffer<u8>) {
 | The right side of an assignment | `slot = packet`, `holder.buf = packet` |
 | The operand of `return` or `throw`, and the expression of an expression body | `return packet`, `throw failure`, `fn take_it(take packet: Buffer<u8>) -> Buffer<u8> => packet` |
 | The operand of `?`, the operand of an explicit discard `_ =`, and the operand and the fallback of `catch`, when it is a bare binding | `r?`, `_ = r`, `r catch fallback` |
-| The value expression of a `match` arm, and a parenthesized expression, when it is a bare binding | `.some(_) => packet`, `(packet)` |
+| The value expression of a `match` arm, when it is a bare binding | `.some(_) => packet` |
 | A field initializer of a struct literal, an element of an array literal, or the payload of a case | `Holder { buf: packet }`, `[packet]`, `.some(packet)` |
 
 Any other mention of a binding is a use that does not move it. Passing it to a `read` or `edit` parameter, reading `packet.len`, indexing and forming a view are such uses.
 
-**Draft.** Every expression value is produced into a new owner, such as a binding, an argument, an operand or a field, or it is discarded with `_ =`. So a transfer site stays a transfer site when its expression is the value of a larger one. The value expression of a `match` arm, a parenthesized expression, and the operand and fallback of `catch` pass their position through. A bare non-`Copy` binding in one of them moves exactly when the enclosing expression's value is used, which is always. In `let kept = match flag { .some(_) => a, .none => b }`, `a` moves when the first arm is taken and `b` moves when the second is. An arm that is not taken moves nothing. After the `match`, a binding is moved if any arm moved it (see [moves across branches](#moves-across-branches)). The scrutinee is not a transfer site, because its patterns bind only `Copy` payloads, so nothing moves out of it. No other position holds a value. A block arm yields no value in the first version, since its type is `void` (see [exhaustive match](#exhaustive-match)), and a bare name that is a statement of a block is NX0103, so a block has no tail value that could move a binding. `if` is a statement and has no value form. The operators of the first version apply to scalars only, so an operand never moves a non-`Copy` value.
+**Draft.** Every expression value is produced into a new owner, such as a binding, an argument, an operand or a field, or it is discarded with `_ =`. So a transfer site stays a transfer site when its expression is the value of a larger one. The value expression of a `match` arm, and the operand and fallback of `catch`, pass their position through. A bare non-`Copy` binding in one of them moves when the enclosing expression's value is taken by a transfer site. Parentheses are transparent to ownership, access modes and place identity: `(e)` means what `e` means in every position, so adding or removing redundant parentheses never changes a program. `peek((packet))`, `(packet).len`, `(packet)[1..]`, `match (packet)`, `fill((w))` and `return (packet)` with a `View<u8>` result do what the same forms without parentheses do and move nothing, and `let c = (packet)` moves because `let` is a transfer site. In `let kept = match flag { .some(_) => a, .none => b }`, `a` moves when the first arm is taken and `b` moves when the second is. An arm that is not taken moves nothing. After the `match`, a binding is moved if any arm moved it (see [moves across branches](#moves-across-branches)). The scrutinee is not a transfer site, because its patterns bind only `Copy` payloads, so nothing moves out of it. No other position holds a value. A block arm yields no value in the first version, since its type is `void` (see [exhaustive match](#exhaustive-match)), and a bare name that is a statement of a block is NX0103, so a block has no tail value that could move a binding. `if` is a statement and has no value form. The operators of the first version apply to scalars only, so an operand never moves a non-`Copy` value.
 
 **Draft.** Arguments are evaluated left to right, and the receiver comes first. A `take` argument moves its binding when that argument is evaluated, not when the call starts. A later argument of the same call that mentions the binding is therefore a use after move (NX0203), reported at that later argument. A `Copy` value that an earlier argument read out of the binding, as in `sized(packet.len, packet)`, is not affected. [Edit exclusivity](#edit-exclusivity) gives the other argument combinations.
 
@@ -1265,7 +1322,7 @@ fn split(take pair: Pair) -> Buffer<u8> {
 
 These conversions are the only implicit conversions between an owning type and a view type. **Draft.** A `ViewMut<T>` does not convert to `View<T>`, and a `take` parameter of a view type gets no conversion. Both are rejected (NX0401). A binding of type `ViewMut<T>` is not an owner here. Passing it for an `edit` parameter of type `ViewMut<T>` is the reborrow described in [implicit transfer sites](#implicit-transfer-sites), and returning an `edit` parameter of type `ViewMut<T>` is NX0211 (see [returning a ViewMut](#returning-a-viewmut)). Bounds are `usize`. A subview of a subview has the origin of the first view, not the intermediate view, so a subview keeps the owner borrowed after the view it was cut from is dead. The range forms check `a <= b <= len` when they run (see [traps](#traps-and-runtime-failure)). A view formed through a field or element path, as in `pair.first[..2]` or `let v: View<u8> = pair.first`, has the root binding `pair` as its owner. **Draft.** A range of a `ViewMut<T>` has type `ViewMut<T>`. The other rules of range slicing a `ViewMut<T>` are not specified in the first version, and the corpus does not use it.
 
-**Draft.** The table shows the annotated forms. The implicit conversion of an owner or a static array literal to a view happens only for an argument of a `read` `View<T>` or `edit` `ViewMut<T>` parameter, at a returned value, and at the initializer of a `let` or `var`, annotated or not. Parentheses, `match` arms and `catch` fallbacks pass the place through. Without an annotation the success value of a `catch` gives the type of the binding, and in a `match` the first arm with a type of its own gives it. A numeric literal, `[]`, an array of numeric literals, a `.case` shorthand, `Option.none`, `Result.ok` and `Result.err` have none. The fallback and the other arms can then form a view, from an owner or from [static data](#static-data), as in `let v = parse(input) catch owner`. An assignment, `_ =`, a `take` parameter, a field, a payload, an array element and a `const` do not convert: an owner or an array literal there keeps its own type, and is rejected (NX0401) where a view is expected. The range forms and the calls that return a view give one in any expression, though not in a `const` initializer, where they are not constant (NX0701).
+**Draft.** The table shows the annotated forms. The implicit conversion of an owner or a static array literal to a view happens only for an argument of a `read` `View<T>` or `edit` `ViewMut<T>` parameter, at a returned value, and at the initializer of a `let` or `var`, annotated or not. Parentheses are transparent (see [implicit transfer sites](#implicit-transfer-sites)), and `match` arms and `catch` fallbacks pass the place through. Without an annotation the success value of a `catch` gives the type of the binding, and in a `match` the first arm with a type of its own gives it. A numeric literal, `[]`, an array of numeric literals, a `.case` shorthand, `Option.none`, `Result.ok` and `Result.err` have none. The fallback and the other arms can then form a view, from an owner or from [static data](#static-data), as in `let v = parse(input) catch owner`. An assignment, `_ =`, a `take` parameter, a field, a payload, an array element and a `const` do not convert: an owner or an array literal there keeps its own type, and is rejected (NX0401) where a view is expected. The range forms and the calls that return a view give one in any expression, though not in a `const` initializer, where they are not constant (NX0701).
 
 ```nex
 fn demo(input: View<u8>, edit packet: Buffer<u8>) -> usize {
@@ -1301,7 +1358,7 @@ fn demo(packet: Buffer<u8>) {
 
 - Forming a `ViewMut` from an owner at the `return`, as in `return packet` where `packet` is an `edit` parameter of type `Buffer<u8>`, is the conversion in [forming a view](#forming-a-view). It is accepted where rule 4 allows the result type.
 - A local `let` or `var` binding of type `ViewMut<T>` that was formed from an owner, such as `let w: ViewMut<u8> = packet`, holds its own exclusive view. Returning it moves that view, and it is accepted where rule 4 allows the result type.
-- A bare binding that is an `edit` parameter of type `ViewMut<T>` holds the view that the caller lent. Returning it is NX0211, reported at the transfer site, which for this form is the `return` (see [implicit transfer sites](#implicit-transfer-sites)). The other transfer sites of that table reject it by the same move rule: `=> w`, `(w)`, `.some(w)`, a `let` and an assignment. So `let w2: ViewMut<u8> = w` from an `edit` `ViewMut` parameter `w` is NX0211 at the `let`, which closes the route round the `return` rule.
+- A bare binding that is an `edit` parameter of type `ViewMut<T>` holds the view that the caller lent. Returning it is NX0211, reported at the transfer site, which for this form is the `return` (see [implicit transfer sites](#implicit-transfer-sites)). The other transfer sites of that table reject it by the same move rule: `=> w`, `.some(w)`, a `let` and an assignment. So `let w2: ViewMut<u8> = w` from an `edit` `ViewMut` parameter `w` is NX0211 at the `let`, which closes the route round the `return` rule.
 
 A `take` parameter of type `ViewMut<T>` is not an edit origin, so returning it as the result is NX0206 at the header when no `edit` parameter is eligible (rule 4 and [ADR 0006](../decisions/0006-origin-clause.md)). When another `edit` parameter is eligible, the header passes with that origin, and `return w` is NX0202 at the `return`, because the origin of `w` is a local. A returned reborrow of a `ViewMut` parameter is not defined in this version. So a caller never holds two usable exclusive views of one owner. A subview of a `ViewMut`, as in `return w[1..]`, is outside this ruling, because [range slicing of a `ViewMut<T>` is not specified](#forming-a-view) in the first version.
 

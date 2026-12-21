@@ -151,6 +151,13 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
     return text;
 }
 
+// The line of an expression of the first module.
+[[nodiscard]] std::uint64_t line_of(const Typed& typed, std::uint32_t expr) {
+    const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
+    const nex::Span at = tree.span(tree.expr(nex::ExprId{.index = expr}).span);
+    return typed.checked.map.locate(at.file, at.begin).value_or(nex::LineColumn{}).line;
+}
+
 // One arm for each of the cases c0, c1 and so on.
 [[nodiscard]] std::string arms(std::size_t count) {
     std::string text;
@@ -735,6 +742,22 @@ TEST(AnalysisMatch, AWildcardCoversAWidePayloadAtOnce) {
                                       "    _ = match x {{ .full({}) => 1, .empty => 0 }}\n}}\n",
                                       types, wildcards)),
               std::vector<Reported>{});
+}
+
+TEST(AnalysisMatch, TheUnreachedArmsAreInTheAnalysis) {
+    const Typed typed = checked_main("enum E { a, b }\n"
+                                     "fn f(e: E) -> u8 {\n"
+                                     "    return match e {\n"
+                                     "        _ => 1,\n"
+                                     "        .a => 2,\n"
+                                     "    }\n"
+                                     "}\n");
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    ASSERT_EQ(typed.analysis.unreached_arms.size(), 1U);
+    const auto [module, body] = *typed.analysis.unreached_arms.begin();
+    EXPECT_EQ(module, 0U);
+    // The body of `.a => 2` is the literal 2, on line 5.
+    EXPECT_EQ(line_of(typed, body), 5U);
 }
 
 }  // namespace

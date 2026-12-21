@@ -77,6 +77,34 @@ nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cp
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).
 nex_add_analysis_test(analysis_match_test analysis_match_test.cpp)
+# The control-flow graph: its data model, guard facts, consumption and reachability.
+nex_add_analysis_test(flow_graph_test flow_graph_test.cpp)
+# The text of a control-flow graph, byte for byte.
+nex_add_analysis_test(flow_print_test flow_print_test.cpp)
+# The verifier and its dominator tree. A walk that recursed over its long chains would leave the
+# stack, and a quadratic one would run past the timeout.
+add_executable(flow_verify_test flow_verify_test.cpp)
+target_link_libraries(flow_verify_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(flow_verify_test PROPERTIES TIMEOUT 60)
+# Access modes and the graph builder. Patching each exit with every hoisted item again would run
+# past the timeout.
+add_executable(flow_builder_test flow_builder_test.cpp)
+target_link_libraries(flow_builder_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(flow_builder_test PROPERTIES TIMEOUT 60)
+# The lowering of straight-line bodies: golden graphs from source texts, each verified.
+nex_add_analysis_test(flow_lower_test flow_lower_test.cpp)
+# The lowering of conditions, if, for and code that cannot run: golden graphs and path traces.
+nex_add_analysis_test(flow_control_test flow_control_test.cpp)
+# The lowering of struct, array and case literals, field defaults and views of static data.
+nex_add_analysis_test(flow_aggregate_test flow_aggregate_test.cpp)
+# The lowering of indexing, ranges and assignment.
+nex_add_analysis_test(flow_index_test flow_index_test.cpp)
+# The lowering of match, ?, catch, throw and test blocks.
+nex_add_analysis_test(flow_handling_test flow_handling_test.cpp)
+# The graphs of every accepted program, of the corpus and of accepted_programs.hpp. It links nex_cli
+# for the package loader.
+nex_add_analysis_test(flow_closure_test flow_closure_test.cpp)
+target_link_libraries(flow_closure_test PRIVATE nex_cli nex_syntax_test_support)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
@@ -99,6 +127,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     set(nex_scaling_timeout 180)
 endif()
 gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
+# Lowering, verifying and printing at a large size, with the same limit.
+add_executable(flow_scaling_test flow_scaling_test.cpp)
+target_link_libraries(flow_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(flow_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
 # Required constants and compile-time assertions (slice 5, task 12). The tests of large inputs,
 # chains of up to 100,000 constants among them, are slow and the rest run in the quick preset.
 string(CONCAT nex_slow_constants
