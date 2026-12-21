@@ -324,8 +324,8 @@ TEST(AnalysisGenerics, AnUnfixedParameterIsNX0405) {
               (std::vector<Reported>{{"NX0405", "main", 3}}));
 }
 
-// A conformance is checked (slice 6): a method that differs or is missing is NX0603 at the name of
-// the interface.
+// A conformance is checked: a method that differs or is missing is NX0603 at the name of the
+// interface.
 TEST(AnalysisGenerics, ConformancesAreChecked) {
     const auto codes = [](std::string text) {
         const Typed typed = type_check({{.path = "main", .text = std::move(text)}});
@@ -469,7 +469,7 @@ TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
                                          "}\n"),
               (std::vector<Reported>{{"NX0401", "main", 4}}));
     // A parameter that is bound to a view is not written as one, so an owner forms none there (a
-    // view type argument is NX0602, which slice 6 checks).
+    // view type argument is NX0602).
     EXPECT_EQ(type_errors("fn both<T>(a: T, b: T) {}\n"
                           "fn f(v: View<u8>, a: [u8; 4], w: [u16; 4]) {\n"
                           "    both(v, a)\n"

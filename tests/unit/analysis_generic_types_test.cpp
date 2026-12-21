@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -693,7 +694,13 @@ constexpr std::string_view kSolved{
     "fn rs<T>() -> Result<T, E> { return rs() }\n"
     "fn rt<T>() -> Result<T, Err1> { return rt() }\n"
     "fn rb<T, U>() -> Result<T, Box<U>> { return rb() }\n"
-    "fn rf<T, F>(take f: F) -> Result<T, F> { return rf(f) }\n"};
+    "fn rf<T, F>(take f: F) -> Result<T, F> { return rf(f) }\n"
+    "fn rh<U>() -> Result<U, Box<U>> { return rh() }\n"
+    "fn rg<U>() -> Result<Box<U>, Box<U>> { return rg() }\n"
+    "fn rh2<U>() -> Result<U, Two<U>> { return rh2() }\n"
+    "fn rh4<U>() -> Result<U, [U; 1]> { return rh4() }\n"
+    "interface Marker { fn mark() -> u8 }\n"
+    "struct Cap<T: Marker> { v: T }\n"};
 
 [[nodiscard]] Typed solved(std::string_view functions) {
     return type_check({{.path = "main", .text = std::format("{}{}", kSolved, functions)}});
@@ -754,27 +761,91 @@ TEST(AnalysisGenericTypes, WhatNothingSolvesInsideAnArgumentIsReported) {
     }
 }
 
-// What a catch binds is the failure of what it handles, which no outer type can fix: the handler
-// asks for any error. Where the failure is a parameter that nothing fixes, the use is reported once
-// as it is, and what the handler does with the name (a member, a pattern, a case) adds nothing. A
-// failure that the arguments or the signature fix is typed and checked as it is.
-TEST(AnalysisGenericTypes, TheFailureOfACatchThatNothingFixesIsReported) {
-    for (const std::string_view statements :
-         {"opts(.some(rr() catch |e| 1), mk(x))", "opts(.some(rr() catch |e| e.code), mk(x))",
-          "opts(.some(rb() catch |e| e.v), mk(x))",
-          "some(.some(rr() catch |e| (match (e) { .code => 1, _ => 2 })))",
-          "opts(.some(rr() catch |e| 1), mk(x))\n    opts(.some(.none), mk(x))"}) {
-        SCOPED_TRACE(statements);
-        const std::vector<std::string> codes = solved_codes(statements);
-        EXPECT_FALSE(codes.empty());
-        EXPECT_EQ(codes.front(), "NX0405");
+// What a catch binds is the failure of what it handles, and the handler asks for any error. The
+// use that holds the catch solves it, or nothing does. Where the call's own arguments or its
+// signature fix it, the handler is checked as with a concrete failure. Where it shares a parameter
+// with the success, the handler is typed with nothing reported until the use has solved that, and
+// is typed again then. Where nothing fixes the parameter the use is reported once (NX0405) and what
+// the handler does with the name (a member, a pattern, a case) adds nothing.
+struct Found {
+    std::string_view code;
+    std::uint64_t line{};  // of the statements, the first being 1
+};
+
+[[nodiscard]] std::vector<Reported> solved_reports(std::string_view statements) {
+    const Typed typed =
+        solved(std::format("fn f(x: u8, b: bool, o: Option<u8>) {{\n    {}\n}}\n", statements));
+    // kSolved ends the line before the head of f, which is the line before the first statement.
+    const auto before = static_cast<std::uint64_t>(std::ranges::count(kSolved, '\n')) + 1;
+    std::vector<Reported> found = reported(typed);
+    for (Reported& each : found) {
+        each.line -= before;
     }
-    for (const std::string_view statements :
-         {"opts(.some(rs() catch |e| x), mk(x))", "opts(.some(rt() catch |e| e.code), mk(x))",
-          "opts(.some(rf(E.a) catch |e| x), mk(x))",
-          "opts(.some(rf(Box { v: x }) catch |e| x), mk(x))"}) {
+    return found;
+}
+
+TEST(AnalysisGenericTypes, TheFailureOfACatchIsCheckedOnceTheUseHasSolvedIt) {
+    struct Row {
+        std::string_view statements;
+        std::vector<Found> expected;
+    };
+
+    const std::vector<Row> rows{
+        // The failure is fixed by the arguments or the signature: as with a concrete failure.
+        {"opts(.some(rs() catch |e| x), mk(x))", {}},
+        {"opts(.some(rt() catch |e| e.code), mk(x))", {}},
+        {"opts(.some(rt() catch |e| e.zzz), mk(x))", {{"NX0301", 1}}},
+        {"opts(.some(rf(E.a) catch |e| x), mk(x))", {}},
+        {"opts(.some(rf(Box { v: x }) catch |e| e.v), mk(x))", {}},
+        {"opts(.some(rf(Box { v: x }) catch |e| e.v + true), mk(x))", {{"NX0404", 1}}},
+        // It shares a parameter with the success, which the arguments of the use fix.
+        {"opts(.some(rh() catch |e| e.v), mk(x))", {}},
+        {"opts(.some(rg() catch |e| e), mk(Box { v: x }))", {}},
+        {"boxes(Box { v: rh() catch |e| e.v }, mk(x))", {}},
+        {"arrs([rh() catch |e| e.v], mk(x))", {}},
+        {"opts(.some(rh2() catch |e| match (e) { .one(v) => v, .none => x }), mk(x))", {}},
+        {"opts(.some(rh() catch |e| { let y = e.v + 1\n    return }), mk(x))", {}},
+        {"opts(.some(rh() catch |e| id(e.v)), mk(x))", {}},
+        {"opts(.some(rh() catch |e| g2()), mk(x))", {}},
+        {"opts(.some(rh() catch |e| (rh() catch |f| f.v)), mk(x))", {}},
+        // The handler is checked against what is solved, with the diagnostics of a concrete catch.
+        {"opts(.some(rh() catch |e| e.v + true), mk(x))", {{"NX0404", 1}}},
+        {"arrs([rh() catch |e| e.v + true], mk(x))", {{"NX0404", 1}}},
+        {"boxes(Box { v: rh() catch |e| e.v + true }, mk(x))", {{"NX0404", 1}}},
+        {"keep(.some(rh() catch |e| e.v + true), .some(x))", {{"NX0404", 1}}},
+        {"opts(.some(rg() catch |e| e.v + true), mk(Box { v: x }))", {{"NX0404", 1}}},
+        {"opts(.some(rh4() catch |e| e[0] + true), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rh() catch |e| e.zzz), mk(x))", {{"NX0301", 1}}},
+        {"opts(.some(rh() catch |e| id(e.v + true)), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rh() catch |e| (rh() catch |f| f.v + true)), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rh() catch |e| b), mk(x))", {{"NX0401", 1}}},
+        // What the handler fixes by itself is not lost, and is reported once if it is wrong.
+        {"opts(.some(rh() catch |e| x + true), mk(x))", {{"NX0404", 1}}},
+        // What the handler reports once is reported once, as is what it reports where the failure
+        // stays unsolved, which is kept from the first time it was typed.
+        {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return }), mk(x))",
+         {{"NX0601", 1}}},
+        {"opts(.some(rr() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return }), mk(x))",
+         {{"NX0405", 1}, {"NX0601", 1}}},
+        {"opts(.some(rh2() catch |e| (rs() catch |e| e.zzz)), mk(x))", {{"NX0301", 1}}},
+        // Nothing fixes the failure: the use is reported, and the name says nothing more.
+        {"opts(.some(rr() catch |e| 1), mk(x))", {{"NX0405", 1}}},
+        {"opts(.some(rr() catch |e| e.code), mk(x))", {{"NX0405", 1}}},
+        {"opts(.some(rb() catch |e| e.v), mk(x))", {{"NX0405", 1}}},
+        {"opts(.some(rb() catch |e| e.extra()), mk(x))", {{"NX0405", 1}}},
+        {"some(.some(rr() catch |e| (match (e) { .code => 1, _ => 2 })))", {{"NX0405", 1}}},
+        {"opts(.some(rr() catch |e| 1), mk(x))\n    opts(.some(.none), mk(x))",
+         {{"NX0405", 1}, {"NX0405", 2}}},
+        {"let z = rh() catch |e| e.v\n    opts(.some(z), mk(x))", {{"NX0405", 1}}},
+    };
+    for (const auto& [statements, expected] : rows) {
         SCOPED_TRACE(statements);
-        EXPECT_EQ(solved_codes(statements), std::vector<std::string>{});
+        std::vector<Reported> want;
+        for (const Found& each : expected) {
+            want.push_back(
+                Reported{.code = std::string{each.code}, .module = "main", .line = each.line});
+        }
+        EXPECT_EQ(solved_reports(statements), want);
     }
 }
 

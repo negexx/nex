@@ -209,6 +209,12 @@ void Walker::run() {
         work_.pop_back();
         std::visit([this](auto& work) { step(work); }, next);
     }
+    // A net runs at the end of every use and keeps what was held, so nothing is left; if it were,
+    // it would be reported.
+    Context& context = context_;
+    context.muted = 0;
+    std::ranges::move(context.held, std::back_inserter(context.reports));
+    context.held.clear();
 }
 
 void Walker::step(const ExprWork& work) {

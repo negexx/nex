@@ -1384,7 +1384,9 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
                  ViewSite::none);
     } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
         add_part(parts, part, holed, caught->lhs, with_success(type, caught->lhs), ViewSite::none);
-        if (!std::holds_alternative<BlockExpr>(syntax().expr(caught->handler).data)) {
+        // A handler that is typed again at the end of the use is filled then.
+        if (!std::holds_alternative<BlockExpr>(syntax().expr(caught->handler).data) &&
+            !catches_.contains(part.expr.index)) {
             add_part(parts, part, holed, caught->handler, type, part.site);
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
@@ -1526,6 +1528,16 @@ void Walker::step(const FillWork& work) {
             fill_node(part, parts);
         }
         fill(parts);
+        return;
+    }
+    if (!work.held.empty()) {
+        FillWork rest = work;
+        rest.held.clear();
+        work_.emplace_back(rest);
+        keep_held(work);
+        return;
+    }
+    if (!catches_.empty() && retype_catches(work)) {
         return;
     }
     if (suspended_.empty() && unnamed_.empty()) {

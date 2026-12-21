@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -109,6 +110,17 @@ struct Program {
         return found;
     }();
     return programs;
+}
+
+// The packages of the pass/ cases of the corpus, each revision of one counted: every one is
+// accepted, so the corpus has at least that many.
+[[nodiscard]] inline std::size_t pass_packages() {
+    std::size_t count = 0;
+    for (const fs::directory_entry& entry :
+         fs::directory_iterator{nex_test::repo_root() / "tests" / "conformance" / "pass"}) {
+        count += fs::is_directory(entry.path() / "rev1") ? 2U : 1U;
+    }
+    return count;
 }
 
 // What the corpus does not reach: the kinds of deferred lookups and the places of expressions.
@@ -296,6 +308,26 @@ struct Program {
                   "    let local: [[u8; b.n]; 2] = [[1, 2], [..a]]\n"
                   "    print(local.len + s.list.len + usize(open[0]))\n"
                   "    comptime assert(open.len == 2)\n"
+                  "}\n"}},
+        // The name of a catch inside a use has the failure that the use solves.
+        {{.path = "main",
+          .text = "struct Box<T> { v: T }\n"
+                  "struct Pair<T, S> { t: T, s: S }\n"
+                  "enum Two<T> { one(T), none }\n"
+                  "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(a) }\n"
+                  "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {}\n"
+                  "fn arrs<T>(take a: [T; 1], take b: Pair<T, u8>) {}\n"
+                  "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {}\n"
+                  "fn rh<U>() -> Result<U, Box<U>> { return rh() }\n"
+                  "fn rg<U>() -> Result<Box<U>, Box<U>> { return rg() }\n"
+                  "fn rh2<U>() -> Result<U, Two<U>> { return rh2() }\n"
+                  "fn f(x: u8) {\n"
+                  "    opts(.some(rh() catch |e| e.v), mk(x))\n"
+                  "    opts(.some(rg() catch |e| e), mk(Box { v: x }))\n"
+                  "    boxes(Box { v: rh() catch |e| e.v }, mk(x))\n"
+                  "    arrs([rh() catch |e| e.v], mk(x))\n"
+                  "    opts(.some(rh2() catch |e| match (e) { .one(v) => v, .none => x }), mk(x))\n"
+                  "    opts(.some(rh() catch |e| { let y = e.v + 1\n        return }), mk(x))\n"
                   "}\n"}},
     };
 }

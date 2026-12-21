@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <span>
 #include <utility>
@@ -273,15 +275,27 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         const bool guessed = work.expected && kind_of(*work.expected) == TypeKind::error;
         const TypeRef success = guessed ? of(TypeKind::error) : given;
         set_type(work.expr, success);
-        if (node.capture) {
-            // An error that the use around this has not solved is solved by nothing: the handler
-            // asks for any error, so that use reports its parameter (NX0405). The handler is then
-            // given error, and not a placeholder, as the type of the name.
+        if (node.capture && !inferences_.empty() && type_table().has_handed_off(failure)) {
+            // The use around this may solve the error: the handler is typed with its reports held
+            // and the name an error, and typed again, if the use does, at the end of the use. If it
+            // does not, that use reports its parameter (NX0405) and the held reports are kept.
+            bind_error(work.expr, of(TypeKind::error));
+            catches_.insert_or_assign(work.expr.index, PendingCatch{.work = work,
+                                                                    .operand = node.lhs,
+                                                                    .handler = node.handler,
+                                                                    .muted = true});
+            ++context_.get().muted;
+        } else if (node.capture) {
             bind_error(work.expr, type_table().closed(failure));
         }
         resume(work);
         push(node.handler, success, work.site);
         return;
+    }
+    if (const auto pending = catches_.find(work.expr.index);
+        pending != catches_.end() && pending->second.muted) {
+        pending->second.muted = false;
+        --context_.get().muted;
     }
     if (const auto* block = std::get_if<BlockExpr>(&syntax().expr(node.handler).data)) {
         check_handler_block(node.handler, block->block, type_of(work.expr));
@@ -296,6 +310,95 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         }
         if (agreed) {
             record_said(work.expr, agreed->type, joined);
+        }
+    }
+}
+
+// What the use has solved is the failure of its operand, which no handler can fix: the name has the
+// type that a catch of a concrete failure gives it, and the handler is checked against the solved
+// success, with the diagnostics of such a catch. Where the use has not solved it, the handler stays
+// as it was typed and the use is reported.
+bool Walker::retype_catches(const FillWork& net) {
+    std::map<std::uint32_t, PendingCatch> pending = std::move(catches_);
+    catches_.clear();
+    std::vector<std::pair<ExprId, PendingCatch>> again;
+    while (!pending.empty()) {
+        const auto last = std::prev(pending.end());
+        const ExprId catch_expr{.index = last->first};
+        const PendingCatch found = last->second;
+        pending.erase(last);
+        const std::optional<ExprInfo>& operand = tables().expressions[found.operand.index];
+        const std::optional<ExprInfo>& whole = tables().expressions[catch_expr.index];
+        if (!operand || !whole || kind_of(operand->type) != TypeKind::result ||
+            type_table().has_handed_off(operand->type) ||
+            type_table().has_handed_off(whole->type)) {
+            continue;
+        }
+        // A catch in the handler is typed again with it.
+        pending.erase(pending.upper_bound(found.operand.index),
+                      pending.upper_bound(found.handler.index));
+        again.emplace_back(catch_expr, found);
+    }
+    // What the handlers reported while the failure was not solved is kept, unless it is typed
+    // again.
+    Context& context = context_;
+    FillWork then = net;
+    for (Report& report : context.held) {
+        const bool again_inside = std::ranges::any_of(again, [&](const auto& each) {
+            const Span handler = span_of(each.second.handler);
+            return report.module == body_.module && report.at.file == handler.file &&
+                   handler.begin <= report.at.begin && report.at.end <= handler.end;
+        });
+        (again_inside ? then.held : context.reports).push_back(std::move(report));
+    }
+    context.held.clear();
+    then.held_from = context.reports.size();
+    if (again.empty()) {
+        return false;
+    }
+    work_.emplace_back(then);
+    for (const auto& [catch_expr, found] : again) {
+        take_back(found.operand, found.handler);
+        const TypeRef failure = type_table().argument(type_of(found.operand), 1);
+        bind_error(catch_expr, failure);
+        work_.emplace_back(ExprWork{.expr = catch_expr,
+                                    .step = 2,
+                                    .expected = found.work.expected,
+                                    .site = found.work.site,
+                                    .returned = found.work.returned});
+        push(found.handler, type_of(catch_expr), found.work.site);
+    }
+    return true;
+}
+
+void Walker::take_back(ExprId after, ExprId last) {
+    Context& context = context_;
+    const std::uint32_t module = body_.module.index;
+    for (std::uint32_t at = after.index + 1; at <= last.index; ++at) {
+        tables().expressions[at].reset();
+        tables().targets[at].reset();
+        tables().paths.erase(at);
+        tables().generic_uses.erase(at);
+        suspended_.erase(at);
+        concluded_.erase(at);
+        unnamed_.erase(at);
+        said_.erase({module, at});
+        context.unreached_arms.erase({module, at});
+        sources_[module][at] = {};
+    }
+}
+
+void Walker::keep_held(const FillWork& net) {
+    Context& context = context_;
+    const std::span<const Report> after = std::span{context.reports}.subspan(net.held_from);
+    for (const Report& held : net.held) {
+        const bool again = std::ranges::any_of(after, [&held](const Report& report) {
+            return report.module == held.module && report.code == held.code &&
+                   report.at.file == held.at.file && report.at.begin == held.at.begin &&
+                   report.at.end == held.at.end;
+        });
+        if (!again) {
+            context.reports.push_back(held);
         }
     }
 }

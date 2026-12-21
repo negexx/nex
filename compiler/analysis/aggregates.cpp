@@ -332,6 +332,9 @@ void Walker::missing_library_member(names::SymbolId type, Span name) {
 
 bool Walker::first_missing(TypeKind kind, std::optional<names::SymbolId> symbol, Span name) {
     Context& context = context_;
+    if (context.muted != 0) {
+        return true;  // the report is held, and its index is not that of a report
+    }
     const auto [at, added] =
         missing_.try_emplace(std::tuple{body_.module.index, kind, symbol, spelling(context, name)},
                              context.reports.size());

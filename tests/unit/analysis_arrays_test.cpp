@@ -302,7 +302,7 @@ TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwnerOnlyAtAReadOrEd
         kDeclarations);
 }
 
-// One T from a view and an array is the same mistake in either order (NX0602 is slice 6's).
+// One T from a view and an array is the same mistake in either order: NX0401, and no NX0602.
 TEST(AnalysisArrays, OneTypeParameterFromAViewAndAnArrayIsAMismatchInEitherOrder) {
     constexpr std::string_view kDeclarations{"fn both<T>(a: T, b: T) {}\n"};
     expect_rows(

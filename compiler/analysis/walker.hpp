@@ -150,6 +150,10 @@ struct FillWork {
     std::size_t reports{};
     std::size_t records{};
     bool rejoin{};  // the expression is an array literal that is typed again from its parts
+    // Of the net that runs again after handlers are typed again: what was reported when they were
+    // typed first, which is kept unless it is reported again, and the reports before they were.
+    std::vector<Report> held{};
+    std::size_t held_from{};
 };
 
 using Work = std::variant<ExprWork, StmtWork, SourcesWork, LengthWork, FillWork>;
@@ -540,6 +544,16 @@ struct Suspended {
     Callee callee;
     std::span<const ExprId> arguments;  // of the syntax tree, or of the inference
     TypeRef expected;                   // what it was typed with, which has what is not solved
+};
+
+// A catch with a name for the error, typed inside a use whose failure type is not solved yet. Its
+// handler is typed with its reports held and the name an error, and typed again, with what the use
+// has solved, at the end of the use (retype_catches).
+struct PendingCatch {
+    ExprWork work;   // the catch, as it stood when the handler was pushed
+    ExprId operand;  // what is caught: the handler's expressions come after it
+    ExprId handler;  // its expressions end with it
+    bool muted{};    // the handler is being typed
 };
 
 // A case that an expression names, with the type that it makes and the types of its payload.
@@ -1117,6 +1131,16 @@ private:
     // since that many.
     void close_records(std::size_t since);
     [[nodiscard]] std::optional<ExprId> first_open(std::size_t since);
+    // At the end of a use: types again the handler of each catch whose failure the use has solved,
+    // before the net, and keeps what was reported of the others. Says whether it pushed any, with
+    // the net pushed below them.
+    [[nodiscard]] bool retype_catches(const FillWork& net);
+    // Keeps what the handlers that were typed again reported first, where they did not report it
+    // again.
+    void keep_held(const FillWork& net);
+    // Forgets what was typed of the expressions after the first and up to the last, which are those
+    // of a handler, and what waits in them.
+    void take_back(ExprId after, ExprId last);
     // Records the type arguments that the use at the expression has, in ModuleTypes::generic_uses.
     // It answers the use when it is new or differs from the one recorded before for the expression.
     [[nodiscard]] std::optional<GenericUse> record_use(ExprId at, const Inference& inference);
@@ -1365,6 +1389,8 @@ private:
     std::map<std::uint32_t, Suspended> suspended_;
     std::set<std::uint32_t> concluded_;
     std::set<std::uint32_t> unnamed_;
+    // The catches of the use that is under way whose handler is typed again, by ExprId.
+    std::map<std::uint32_t, PendingCatch> catches_;
     PersistentArrays bindings_;  // the states of the inferences, and the masks of the signatures
     std::vector<Bound> bounds_;  // by number, from 1
     std::map<Bound, std::uint32_t> bound_numbers_;

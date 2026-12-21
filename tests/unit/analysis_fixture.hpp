@@ -53,7 +53,8 @@ elements(const nex::analysis::TypeTable& types, nex::analysis::ListRef list) {
 
 // The records of the analysis whose type holds handed_off or has an open length, each as the table
 // and the place in it: the expressions (as typed and as converted), the segments of the paths, the
-// bindings and the type arguments of the generic uses.
+// bindings, the type arguments of the generic uses, the instances, and the declared and returned
+// types.
 [[nodiscard]] inline std::vector<std::string> open_records(const Typed& typed) {
     const nex::analysis::TypeTable& types = typed.analysis.types;
     std::vector<std::string> open;
@@ -93,6 +94,18 @@ elements(const nex::analysis::TypeTable& types, nex::analysis::ListRef list) {
                 list(use.arguments, "use", at);
             }
         }
+    }
+    for (std::uint32_t at = 0; at < typed.analysis.instances.size(); ++at) {
+        list(typed.analysis.instances[at].type_arguments, "instance", at);
+        list(typed.analysis.instances[at].arguments, "instance", at);
+    }
+    for (std::uint32_t at = 0; at < typed.analysis.declared.size(); ++at) {
+        if (typed.analysis.declared[at]) {
+            type(*typed.analysis.declared[at], "declared", at);
+        }
+    }
+    for (const auto& [symbol, returned] : typed.analysis.returned) {
+        type(returned, "returned", symbol.index);
     }
     return open;
 }

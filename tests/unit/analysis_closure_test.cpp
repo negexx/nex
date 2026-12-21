@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -171,7 +172,7 @@ TEST(AnalysisClosure, NoDeferredLookupIsLeftOpen) {
         lookups += program.typed.checked.resolution.deferred.size();
         EXPECT_EQ(joined(open_lookups(program)), "") << program.name;
     }
-    EXPECT_GE(corpus().size(), 38U);
+    EXPECT_GE(corpus().size(), accepted_programs::pass_packages());
     EXPECT_GT(lookups, 0U);
     for (const Program& program : checked_written()) {
         EXPECT_EQ(joined(open_lookups(program)), "") << program.name;
@@ -209,14 +210,48 @@ TEST(AnalysisClosure, AProgramWithoutItsTablesIsNotClosed) {
     tables.paths.clear();
     EXPECT_NE(joined(open_lookups(program)), "");
 
-    // A recorded type that holds the placeholder of inference is found.
-    for (auto& info : tables.expressions) {
-        if (info) {
-            info->type = program.typed.analysis.types.of(TypeKind::handed_off);
-            break;
-        }
-    }
-    EXPECT_NE(analysis_fixture::open_records(program.typed), std::vector<std::string>{});
+    // A recorded type that holds the placeholder of inference is found, in a table of each kind.
+    const auto open_after = [](const auto& corrupt) {
+        Typed typed = analysis_fixture::type_check({{.path = "main",
+                                                     .text = "fn id<T>(take x: T) -> T {\n"
+                                                             "    return x\n"
+                                                             "}\n"
+                                                             "fn f() -> u8 { return id(1) }\n"}});
+        EXPECT_EQ(analysis_fixture::open_records(typed), std::vector<std::string>{});
+        corrupt(typed.analysis);
+        return analysis_fixture::open_records(typed);
+    };
+    const auto holed = [](nex::analysis::Analysis& analysis) {
+        return analysis.types.of(TypeKind::handed_off);
+    };
+    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
+                  for (auto& info : analysis.modules.front().expressions) {
+                      if (info) {
+                          info->type = holed(analysis);
+                          break;
+                      }
+                  }
+              }),
+              std::vector<std::string>{});
+    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
+                  const nex::analysis::TypeRef open = holed(analysis);
+                  analysis.modules.front().generic_uses.begin()->second.type_arguments =
+                      analysis.types.list(std::array{open});
+              }),
+              std::vector<std::string>{});
+    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
+                  const nex::analysis::TypeRef open = holed(analysis);
+                  analysis.instances.front().type_arguments = analysis.types.list(std::array{open});
+              }),
+              std::vector<std::string>{});
+    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
+                  analysis.declared.front().emplace(holed(analysis));
+              }),
+              std::vector<std::string>{});
+    EXPECT_NE(open_after([&](nex::analysis::Analysis& analysis) {
+                  analysis.returned.begin()->second = holed(analysis);
+              }),
+              std::vector<std::string>{});
 
     std::ranges::for_each(tables.expressions, [](auto& info) { info.reset(); });
     EXPECT_NE(joined(untyped_expressions(program)), "");

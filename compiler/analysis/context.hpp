@@ -120,6 +120,12 @@ struct Context {
     Analysis result;
     DeclaredTypes declared;
     std::vector<Report> reports;  // in the order found
+    // While muted is not zero what is reported is held, and not kept in reports: a handler is typed
+    // once with a failure that the use around it has not solved, and again when it has
+    // (Walker::retype_catches), which finds the held reports of what is typed again again, and
+    // keeps the rest.
+    std::size_t muted{};
+    std::vector<Report> held;
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
     std::map<TypeRef, std::string> unfixed;  // "nothing fixes `T`" by the parameter, likewise
