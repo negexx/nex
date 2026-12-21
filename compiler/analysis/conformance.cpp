@@ -322,22 +322,25 @@ struct Lookup {
     return std::nullopt;
 }
 
-// Notes one declaration: the first one of an interface for a type is the one that holds, and a
-// later one is repeated. A declaration for one instance repeats one for all of them, and the other
-// way round when it comes later.
+// Notes one declaration. The declarations come in the order of the modules (sorted by path) and of
+// the source, and the later of two declarations of one interface for one type is the repeated one.
+// A declaration for all instances of a type repeats any earlier one for the type or for one of its
+// instances, and one for one instance repeats an earlier one for that instance or for all of them.
 void note(Context& context, DeclaredConformance declaration) {
     Conformances& held = context.conformances;
     if (declaration.named && !declaration.built_in) {
         const std::optional<SymbolId> owner = type_owner(context, declaration.type);
+        const auto at = static_cast<std::uint32_t>(held.declared.size());
         if (declaration.exact) {
             declaration.repeated = held.exact.contains({*declaration.named, declaration.type}) ||
                                    (owner && held.whole.contains({*declaration.named, *owner}));
-            held.exact.try_emplace({*declaration.named, declaration.type},
-                                   static_cast<std::uint32_t>(held.declared.size()));
+            held.exact.try_emplace({*declaration.named, declaration.type}, at);
         } else if (owner) {
-            declaration.repeated = held.whole.contains({*declaration.named, *owner});
-            held.whole.try_emplace({*declaration.named, *owner},
-                                   static_cast<std::uint32_t>(held.declared.size()));
+            declaration.repeated = held.owners.contains({*declaration.named, *owner});
+            held.whole.try_emplace({*declaration.named, *owner}, at);
+        }
+        if (owner) {
+            held.owners.emplace(*declaration.named, *owner);
         }
     }
     held.declared.push_back(declaration);

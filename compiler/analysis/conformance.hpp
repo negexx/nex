@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,8 @@ struct Conformances {
     // instances, and with the one type that an exact impl declares it for.
     std::map<std::pair<names::SymbolId, names::SymbolId>, std::uint32_t> whole;
     std::map<std::pair<names::SymbolId, TypeRef>, std::uint32_t> exact;
+    // The interface with the type of every declaration, whole or exact, that has been noted.
+    std::set<std::pair<names::SymbolId, names::SymbolId>> owners;
     // implementation(), by type and interface method.
     std::map<std::pair<TypeRef, names::SymbolId>, std::optional<Target>> implemented;
 };

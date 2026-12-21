@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <format>
 #include <optional>
 #include <string>
@@ -237,6 +238,69 @@ TEST(AnalysisConformance, ASecondDeclarationIsNX0303) {
               (std::vector<Reported>{in_main("NX0303", 6), in_main("NX0303", 11)}));
 }
 
+// The later of two declarations is the repeated one, whichever kind it is: a clause for all the
+// instances of a type and an impl for one of them repeat each other, in either order.
+TEST(AnalysisConformance, ARepeatDoesNotDependOnWhichKindComesFirst) {
+    // The clause first, then the impl: the impl.
+    EXPECT_EQ(type_errors("interface I {}\n"
+                          "struct Box<T>: I {\n"
+                          "    v: T\n"
+                          "}\n"
+                          "impl I for Box<u8> {}\n"),
+              std::vector<Reported>{in_main("NX0303", 5)});
+    // The impl first, then the clause: the clause.
+    EXPECT_EQ(type_errors("interface I {}\n"
+                          "impl I for Box<u8> {}\n"
+                          "struct Box<T>: I {\n"
+                          "    v: T\n"
+                          "}\n"),
+              std::vector<Reported>{in_main("NX0303", 3)});
+    // Each declaration is reported once: the impls before the clause do not repeat each other.
+    EXPECT_EQ(type_errors("interface I {}\n"
+                          "impl I for Box<u8> {}\n"
+                          "impl I for Box<u16> {}\n"
+                          "struct Box<T>: I {\n"
+                          "    v: T\n"
+                          "}\n"),
+              std::vector<Reported>{in_main("NX0303", 4)});
+    // Impls for different instances are for different types.
+    EXPECT_EQ(type_errors("interface I {}\n"
+                          "struct Box<T> {\n"
+                          "    v: T\n"
+                          "}\n"
+                          "impl I for Box<u8> {}\n"
+                          "impl I for Box<u16> {}\n"),
+              std::vector<Reported>{});
+}
+
+// The same across modules, which are in the order of their paths whatever order they are given in:
+// main comes before records, so the clause of records is the later one.
+TEST(AnalysisConformance, ARepeatAcrossModulesDoesNotDependOnTheOrderGiven) {
+    const std::vector<names_fixture::Module> modules{
+        {.path = "lib", .text = "pub interface I {}\n"},
+        {.path = "records",
+         .text = "import lib.{I}\n"
+                 "pub struct Box<T>: I {\n"
+                 "    v: T\n"
+                 "}\n"},
+        {.path = "main",
+         .text = "import lib.{I}\n"
+                 "import records.{Box}\n"
+                 "impl I for Box<u8> {}\n"}};
+    const std::vector<Reported> expected{
+        Reported{.code = "NX0303", .module = "records", .line = 2}};
+    for (const std::array<std::size_t, 3>& order :
+         {std::array<std::size_t, 3>{0, 1, 2}, std::array<std::size_t, 3>{2, 1, 0},
+          std::array<std::size_t, 3>{1, 0, 2}}) {
+        std::vector<names_fixture::Module> given;
+        for (const std::size_t at : order) {
+            given.push_back(modules[at]);
+        }
+        const Typed typed = type_check(std::move(given));
+        EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics), expected);
+    }
+}
+
 // A method of the body, an impl for an instance, and a body of a generic type.
 TEST(AnalysisConformance, AnInstanceHasWhatItsImplHas) {
     EXPECT_EQ(type_errors("interface I { fn get() -> u8 }\n"
@@ -319,6 +383,7 @@ protected:
                                                   "struct Q {\n"
                                                   "    fn a() -> u16 { return 0 }\n"
                                                   "}\n"
+                                                  "struct R: I {}\n"
                                                   "struct Box<T> { v: T }\n"
                                                   "impl I for Box<u8> {\n"
                                                   "    fn a() -> u8 { return 1 }\n"
@@ -364,6 +429,8 @@ TEST_F(ConformanceQueries, ADeclaredTypeConforms) {
     const SymbolId interface = named("I").value_or(SymbolId{});
     EXPECT_TRUE(conforms(*context_, type_of("P"), interface));
     EXPECT_FALSE(conforms(*context_, type_of("Q"), interface));
+    // A conformance whose method is missing (NX0603) still counts.
+    EXPECT_TRUE(conforms(*context_, type_of("R"), interface));
     // A broken conformance would still count; a matching method alone is no declaration.
     EXPECT_FALSE(conforms(*context_, context_->result.types.of(TypeKind::u8), interface));
     // An impl for one instance holds for that instance only.
