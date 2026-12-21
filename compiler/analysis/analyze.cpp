@@ -1,6 +1,7 @@
 // The stages of the checker, in order.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/conditions.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
@@ -42,6 +43,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
         }
         if (!context.result.signatures_rejected) {
             walker.check_bodies();
+            detail::solve_conditions(context);
         }
         // No length that has no value goes unsaid.
         if (context.failed_length && context.reports.empty()) {

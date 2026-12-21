@@ -79,6 +79,7 @@ struct Report {
     Span at;
     // Its own, or one that other reports have too, which the diagnostic copies if it is kept.
     std::variant<std::string, std::reference_wrapper<const std::string>> message;
+    std::vector<RelatedLocation> related;
 };
 
 // What is read before it is typed, where needs.hpp did not say that it is needed. A read is noted,
@@ -98,6 +99,14 @@ struct Written {
     std::vector<std::pair<names::ModuleId, ExprId>> expressions;  // that have a type
     std::vector<std::pair<names::ModuleId, TypeId>> types;        // written types that have one
     std::vector<names::SymbolId> defaults;                        // fields that are evaluated
+};
+
+// Where a body drops a value of a bare type parameter, as it would a Result that went unhandled
+// (slice 6, plan decision S9): a condition on the parameter, which is not reported there.
+struct Drop {
+    TypeRef parameter;
+    names::ModuleId module;
+    Span at;
 };
 
 // It refers to the map, the package and the resolution, which must outlive it.
@@ -143,6 +152,8 @@ struct Context {
     UseChecks uses;
     // Whether a type is Copy, as the walker knows it (reference, Copy types); set by analyze.
     std::function<bool(TypeRef)> copyable;
+    // What the bodies of generic declarations drop, in the order found (conditions.hpp).
+    std::vector<Drop> drops;
 };
 
 // Notes a read of the type of the symbol. A constant that is being typed and has a type already, as
@@ -203,6 +214,10 @@ void report(Context& context, names::ModuleId module, DiagnosticCode code, Span 
 // kept.
 void report_shared(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
                    const std::string& message);
+
+// An error with other places that explain it, such as where a parameter is dropped.
+void report_related(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
+                    std::string message, std::vector<RelatedLocation> related);
 
 // Moves the reports into the result, ordered by module and begin offset (then the order found) and
 // limited as Options says, with one NX0105 note at the first one left out. Orders the handoffs.

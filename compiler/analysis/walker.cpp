@@ -3,6 +3,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/conditions.hpp"
 #include "analysis/conformance.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
@@ -16,10 +17,12 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -133,14 +136,34 @@ void Walker::check_function(ModuleId module, FnId fn) {
         check_returned(*value);
         require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
-    std::vector<names::SymbolId> owned;  // the take parameters that hold a Result
+    // The type parameters of the function and of its struct that count as results: a value of one
+    // is handled as a Result, and what that would report is a condition on it (S9).
+    std::vector<TypeRef> conditional;
+    if (const auto generic = generic_signature(signature->symbol)) {
+        const auto add = [this, &conditional](const GenericSignature& from) {
+            std::ranges::copy_if(
+                from.own, std::back_inserter(conditional),
+                [this](TypeRef parameter) { return counts_as_result(context_, parameter); });
+        };
+        if (generic->get().owner) {
+            add(generic->get().owner->get());
+        }
+        add(generic->get());
+        std::ranges::sort(conditional);
+    }
+    std::vector<Owned> owned;  // the take parameters that hold a Result, or a conditional value
     for (std::size_t at = 0; at < signature->params.size(); ++at) {
-        if (types->get().modes[at] == AccessMode::take &&
-            kind_of(types->get().params[at]) == TypeKind::result) {
-            owned.push_back(signature->params[at]);
+        const TypeRef parameter = types->get().params[at];
+        if (types->get().modes[at] != AccessMode::take) {
+            continue;
+        }
+        if (kind_of(parameter) == TypeKind::result) {
+            owned.push_back(Owned{.symbol = signature->params[at], .condition = std::nullopt});
+        } else if (std::ranges::binary_search(conditional, parameter)) {
+            owned.push_back(Owned{.symbol = signature->params[at], .condition = parameter});
         }
     }
-    check_handling(context_, module, body, owned);
+    check_handling(context_, module, body, owned, conditional);
 }
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).

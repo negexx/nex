@@ -79,6 +79,8 @@ nex_add_analysis_test(analysis_conformance_test analysis_conformance_test.cpp)
 nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
 # What a generic body may do with a type parameter (slice 6, task 12).
 nex_add_analysis_test(analysis_generic_bodies_test analysis_generic_bodies_test.cpp)
+# A Result as a type argument, through the conditions of the parameters (slice 6, task 13).
+nex_add_analysis_test(analysis_generic_results_test analysis_generic_results_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).

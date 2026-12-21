@@ -1025,4 +1025,54 @@ TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
     EXPECT_EQ(type_errors(spreads), std::vector<Reported>{});
 }
 
+// A condition travels along a chain of generic functions that each pass their parameter on, to the
+// one call that binds the first to a Result: once, whatever the length of the chain.
+TEST(AnalysisScaling, AChainOfGenericFunctionsThatPassOnTheirParameterIsReportedOnce) {
+    std::string text{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
+    for (std::size_t at = 0; at + 1 < kSize; ++at) {
+        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T) {{ c{1}(v) }}\n", at,
+                       at + 1);
+    }
+    std::format_to(std::back_inserter(text),
+                   "fn c{}<T>(take v: T) {{\n}}\nfn g() {{\n    c0(f())\n}}\n", kSize - 1);
+    EXPECT_EQ(type_errors(text),
+              (std::vector<Reported>{{.code = "NX0501", .module = "main", .line = kSize + 5}}));
+}
+
+// The same chain closed into a ring: the last function passes its parameter on only on one path, so
+// that it drops the value on the other, and that condition goes round the ring to its own caller.
+TEST(AnalysisScaling, ARingOfGenericFunctionsThatPassOnTheirParameterIsReportedOnce) {
+    std::string text{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
+    for (std::size_t at = 0; at + 1 < kSize; ++at) {
+        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T, n: u8) {{ c{1}(v, n) }}\n",
+                       at, at + 1);
+    }
+    std::format_to(std::back_inserter(text),
+                   "fn c{}<T>(take v: T, n: u8) {{ if n > 0 {{ c0(v, n) }} }}\n"
+                   "fn g() {{\n    c0(f(), 1)\n}}\n",
+                   kSize - 1);
+    EXPECT_EQ(type_errors(text),
+              (std::vector<Reported>{{.code = "NX0501", .module = "main", .line = kSize + 4}}));
+}
+
+// A type that drops its parameter, written many times with a Result for it: one report, for the
+// first of them.
+TEST(AnalysisScaling, ManyUsesOfOneInstanceThatTakesNoResultAreReportedOnce) {
+    EXPECT_EQ(type_errors(std::format(
+                  "{}struct Box<T> {{\n    fn put(take x: T) {{\n    }}\n}}\n"
+                  "{}",
+                  kFallible, numbered_lines(kSize, "fn c{0}(b: Box<Result<u8, E>>) {{\n}}"))),
+              (std::vector<Reported>{{.code = "NX0501", .module = "main", .line = 7}}));
+}
+
+// A function that drops its parameter, called with a Result at each of the uses: each is reported,
+// and the report of one costs what the uses of the function cost, not the uses of its parameters.
+TEST(AnalysisScaling, ManyCallsOfAGenericThatDropsItsParameterAreEachReported) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("{}fn sink<T>(take v: T) {{\n}}\nfn g() {{\n{}}}\n",
+                                         kFallible, repeated("    sink(f())\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
 }  // namespace
