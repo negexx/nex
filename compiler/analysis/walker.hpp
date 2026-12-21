@@ -71,7 +71,6 @@ struct Body {
     // Of a field default: the struct, whose type parameters the names in the default stand for.
     std::optional<names::SymbolId> owner = std::nullopt;
     BodyKind kind{BodyKind::function};
-    std::size_t handoffs{};  // recorded before it
 };
 
 // An expression of any module.
@@ -147,9 +146,8 @@ struct FillWork {
     TypeRef target;
     ViewSite site{ViewSite::none};
     // The reports before the case was typed again, or before the generic use; with the latter, the
-    // handoffs and the expressions recorded before it.
+    // expressions recorded before it.
     std::size_t reports{};
-    std::size_t handoffs{};
     std::size_t records{};
     bool rejoin{};  // the expression is an array literal that is typed again from its parts
 };
@@ -162,7 +160,7 @@ struct Operation {
     TokenKind token{};  // as it is written, such as += for a compound assignment
     ExprId lhs;
     ExprId rhs;
-    Span at;  // of the expression or the statement, for a handoff
+    Span at;  // of the expression or the statement
 };
 
 // The source of an expression that has no parts, and the parts that decide it otherwise.
@@ -203,8 +201,8 @@ struct SourceMark {
     bool wraps{};
 };
 
-// What the values that have to be of one type say of it, where it is left to slice 6 or a part of
-// it is.
+// What the values that have to be of one type say of it, where it is not solved or a part of it
+// is not.
 struct Agreement {
     TypeRef type;  // handed_off where no value has said anything
     // Of the values that are numbers and took the handed-off type: integers or floats.
@@ -233,7 +231,8 @@ struct AssignedLocal {
 // The patterns of a match, as they are typed.
 struct PatternTyping {
     std::vector<PatternShape> shapes;
-    bool checkable{true};  // false after a mistake or a handoff: no case is then missing
+    bool checkable{
+        true};  // false after a mistake or a scrutinee with no type: no case is then missing
 };
 
 // A pattern that is to be matched against a type, and its shape.
@@ -393,7 +392,7 @@ struct Matched {
 // What is asked of an argument of a parameter type.
 struct Asked {
     bool fixed{};  // every parameter that the type mentions is bound
-    TypeRef type;  // with what is unbound handed off
+    TypeRef type;  // with what is unbound as handed_off
 };
 
 // What the arguments that have a type of their own and the expected result give, found once for
@@ -450,11 +449,9 @@ struct Inference {
     // where one of them is unfixed. The state is left as sparse as the arguments made it, so that
     // what a list costs does not grow.
     Unbound unbound{};
-    // The reports, handoffs and recorded expressions before the arguments were typed.
+    // The reports and recorded expressions before the arguments were typed.
     std::size_t reports{};
-    std::size_t handoffs{};
     std::size_t records{};
-    bool handed{};  // typing the arguments handed something off
     // Of a call through a constraint: the type parameter that it is made on.
     std::optional<TypeRef> constrained = std::nullopt;
 };
@@ -611,7 +608,7 @@ public:
     // The value of an array length that is not a literal, whose constants are typed and evaluated
     // by now (requirements.cpp). It is typed where no statement has typed it. Where there is no
     // value, the kind of the type of the array: error, or handed_off where the length reads what
-    // is handed off, which is then handed off too.
+    // has no type, which is then handed_off too.
     [[nodiscard]] std::expected<std::uint64_t, TypeKind>
     array_length(names::ModuleId module, ExprId length, Placement placement);
 
@@ -645,7 +642,7 @@ private:
     // asked for. error and handed_off go with every type.
     void require(TypeRef actual, TypeRef expected, Span at, DiagnosticCode code);
     // Where values are joined into one type, takes into joined the lengths that actual knows and
-    // joined leaves to slice 6, where actual goes with joined, as such or as a view of it. Those
+    // joined leaves open, where actual goes with joined, as such or as a view of it. Those
     // that follow are then compared with them, so their order does not matter.
     void join_lengths(TypeRef& joined, TypeRef actual);
     // The agreement of the values that are joined into the type, where it holds handed_off.
@@ -665,7 +662,7 @@ private:
     // viewed. Says whether what it is of is still to be compared.
     [[nodiscard]] bool agree_sort(Agreement& agreed, ExprId value, TypeRef given, bool viewable);
     // What the value says of its type: what it was typed as, with what its parts say where that
-    // leaves them to slice 6. It changes no recorded type.
+    // leaves them unsolved. It changes no recorded type.
     [[nodiscard]] TypeRef said_of(ExprId value);
     void record_said(ExprId expr, TypeRef said, TypeRef typed);
     // record_said() for an array literal, whose elements the agreement is of.
@@ -686,7 +683,6 @@ private:
     void report_mismatch(DiagnosticCode code, Span at, TypeRef expected, TypeRef actual);
     // Whether a value of actual may stand where expected is wanted. Found once for each pair.
     [[nodiscard]] bool goes_with(TypeRef actual, TypeRef expected);
-    void hand_off(Span at, HandoffReason reason);
     [[nodiscard]] const SyntaxTree& syntax() const noexcept;  // of the body's module
     [[nodiscard]] ModuleTypes& tables() noexcept;             // of the body's module
     [[nodiscard]] Span span_of(ExprId expr) const noexcept;
@@ -894,7 +890,7 @@ private:
     void finish_call(const ExprWork& work, const Call& call);
     void finish_wraps(const ExprWork& work, const Call& call);
     // Takes into the type of a call that makes an Option or a Result the lengths that its value
-    // knows and the type leaves to slice 6.
+    // knows and the type leaves open.
     void join_case_lengths(ExprId call, std::span<const ExprId> arguments);
     // The second argument of expect, once the first is typed.
     void continue_expect(const ExprWork& work, const Call& call, CallForm form);
@@ -1040,7 +1036,7 @@ private:
     // The arguments of a call, the values of a struct literal or the payload of a case.
     void begin_generic_call(const ExprWork& work, std::span<const ExprId> arguments,
                             const Callee& callee, const GenericSignature& signature);
-    // The type of an argument, with each part that was handed off as it was typed taken from what
+    // The type of an argument, with each part that was unsolved as it was typed taken from what
     // its values say: a value is typed before a parameter of what is called is fixed.
     [[nodiscard]] TypeRef given_by(ExprId argument);
     // After the arguments that are independent of each other, and after each of the others.
@@ -1092,8 +1088,6 @@ private:
     void fill_untyped_array(const Filling& part, const ArrayLiteral& literal,
                             std::vector<Filling>& parts);
     void rejoin_array(const Filling& part);
-    // Whether the body has a Handoff: with none, what is not solved is what nothing fixes.
-    [[nodiscard]] bool handed_in_body() const noexcept;
     // The parts that give the expression its value, each with the type that it has in that of the
     // expression.
     void fill_parts(const Filling& part, TypeRef type, bool holed, std::vector<Filling>& parts);
@@ -1159,8 +1153,8 @@ private:
     // for; nullopt for any other type, the bare generic one included.
     [[nodiscard]] std::optional<names::SymbolId> exact_static(names::SymbolId type,
                                                               std::string_view name) const;
-    // member(), with what a lookup that fails means: a handoff, NX0301 or NX0302. The error is the
-    // type that the expression then has.
+    // member(), with what a lookup that fails means: NX0301 or NX0302, or, on a type that a use has
+    // not solved, no type yet (unsolved). The error is the type that the expression then has.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_member(TypeRef receiver, Span name);
     // The interface method of that name, instance or static, that the constraints of the type
     // parameter give (spec, Inside a generic body). Where `at` is given, NX0401 is reported at it
@@ -1217,9 +1211,10 @@ private:
     void record_instance(ExprId at, TypeRef type);
     // A case that is not called.
     void case_value(const ExprWork& work, const std::expected<CaseUse, TypeRef>& use);
-    // A case whose type is handed off. Inside a generic use, that type may be one that is not
-    // solved yet: the case is then typed again once it is (note_unnamed). Else it is handed off.
-    [[nodiscard]] TypeRef deferred_case(Span name);
+    // The type of a construct that needs a type which a generic use has not solved: unsolved too
+    // inside the use, whose end reports what nothing solves (NX0405), and error with no use around,
+    // where what made the type unknown is reported already.
+    [[nodiscard]] TypeRef unsolved();
     void note_unnamed(ExprId expr, TypeRef type);
     // Whether the case takes no arguments from the expected type, which is not solved.
     [[nodiscard]] bool awaits_inference(TypeRef expected, names::SymbolId name) const;
@@ -1261,7 +1256,7 @@ private:
                                                         TypeRef expected, ViewSite site);
     void push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewSite site,
                    bool returned);
-    // Whether the arms of a match can form a view that slice 6 finds.
+    // Whether the arms of a match can form a view that the use around it finds.
     [[nodiscard]] bool may_view_later(TypeRef type, ViewSite site) const noexcept;
     // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
     void bind_patterns(ExprId expr);

@@ -28,7 +28,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 
 constexpr std::string_view kDecls{"enum C { a, b, c(u8) }\n"
                                   "enum E { bad }\n"};
@@ -129,15 +128,6 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
         if (std::holds_alternative<nex::PatternId>(site)) {
             all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
         }
-    }
-    return all;
-}
-
-[[nodiscard]] std::vector<HandoffReason> handoffs(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
     }
     return all;
 }
@@ -554,7 +544,6 @@ TEST(AnalysisMatch, WhatDependsOnATypeParameterIsChecked) {
     EXPECT_EQ(reported(typed),
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3},
                                      {.code = "NX0401", .module = "main", .line = 4}}));
-    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
@@ -564,7 +553,6 @@ TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
                     kDeclarations));
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     EXPECT_EQ(binding_types(typed), std::vector<std::string>{"u8"});
-    EXPECT_EQ(handoffs(typed), std::vector<HandoffReason>{});
     EXPECT_EQ(
         type_errors(std::format("{}fn f(b: Box<u8>) {{\n    _ = match b {{ .full(v) => 1 }}\n}}\n",
                                 kDeclarations)),

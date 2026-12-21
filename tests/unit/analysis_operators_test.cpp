@@ -26,7 +26,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 using nex::analysis::TargetKind;
 
 struct Row {
@@ -55,15 +54,6 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
         if (std::holds_alternative<nex::StmtId>(site)) {
             all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
         }
-    }
-    return all;
-}
-
-[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
     }
     return all;
 }
@@ -356,7 +346,6 @@ TEST(AnalysisOperators, AnOperationOnAGenericParameterIsNX0404) {
         expected.push_back({.code = "NX0404", .module = "main", .line = line});
     }
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics), expected);
-    EXPECT_TRUE(handoff_reasons(typed).empty());
 }
 
 }  // namespace

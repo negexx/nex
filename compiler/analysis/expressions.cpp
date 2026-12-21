@@ -94,7 +94,7 @@ TypeRef Walker::integer_type(Span at, std::string_view text, bool negated,
                              std::optional<TypeRef> expected) {
     const std::optional<TypeRef> wanted = taken(expected, false);
     if (wanted && !is_integer(kind_of(*wanted))) {
-        return *wanted;  // error, handed off or untyped: the value is not checked here
+        return *wanted;  // error, unsolved or untyped: the value is not checked here
     }
     std::optional<ExactInteger> value = ExactInteger::parse(text);
     if (!value) {
@@ -310,12 +310,6 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
         if (found) {
             infos[at] = SegmentInfo{.target = found->target,
                                     .type = found->method ? of(TypeKind::error) : found->type};
-        }
-        // The handoff of a segment covers the segments after it: slice 6 looks them up once it
-        // has the type.
-        if (found && !found->method && kind_of(found->type) == TypeKind::handed_off &&
-            at + 1 < segments.size()) {
-            found = std::unexpected{of(TypeKind::handed_off)};
         }
     }
     tables().paths.insert_or_assign(expr.index, std::move(infos));

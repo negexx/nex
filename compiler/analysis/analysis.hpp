@@ -29,8 +29,11 @@
 
 namespace nex::analysis {
 
-// error: already reported, or not handled yet, and silent from then on. handed_off: left to slice
-// 6. The untyped kinds are those of the initializer of an unannotated constant.
+// error: already reported, or not handled yet, and silent from then on. handed_off: the placeholder
+// of inference, a type that a generic use has not solved yet. It lives only while the outermost use
+// around it is being solved: the fill pass gives it a type, or the use reports NX0405 and it is
+// closed to error, so no recorded type holds it once a package is checked without an error. The
+// untyped kinds are those of the initializer of an unannotated constant.
 enum class TypeKind : std::uint8_t {
     error,
     handed_off,
@@ -161,17 +164,17 @@ public:
     }
 
     // Whether the two are one type, where error and handed_off stand for any type at every depth
-    // (D2), and a length that is left to slice 6 may be any. Parts that are equal are not walked,
+    // (D2), and an open length may be any. Parts that are equal are not walked,
     // and the answer for each other pair of list nodes is kept. Iterative.
     [[nodiscard]] bool compatible(TypeRef left, TypeRef right);
 
-    // Whether a length that is left to slice 6 is in the type, at any depth. Found when the type is
-    // interned.
+    // Whether an open length (none is made since slice 6) is in the type, at any depth. Found when
+    // the type is interned.
     [[nodiscard]] bool has_open_length(TypeRef type) const noexcept {
         return open_lengths_[type.index] != 0;
     }
 
-    // type, with each length that it leaves to slice 6 replaced by the one that known has at the
+    // type, with each open length replaced by the one that known has at the
     // same place, where known has one. known goes with type, so no other part of the two differs
     // but where one of them is error or handed_off. Where types are joined, each one is then
     // compared with every length that those before it know, and not only with the first of them.
@@ -268,7 +271,7 @@ private:
     std::vector<std::uint8_t> literal_types_;     // by TypeRef
     std::vector<std::uint8_t> error_types_;       // by TypeRef
     // By list node, that of the empty list first: whether each type in it is closed, and whether
-    // one of them mentions a generic parameter, has a length left to slice 6, holds handed_off or
+    // one of them mentions a generic parameter, has an open length, holds handed_off or
     // holds a type of literals.
     std::vector<std::uint8_t> closed_lists_{1};
     std::vector<std::uint8_t> generic_lists_{0};
@@ -345,27 +348,6 @@ struct ModuleTypes {
     std::map<std::uint32_t, GenericUse> generic_types;
 };
 
-enum class HandoffReason : std::uint8_t {
-    generic_operation,
-    generic_member,
-    generic_impl_member,
-    generic_literal,
-    unfixed_parameter,
-    unchecked_interface,
-    // Never produced since slice 6: a length or an assert that reads what is handed off has no
-    // value and is not reported, and what it reads is handed off by its own handoff.
-    unevaluated_constant,
-};
-
-struct Handoff {
-    names::ModuleId module;
-    // Of a member or a case that is looked up, its name alone; where the path goes through a type
-    // parameter, from that parameter to the name. Of the rest, what is left open: an expression, a
-    // call or the name of an interface.
-    Span at;
-    HandoffReason reason{};
-};
-
 // An instance of a generic declaration that the package reaches: a function, a method, or a struct
 // or enum (spec, Instances). type_arguments are those of the struct or enum of a method, or of the
 // struct or enum itself, and empty for a function. arguments are the declaration's own.
@@ -382,7 +364,6 @@ inline constexpr std::size_t kMaxInstances = 10'000;
 struct Analysis {
     TypeTable types;
     std::vector<ModuleTypes> modules;  // parallel to Package::modules
-    std::vector<Handoff> handoffs;     // module order, then offset
     // The arms of a match that no value reaches, by module index and the ExprId.index of the arm's
     // body (slice 7).
     std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;

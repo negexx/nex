@@ -39,8 +39,8 @@ public:
     [[nodiscard]] std::optional<ValueId> evaluate(names::ModuleId module, ExprId expr,
                                                   TypeRef expected);
 
-    // Whether the last evaluation gave no value because it read what is handed off, directly or
-    // through constants and fields.
+    // Whether the last evaluation gave no value because it read what has no type, directly or
+    // through constants and fields: its own report says so.
     [[nodiscard]] bool left_open() const noexcept { return left_open_; }
 
     // Says what gives a module constant or a const of a block its value: init, or nothing where it
@@ -118,7 +118,7 @@ private:
     struct Slot {
         std::optional<ValueId> value;
         State state{State::untried};
-        bool left_open{};  // there is no value because it reads what is handed off
+        bool left_open{};  // there is no value because it reads what has no type
         std::optional<Definition> definition = std::nullopt;  // of a constant
     };
 

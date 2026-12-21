@@ -22,7 +22,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 
 constexpr std::string_view kDecls{"enum E { bad, worse(u8) }\n"
                                   "enum F { other }\n"
@@ -60,15 +59,6 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
 
 [[nodiscard]] std::vector<Reported> reported(const Typed& typed) {
     return names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
-}
-
-[[nodiscard]] std::vector<HandoffReason> handoffs(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
-    }
-    return all;
 }
 
 // The types of the expressions of the first module that are written as `source`, spelled.
@@ -216,7 +206,6 @@ TEST(AnalysisResults, TheReportIsAtTheQuestionMark) {
 TEST(AnalysisResults, AGenericOperandOfPropagationIsNX0502) {
     const Typed typed = checked_main("fn f<T>(x: T) throws(AllocError) { _ = x? }\n");
     EXPECT_EQ(reported(typed), one_in_main("NX0502", 1));
-    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 // What is expected of the success reaches a generic call, and what it takes with a literal is
@@ -303,7 +292,6 @@ TEST(AnalysisResults, AThrowOfAGenericErrorTypeIsKept) {
     const Typed typed = checked_main("fn f<X>(take x: X) throws(X) { throw x }\n"
                                      "fn h<X>(x: X) throws(X) { throw .bad }\n");
     EXPECT_EQ(reported(typed), one_in_main("NX0503", 2));
-    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 // ----- return and the closing brace -----
@@ -418,7 +406,6 @@ TEST(AnalysisResults, OnlyAResultIsCaught) {
                  {.function = "fn f(o: Option<u8>) { _ = o catch { return } }", .code = "NX0401"}});
     const Typed typed = checked_main("fn f<T>(x: T) { _ = x catch 1 }\n");
     EXPECT_EQ(reported(typed), one_in_main("NX0401", 1));
-    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 TEST(AnalysisResults, ACaughtErrorIsInScopeInTheFallback) {
@@ -452,7 +439,6 @@ TEST(AnalysisResults, ACatchBlockMustLeaveOrHaveNoValue) {
     // T is never void, so a block that gives no value is no fallback for a Result of it.
     const Typed typed = checked_main("fn h<T>(r: Result<T, AllocError>) { _ = r catch {} }\n");
     EXPECT_EQ(reported(typed), one_in_main("NX0401", 1));
-    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 // The fallback is checked against the success type alone, so a wrong one is one report.

@@ -326,7 +326,6 @@ TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplHasTheTypeOfTheInstance)
                                              "}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
-    EXPECT_TRUE(typed.analysis.handoffs.empty());  // the impl is checked, and matches
 }
 
 TEST(AnalysisExpressions, BlocksAreWalked) {

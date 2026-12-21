@@ -249,7 +249,8 @@ bool Walker::is_open(TypeRef type) const noexcept {
 TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements, TypeRef element) {
     std::uint64_t length = 0;
     bool counted = true;
-    bool open = false;  // the length of a spread is left to slice 6, and so is that of the whole
+    bool open =
+        false;  // the length of a spread is open (none is since slice 6), and so is the whole
     bool overflowed = false;
     bool failed = false;
     const auto add = [&length, &overflowed](std::uint64_t more) {

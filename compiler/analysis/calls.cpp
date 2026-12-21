@@ -369,7 +369,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         names::symbol(context.resolution, *before).kind == SymbolKind::type_alias) {
         const TypeRef aliased = declared_type(context, *before).value_or(of(TypeKind::error));
         if (kind_of(aliased) != TypeKind::structure) {
-            // What the alias stands for is reported or handed off where it is declared.
+            // What the alias stands for is reported where it is declared.
             skip_call(work, call,
                       of(kind_of(aliased) == TypeKind::handed_off ? TypeKind::handed_off
                                                                   : TypeKind::error));
@@ -643,8 +643,8 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
 }
 
-// Option.some, ok and err can take their type from what is expected, which may leave a length to
-// slice 6 where the value knows it.
+// Option.some, ok and err can take their type from what is expected, which may leave an open length
+// (none is made since slice 6) where the value knows it.
 void Walker::join_case_lengths(ExprId call, std::span<const ExprId> arguments) {
     const std::optional<Target>& target = tables().targets[call.index];
     const TypeRef type = type_of(call);

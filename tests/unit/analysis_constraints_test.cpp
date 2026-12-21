@@ -25,7 +25,6 @@ using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::AccessMode;
-using nex::analysis::HandoffReason;
 using nex::analysis::TypeKind;
 using nex::analysis::detail::constraints_of;
 using nex::analysis::detail::Context;
@@ -35,16 +34,8 @@ using nex::analysis::detail::make_context;
 using nex::analysis::detail::ParamConstraints;
 using nex::names::SymbolId;
 
-[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
-    }
-    return all;
-}
-
 // A name that is no interface and no built-in constraint is NX0401 in a constraint, a conformance
-// and an impl, each at that name, and none of them is handed off.
+// and an impl, each at that name.
 TEST(AnalysisConstraints, ANameThatIsNoConstraintIsNX0401) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "struct P { x: u8 }\n"
@@ -54,18 +45,16 @@ TEST(AnalysisConstraints, ANameThatIsNoConstraintIsNX0401) {
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               (std::vector<Reported>{
                   {"NX0401", "main", 2}, {"NX0401", "main", 3}, {"NX0401", "main", 4}}));
-    EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
 }
 
 // Copy and Ordered are satisfied by built-in types alone: declaring either is NX0604 (G6 and the
-// ruling for Ordered), and not handed off.
+// ruling for Ordered).
 TEST(AnalysisConstraints, DeclaringOrderedOrCopyIsNX0604) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "struct V: Ordered { x: u8 }\n"
                                              "impl Copy for V {}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               (std::vector<Reported>{{"NX0604", "main", 1}, {"NX0604", "main", 2}}));
-    EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
 }
 
 TEST(AnalysisConstraints, AnEnumThatDeclaresCopyIsNX0604) {

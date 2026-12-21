@@ -1042,9 +1042,8 @@ TEST(AnalysisConstants, ManyDefaultsThatLiteralsLeaveAreCheap) {
 }
 
 // A length or a comptime assert that reads a value that nothing gives a type has no value,
-// directly or through constants, lengths and fields: it is not evaluated, not reported again and
-// not handed off (ADR 0012 had an unevaluated_constant handoff for it). The one report is NX0405
-// where the value is made.
+// directly or through constants, lengths and fields: it is not evaluated and not reported again.
+// The one report is NX0405 where the value is made.
 TEST(AnalysisConstants, WhatReadsAnUnfixedValueIsNotEvaluatedAndReportsNothingMore) {
     const std::vector<std::string_view> sources{
         "fn f() { let a: [u8; b.value] = [1, 2] }",
@@ -1071,9 +1070,6 @@ TEST(AnalysisConstants, WhatReadsAnUnfixedValueIsNotEvaluatedAndReportsNothingMo
                                                                source)}});
         EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
                   (std::vector<Reported>{{.code = "NX0405", .module = "main", .line = 2}}));
-        for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-            EXPECT_NE(handoff.reason, nex::analysis::HandoffReason::unevaluated_constant);
-        }
     }
     // T.size is no member that a constraint gives: NX0301, and the length has no value.
     EXPECT_EQ(type_errors("fn g<T>(x: T) { comptime assert(T.size > 0) }\n"),
@@ -1165,8 +1161,8 @@ TEST(AnalysisConstants, AFormOnTheWayToAValueIsSaidOnceForEachConstant) {
                                       "const x = D1 {{ }}.n\n",
                                       kHead)),
               one_in_main("NX0701", 6));
-    // Before slice 6 this input read `const b = Gap.g.value`, a value that was handed off, which
-    // was not evaluated, so D1 and y were each reported (lines 6 and 7). With a known b the
+    // This input once read `const b = Gap.g.value`, a value that has no type, which was not
+    // evaluated, so D1 and y were each reported (lines 6 and 7). With a known b the
     // evaluation reaches y first, where it is said once; D1 reads that constant and says nothing
     // more. Two constants that are wrong on their own are one report each.
     EXPECT_EQ(type_errors(std::format("{}const y: usize = D2 {{ }}.m + helper()\n"

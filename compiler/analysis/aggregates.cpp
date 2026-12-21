@@ -275,9 +275,10 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     if (kind == TypeKind::error || kind == TypeKind::result) {
         return std::unexpected{of(TypeKind::error)};
     }
+    // The type of what a use has not solved yet is not known, so nothing of it is looked up: the
+    // member is not solved either, and the end of the use reports what nothing solves (NX0405).
     if (kind == TypeKind::handed_off) {
-        hand_off(name, HandoffReason::generic_member);
-        return std::unexpected{of(TypeKind::handed_off)};
+        return std::unexpected{unsolved()};
     }
     const std::string_view text = spelling(context, name);
     if (kind == TypeKind::generic_param) {
@@ -290,10 +291,9 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     }
     const std::optional<FoundMember> found = member(receiver, text);
     if (!found) {
-        // What a handed-off part of the receiver is decides which impl it has.
+        // What an unsolved part of the receiver is decides which impl it has.
         if (type_table().has_handed_off(receiver) && exact_may_supply(receiver, text)) {
-            hand_off(name, HandoffReason::generic_member);
-            return std::unexpected{of(TypeKind::handed_off)};
+            return std::unexpected{unsolved()};
         }
         missing_member(receiver, name);
         return std::unexpected{of(TypeKind::error)};
@@ -301,9 +301,6 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     if (found->target.symbol && !context.queries.is_visible(*found->target.symbol, body_.module)) {
         report(kPrivateName, name, std::format("`{}` is private", text));
         return std::unexpected{of(TypeKind::error)};
-    }
-    if (kind_of(found->type) == TypeKind::handed_off) {
-        hand_off(name, HandoffReason::generic_member);
     }
     return *found;
 }
@@ -447,8 +444,10 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
     if (expected && kind_of(*expected) == TypeKind::error) {
         return std::unexpected{of(TypeKind::error)};
     }
-    if (expected && kind_of(*expected) == TypeKind::handed_off) {
-        return std::unexpected{deferred_case(name)};
+    // Inside a use, the case waits for the type that the use solves, and is typed again then
+    // (note_unnamed). With no use around there is nothing to wait for: it is as with no type.
+    if (expected && kind_of(*expected) == TypeKind::handed_off && !inferences_.empty()) {
+        return std::unexpected{of(TypeKind::handed_off)};
     }
     if (!expected || !has_cases(kind_of(*expected))) {
         report(kCannotInfer, name, std::format("`.{}` needs an expected enum type", text));
@@ -471,11 +470,8 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
     return case_of(*expected, *found, given);
 }
 
-TypeRef Walker::deferred_case(Span name) {
-    if (inferences_.empty()) {
-        hand_off(name, HandoffReason::generic_operation);
-    }
-    return of(TypeKind::handed_off);
+TypeRef Walker::unsolved() {
+    return of(inferences_.empty() ? TypeKind::error : TypeKind::handed_off);
 }
 
 // Inside a generic use, a case that is handed off is one that the use has not solved: the fill
@@ -543,8 +539,8 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
     if (named.module) {
         return generic_case(name);  // a generic enum with no type arguments to take
     }
-    if (wanted == TypeKind::handed_off) {
-        return std::unexpected{deferred_case(at)};
+    if (wanted == TypeKind::handed_off && !inferences_.empty()) {
+        return std::unexpected{of(TypeKind::handed_off)};  // as in context_case
     }
     if (named.name == "some") {
         return CaseUse{.symbol = name, .type = of(TypeKind::error), .payload = {}, .wraps = true};
@@ -555,7 +551,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
                std::format("nothing here gives the type arguments of `{}`", named.name));
         return std::unexpected{of(TypeKind::error)};
     }
-    if (!expected) {
+    if (!expected || wanted == TypeKind::handed_off) {
         report(kCannotInfer, at,
                std::format("nothing here gives the type arguments of `{}`", named.name));
         return std::unexpected{of(TypeKind::error)};

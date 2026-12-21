@@ -214,7 +214,7 @@ bool TypeTable::compatible(TypeRef left, TypeRef right) {
         if (detail::is_unknown(first.kind) || detail::is_unknown(second.kind)) {
             return true;
         }
-        // A length that is left to slice 6 may be any.
+        // An open length may be any.
         const bool open = first.open_length || second.open_length;
         return first.kind == second.kind && first.symbol == second.symbol &&
                (open || first.length == second.length) && arity(one) == arity(other) &&

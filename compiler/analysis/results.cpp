@@ -274,11 +274,10 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         const TypeRef success = guessed ? of(TypeKind::error) : given;
         set_type(work.expr, success);
         if (node.capture) {
-            // An error that the use around this has not solved is read before it is.
-            if (!inferences_.empty() && type_table().has_handed_off(failure)) {
-                hand_off(span_of(node.lhs), HandoffReason::generic_operation);
-            }
-            bind_error(work.expr, failure);
+            // An error that the use around this has not solved is solved by nothing: the handler
+            // asks for any error, so that use reports its parameter (NX0405). The handler is then
+            // given error, and not a placeholder, as the type of the name.
+            bind_error(work.expr, type_table().closed(failure));
         }
         resume(work);
         push(node.handler, success, work.site);

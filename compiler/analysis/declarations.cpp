@@ -145,7 +145,7 @@ using names::SymbolKind;
 
 // The length of an array type: that of an integer literal, in parentheses or not, or the value of
 // another constant expression. Where there is none, the kind of the type of the array: error where
-// it is reported or depends on something that is, handed_off where what it reads is handed off.
+// it is reported or depends on something that is, handed_off where what it reads has no type.
 [[nodiscard]] std::expected<std::uint64_t, TypeKind>
 array_length(Context& context, ModuleId module, ExprId length, Placement placement) {
     const SyntaxTree& syntax = tree(context, module);

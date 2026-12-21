@@ -138,7 +138,7 @@ struct Context {
     std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;
     // The lengths that a body typed with a mistake, by module and ExprId: they are not evaluated.
     std::set<std::pair<std::uint32_t, std::uint32_t>> mistyped_lengths;
-    // The first length that has no value and is not handed off: reported where nothing else is.
+    // The first length that has no value and is not left open: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length;
     mutable EarlyReads early{};  // a read of a const Context notes itself
     Written written{};
@@ -220,7 +220,7 @@ void report_related(Context& context, names::ModuleId module, DiagnosticCode cod
                     std::string message, std::vector<RelatedLocation> related);
 
 // Moves the reports into the result, ordered by module and begin offset (then the order found) and
-// limited as Options says, with one NX0105 note at the first one left out. Orders the handoffs.
+// limited as Options says, with one NX0105 note at the first one left out.
 [[nodiscard]] Analysis finish(Context context);
 
 }  // namespace nex::analysis::detail

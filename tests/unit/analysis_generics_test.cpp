@@ -1,4 +1,4 @@
-// Generic calls and what is handed off to slice 6 (slice 5 spec, Handoffs to slice 6).
+// Generic calls: what their arguments and the expected type fix, and what nothing fixes.
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
@@ -26,7 +26,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 using nex::analysis::TypeKind;
 
 struct Row {
@@ -44,25 +43,15 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
     }
 }
 
-[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
-    }
-    return all;
-}
-
 [[nodiscard]] std::vector<Reported> reported(const Typed& typed) {
     return names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
 }
 
-// No diagnostic, and exactly these handoffs, in the order of the source.
-void expect_handoffs(const std::string& text, const std::vector<HandoffReason>& reasons) {
+// No diagnostic.
+void expect_clean(const std::string& text) {
     SCOPED_TRACE(text);
     const Typed typed = type_check({{.path = "main", .text = text}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed), reasons);
 }
 
 constexpr std::string_view kGenerics{"fn id<T>(take x: T) -> T { return x }\n"
@@ -205,11 +194,10 @@ TEST(AnalysisGenerics, AMethodThatNameResolutionCannotNameIsInferredAsAnyOther) 
         SCOPED_TRACE(receiver);
         const std::string call = std::format("{}.one(1)", receiver);
         // The literal gives way to the other operand, the expected type or nothing (R1).
-        expect_handoffs(body(std::format("_ = {0} == a\n_ = a == {0}\nlet v: u8 = {0} + 1\n"
-                                         "let u: u8 = 1 + {0}\n_ = {0}\nprint({0})\n"
-                                         "for i in {0}..a {{}}",
-                                         call)),
-                        {});
+        expect_clean(body(std::format("_ = {0} == a\n_ = a == {0}\nlet v: u8 = {0} + 1\n"
+                                      "let u: u8 = 1 + {0}\n_ = {0}\nprint({0})\n"
+                                      "for i in {0}..a {{}}",
+                                      call)));
         for (const std::string_view statement : {"let y = {}", "var y = {} + 1"}) {
             const std::string text = body(std::vformat(statement, std::make_format_args(call)));
             SCOPED_TRACE(text);
@@ -219,10 +207,9 @@ TEST(AnalysisGenerics, AMethodThatNameResolutionCannotNameIsInferredAsAnyOther) 
         }
     }
     // expect is a name of test blocks only.
-    expect_handoffs(declarations + "test \"t\" {\n    let w = id(W { x: 1 })\n"
-                                   "    expect.equal(w.one(1), w.x)\n"
-                                   "    expect.equal(id(W { x: 1 }).one(1), w.x)\n}\n",
-                    {});
+    expect_clean(declarations + "test \"t\" {\n    let w = id(W { x: 1 })\n"
+                                "    expect.equal(w.one(1), w.x)\n"
+                                "    expect.equal(id(W { x: 1 }).one(1), w.x)\n}\n");
 }
 
 // A constant of another module is typed there before anything is asked of it, so the order of the
@@ -250,7 +237,6 @@ TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
               (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6},
                                      {.code = "NX0405", .module = "main", .line = 6},
                                      {.code = "NX0405", .module = "main", .line = 7}}));
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisGenerics, AWrongCallIsOneMistake) {
@@ -291,17 +277,15 @@ TEST(AnalysisGenerics, WhatIsUnfixedGoesWithEveryType) {
     EXPECT_EQ(codes_in_body(kGenerics, "_ = bare() == bare()"), std::vector<std::string>{"NX0405"});
 }
 
-// What no constraint gives is reported where it is used; nothing is handed off.
-TEST(AnalysisGenerics, AGenericBodyIsCheckedNotHandedOff) {
+// What no constraint gives is reported where it is used.
+TEST(AnalysisGenerics, AGenericBodyIsChecked) {
     const Typed members = type_check(
         {{.path = "main", .text = "fn g<T>(a: T, b: T) {\n    _ = a.foo\n    _ = a < b\n}\n"}});
     EXPECT_EQ(reported(members),
               (std::vector<Reported>{{"NX0301", "main", 2}, {"NX0404", "main", 3}}));
-    EXPECT_TRUE(handoff_reasons(members).empty());
     const Typed printed =
         type_check({{.path = "main", .text = "fn g<T>(a: T) {\n    print(a)\n}\n"}});
     EXPECT_EQ(reported(printed), (std::vector<Reported>{{"NX0404", "main", 2}}));
-    EXPECT_TRUE(handoff_reasons(printed).empty());
 }
 
 TEST(AnalysisGenerics, TheFirstMissingMemberOfAPathCoversTheRest) {
@@ -328,8 +312,8 @@ TEST(AnalysisGenerics, AGenericCallThatReturnsTheWrongTypeIsNX0504) {
 }
 
 TEST(AnalysisGenerics, AUserGenericStructIsChecked) {
-    expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n", {});
-    expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n", {});
+    expect_clean("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n");
+    expect_clean("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n");
 }
 
 TEST(AnalysisGenerics, AnUnfixedParameterIsNX0405) {
@@ -341,11 +325,10 @@ TEST(AnalysisGenerics, AnUnfixedParameterIsNX0405) {
 }
 
 // A conformance is checked (slice 6): a method that differs or is missing is NX0603 at the name of
-// the interface, and nothing is handed off.
+// the interface.
 TEST(AnalysisGenerics, ConformancesAreChecked) {
     const auto codes = [](std::string text) {
         const Typed typed = type_check({{.path = "main", .text = std::move(text)}});
-        EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
         return reported(typed);
     };
     EXPECT_EQ(codes("interface I { fn extra() -> u8 }\n"
@@ -358,7 +341,7 @@ TEST(AnalysisGenerics, ConformancesAreChecked) {
     EXPECT_EQ(codes("interface I { fn extra() -> u8 }\n"
                     "enum F: I { one }\n"),
               (std::vector<Reported>{{"NX0603", "main", 2}}));
-    // An impl whose path names no interface is NX0401, once, and is not handed off.
+    // An impl whose path names no interface is NX0401, once.
     EXPECT_EQ(codes("struct Q { x: u8 }\n"
                     "struct P { x: u8 }\n"
                     "impl Q for P {}\n"),
@@ -383,7 +366,7 @@ TEST(AnalysisGenerics, AMemberOfAGenericParameterNoConstraintGivesIsNX0301) {
 }
 
 // The static method of an impl for one instance is not a member of the bare generic type (S6): it
-// is NX0301 there, and no member is handed off.
+// is NX0301 there.
 TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsNotOfTheBareType) {
     const std::string declarations{"interface I { static fn extra() -> u8 }\n"
                                    "struct S<T> {}\n"
@@ -396,14 +379,13 @@ TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsNotOfTheBareType) {
             {{.path = "main",
               .text = std::format("{}fn f() {{\n    {}\n}}\n", declarations, statement)}});
         EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0301", "main", 7}}));
-        EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
     }
 }
 
 TEST(AnalysisGenerics, AMemberFromAnArrayImplIsFoundOnThatArrayOnly) {
     const std::string declarations{"interface I { fn m() }\n"
                                    "impl I for [u8; 2] {\n    fn m() {}\n}\n"};
-    expect_handoffs(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n", {});
+    expect_clean(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n");
     const Typed other =
         type_check({{.path = "main", .text = declarations + "fn f(a: [u8; 3]) {\n    a.m()\n}\n"}});
     EXPECT_EQ(reported(other), (std::vector<Reported>{{"NX0301", "main", 6}}));
@@ -471,7 +453,6 @@ TEST(AnalysisGenerics, TheReceiverFixesTheOwnerAndTheCallItsOwn) {
                                                      "    let y: u16 = Box.of(true, 2)\n"
                                                      "}\n"}});
     EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0401", "main", 15}}));
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {

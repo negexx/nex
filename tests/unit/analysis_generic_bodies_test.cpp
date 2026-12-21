@@ -23,7 +23,6 @@ using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::analysis::GenericUse;
-using nex::analysis::HandoffReason;
 
 [[nodiscard]] std::vector<Reported> one_in_main(std::string_view code, std::uint64_t line) {
     return {Reported{.code = std::string{code}, .module = "main", .line = line}};
@@ -36,14 +35,6 @@ using nex::analysis::HandoffReason;
         found.push_back(Reported{.code = std::string{code}, .module = "main", .line = line});
     }
     return found;
-}
-
-[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
-    }
-    return all;
 }
 
 // G2: Ordered gives the four order comparisons, not == or !=, and no arithmetic.
@@ -243,8 +234,8 @@ TEST(AnalysisGenericBodies, ABodyIsCheckedOnceWhateverCallsIt) {
               one_in_main("NX0404", 2));
 }
 
-// What was handed off for an operation on a parameter is now typed or reported.
-TEST(AnalysisGenericBodies, NothingIsHandedOffForAParameter) {
+// An operation on a parameter is typed by what its constraints give, or reported.
+TEST(AnalysisGenericBodies, AnOperationOnAParameterIsTypedByItsConstraints) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "interface A { fn m() -> u8 }\n"
                                              "fn f<T: A + Ordered + Copy>(a: T, b: T) -> u8 {\n"
@@ -253,7 +244,6 @@ TEST(AnalysisGenericBodies, NothingIsHandedOffForAParameter) {
                                              "}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
 }
 
 // The nested uses of a parameter: results, matches and catches take the code that they give a

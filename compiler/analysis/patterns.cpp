@@ -97,7 +97,7 @@ void Walker::push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewS
     }
 }
 
-// What is all left to slice 6 may be a view, which the arms at a site of one then form.
+// What a use has not solved at all may be a view, which the arms at a site of one then form.
 bool Walker::may_view_later(TypeRef type, ViewSite site) const noexcept {
     return kind_of(type) == TypeKind::handed_off && site != ViewSite::none;
 }
@@ -346,16 +346,17 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
     if (kind == TypeKind::error) {
         return std::unexpected{type};
     }
-    // What a handoff points at: the case, and the type parameter before it where the path goes
-    // through one.
+    // What a mistake of the case points at: the case, and the type parameter before it where the
+    // path goes through one.
     const bool through_parameter =
         deferred_reason(segments.front()) == names::DeferReason::generic_type;
     const Span at = through_parameter
                         ? Span{.file = name.file, .begin = segments.front().begin, .end = name.end}
                         : name;
+    // A value that a use has not solved yet is matched by no case: nothing is checked of it, and
+    // the end of the use reports what nothing solves (NX0405).
     if (kind == TypeKind::handed_off) {
-        hand_off(at, HandoffReason::generic_operation);
-        return std::unexpected{of(TypeKind::handed_off)};
+        return std::unexpected{unsolved()};
     }
     if (!has_cases(kind)) {
         report(kTypeMismatch, name, std::format("`{}` has no cases", spell(type)));

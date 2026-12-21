@@ -178,7 +178,6 @@ TEST(AnalysisScaling, ManyCallsOfAGenericMethodOfAStructWithManyTypeParameters) 
                                          numbered("A", ""), bytes,
                                          repeated("    p.m(x)\n    p.m(true)\n    p.m(1)\n"))}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 // Each call is on a receiver of another type, which differs from the one before it in one argument:
@@ -208,7 +207,6 @@ TEST(AnalysisScaling, ManyReceiversThatEachDifferInOneOfManyTypeArguments) {
         names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
     ASSERT_EQ(reported.size(), 1U);
     EXPECT_EQ(reported.front().code, "NX0605");
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisScaling, ManyUsesOfAGenericCaseWithManyPayloadTypes) {

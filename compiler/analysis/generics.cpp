@@ -655,7 +655,6 @@ void Walker::begin_generic_call(const ExprWork& work, std::span<const ExprId> ar
     const Context& context = context_;
     Inference inference{.signature = signature};
     inference.reports = context.reports.size();
-    inference.handoffs = context.result.handoffs.size();
     inference.records = context.written.expressions.size();
     inference.constrained = callee.constrained;
     if (callee.receiver) {
@@ -796,7 +795,8 @@ void Walker::solve(const ExprWork& work, std::span<const ExprId> arguments, Infe
 
 // A literal is asked for the type only when all of it is fixed, and else it has its own (R1). A
 // context case that is the whole parameter needs a type to name its enum, so an unfixed one gets
-// none. Inside a type that has other parts, what is unfixed is left to slice 6.
+// none. Inside a type that has other parts, what is unfixed is solved by the fill pass at the end
+// of the use.
 std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef parameter,
                                         ExprId argument) {
     const GenericSignature& signature = inference.signature;
@@ -831,9 +831,7 @@ void Walker::report_argument(const Inference& inference, TypeRef parameter, Expr
 // A use inside another whose expected type is not solved waits for it. Else it is concluded, and
 // what it has solved is taken to its arguments.
 void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> arguments) {
-    const Context& context = context_;
     Inference& inference = inferences_.back();
-    inference.handed = context.result.handoffs.size() > inference.handoffs;
     const bool inside = inferences_.size() > 1;
     if (inside && may_be_solved(work.expected)) {
         const bool poisoned = std::ranges::any_of(arguments, [this](ExprId argument) {
@@ -850,7 +848,6 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> a
             work_.emplace_back(FillWork{.expr = std::nullopt,
                                         .target = of(TypeKind::error),
                                         .reports = inference.reports,
-                                        .handoffs = inference.handoffs,
                                         .records = inference.records});
         }
         fill(parts);
@@ -932,11 +929,11 @@ void Walker::resume_use(Suspended& use, const Filling& part, std::vector<Filling
     std::optional<TypeRef> wanted = part.target;
     // Where it says nothing of the result that the use does not have, the use is solved as far as
     // it can be: solving it again with error would only fill its state. What is left open is then
-    // its own to report, unless something was handed off or there is a report since the use began.
+    // its own to report, unless there is a report since the use began.
     if (const TypeRef result = type_of(part.expr);
         type_table().filled(result, part.target) == result && type_table().has_handed_off(result)) {
         const Context& context = context_;
-        const bool anothers = handed_in_body() || context.reports.size() != inference.reports;
+        const bool anothers = context.reports.size() != inference.reports;
         wanted = anothers ? std::optional{use.expected} : std::nullopt;
     } else if (signature.in_result && kind != TypeKind::void_type &&
                !unify(inference, use.callee.result, part.target, Side::result)) {
@@ -980,15 +977,14 @@ void Walker::infer_case(const ExprWork& work, const CaseUse& use) {
                                     .state = bindings_.filled(parameters_of(signature), 0)});
     const Context& context = context_;
     inferences_.back().reports = context.reports.size();
-    inferences_.back().handoffs = context.result.handoffs.size();
     inferences_.back().records = context.written.expressions.size();
     solve(work, {}, inferences_.back(), calls_.back());
     finish_generic_call(work, {});
 }
 
 // What nothing fixes is deferred where the type that is expected of the use, or an argument with a
-// type of its own, is deferred: its own handoff is made where that comes from. A test and a catch
-// expect a Result of any error, which fixes nothing and defers nothing.
+// type of its own, is deferred: the end of the use reports what is still open then. A test and a
+// catch expect a Result of any error, which fixes nothing and defers nothing.
 void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> arguments,
                            Inference& inference) {
     const GenericSignature& signature = inference.signature;
@@ -1002,7 +998,7 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
 
     bool deferred = may_be_solved(work.expected);
     for (std::size_t at = 0; at < arguments.size() && !deferred; ++at) {
-        deferred = signature.generic[at] && (inference.handed || synthesizes(arguments[at])) &&
+        deferred = signature.generic[at] && synthesizes(arguments[at]) &&
                    type_table().has_handed_off(given_by(arguments[at]));
     }
 
@@ -1020,7 +1016,7 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
         report_unfixed(work, signature, held, wanted, deferred);
     }
     inference.unbound = Unbound::failed;
-    // What an argument left open or handed off, and nothing else fixed, is error too. Only what is
+    // What an argument left open or unsolved, and nothing else fixed, is error too. Only what is
     // bound is looked at.
     if (!deferred && tally(held).fixed < bindings_.node(held).nonzero) {
         inference.state =
@@ -1229,10 +1225,6 @@ void Walker::fill_node(const Filling& part, std::vector<Filling>& parts) {
     if (!number) {
         fill_parts(part, type, holed, parts);
     }
-}
-
-bool Walker::handed_in_body() const noexcept {
-    return context_.get().result.handoffs.size() > body_.handoffs;
 }
 
 // Only a wanted array says what the parts are. rejoin_array runs after the cases among them have
@@ -1499,10 +1491,10 @@ void Walker::type_again(const Filling& part) {
                                 .target = part.target,
                                 .site = part.site,
                                 .reports = context.reports.size()});
-    // Where nothing is known and nothing was handed off, the case is one that nothing names. That
-    // is not said again where the use has a report.
+    // Where nothing is known, the case is one that nothing names. That is not said again where the
+    // use has a report.
     std::optional<TypeRef> expected = part.target;
-    if (kind_of(part.target) == TypeKind::handed_off && !handed_in_body()) {
+    if (kind_of(part.target) == TypeKind::handed_off) {
         expected = part.quiet ? std::optional{of(TypeKind::error)} : std::nullopt;
     }
     work_.emplace_back(
@@ -1538,14 +1530,9 @@ void Walker::step(const FillWork& work) {
     }
     if (suspended_.empty() && unnamed_.empty()) {
         concluded_.clear();
-        if (context.result.handoffs.size() != work.handoffs) {
-            return;  // what is open may be what was handed off
-        }
-        // What holds handed_off with no report and no handoff is what nothing fixes and no use
-        // has said so of.
+        // What holds handed_off with no report is what nothing fixes and no use has said so of.
         if (context.reports.size() == work.reports) {
-            const std::optional<ExprId> open =
-                handed_in_body() ? std::nullopt : first_open(work.records);
+            const std::optional<ExprId> open = first_open(work.records);
             if (!open) {
                 return;
             }

@@ -154,9 +154,6 @@ void report_related(Context& context, names::ModuleId module, DiagnosticCode cod
 
 Analysis finish(Context context) {
     order_diagnostics(context);
-    std::ranges::stable_sort(context.result.handoffs, {}, [](const Handoff& handoff) noexcept {
-        return std::tuple{handoff.module, handoff.at.begin};
-    });
     context.result.unreached_arms = std::move(context.unreached_arms);
     context.result.declared = std::move(context.declared.symbols);
     return std::move(context.result);

@@ -30,21 +30,6 @@ struct Typed {
     nex::analysis::Analysis analysis;
 };
 
-// Resolves the modules (ADD_FAILURE on any name diagnostic) and then type checks them. The checker
-// takes no package with a name error, so such a package gets an empty analysis.
-[[nodiscard]] inline Typed type_check(std::vector<names_fixture::Module> modules,
-                                      const nex::analysis::Options& options = {}) {
-    names_fixture::Checked checked = names_fixture::check(std::move(modules));
-    nex::analysis::Analysis analysis;
-    if (checked.resolution.diagnostics.empty()) {
-        analysis =
-            nex::analysis::analyze(checked.map, checked.package, checked.resolution, options);
-    } else {
-        EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
-    }
-    return Typed{.checked = std::move(checked), .analysis = std::move(analysis)};
-}
-
 // The types of a list, in its order.
 [[nodiscard]] inline std::vector<nex::analysis::TypeRef>
 elements(const nex::analysis::TypeTable& types, nex::analysis::ListRef list) {
@@ -80,9 +65,11 @@ elements(const nex::analysis::TypeTable& types, nex::analysis::ListRef list) {
             open.push_back(std::format("{} {} (open length)", table, at));
         }
     };
+    // A list is asked once, by the flag that it has when it is made, and not read type by type: a
+    // use may have thousands of arguments, and a package thousands of uses.
     const auto list = [&](nex::analysis::ListRef found, std::string_view table, std::uint32_t at) {
-        for (const nex::analysis::TypeRef each : elements(types, found)) {
-            type(each, table, at);
+        if (types.has_handed_off(found)) {
+            open.push_back(std::format("{} {}", table, at));
         }
     };
     for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
@@ -114,6 +101,25 @@ elements(const nex::analysis::TypeTable& types, nex::analysis::ListRef list) {
 // or has an open length.
 inline void expect_closed(const Typed& typed) {
     EXPECT_EQ(open_records(typed), std::vector<std::string>{});
+}
+
+// Resolves the modules (ADD_FAILURE on any name diagnostic) and then type checks them. The checker
+// takes no package with a name error, so such a package gets an empty analysis. Whatever the
+// package, no recorded type holds handed_off after (expect_closed): it is a placeholder of
+// inference, and the checker closes it or reports it.
+[[nodiscard]] inline Typed type_check(std::vector<names_fixture::Module> modules,
+                                      const nex::analysis::Options& options = {}) {
+    names_fixture::Checked checked = names_fixture::check(std::move(modules));
+    nex::analysis::Analysis analysis;
+    if (checked.resolution.diagnostics.empty()) {
+        analysis =
+            nex::analysis::analyze(checked.map, checked.package, checked.resolution, options);
+    } else {
+        EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
+    }
+    Typed typed{.checked = std::move(checked), .analysis = std::move(analysis)};
+    expect_closed(typed);
+    return typed;
 }
 
 // The type diagnostics of one module "main", in order.

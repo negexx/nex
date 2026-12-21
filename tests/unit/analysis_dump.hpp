@@ -266,7 +266,7 @@ namespace analysis_fixture {
     return out;
 }
 
-// Every table of every module, the handoffs and the diagnostics, one line each.
+// Every table of every module and the diagnostics, one line each.
 [[nodiscard]] inline std::string dump(const nex::names::Package& package,
                                       const nex::names::Resolution& resolution,
                                       const nex::analysis::Analysis& analysis) {
@@ -278,11 +278,6 @@ namespace analysis_fixture {
     }
     for (std::size_t index = 0; index < analysis.modules.size(); ++index) {
         out += dump_module(package, resolution, analysis, index);
-    }
-    for (const nex::analysis::Handoff& handoff : analysis.handoffs) {
-        out +=
-            std::format("handoff {} {}..{} reason {}\n", package.modules[handoff.module.index].path,
-                        handoff.at.begin, handoff.at.end, std::to_underlying(handoff.reason));
     }
     for (const nex::Diagnostic& diagnostic : analysis.diagnostics) {
         out += std::format("diagnostic {}", diagnostic.code.text());

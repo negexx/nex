@@ -122,8 +122,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
                      [&context](names::SymbolId self) { return declared_type(context, self); }),
                  .thrown = thrown,
                  .propagated = propagated,
-                 .function = signature->symbol,
-                 .handoffs = context.result.handoffs.size()};
+                 .function = signature->symbol};
     const FnBody& body = tree(context, module).fn(fn).body;
     if (const auto* block = std::get_if<StmtId>(&body)) {
         push(*block);
@@ -186,8 +185,7 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
                  .owner = names::symbol(context.resolution, *symbol).parent,
-                 .kind = BodyKind::field_default,
-                 .handoffs = context.result.handoffs.size()};
+                 .kind = BodyKind::field_default};
     const TypeRef expected = declared_type(context, *symbol).value_or(of(TypeKind::error));
     push(value, expected);
     run();
@@ -199,8 +197,7 @@ void Walker::check_test(ModuleId module, StmtId body) {
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::test,
-                 .handoffs = context_.get().result.handoffs.size()};
+                 .kind = BodyKind::test};
     push(body);
     run();
     check_handling(context_, module, FnBody{body});
@@ -328,7 +325,7 @@ void Walker::agree(Agreement& agreed, ExprId value, TypeRef said, bool views) {
         return;
     }
     const Source source = source_of(ExprRef{.module = body_.module, .expr = value});
-    // A number that took the handed-off type is still a number. Any other value that took it says
+    // A number that took the unsolved type is still a number. Any other value that took it says
     // nothing.
     const bool handed_number = kind == TypeKind::handed_off &&
                                (source == Source::integers || source == Source::floats) &&
@@ -525,11 +522,6 @@ void Walker::report_mismatch(DiagnosticCode code, Span at, TypeRef expected, Typ
 
 void Walker::report(DiagnosticCode code, Span at, std::string message) {
     detail::report(context_, body_.module, code, at, std::move(message));
-}
-
-void Walker::hand_off(Span at, HandoffReason reason) {
-    Context& context = context_;
-    context.result.handoffs.push_back(Handoff{.module = body_.module, .at = at, .reason = reason});
 }
 
 const SyntaxTree& Walker::syntax() const noexcept { return tree(context_, body_.module); }

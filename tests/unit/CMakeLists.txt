@@ -69,7 +69,7 @@ gtest_discover_tests(analysis_expressions_test TEST_FILTER "-${nex_slow_expressi
 nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 # The arrays that hold type arguments, and the lists of a TypeTable that are made of them.
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
-# Generic calls and the handoffs to slice 6 (slice 5, task 7).
+# Generic calls: what their arguments fix, and what nothing fixes (slice 5, task 7).
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 # The recorded type arguments of generic uses (slice 6, task 2).
 nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cpp)
