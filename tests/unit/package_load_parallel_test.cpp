@@ -145,6 +145,19 @@ TEST(PackageLoadParallel, TheResultIsTheResultOfReadingOneByOneForEveryKindOfFil
     }
 }
 
+TEST(PackageLoadParallel, MoreReadersAndSlotsThanFilesAndNoReadersAtAll) {
+    const Tree tree;
+    fill(tree, 3);
+    const Seen expected = seen(tree.load(kLimit, by_the_caller()));
+
+    for (const std::size_t readers : {0U, 1U, 64U}) {
+        nex::LoadPolicy policy = ahead();
+        policy.readers = readers;
+        policy.files_in_flight = 1'000;
+        EXPECT_EQ(seen(tree.load(kLimit, policy)), expected) << readers << " readers";
+    }
+}
+
 TEST(PackageLoadParallel, FilesThatAreReadLateKeepTheirPlace) {
     const Tree tree;
     fill(tree, 40);

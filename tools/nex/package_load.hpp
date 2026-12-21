@@ -47,11 +47,12 @@ struct LoadedPackage {
 // The modules in byte order of their module paths, whatever order they were read in.
 [[nodiscard]] std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules);
 
-// How many source files a package has before they are read ahead by other threads, and how far
-// that goes. Below kParallelFromFiles the files are read one by one by the caller: starting a
-// thread costs more than it saves. The numbers are measured; see ADR 0014.
-inline constexpr std::size_t kParallelFromFiles{64};
-inline constexpr std::size_t kReaderThreads{2};
+// How many source files a package has before they are read ahead by other threads, and by how many
+// threads. Below kParallelFromFiles the files are read one by one by the caller: with fewer files
+// the threads gain nothing, and they cost memory. Both numbers are measured (ADR 0014): 16 is the
+// least size at which four readers were at least 5% faster than the caller on both compilers.
+inline constexpr std::size_t kParallelFromFiles{16};
+inline constexpr std::size_t kReaderThreads{4};
 // The files that may be read or waiting for the loader to take them, and the bytes of those files.
 // The file that the loader waits for is read whatever the bytes, so a file larger than the bytes
 // is still read, alone.

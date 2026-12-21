@@ -116,12 +116,16 @@ class Reads {
 public:
     Reads(std::span<const SourceEntry> sources, std::string_view root_path, std::uintmax_t limit,
           const LoadPolicy& policy)
-        : sources_{sources}, root_path_{root_path}, limit_{limit}, policy_{policy},
-          ring_(std::max<std::size_t>(policy.files_in_flight, 1)) {
+        : sources_{sources}, root_path_{root_path}, limit_{limit}, policy_{policy} {
         if (sources.size() < policy.parallel_from) {
             return;
         }
-        for (std::size_t made = 0; made < policy.readers; ++made) {
+        // Never more readers or slots than files. The slots are made only here, so that reading on
+        // demand holds nothing for them.
+        const std::size_t count = std::min(policy.readers, sources.size());
+        ring_.resize(std::max<std::size_t>(std::min(policy.files_in_flight, sources.size()), 1));
+        readers_.reserve(count);  // so that a thread can fail to start, and nothing else can
+        for (std::size_t made = 0; made < count; ++made) {
             try {
                 readers_.emplace_back([this] { work(); });
             } catch (const std::system_error&) {
@@ -135,14 +139,18 @@ public:
     Reads(Reads&&) = delete;
     Reads& operator=(Reads&&) = delete;
 
-    // Readers wait for room or for work, so they are told to stop before the threads are joined,
-    // which the member that holds them does after this body.
+    // Readers wait for room or for work, so they are told to stop, and then joined. A thread, not a
+    // jthread: the stop token of a jthread needs the atomic wait library of the standard library,
+    // which a program then loads at start, whether or not it ever reads ahead (ADR 0014).
     ~Reads() {
         {
             const std::scoped_lock lock{mutex_};
             stopping_ = true;
         }
         changed_.notify_all();
+        for (std::thread& reader : readers_) {
+            reader.join();
+        }
     }
 
     // The file at index, the indexes being taken in order from 0.
@@ -260,7 +268,7 @@ private:
     std::size_t taken_{};     // the files that the caller has taken: the one that it waits for
     std::uintmax_t reserved_{};
     bool stopping_{};
-    std::vector<std::jthread> readers_;  // last, so that they are joined first
+    std::vector<std::thread> readers_;
 };
 
 // Reads every source file under root, which a diagnostic shows as root_path, into the package.
