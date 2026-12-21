@@ -44,6 +44,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
         if (!context.result.signatures_rejected) {
             walker.check_bodies();
             detail::solve_conditions(context);
+            walker.list_instances();
         }
         // No length that has no value goes unsaid.
         if (context.failed_length && context.reports.empty()) {

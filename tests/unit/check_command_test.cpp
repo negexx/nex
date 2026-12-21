@@ -45,7 +45,7 @@ namespace fs = std::filesystem;
 
 // The line that every usage error ends with.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances] <path>\n"};
 
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
@@ -828,6 +828,82 @@ TEST(CheckCommand, EmitsTheGraphs) {
     EXPECT_EQ(both.status, 2);
     EXPECT_EQ(both.out, "");
     EXPECT_EQ(both.err, std::format("nex: --emit cannot be used with --json\n{}", kUsageLine));
+}
+
+// The fixture of the instance listing, as the two modules of a package: written in the order given.
+void write_instance_package(const TempDirectory& dir, bool lib_first) {
+    constexpr std::string_view kLib{"pub fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n"
+                                    "    if a < b {\n"
+                                    "        return a\n"
+                                    "    }\n"
+                                    "    return b\n"
+                                    "}\n"
+                                    "pub struct Box<T: Copy> {\n"
+                                    "    v: T\n"
+                                    "    pub fn get() -> T {\n"
+                                    "        return self.v\n"
+                                    "    }\n"
+                                    "}\n"};
+    constexpr std::string_view kMain{"import lib.{min, Box}\n"
+                                     "fn f(a: u32, b: Box<u8>) -> u8 {\n"
+                                     "    _ = min(a, a)\n"
+                                     "    return b.get()\n"
+                                     "}\n"};
+    ASSERT_TRUE(fs::create_directories(fs::path{dir.file("pkg/src")}));
+    if (lib_first) {
+        write_bytes(dir.file("pkg/src/lib.nex"), kLib);
+        write_bytes(dir.file("pkg/src/main.nex"), kMain);
+    } else {
+        write_bytes(dir.file("pkg/src/main.nex"), kMain);
+        write_bytes(dir.file("pkg/src/lib.nex"), kLib);
+    }
+}
+
+constexpr std::string_view kInstanceLines{"fn lib.min<u32>\n"
+                                          "method lib.Box<u8>.get\n"
+                                          "type lib.Box<u8>\n"};
+
+TEST(CheckCommand, EmitInstancesPrintsTheSet) {
+    const TempDirectory dir;
+    write_instance_package(dir, true);
+    const std::string root = dir.file("pkg");
+
+    const nex::CheckRun made = run({"check", "--emit=instances", root});
+    const nex::CheckRun plain = run({"check", root});
+    const nex::CheckRun both = run({"check", "--json", "--emit=instances", root});
+
+    EXPECT_EQ(made.status, 0);
+    EXPECT_EQ(made.err, "");
+    EXPECT_EQ(made.out, kInstanceLines);
+    EXPECT_EQ(plain.status, 0);
+    EXPECT_EQ(plain.out, "");
+    EXPECT_EQ(plain.err, "");
+    EXPECT_EQ(both.status, 2);
+    EXPECT_EQ(both.out, "");
+    EXPECT_EQ(both.err, std::format("nex: --emit cannot be used with --json\n{}", kUsageLine));
+
+    // An error elsewhere in the package: the diagnostics and no lines.
+    write_bytes(dir.file("pkg/src/bad.nex"), "fn bad() -> u8 {\n    return true\n}\n");
+    const nex::CheckRun refused = run({"check", "--emit=instances", root});
+    EXPECT_EQ(refused.status, 1);
+    EXPECT_EQ(refused.out, "");
+    EXPECT_TRUE(refused.err.starts_with("error[NX0504]: ")) << refused.err;
+}
+
+TEST(CheckCommand, EmitInstancesIsTheSameOnEveryRun) {
+    const TempDirectory one;
+    const TempDirectory other;
+    write_instance_package(one, true);
+    write_instance_package(other, false);
+
+    const nex::CheckRun first = run({"check", "--emit=instances", one.file("pkg")});
+    const nex::CheckRun second = run({"check", "--emit=instances", one.file("pkg")});
+    const nex::CheckRun reordered = run({"check", "--emit=instances", other.file("pkg")});
+
+    EXPECT_EQ(first.status, 0);
+    EXPECT_EQ(first.out, kInstanceLines);
+    EXPECT_EQ(second.out, first.out);
+    EXPECT_EQ(reordered.out, first.out);
 }
 
 TEST(CheckCommand, SyntaxErrorIsNx0102WithExitOneAndTheTextOnStandardError) {

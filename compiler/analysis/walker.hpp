@@ -9,10 +9,10 @@
 // the calls and conversions, generics.cpp the inference of generic calls, substitution.cpp its
 // walks over the parts of types, aggregates.cpp members, cases and struct literals, arrays.cpp
 // array literals, indexes and the forming of views, patterns.cpp match and its patterns,
-// results.cpp ?, catch, throw and return, and statements.cpp the other statements. A node kind with
-// no function of its own gets the error type, or does nothing as a statement, and its parts are not
-// walked. Once a body is typed, handling.cpp checks that its results are handled. Internal to
-// nex_analysis.
+// results.cpp ?, catch, throw and return, statements.cpp the other statements, and instances.cpp
+// the instance step that follows the bodies. A node kind with no function of its own gets the error
+// type, or does nothing as a statement, and its parts are not walked. Once a body is typed,
+// handling.cpp checks that its results are handled. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -601,6 +601,11 @@ public:
     // is then to be typed again, with what has been learnt.
     [[nodiscard]] bool missed_a_need() const noexcept { return missed_; }
 
+    // The instance step, after check_bodies (instances.cpp): the generic declarations that the
+    // roots reach, from what the checker recorded. NX0605 past kMaxInstances. It lists nothing
+    // where a diagnostic has been reported already.
+    void list_instances();
+
     // Types the lengths of Context::units, each after what it needs (requirements.cpp).
     void resolve_lengths();
     // The value of an array length that is not a literal, whose constants are typed and evaluated
@@ -1125,6 +1130,17 @@ private:
     // or by an expected type that has them, so that they are checked where that is written.
     [[nodiscard]] bool owner_is_given(const ExprWork& use, const Inference& inference,
                                       const GenericUse& recorded) const;
+
+    // The instance step (instances.cpp).
+    // The instance that a use names where its arguments are concrete. A use of an interface method
+    // names the method that implements it for the receiver type; nullopt for a use that holds
+    // error, handed_off or a type parameter, and for one that names no generic declaration.
+    [[nodiscard]] std::optional<Instance> instance_of(const GenericUse& use);
+    // What the instance binds, for the substitution of the uses in its declaration: the type
+    // arguments of its owner and then its own, by position. nullopt where the lists have not the
+    // sizes of the parameters.
+    [[nodiscard]] std::optional<ArrayRef> instance_state(const GenericSignature& signature,
+                                                         const Instance& instance);
 
     // Members, cases and struct literals (aggregates.cpp).
     void expression(const ExprWork& work, const Member& access);

@@ -223,7 +223,13 @@ public:
 
     // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
     // parts spells each of them again, so the whole text can be exponentially long. Iterative.
-    [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution) const;
+    // qualified: the name of a struct or enum is written after the path of its module.
+    [[nodiscard]] std::string spell(TypeRef type, const names::Resolution& resolution,
+                                    bool qualified = false) const;
+    // The types of a list between < and >, cut as spell is, and nothing for the empty list. A list
+    // that is long is read as far as the cut and no further.
+    [[nodiscard]] std::string spell_arguments(ListRef list, const names::Resolution& resolution,
+                                              bool qualified = false) const;
 
 private:
     // What a part of the first type of a join takes from the second.
@@ -360,6 +366,18 @@ struct Handoff {
     HandoffReason reason{};
 };
 
+// An instance of a generic declaration that the package reaches: a function, a method, or a struct
+// or enum (spec, Instances). type_arguments are those of the struct or enum of a method, or of the
+// struct or enum itself, and empty for a function. arguments are the declaration's own.
+struct Instance {
+    names::SymbolId declaration;
+    ListRef type_arguments;
+    ListRef arguments;
+};
+
+// The most instances that the step lists; the use that would add the next one is NX0605.
+inline constexpr std::size_t kMaxInstances = 10'000;
+
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Analysis {
     TypeTable types;
@@ -377,6 +395,9 @@ struct Analysis {
     // result or, for throws(E), Result<result, E>.
     std::map<names::SymbolId, TypeRef> returned;
     bool signatures_rejected{};
+    // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
+    // reported before the step, or the package has no generic use.
+    std::vector<Instance> instances;
     std::vector<Diagnostic> diagnostics;  // ordered and limited
 };
 
@@ -391,5 +412,11 @@ struct Options {
 // signature is rejected, no body, module constant or comptime assert is checked.
 [[nodiscard]] Analysis analyze(const SourceMap& map, const names::Package& package,
                                const names::Resolution& resolution, const Options& options = {});
+
+// The lines of --emit=instances (spec, Instances): one for each instance, module-qualified, sorted
+// by text, each ending in '\n'. Instances whose lines are equal, as arguments are cut at
+// kMaxSpelledLength, are numbered ` #1`, ` #2` in the order they were reached.
+[[nodiscard]] std::string render_instances(const Analysis& analysis,
+                                           const names::Resolution& resolution);
 
 }  // namespace nex::analysis

@@ -43,6 +43,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -201,7 +202,12 @@ TEST(AnalysisScaling, ManyReceiversThatEachDifferInOneOfManyTypeArguments) {
                               "}}\n"
                               "fn g(p0: P<{2}>) {{\n{3}}}\n",
                               numbered("A", ""), others, bytes, calls)}});
-    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    // Every call reaches an instance of its own, so the step that lists them stops at its limit:
+    // that is the one diagnostic, and what the checker does is as before.
+    const std::vector<Reported> reported =
+        names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
+    ASSERT_EQ(reported.size(), 1U);
+    EXPECT_EQ(reported.front().code, "NX0605");
     EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
@@ -1091,6 +1097,67 @@ TEST(AnalysisScaling, ManyCallsThroughAConstraintToAMethodWithManyTypeParameters
                                       "fn g<T: Big>(x: T, m: Bytes) {{\n{2}}}\n",
                                       parameters, arguments, repeated("    _ = x.same(m)\n"))),
               std::vector<Reported>{});
+}
+
+// The instances of c{at}, one for each function, with the types of a new array each: up to the
+// limit of 10,000 they are listed, and the next one is NX0605 in the function that asks for it.
+[[nodiscard]] Typed instances_of_functions(std::size_t count) {
+    std::string text{"fn id<T>(x: T) -> u8 {\n    return 0\n}\n"};
+    for (std::size_t at = 0; at < count; ++at) {
+        std::format_to(std::back_inserter(text), "fn c{0}(x: [u8; {1}]) {{ _ = id(x) }}\n", at,
+                       at + 1);
+    }
+    return type_check({{.path = "main", .text = std::move(text)}});
+}
+
+TEST(AnalysisScaling, ManyInstancesUpToTheLimit) {
+    const Typed at_the_limit = instances_of_functions(nex::analysis::kMaxInstances);
+    EXPECT_EQ(at_the_limit.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(at_the_limit.analysis.instances.size(), nex::analysis::kMaxInstances);
+
+    const Typed past = instances_of_functions(nex::analysis::kMaxInstances + 1);
+    // The first function is on line 4, so the last is on line 4 + kMaxInstances.
+    EXPECT_EQ(names_fixture::reported_of(past.checked, past.analysis.diagnostics),
+              (std::vector<Reported>{
+                  {.code = "NX0605", .module = "main", .line = 4 + nex::analysis::kMaxInstances}}));
+    EXPECT_EQ(past.analysis.instances.size(), nex::analysis::kMaxInstances);
+}
+
+// The instances of a function with many type parameters, each given another type for the last one:
+// an instance costs the path of the list that changed, and the types that it reaches too.
+TEST(AnalysisScaling, ManyInstancesWithManyArguments) {
+    constexpr std::size_t kInstances = 4'000;
+    const std::string parameters = numbered("B", "");
+    std::string rest;  // B1 to the last
+    for (std::size_t at = 1; at < kSize; ++at) {
+        std::format_to(std::back_inserter(rest), ", B{}", at);
+    }
+    std::string bytes{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        bytes += ", u8";
+    }
+    std::string text =
+        std::format("struct Many<{0}> {{\n    f: A0\n}}\n"
+                    "type W = Many<{1}>\n"
+                    "fn set0<{2}, X>(take m: Many<{2}>, take x: X) -> Many<X{3}> {{\n"
+                    "    return set0(m, x)\n"
+                    "}}\n",
+                    numbered("A", ""), bytes, parameters, rest);
+    for (std::size_t at = 0; at < kInstances; ++at) {
+        std::format_to(std::back_inserter(text),
+                       "fn c{0}(take m: W, take x: [u8; {1}]) {{ _ = set0(m, x) }}\n", at, at + 1);
+    }
+    const Typed typed = measured_check(std::move(text));
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    // set0 once for each function, the types that its result gives, and W.
+    const std::vector<nex::analysis::Instance>& instances = typed.analysis.instances;
+    EXPECT_EQ(instances.size(), (2 * kInstances) + 1);
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> distinct;
+    for (const nex::analysis::Instance& instance : instances) {
+        distinct.emplace(instance.declaration.index, instance.type_arguments.index,
+                         instance.arguments.index);
+    }
+    EXPECT_EQ(distinct.size(), instances.size());
 }
 
 }  // namespace

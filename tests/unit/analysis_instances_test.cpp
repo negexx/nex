@@ -1,0 +1,266 @@
+// The instances that a package reaches (slice 6 spec, Instances): the set that the instance step
+// lists, its lines, and the limit that stops a generic that makes ever larger types.
+#include "analysis/analysis.hpp"
+#include "analysis_fixture.hpp"
+#include "names_fixture.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using analysis_fixture::type_check;
+using analysis_fixture::Typed;
+using names_fixture::Module;
+using names_fixture::Reported;
+using nex::analysis::kMaxInstances;
+using nex::analysis::kMaxSpelledLength;
+using nex::analysis::render_instances;
+
+constexpr std::string_view kLib{"pub fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n"
+                                "    if a < b {\n"
+                                "        return a\n"
+                                "    }\n"
+                                "    return b\n"
+                                "}\n"
+                                "pub struct Box<T: Copy> {\n"
+                                "    v: T\n"
+                                "    pub fn get() -> T {\n"
+                                "        return self.v\n"
+                                "    }\n"
+                                "}\n"
+                                "fn unused<T>(take t: T) {\n"
+                                "}\n"};
+
+constexpr std::string_view kMain{"import lib.{min, Box}\n"
+                                 "fn f(a: u32, b: Box<u8>) -> u8 {\n"
+                                 "    _ = min(a, a)\n"
+                                 "    return b.get()\n"
+                                 "}\n"};
+
+[[nodiscard]] std::string listed(const Typed& typed) {
+    return render_instances(typed.analysis, typed.checked.resolution);
+}
+
+[[nodiscard]] std::string listed(std::string text) {
+    const Typed typed = type_check({{.path = "main", .text = std::move(text)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    return listed(typed);
+}
+
+[[nodiscard]] std::vector<std::string> lines_of(std::string_view text) {
+    std::vector<std::string> lines;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        lines.emplace_back(text.substr(0, end));
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+    }
+    return lines;
+}
+
+TEST(AnalysisInstances, TheExactSetOfAHandCheckedFixture) {
+    const Typed typed = type_check(
+        {{.path = "lib", .text = std::string{kLib}}, {.path = "main", .text = std::string{kMain}}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(listed(typed), "fn lib.min<u32>\nmethod lib.Box<u8>.get\ntype lib.Box<u8>\n");
+    EXPECT_EQ(typed.analysis.instances.size(), 3U);
+}
+
+TEST(AnalysisInstances, TheSetDoesNotDependOnTheOrderTheModulesAreGiven) {
+    const Typed one = type_check(
+        {{.path = "lib", .text = std::string{kLib}}, {.path = "main", .text = std::string{kMain}}});
+    const Typed other = type_check(
+        {{.path = "main", .text = std::string{kMain}}, {.path = "lib", .text = std::string{kLib}}});
+    EXPECT_EQ(listed(one), listed(other));
+    EXPECT_EQ(listed(other), "fn lib.min<u32>\nmethod lib.Box<u8>.get\ntype lib.Box<u8>\n");
+}
+
+TEST(AnalysisInstances, AnUnusedGenericAndAProgramWithNoGenericsHaveNone) {
+    EXPECT_EQ(listed("fn id<T>(take x: T) -> T {\n    return x\n}\n"
+                     "struct Box<T> {\n    v: T\n}\n"),
+              "");
+    EXPECT_EQ(listed("fn f(a: u8) -> u8 {\n    return a\n}\n"), "");
+}
+
+TEST(AnalysisInstances, ABodyThatIsOnlyReachedByAnInstanceIsListedWithIt) {
+    // helper is called only by a generic that nothing calls.
+    EXPECT_EQ(listed("fn helper<T>(take x: T) {\n}\n"
+                     "fn never<U>(take y: U) {\n    helper(y)\n}\n"
+                     "fn f() {\n}\n"),
+              "");
+    EXPECT_EQ(listed("fn helper<T>(take x: T) {\n}\n"
+                     "fn once<U>(take y: U) {\n    helper(y)\n}\n"
+                     "fn f(a: u8) {\n    once(a)\n}\n"),
+              "fn main.helper<u8>\nfn main.once<u8>\n");
+}
+
+TEST(AnalysisInstances, CallsInsideInstancesAndThroughConstraintsAreFollowed) {
+    EXPECT_EQ(listed("interface Shape { fn area() -> u32 }\n"
+                     "fn outer<T: Shape>(take t: T) -> u32 {\n"
+                     "    return inner(t)\n"
+                     "}\n"
+                     "fn inner<U: Shape>(take u: U) -> u32 {\n"
+                     "    return u.area()\n"
+                     "}\n"
+                     "struct Sq<N>: Shape {\n"
+                     "    fn area() -> u32 {\n"
+                     "        return 1\n"
+                     "    }\n"
+                     "}\n"
+                     "fn f() -> u32 {\n"
+                     "    let s: Sq<u8> = Sq {}\n"
+                     "    return outer(s)\n"
+                     "}\n"),
+              "fn main.inner<main.Sq<u8>>\n"
+              "fn main.outer<main.Sq<u8>>\n"
+              "method main.Sq<u8>.area\n"
+              "type main.Sq<u8>\n");
+}
+
+TEST(AnalysisInstances, AConstraintCallOfAnImplMethodOfAnExactTypeIsNoInstance) {
+    // The implementation is not generic, so it is a root and not an instance.
+    EXPECT_EQ(listed("interface Shape { fn area() -> u32 }\n"
+                     "struct P {}\n"
+                     "impl Shape for P {\n"
+                     "    fn area() -> u32 {\n"
+                     "        return 1\n"
+                     "    }\n"
+                     "}\n"
+                     "fn call<T: Shape>(take t: T) -> u32 {\n"
+                     "    return t.area()\n"
+                     "}\n"
+                     "fn f(take p: P) -> u32 {\n"
+                     "    return call(p)\n"
+                     "}\n"),
+              "fn main.call<main.P>\n");
+}
+
+TEST(AnalysisInstances, AFieldOfAReachedTypeIsReached) {
+    EXPECT_EQ(listed("struct In<T> {\n    x: T\n}\n"
+                     "struct Out<T> {\n    i: In<Option<T>>\n}\n"
+                     "fn f(o: Out<u8>) {\n}\n"),
+              "type main.In<Option<u8>>\n"
+              "type main.Out<u8>\n");
+}
+
+TEST(AnalysisInstances, ThePayloadOfAReachedEnumInstanceIsReached) {
+    EXPECT_EQ(listed("struct In<T> {\n    x: T\n}\n"
+                     "enum E<T> {\n    a(In<T>),\n    b,\n}\n"
+                     "fn f(e: E<u16>) {\n}\n"),
+              "type main.E<u16>\n"
+              "type main.In<u16>\n");
+}
+
+TEST(AnalysisInstances, AWrittenTypeInsideAnArgumentIsReached) {
+    EXPECT_EQ(listed("struct Box<T> {\n    v: T\n}\n"
+                     "fn f(o: Option<Box<u8>>, b: Buffer<Box<u16>>) {\n}\n"),
+              "type main.Box<u16>\n"
+              "type main.Box<u8>\n");
+}
+
+TEST(AnalysisInstances, AnErrorElsewhereMeansNoInstances) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = "fn id<T>(take x: T) {\n}\n"
+                             "fn f(a: u8) -> u8 {\n    id(a)\n    return true\n}\n"}});
+    ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
+    EXPECT_EQ(typed.analysis.instances.size(), 0U);
+    EXPECT_EQ(listed(typed), "");
+}
+
+// A use that nothing fixes has an error argument, which is no instance.
+TEST(AnalysisInstances, ACallThatNothingFixesIsNoInstance) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "fn make<T>() -> u8 {\n    return 0\n}\n"
+                                             "fn f() {\n    _ = make()\n}\n"}});
+    ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
+    EXPECT_EQ(typed.analysis.diagnostics.front().code.text(), "NX0405");
+    EXPECT_EQ(listed(typed), "");
+}
+
+TEST(AnalysisInstances, TheMethodOfAGenericStructWithItsOwnParametersIsOneInstance) {
+    EXPECT_EQ(listed("struct Box<T> {\n"
+                     "    v: T\n"
+                     "    fn pair<U>(take u: U) -> U {\n"
+                     "        return u\n"
+                     "    }\n"
+                     "}\n"
+                     "fn f(b: Box<u8>, c: u16) {\n"
+                     "    _ = b.pair(true)\n"
+                     "    _ = b.pair(true)\n"
+                     "    _ = b.pair(c)\n"
+                     "}\n"),
+              "method main.Box<u8>.pair<bool>\n"
+              "method main.Box<u8>.pair<u16>\n"
+              "type main.Box<u8>\n");
+}
+
+// The recursion makes Option<Option<...>> without end: the step stops at the limit, once.
+TEST(AnalysisInstances, ARecursionThatGrowsItsTypeStopsAtTheLimit) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "fn grow<T>(take x: T) {\n"
+                                             "    grow(Option.some(x))\n"
+                                             "}\n"
+                                             "fn f(b: u8) {\n"
+                                             "    grow(b)\n"
+                                             "}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0605", .module = "main", .line = 2}}));
+    EXPECT_EQ(typed.analysis.instances.size(), kMaxInstances);
+}
+
+TEST(AnalysisInstances, ATypeThatHoldsALargerOneOfItselfStops) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "struct L<T> {\n"
+                                             "    next: Buffer<L<Option<T>>>\n"
+                                             "}\n"
+                                             "fn f(l: L<u8>) {\n"
+                                             "}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0605", .module = "main", .line = 2}}));
+    EXPECT_EQ(typed.analysis.instances.size(), kMaxInstances);
+}
+
+// Types whose spellings pass 200 bytes and differ only after it: the lines are cut, and the ones
+// that are then equal are numbered, in the order of their instances.
+TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
+    std::string parameters;
+    std::string same;
+    std::string other;
+    for (std::size_t at = 0; at < 60; ++at) {
+        parameters += std::format("{}A{}", at == 0 ? "" : ", ", at);
+        same += std::format("{}u8", at == 0 ? "" : ", ");
+        other += std::format("{}{}", at == 0 ? "" : ", ", at == 59 ? "u16" : "u8");
+    }
+    const Typed typed = type_check({{.path = "main",
+                                     .text = std::format("struct Big<{0}> {{\n}}\n"
+                                                         "fn id<T>(take x: T) {{\n}}\n"
+                                                         "fn f(a: Big<{1}>, b: Big<{2}>) {{\n"
+                                                         "    id(a)\n"
+                                                         "    id(b)\n"
+                                                         "}}\n",
+                                                         parameters, same, other)}});
+    ASSERT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(typed.analysis.instances.size(), 4U);
+    const std::vector<std::string> lines = lines_of(listed(typed));
+    ASSERT_EQ(lines.size(), 4U);
+    // fn lines first, then type lines.
+    for (std::size_t at = 0; at < lines.size(); ++at) {
+        const std::string_view prefix = at < 2 ? "fn main.id" : "type main.Big";
+        EXPECT_TRUE(lines[at].starts_with(prefix)) << lines[at];
+        const std::string number = std::format(" #{}", (at % 2) + 1);
+        ASSERT_TRUE(lines[at].ends_with(number)) << lines[at];
+        // The prefix and the number around at most 200 bytes of arguments.
+        EXPECT_LE(lines[at].size() - prefix.size() - number.size(), kMaxSpelledLength) << lines[at];
+    }
+    EXPECT_EQ(lines[0].substr(0, lines[0].size() - 2), lines[1].substr(0, lines[1].size() - 2));
+    EXPECT_NE(lines[0], lines[1]);
+}
+
+}  // namespace

@@ -29,6 +29,7 @@ add_library(nex_analysis STATIC
     flow/verify.cpp
     generics.cpp
     handling.cpp
+    instances.cpp
     integer.cpp
     literals.cpp
     needs.cpp

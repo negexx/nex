@@ -46,7 +46,7 @@ constexpr int kUsageStatus = 2;
 
 // The last line of every usage error.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances] <path>\n"};
 
 // The options. The two that take a value are written up to it.
 constexpr std::string_view kJsonOption{"--json"};
@@ -58,6 +58,7 @@ enum class Emit : std::uint8_t {
     interface,
     deps,
     cfg,
+    instances,
 };
 
 // The arguments of one check: the path, whether the JSON document is wanted, the most diagnostics
@@ -93,6 +94,9 @@ static_assert(count_of("42") == 42U && !count_of("4x") && !count_of(""));
     }
     if (text == "cfg") {
         return Emit::cfg;
+    }
+    if (text == "instances") {
+        return Emit::instances;
     }
     return std::nullopt;
 }
@@ -270,6 +274,8 @@ struct ParsedPackage {
             return printed(names::render_dependencies(package, resolution));
         case Emit::cfg:
             return emit_graphs(map, package, resolution, analysis);
+        case Emit::instances:
+            return printed(analysis::render_instances(analysis, resolution));
     }
     std::unreachable();
 }

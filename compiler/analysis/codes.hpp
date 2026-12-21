@@ -30,6 +30,8 @@ inline constexpr DiagnosticCode kConstraintNotMet = DiagnosticCode::code<601>();
 inline constexpr DiagnosticCode kViewTypeArgument = DiagnosticCode::code<602>();
 inline constexpr DiagnosticCode kNotConforming = DiagnosticCode::code<603>();
 inline constexpr DiagnosticCode kBuiltinConformance = DiagnosticCode::code<604>();
+// A limit of this compiler, as NX0104 is: the instance step lists no more than kMaxInstances.
+inline constexpr DiagnosticCode kInstanceLimit = DiagnosticCode::code<605>();
 inline constexpr DiagnosticCode kNotConstant = DiagnosticCode::code<701>();
 inline constexpr DiagnosticCode kConstantOverflow = DiagnosticCode::code<702>();
 inline constexpr DiagnosticCode kAssertFalse = DiagnosticCode::code<703>();
