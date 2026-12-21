@@ -195,8 +195,8 @@ void Walker::expression(const ExprWork& work, const Match& match) {
 
 // ----- Patterns -----
 
-// R6. The type that the patterns are matched against; an error for a scrutinee that has no cases.
-// What a type parameter has is known with its constraints.
+// R6. The type that the patterns are matched against; an error for a scrutinee that has no cases,
+// a type parameter included: no constraint gives one.
 TypeRef Walker::scrutinee_type(ExprId scrutinee, PatternTyping& typing) {
     const TypeRef type = type_of(scrutinee);
     const TypeKind kind = kind_of(type);
@@ -204,10 +204,6 @@ TypeRef Walker::scrutinee_type(ExprId scrutinee, PatternTyping& typing) {
         return type;
     }
     typing.checkable = false;
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(scrutinee), HandoffReason::generic_operation);
-        return type;
-    }
     if (is_unknown(kind)) {
         return type;
     }
@@ -357,7 +353,7 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
     const Span at = through_parameter
                         ? Span{.file = name.file, .begin = segments.front().begin, .end = name.end}
                         : name;
-    if (kind == TypeKind::handed_off || kind == TypeKind::generic_param) {
+    if (kind == TypeKind::handed_off) {
         hand_off(at, HandoffReason::generic_operation);
         return std::unexpected{of(TypeKind::handed_off)};
     }
@@ -380,8 +376,10 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
             missing_library_member(*before, name);
             return std::unexpected{of(TypeKind::error)};
         }
-        hand_off(at, HandoffReason::generic_member);
-        return std::unexpected{of(TypeKind::handed_off)};
+        // The path goes through a type parameter, which has no cases.
+        report(kTypeMismatch, at,
+               std::format("`{}` is not a case of `{}`", spelling(context, name), spell(type)));
+        return std::unexpected{of(TypeKind::error)};
     }
     const names::Symbol& named = names::symbol(context.resolution, *symbol);
     // An alias before the case gives the type arguments of the enum.

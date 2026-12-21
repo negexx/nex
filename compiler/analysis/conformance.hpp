@@ -53,6 +53,10 @@ struct Conformances {
 // built-in member (Target::builtin_member). nullopt where none matches.
 [[nodiscard]] std::optional<Target> implementation(Context& context, TypeRef type,
                                                    names::SymbolId interface_method);
+// Whether two signatures of interface methods are one: the same receiver, parameters, modes,
+// result, `throws` and generic parameters, as a conformance compares them. One that is not known is
+// the same as any.
+[[nodiscard]] bool same_signature(Context& context, names::SymbolId first, names::SymbolId second);
 // Checks every declared conformance: NX0603, NX0302, NX0303 (spec, Conformance), and NX0604 for a
 // conformance to Copy or Ordered.
 void check_conformances(Context& context);

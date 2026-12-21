@@ -214,8 +214,9 @@ TEST(AnalysisExpressions, PrintTakesTheErrorEnumsOfTheLibrary) {
               std::vector<Reported>{});
 }
 
-TEST(AnalysisExpressions, APrintOfAGenericParameterIsNotReported) {
-    EXPECT_EQ(type_errors("fn f<T>(x: T) {\n    print(x)\n}\n"), std::vector<Reported>{});
+// No constraint gives a type parameter a printed form.
+TEST(AnalysisExpressions, APrintOfAGenericParameterIsNX0404) {
+    EXPECT_EQ(type_errors("fn f<T>(x: T) {\n    print(x)\n}\n"), one_in_main("NX0404", 2));
 }
 
 TEST(AnalysisExpressions, AnUntypedConstantTakesEachUse) {

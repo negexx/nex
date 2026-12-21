@@ -65,6 +65,9 @@ struct Body {
     std::optional<TypeRef> thrown = std::nullopt;  // E of throws(E)
     // The error that ? returns with: E of throws(E), or of a Result that is written as the result.
     std::optional<TypeRef> propagated = std::nullopt;
+    // Of a function or method: its symbol, whose parameters and receiver say what a return of a
+    // part of one needs, and whose type parameters the names in the body stand for.
+    std::optional<names::SymbolId> function = std::nullopt;
     BodyKind kind{BodyKind::function};
     std::size_t handoffs{};  // recorded before it
 };
@@ -450,6 +453,8 @@ struct Inference {
     std::size_t handoffs{};
     std::size_t records{};
     bool handed{};  // typing the arguments handed something off
+    // Of a call through a constraint: the type parameter that it is made on.
+    std::optional<TypeRef> constrained = std::nullopt;
 };
 
 // Which side of a call a type is matched for: an argument against its parameter, or the expected
@@ -491,6 +496,9 @@ struct Callee {
     // Of a method of a generic struct: the instance that the receiver or an alias names, whose
     // type arguments the parameters of the struct have.
     std::optional<TypeRef> receiver = std::nullopt;
+    // Of a call through a constraint, a method or a static one: the type parameter that it is made
+    // on. The callee is then a signature of an interface.
+    std::optional<TypeRef> constrained = std::nullopt;
 };
 
 // The number of arguments that the callee takes.
@@ -507,6 +515,13 @@ struct FoundMember {
     Target target;
     TypeRef type;
     bool method{};
+};
+
+// The method of one name that the constraints of a type parameter give: none, one (the first where
+// the constraints give it with one signature), or two with different signatures.
+struct ConstraintLookup {
+    std::optional<names::SymbolId> found;
+    bool conflict{};
 };
 
 // What the fill of a solved use takes to an expression: the type that it has there.
@@ -817,7 +832,7 @@ private:
                                                               bool from_end);
     // Reference, Copy types. What is not known here counts as Copy. Iterative.
     [[nodiscard]] bool is_copy(TypeRef type);
-    // get needs a Copy element (NX0401); one that is a type parameter is left to slice 6.
+    // get needs a Copy element (NX0401); a type parameter is Copy where it declares it.
     void require_copy_element(TypeRef receiver, ExprId call);
 
     // Operators and what a condition takes (operators.cpp).
@@ -838,6 +853,9 @@ private:
     // The span of the operator that stands between two operands.
     [[nodiscard]] Span operator_span(ExprId lhs, ExprId rhs, TokenKind token) const;
     void require_condition(ExprId expr);
+    // Whether the type is a type parameter that declares Ordered, which gives it the four order
+    // comparisons.
+    [[nodiscard]] bool orders(TypeRef type);
 
     // Calls (calls.cpp).
     void expression(const ExprWork& work, const Call& call);
@@ -1126,6 +1144,26 @@ private:
     // member(), with what a lookup that fails means: a handoff, NX0301 or NX0302. The error is the
     // type that the expression then has.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_member(TypeRef receiver, Span name);
+    // The interface method of that name, instance or static, that the constraints of the type
+    // parameter give (spec, Inside a generic body). Where `at` is given, NX0401 is reported at it
+    // where two constraints give different signatures, and NX0301 where none gives the name.
+    [[nodiscard]] std::optional<FoundMember>
+    constraint_member(TypeRef parameter, std::string_view name, bool is_static,
+                      std::optional<Span> at = std::nullopt);
+    // The type parameter that a name in the body stands for: one of the function, or of the struct
+    // that declares it.
+    [[nodiscard]] std::optional<TypeRef> generic_named(Span name);
+    // Records the use of an interface method through a constraint (S12): the receiver type is the
+    // one type argument, and the method's own arguments are `arguments`.
+    void record_constraint_use(ExprId at, names::SymbolId method, TypeRef parameter,
+                               ListRef arguments);
+    // T.f(...) through the constraints of the type parameter T.
+    void begin_constraint_static_call(const ExprWork& work, const Call& call, TypeRef parameter,
+                                      Span name);
+    // Marks a callee as made on the type parameter, and records its use where it has no generic
+    // parameter of its own.
+    void mark_constrained(const ExprWork& work, names::SymbolId method, TypeRef parameter,
+                          Callee& callee);
     // The symbol whose namespace holds the members of a type.
     [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
     // A generic struct or enum that is not the one of its own declaration.
@@ -1249,6 +1287,12 @@ private:
     // False where the call is not of a thrown case; else its values are checked for the throw.
     [[nodiscard]] bool check_thrown_case(ExprId call, const Callee& callee,
                                          std::span<const ExprId> arguments);
+    // NX0404 where a value of a type parameter that is not Copy is returned from a read or edit
+    // parameter, or from a part of one or of self.
+    void check_returned(ExprId value);
+    // Whether the place is, or is a part of, a parameter that is not taken, or self where the
+    // receiver is not taken. Iterative.
+    [[nodiscard]] bool is_borrowed_place(ExprId place);
 
     // The other statements (statements.cpp).
     void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}
@@ -1334,6 +1378,11 @@ private:
     std::map<std::pair<names::SymbolId, TypeRef>, std::vector<TypeRef>> case_payloads_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
     std::map<TypeRef, bool> copy_;                          // of is_copy
+    // Of constraint_member, by type parameter, name and whether the method is static.
+    std::map<std::tuple<names::SymbolId, std::string_view, bool>, ConstraintLookup> constrained_;
+    // The type parameters that generic_named looks in: those of this function, by name.
+    std::optional<names::SymbolId> scope_function_;
+    std::map<std::string_view, TypeRef> scope_names_;
     // Of the values assigned to a variable whose type holds handed_off, by the variable and the
     // number of indexes to the place.
     std::map<std::pair<names::SymbolId, std::size_t>, Agreement> assigned_;

@@ -119,6 +119,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
                      [&context](names::SymbolId self) { return declared_type(context, self); }),
                  .thrown = thrown,
                  .propagated = propagated,
+                 .function = signature->symbol,
                  .handoffs = context.result.handoffs.size()};
     const FnBody& body = tree(context, module).fn(fn).body;
     if (const auto* block = std::get_if<StmtId>(&body)) {
@@ -129,6 +130,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
         // An expression body is the value of a return.
         push(*value, result, ViewSite::value, true);
         run();
+        check_returned(*value);
         require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
     std::vector<names::SymbolId> owned;  // the take parameters that hold a Result
@@ -274,9 +276,7 @@ namespace {
 }  // namespace
 
 bool Walker::agree_case(Agreement& agreed, ExprId value, TypeRef given) {
-    const auto has_none = [](TypeKind kind) {
-        return !is_unknown(kind) && !has_cases(kind) && kind != TypeKind::generic_param;
-    };
+    const auto has_none = [](TypeKind kind) { return !is_unknown(kind) && !has_cases(kind); };
     std::optional<TypeRef> other;
     if (is_dot_case(value)) {
         if (agreed.viewable) {

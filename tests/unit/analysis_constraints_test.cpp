@@ -338,6 +338,20 @@ TEST(AnalysisConstraints, AWrongTypeArgumentIsReportedWhereItIsWritten) {
                                 "    let x: f64 = b.v\n"
                                 "}\n"),
               (std::vector<Reported>{{"NX0601", "main", 3}}));
+    // After the wrong instance, its members and methods are checked as for any other, and say
+    // nothing more.
+    EXPECT_EQ(type_errors("struct Box<T: Ordered> {\n"
+                          "    v: T\n"
+                          "    fn get() -> u8 { return 1 }\n"
+                          "    fn with(n: u8) -> u8 { return n }\n"
+                          "}\n"
+                          "fn f() {\n"
+                          "    let b: Box<f64> = Box { v: 1.5 }\n"
+                          "    let x: f64 = b.v\n"
+                          "    _ = b.get()\n"
+                          "    _ = b.with(1)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 7}}));
     // A literal that is given no type names its own arguments, and is one use.
     EXPECT_EQ(type_errors(box + "fn f(a: f64) {\n"
                                 "    let b = Box { v: a }\n"

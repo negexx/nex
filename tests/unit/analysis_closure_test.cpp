@@ -116,7 +116,13 @@ using nex::analysis::TypeKind;
             return true;
         }
         if (segment.begin == lookup.name.begin) {
-            return found != tables.paths.end() && found->second[at].target.has_value();
+            // A type parameter names no declaration: its segment has the type, which is it.
+            const bool parameter =
+                lookup.reason == nex::names::DeferReason::generic_type &&
+                found != tables.paths.end() &&
+                typed.analysis.types.get(found->second[at].type).kind == TypeKind::generic_param;
+            return parameter ||
+                   (found != tables.paths.end() && found->second[at].target.has_value());
         }
         ++at;
     }
@@ -322,27 +328,29 @@ TEST(AnalysisClosure, EveryValueExpressionHasATypeOrAHandoff) {
     std::ranges::for_each(checked_written(), expect_typed);
 }
 
-// What the two tests above ask for is not met without the handoffs that are needed, nor by one that
-// is merely around a lookup.
-TEST(AnalysisClosure, AProgramThatLacksAHandoffIsNotClosed) {
+// What the two tests above ask for is not met without the targets and types that are recorded:
+// a program that is closed has neither a lookup nor an expression left open, and one whose tables
+// are taken away has both.
+TEST(AnalysisClosure, AProgramWithoutItsTablesIsNotClosed) {
     Program program{.name = "control",
-                    .typed = analysis_fixture::type_check({{.path = "main",
-                                                            .text = "fn f<T>(value: T) {\n"
-                                                                    "    let made = value.make()\n"
-                                                                    "    _ = made\n"
-                                                                    "}\n"}})};
-    std::vector<nex::analysis::Handoff>& handoffs = program.typed.analysis.handoffs;
-    ASSERT_EQ(handoffs.size(), 1U);
+                    .typed =
+                        analysis_fixture::type_check({{.path = "main",
+                                                       .text = "interface M { fn make() -> u8 }\n"
+                                                               "fn f<T: M>(value: T) {\n"
+                                                               "    let made = value.make()\n"
+                                                               "    _ = made\n"
+                                                               "}\n"}})};
+    EXPECT_TRUE(program.typed.analysis.handoffs.empty());
     EXPECT_EQ(joined(open_lookups(program)), "");
     EXPECT_EQ(joined(unaccounted_types(program)), "");
+    EXPECT_EQ(joined(untyped_expressions(program)), "");
 
-    handoffs.front().at.begin -= std::uint32_t{6};  // value.
-    handoffs.front().at.end += std::uint32_t{2};    // ()
+    ModuleTypes& tables = program.typed.analysis.modules.front();
+    tables.paths.clear();
     EXPECT_NE(joined(open_lookups(program)), "");
 
-    handoffs.clear();
-    EXPECT_NE(joined(open_lookups(program)), "");
-    EXPECT_NE(joined(unaccounted_types(program)), "");
+    std::ranges::for_each(tables.expressions, [](auto& info) { info.reset(); });
+    EXPECT_NE(joined(untyped_expressions(program)), "");
 }
 
 // ----- Determinism -----
@@ -396,7 +404,7 @@ void expect_one_dump(const std::vector<Module>& modules, std::string_view name) 
                  "    let node = Node { next: shape }\n"
                  "    return pick(1, 2) + missing(node.next)\n"
                  "}\n"
-                 "fn pick<T>(a: T, b: T) -> T { return a }\n"
+                 "fn pick<T>(take a: T, b: T) -> T { return a }\n"
                  "fn missing<T>(a: T) -> u32 { return a.field }\n"},
     };
 }
@@ -423,8 +431,8 @@ TEST(AnalysisClosure, TheDumpShowsTheNumberOfEachType) {
 TEST(AnalysisClosure, TheDumpDoesNotDependOnModuleOrder) {
     const std::vector<Module> modules = mistaken_modules();
     const std::string text = dump_of(modules);
-    for (const std::string_view line : {"type ", "expr ", "target ", "pattern ", "segment ",
-                                        "binding ", "handoff ", "diagnostic "}) {
+    for (const std::string_view line :
+         {"type ", "expr ", "target ", "pattern ", "segment ", "binding ", "diagnostic "}) {
         EXPECT_TRUE(text.contains(std::format("\n{}", line))) << line << "\n" << text;
     }
     expect_one_dump(modules, "mistaken");

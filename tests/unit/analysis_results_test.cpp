@@ -212,17 +212,18 @@ TEST(AnalysisResults, TheReportIsAtTheQuestionMark) {
               one_in_main("NX0502", 7));
 }
 
-TEST(AnalysisResults, AGenericOperandOfPropagationIsHandedOff) {
+// A type parameter is no Result: `?` of it is NX0502, as of any type that is not one.
+TEST(AnalysisResults, AGenericOperandOfPropagationIsNX0502) {
     const Typed typed = checked_main("fn f<T>(x: T) throws(AllocError) { _ = x? }\n");
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), std::vector{HandoffReason::generic_operation});
+    EXPECT_EQ(reported(typed), one_in_main("NX0502", 1));
+    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 // What is expected of the success reaches a generic call, and what it takes with a literal is
 // decided as without ? or catch.
 TEST(AnalysisResults, TheExpectedTypeReachesAGenericCall) {
     const std::string_view decls{"enum E { bad }\n"
-                                 "fn wrap<T>(x: T) -> T throws(E) { return x }\n"};
+                                 "fn wrap<T>(take x: T) -> T throws(E) { return x }\n"};
     expect_rows({{.function = "fn f() throws(E) { let x: u8 = wrap(1)? }", .code = ""},
                  {.function = "fn f() throws(E) { let x = wrap(1)? }", .code = "NX0405"},
                  {.function = "fn f() { let x: u8 = wrap(1) catch 2 }", .code = ""},
@@ -297,11 +298,12 @@ TEST(AnalysisResults, AThrownCaseIsRecorded) {
     EXPECT_EQ(types_of(typed, ".bad"), std::vector<std::string>{"E"});
 }
 
+// A value of the generic error type is thrown as it is; a case is not one of it (NX0503).
 TEST(AnalysisResults, AThrowOfAGenericErrorTypeIsKept) {
-    const Typed typed = checked_main("fn f<X>(x: X) throws(X) { throw x }\n"
+    const Typed typed = checked_main("fn f<X>(take x: X) throws(X) { throw x }\n"
                                      "fn h<X>(x: X) throws(X) { throw .bad }\n");
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), std::vector{HandoffReason::generic_operation});
+    EXPECT_EQ(reported(typed), one_in_main("NX0503", 2));
+    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 // ----- return and the closing brace -----
@@ -415,8 +417,8 @@ TEST(AnalysisResults, OnlyAResultIsCaught) {
                  {.function = "fn f(a: u8) { let x: u8 = a catch |e| e }", .code = "NX0401"},
                  {.function = "fn f(o: Option<u8>) { _ = o catch { return } }", .code = "NX0401"}});
     const Typed typed = checked_main("fn f<T>(x: T) { _ = x catch 1 }\n");
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), std::vector{HandoffReason::generic_operation});
+    EXPECT_EQ(reported(typed), one_in_main("NX0401", 1));
+    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 TEST(AnalysisResults, ACaughtErrorIsInScopeInTheFallback) {
@@ -447,9 +449,10 @@ TEST(AnalysisResults, ACatchBlockMustLeaveOrHaveNoValue) {
          {.function = "fn f() { _ = g() catch |e| {\nmatch e {\n.bad => { return }\n"
                       ".worse(n) => { return }\n}\n} }",
           .code = ""}});
+    // T is never void, so a block that gives no value is no fallback for a Result of it.
     const Typed typed = checked_main("fn h<T>(r: Result<T, AllocError>) { _ = r catch {} }\n");
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), std::vector{HandoffReason::generic_operation});
+    EXPECT_EQ(reported(typed), one_in_main("NX0401", 1));
+    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 // The fallback is checked against the success type alone, so a wrong one is one report.
@@ -522,7 +525,7 @@ TEST(AnalysisResults, AFallbackFormsNoViewAwayFromASite) {
 // After NX0405 what a generic call gives is a guess, which nothing is checked against.
 TEST(AnalysisResults, AGuessedSuccessIsOneReport) {
     const std::string_view decls{"enum E { bad }\n"
-                                 "fn wrap<T>(x: T) -> T throws(E) { return x }\n"};
+                                 "fn wrap<T>(take x: T) -> T throws(E) { return x }\n"};
     expect_rows(
         {{.function = "fn f(a: u8) { let x = wrap(1) catch a }", .code = "NX0405"},
          {.function = "fn f() { let x = wrap(1) catch true }", .code = "NX0405"},

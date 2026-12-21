@@ -77,6 +77,8 @@ nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cp
 nex_add_analysis_test(analysis_conformance_test analysis_conformance_test.cpp)
 # Constraint names, the signatures of interfaces and NX0604 (slice 6, task 9).
 nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
+# What a generic body may do with a type parameter (slice 6, task 12).
+nex_add_analysis_test(analysis_generic_bodies_test analysis_generic_bodies_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).

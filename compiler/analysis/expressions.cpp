@@ -337,11 +337,18 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
                                spelling(context, segments.front())));
             return of(TypeKind::error);
         }
-        // The handoff is at the parameter and its member: slice 6 needs both.
+        // What follows a type parameter is a static function that its constraints give, which only
+        // a call names: the first segment after it is looked up, and the rest follow no function.
         const Span member = segment_at(segments, 1);
-        hand_off(Span{.file = member.file, .begin = segments.front().begin, .end = member.end},
-                 HandoffReason::generic_member);
-        return of(TypeKind::handed_off);
+        const std::optional<TypeRef> parameter = generic_named(segments.front());
+        if (parameter) {
+            if (constraint_member(*parameter, spelling(context, member), true, member)) {
+                report(kTypeMismatch, member,
+                       std::format("`{}` is a function, which can only be called",
+                                   spelling(context, member)));
+            }
+        }
+        return of(TypeKind::error);
     }
     std::optional<names::SymbolId> before;
     Span before_at{};
@@ -357,10 +364,7 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
         }
         const names::Symbol& named = names::symbol(context.resolution, *before);
         if (named.kind == SymbolKind::enum_case) {
-            if (named.module) {
-                hand_off(segment, HandoffReason::generic_member);
-                return of(TypeKind::handed_off);
-            }
+            // A case that has no type arguments to take is no value to have a member.
             report(kCannotInfer, before_at,
                    std::format("nothing here gives the type arguments of `{}`", named.name));
         } else if (deferred_reason(segment) == names::DeferReason::generic_type) {

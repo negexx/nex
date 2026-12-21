@@ -314,10 +314,11 @@ TypeRef Walker::counter_type(const For& loop) {
         return of(TypeKind::handed_off);
     }
     if (either(TypeKind::generic_param)) {
-        hand_off(span_of(loop.from), HandoffReason::generic_operation);
-        return of(TypeKind::handed_off);
-    }
-    if (!is_integer(kind_of(from))) {
+        // No constraint gives a type parameter a range (NX0404).
+        const bool first = kind_of(from) == TypeKind::generic_param;
+        report(kBadOperand, span_of(first ? loop.from : loop.to),
+               std::format("a bound of `for` is an integer, not `{}`", spell(first ? from : to)));
+    } else if (!is_integer(kind_of(from))) {
         report(kTypeMismatch, span_of(loop.from),
                std::format("a bound of `for` is an integer, not `{}`", spell(from)));
     } else if (to != from) {

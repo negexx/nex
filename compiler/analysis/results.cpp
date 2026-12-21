@@ -4,6 +4,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/queries.hpp"
@@ -231,10 +232,6 @@ TypeRef Walker::propagated_type(ExprId expr, ExprId operand) {
     if (is_unknown(kind)) {
         return type;
     }
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(expr), HandoffReason::generic_operation);
-        return of(TypeKind::handed_off);
-    }
     const Span whole = span_of(expr);
     const Span mark{.file = whole.file, .begin = whole.end - 1, .end = whole.end};
     const bool reports = body_.kind != BodyKind::constant;
@@ -314,10 +311,6 @@ std::pair<TypeRef, TypeRef> Walker::caught_types(ExprId caught) {
     if (is_unknown(kind)) {
         return {type, type};
     }
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(caught), HandoffReason::generic_operation);
-        return {of(TypeKind::handed_off), of(TypeKind::handed_off)};
-    }
     report(kTypeMismatch, span_of(caught),
            std::format("`catch` takes a `Result`, not `{}`", spell(type)));
     return {of(TypeKind::error), of(TypeKind::error)};
@@ -338,11 +331,7 @@ void Walker::check_handler_block(ExprId handler, StmtId block, TypeRef success) 
         !completes_normally(body_.module, block)) {
         return;
     }
-    // A type parameter can stand for void.
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(handler), HandoffReason::generic_operation);
-        return;
-    }
+    // A type parameter is never void, so a block that completes gives no value of it either.
     report(
         kTypeMismatch, span_of(handler),
         std::format("the block has no value of `{}`: it must `return` or `throw`", spell(success)));
@@ -377,7 +366,7 @@ bool Walker::wrong_case(ExprId thrown, TypeRef failure) {
     const Context& context = context_;
     const TypeKind kind = kind_of(failure);
     const ExprId named = thrown_name(thrown);
-    if (is_unknown(kind) || kind == TypeKind::generic_param || !writes_case(body_.module, named)) {
+    if (is_unknown(kind) || !writes_case(body_.module, named)) {
         return false;
     }
     const std::optional<names::SymbolId> owner = owner_of(failure);
@@ -436,7 +425,7 @@ void Walker::statement(const StmtWork& work, const Throw& node) {
         skip_thrown(node.value);
         return;
     }
-    TypeRef asked = *body_.thrown;
+    const TypeRef asked = *body_.thrown;
     if (wrong_case(node.value, asked)) {
         report(kBadThrow, at,
                std::format("this is not a case of `{}` with these values", spell(asked)));
@@ -447,11 +436,6 @@ void Walker::statement(const StmtWork& work, const Throw& node) {
     const ExprId named = thrown_name(value);
     if (value != named && writes_case(body_.module, named)) {
         thrown_calls_.emplace(std::pair{body_.module.index, value.index}, at);
-    }
-    // A case of a type parameter is known with what stands for it.
-    if (kind_of(asked) == TypeKind::generic_param &&
-        std::holds_alternative<ContextCase>(syntax().expr(named).data)) {
-        asked = of(TypeKind::handed_off);
     }
     resume(work);
     push(node.value, asked);
@@ -477,11 +461,71 @@ bool Walker::check_thrown_case(ExprId call, const Callee& callee,
 
 // ----- return -----
 
+bool Walker::is_borrowed_place(ExprId place) {
+    const Context& context = context_;
+    if (!body_.function) {
+        return false;
+    }
+    const auto types = fn_types(context, *body_.function);
+    if (!types) {
+        return false;
+    }
+    const bool receiver_taken = types->get().receiver == Receiver::take;
+    // Down to the name that the place starts at, through parentheses, members and indexes.
+    ExprId at = place;
+    for (;;) {
+        const ExprData& data = syntax().expr(at).data;
+        if (const auto* paren = std::get_if<Paren>(&data)) {
+            at = paren->inner;
+        } else if (const auto* member = std::get_if<Member>(&data)) {
+            at = member->base;
+        } else if (const auto* index = std::get_if<Index>(&data)) {
+            at = index->base;
+        } else {
+            break;
+        }
+    }
+    const ExprData& data = syntax().expr(at).data;
+    std::optional<names::SymbolId> root;
+    if (std::holds_alternative<SelfExpr>(data)) {
+        root = resolved(span_of(at));
+    } else if (const auto* path = std::get_if<PathExpr>(&data)) {
+        root = resolved(syntax().list(path->path.segments).front());
+    }
+    if (!root) {
+        return false;
+    }
+    const names::Symbol& named = names::symbol(context.resolution, *root);
+    switch (named.kind) {
+        case SymbolKind::self_value:
+        case SymbolKind::field:  // a bare field is a part of self
+            return !receiver_taken;
+        case SymbolKind::param:
+            return named.parent == body_.function && named.index < types->get().modes.size() &&
+                   types->get().modes[named.index] != AccessMode::take;
+        default:
+            return false;
+    }
+}
+
+// What is returned moves out of its place. A type parameter that is not Copy cannot move out of a
+// parameter or receiver that is only read or edited.
+void Walker::check_returned(ExprId value) {
+    const TypeRef type = type_of(value);
+    if (kind_of(type) != TypeKind::generic_param || is_copy(type) || !is_borrowed_place(value)) {
+        return;
+    }
+    report(kBadOperand, span_of(value),
+           std::format("`{}` is read here, and it is not `Copy`: take it, or declare `Copy`",
+                       spell(type)));
+}
+
 void Walker::statement(const StmtWork& work, const Return& value) {
     const Span at = syntax().span(syntax().stmt(work.stmt).span);
     const bool none = kind_of(body_.result) == TypeKind::void_type;
     if (work.step != 0) {
         if (value.value) {  // only a value is waited for
+            check_returned(*value.value);
             require_at(*value.value, body_.result, ViewSite::value, at, kBadReturn);
         }
         return;

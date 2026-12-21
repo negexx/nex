@@ -318,8 +318,8 @@ TEST(AnalysisScaling, ManyGenericMethodsOfReceiversThatNameResolutionCannotName)
         sum += " + w.one(1)";
     }
     EXPECT_EQ(type_errors(std::format(
-                  "struct W {{\n    x: u8\n    fn one<U>(a: U) -> U {{ return a }}\n}}\n"
-                  "fn id<T>(x: T) -> T {{ return x }}\n"
+                  "struct W {{\n    x: u8\n    fn one<U>(take a: U) -> U {{ return a }}\n}}\n"
+                  "fn id<T>(take x: T) -> T {{ return x }}\n"
                   "fn g(a: u8) {{\n    let w = id(W {{ x: 1 }})\n{}    _ = a + {}\n}}\n",
                   repeated("    _ = id(W { x: 1 }).one(1) == a\n    _ = w.one(1) == a\n"), sum)),
               std::vector<Reported>{});

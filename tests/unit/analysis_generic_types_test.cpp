@@ -150,14 +150,14 @@ TEST(AnalysisGenericTypes, TheArgumentsAreInTheOrderOfTheDeclaration) {
 }
 
 TEST(AnalysisGenericTypes, AGenericMethodAndAResultFixedCallRecordTheirOwnArguments) {
-    const Typed typed =
-        type_check({{.path = "main",
-                     .text = "struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
-                             "fn make<T>() -> Option<T> { return .none }\n"
-                             "fn f(w: W, flag: bool) {\n"
-                             "    _ = w.one(flag)\n"
-                             "    let o: Option<u16> = make()\n"
-                             "}\n"}});
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "struct W {\n    x: u8\n    fn one<U>(take a: U) -> U { return a }\n}\n"
+                  "fn make<T>() -> Option<T> { return .none }\n"
+                  "fn f(w: W, flag: bool) {\n"
+                  "    _ = w.one(flag)\n"
+                  "    let o: Option<u16> = make()\n"
+                  "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     const GenericUse method = use_at(typed, 7);
     EXPECT_EQ(name_of(typed, method), "one");
@@ -668,13 +668,14 @@ TEST(AnalysisGenericTypes, AParameterThatNothingFixesIsNX0405) {
               (std::vector<Reported>{{"NX0405", "main", 3}}));
 }
 
-// What is deferred, such as a member of a type parameter, is not the use's to fix.
-TEST(AnalysisGenericTypes, ADeferredValueFixesNothingAndIsNotReported) {
-    EXPECT_EQ(type_errors("fn id<T>(x: T) -> T { return x }\n"
+// A member that no constraint gives is one NX0301, and what it fixes is error: nothing more is
+// said.
+TEST(AnalysisGenericTypes, AMissingMemberOfAParameterFixesNothingAndIsOneReport) {
+    EXPECT_EQ(type_errors("fn id<T>(take x: T) -> T { return x }\n"
                           "fn g<U>(u: U) {\n"
                           "    _ = id(u.zzz)\n"
                           "}\n"),
-              std::vector<Reported>{});
+              (std::vector<Reported>{{"NX0301", "main", 3}}));
 }
 
 // Programs in which a value is typed before the type that it has in a use is solved.
@@ -863,18 +864,6 @@ TEST(AnalysisGenericTypes, AFilledViewArgumentKeepsItsConversion) {
     }
 }
 
-// A value that is handed off as it is typed, such as a member of a type parameter, fixes nothing
-// for any use, however deep it is in the argument.
-TEST(AnalysisGenericTypes, AValueThatIsHandedOffInsideAnArgumentIsNotReported) {
-    for (const std::string_view statements :
-         {"some(.some(u.zzz))", "keep(.some(u.zzz), .none)", "keep(.none, .some(u.zzz))",
-          "some(Option.some(.some(u.zzz)))"}) {
-        SCOPED_TRACE(statements);
-        const Typed typed = solved(std::format("fn h<U>(u: U) {{\n    {}\n}}\n", statements));
-        EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    }
-}
-
 constexpr std::string_view kPick{"fn pick<T>(take a: T, take b: T) -> T { return a }\n"
                                  "fn keep<T>(take a: Option<T>, take b: Option<T>) {}\n"
                                  "fn arrays<T>(take a: [Option<T>; 1], take b: Option<T>) {}\n"
@@ -932,15 +921,15 @@ TEST(AnalysisGenericTypes, AnAssertThroughAGenericFieldIsEvaluated) {
     analysis_fixture::expect_closed(right);
 }
 
-// What does not depend on the length is checked where the length is not known too: a length that
-// reads what nothing fixes has no value and makes no handoff, and the array is of no known type.
+// A length that reads what nothing fixes is NX0405 where the value is made, has no value and makes
+// no handoff, and the array is of no known type.
 TEST(AnalysisGenericTypes, ALengthThatReadsWhatNothingFixesIsNotHandedOff) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "enum Gap<T> { g, held(T) }\n"
                                              "const b = Gap.g.value\n"
                                              "fn f(a: [u8; b.value]) {}\n"
                                              "comptime assert(b.value == 4)\n"}});
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0405", "main", 2}}));
     for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
         EXPECT_NE(handoff.reason, nex::analysis::HandoffReason::unevaluated_constant);
     }

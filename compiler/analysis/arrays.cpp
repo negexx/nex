@@ -385,9 +385,6 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
         case TypeKind::error:
         case TypeKind::handed_off:
             return base;
-        case TypeKind::generic_param:
-            hand_off(span_of(expr), HandoffReason::generic_operation);
-            return of(TypeKind::handed_off);
         case TypeKind::str:
             if (!range) {
                 return refuse();  // R5
@@ -557,14 +554,9 @@ void Walker::require_copy_element(TypeRef receiver, ExprId call) {
         return;
     }
     const TypeRef element = type_table().argument(receiver, 0);
-    const TypeKind kind = kind_of(element);
     if (!is_copy(element)) {
         report(kTypeMismatch, span_of(call),
                std::format("`get` needs a `Copy` element, and `{}` is not", spell(element)));
-    } else if (kind == TypeKind::generic_param ||
-               ((kind == TypeKind::option || kind == TypeKind::result) &&
-                type_table().mentions_generic(element))) {
-        hand_off(span_of(call), HandoffReason::generic_operation);
     }
 }
 

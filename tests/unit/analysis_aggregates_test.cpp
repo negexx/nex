@@ -470,7 +470,7 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
     const Typed method = type_check({{.path = "main",
                                       .text = "struct Pair<T> {\n"
                                               "    a: T\n"
-                                              "    fn get(n: u8) -> T { return self.a }\n"
+                                              "    take fn get(n: u8) -> T { return self.a }\n"
                                               "}\n"
                                               "enum Box<T> { full(T), empty }\n"
                                               "fn f(p: Pair<u8>) {\n"
@@ -497,9 +497,10 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
     EXPECT_EQ(handoff_reasons(impl), std::vector<HandoffReason>{});
 }
 
-// A call through an interface name: no implementation is named, so what it gives and whether its
-// arguments fit are left to slice 6, and the arguments are checked for themselves.
-TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
+// A call through an interface name names no implementation: it is one NX0401, and what it gives is
+// then an error, so what is done with it reports nothing more. The arguments are checked for
+// themselves.
+TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsNX0401) {
     constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
     for (const std::string_view statements :
          {"let b: bool = I.f()", "_ = I.f()", "_ = I.f(123)", "_ = I.f().missing",
@@ -509,10 +510,9 @@ TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
         const Typed typed =
             type_check({{.path = "main",
                          .text = std::format("{}fn g() {{\n{}\n}}\n", kInterface, statements)}});
-        EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        const std::vector<HandoffReason> handed = handoff_reasons(typed);
-        ASSERT_FALSE(handed.empty());
-        EXPECT_EQ(handed.front(), HandoffReason::unchecked_interface);
+        EXPECT_EQ(reported(typed),
+                  (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+        EXPECT_TRUE(handoff_reasons(typed).empty());
     }
 }
 
@@ -520,11 +520,11 @@ TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
 TEST(AnalysisAggregates, TheArgumentsOfAStaticCallThroughAnInterfaceAreChecked) {
     constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(View.missing)"),
-              std::vector<std::string>{"NX0301"});
+              (std::vector<std::string>{"NX0401", "NX0301"}));
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(u8(1) + true)"),
-              std::vector<std::string>{"NX0404"});
+              (std::vector<std::string>{"NX0401", "NX0404"}));
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(\"s\"[true])"),
-              std::vector<std::string>{"NX0404"});
+              (std::vector<std::string>{"NX0401", "NX0404"}));
 }
 
 // R13 for a built-in type that takes type arguments, which its bare name does not give: the name

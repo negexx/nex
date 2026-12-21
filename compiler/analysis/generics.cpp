@@ -657,6 +657,7 @@ void Walker::begin_generic_call(const ExprWork& work, std::span<const ExprId> ar
     inference.reports = context.reports.size();
     inference.handoffs = context.result.handoffs.size();
     inference.records = context.written.expressions.size();
+    inference.constrained = callee.constrained;
     if (callee.receiver) {
         inference.receiver = data_of(*callee.receiver).arguments;
         inference.state = receiver_state(signature, *callee.receiver);
@@ -1092,7 +1093,10 @@ std::size_t Walker::first_unfixed(ArrayRef held, ArrayRef wanted, bool deferred)
 std::optional<GenericUse> Walker::record_use(ExprId at, const Inference& inference) {
     const GenericSignature& signature = inference.signature;
     ListRef type_arguments = signature.declared_owner;
-    if (inference.receiver) {
+    if (inference.constrained) {
+        // Through a constraint, the one receiver type: the instance step finds the method (S12).
+        type_arguments = type_table().list(std::array{*inference.constrained});
+    } else if (inference.receiver) {
         type_arguments = *inference.receiver;
     } else if (signature.owner) {
         const Inference of_owner{.signature = *signature.owner,

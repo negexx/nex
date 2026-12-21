@@ -531,6 +531,12 @@ std::optional<Target> implementation(Context& context, TypeRef type, SymbolId in
     return at->second;
 }
 
+bool same_signature(Context& context, SymbolId first, SymbolId second) {
+    const std::optional<Method> a = wanted_method(context, first);
+    const std::optional<Method> b = wanted_method(context, second);
+    return !a || !b || !differs(context, *a, *b).has_value();
+}
+
 void check_conformances(Context& context) {
     build(context);
     for (std::size_t at = 0; at < context.conformances.declared.size(); ++at) {

@@ -468,7 +468,8 @@ TEST(AnalysisMatch, AnArmThatNoValueReachesCompletesNoPath) {
 
 // Where the match is not judged, every arm is one that may be taken.
 TEST(AnalysisMatch, AnArmOfAMatchThatIsNotJudgedCounts) {
-    expect_function("fn f<T>(t: T) -> u8 { match t { _ => { return 1 }, .a => {} } }", {"NX0504"});
+    expect_function("fn f<T>(t: T) -> u8 { match t { _ => { return 1 }, .a => {} } }",
+                    {"NX0401", "NX0504"});
     expect_function("fn f(m: M) -> u8 { match m { .nope => { return 1 }, _ => { return 2 }, "
                     ".a => {} } }",
                     {"NX0301", "NX0504"});
@@ -543,15 +544,17 @@ TEST(AnalysisMatch, ManyArmsAreJudgedInLinearTime) {
 
 // ----- Generic types -----
 
-TEST(AnalysisMatch, WhatDependsOnATypeParameterIsHandedOff) {
+// A type parameter has no cases, whatever its constraints: NX0401.
+TEST(AnalysisMatch, WhatDependsOnATypeParameterIsChecked) {
     const Typed typed = checked_main("fn f<T>(x: Option<T>, y: T) {\n"
                                      "    match x { .some(v) => { }, .none => { } }\n"
                                      "    match x { .some(.a) => { }, .none => { } }\n"
                                      "    match y { _ => { } }\n"
                                      "}\n");
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), (std::vector<HandoffReason>{HandoffReason::generic_operation,
-                                                           HandoffReason::generic_operation}));
+    EXPECT_EQ(reported(typed),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3},
+                                     {.code = "NX0401", .module = "main", .line = 4}}));
+    EXPECT_TRUE(handoffs(typed).empty());
 }
 
 TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {

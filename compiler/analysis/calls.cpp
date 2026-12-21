@@ -115,6 +115,13 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
         if (begin_exact_call(work, call, segments)) {
             return;
         }
+        if (segments.size() == 2 &&
+            deferred_reason(segments.front()) == names::DeferReason::generic_type) {
+            if (const std::optional<TypeRef> parameter = generic_named(segments.front())) {
+                begin_constraint_static_call(work, call, *parameter, segments.back());
+                return;
+            }
+        }
         const TypeRef type = unresolved_path(segments);
         set_callee_type(call.callee, type);
         skip_call(work, call, type);
@@ -263,8 +270,46 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
     if (callee->generic && callee->generic->get().owner) {
         callee->receiver = receiver;
     }
+    if (kind_of(receiver) == TypeKind::generic_param) {
+        mark_constrained(work, *method.target.symbol, receiver, *callee);
+    }
     begin_checked_call(work, call, *callee,
                        names::symbol(context.resolution, *method.target.symbol).name);
+}
+
+// T.f(...), where the constraints of the type parameter T give f. The callee is the signature of an
+// interface, whose implementation the instance of the use finds (S12).
+void Walker::begin_constraint_static_call(const ExprWork& work, const Call& call, TypeRef parameter,
+                                          Span name) {
+    const Context& context = context_;
+    const std::optional<FoundMember> found =
+        constraint_member(parameter, spelling(context, name), true, name);
+    std::optional<Callee> callee =
+        found && found->target.symbol ? callee_of(*found->target.symbol) : std::nullopt;
+    if (!callee) {
+        // Reported where it is looked up.
+        set_callee_type(call.callee, of(TypeKind::error));
+        skip_call(work, call, of(TypeKind::error));
+        return;
+    }
+    name_callee(work, call, found->target);
+    // The segment of the type parameter has that type, and no declaration to name.
+    if (const auto at = tables().paths.find(without_parentheses(call.callee).index);
+        at != tables().paths.end()) {
+        at->second.front().type = parameter;
+    }
+    mark_constrained(work, *found->target.symbol, parameter, *callee);
+    begin_checked_call(work, call, *callee, spelling(context, name));
+}
+
+// The callee is made through a constraint: a signature with no generic parameter of its own is a
+// use of its own, and one that has some records its use when it concludes.
+void Walker::mark_constrained(const ExprWork& work, names::SymbolId method, TypeRef parameter,
+                              Callee& callee) {
+    callee.constrained = parameter;
+    if (!callee.generic) {
+        record_constraint_use(work.expr, method, parameter, ListRef{});
+    }
 }
 
 // An alias before the method gives the type arguments of its struct; else the call infers them.
@@ -305,11 +350,19 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
     name_callee(
         work, call,
         Target{.kind = TargetKind::method, .symbol = method, .builtin_member = {}, .type = {}});
+    if (std::holds_alternative<SigId>(named.site)) {
+        // A signature of an interface, called by the name of the interface: it names no
+        // implementation. A call through a type parameter that has the constraint does.
+        report(kTypeMismatch, segments.back(),
+               std::format("`{}` is a signature of an interface, which names no implementation",
+                           named.name));
+        set_callee_type(call.callee, of(TypeKind::error));
+        skip_call(work, call, of(TypeKind::error));
+        return;
+    }
     std::optional<Callee> callee = callee_of(method);
     if (!callee) {
-        // One with no body: a signature of an interface, which names no implementation.
-        hand_off(segments.back(), HandoffReason::unchecked_interface);
-        skip_call(work, call, of(TypeKind::handed_off));
+        skip_call(work, call, of(TypeKind::error));
         return;
     }
     if (callee->generic && callee->generic->get().owner &&
@@ -446,10 +499,6 @@ void Walker::finish_expect(const Call& call, CallForm form) {
     if (either(TypeKind::error) || either(TypeKind::handed_off)) {
         return;
     }
-    if (either(TypeKind::generic_param)) {
-        hand_off(span_of(arguments.front()), HandoffReason::generic_operation);
-        return;
-    }
     const bool takes = is_integer(kind_of(first)) || kind_of(first) == TypeKind::boolean;
     if (!takes || first != second) {
         report(kTypeMismatch, span_of(takes ? arguments.back() : arguments.front()),
@@ -573,12 +622,12 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
             join_case_lengths(work.expr, arguments);
             break;
         case CallForm::print:
-            // What print takes of a type parameter is known with its constraints.
-            if (kind_of(type_of(arguments.front())) == TypeKind::generic_param) {
-                hand_off(span_of(arguments.front()), HandoffReason::generic_operation);
-            }
+            // No constraint justifies printing a type parameter (NX0404).
             if (!printable(type_of(arguments.front()))) {
-                report(kTypeMismatch, span_of(arguments.front()),
+                report(kind_of(type_of(arguments.front())) == TypeKind::generic_param
+                           ? kBadOperand
+                           : kTypeMismatch,
+                       span_of(arguments.front()),
                        std::format(
                            "`print` takes an integer, `bool`, `str` or payload-free enum, not `{}`",
                            spell(type_of(arguments.front()))));
@@ -656,7 +705,7 @@ void Walker::begin_conversion(const ExprWork& work, const Call& call, TypeRef ta
     }
 }
 
-// T(x) is the identity, or widens x. A generic parameter is left to slice 6.
+// T(x) is the identity, or widens x. No constraint converts a type parameter (NX0404).
 void Walker::finish_conversion(const ExprWork& work, const Call& call, TypeRef target) {
     const auto arguments = syntax().list(call.args);
     if (arguments.size() != 1) {
@@ -665,7 +714,8 @@ void Walker::finish_conversion(const ExprWork& work, const Call& call, TypeRef t
     const TypeRef source = type_of(arguments.front());
     const TypeKind kind = kind_of(source);
     if (kind == TypeKind::generic_param) {
-        hand_off(span_of(work.expr), HandoffReason::generic_operation);
+        report(kBadOperand, span_of(work.expr),
+               std::format("`{}` does not convert to `{}`", spell(source), spell(target)));
     } else if (source != target && kind != TypeKind::error && kind != TypeKind::handed_off &&
                !widens(kind, kind_of(target))) {
         report(kBadConversion, span_of(work.expr),
@@ -709,11 +759,17 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                       .modes = {},
                       .result = of(TypeKind::void_type)};
     }
-    const auto types = fn_types(context, function);
-    if (!types) {
+    const FnTypes* known = nullptr;
+    if (const auto types = fn_types(context, function)) {
+        known = &types->get();
+    } else if (const auto held = context.declared.interface_methods.find(function);
+               held != context.declared.interface_methods.end()) {
+        known = &held->second;  // a signature of an interface, called through a constraint
+    }
+    if (known == nullptr) {
         return std::nullopt;
     }
-    const FnTypes& signature = types->get();
+    const FnTypes& signature = *known;
     return Callee{.form = CallForm::parameters,
                   .params = signature.params,
                   .modes = signature.modes,
@@ -722,13 +778,12 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                   .generic = generic_signature(function)};
 }
 
-// What print takes. A generic parameter is left to slice 6, as every operation on one.
+// What print takes.
 bool Walker::printable(TypeRef type) {
     const Context& context = context_;
     const TypeData& data = context.result.types.get(type);
     using enum TypeKind;
-    constexpr std::array kPrintable{boolean, str,        alloc_error,  io_error,
-                                    error,   handed_off, generic_param};
+    constexpr std::array kPrintable{boolean, str, alloc_error, io_error, error, handed_off};
     if (is_integer(data.kind) || std::ranges::contains(kPrintable, data.kind)) {
         return true;
     }
