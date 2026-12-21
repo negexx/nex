@@ -900,9 +900,13 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
         agree_arguments(callee, signature, arguments);
     }
     retype(use.expr, generic_result(inference, callee.result, poisoned));
-    record_use(use.expr, inference);
+    const std::optional<GenericUse> recorded = record_use(use.expr, inference);
     // What is wrong is reported already where there is a report, so nothing more is compared.
     const bool quiet = context.reports.size() != inference.reports;
+    if (recorded && !quiet && !poisoned) {
+        (void)check_use(context_.get(), body_.module, span_of(use.expr), *recorded,
+                        owner_is_given(use, inference, *recorded), Placement::other);
+    }
     const bool waiting = !suspended_.empty() || !unnamed_.empty();
     for (std::size_t at = arguments.size(); at-- > 0;) {
         const std::optional<ExprInfo>& info = tables().expressions[arguments[at].index];
@@ -1085,7 +1089,7 @@ std::size_t Walker::first_unfixed(ArrayRef held, ArrayRef wanted, bool deferred)
 // What nothing has bound is handed off. The type arguments of the owner are those of the receiver
 // where there is one. Else they are written by the signature of the owner, whose positions are the
 // first of the state: what is made for them is then shared by every method of the struct.
-void Walker::record_use(ExprId at, const Inference& inference) {
+std::optional<GenericUse> Walker::record_use(ExprId at, const Inference& inference) {
     const GenericSignature& signature = inference.signature;
     ListRef type_arguments = signature.declared_owner;
     if (inference.receiver) {
@@ -1101,7 +1105,32 @@ void Walker::record_use(ExprId at, const Inference& inference) {
                                             : signature.symbol,
                          .type_arguments = type_arguments,
                          .arguments = substitute(inference, signature.declared, inference.unbound)};
-    tables().generic_uses.insert_or_assign(at.index, use);
+    const auto [slot, added] = tables().generic_uses.try_emplace(at.index, use);
+    if (added) {
+        return use;
+    }
+    // A use that is typed again and has what it had is the one that was checked.
+    const GenericUse before = slot->second;
+    slot->second = use;
+    const bool same = before.declaration == use.declaration &&
+                      before.type_arguments == use.type_arguments &&
+                      before.arguments == use.arguments;
+    return same ? std::nullopt : std::optional{use};
+}
+
+// The owner of a method comes from the receiver, or from an expected type that is written or given
+// by another use, where its arguments are the ones that the expected type has.
+bool Walker::owner_is_given(const ExprWork& use, const Inference& inference,
+                            const GenericUse& recorded) const {
+    if (inference.receiver) {
+        return true;
+    }
+    if (!use.expected || recorded.type_arguments == ListRef{}) {
+        return false;
+    }
+    const TypeData& expected = data_of(*use.expected);
+    return (expected.kind == TypeKind::structure || expected.kind == TypeKind::enumeration) &&
+           expected.arguments == recorded.type_arguments;
 }
 
 // The arguments of parameters that are declared with one type are of one type, unless views of

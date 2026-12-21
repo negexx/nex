@@ -138,6 +138,8 @@ struct Context {
     ConstraintMemo constraints;
     // The conformances that the declarations make (conformance.hpp).
     Conformances conformances;
+    // What the checks of the uses of generic declarations keep (constraints.hpp).
+    UseChecks uses;
     // Whether a type is Copy, as the walker knows it (reference, Copy types); set by analyze.
     std::function<bool(TypeRef)> copyable;
 };

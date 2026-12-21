@@ -23,8 +23,11 @@ inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
 inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
 inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();
 inline constexpr DiagnosticCode kBadReturn = DiagnosticCode::code<504>();
-// Generics and constraints (slice 6): a method that a declared conformance lacks or has with
-// another signature, and a conformance to Copy or Ordered.
+// Generics and constraints (slice 6): a type argument that misses a constraint, one that holds a
+// view, a method that a declared conformance lacks or has with another signature, and a
+// conformance to Copy or Ordered.
+inline constexpr DiagnosticCode kConstraintNotMet = DiagnosticCode::code<601>();
+inline constexpr DiagnosticCode kViewTypeArgument = DiagnosticCode::code<602>();
 inline constexpr DiagnosticCode kNotConforming = DiagnosticCode::code<603>();
 inline constexpr DiagnosticCode kBuiltinConformance = DiagnosticCode::code<604>();
 inline constexpr DiagnosticCode kNotConstant = DiagnosticCode::code<701>();

@@ -15,11 +15,12 @@
 # directory case is one run of its directory, or, when it has rev1/, one run of <CASE>/rev1 and one
 # of <CASE>/rev2.
 # The reported codes are those that nex check gives today: the syntax codes NX0101 to NX0103, the
-# name codes NX0301 to NX0306 and the type, result and constant codes NX04xx, NX05xx and NX07xx
-# (NX0104 and NX0408 are limits of this compiler, not rules of the language, so no corpus program
-# expects them). A case that expects one gives, in the run that holds the named file, exactly one
-# diagnostic with that code, of severity error, on line N, at the path <run argument>/<path inside
-# the run> (<CASE> itself for a single file), and nex check exits 1.
+# name codes NX0301 to NX0306 and the type, result, generic and constant codes NX04xx, NX05xx,
+# NX06xx and NX07xx (NX0104, NX0408 and NX0605 are limits of this compiler, not rules of the
+# language, so no corpus program expects them). A case that expects one gives, in the run that
+# holds the named file, exactly one diagnostic with that code, of severity error, on line N, at the
+# path <run argument>/<path inside the run> (<CASE> itself for a single file), and nex check exits
+# 1.
 # Every other run, and every run of a case that expects ok or another code, is clean: an empty
 # document and exit 0. Each run is made twice and must give the same exit status and
 # byte-identical standard output and standard error, and its JSON document validates. For every
@@ -169,7 +170,7 @@ endif()
 # at the path of that file in that run. named_run stays empty for every other case.
 set(named_run "")
 set(named_path "")
-if(expect_code MATCHES "^NX(010[1-3]|030[1-6]|0[457][0-9][0-9])$")
+if(expect_code MATCHES "^NX(010[1-3]|030[1-6]|0[4-7][0-9][0-9])$")
     if(NOT named_file IN_LIST case_files)
         message(FATAL_ERROR "${CASE}: the file '${expect_path}' that its header names is not "
             "one of its files")

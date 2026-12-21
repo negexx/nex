@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -52,6 +53,9 @@ struct DeclaredTypes {
     // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
     // are not in functions: a call of one is not a call of an implementation.
     std::map<names::SymbolId, FnTypes> interface_methods;
+    // The structs and enums that hold a view in a field or payload, or hold a type that does, with
+    // what their type arguments hold left out (slice 6 spec, Type constraints).
+    std::set<names::SymbolId> view_holders;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14

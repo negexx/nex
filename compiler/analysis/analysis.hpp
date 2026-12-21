@@ -197,6 +197,16 @@ public:
         return handed_off_lists_[list.index] != 0;
     }
 
+    // Whether error is in the type, or in a type of the list, at any depth: what is wrong with it
+    // is reported where it is written. Found when the type is interned.
+    [[nodiscard]] bool has_error(TypeRef type) const noexcept {
+        return error_types_[type.index] != 0;
+    }
+
+    [[nodiscard]] bool has_error(ListRef list) const noexcept {
+        return error_lists_[list.index] != 0;
+    }
+
     // Whether a type that a literal has when nothing gives it one, i64, u64, f64 or an untyped
     // kind, is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_literal_type(TypeRef type) const noexcept {
@@ -249,6 +259,7 @@ private:
     std::vector<std::uint8_t> open_lengths_;      // by TypeRef
     std::vector<std::uint8_t> handed_off_types_;  // by TypeRef
     std::vector<std::uint8_t> literal_types_;     // by TypeRef
+    std::vector<std::uint8_t> error_types_;       // by TypeRef
     // By list node, that of the empty list first: whether each type in it is closed, and whether
     // one of them mentions a generic parameter, has a length left to slice 6, holds handed_off or
     // holds a type of literals.
@@ -258,6 +269,7 @@ private:
     std::vector<std::uint8_t> handed_off_lists_{0};
     TypeRef error_;  // that of closed, interned by its first call
     std::vector<std::uint8_t> literal_lists_{0};
+    std::vector<std::uint8_t> error_lists_{0};
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
     // Of with_lengths and filled.
     std::map<std::tuple<TypeRef, TypeRef, Takes>, TypeRef> lengthened_types_;

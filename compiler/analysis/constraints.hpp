@@ -1,15 +1,23 @@
 // The constraints of generic parameters (slice 6 spec, Type constraints): what a parameter
-// declares, by the names that the resolver bound. Internal to nex_analysis.
+// declares, by the names that the resolver bound, and whether a use of a generic declaration meets
+// them. Internal to nex_analysis.
 #pragma once
 
+#include "analysis/analysis.hpp"
+#include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
+#include "support/source_map.hpp"
 
+#include <cstdint>
 #include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace nex::analysis::detail {
 
 struct Context;
+enum class Placement : std::uint8_t;
 
 // What one generic parameter declares: the built-in constraints as flags, and the interfaces in the
 // order written.
@@ -23,9 +31,64 @@ struct ParamConstraints {
 // to one stays valid.
 using ConstraintMemo = std::map<names::SymbolId, ParamConstraints>;
 
+// A generic parameter that declares a constraint, and where its argument is in a use.
+struct Constrained {
+    std::uint32_t position{};  // in the list of type arguments that the parameter belongs to
+    names::SymbolId parameter;
+};
+
+// The positions of a declaration that a use checks, found once for each declaration.
+struct DeclarationPositions {
+    bool generic{};                  // a user-declared declaration with type parameters
+    std::vector<Constrained> owner;  // of the struct or enum, in GenericUse::type_arguments
+    std::vector<Constrained> own;    // of the function or method, in GenericUse::arguments
+};
+
+// A written type with type arguments, which is checked once the declarations are typed.
+struct PendingWritten {
+    names::ModuleId module;
+    TypeId type;
+    GenericUse use;
+    Placement placement{};
+};
+
+// What the checks of uses have found and kept.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::set allocate when moved
+struct UseChecks {
+    std::map<names::SymbolId, DeclarationPositions> positions;
+    // Whether a type or a list holds a view, by TypeRef and by ListRef: 0 not found, 1 no, 2 yes.
+    std::vector<std::uint8_t> view_types;
+    std::vector<std::uint8_t> view_lists;
+    // The written types of the declarations, which wait for the conformance table, and those
+    // checked, by module and TypeId.
+    std::vector<PendingWritten> pending;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> written;
+    bool armed{};  // the pending ones are checked: a written type is now checked as it is typed
+};
+
 // The constraints of a generic parameter, found once and then kept. A path that is no constraint
 // (NX0401) is not one of them.
 [[nodiscard]] const ParamConstraints& constraints_of(Context& context,
                                                      names::SymbolId generic_param);
+
+// View, ViewMut, str, a struct or enum that holds one, or an Option or Result of one. Found once
+// per type and per list node, iteratively.
+[[nodiscard]] bool view_bearing(Context& context, TypeRef type);
+[[nodiscard]] bool view_bearing(Context& context, ListRef list);
+
+// S7: NX0602, else NX0601, at `at` for the positions of the use that it binds itself: all of them,
+// or the own ones where the owner comes from a receiver or a type that is written elsewhere. False
+// when one is reported. A position that holds error, or what is not solved, is skipped. A report
+// at a signature place rejects the signatures.
+bool check_use(Context& context, names::ModuleId module, Span at, const GenericUse& use,
+               bool owner_from_receiver, Placement placement);
+
+// A written type that names a struct or enum with type arguments: checked where it is written, and
+// once, at its own place. Before the declarations are typed it waits for check_pending_written.
+void note_written(Context& context, names::ModuleId module, TypeId type, TypeRef typed,
+                  Placement placement);
+
+// Checks the written types that waited, and those that follow are checked as they are typed.
+void check_pending_written(Context& context);
 
 }  // namespace nex::analysis::detail

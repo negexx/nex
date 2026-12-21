@@ -11,9 +11,11 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -147,6 +149,361 @@ TEST(AnalysisConstraints, TheSignaturesOfAnInterfaceAreKept) {
     EXPECT_EQ(b.result, b.params[0]);
     ASSERT_TRUE(b.throws.has_value());
     EXPECT_EQ(context.result.types.get(*b.throws).kind, TypeKind::u8);
+}
+
+// ----- Constraints and views at uses (slice 6 spec, Type constraints) -----
+
+constexpr std::string_view kMin{"fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n"
+                                "    return a\n"
+                                "}\n"};
+
+TEST(AnalysisConstraints, MinOverOrderedScalars) {
+    EXPECT_EQ(type_errors(std::string{kMin} + "fn f(a: u32, b: usize, c: i8) {\n"
+                                              "    _ = min(a, a)\n"
+                                              "    _ = min(b, b)\n"
+                                              "    _ = min(c, c)\n"
+                                              "}\n"),
+              std::vector<Reported>{});
+}
+
+// Ordered holds for the integer types alone: not for a float, a struct or a bool.
+TEST(AnalysisConstraints, MinOverFloatsOrAStructIsNX0601) {
+    EXPECT_EQ(type_errors(std::string{kMin} + "struct P {}\n"
+                                              "fn f(a: f64, p: P, c: bool) {\n"
+                                              "    _ = min(a, a)\n"
+                                              "    _ = min(p, p)\n"
+                                              "    _ = min(c, c)\n"
+                                              "}\n"),
+              (std::vector<Reported>{
+                  {"NX0601", "main", 6}, {"NX0601", "main", 7}, {"NX0601", "main", 8}}));
+}
+
+// Copy holds for what the reference marks Yes: a view and an Option of one are Copy, a struct and
+// an array are not.
+TEST(AnalysisConstraints, CopyHoldsForTheCopyTypesOfTheReference) {
+    const std::string keep{"fn keep<T: Copy>(x: T) {}\n"
+                           "struct P {}\n"
+                           "enum Plain { a, b }\n"
+                           "enum Held { a(u8) }\n"};
+    EXPECT_EQ(type_errors(keep + "fn f(p: Plain, o: Option<u8>, v: View<u8>, s: str, n: f32) {\n"
+                                 "    keep(p)\n"
+                                 "    keep(o)\n"
+                                 "    keep(n)\n"
+                                 "}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(keep + "fn f(p: P, h: Held, a: [u8; 2], s: String, o: Option<P>) {\n"
+                                 "    keep(p)\n"
+                                 "    keep(h)\n"
+                                 "    keep(a)\n"
+                                 "    keep(s)\n"
+                                 "    keep(o)\n"
+                                 "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 6},
+                                     {"NX0601", "main", 7},
+                                     {"NX0601", "main", 8},
+                                     {"NX0601", "main", 9},
+                                     {"NX0601", "main", 10}}));
+}
+
+constexpr std::string_view kShape{"interface Shape { fn area() -> u32 }\n"
+                                  "fn total<T: Shape>(take s: T) -> u32 {\n"
+                                  "    return s.area()\n"
+                                  "}\n"};
+
+TEST(AnalysisConstraints, ASatisfiedInterfaceConstraint) {
+    EXPECT_EQ(type_errors(std::string{kShape} + "struct Sq: Shape {\n"
+                                                "    fn area() -> u32 { return 1 }\n"
+                                                "}\n"
+                                                "fn f() {\n"
+                                                "    _ = total(Sq {})\n"
+                                                "}\n"),
+              std::vector<Reported>{});
+    // An impl declares it as well.
+    EXPECT_EQ(type_errors(std::string{kShape} + "struct Sq {\n"
+                                                "    fn area() -> u32 { return 1 }\n"
+                                                "}\n"
+                                                "impl Shape for Sq {}\n"
+                                                "fn f() {\n"
+                                                "    _ = total(Sq {})\n"
+                                                "}\n"),
+              std::vector<Reported>{});
+}
+
+// Matching methods without a declaration do not conform.
+TEST(AnalysisConstraints, ConformanceByAccidentIsNX0601) {
+    EXPECT_EQ(type_errors(std::string{kShape} + "struct Sq {\n"
+                                                "    fn area() -> u32 { return 1 }\n"
+                                                "}\n"
+                                                "fn f() {\n"
+                                                "    _ = total(Sq {})\n"
+                                                "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 9}}));
+}
+
+// A broken conformance still counts, so a mistake is said once, at the declaration.
+TEST(AnalysisConstraints, ABrokenConformanceStillSatisfiesTheConstraint) {
+    EXPECT_EQ(type_errors(std::string{kShape} + "struct Sq: Shape {}\n"
+                                                "fn f() {\n"
+                                                "    _ = total(Sq {})\n"
+                                                "}\n"),
+              (std::vector<Reported>{{"NX0603", "main", 5}}));
+}
+
+// A view, a holder of one and an Option of one are rejected as arguments of a user generic; the
+// built-in Option and Result keep holding views.
+TEST(AnalysisConstraints, TheViewTableOfTheSpec) {
+    EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
+                          "struct Box<T> { v: T }\n"
+                          "fn a(x: Box<View<u8>>) {}\n"
+                          "fn b(x: Box<Option<View<u8>>>) {}\n"
+                          "fn c(x: Option<View<u8>>) {}\n"
+                          "fn d(x: Result<View<u8>, IoError>) {}\n"),
+              (std::vector<Reported>{{"NX0602", "main", 3}, {"NX0602", "main", 4}}));
+}
+
+TEST(AnalysisConstraints, WhatHoldsAViewIsFoundThroughDeclarations) {
+    const std::string declarations{"struct Box<T> { v: T }\n"
+                                   "struct Holder { v: View<u8> }\n"
+                                   "struct Deep { h: Buffer<Holder> }\n"
+                                   "struct Slice<T> { v: View<T> }\n"
+                                   "enum Pick { a(Holder), b }\n"};
+    // Each of these holds a view, so each is NX0602 as an argument.
+    EXPECT_EQ(type_errors(declarations + "fn a(x: Box<Holder>) {}\n"
+                                         "fn b(x: Box<Deep>) {}\n"
+                                         "fn c(x: Box<Slice<u8>>) {}\n"
+                                         "fn d(x: Box<Pick>) {}\n"
+                                         "fn e(x: Box<str>) {}\n"
+                                         "fn f(x: Box<[View<u8>; 2]>) {}\n"
+                                         "fn g(x: Box<ViewMut<u8>>) {}\n"),
+              (std::vector<Reported>{{"NX0602", "main", 6},
+                                     {"NX0602", "main", 7},
+                                     {"NX0602", "main", 8},
+                                     {"NX0602", "main", 9},
+                                     {"NX0602", "main", 10},
+                                     {"NX0602", "main", 11},
+                                     {"NX0602", "main", 12}}));
+    // What holds none is accepted, and so is a view held by a struct that no argument names.
+    EXPECT_EQ(type_errors(declarations + "fn a(x: Box<u8>) {}\n"
+                                         "fn b(x: Box<Option<u8>>) {}\n"
+                                         "fn c(x: Slice<u8>) {}\n"
+                                         "fn d(x: Holder, y: Deep, z: View<u8>, w: str) {}\n"),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisConstraints, AViewArgumentIsNX0602NotNX0601) {
+    EXPECT_EQ(type_errors("fn id<T: Copy>(take x: T) -> T {\n"
+                          "    return x\n"
+                          "}\n"
+                          "fn f() -> usize {\n"
+                          "    let l: [u8; 2] = [1, 2]\n"
+                          "    let v = id(l[..])\n"
+                          "    return v.len\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0602", "main", 6}}));
+    // A parameter that also has a constraint: the view rule is said first, and alone.
+    EXPECT_EQ(type_errors("fn both<T: Ordered>(take x: T) {}\n"
+                          "fn f(v: View<u8>) {\n"
+                          "    both(v)\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0602", "main", 3}}));
+    // As a type argument of a literal, a case and a static call.
+    const std::string boxes{"struct Box<T> {\n"
+                            "    v: T\n"
+                            "    static fn of(take t: T) -> Box<T> { return Box { v: t } }\n"
+                            "}\n"
+                            "enum Two<T> { one(T), none }\n"};
+    EXPECT_EQ(type_errors(boxes + "fn f(v: View<u8>) {\n"
+                                  "    _ = Box { v: v }\n"
+                                  "    _ = Two.one(v)\n"
+                                  "    _ = Box.of(v)\n"
+                                  "}\n"),
+              (std::vector<Reported>{
+                  {"NX0602", "main", 7}, {"NX0602", "main", 8}, {"NX0602", "main", 9}}));
+}
+
+// The argument is written once, and what is made of it afterwards says nothing more.
+TEST(AnalysisConstraints, AWrongTypeArgumentIsReportedWhereItIsWritten) {
+    const std::string box{"struct Box<T: Ordered> { v: T }\n"};
+    EXPECT_EQ(type_errors(box + "fn f(b: Box<f64>) {\n"
+                                "    let x: f64 = b.v\n"
+                                "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2}}));
+    // An alias is checked at its target, not where it is named.
+    EXPECT_EQ(type_errors(box + "type F = Box<f64>\n"
+                                "fn f(a: F, b: F) {}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2}}));
+    // In a body, with the body: once for the annotation, and none for a literal that it gives.
+    EXPECT_EQ(type_errors(box + "fn f() {\n"
+                                "    let b: Box<f64> = Box { v: 1.5 }\n"
+                                "    let x: f64 = b.v\n"
+                                "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 3}}));
+    // A literal that is given no type names its own arguments, and is one use.
+    EXPECT_EQ(type_errors(box + "fn f(a: f64) {\n"
+                                "    let b = Box { v: a }\n"
+                                "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 3}}));
+}
+
+// Each place that writes the type says it, and a field, a payload and a result are such places.
+TEST(AnalysisConstraints, EveryPlaceThatWritesAWrongTypeSaysIt) {
+    const std::string box{"struct Box<T: Ordered> { v: T }\n"};
+    EXPECT_EQ(type_errors(box + "struct S { b: Box<f64> }\n"
+                                "enum E { a(Box<bool>), b }\n"
+                                "fn r() -> Box<f32> { return r() }\n"
+                                "fn t() throws(Box<f64>) {}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2},
+                                     {"NX0601", "main", 3},
+                                     {"NX0601", "main", 4},
+                                     {"NX0601", "main", 5}}));
+    // Inside another type, and as an argument of a generic that is not constrained.
+    EXPECT_EQ(type_errors(box + "fn f(x: Option<Box<f64>>, y: Buffer<Box<u8>>) {}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2}}));
+}
+
+// A method called on a receiver binds its own parameters only: those of the receiver's type were
+// written, and checked there.
+TEST(AnalysisConstraints, AMethodOnAReceiverChecksItsOwnParametersOnly) {
+    const std::string declarations{"struct Box<T: Ordered> {\n"
+                                   "    v: T\n"
+                                   "    fn with<U: Copy>(take u: U) -> U { return u }\n"
+                                   "}\n"};
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Box<u8>, s: String) {\n"
+                                         "    _ = b.with(1)\n"
+                                         "    _ = b.with(s)\n"
+                                         "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 7}}));
+    // A static call infers the struct's parameters itself.
+    const std::string statics{"struct Box<T: Ordered> {\n"
+                              "    v: T\n"
+                              "    static fn of(take t: T) -> Box<T> { return Box { v: t } }\n"
+                              "}\n"
+                              "enum Two<T: Ordered> { one(T), none }\n"};
+    EXPECT_EQ(type_errors(statics + "fn f(a: f64) {\n"
+                                    "    _ = Box.of(a)\n"
+                                    "    _ = Box { v: a }\n"
+                                    "    _ = Two.one(a)\n"
+                                    "    _ = Box.of(1)\n"
+                                    "}\n"),
+              (std::vector<Reported>{
+                  {"NX0601", "main", 7}, {"NX0601", "main", 8}, {"NX0601", "main", 9}}));
+}
+
+// What is in error is said where it is, and not again where it is used.
+TEST(AnalysisConstraints, AnArgumentInErrorIsNotCheckedAgain) {
+    const std::string declarations{std::string{kMin} + "struct P {}\n"};
+    EXPECT_EQ(type_errors(declarations + "fn f(x: f64) {\n"
+                                         "    _ = min(x, \"a\".nope)\n"
+                                         "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 6}}));
+    EXPECT_EQ(type_errors(declarations + "fn f(p: P) {\n"
+                                         "    _ = min(\"a\".nope, 1)\n"
+                                         "    _ = min(p, \"a\".other)\n"
+                                         "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 6}, {"NX0301", "main", 7}}));
+    // The same for a view rule and a name that is no value: the first mistake is the only one.
+    EXPECT_EQ(type_errors("fn id<T: Copy>(take x: T) -> T { return x }\n"
+                          "fn f(v: View<u8>) {\n"
+                          "    _ = id(\"a\".nope)\n"
+                          "    _ = id(Option.some(\"a\".other))\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 3}, {"NX0301", "main", 4}}));
+    // A written type with an error argument is the error, not a second report.
+    EXPECT_EQ(type_errors("struct Box<T: Ordered> { v: T }\n"
+                          "fn f(x: Box<Box<f64, f64>>) {}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 2}}));
+}
+
+TEST(AnalysisConstraints, ATypeParameterSatisfiesWhatItDeclares) {
+    EXPECT_EQ(type_errors("fn g<U: Copy>(take u: U) {}\n"
+                          "fn h<T: Ordered>(take t: T) { g(t) }\n"
+                          "fn k<T: Copy + Ordered>(take t: T) { g(t) }\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2}}));
+    EXPECT_EQ(type_errors("interface I { fn m() -> u8 }\n"
+                          "interface J { fn n() -> u8 }\n"
+                          "fn g<U: I>(take u: U) {}\n"
+                          "fn h<T: J>(take t: T) { g(t) }\n"
+                          "fn k<T: J + I>(take t: T) { g(t) }\n"
+                          "fn l<T: Ordered>(take t: T) { g(t) }\n"),
+              (std::vector<Reported>{{"NX0601", "main", 4}, {"NX0601", "main", 6}}));
+    // A type parameter written as the argument of a constrained struct needs the same.
+    EXPECT_EQ(type_errors("struct Box<T: Ordered> { v: T }\n"
+                          "fn a<T>(x: Box<T>) {}\n"
+                          "fn b<T: Ordered>(x: Box<T>) {}\n"
+                          "struct Pair<T: Ordered> { a: Box<T> }\n"
+                          "struct Bad<T> { a: Box<T> }\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2}, {"NX0601", "main", 5}}));
+}
+
+// A diagnostic in a signature stops the bodies, so it is the only one (plan decision D6).
+TEST(AnalysisConstraints, ABadArgumentInASignatureStopsTheBodies) {
+    EXPECT_EQ(type_errors("struct Box<T: Ordered> { v: T }\n"
+                          "fn f(b: Box<f64>) {\n"
+                          "    let y: bool = 1\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 2}}));
+    // An annotation in a body is no signature: the bodies are checked.
+    EXPECT_EQ(type_errors("struct Box<T: Ordered> { v: T }\n"
+                          "fn f() {\n"
+                          "    let b: Box<f64> = Box { v: 1.5 }\n"
+                          "    let y: bool = 1\n"
+                          "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 3}, {"NX0401", "main", 4}}));
+}
+
+// A declaration with no constrained position costs nothing at its uses, and the checks are the
+// same however many types hold the instance.
+TEST(AnalysisConstraints, AGenericWithNoConstraintAcceptsWhatItIsGiven) {
+    EXPECT_EQ(type_errors("fn id<T>(take x: T) -> T { return x }\n"
+                          "struct Box<T> { v: T }\n"
+                          "struct P {}\n"
+                          "fn f(a: f64, p: P, c: bool) {\n"
+                          "    _ = id(a)\n"
+                          "    _ = id(p)\n"
+                          "    _ = Box { v: c }\n"
+                          "    let b: Box<f64> = Box { v: 1.5 }\n"
+                          "}\n"),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisConstraints, ViewBearingIsFoundOncePerType) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("struct Holder { v: View<u8> }\n"
+                                 "struct Plain { v: u8 }\n"
+                                 "struct Box<T> { v: T }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    nex::analysis::TypeTable& types = context.result.types;
+    const auto struct_of = [&](std::string_view name, std::vector<nex::analysis::TypeRef> args) {
+        const auto symbol = context.queries.declared(
+            nex::names::ModuleId{.index = 0}, nex::names::SymbolKind::struct_type,
+            nex::StructId{.index = name == "Holder" ? 0U : (name == "Plain" ? 1U : 2U)});
+        return types.intern(nex::analysis::TypeData{.kind = TypeKind::structure,
+                                                    .arguments = types.list(args),
+                                                    .length = {},
+                                                    .symbol = symbol});
+    };
+    const nex::analysis::TypeRef u8 = types.of(TypeKind::u8);
+    const nex::analysis::TypeRef view =
+        types.intern(nex::analysis::TypeData{.kind = TypeKind::view,
+                                             .arguments = types.list(std::array{u8}),
+                                             .length = {},
+                                             .symbol = {}});
+    EXPECT_FALSE(nex::analysis::detail::view_bearing(context, u8));
+    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, view));
+    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, struct_of("Holder", {})));
+    EXPECT_FALSE(nex::analysis::detail::view_bearing(context, struct_of("Plain", {})));
+    EXPECT_FALSE(nex::analysis::detail::view_bearing(context, struct_of("Box", {u8})));
+    const nex::analysis::TypeRef boxed = struct_of("Box", {view});
+    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, boxed));
+    EXPECT_TRUE(nex::analysis::detail::view_bearing(context, types.get(boxed).arguments));
+    // An Option of one holds one too.
+    EXPECT_TRUE(nex::analysis::detail::view_bearing(
+        context, types.intern(nex::analysis::TypeData{.kind = TypeKind::option,
+                                                      .arguments = types.list(std::array{view}),
+                                                      .length = {},
+                                                      .symbol = {}})));
 }
 
 }  // namespace

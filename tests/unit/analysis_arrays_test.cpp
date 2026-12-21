@@ -172,12 +172,16 @@ TEST(AnalysisArrays, TheCopyTypesOfTheReference) {
     }
 }
 
+// A type parameter is Copy where it declares Copy, so that is the one whose get is handed off. One
+// that does not declare it has no get (NX0401; slice 6 spec, Inside a generic body).
 TEST(AnalysisArrays, GetOfATypeParameterIsLeftToSlice6) {
-    const Typed typed =
-        type_check({{.path = "main", .text = "fn g<T>(v: View<T>) {\n    _ = v.get(0)\n}\n"}});
+    const Typed typed = type_check(
+        {{.path = "main", .text = "fn g<T: Copy>(v: View<T>) {\n    _ = v.get(0)\n}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     ASSERT_EQ(typed.analysis.handoffs.size(), 1U);
     EXPECT_EQ(typed.analysis.handoffs.front().reason, HandoffReason::generic_operation);
+    EXPECT_EQ(type_errors("fn g<T>(v: View<T>) {\n    _ = v.get(0)\n}\n"),
+              one_in_main("NX0401", 2));
 }
 
 // ----- Where a view is formed -----

@@ -132,7 +132,7 @@ TEST(AnalysisGenerics, ThenByLiteralsAsAnyLiteral) {
             {.statements = "let y = wrap(1)", .code = "NX0405"},
             {.statements = "let y = id(id(1))", .code = "NX0405"},
             {.statements = "let y = id(2.5)", .code = "NX0405"},
-            {.statements = "let y = id(\"a\")\nlet v: usize = y.len", .code = ""},
+            {.statements = "let y = id(\"a\")\nlet v: usize = y.len", .code = "NX0602"},
             {.statements = "let y = id(Option.some(1))", .code = "NX0405"},
             {.statements = "_ = id(.bad)", .code = "NX0405"},
             {.statements = "_ = id(Option.none)", .code = "NX0405"},

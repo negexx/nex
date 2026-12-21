@@ -1099,7 +1099,12 @@ private:
     void close_records(std::size_t since);
     [[nodiscard]] std::optional<ExprId> first_open(std::size_t since);
     // Records the type arguments that the use at the expression has, in ModuleTypes::generic_uses.
-    void record_use(ExprId at, const Inference& inference);
+    // It answers the use when it is new or differs from the one recorded before for the expression.
+    [[nodiscard]] std::optional<GenericUse> record_use(ExprId at, const Inference& inference);
+    // Whether the owner's type arguments of a method, case or literal are given: by the receiver,
+    // or by an expected type that has them, so that they are checked where that is written.
+    [[nodiscard]] bool owner_is_given(const ExprWork& use, const Inference& inference,
+                                      const GenericUse& recorded) const;
 
     // Members, cases and struct literals (aggregates.cpp).
     void expression(const ExprWork& work, const Member& access);

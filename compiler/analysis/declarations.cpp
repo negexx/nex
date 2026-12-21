@@ -7,6 +7,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/needs.hpp"
@@ -794,6 +795,81 @@ void report_containment(Context& context, std::span<const Nominal> nominals) {
     }
 }
 
+// The structs and enums that hold a view in a field or a payload, or a type that holds one or
+// names a struct or enum that does. The nodes of the graph are the declarations and the types that
+// they hold, and a node holds what the nodes that it leads to hold, so a type is looked at once
+// however many declarations hold it.
+std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal> nominals) {
+    const TypeTable& types = context.result.types;
+    std::map<SymbolId, std::uint32_t> declaration_nodes;
+    std::vector<std::vector<std::uint32_t>> holders;  // by node: the nodes that hold it
+    std::vector<bool> direct;
+    std::map<TypeRef, std::uint32_t> type_nodes;
+    std::vector<std::pair<TypeRef, std::uint32_t>> pending;
+    const auto add_node = [&holders, &direct]() {
+        holders.emplace_back();
+        direct.push_back(false);
+        return static_cast<std::uint32_t>(holders.size() - 1);
+    };
+    for (const Nominal& nominal : nominals) {
+        declaration_nodes.emplace(nominal.symbol, add_node());
+    }
+    const auto node_of = [&](TypeRef type) {
+        const auto [at, added] = type_nodes.try_emplace(type, 0);
+        if (added) {
+            at->second = add_node();
+            pending.emplace_back(type, at->second);
+        }
+        return at->second;
+    };
+    for (const Nominal& nominal : nominals) {
+        for (const Held& member : nominal.members) {
+            holders[node_of(member.type)].push_back(declaration_nodes.at(nominal.symbol));
+        }
+    }
+    while (!pending.empty()) {
+        const auto [type, node] = pending.back();
+        pending.pop_back();
+        const TypeData& data = types.get(type);
+        direct[node] = data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
+                       data.kind == TypeKind::str;
+        if (const auto named =
+                data.symbol ? declaration_nodes.find(*data.symbol) : declaration_nodes.end();
+            named != declaration_nodes.end()) {
+            holders[named->second].push_back(node);
+        }
+        for (const TypeRef part : types.arguments(type)) {
+            holders[node_of(part)].push_back(node);
+        }
+    }
+    // Everything that leads to a view holds one.
+    std::vector<bool> holds(holders.size());
+    std::vector<std::uint32_t> reached;
+    for (std::uint32_t node = 0; node < holders.size(); ++node) {
+        if (direct[node]) {
+            holds[node] = true;
+            reached.push_back(node);
+        }
+    }
+    while (!reached.empty()) {
+        const std::uint32_t node = reached.back();
+        reached.pop_back();
+        for (const std::uint32_t holder : holders[node]) {
+            if (!holds[holder]) {
+                holds[holder] = true;
+                reached.push_back(holder);
+            }
+        }
+    }
+    std::set<SymbolId> found;
+    for (const auto& [symbol, node] : declaration_nodes) {
+        if (holds[node]) {
+            found.insert(symbol);
+        }
+    }
+    return found;
+}
+
 }  // namespace
 
 TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placement placement) {
@@ -838,6 +914,9 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
         }
         typed[step.type.index] = result;
         record_written(context, module, step.type, result);
+        if (named != nullptr && !syntax.list(named->type_args).empty()) {
+            note_written(context, module, step.type, result, placement);
+        }
         context.written.types.emplace_back(module, step.type);
     }
     return typed[type.index].value_or(context.result.types.of(TypeKind::error));
@@ -931,6 +1010,10 @@ void declare_types(Context& context) {
             names::symbol(context.resolution, nominal.symbol).name_span.value_or(Span{}).begin};
     });
     report_containment(context, nominals);
+    context.declared.view_holders = view_holders(context, nominals);
+    // What a written type needs is known now: the conformances are declared, and the types of the
+    // declarations are typed. A signature that misses a constraint rejects the signatures.
+    check_pending_written(context);
 }
 
 std::optional<SymbolId> type_owner(const Context& context, TypeRef type) {

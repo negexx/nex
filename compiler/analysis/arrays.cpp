@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/constants.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/walker.hpp"
@@ -522,6 +523,10 @@ bool Walker::is_copy(TypeRef type) {
                 break;
             case TypeKind::enumeration:
                 copy = data.symbol && payload_free(*data.symbol);
+                break;
+            case TypeKind::generic_param:
+                // A type parameter is Copy exactly where it declares Copy.
+                copy = data.symbol && constraints_of(context_.get(), *data.symbol).copy;
                 break;
             case TypeKind::option:
             case TypeKind::result:

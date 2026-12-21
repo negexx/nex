@@ -93,6 +93,7 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .said_cycles = {},
                     .constraints = {},
                     .conformances = {},
+                    .uses = {},
                     .copyable = {}};
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());

@@ -83,6 +83,8 @@ TypeRef TypeTable::intern(TypeData data) {
                          data.kind == TypeKind::untyped_float ||
                          literal_lists_[data.arguments.index] != 0;
     literal_types_.push_back(static_cast<std::uint8_t>(literal));
+    const bool erroneous = data.kind == TypeKind::error || error_lists_[data.arguments.index] != 0;
+    error_types_.push_back(static_cast<std::uint8_t>(erroneous));
     return next;
 }
 
@@ -134,6 +136,10 @@ void TypeTable::note_lists() {
             return types ? literal_types_[item] != 0 : literal_lists_[item] != 0;
         });
         literal_lists_.push_back(static_cast<std::uint8_t>(literal));
+        const bool erroneous = std::ranges::any_of(items, [this, types](std::uint32_t item) {
+            return types ? error_types_[item] != 0 : error_lists_[item] != 0;
+        });
+        error_lists_.push_back(static_cast<std::uint8_t>(erroneous));
     }
 }
 

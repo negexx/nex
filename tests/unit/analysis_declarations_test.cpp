@@ -190,7 +190,7 @@ TEST(AnalysisDeclarations, AStructThatContainsItselfIsReportedOnce) {
         "struct Pair<T> { a: u8 }\nstruct A { p: Pair<A> }",
         "struct Box<T> { v: T }\nstruct A { b: Box<Buffer<A>> }",
         "struct Second<T, U> { u: U }\nstruct A { p: Second<A, u8> }",
-        "struct Ref<T> { v: View<T> }\nstruct Box<T> { v: T }\nstruct A { b: Box<Ref<A>> }",
+        "struct Ref<T> { v: Buffer<T> }\nstruct Box<T> { v: T }\nstruct A { b: Box<Ref<A>> }",
     });
 }
 
