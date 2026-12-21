@@ -34,10 +34,12 @@ constexpr auto kBits = static_cast<std::size_t>(std::bit_width(kFanout - 1));
     return height;
 }
 
+// The slots of the table of nodes when the first one is made.
+constexpr std::size_t kFirstSlots = 16;
+
 }  // namespace
 
-std::size_t PersistentArrays::Hash::operator()(std::uint32_t at) const noexcept {
-    const Node& node = (*nodes_)[at];
+std::size_t PersistentArrays::hash_of(const Node& node) noexcept {
     std::size_t hash = (std::size_t{node.height} << 8U) | node.count;
     for (const std::uint32_t item : std::span{node.items}.first(node.count)) {
         hash ^= item + std::size_t{0x9e3779b97f4a7c15} + (hash << 6U) + (hash >> 2U);
@@ -45,16 +47,31 @@ std::size_t PersistentArrays::Hash::operator()(std::uint32_t at) const noexcept 
     return hash;
 }
 
-bool PersistentArrays::Equal::operator()(std::uint32_t one, std::uint32_t other) const noexcept {
-    return (*nodes_)[one] == (*nodes_)[other];
+std::size_t PersistentArrays::slot_of(const Node& node) const noexcept {
+    const std::size_t mask = table_.size() - 1;
+    // The hash is mixed so that the low bits, which pick the slot, hold all of it.
+    std::size_t slot = hash_of(node);
+    slot ^= slot >> 32U;
+    slot = (slot * std::size_t{0x9e3779b97f4a7c15}) >> 16U;
+    slot &= mask;
+    while (table_[slot] != 0 && !((*nodes_)[table_[slot] - 1] == node)) {
+        slot = (slot + 1) & mask;
+    }
+    return slot;
 }
 
-PersistentArrays::PersistentArrays()
-    : nodes_{std::make_unique<std::vector<Node>>()}, interned_{0, Hash{*nodes_}, Equal{*nodes_}} {
+void PersistentArrays::grow_table() {
+    table_.assign(table_.empty() ? kFirstSlots : 2 * table_.size(), 0);
+    for (std::size_t at = 0; at < nodes_->size(); ++at) {
+        table_[slot_of((*nodes_)[at])] = static_cast<std::uint32_t>(at + 1);
+    }
+}
+
+PersistentArrays::PersistentArrays() : nodes_{std::make_unique<std::vector<Node>>()} {
     static_cast<void>(stored(0, {}));  // the empty array is number 0
 }
 
-// The node is added, then taken back where an equal one is there already.
+// The node is looked up where its hash probes to, and added where no equal one is there.
 ArrayRef PersistentArrays::stored(std::uint8_t height, std::span<const std::uint32_t> items) {
     Node node{.size = 0,
               .nonzero = 0,
@@ -67,13 +84,17 @@ ArrayRef PersistentArrays::stored(std::uint8_t height, std::span<const std::uint
         node.nonzero +=
             height == 0 ? static_cast<std::uint32_t>(item != 0) : (*nodes_)[item].nonzero;
     }
-    const auto next = static_cast<std::uint32_t>(nodes_->size());
-    nodes_->push_back(node);
-    const auto [found, added] = interned_.insert(next);
-    if (!added) {
-        nodes_->pop_back();
+    // Half of the slots at most are taken, so a probe ends soon.
+    if (2 * (nodes_->size() + 1) > table_.size()) {
+        grow_table();
     }
-    return ArrayRef{.index = *found};
+    const std::size_t slot = slot_of(node);
+    if (table_[slot] != 0) {
+        return ArrayRef{.index = table_[slot] - 1};
+    }
+    nodes_->push_back(node);
+    table_[slot] = static_cast<std::uint32_t>(nodes_->size());
+    return ArrayRef{.index = static_cast<std::uint32_t>(nodes_->size() - 1)};
 }
 
 // The leaves, then the nodes of each height above. A group of one is passed up as it is: an array
