@@ -128,8 +128,8 @@ public:
         for (std::size_t made = 0; made < count; ++made) {
             try {
                 readers_.emplace_back([this] { work(); });
-            } catch (const std::system_error&) {
-                break;  // fewer threads, down to none, which reads on demand
+            } catch (...) {
+                break;  // a start that fails (system_error, bad_alloc): fewer threads, down to none
             }
         }
     }
@@ -221,7 +221,8 @@ private:
     [[nodiscard]] std::uintmax_t reserve(std::size_t index, std::uintmax_t bytes) {
         std::unique_lock lock{mutex_};
         changed_.wait(lock, [&] {
-            return stopping_ || index == taken_ || reserved_ + bytes <= policy_.bytes_in_flight;
+            return stopping_ || bytes == 0 || index == taken_ ||
+                   reserved_ + bytes <= policy_.bytes_in_flight;
         });
         if (stopping_) {
             throw Stopped{};

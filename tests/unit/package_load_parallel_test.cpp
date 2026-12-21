@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -259,6 +260,63 @@ TEST(PackageLoadParallel, TheFirstExceptionInPathOrderIsTheOneThatIsThrown) {
         }
     };
     EXPECT_THROW(static_cast<void>(tree.load(kLimit, policy)), std::runtime_error);
+}
+
+TEST(PackageLoadParallel, AnExceptionWhileTheOtherReadersWaitForRoomStillLeaves) {
+    const Tree tree;
+    fill(tree, 30);
+
+    // Readers that wait for a slot or for bytes when the loader leaves are told to stop and joined.
+    for (const std::size_t files : {1U, 2U, 3U}) {
+        for (const std::uintmax_t bytes : {0U, 1U, 1'000U}) {
+            for (std::size_t round = 0; round < 5; ++round) {
+                nex::LoadPolicy policy = ahead();
+                policy.readers = 4;
+                policy.files_in_flight = files;
+                policy.bytes_in_flight = bytes;
+                policy.before_read = [](std::size_t index, std::uintmax_t /*reserved*/) {
+                    if (index == 3) {
+                        throw std::bad_alloc{};
+                    }
+                };
+                EXPECT_THROW(static_cast<void>(tree.load(kLimit, policy)), std::bad_alloc)
+                    << files << " files, " << bytes << " bytes";
+            }
+        }
+    }
+}
+
+TEST(PackageLoadParallel, FilesThatHoldNothingAreReadWhileTheBudgetIsSpentByTheFileWaitedFor) {
+    constexpr std::size_t kEmpty = 40;
+    const Tree tree;
+    tree.put("a_first.nex", text_of(0, 5'000));  // larger than the whole budget below
+    for (std::size_t number = 1; number <= kEmpty; ++number) {
+        tree.put(std::format("m{:04}.nex", number), "");
+    }
+
+    // The first file is read last on purpose: it waits until the empty files after it have been
+    // reached by their readers, which they cannot be if they wait for bytes that they do not need.
+    std::mutex mutex;
+    std::condition_variable reached_more;
+    std::size_t reached = 0;
+    std::size_t seen_by_first = 0;
+    nex::LoadPolicy policy = ahead();
+    policy.readers = 4;
+    policy.bytes_in_flight = 100;
+    policy.before_read = [&](std::size_t index, std::uintmax_t /*reserved*/) {
+        std::unique_lock lock{mutex};
+        if (index != 0) {
+            ++reached;
+            reached_more.notify_all();
+            return;
+        }
+        reached_more.wait_for(lock, std::chrono::seconds(3), [&] { return reached >= kEmpty; });
+        seen_by_first = reached;
+    };
+    const nex::LoadedPackage package = tree.load(kLimit, policy);
+
+    EXPECT_TRUE(package.diagnostics.empty());
+    EXPECT_EQ(seen_by_first, kEmpty);
 }
 
 // The threads that read, one entry for each file.
