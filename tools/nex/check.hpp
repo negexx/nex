@@ -22,6 +22,10 @@ namespace nex {
 // The largest file, in bytes, that nex check reads: a 32-bit byte offset addresses the whole file.
 inline constexpr std::uintmax_t kSourceSizeLimit{std::numeric_limits<std::uint32_t>::max()};
 
+// The status of an internal failure, EX_SOFTWARE of sysexits.h. Outside 0, 1 and 2, so that a
+// failure is never read as a diagnostic or a usage error.
+inline constexpr int kInternalStatus = 70;
+
 // What nex check writes, byte for byte, and the exit status it returns. A usage error fills err
 // only.
 struct CheckRun {
@@ -36,8 +40,9 @@ struct CheckRun {
 // uses kSourceSizeLimit; tests pass a small limit.
 // --max-errors=<n> is the most diagnostics to report (0: all), in place of kDefaultMaxDiagnostics:
 // lexical and syntax diagnostics per file, and the diagnostics of name resolution and then of type
-// checking for the whole package. --emit=interface|deps puts that printed form in out when no
-// diagnostic is an error.
+// checking for the whole package. --emit=interface|deps|cfg puts that printed form in out when no
+// diagnostic is an error. cfg is the control-flow graphs; one that does not verify is
+// kInternalStatus, with the problem in err.
 [[nodiscard]] CheckRun run_check(std::span<const std::string_view> args,
                                  std::uintmax_t limit = kSourceSizeLimit);
 

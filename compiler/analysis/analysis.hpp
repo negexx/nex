@@ -18,6 +18,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -364,6 +365,17 @@ struct Analysis {
     TypeTable types;
     std::vector<ModuleTypes> modules;  // parallel to Package::modules
     std::vector<Handoff> handoffs;     // module order, then offset
+    // The arms of a match that no value reaches, by module index and the ExprId.index of the arm's
+    // body (slice 7).
+    std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;
+    // By SymbolId, the type of a parameter, a self, a field, an annotated constant, an alias
+    // target, a struct or an enum, as declared, and, once bodies are typed, that of a local and the
+    // type that an unannotated constant got from its value; nullopt for none. So an entry does not
+    // say that the type is written.
+    std::vector<std::optional<TypeRef>> declared;
+    // By the SymbolId of a function or method with a body: the type of the value it returns, its
+    // result or, for throws(E), Result<result, E>.
+    std::map<names::SymbolId, TypeRef> returned;
     bool signatures_rejected{};
     std::vector<Diagnostic> diagnostics;  // ordered and limited
 };

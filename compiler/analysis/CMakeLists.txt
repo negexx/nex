@@ -15,6 +15,17 @@ add_library(nex_analysis STATIC
     declarations.cpp
     exhaustiveness.cpp
     expressions.cpp
+    flow/builder.cpp
+    flow/dominators.cpp
+    flow/facts.cpp
+    flow/lower.cpp
+    flow/lower_aggregates.cpp
+    flow/lower_control.cpp
+    flow/lower_index.cpp
+    flow/lower_values.cpp
+    flow/modes.cpp
+    flow/print.cpp
+    flow/verify.cpp
     generics.cpp
     handling.cpp
     integer.cpp

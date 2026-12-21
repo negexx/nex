@@ -1,0 +1,9 @@
+enum E { bad }
+
+fn sum(n: u8) -> u8 throws(E) {
+    if n == 0 {
+        return 0
+    }
+    let rest = sum(n - 1)?
+    return rest
+}

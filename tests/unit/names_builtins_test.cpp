@@ -98,6 +98,54 @@ using Names = std::vector<std::string_view>;
     return names;
 }
 
+[[nodiscard]] std::string_view receiver_name(Receiver receiver) {
+    switch (receiver) {
+        case Receiver::none:
+            return "-";
+        case Receiver::read:
+            return "read";
+        case Receiver::edit:
+            return "edit";
+        case Receiver::take:
+            return "take";
+        case Receiver::static_fn:
+            return "static";
+    }
+    return "?";
+}
+
+[[nodiscard]] std::string_view mode_name(AccessMode mode) {
+    switch (mode) {
+        case AccessMode::implicit_read:
+            return "implicit";
+        case AccessMode::read:
+            return "read";
+        case AccessMode::edit:
+            return "edit";
+        case AccessMode::take:
+            return "take";
+    }
+    return "?";
+}
+
+// The member, its receiver and then one mode for each parameter.
+[[nodiscard]] std::string modes_line(const BuiltinType& type,
+                                     const nex::names::BuiltinMember& member) {
+    std::string line =
+        std::format("{}.{} {}", type.name, member.name, receiver_name(member.receiver));
+    for (const AccessMode mode : member.modes) {
+        line += std::format(" {}", mode_name(mode));
+    }
+    return line;
+}
+
+// What the modes of a member agree with in its row.
+void expect_modes_agree(const nex::names::BuiltinMember& member) {
+    EXPECT_EQ(member.modes.size(), member.params.size()) << member.name;
+    EXPECT_EQ(member.is_static, member.receiver == Receiver::static_fn) << member.name;
+    EXPECT_EQ(member.method, member.receiver != Receiver::none) << member.name;
+}
+
 }  // namespace
 
 TEST(NamesBuiltins, PreludeTypesAreTheTwentyTwoOfTheAppendixInOrder) {
@@ -197,55 +245,6 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
     EXPECT_EQ(lines, expected_lines);
 }
 
-namespace {
-
-[[nodiscard]] std::string_view receiver_name(Receiver receiver) {
-    switch (receiver) {
-        case Receiver::none:
-            return "-";
-        case Receiver::read:
-            return "read";
-        case Receiver::edit:
-            return "edit";
-        case Receiver::take:
-            return "take";
-        case Receiver::static_fn:
-            return "static";
-    }
-    return "?";
-}
-
-[[nodiscard]] std::string_view mode_name(AccessMode mode) {
-    switch (mode) {
-        case AccessMode::implicit_read:
-            return "implicit";
-        case AccessMode::read:
-            return "read";
-        case AccessMode::edit:
-            return "edit";
-        case AccessMode::take:
-            return "take";
-    }
-    return "?";
-}
-
-// The line of a member: the receiver and then one mode for each parameter. It also checks what the
-// member says of its own shape.
-[[nodiscard]] std::string modes_line(const BuiltinType& type,
-                                     const nex::names::BuiltinMember& member) {
-    std::string line =
-        std::format("{}.{} {}", type.name, member.name, receiver_name(member.receiver));
-    for (const AccessMode mode : member.modes) {
-        line += std::format(" {}", mode_name(mode));
-    }
-    EXPECT_EQ(member.modes.size(), member.params.size()) << member.name;
-    EXPECT_EQ(member.is_static, member.receiver == Receiver::static_fn) << member.name;
-    EXPECT_EQ(member.method, member.receiver != Receiver::none) << member.name;
-    return line;
-}
-
-}  // namespace
-
 // The receiver and then one mode for each parameter, as the described signatures of the reference
 // give them: a plain fn reads its receiver, and an unmarked parameter is read.
 TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
@@ -253,6 +252,7 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
     for (const BuiltinType& type : nex::names::builtin_types()) {
         for (const nex::names::BuiltinMember& member : type.members) {
             lines.push_back(modes_line(type, member));
+            expect_modes_agree(member);
         }
     }
     const std::vector<std::string> expected{
