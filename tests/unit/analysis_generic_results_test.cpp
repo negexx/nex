@@ -236,10 +236,9 @@ TEST(AnalysisGenericResults, AValueOfTThatIsHandledOnEveryPathIsAccepted) {
               std::vector<Reported>{});
 }
 
-// A read parameter is no value to handle, and one that names an interface is not conditioned: a
-// Result that does not meet it is NX0601 and nothing more. A Copy parameter is, as a Result of Copy
+// A read parameter is no value to handle. A Copy parameter is conditioned, as a Result of Copy
 // parts is Copy.
-TEST(AnalysisGenericResults, AReadOrConstrainedParameterIsNotConditioned) {
+TEST(AnalysisGenericResults, AReadParameterIsNotConditionedAndACopyParameterIs) {
     EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
                           "fn look<T>(v: T) {\n"
                           "}\n"
@@ -247,6 +246,58 @@ TEST(AnalysisGenericResults, AReadOrConstrainedParameterIsNotConditioned) {
                           "    look(file.close())\n"
                           "}\n"),
               std::vector<Reported>{});
+    EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
+                          "fn copy<T: Copy>(take v: T) {\n"
+                          "}\n"
+                          "fn example(take file: File) {\n"
+                          "    copy(file.close())\n"
+                          "}\n"),
+              unhandled_at({5}));
+}
+
+// A parameter that names an interface is conditioned as any other: an impl can make a Result
+// conform to it, and then a body that drops its value must not take one.
+TEST(AnalysisGenericResults, AParameterThatNamesAnInterfaceAResultConformsToIsConditioned) {
+    constexpr std::string_view kNamed{"import std.fs.{File, IoError}\n"
+                                      "interface Named {\n"
+                                      "}\n"
+                                      "impl Named for Result<void, IoError> {\n"
+                                      "}\n"};
+    EXPECT_EQ(type_errors(std::string{kNamed} + "fn named<T: Named>(take v: T) {\n"
+                                                "}\n"
+                                                "fn example(take file: File) {\n"
+                                                "    named(file.close())\n"
+                                                "}\n"),
+              unhandled_at({9}));
+    EXPECT_EQ(type_errors(std::string{kNamed} + "fn named<T: Named>(take v: T) {\n"
+                                                "    _ = v\n"
+                                                "}\n"
+                                                "fn example(take file: File) {\n"
+                                                "    named(file.close())\n"
+                                                "}\n"),
+              std::vector<Reported>{});
+}
+
+// The condition goes on through a parameter that names an interface.
+TEST(AnalysisGenericResults, AConstrainedParameterPassedOnTakesTheCondition) {
+    EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
+                          "interface Named {\n"
+                          "}\n"
+                          "impl Named for Result<void, IoError> {\n"
+                          "}\n"
+                          "fn sink<U>(take u: U) {\n"
+                          "}\n"
+                          "fn pass<T: Named>(take v: T) {\n"
+                          "    sink(v)\n"
+                          "}\n"
+                          "fn example(take file: File) {\n"
+                          "    pass(file.close())\n"
+                          "}\n"),
+              unhandled_at({12}));
+}
+
+// Where the Result does not meet the constraint, the use is NX0601 and nothing more.
+TEST(AnalysisGenericResults, AResultThatDoesNotMeetTheConstraintIsOnlyNX0601) {
     EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
                           "interface Named {\n"
                           "}\n"
@@ -256,13 +307,6 @@ TEST(AnalysisGenericResults, AReadOrConstrainedParameterIsNotConditioned) {
                           "    named(file.close())\n"
                           "}\n"),
               (std::vector<Reported>{{.code = "NX0601", .module = "main", .line = 7}}));
-    EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
-                          "fn copy<T: Copy>(take v: T) {\n"
-                          "}\n"
-                          "fn example(take file: File) {\n"
-                          "    copy(file.close())\n"
-                          "}\n"),
-              unhandled_at({5}));
 }
 
 // A Result that the generic itself holds is reported in its body, as in any function, and not again

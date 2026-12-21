@@ -294,6 +294,10 @@ const ParamConstraints& constraints_of(Context& context, names::SymbolId generic
     return at->second;
 }
 
+bool meets_constraints(Context& context, TypeRef type, names::SymbolId generic_param) {
+    return !missed(context, type, constraints_of(context, generic_param));
+}
+
 bool view_bearing(Context& context, TypeRef type) {
     return view_found(context, ViewItem{.list = false, .index = type.index});
 }

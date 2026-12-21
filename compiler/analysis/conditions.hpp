@@ -11,8 +11,8 @@
 namespace nex::analysis::detail {
 
 // Whether a value of this generic parameter counts as a Result in the bodies that have it in scope:
-// it names no interface and is not Ordered, since only a Result that an impl makes conform could be
-// one of those. A Copy parameter counts: a Result of Copy parts is Copy.
+// it is not Ordered, since a Result never is. A parameter that names an interface counts: an impl
+// can make a Result conform. A Copy parameter counts: a Result of Copy parts is Copy.
 [[nodiscard]] bool counts_as_result(Context& context, TypeRef parameter);
 
 // After the bodies: propagates the drops that they recorded through the generic_uses and

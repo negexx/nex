@@ -71,6 +71,10 @@ struct UseChecks {
 [[nodiscard]] const ParamConstraints& constraints_of(Context& context,
                                                      names::SymbolId generic_param);
 
+// Whether the type meets every constraint that the generic parameter declares: where it does not, a
+// use that binds it is NX0601 already.
+[[nodiscard]] bool meets_constraints(Context& context, TypeRef type, names::SymbolId generic_param);
+
 // View, ViewMut, str, a struct or enum that holds one, or an Option or Result of one. Found once
 // per type and per list node, iteratively.
 [[nodiscard]] bool view_bearing(Context& context, TypeRef type);

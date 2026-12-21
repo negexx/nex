@@ -1,9 +1,10 @@
 // Results through type parameters (slice 6 spec, A Result as a type argument; plan decision S9).
 //
-// A body that drops a value of an unconstrained type parameter T records a Drop (handling.cpp): a
-// condition on T, that it must not be a Result. The conditions are solved over the uses that the
-// walker recorded. A use that binds a conditioned parameter to another parameter that is
-// unconstrained puts the condition on that one too, and a use that binds one to a Result is NX0501.
+// A body that drops a value of a type parameter T that a Result could be records a Drop
+// (handling.cpp): a condition on T, that it must not be a Result. The conditions are solved over
+// the uses that the walker recorded. A use that binds a conditioned parameter to another parameter
+// that counts as a result puts the condition on that one too, and a use that binds one to a Result
+// is NX0501.
 //
 // The seeds are taken in the order of their drops, and each claims every parameter that it reaches
 // and that is not claimed yet, so that the witness of a parameter, the drop that is shown with the
@@ -29,6 +30,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -85,6 +87,10 @@ private:
 
     [[nodiscard]] Span span_of(names::ModuleId module, std::uint32_t at, bool written) const;
     void scan_constraint_uses();
+    // Whether a Result is among the arguments of the list. A node of a list is read once, whichever
+    // lists share it, and the parameters that count as results that it holds are put in
+    // through_constraints_.
+    [[nodiscard]] bool holds_result(ListRef list);
     void add_use(const GenericUse& use, names::ModuleId module, std::uint32_t at, bool written);
     void scan_uses();
     // Claims the parameter if nothing has, and then every parameter that its condition reaches.
@@ -98,8 +104,10 @@ private:
     std::reference_wrapper<Context> context_;
     // The claimed parameters, with the first drop that reaches each, if one does.
     std::map<TypeRef, std::optional<Drop>> claimed_;
-    std::vector<TypeRef> through_constraints_;  // the parameters that a constraint use binds
-    std::vector<Binder> binders_;               // sorted by key
+    std::set<TypeRef> through_constraints_;  // the parameters that a constraint use binds
+    std::vector<std::uint8_t>
+        list_states_;              // of holds_result by list node: 0 not read, 1 no, 2 yes
+    std::vector<Binder> binders_;  // sorted by key
     // Those uses that bind a parameter that must not be a Result to one: by (module, whether it is
     // a written type, ExprId or TypeId) for the own arguments of a declaration, and by (module,
     // struct or enum, type arguments) for those of a struct or enum, where only the first use in
@@ -118,7 +126,7 @@ Span Solver::span_of(names::ModuleId module, std::uint32_t at, bool written) con
 // the implementation, which may drop it, is not known. Its parameters are all conditioned.
 void Solver::scan_constraint_uses() {
     const Context& context = context_;
-    const TypeTable& table = types();
+    list_states_.assign(types().lists(), 0);
     for (std::uint32_t index = 0; index < context.result.modules.size(); ++index) {
         const names::ModuleId module{.index = index};
         for (const auto& [at, use] : context.result.modules[index].generic_uses) {
@@ -128,26 +136,58 @@ void Solver::scan_constraint_uses() {
                 use.arguments == ListRef{}) {
                 continue;
             }
-            const std::size_t size = table.list_node(use.arguments).size;
-            for (std::size_t position = 0; position < size; ++position) {
-                const TypeRef argument = table.element(use.arguments, position);
-                if (is_result(argument)) {
-                    const Mistake found{.at = span_of(module, at, false),
-                                        .position = static_cast<std::uint32_t>(position),
-                                        .parameter = std::nullopt,
-                                        .declaration = use.declaration,
-                                        .module = module};
-                    const auto [slot, added] = own_.try_emplace({index, false, at}, found);
-                    if (!added && earlier(found, slot->second)) {
-                        slot->second = found;
-                    }
-                } else if (table.get(argument).kind == TypeKind::generic_param &&
-                           counts_as_result(context_, argument)) {
-                    through_constraints_.push_back(argument);
-                }
+            if (holds_result(use.arguments)) {
+                const Mistake found{.at = span_of(module, at, false),
+                                    .position = 0,
+                                    .parameter = std::nullopt,
+                                    .declaration = use.declaration,
+                                    .module = module};
+                own_.try_emplace({index, false, at}, found);
             }
         }
     }
+}
+
+bool Solver::holds_result(ListRef root) {
+    const TypeTable& table = types();
+    std::vector<std::uint8_t>& states = list_states_;
+    std::vector<ListRef> stack{root};
+    std::vector<ListRef> unread;
+    while (!stack.empty()) {
+        const ListRef at = stack.back();
+        if (states[at.index] != 0) {
+            stack.pop_back();
+            continue;
+        }
+        const ListNode node = table.list_node(at);
+        bool holds = false;
+        unread.clear();
+        for (std::size_t item = 0; item < node.count; ++item) {
+            if (node.height == 0) {
+                const TypeRef argument = value_at(node, item);
+                if (is_result(argument)) {
+                    holds = true;
+                } else if (table.get(argument).kind == TypeKind::generic_param &&
+                           counts_as_result(context_, argument)) {
+                    through_constraints_.insert(argument);
+                }
+                continue;
+            }
+            const ListRef child = child_at(node, item);
+            if (states[child.index] == 0) {
+                unread.push_back(child);
+            } else {
+                holds = holds || states[child.index] == 2;
+            }
+        }
+        if (unread.empty()) {
+            states[at.index] = holds ? 2 : 1;
+            stack.pop_back();
+        } else {
+            stack.insert(stack.end(), unread.begin(), unread.end());
+        }
+    }
+    return states[root.index] == 2;
 }
 
 void Solver::add_use(const GenericUse& use, names::ModuleId module, std::uint32_t at,
@@ -238,7 +278,12 @@ void Solver::visit(TypeRef parameter, std::vector<TypeRef>& pending) {
         }
         const TypeRef argument = table.element(binder.list, named.index);
         if (is_result(argument)) {
-            note(binder, named.index, parameter);
+            // Where it does not meet the constraints of the parameter, or holds a view, the use is
+            // NX0601 or NX0602 already (check_use).
+            if (meets_constraints(context_, argument, *data.symbol) &&
+                !view_bearing(context_, argument)) {
+                note(binder, named.index, parameter);
+            }
         } else if (table.get(argument).kind == TypeKind::generic_param &&
                    counts_as_result(context_, argument) &&
                    claimed_.try_emplace(argument, witness).second) {
@@ -350,8 +395,7 @@ bool counts_as_result(Context& context, TypeRef parameter) {
     if (!data.symbol) {
         return false;
     }
-    const ParamConstraints& declared = constraints_of(context, *data.symbol);
-    return !declared.ordered && declared.interfaces.empty();
+    return !constraints_of(context, *data.symbol).ordered;
 }
 
 void solve_conditions(Context& context) { Solver{context}.run(); }

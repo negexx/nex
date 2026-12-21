@@ -1075,4 +1075,22 @@ TEST(AnalysisScaling, ManyCallsOfAGenericThatDropsItsParameterAreEachReported) {
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// A call through a constraint to a method with many type parameters costs what the list of its type
+// arguments has that is new, not the arguments: the list is read once, whichever calls share it.
+TEST(AnalysisScaling, ManyCallsThroughAConstraintToAMethodWithManyTypeParameters) {
+    const std::string parameters = numbered("A", "");
+    std::string arguments{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        arguments += ", u8";
+    }
+    EXPECT_EQ(type_errors(std::format("struct Many<{0}> {{}}\n"
+                                      "type Bytes = Many<{1}>\n"
+                                      "interface Big {{\n"
+                                      "    fn same<{0}>(m: Many<{0}>) -> u8\n"
+                                      "}}\n"
+                                      "fn g<T: Big>(x: T, m: Bytes) {{\n{2}}}\n",
+                                      parameters, arguments, repeated("    _ = x.same(m)\n"))),
+              std::vector<Reported>{});
+}
+
 }  // namespace

@@ -765,6 +765,41 @@ TEST(CheckCommand, TypeErrorIsNx0401WithExitOneAndNoEmittedForm) {
     EXPECT_TRUE(emit.err.starts_with("error[NX0401]: ")) << emit.err;
 }
 
+// A checker diagnostic with a related location: the place where the generic drops its parameter.
+TEST(CheckCommand, ResultThroughATypeParameterIsNx0501WithTheDropAsARelatedLocation) {
+    constexpr std::string_view kSource{"import std.fs.{File, IoError}\n"
+                                       "fn sink<T>(take value: T) {\n"
+                                       "}\n"
+                                       "fn example(take file: File) {\n"
+                                       "    sink(file.close())\n"
+                                       "}\n"};
+
+    const nex::CheckRun json = check_source(kSource, true);
+    const nex::CheckRun text = check_source(kSource, false);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    const nlohmann::json& diagnostics = document.at("diagnostics");
+    ASSERT_EQ(diagnostics.size(), 1U);
+    const nlohmann::json& found = diagnostics.front();
+    EXPECT_EQ(found.at("code"), "NX0501");
+    EXPECT_EQ(found.at("location").at("range").at("start").at("line"), 5);
+    ASSERT_EQ(found.at("related").size(), 1U);
+    const nlohmann::json& related = found.at("related").front();
+    EXPECT_EQ(related.at("location").at("range").at("start").at("line"), 3);
+    EXPECT_EQ(related.at("location").at("range").at("start").at("column"), 1);
+    EXPECT_FALSE(related.at("message").get<std::string>().empty());
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with("error[NX0501]: ")) << text.err;
+    EXPECT_NE(text.err.find("--> t.nex:5:5"), std::string::npos) << text.err;
+    EXPECT_NE(text.err.find("note: "), std::string::npos) << text.err;
+    EXPECT_NE(text.err.find("--> t.nex:3:1"), std::string::npos) << text.err;
+}
+
 // The graphs are text for people: the functions in order, with spans, work counts and dependencies.
 TEST(CheckCommand, EmitsTheGraphs) {
     const TempDirectory dir;
