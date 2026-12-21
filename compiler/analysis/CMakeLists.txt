@@ -8,6 +8,7 @@ add_library(nex_analysis STATIC
     arrays.cpp
     calls.cpp
     components.cpp
+    conformance.cpp
     constants.cpp
     constraints.cpp
     context.cpp

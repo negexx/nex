@@ -380,13 +380,15 @@ struct Nominal {
 // A function or a method with a body. self is the type of its receiver, if it has one, and owner
 // the struct whose body declares it.
 void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self,
-                      std::optional<SymbolId> owner = std::nullopt) {
+                      std::optional<SymbolId> owner = std::nullopt,
+                      Receiver receiver = Receiver::none) {
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
         return;  // a duplicate method, which is not resolved
     }
     FnTypes types = signature_types(context, module, tree(context, module).fn(fn).signature);
     types.owner = owner;
+    types.receiver = receiver;
     for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
         set_type(context, signature->params[index], types.params[index]);
         context.result.modules[module.index].bindings.insert_or_assign(
@@ -434,7 +436,7 @@ void declare_struct(Context& context, ModuleId module, StructId id,
             nominal.members.push_back(
                 Held{.type = type, .at = syntax.span(syntax.type(field->type).span)});
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
-            declare_function(context, module, method->fn, self, *symbol);
+            declare_function(context, module, method->fn, self, *symbol, method->receiver);
         }
     }
     nominals.push_back(std::move(nominal));
@@ -478,6 +480,7 @@ void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     std::size_t next = 0;  // the methods are in the order of the signatures
     for (const SigId sig : syntax.list(syntax.interface_decl(id).sigs)) {
         FnTypes types = signature_types(context, module, syntax.sig(sig).data.signature);
+        types.receiver = syntax.sig(sig).data.receiver;
         const std::optional<SymbolId> own =
             context.queries.declared(module, SymbolKind::method, sig);
         if (own && next < methods.size() && methods[next] == *own) {
@@ -487,10 +490,9 @@ void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     }
 }
 
-// Whether names holds the methods of an impl for this target apart from the members of its type:
-// it has type arguments or is an array, and is known. The target of an impl that names the
-// parameters of its type is not an exact one.
-[[nodiscard]] bool is_exact_target(const TypeTable& types, TypeRef target) {
+}  // namespace
+
+bool is_exact_target(const TypeTable& types, TypeRef target) {
     if (types.mentions_generic(target) || types.has_handed_off(target) ||
         types.has_open_length(target)) {
         return false;
@@ -498,6 +500,8 @@ void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     const TypeKind kind = types.get(target).kind;
     return kind == TypeKind::array || (kind != TypeKind::error && types.arity(target) != 0);
 }
+
+namespace {
 
 // A method of an impl for an exact type (S6): it is found by that type and its name, unless it
 // takes the name of another member of the type, which is NX0303 at its name. Of two impls the later
@@ -532,7 +536,7 @@ void declare_impl(Context& context, ModuleId module, ImplId id, bool last_pass) 
     const bool exact = is_exact_target(context.result.types, target);
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-            declare_function(context, module, method->fn, target);
+            declare_function(context, module, method->fn, target, std::nullopt, method->receiver);
             if (exact) {
                 declare_exact_method(context, module, target, method->fn, last_pass);
             }

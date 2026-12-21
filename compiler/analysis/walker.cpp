@@ -3,6 +3,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/conformance.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
@@ -57,6 +58,7 @@ void Walker::check_bodies() {
             check_item(module, syntax_tree.declaration_of(item));
         }
     }
+    check_conformances(context_);
     // Name resolution leaves a constraint, a conformance or an impl path that names no interface
     // and no built-in constraint to the checker: NX0401.
     for (const names::DeferredLookup& lookup : context.resolution.get().deferred) {
@@ -86,44 +88,12 @@ void Walker::check_item(ModuleId module, DeclId id) {
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
-        if (const auto& conformance = syntax_tree.struct_decl(*structure).conformance) {
-            unchecked(module, *conformance);
-        }
         check_methods(syntax_tree.list(syntax_tree.struct_decl(*structure).members));
-    } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-        if (const auto& conformance = syntax_tree.enum_decl(*enumeration).conformance) {
-            unchecked(module, *conformance);
-        }
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
-        unchecked(module, syntax_tree.impl_decl(*impl).path);
         check_methods(syntax_tree.list(syntax_tree.impl_decl(*impl).methods));
     } else if (const auto* test = std::get_if<TestDecl>(&data)) {
         check_test(module, test->body);
     }
-}
-
-void Walker::unchecked(ModuleId module, const Path& interface) {
-    Context& context = context_;
-    const Span name = tree(context, module).list(interface.segments).back();
-    for (const names::NameUse& use : uses_within(context, module, name)) {
-        if (use.kind != names::UseKind::constraint) {
-            continue;
-        }
-        if (std::holds_alternative<names::Deferred>(use.outcome)) {
-            return;  // a name that is no constraint, which check_bodies reports
-        }
-        const auto* resolved = std::get_if<names::Resolved>(&use.outcome);
-        if (resolved != nullptr &&
-            names::symbol(context.resolution, resolved->symbol).kind == SymbolKind::constraint) {
-            // Copy and Ordered hold for the built-in types alone (G6 and the Ordered ruling).
-            detail::report(context, module, kBuiltinConformance, name,
-                           std::format("`{}` cannot be declared for a type",
-                                       names::symbol(context.resolution, resolved->symbol).name));
-            return;
-        }
-    }
-    context.result.handoffs.push_back(
-        Handoff{.module = module, .at = name, .reason = HandoffReason::unchecked_interface});
 }
 
 void Walker::check_function(ModuleId module, FnId fn) {

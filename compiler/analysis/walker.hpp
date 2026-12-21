@@ -593,6 +593,9 @@ public:
     [[nodiscard]] std::expected<std::uint64_t, TypeKind>
     array_length(names::ModuleId module, ExprId length, Placement placement);
 
+    // Whether the type is Copy (is_copy), for what the declarations are checked against.
+    [[nodiscard]] bool copyable(TypeRef type) { return is_copy(type); }
+
 private:
     // The bodies (walker.cpp).
     void check_item(names::ModuleId module, DeclId id);
@@ -601,10 +604,6 @@ private:
     void check_closing_brace(StmtId block);
     void check_field_default(names::ModuleId module, MemberId member, ExprId value);
     void check_test(names::ModuleId module, StmtId body);
-    // The conformance to an interface that a struct, an enum or an impl declares: NX0604 for Copy
-    // and Ordered, nothing for a name that is no constraint (NX0401 in check_bodies), else handed
-    // off.
-    void unchecked(names::ModuleId module, const Path& interface);
 
     // The stack (walker.cpp).
     void run();

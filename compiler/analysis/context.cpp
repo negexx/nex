@@ -91,7 +91,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .mistyped_lengths = {},
                     .failed_length = {},
                     .said_cycles = {},
-                    .constraints = {}};
+                    .constraints = {},
+                    .conformances = {},
+                    .copyable = {}};
     context.result.modules.reserve(package.modules.size());
     context.declared.written.reserve(package.modules.size());
     for (const names::ParsedModule& parsed : package.modules) {

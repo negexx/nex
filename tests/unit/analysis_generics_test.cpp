@@ -332,24 +332,29 @@ TEST(AnalysisGenerics, AnUnfixedParameterIsNX0405) {
               (std::vector<Reported>{{"NX0405", "main", 3}}));
 }
 
-TEST(AnalysisGenerics, InterfacesAreHandedOff) {
-    expect_handoffs("interface I { fn extra() -> u8 }\n"
+// A conformance is checked (slice 6): a method that differs or is missing is NX0603 at the name of
+// the interface, and nothing is handed off.
+TEST(AnalysisGenerics, ConformancesAreChecked) {
+    const auto codes = [](std::string text) {
+        const Typed typed = type_check({{.path = "main", .text = std::move(text)}});
+        EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
+        return reported(typed);
+    };
+    EXPECT_EQ(codes("interface I { fn extra() -> u8 }\n"
                     "struct P { x: u8 }\n"
-                    "impl I for P {\n    fn extra() -> bool { return true }\n}\n",
-                    {HandoffReason::unchecked_interface});
-    expect_handoffs("interface I { fn extra() -> u8 }\n"
-                    "struct P: I { x: u8 }\n",
-                    {HandoffReason::unchecked_interface});
-    expect_handoffs("interface I { fn extra() -> u8 }\n"
-                    "enum F: I { one }\n",
-                    {HandoffReason::unchecked_interface});
+                    "impl I for P {\n    fn extra() -> bool { return true }\n}\n"),
+              (std::vector<Reported>{{"NX0603", "main", 3}}));
+    EXPECT_EQ(codes("interface I { fn extra() -> u8 }\n"
+                    "struct P: I { x: u8 }\n"),
+              (std::vector<Reported>{{"NX0603", "main", 2}}));
+    EXPECT_EQ(codes("interface I { fn extra() -> u8 }\n"
+                    "enum F: I { one }\n"),
+              (std::vector<Reported>{{"NX0603", "main", 2}}));
     // An impl whose path names no interface is NX0401, once, and is not handed off.
-    const Typed none = type_check({{.path = "main",
-                                    .text = "struct Q { x: u8 }\n"
-                                            "struct P { x: u8 }\n"
-                                            "impl Q for P {}\n"}});
-    EXPECT_EQ(reported(none), (std::vector<Reported>{{"NX0401", "main", 3}}));
-    EXPECT_EQ(handoff_reasons(none), std::vector<HandoffReason>{});
+    EXPECT_EQ(codes("struct Q { x: u8 }\n"
+                    "struct P { x: u8 }\n"
+                    "impl Q for P {}\n"),
+              (std::vector<Reported>{{"NX0401", "main", 3}}));
 }
 
 TEST(AnalysisGenerics, AGenericParameterIsNoValue) {
@@ -381,17 +386,14 @@ TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsNotOfTheBareType) {
             {{.path = "main",
               .text = std::format("{}fn f() {{\n    {}\n}}\n", declarations, statement)}});
         EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0301", "main", 7}}));
-        // The one of the impl itself.
-        EXPECT_EQ(handoff_reasons(typed),
-                  std::vector<HandoffReason>{HandoffReason::unchecked_interface});
+        EXPECT_EQ(handoff_reasons(typed), std::vector<HandoffReason>{});
     }
 }
 
 TEST(AnalysisGenerics, AMemberFromAnArrayImplIsFoundOnThatArrayOnly) {
     const std::string declarations{"interface I { fn m() }\n"
                                    "impl I for [u8; 2] {\n    fn m() {}\n}\n"};
-    expect_handoffs(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n",
-                    {HandoffReason::unchecked_interface});
+    expect_handoffs(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n", {});
     const Typed other =
         type_check({{.path = "main", .text = declarations + "fn f(a: [u8; 3]) {\n    a.m()\n}\n"}});
     EXPECT_EQ(reported(other), (std::vector<Reported>{{"NX0301", "main", 6}}));

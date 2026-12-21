@@ -388,10 +388,11 @@ TEST(AnalysisGenericTypes, AStaticMethodOfAnInstanceIsReachedThroughAnAlias) {
 // G9: a method of such an impl may not take the name of a member of its type, nor of another impl
 // for the same type. It is NX0303 at the name of the impl method, and the later of two impls.
 TEST(AnalysisGenericTypes, AnImplMethodMayNotTakeTheNameOfAnotherMember) {
-    const std::string field{std::string{kExtra} + "struct Box<T> { v: T }\n"
-                                                  "impl I for Box<u8> {\n"
-                                                  "    fn v() -> u8 { return 0 }\n"
-                                                  "}\n"};
+    const std::string field{"interface I { fn v() -> u8 }\n"
+                            "struct Box<T> { v: T }\n"
+                            "impl I for Box<u8> {\n"
+                            "    fn v() -> u8 { return 0 }\n"
+                            "}\n"};
     EXPECT_EQ(type_errors(field), (std::vector<Reported>{{"NX0303", "main", 4}}));
     const std::string method{"interface L { fn get() -> u8 }\n"
                              "struct Box<T> {\n"

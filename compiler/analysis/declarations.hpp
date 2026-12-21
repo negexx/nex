@@ -30,6 +30,9 @@ struct FnTypes {
     std::optional<TypeRef> throws;
     // Of a method that is declared in the body of a struct: the struct.
     std::optional<names::SymbolId> owner = std::nullopt;
+    // The word before the fn: none where there is none, which reads the receiver, and for a
+    // function that is not a method. Conformance compares it (slice 6, S13).
+    Receiver receiver = Receiver::none;
 };
 
 // What the declarations say, for the later stages.
@@ -57,6 +60,11 @@ struct DeclaredTypes {
 // what is handed off is handed_off.
 [[nodiscard]] TypeRef type_of_written(Context& context, names::ModuleId module, TypeId type,
                                       Placement placement);
+
+// Whether names holds the methods of an impl for this target apart from the members of its type:
+// it has type arguments or is an array, and is known. The target of an impl that names the
+// parameters of its type is not an exact one.
+[[nodiscard]] bool is_exact_target(const TypeTable& types, TypeRef target);
 
 // Types the aliases, then every signature, field, payload and impl target, and reports the cycles.
 void declare_types(Context& context);

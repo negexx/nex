@@ -325,9 +325,7 @@ TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplHasTheTypeOfTheInstance)
                                              "}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
-    ASSERT_EQ(typed.analysis.handoffs.size(), 1U);  // the impl itself, which is unchecked
-    EXPECT_EQ(typed.analysis.handoffs.back().reason,
-              nex::analysis::HandoffReason::unchecked_interface);
+    EXPECT_TRUE(typed.analysis.handoffs.empty());  // the impl is checked, and matches
 }
 
 TEST(AnalysisExpressions, BlocksAreWalked) {

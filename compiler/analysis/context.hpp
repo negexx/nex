@@ -3,6 +3,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/conformance.hpp"
 #include "analysis/constraints.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
@@ -135,6 +136,10 @@ struct Context {
     std::set<std::uint32_t> said_cycles;
     // The constraints of the generic parameters asked about (constraints.hpp).
     ConstraintMemo constraints;
+    // The conformances that the declarations make (conformance.hpp).
+    Conformances conformances;
+    // Whether a type is Copy, as the walker knows it (reference, Copy types); set by analyze.
+    std::function<bool(TypeRef)> copyable;
 };
 
 // Notes a read of the type of the symbol. A constant that is being typed and has a type already, as
