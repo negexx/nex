@@ -682,6 +682,7 @@ constexpr std::string_view kSolved{
     "fn want(take t: Two<bool>) {}\n"
     "fn some<T>(take a: Option<T>) {}\n"
     "fn keep<T>(take a: Option<T>, take b: Option<T>) {}\n"
+    "fn keep3<T>(take a: Option<T>, take b: Option<T>, take c: T) {}\n"
     "fn none_of<U>() -> Option<U> { return .none }\n"
     "fn id<T>(take a: T) -> T { return a }\n"
     "fn res<U>(take u: U) -> Result<U, E> { return .ok(u) }\n"
@@ -809,22 +810,49 @@ TEST(AnalysisGenericTypes, TheFailureOfACatchIsCheckedOnceTheUseHasSolvedIt) {
         {"opts(.some(rh() catch |e| g2()), mk(x))", {}},
         {"opts(.some(rh() catch |e| (rh() catch |f| f.v)), mk(x))", {}},
         // The handler is checked against what is solved, with the diagnostics of a concrete catch.
-        {"opts(.some(rh() catch |e| e.v + true), mk(x))", {{"NX0404", 1}}},
+        {"let w = x\n    opts(.some(rh() catch |e| e.v + true), mk(x))", {{"NX0404", 2}}},
         {"arrs([rh() catch |e| e.v + true], mk(x))", {{"NX0404", 1}}},
-        {"boxes(Box { v: rh() catch |e| e.v + true }, mk(x))", {{"NX0404", 1}}},
+        {"boxes(Box {\n        v: rh() catch |e| e.v + true }, mk(x))", {{"NX0404", 2}}},
         {"keep(.some(rh() catch |e| e.v + true), .some(x))", {{"NX0404", 1}}},
         {"opts(.some(rg() catch |e| e.v + true), mk(Box { v: x }))", {{"NX0404", 1}}},
         {"opts(.some(rh4() catch |e| e[0] + true), mk(x))", {{"NX0404", 1}}},
-        {"opts(.some(rh() catch |e| e.zzz), mk(x))", {{"NX0301", 1}}},
+        {"let w = x\n    let u = w\n    opts(.some(rh() catch |e| e.zzz), mk(x))", {{"NX0301", 3}}},
         {"opts(.some(rh() catch |e| id(e.v + true)), mk(x))", {{"NX0404", 1}}},
         {"opts(.some(rh() catch |e| (rh() catch |f| f.v + true)), mk(x))", {{"NX0404", 1}}},
         {"opts(.some(rh() catch |e| b), mk(x))", {{"NX0401", 1}}},
         // What the handler fixes by itself is not lost, and is reported once if it is wrong.
         {"opts(.some(rh() catch |e| x + true), mk(x))", {{"NX0404", 1}}},
+        {"let w = x\n    opts(.some(rh() catch |e| x + true), mk(x))", {{"NX0404", 2}}},
+        // Two wrong catches in one list are each reported once, in source order.
+        {"keep3(.some(rh() catch |e| e.v + true),\n        .some(rh() catch |e| e.v + true), x)",
+         {{"NX0404", 1}, {"NX0404", 2}}},
+        {"opts(.some(rh() catch |e| e.v + true), mk(x))\n    opts(.some(rh() catch |e| x + true), "
+         "mk(x))",
+         {{"NX0404", 1}, {"NX0404", 2}}},
+        {"keep3(.some(rh() catch |e| x + true),\n        .some(rh() catch |e| e.v + true), x)",
+         {{"NX0404", 1}, {"NX0404", 2}}},
+        // What an inner catch has to fix is not reported while the name of the outer one has no
+        // type, and is fixed once it has.
+        {"opts(.some(rh() catch |e| e.v + (rh() catch 1)), mk(x))", {}},
+        {"opts(.some(rh() catch |e| e.v + (rh() catch |f| f.v)), mk(x))", {}},
+        {"opts(.some(id(rh() catch |f| f.v)), mk(x))", {}},
+        {"opts(.some(rh() catch |e| e.v + (rh() catch |f| f.v + true)), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rb() catch |e| e.v + (rb() catch 1)), mk(x))", {{"NX0405", 1}}},
         // What the handler reports once is reported once, as is what it reports where the failure
         // stays unsolved, which is kept from the first time it was typed.
         {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return }), mk(x))",
          {{"NX0601", 1}}},
+        {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return 1 }), mk(x))",
+         {{"NX0601", 1}, {"NX0504", 2}}},
+        {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    let z: u8 = true\n"
+         "    return 1 }), mk(x))",
+         {{"NX0601", 1}, {"NX0401", 2}, {"NX0504", 3}}},
+        {"opts(.some(rh() catch |e| { let z: u8 = true\n    let w: Cap<u8> = Cap { v: x }\n"
+         "    return 1 }), mk(x))",
+         {{"NX0401", 1}, {"NX0601", 2}, {"NX0504", 3}}},
+        {"let q = x\n    opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n"
+         "    let z: u8 = true\n    return 1 }), mk(x))",
+         {{"NX0601", 2}, {"NX0401", 3}, {"NX0504", 4}}},
         {"opts(.some(rr() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return }), mk(x))",
          {{"NX0405", 1}, {"NX0601", 1}}},
         {"opts(.some(rh2() catch |e| (rs() catch |e| e.zzz)), mk(x))", {{"NX0301", 1}}},

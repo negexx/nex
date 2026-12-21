@@ -1158,4 +1158,25 @@ TEST(AnalysisScaling, ManyInstancesWithManyArguments) {
     EXPECT_EQ(distinct.size(), instances.size());
 }
 
+// An array of many catches that each wait for the use to solve the failure of their operand, and
+// each of whose handlers is then wrong: the handlers are typed again once, and each is reported
+// once. Finding the handler of a held report costs a search, not a pass over all the handlers.
+TEST(AnalysisScaling, ManyCatchesInOneCallThatEachTypeTheirHandlerAgainAndAreWrong) {
+    std::string elements;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        elements += at == 0 ? "" : ", ";
+        elements += "rh() catch |e| x + true";
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("struct Box<T> {{ v: T }}\n"
+                                         "struct Pair<T, S> {{ t: T, s: S }}\n"
+                                         "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
+                                         "fn many<T>(take a: [T; {0}], take b: Pair<T, u8>) {{}}\n"
+                                         "fn rh<U>() -> Result<U, Box<U>> {{ return rh() }}\n"
+                                         "fn f(x: u8) {{\n    many([{1}], mk(x))\n}}\n",
+                                         kSize, elements)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
 }  // namespace

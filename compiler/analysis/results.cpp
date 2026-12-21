@@ -20,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -340,16 +341,33 @@ bool Walker::retype_catches(const FillWork& net) {
         again.emplace_back(catch_expr, found);
     }
     // What the handlers reported while the failure was not solved is kept, unless it is typed
-    // again.
+    // again. The handlers do not overlap, so the one that can hold a report is the last that
+    // begins at or before it. What a handler that is typed again held as a use that nothing fixes
+    // is not kept: it was typed with a name that had no type, and the new typing says it again if
+    // it is so.
     Context& context = context_;
     FillWork then = net;
+    std::vector<Span> handlers;
+    handlers.reserve(again.size());
+    for (const auto& each : again) {
+        handlers.push_back(span_of(each.second.handler));
+    }
+    const auto before = [](const Span& left, const Span& right) {
+        return std::tuple{left.file.index, left.file.revision, left.begin} <
+               std::tuple{right.file.index, right.file.revision, right.begin};
+    };
+    std::ranges::sort(handlers, before);
     for (Report& report : context.held) {
-        const bool again_inside = std::ranges::any_of(again, [&](const auto& each) {
-            const Span handler = span_of(each.second.handler);
-            return report.module == body_.module && report.at.file == handler.file &&
-                   handler.begin <= report.at.begin && report.at.end <= handler.end;
-        });
-        (again_inside ? then.held : context.reports).push_back(std::move(report));
+        const auto next = std::ranges::upper_bound(handlers, report.at, before);
+        const bool again_inside = report.module == body_.module && next != handlers.begin() &&
+                                  std::prev(next)->file == report.at.file &&
+                                  std::prev(next)->begin <= report.at.begin &&
+                                  report.at.end <= std::prev(next)->end;
+        if (!again_inside) {
+            context.reports.push_back(std::move(report));
+        } else if (report.code != kCannotInfer) {
+            then.held.push_back(std::move(report));
+        }
     }
     context.held.clear();
     then.held_from = context.reports.size();
@@ -390,14 +408,20 @@ void Walker::take_back(ExprId after, ExprId last) {
 
 void Walker::keep_held(const FillWork& net) {
     Context& context = context_;
-    const std::span<const Report> after = std::span{context.reports}.subspan(net.held_from);
+    // What was reported since is looked up in a sorted copy of its places, which adding to the
+    // reports does not move.
+    const auto key_of = [](const Report& report) {
+        return std::tuple{report.module.index,     report.code.number(), report.at.file.index,
+                          report.at.file.revision, report.at.begin,      report.at.end};
+    };
+    std::vector<decltype(key_of(std::declval<const Report&>()))> after;
+    after.reserve(context.reports.size() - net.held_from);
+    for (std::size_t at = net.held_from; at < context.reports.size(); ++at) {
+        after.push_back(key_of(context.reports[at]));
+    }
+    std::ranges::sort(after);
     for (const Report& held : net.held) {
-        const bool again = std::ranges::any_of(after, [&held](const Report& report) {
-            return report.module == held.module && report.code == held.code &&
-                   report.at.file == held.at.file && report.at.begin == held.at.begin &&
-                   report.at.end == held.at.end;
-        });
-        if (!again) {
+        if (!std::ranges::binary_search(after, key_of(held))) {
             context.reports.push_back(held);
         }
     }
