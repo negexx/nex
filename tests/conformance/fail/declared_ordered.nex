@@ -1,0 +1,5 @@
+//! expect: NX0604 line 5
+//! covers: rule.declared-ordered
+// Reference: Ordered and Copy constraints (Ordered cannot be declared for a type).
+
+struct Version: Ordered { major: u32 }
