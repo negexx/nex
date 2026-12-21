@@ -40,20 +40,21 @@ constexpr std::size_t kFirstSlots = 16;
 }  // namespace
 
 std::size_t PersistentArrays::hash_of(const Node& node) noexcept {
-    std::size_t hash = (std::size_t{node.height} << 8U) | node.count;
+    // The mixing of FlatMap: each item is multiplied in and its high half folded down, so that
+    // items that differ a little give hashes that differ in the low bits too.
+    constexpr std::uint64_t kMultiplier = 0x9e37'79b9'7f4a'7c15;
+    constexpr unsigned kHalf = 32;
+    std::uint64_t hash = (std::uint64_t{node.height} << 8U) | node.count;
     for (const std::uint32_t item : std::span{node.items}.first(node.count)) {
-        hash ^= item + std::size_t{0x9e3779b97f4a7c15} + (hash << 6U) + (hash >> 2U);
+        hash = (hash ^ item) * kMultiplier;
+        hash ^= hash >> kHalf;
     }
-    return hash;
+    return static_cast<std::size_t>(hash);
 }
 
 std::size_t PersistentArrays::slot_of(const Node& node) const noexcept {
     const std::size_t mask = table_.size() - 1;
-    // The hash is mixed so that the low bits, which pick the slot, hold all of it.
-    std::size_t slot = hash_of(node);
-    slot ^= slot >> 32U;
-    slot = (slot * std::size_t{0x9e3779b97f4a7c15}) >> 16U;
-    slot &= mask;
+    std::size_t slot = hash_of(node) & mask;
     while (table_[slot] != 0 && !((*nodes_)[table_[slot] - 1] == node)) {
         slot = (slot + 1) & mask;
     }
@@ -61,7 +62,8 @@ std::size_t PersistentArrays::slot_of(const Node& node) const noexcept {
 }
 
 void PersistentArrays::grow_table() {
-    table_.assign(table_.empty() ? kFirstSlots : 2 * table_.size(), 0);
+    // A power of two that is at least twice the nodes in number, whatever the table was.
+    table_.assign(std::bit_ceil(std::max(kFirstSlots, 2 * (nodes_->size() + 1))), 0);
     for (std::size_t at = 0; at < nodes_->size(); ++at) {
         table_[slot_of((*nodes_)[at])] = static_cast<std::uint32_t>(at + 1);
     }

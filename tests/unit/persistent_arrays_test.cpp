@@ -101,6 +101,59 @@ TEST(PersistentArrays, EqualArraysHaveOneHandleHoweverTheyWereBuilt) {
     }
 }
 
+// Nodes that differ by one in an item, as they are where many arrays of one kind are made one
+// after the other, are numbered in the order of their creation, and each is found again by the
+// number that it has. The pairs (a, b) of two consecutive leaves are the shape that a weak hash
+// of the items would put in few places of the table.
+TEST(PersistentArrays, ManyNodesAreNumberedInTheOrderOfTheirCreationAndFoundAgain) {
+    constexpr std::uint32_t kSide = 200;
+    PersistentArrays arrays;
+    std::vector<ArrayRef> first;   // leaves of 16 elements
+    std::vector<ArrayRef> second;  // leaves of 1 to 16
+    for (std::uint32_t at = 0; at < kSide; ++at) {
+        first.push_back(arrays.make(std::vector<std::uint32_t>(16, at + 1)));
+    }
+    for (std::uint32_t at = 0; at < kSide; ++at) {
+        second.push_back(arrays.make(std::vector<std::uint32_t>(1 + at % 16, 1'000 + at / 16)));
+    }
+    const std::size_t leaves = arrays.count();
+    ASSERT_EQ(leaves, 1 + (2 * kSide));  // the empty array's, and the leaves, which are all new
+    // Each pair of leaves is a node of two, of 17 to 32 elements, and new.
+    std::vector<ArrayRef> pairs;
+    for (const ArrayRef left : first) {
+        for (const ArrayRef right : second) {
+            const std::size_t before = arrays.count();
+            const std::array<std::uint32_t, 2> items{left.index, right.index};
+            const ArrayRef node = arrays.stored(1, items);
+            ASSERT_EQ(node.index, before);
+            ASSERT_EQ(arrays.count(), before + 1);
+            pairs.push_back(node);
+        }
+    }
+    // Arrays of 17 to 32 elements that differ by one place from the one before.
+    std::vector<ArrayRef> made;
+    for (std::uint32_t at = 0; at < 20'000; ++at) {
+        std::vector<std::uint32_t> items(17 + (at % 16), at / 16 + 1);
+        items.back() = at + 1;
+        const std::size_t before = arrays.count();
+        made.push_back(arrays.make(items));
+        ASSERT_GE(arrays.count(), before);
+        ASSERT_LT(made.back().index, arrays.count());
+    }
+    const std::size_t count = arrays.count();
+    // Made again, in the other order, every one is the same and none is added.
+    for (std::size_t at = pairs.size(); at-- > 0;) {
+        const std::array<std::uint32_t, 2> items{first[at / kSide].index, second[at % kSide].index};
+        ASSERT_EQ(arrays.stored(1, items), pairs[at]);
+    }
+    for (std::uint32_t at = 20'000; at-- > 0;) {
+        std::vector<std::uint32_t> items(17 + (at % 16), at / 16 + 1);
+        items.back() = at + 1;
+        ASSERT_EQ(arrays.make(items), made[at]);
+    }
+    EXPECT_EQ(arrays.count(), count);
+}
+
 // A resized array is the one of its first elements, with zeros after them where it is longer, at
 // every change of height.
 TEST(PersistentArrays, AResizedArrayIsTheOneOfItsElements) {
