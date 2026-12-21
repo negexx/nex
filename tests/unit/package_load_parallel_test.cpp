@@ -15,15 +15,16 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <variant>
 #include <vector>
@@ -221,25 +222,61 @@ TEST(PackageLoadParallel, TheBytesInFlightStayWithinTheBudgetAndTheFileThatIsWai
     EXPECT_LE(most, kBudget + kSize);
 }
 
+// A policy hook that throws, for the read of the file at a given index.
+using Hook = std::function<void(std::size_t index, std::uintmax_t reserved)>;
+
+[[nodiscard]] Hook bad_alloc_at(std::size_t at) {
+    return [at](std::size_t index, std::uintmax_t /*reserved*/) {
+        if (index == at) {
+            throw std::bad_alloc{};
+        }
+    };
+}
+
+[[nodiscard]] Hook runtime_error_at(std::size_t at) {
+    return [at](std::size_t index, std::uintmax_t /*reserved*/) {
+        if (index == at) {
+            throw std::runtime_error{"read"};
+        }
+    };
+}
+
+// Whether the load throws an Exception, and not another.
+template <typename Exception>
+[[nodiscard]] bool throws(const Tree& tree, const nex::LoadPolicy& policy) {
+    try {
+        static_cast<void>(tree.load(kLimit, policy));
+    } catch (const Exception&) {
+        return true;
+    } catch (...) {
+        return false;
+    }
+    return false;
+}
+
 TEST(PackageLoadParallel, AnExceptionOfAReadReachesTheCallerWhateverTheWayOfReading) {
     const Tree tree;
     fill(tree, 30);
 
     for (const std::size_t from : {kNever, std::size_t{0}}) {
         nex::LoadPolicy policy = from_file(from);
-        policy.before_read = [](std::size_t index, std::uintmax_t /*reserved*/) {
-            if (index == 6) {
-                throw std::bad_alloc{};
-            }
-        };
-        EXPECT_THROW(static_cast<void>(tree.load(kLimit, policy)), std::bad_alloc) << from;
+        policy.before_read = bad_alloc_at(6);
+        EXPECT_TRUE(throws<std::bad_alloc>(tree, policy)) << from;
 
-        policy.before_read = [](std::size_t index, std::uintmax_t /*reserved*/) {
-            if (index == 0) {
-                throw std::runtime_error{"first"};
-            }
-        };
-        EXPECT_THROW(static_cast<void>(tree.load(kLimit, policy)), std::runtime_error) << from;
+        policy.before_read = runtime_error_at(0);
+        EXPECT_TRUE(throws<std::runtime_error>(tree, policy)) << from;
+    }
+}
+
+// The error of the file at index 4 comes later in time than the one at index 20, which a quicker
+// reader throws first.
+void a_slow_error_before_a_quick_one(std::size_t index, std::uintmax_t /*reserved*/) {
+    if (index == 20) {
+        throw std::bad_alloc{};
+    }
+    if (index == 4) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        throw std::runtime_error{"index 4"};
     }
 }
 
@@ -249,37 +286,30 @@ TEST(PackageLoadParallel, TheFirstExceptionInPathOrderIsTheOneThatIsThrown) {
 
     nex::LoadPolicy policy = ahead();
     policy.readers = 4;
-    policy.before_read = [](std::size_t index, std::uintmax_t /*reserved*/) {
-        if (index == 20) {
-            throw std::bad_alloc{};
-        }
-        if (index == 4) {
-            // Later in time than index 20, which a quicker reader throws first.
-            std::this_thread::sleep_for(std::chrono::milliseconds(80));
-            throw std::runtime_error{"index 4"};
-        }
-    };
-    EXPECT_THROW(static_cast<void>(tree.load(kLimit, policy)), std::runtime_error);
+    policy.before_read = a_slow_error_before_a_quick_one;
+    EXPECT_TRUE(throws<std::runtime_error>(tree, policy));
+}
+
+// The load of a tree with small budgets and an exception at the fourth file, which the readers that
+// wait for a slot or for bytes are told to stop and joined for.
+[[nodiscard]] bool leaves_with_small_budgets(const Tree& tree, std::size_t files,
+                                             std::uintmax_t bytes) {
+    nex::LoadPolicy policy = ahead();
+    policy.readers = 4;
+    policy.files_in_flight = files;
+    policy.bytes_in_flight = bytes;
+    policy.before_read = bad_alloc_at(3);
+    return throws<std::bad_alloc>(tree, policy);
 }
 
 TEST(PackageLoadParallel, AnExceptionWhileTheOtherReadersWaitForRoomStillLeaves) {
     const Tree tree;
     fill(tree, 30);
 
-    // Readers that wait for a slot or for bytes when the loader leaves are told to stop and joined.
     for (const std::size_t files : {1U, 2U, 3U}) {
         for (const std::uintmax_t bytes : {0U, 1U, 1'000U}) {
             for (std::size_t round = 0; round < 5; ++round) {
-                nex::LoadPolicy policy = ahead();
-                policy.readers = 4;
-                policy.files_in_flight = files;
-                policy.bytes_in_flight = bytes;
-                policy.before_read = [](std::size_t index, std::uintmax_t /*reserved*/) {
-                    if (index == 3) {
-                        throw std::bad_alloc{};
-                    }
-                };
-                EXPECT_THROW(static_cast<void>(tree.load(kLimit, policy)), std::bad_alloc)
+                EXPECT_TRUE(leaves_with_small_budgets(tree, files, bytes))
                     << files << " files, " << bytes << " bytes";
             }
         }
@@ -390,8 +420,8 @@ TEST(PackageLoadParallel, TheSameResultComesOutEveryTime) {
 
     for (std::size_t round = 0; round < 40; ++round) {
         nex::LoadPolicy policy = ahead();
-        policy.readers = 1 + round % 5;
-        policy.files_in_flight = 1 + round % 7;
+        policy.readers = 1 + (round % 5);
+        policy.files_in_flight = 1 + (round % 7);
         policy.bytes_in_flight = (round % 4) * 20'000;
         ASSERT_EQ(seen(tree.load(kLimit, policy)), expected) << round;
     }

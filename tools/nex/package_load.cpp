@@ -15,6 +15,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <iosfwd>
 #include <mutex>
 #include <optional>
@@ -97,12 +98,12 @@ sources_under(const fs::path& root) {
 
 // What is made of one source file before it is added to the package: its path as a diagnostic shows
 // it, its module path (none when the name is no module path, and then the file is not read), and
-// its text or why there is none.
+// its text or why there is none (which says nothing for a file with no module path).
 struct Fetched {
     std::string path;
     std::optional<std::string> module;
-    std::optional<std::expected<std::string, Diagnostic>> text;  // set exactly when module is
-    std::uintmax_t reserved{};                                   // bytes held until it is taken
+    std::expected<std::string, Diagnostic> text;
+    std::uintmax_t reserved{};  // bytes held until it is taken
 };
 
 // The source files of a package, handed over in the order of the list whatever order they are read
@@ -164,27 +165,25 @@ public:
         Slot taken = std::move(slot);
         slot = Slot{};
         taken_ = index + 1;
-        if (taken.fetched) {
-            reserved_ -= taken.fetched->reserved;
-        }
+        reserved_ -= taken.fetched.reserved;
         lock.unlock();
         changed_.notify_all();
         if (taken.failure) {
             std::rethrow_exception(taken.failure);
         }
-        return std::move(*taken.fetched);
+        return std::move(taken.fetched);
     }
 
 private:
     // A file read, or what its read threw, until it is taken.
     struct Slot {
-        std::optional<Fetched> fetched;
+        Fetched fetched;
         std::exception_ptr failure;
         bool ready{};
     };
 
     // Thrown inside a reader that is told to stop while it waits, and caught by it.
-    struct Stopped {};
+    struct Stopped final : std::exception {};
 
     void work() {
         for (;;) {
@@ -235,25 +234,26 @@ private:
         const SourceEntry& entry = sources_[index];
         Fetched made{.path = path_inside(root_path_, entry.relative),
                      .module = names::module_path_of(entry.relative),
-                     .text = std::nullopt,
+                     .text = std::string{},
                      .reserved = 0};
         if (!made.module) {
             return made;
         }
-        std::expected<OpenedSource, Diagnostic> opened = open_source(made.path, entry.file);
-        if (!opened) {
-            made.text = std::unexpected(std::move(opened.error()));
+        std::ifstream input;
+        std::expected<std::uintmax_t, Diagnostic> size = open_source(made.path, entry.file, input);
+        if (!size) {
+            made.text = std::unexpected(std::move(size.error()));
             return made;
         }
         // A file over the limit is not read, so it holds nothing.
-        if (opened->size <= limit_) {
-            made.reserved = opened->size;
+        if (*size <= limit_) {
+            made.reserved = *size;
         }
         const std::uintmax_t together = ahead ? reserve(index, made.reserved) : made.reserved;
         if (policy_.before_read) {
             policy_.before_read(index, together);
         }
-        made.text = read_text_bytes(made.path, opened->input, opened->size, limit_);
+        made.text = read_text_bytes(made.path, input, *size, limit_);
         return made;
     }
 
@@ -294,9 +294,8 @@ void load_sources(LoadedPackage& package, std::string_view root_path, const fs::
             continue;
         }
         std::expected<FileId, Diagnostic> id =
-            fetched.text->has_value()
-                ? add_text(fetched.path, std::move(**fetched.text), package.map)
-                : std::unexpected(std::move(fetched.text->error()));
+            fetched.text.has_value() ? add_text(fetched.path, std::move(*fetched.text), package.map)
+                                     : std::unexpected(std::move(fetched.text.error()));
         if (!id) {
             package.diagnostics.push_back(std::move(id.error()));
             continue;

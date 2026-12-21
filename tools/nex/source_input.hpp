@@ -59,16 +59,11 @@ using ReadError = std::variant<std::error_code, TextTooLarge, TextEndedEarly>;
 [[nodiscard]] std::expected<std::string, ReadError>
 read_bounded(std::istream& input, std::uintmax_t expected_size, std::uintmax_t limit);
 
-// A file that was opened to be read, and its measured size in bytes.
-struct OpenedSource {
-    std::ifstream input;
-    std::uintmax_t size{};
-};
-
-// Opens the file at path and measures it. Only a regular file is opened (NX0001 for the rest).
-// Nothing here touches a source map, so several files may be opened at once, each by one thread.
-[[nodiscard]] std::expected<OpenedSource, Diagnostic>
-open_source(std::string_view path, const std::filesystem::path& file);
+// Opens the file at path into input and returns its size in bytes. Only a regular file is opened
+// (NX0001 for the rest). Nothing here touches a source map, so several files may be opened at
+// once, each by one thread.
+[[nodiscard]] std::expected<std::uintmax_t, Diagnostic>
+open_source(std::string_view path, const std::filesystem::path& file, std::ifstream& input);
 
 // Reads the text of an open stream whose size was measured as size bytes. A file larger than limit
 // bytes is reported without being read (NX0002). Touches no source map.

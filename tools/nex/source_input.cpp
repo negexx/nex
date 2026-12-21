@@ -125,7 +125,8 @@ std::expected<FileId, Diagnostic> read_text(std::string_view path, std::istream&
     return add_text(path, std::move(*text), map);
 }
 
-std::expected<OpenedSource, Diagnostic> open_source(std::string_view path, const fs::path& file) {
+std::expected<std::uintmax_t, Diagnostic> open_source(std::string_view path, const fs::path& file,
+                                                      std::ifstream& input) {
     std::error_code error;
     const fs::file_status status = fs::status(file, error);
     if (error) {
@@ -142,7 +143,7 @@ std::expected<OpenedSource, Diagnostic> open_source(std::string_view path, const
         return std::unexpected(cannot_read(path, "not a regular file"));
     }
     errno = 0;
-    std::ifstream input{file, std::ios::binary};
+    input.open(file, std::ios::binary);
     if (!input.is_open()) {
         return std::unexpected(cannot_read(path, last_error().message()));
     }
@@ -150,16 +151,17 @@ std::expected<OpenedSource, Diagnostic> open_source(std::string_view path, const
     if (!size) {
         return std::unexpected(cannot_read(path, size.error().message()));
     }
-    return OpenedSource{.input = std::move(input), .size = *size};
+    return *size;
 }
 
 std::expected<FileId, Diagnostic> read_source(std::string_view path, const fs::path& file,
                                               std::uintmax_t limit, SourceMap& map) {
-    std::expected<OpenedSource, Diagnostic> opened = open_source(path, file);
-    if (!opened) {
-        return std::unexpected(std::move(opened.error()));
+    std::ifstream input;
+    std::expected<std::uintmax_t, Diagnostic> size = open_source(path, file, input);
+    if (!size) {
+        return std::unexpected(std::move(size.error()));
     }
-    return read_text(path, opened->input, opened->size, limit, map);
+    return read_text(path, input, *size, limit, map);
 }
 
 Diagnostic cannot_read(std::string_view path, std::string_view reason) {
