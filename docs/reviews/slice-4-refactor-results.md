@@ -266,8 +266,42 @@ From the merged tree alone, the end-to-end gain is -17.9% / -19.6% on `names2000
 
 **Remaining owner choices.**
 
-- **A threaded loader.** The prototype of step 24 (two readers, one ordered publisher) makes a 1,000-file package 34 to 40% faster end to end, and costs about 0.9 MB of peak working set (+12.5 to +13.4%) and about 1 ms on a single file. The plan allows 5%. It would need a byte bound on the files in flight and tests of delayed completions, links, missing files, early EOF and large files before it could be merged. The prototype is outside the repository.
+- **A threaded loader.** Done at the owner's word of 21 December 2026, as an adaptive loader: see [the adaptive source loader](#the-adaptive-source-loader) and [ADR 0014](../decisions/0014-adaptive-source-loading.md).
 - **The status query before each open.** It takes about 40 of the 110 ms of loading 1,000 files. Folding it into the open, or trusting the folder listing, changes what the status checks see, which the plan rules out; it is the largest remaining cost of the file families.
+
+## The adaptive source loader
+
+The owner asked for the threaded loader of step 24 to be built properly: sequential for small packages, bounded parallel loading for larger ones, the crossover found by measuring, order and diagnostics unchanged, in-flight memory bounded, and an exception to the 5% memory gate for the fixed overhead of the threads. The design, the measurements and the exception are in [ADR 0014](../decisions/0014-adaptive-source-loading.md). Commits, in order:
+
+| Commit | Change |
+|---|---|
+| `7abc639` | `read_source` is split into `open_source`, `read_text_bytes` and `add_text`; no behaviour change, same 1,640 tests |
+| `88b9ca9` | The loader: a `Reads` object that reads on demand or has reader threads read ahead, the loader taking the files in path order; `LoadPolicy` as the test seam; 13 tests (10 of the loader, 3 of the split), written before it, 7 of them red against a stub |
+| `5a1fc52` | Constants set by measurement (16 files, four readers); plain threads instead of `jthread`; slots made only when threads start |
+| `47feb74` | The two defects of the review (below), with a test that failed first for one of them |
+
+**Findings that changed the design.** (1) The first build loaded `MSVCP140_ATOMIC_WAIT.dll` at start, because the stop token of `std::jthread` needs the atomic wait library: +0.7 MB of peak working set in every run, one file included, with no thread ever started. Plain threads that the loader stops and joins removed it (`dumpbin` shows no such import any more). This is why the first measurement of the 16-file package was +20% and the final one is +10%. (2) The slots for the files in flight were allocated for every package, 17 KB of heap for a single file; they are now made only when threads start, and never more than the files.
+
+**Result.** Below 16 files the program is the code before the loader plus 12 to 24 KB of code (peak working set +0.2 to +0.5%, reading-phase heap +0.0%). From 16 files it is faster, by 4% at 16 files, 12 to 14% at 32, 22 to 26% at 64 and 55% at 1,000 (`modules1000` 104 to 107 ms to 47 to 48 ms), and 21 to 28% for 64 files of 1 MiB; and it costs a fixed 0.43 to 0.64 MB of peak working set (+7.7 to +11.1% for 16 to 1,000 one-line files, +0.6% for 64 MiB of sources). The reading-phase heap grows by 5 to 17 KB. The 5% gate on the peak working set is waived for that fixed cost and for nothing else.
+
+**Verification.**
+
+| Check | Result |
+|---|---|
+| clang-cl, MSVC, GCC 15.2 (MinGW, posix threads), Debug and Release; tests off | 0 warnings; 1,656 tests each, 1 failure (the same environmental one), 8 skips (7 with GCC); tests off builds |
+| `format-check` | Passes |
+| `tidy`, pinned 23.1.7, full pass | A full pass at `47feb74` found 13 findings, all in the loader (`package_load.cpp`, `source_input.hpp`) and its new test file: unchecked optional accesses, an exception type that is no `std::exception`, an `ifstream` returned by value, three tests over the complexity limit and two include and precedence nits. Fixed in `2f115cc` (the optionals are plain values, `open_source` takes the stream from its caller, the tests use helpers). The seven files that include the two changed headers were then tidied again: no findings. Nothing else in the tree was flagged |
+| Differential, forced parallel (threshold 0), clang-cl and MSVC, at `47feb74` | 16,711 results over 1,195 fixtures: 0 differences from the version before the loader, in stdout, stderr and exit status |
+| Differential, defaults, clang-cl and MSVC, at `47feb74` | the same 16,711 results: 0 differences |
+| The three 100,000-file fixtures (default, parallel at that size), at `47feb74` and again at `2f115cc` | 0 differences both times |
+| Differential again at `2f115cc` (the final code), forced parallel and defaults, clang-cl and MSVC | 16,711 results each, and one difference in each of the four: the 10 GB unit fixture `NamesDiagnosticDepth.OneHundredThousandDuplicateMembersOfATypeWithALongName-0` ended with status 3221226505 where it had ended with 0. It is the memory crash already seen in step 25. The version before the loader (`merged-cr`) ended with the same status when run on the same fixture twice, and so did the final one twice, so it is the state of the machine and not the loader. Everything else, 16,710 results each, is identical |
+| Seeded faults | no bypass for the awaited file (deadlock, caught by timeout), no byte budget (caught by the bound), a lost exception (two tests): each fails the tests; the code was restored and compared byte for byte |
+| Repetition | the threaded tests, 60 rounds of the 10 first ones and 40 rounds of the 13 after the review fixes: all pass |
+| Review, fresh Claude Sonnet 5.5 agent, read-only, `7abc639..5a1fc52`, for concurrency | No deadlock, lost wake-up, ring error, double release, lifetime error or race. Two defects, both fixed in `47feb74`: a file with nothing to reserve waited for room while the awaited file had spent the budget (the test of it failed first, with a 3 s timeout), and a thread that failed to start with `bad_alloc` left the constructor with running readers (now every failed start is survived). One minor, deferred: a reservation is not released when a read throws after reserving it, harmless because the loader leaves at that exception. It added a test of an exception while readers wait for room |
+
+**Timing caveat.** The wall times above are from the run of `5a1fc52`, on a quiet machine. Two later runs of the final binary were disturbed by another session's job on the shared machine (the unchanged baseline took 110 ms where it took 47 ms); their memory columns are stable and agree with the earlier run, so those are the memory numbers quoted. The review fixes do not touch the path that a package takes to be read, only a predicate for files with nothing to reserve and a catch. The same wall-time run of the final binary (`2f115cc`, after the tidy changes) was disturbed in the same way, and is not quoted: its direction agrees (every package of 16 files or more faster, none slower), but its baseline took 110 ms for `names20000` against 47 ms on a quiet machine. The memory of the final binary was measured again, and does not depend on the speed of the machine: below 16 files +0.1 to +0.3% of peak working set, 16 to 64 files +8.9 to +10.5%, 1,000 files +7.8 to +8.5%, 64 files of 1 MiB +0.6%, and the heap of the reading phase +4 to +17 KB (0 below 16 files). A clean timing of the final binary should be repeated on a quiet machine.
+
+Not covered: a race detector (none on this machine; the design is one lock and one condition), a thread that fails to start (no seam), Linux, and a network file system or a slow disk, where the threshold may be lower.
 
 ## Branch review
 

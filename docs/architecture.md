@@ -20,6 +20,8 @@ path → package loading (nex.toml, source files) → source snapshots → token
 
 `nex check` stops at the first stage that reports an error: reading, then parsing, then names. A check with no error found no syntax error and no name error, and nothing more. Names that need a type (a member of a value of unknown type, for example) are recorded as deferred lookups in `Resolution::deferred` and are not reported ([ADR 0011](decisions/0011-names-and-modules.md)).
 
+Reading is adaptive ([ADR 0014](decisions/0014-adaptive-source-loading.md)). A package of fewer than 16 source files is read by the calling thread, one file at a time, and starts no thread. From 16 files, four reader threads read ahead, within a window of 64 files and 16 MiB, and the loader takes the files in path order, so the modules, the file ids, the diagnostics and the exceptions are those of reading one by one. Only `nex_cli` has threads.
+
 ### Planned complete pipeline
 
 None of the stages after name resolution exists yet.

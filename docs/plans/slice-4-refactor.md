@@ -13,8 +13,9 @@
 | Decisions isolated from implementation | C7, C8 and C9 ruled and applied. Bounds and iteration: a hypothesis, nothing changed |
 | 16 and 17 | Done |
 | 18 to 22 | 18, 19, 21 and 22 accepted; 20 rejected |
-| 23 and 24 | Measured and rejected; no loader change |
+| 23 and 24 | Measured and rejected; no loader change (the threaded loader of 24 was later built properly as step 26) |
 | 25, close | Done: all presets, full tidy, outputs, final measurement and review; see the [close](../reviews/slice-4-refactor-results.md#close-step-25) |
+| 26, adaptive loader (owner request, 21 December 2026) | Done: sequential below 16 files, four reader threads from 16, bounded and ordered; [ADR 0014](../decisions/0014-adaptive-source-loading.md) and [the record](../reviews/slice-4-refactor-results.md#the-adaptive-source-loader). Wall times of the final binary to be repeated on a quiet machine |
 
 The per-step performance guard of steps 8 to 15 was measured for the block as a whole; see the [execution record](../reviews/slice-4-refactor-results.md#measurements).
 
