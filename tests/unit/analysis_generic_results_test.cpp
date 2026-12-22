@@ -309,6 +309,21 @@ TEST(AnalysisGenericResults, AResultThatDoesNotMeetTheConstraintIsOnlyNX0601) {
               (std::vector<Reported>{{.code = "NX0601", .module = "main", .line = 7}}));
 }
 
+// The same through a constraint, where the constraint or the view rule is the one diagnostic.
+TEST(AnalysisGenericResults, AResultThatACallThroughAConstraintRefusesIsNotAlsoNX0501) {
+    EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
+                          "interface M {\n"
+                          "    fn ordered<U: Ordered>(take u: U)\n"
+                          "    static fn any<U>(take u: U)\n"
+                          "}\n"
+                          "fn g<T: M>(x: T, take a: File, r: Result<View<u8>, IoError>) {\n"
+                          "    x.ordered(a.close())\n"
+                          "    T.any(r)\n"
+                          "}\n"),
+              (std::vector<Reported>{{.code = "NX0601", .module = "main", .line = 7},
+                                     {.code = "NX0602", .module = "main", .line = 8}}));
+}
+
 // A Result that the generic itself holds is reported in its body, as in any function, and not again
 // at the calls.
 TEST(AnalysisGenericResults, AResultInsideAGenericIsReportedThere) {

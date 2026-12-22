@@ -480,6 +480,99 @@ TEST(AnalysisConstraints, ATypeParameterSatisfiesWhatItDeclares) {
               (std::vector<Reported>{{"NX0601", "main", 2}, {"NX0601", "main", 5}}));
 }
 
+// The own parameters of the signature of an interface are checked at a call through a constraint
+// as those of a method are, for an instance call and a static one.
+constexpr std::string_view kChecked{"interface J {}\n"
+                                    "interface I {\n"
+                                    "    fn ordered<U: Ordered>(u: U)\n"
+                                    "    static fn ordered_of<U: Ordered>(u: U)\n"
+                                    "    fn copied<U: Copy>(take u: U)\n"
+                                    "    fn joined<U: J>(u: U)\n"
+                                    "    fn any<V, U>(take v: V, take u: U)\n"
+                                    "    static fn any_of<U>(u: U)\n"
+                                    "    fn get<U: Ordered>() -> U\n"
+                                    "    static fn make<U: Ordered>() -> U\n"
+                                    "}\n"};
+
+[[nodiscard]] std::vector<Reported> checked_reports(std::string_view functions) {
+    return type_errors(std::string{kChecked} + std::string{functions});
+}
+
+TEST(AnalysisConstraints, ACallThroughAConstraintChecksTheSignaturesConstraints) {
+    EXPECT_EQ(checked_reports("fn f<T: I>(x: T, take s: String) {\n"
+                              "    x.ordered(true)\n"
+                              "    T.ordered_of(1.5)\n"
+                              "    x.copied(s)\n"
+                              "    x.joined(1)\n"
+                              "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 13},
+                                     {"NX0601", "main", 14},
+                                     {"NX0601", "main", 15},
+                                     {"NX0601", "main", 16}}));
+    EXPECT_EQ(checked_reports("struct P {}\n"
+                              "impl J for P {}\n"
+                              "fn f<T: I>(x: T, p: P) {\n"
+                              "    x.ordered(1)\n"
+                              "    T.ordered_of(2)\n"
+                              "    x.copied(true)\n"
+                              "    x.joined(p)\n"
+                              "    x.any(p, 1.5)\n"
+                              "}\n"),
+              std::vector<Reported>{});
+}
+
+// What only the expected type fixes is checked too.
+TEST(AnalysisConstraints, AnExpectedTypeIsCheckedAgainstTheSignaturesConstraints) {
+    EXPECT_EQ(checked_reports("fn f<T: I>(x: T) {\n"
+                              "    let a: f64 = x.get()\n"
+                              "    let b: f64 = T.make()\n"
+                              "    let c: u8 = x.get()\n"
+                              "    let d: u8 = T.make()\n"
+                              "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 13}, {"NX0601", "main", 14}}));
+}
+
+// A view is NX0602, and that before NX0601.
+TEST(AnalysisConstraints, AViewArgumentOfACallThroughAConstraintIsNX0602) {
+    EXPECT_EQ(checked_reports("fn f<T: I>(x: T, v: View<u8>) {\n"
+                              "    x.any(1, v)\n"
+                              "    T.any_of(Option.some(v))\n"
+                              "    x.ordered(v)\n"
+                              "}\n"),
+              (std::vector<Reported>{
+                  {"NX0602", "main", 13}, {"NX0602", "main", 14}, {"NX0602", "main", 15}}));
+}
+
+// A type parameter of the caller satisfies what it declares, and a use is said once.
+TEST(AnalysisConstraints, ACallThroughAConstraintTakesAParameterThatDeclaresTheConstraint) {
+    EXPECT_EQ(checked_reports("fn f<T: I, W, V: Ordered>(x: T, w: W, v: V) {\n"
+                              "    x.ordered(v)\n"
+                              "    x.ordered(w)\n"
+                              "}\n"),
+              (std::vector<Reported>{{"NX0601", "main", 14}}));
+}
+
+TEST(AnalysisConstraints, AnArgumentInErrorOfACallThroughAConstraintIsNotCheckedAgain) {
+    EXPECT_EQ(checked_reports("fn f<T: I>(x: T) {\n"
+                              "    x.ordered(\"a\".nope)\n"
+                              "    T.ordered_of(\"a\".other)\n"
+                              "}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 13}, {"NX0301", "main", 14}}));
+}
+
+// A conforming method does not make the call good: it is the signature that is checked, and no
+// instance is listed for a program with the mistake.
+TEST(AnalysisConstraints, AConformingMethodDoesNotLiftTheSignaturesConstraint) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "interface I { fn m<U: Ordered>(u: U) }\n"
+                                             "struct S: I { fn m<U: Ordered>(u: U) {} }\n"
+                                             "fn f<T: I>(x: T) { x.m(true) }\n"
+                                             "fn g(s: S) { f(s) }\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{"NX0601", "main", 3}}));
+    EXPECT_EQ(typed.analysis.instances.size(), 0U);
+}
+
 // A diagnostic in a signature stops the bodies, so it is the only one (plan decision D6).
 TEST(AnalysisConstraints, ABadArgumentInASignatureStopsTheBodies) {
     EXPECT_EQ(type_errors("struct Box<T: Ordered> { v: T }\n"

@@ -77,7 +77,7 @@ Uses recorded by the checker belong to the innermost generic region that holds t
 
 ### S12. A call through a constraint
 
-A call `x.f()` or `T.f()` through a constraint records `GenericUse{declaration = interface method, type_arguments = [receiver type], arguments = own}` (`Callee::constrained`). The instance step resolves it on the substituted receiver with `implementation()` to the method that implements it; a built-in member and a non-generic method give no instance (a non-generic implementation is a root).
+A call `x.f()` or `T.f()` through a constraint records `GenericUse{declaration = interface method, type_arguments = [receiver type], arguments = own}` (`Callee::constrained`). The instance step resolves it on the substituted receiver with `implementation()` to the method that implements it; a built-in member and a non-generic method give no instance (a non-generic implementation is a root). The own parameters of the signature are checked at the use as those of a method are (S7), and a use refused so (NX0601 or NX0602) is not also NX0501 for a `Result` argument.
 
 ### S13. Receiver and parameter modes in comparisons
 

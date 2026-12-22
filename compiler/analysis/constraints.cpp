@@ -113,6 +113,9 @@ const DeclarationPositions& positions_of(Context& context, SymbolId declaration)
     };
     if (named.kind == SymbolKind::struct_type || named.kind == SymbolKind::enum_type) {
         add_nominal(declaration, found.owner);
+    } else if (const auto* sig = std::get_if<SigId>(&named.site)) {
+        // A method of an interface, which a call through a constraint names: it has no owner.
+        add(found.own, module, *sig, syntax.sig(*sig).data.signature.generics);
     } else if (const std::optional<FnId> fn = declaring_fn(syntax, named)) {
         add(found.own, module, *fn, syntax.fn(*fn).signature.generics);
         if (const auto types = fn_types(context, declaration); types && types->get().owner) {
@@ -250,13 +253,19 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
     return false;
 }
 
-// Reports NX0601 for the first position of the list whose argument misses a constraint of its
-// parameter. True where it is reported.
-[[nodiscard]] bool report_missed(Context& context, names::ModuleId module, Span at, ListRef list,
-                                 std::span<const Constrained> positions, SymbolId declaration,
-                                 Placement placement) {
+// A constrained position whose argument misses a constraint of its parameter.
+struct Missed {
+    Constrained at;
+    TypeRef type;
+    std::string_view constraint;
+};
+
+// The first of the positions of the list. An argument that holds error, or what is not solved,
+// misses none.
+[[nodiscard]] std::optional<Missed> first_missed(Context& context, ListRef list,
+                                                 std::span<const Constrained> positions) {
     if (positions.empty()) {
-        return false;
+        return std::nullopt;
     }
     const TypeTable& types = context.result.types;
     const std::size_t size = types.list_node(list).size;
@@ -271,16 +280,29 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
         const std::optional<std::string_view> constraint =
             missed(context, type, constraints_of(context, each.parameter));
         if (constraint) {
-            report(context, module, kConstraintNotMet, at,
-                   std::format("`{}` does not satisfy `{}`, which `{}` of `{}` needs",
-                               types.spell(type, context.resolution), *constraint,
-                               names::symbol(context.resolution, each.parameter).name,
-                               names::symbol(context.resolution, declaration).name),
-                   placement);
-            return true;
+            return Missed{.at = each, .type = type, .constraint = *constraint};
         }
     }
-    return false;
+    return std::nullopt;
+}
+
+// Reports NX0601 for the first position of the list whose argument misses a constraint of its
+// parameter. True where it is reported.
+[[nodiscard]] bool report_missed(Context& context, names::ModuleId module, Span at, ListRef list,
+                                 std::span<const Constrained> positions, SymbolId declaration,
+                                 Placement placement) {
+    const std::optional<Missed> found = first_missed(context, list, positions);
+    if (!found) {
+        return false;
+    }
+    report(context, module, kConstraintNotMet, at,
+           std::format("`{}` does not satisfy `{}`, which `{}` of `{}` needs",
+                       context.result.types.spell(found->type, context.resolution),
+                       found->constraint,
+                       names::symbol(context.resolution, found->at.parameter).name,
+                       names::symbol(context.resolution, declaration).name),
+           placement);
+    return true;
 }
 
 }  // namespace
@@ -305,6 +327,12 @@ const ParamConstraints& constraints_of(Context& context, names::SymbolId generic
 
 bool meets_constraints(Context& context, TypeRef type, names::SymbolId generic_param) {
     return !missed(context, type, constraints_of(context, generic_param));
+}
+
+bool takes_own_arguments(Context& context, const GenericUse& use) {
+    const DeclarationPositions& positions = positions_of(context, use.declaration);
+    return !view_bearing(context, use.arguments) &&
+           !first_missed(context, use.arguments, positions.own);
 }
 
 bool view_bearing(Context& context, TypeRef type) {

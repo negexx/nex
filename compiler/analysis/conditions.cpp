@@ -123,7 +123,8 @@ Span Solver::span_of(names::ModuleId module, std::uint32_t at, bool written) con
 }
 
 // A call of a method of an interface through a constraint cannot take a Result as a type argument:
-// the implementation, which may drop it, is not known. Its parameters are all conditioned.
+// the implementation, which may drop it, is not known. Its parameters are all conditioned. A use
+// that the signature refuses (NX0601 or NX0602) is not said again.
 void Solver::scan_constraint_uses() {
     const Context& context = context_;
     list_states_.assign(types().lists(), 0);
@@ -136,7 +137,7 @@ void Solver::scan_constraint_uses() {
                 use.arguments == ListRef{}) {
                 continue;
             }
-            if (holds_result(use.arguments)) {
+            if (holds_result(use.arguments) && takes_own_arguments(context_, use)) {
                 const Mistake found{.at = span_of(module, at, false),
                                     .position = 0,
                                     .parameter = std::nullopt,
