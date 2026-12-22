@@ -216,14 +216,24 @@ Small differences here are noise. Reserved-push cells vary between launches by m
 
 ## Further speed
 
-No API change is needed. These are compiler and library work, to be measured once code is generated.
+No API change is needed for any of these. They were measured with stand-ins, through `bench/buffer/run_speed.ps1`, with raw rows in [speed.csv](../../bench/buffer/speed.csv). Medians of five launches on the machine above, lower is better.
 
-| Idea | Expected effect | State |
-|---|---|---|
-| Reserve once and drop the check in a loop whose count is known | Turns `push` into `push_reserved`, about 9 times faster in the tight loop measured here | Optimizer. Must keep the point of failure: an early `reserve` may not fail where the first pushes would have succeeded |
-| `read_reserved` in the file API | Removes the zeroing, about half the cost of filling a buffer | Deferred |
-| Use the whole block the allocator returns as capacity | Fewer growth steps | Not measured |
-| Unshared-memory facts from the loan checker | Allows vectorizing across two buffers | Needs loans |
+| Idea | Case | Without | With | Verdict |
+|---|---|---:|---:|---|
+| Check capacity once before a filtering loop | 64 inputs, ns per input | 2.29 | 0.87 | **Worth doing** |
+| | 4,096 inputs | 0.79 | 0.67 | |
+| | 1,048,576 inputs | 2.58 | 1.12 | |
+| Read into spare capacity without zeroing | 4 KiB chunks, ns per byte | 0.455 | 0.449 | Small. Stays deferred |
+| | 64 KiB chunks | 0.470 | 0.463 | |
+| | 1 MiB chunks | 0.531 | 0.459 | |
+| Take the allocator's whole block as capacity | Push 4,096 bytes, ns per byte | 0.406 | 0.440 | **No gain here** |
+| Promise that the output is unshared | Add 4,096 floats, ns per float | 0.090 | 0.090 | No gain on long loops |
+| | Add 4,194,304 floats | 0.256 | 0.256 | |
+
+- **Checking once** costs memory: the loop reserved room for every input and kept about half. An optimizer may do this only where an earlier failure cannot be observed.
+- **Zeroing** mattered far less with a real file read, served from the system cache, than in the memory-to-memory case above: 1 to 14 percent, not half. A read from disk would hide it further.
+- **The whole block** is exactly the requested size with the Microsoft C library (`_msize`), so capacity and the number of growths were identical. The timing differences, in both directions, were not investigated. An allocator that reports real block sizes could differ.
+- **Unshared memory** made no difference on long loops, most likely because the compiler checks for overlap once and vectorizes anyway. The 16-element result is left out: the safe and raw-pointer versions differ in more than the promise, so it does not isolate the effect.
 
 ## Adoption
 
