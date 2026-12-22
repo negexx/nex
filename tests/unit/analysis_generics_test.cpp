@@ -508,6 +508,58 @@ TEST(AnalysisGenerics, AThrowingGenericFunctionGivesAResult) {
         declarations);
 }
 
+// A static call through a constraint takes what nothing else fixes from what is expected of the
+// call around it, as a call of a generic function does, and so does an instance call.
+constexpr std::string_view kMakers{"enum E { bad }\n"
+                                   "interface I {\n"
+                                   "    static fn make<U>() -> U\n"
+                                   "    static fn of<U>(n: usize, take u: U) -> U\n"
+                                   "    static fn try_make<U>() -> U throws(E)\n"
+                                   "    fn get<U>() -> U\n"
+                                   "}\n"
+                                   "interface J { static fn make<U>() -> U }\n"
+                                   "struct P { a: u8 }\n"
+                                   "fn wrap<A>(take a: A) -> A { return a }\n"};
+
+TEST(AnalysisGenerics, AStaticCallThroughAConstraintIsAGenericSource) {
+    for (const std::string_view function : {
+             "fn f<T: I>() -> u8 { return wrap(T.make()) }\n",
+             "fn f<T: I>() -> u8 { return wrap(wrap(T.make())) }\n",
+             "fn f<T: I>() -> u8 { return wrap((T.make)()) }\n",
+             "fn f<T: I>(x: T) -> u8 { return wrap(x.get()) }\n",
+             "fn f<T: I>() -> [u8; 1] { return wrap([T.make()]) }\n",
+             "fn f<T: I>() -> P { return wrap(P { a: T.make() }) }\n",
+             "fn f<T: I>() -> Option<u8> { return wrap(.some(T.make())) }\n",
+             "fn f<T: I>() -> u8 { return wrap(T.of(1, 2)) }\n",
+             "fn f<T: I>() -> u8 { return wrap(T.of(1, 2)) + 1 }\n",
+             "fn f<T: I>() -> u8 throws(E) { return wrap(T.try_make()?) }\n",
+             "fn f<T: I>() -> u8 { return wrap(T.try_make() catch 0) }\n",
+             "fn f<T: I + J>() -> u8 { return wrap(T.make()) }\n",
+             "struct B<T: I> {\n    static fn k() -> u8 { return wrap(T.make()) }\n}\n",
+         }) {
+        SCOPED_TRACE(function);
+        EXPECT_EQ(type_errors(std::string{kMakers} + std::string{function}),
+                  std::vector<Reported>{});
+    }
+}
+
+// What nothing fixes is still said once, and so is a name that two constraints disagree about.
+TEST(AnalysisGenerics, AStaticCallThroughAConstraintThatNothingFixesIsOneDiagnostic) {
+    for (const std::string_view function : {
+             "fn f<T: I>() { let x = T.make() }\n",
+             "fn f<T: I>() { let x = wrap(T.make()) }\n",
+             "fn f<T: I>(x: T) { let y = wrap(x.get()) }\n",
+         }) {
+        SCOPED_TRACE(function);
+        EXPECT_EQ(type_errors(std::string{kMakers} + std::string{function}),
+                  (std::vector<Reported>{{"NX0405", "main", 11}}));
+    }
+    EXPECT_EQ(type_errors(std::string{kMakers} +
+                          "interface K { static fn make() -> u8 }\n"
+                          "fn f<T: I + K>() -> u8 { return wrap(T.make()) }\n"),
+              (std::vector<Reported>{{"NX0401", "main", 12}}));
+}
+
 TEST(AnalysisGenerics, EveryArgumentOfAGenericCallHasItsType) {
     const Typed typed = type_check(
         {{.path = "main",

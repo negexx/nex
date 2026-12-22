@@ -457,8 +457,18 @@ std::optional<names::SymbolId> Walker::called_function(names::ModuleId module, E
     if (module != body_.module) {
         return std::nullopt;
     }
-    // A method of a value that a path names: the types of its segments, as value_path finds them.
     const SegmentList segments = syntax_tree.list(path->path.segments);
+    // T.f, a static method that the constraints of the type parameter T give, as begin_path_call
+    // finds it. A name that they do not give, or give twice over, is reported where it is called.
+    if (segments.size() == 2 &&
+        deferred_reason(segments.front()) == names::DeferReason::generic_type) {
+        const std::optional<TypeRef> parameter = generic_named(segments.front());
+        const std::optional<FoundMember> found =
+            parameter ? constraint_member(*parameter, spelling(context, name), true, std::nullopt)
+                      : std::nullopt;
+        return found ? found->target.symbol : std::nullopt;
+    }
+    // A method of a value that a path names: the types of its segments, as value_path finds them.
     const std::optional<std::size_t> head = value_head(segments);
     const std::optional<names::SymbolId> value =
         head ? resolved(segment_at(segments, *head)) : std::nullopt;
