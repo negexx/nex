@@ -90,23 +90,43 @@ const BuiltinSignature& Walker::builtin_signature(TypeRef receiver,
 
 namespace {
 
-// The methods of the interfaces that the parameter declares, by name and whether they are static:
-// the first one of the name, in the order written, and whether another of them has a signature that
-// differs from it. The methods are read once, so a lookup costs the length of a name and the
-// logarithm of their number.
-ConstraintMethods constraint_methods(Context& context, SymbolId parameter) {
+// Adds a method of the name to what the constraints before it gave: the first stays, and another
+// with a signature that differs from it makes a conflict.
+void note_method(Context& context, ConstraintLookup& lookup, SymbolId method) {
+    if (!lookup.found) {
+        lookup.found = method;
+    } else if (*lookup.found != method && !same_signature(context, *lookup.found, method)) {
+        lookup.conflict = true;
+    }
+}
+
+// The method of the name, static or not, that the interfaces give, in the order written: each is
+// asked for the one member of that name.
+ConstraintLookup search_constraints(Context& context, std::span<const SymbolId> interfaces,
+                                    std::string_view name, bool is_static) {
+    ConstraintLookup lookup;
+    for (const SymbolId interface : interfaces) {
+        // A signature that repeats a name is no member.
+        const std::optional<SymbolId> method = context.queries.member_of(interface, name);
+        if (!method) {
+            continue;
+        }
+        const names::Symbol& named = names::symbol(context.resolution, *method);
+        if (named.kind == SymbolKind::method && named.is_static == is_static) {
+            note_method(context, lookup, *method);
+        }
+    }
+    return lookup;
+}
+
+// The same answers as search_constraints gives, for every name, from one reading of the methods.
+ConstraintMethods constraint_methods(Context& context, std::span<const SymbolId> interfaces) {
     ConstraintMethods methods;
-    for (const SymbolId interface : constraints_of(context, parameter).interfaces) {
-        // A signature that repeats a name is no member, and is not listed.
+    for (const SymbolId interface : interfaces) {
         for (const SymbolId method : context.queries.interface_methods(interface)) {
             const names::Symbol& named = names::symbol(context.resolution, method);
-            ConstraintLookup& lookup =
-                methods[std::pair{std::string_view{named.name}, named.is_static}];
-            if (!lookup.found) {
-                lookup.found = method;
-            } else if (*lookup.found != method && !same_signature(context, *lookup.found, method)) {
-                lookup.conflict = true;
-            }
+            const std::pair key{std::string_view{named.name}, named.is_static};
+            note_method(context, methods[key], method);
         }
     }
     return methods;
@@ -114,7 +134,42 @@ ConstraintMethods constraint_methods(Context& context, SymbolId parameter) {
 
 }  // namespace
 
-// The methods of the interfaces that the parameter declares: found once for each parameter.
+// A name is looked for in each constraint, which costs the number of constraints, and the answer is
+// kept. Once that has cost a parameter more than its constraints have methods, those are listed
+// and every later name is found in the list. So a parameter costs at most about twice the cheaper
+// of the two, whether it has many constraints and asks for many names, or has one large interface
+// and asks for one.
+ConstraintLookup Walker::constraint_lookup(SymbolId parameter, std::string_view name,
+                                           bool is_static) {
+    Context& context = context_;
+    const std::vector<SymbolId>& interfaces = constraints_of(context, parameter).interfaces;
+    const auto [state, first] = constraint_scans_.try_emplace(parameter);
+    ConstraintScans& scans = state->second;
+    if (first) {
+        for (const SymbolId interface : interfaces) {
+            const auto [size, uncounted] = interface_sizes_.try_emplace(interface);
+            if (uncounted) {
+                size->second = context.queries.interface_methods(interface).size();
+            }
+            scans.methods += size->second;
+        }
+    }
+    if (!scans.listed && scans.scanned > scans.methods) {
+        scans.listed = constraint_methods(context, interfaces);
+    }
+    if (scans.listed) {
+        const auto found = scans.listed->find(std::pair{name, is_static});
+        return found == scans.listed->end() ? ConstraintLookup{} : found->second;
+    }
+    const auto [kept, added] = constrained_.try_emplace(std::tuple{parameter, name, is_static});
+    if (added) {
+        kept->second = search_constraints(context, interfaces, name, is_static);
+        scans.scanned += interfaces.size();
+    }
+    return kept->second;
+}
+
+// The methods of the interfaces that the parameter declares.
 std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::string_view name,
                                                      bool is_static, std::optional<Span> at) {
     Context& context = context_;
@@ -122,13 +177,7 @@ std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::str
     if (data.kind != TypeKind::generic_param || !data.symbol) {
         return std::nullopt;
     }
-    auto slot = constrained_.find(*data.symbol);
-    if (slot == constrained_.end()) {
-        slot = constrained_.emplace(*data.symbol, constraint_methods(context, *data.symbol)).first;
-    }
-    const auto listed = slot->second.find(std::pair{name, is_static});
-    const ConstraintLookup lookup =
-        listed == slot->second.end() ? ConstraintLookup{} : listed->second;
+    const ConstraintLookup lookup = constraint_lookup(*data.symbol, name, is_static);
     if (!lookup.found || lookup.conflict) {
         if (at && lookup.conflict) {
             report(kTypeMismatch, *at,

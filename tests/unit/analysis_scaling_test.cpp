@@ -1198,4 +1198,21 @@ TEST(AnalysisScaling, ManyCatchesInOneCallThatEachTypeTheirHandlerAgainAndAreWro
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 
+// Many parameters of one large interface, each asking for one member, cost what each asks for: the
+// methods of the interface are not listed again for each parameter. What is kept for that would be
+// the product of the two, which the bound on memory forbids.
+TEST(AnalysisScaling, ManyParametersOfOneLargeInterfaceEachCallingOne) {
+    constexpr std::size_t kCount = 5'000;
+    std::string methods;
+    std::string functions;
+    for (std::size_t at = 0; at < kCount; ++at) {
+        std::format_to(std::back_inserter(methods), "    fn m{}() -> u8\n", at);
+        std::format_to(std::back_inserter(functions),
+                       "fn f{0}<T: Big>(x: T) {{\n    _ = x.m{0}()\n}}\n", at);
+    }
+    const Typed typed =
+        measured_check(std::format("interface Big {{\n{}}}\n{}", methods, functions));
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+}
+
 }  // namespace

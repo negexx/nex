@@ -209,6 +209,40 @@ TEST(AnalysisGenericBodies, TwoConstraintsWithOneNameDiffer) {
               one_in_main("NX0401", 5));
 }
 
+// The diagnostics of a body that asks a T: A + B and the further constraints for many names, some
+// of them given with two signatures. Line 8 has the head of g, and each call has its own line.
+[[nodiscard]] std::vector<Reported> two_constraint_reports(std::string_view further) {
+    return type_errors(std::format(
+        "interface A {{ fn f() -> u8\n fn g() -> u8\n fn k() -> u8\n static fn s() -> u8 }}\n"
+        "interface B {{ fn f() -> u16\n fn k() -> u16\n fn s() -> u16 }}\n"
+        "fn g<T: A + B{}>(x: T) {{\n"
+        "    _ = x.f()\n"
+        "    _ = x.g()\n"
+        "    _ = x.k()\n"
+        "    _ = x.f()\n"
+        "    _ = x.none()\n"
+        "    _ = T.s()\n"
+        "    _ = x.s()\n"
+        "    _ = x.k()\n"
+        "}}\n"
+        "interface E0 {{}}\ninterface E1 {{}}\ninterface E2 {{}}\n"
+        "interface E3 {{}}\ninterface E4 {{}}\ninterface E5 {{}}\n",
+        further));
+}
+
+// A name is first looked for constraint by constraint, and from some cost on in one list of all the
+// methods. The answers are the same: with the empty interfaces the list is made after the first
+// name, and without them after the fourth.
+TEST(AnalysisGenericBodies, TwoConstraintsAnswerTheSameHoweverANameIsLookedFor) {
+    const std::vector<Reported> expected{{.code = "NX0401", .module = "main", .line = 9},
+                                         {.code = "NX0401", .module = "main", .line = 11},
+                                         {.code = "NX0401", .module = "main", .line = 12},
+                                         {.code = "NX0301", .module = "main", .line = 13},
+                                         {.code = "NX0401", .module = "main", .line = 16}};
+    EXPECT_EQ(two_constraint_reports(""), expected);
+    EXPECT_EQ(two_constraint_reports(" + E0 + E1 + E2 + E3 + E4 + E5"), expected);
+}
+
 TEST(AnalysisGenericBodies, StaticCallsNeedAnImplementation) {
     EXPECT_EQ(type_errors("interface F { static fn create() -> u8 }\n"
                           "fn g<T: F>() -> u8 {\n    return T.create()\n}\n"),

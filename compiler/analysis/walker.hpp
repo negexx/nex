@@ -531,8 +531,16 @@ struct ConstraintLookup {
 };
 
 // The methods that the constraints of one type parameter give, by name and whether the method is
-// static: all of them are found once, in the time of the methods that the constraints have.
+// static.
 using ConstraintMethods = std::map<std::pair<std::string_view, bool>, ConstraintLookup>;
+
+// What the lookups of one type parameter have cost, against what its constraints have (see
+// Walker::constraint_lookup).
+struct ConstraintScans {
+    std::size_t scanned{};  // constraints looked at, for the names asked so far
+    std::size_t methods{};  // that its constraints have in all
+    std::optional<ConstraintMethods> listed;
+};
 
 // What the fill of a solved use takes to an expression: the type that it has there.
 struct Filling {
@@ -1194,6 +1202,9 @@ private:
     [[nodiscard]] std::optional<FoundMember>
     constraint_member(TypeRef parameter, std::string_view name, bool is_static,
                       std::optional<Span> at = std::nullopt);
+    // The method of the name that the constraints of the parameter give, or none, or a conflict.
+    [[nodiscard]] ConstraintLookup constraint_lookup(names::SymbolId parameter,
+                                                     std::string_view name, bool is_static);
     // The type parameter that a name in the body stands for: one of the function, or of the struct
     // that declares it.
     [[nodiscard]] std::optional<TypeRef> generic_named(Span name);
@@ -1425,8 +1436,12 @@ private:
     std::map<std::pair<names::SymbolId, TypeRef>, std::vector<TypeRef>> case_payloads_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
     std::map<TypeRef, bool> copy_;                          // of is_copy
-    // Of constraint_member, by type parameter.
-    std::map<names::SymbolId, ConstraintMethods> constrained_;
+    // Of constraint_lookup: the names looked for in the constraints of a type parameter, by it,
+    // name and whether the method is static, what that has cost each, and the methods of each
+    // interface.
+    std::map<std::tuple<names::SymbolId, std::string_view, bool>, ConstraintLookup> constrained_;
+    std::map<names::SymbolId, ConstraintScans> constraint_scans_;
+    std::map<names::SymbolId, std::size_t> interface_sizes_;
     // The type parameters that generic_named looks in: those of this function or struct, by name.
     std::optional<names::SymbolId> scope_function_;
     std::map<std::string_view, TypeRef> scope_names_;
