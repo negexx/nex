@@ -43,7 +43,7 @@ None.
 
 ## Results, pull request 2a
 
-Branch `claude/slice-8-loans-31e29f`, `clang-cl-release` only, uncommitted.
+Branch `claude/slice-8-loans-31e29f`, `clang-cl-release` only, over `24a18c4`.
 
 Last run, on the final tree:
 
