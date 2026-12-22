@@ -148,6 +148,143 @@ TEST(AnalysisGenericBodies, ReturningAReadPartNeedsCopy) {
               std::vector<Reported>{});
 }
 
+// A match arm and a catch fallback pass the place in them on, so a returned one needs what a
+// return of the place itself needs, at each position that is at fault.
+TEST(AnalysisGenericBodies, AReturnedMatchArmThatIsAReadPartNeedsCopy) {
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "fn keep<T>(x: T, c: C) -> T {\n"
+                          "    return match c {\n"
+                          "        .a => x,\n"
+                          "        .b => x,\n"
+                          "    }\n"
+                          "}\n"),
+              in_main("NX0404", {4, 5}));
+    // Parentheses, a match in a match, and an arm that owns what it yields.
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "fn f<T>(x: T, y: T, take z: T, c: C) -> T {\n"
+                          "    return (match c {\n"
+                          "        .a => ((x)),\n"
+                          "        .b => (match c {\n"
+                          "            .a => y,\n"
+                          "            .b => z,\n"
+                          "        }),\n"
+                          "    })\n"
+                          "}\n"),
+              in_main("NX0404", {4, 6}));
+    // The expression of an expression body is a returned value.
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "fn f<T>(x: T, take z: T, c: C) -> T => match c { .a => z, .b => x }\n"),
+              one_in_main("NX0404", 2));
+}
+
+TEST(AnalysisGenericBodies, AReturnedMatchThatOwnsWhatItYieldsIsAccepted) {
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "fn taken<T>(take x: T, take y: T, c: C) -> T {\n"
+                          "    return match c { .a => x, .b => y }\n"
+                          "}\n"
+                          "fn copied<T: Copy>(x: T, y: T, c: C) -> T {\n"
+                          "    return match c { .a => x, .b => y }\n"
+                          "}\n"
+                          "fn local<T>(take x: T, take y: T, c: C) -> T {\n"
+                          "    let kept: T = y\n"
+                          "    return match c { .a => taken(x, kept, c), .b => kept }\n"
+                          "}\n"),
+              std::vector<Reported>{});
+    // An arm that is in error is said where it is, and not again.
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "fn f<T>(x: T, take z: T, c: C) -> T {\n"
+                          "    return match c { .a => x.nope, .b => z }\n"
+                          "}\n"),
+              one_in_main("NX0301", 3));
+}
+
+// A part of a place, and a part of what a match or a catch passes on, are parts all the same.
+TEST(AnalysisGenericBodies, APartThatAReturnedPositionPassesOnNeedsCopy) {
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "struct Box<T> {\n"
+                          "    v: T\n"
+                          "    w: T\n"
+                          "    fn pick(c: C) -> T {\n"
+                          "        return match c {\n"
+                          "            .a => self.v,\n"
+                          "            .b => w,\n"
+                          "        }\n"
+                          "    }\n"
+                          "    take fn into(c: C) -> T {\n"
+                          "        return match c { .a => self.v, .b => w }\n"
+                          "    }\n"
+                          "}\n"
+                          "fn parts<T>(b: Box<T>, s: View<T>, c: C) -> T {\n"
+                          "    return match c {\n"
+                          "        .a => b.v,\n"
+                          "        .b => s[0],\n"
+                          "    }\n"
+                          "}\n"
+                          "fn member<T>(p: Box<T>, take q: Box<T>, c: C) -> T {\n"
+                          "    return (match c { .a => p, .b => q }).v\n"
+                          "}\n"
+                          "fn element<T>(take p: [T; 1], q: [T; 1], c: C) -> T {\n"
+                          "    return (match c { .a => p, .b => q })[0]\n"
+                          "}\n"),
+              in_main("NX0404", {7, 8, 17, 18, 22, 25}));
+}
+
+TEST(AnalysisGenericBodies, AReturnedCatchFallbackThatIsAReadPartNeedsCopy) {
+    constexpr std::string_view kE{"enum E { bad }\n"
+                                  "enum C { a, b }\n"};
+    EXPECT_EQ(type_errors(std::string{kE} + "fn f<T>(take r: Result<T, E>, x: T) -> T {\n"
+                                            "    return r catch x\n"
+                                            "}\n"
+                                            "fn g<T>(take r: Result<T, E>, x: T, take z: T,\n"
+                                            "        c: C) -> T {\n"
+                                            "    return (r catch match c {\n"
+                                            "        .a => z,\n"
+                                            "        .b => x,\n"
+                                            "    })\n"
+                                            "}\n"
+                                            "fn h<T>(take r: Result<T, E>, x: T, c: C) -> T {\n"
+                                            "    return match c {\n"
+                                            "        .a => r catch x,\n"
+                                            "        .b => r catch x,\n"
+                                            "    }\n"
+                                            "}\n"),
+              in_main("NX0404", {4, 10, 15, 16}));
+    EXPECT_EQ(type_errors(std::string{kE} + "fn f<T>(take r: Result<T, E>, take x: T) -> T {\n"
+                                            "    return r catch x\n"
+                                            "}\n"
+                                            "fn g<T: Copy>(r: Result<T, E>, x: T) -> T {\n"
+                                            "    return r catch x\n"
+                                            "}\n"),
+              std::vector<Reported>{});
+    // A block handler yields nothing: what it returns is checked at its own return.
+    EXPECT_EQ(type_errors(std::string{kE} + "fn f<T>(take r: Result<T, E>, x: T) -> T {\n"
+                                            "    return r catch {\n"
+                                            "        return x\n"
+                                            "    }\n"
+                                            "}\n"),
+              one_in_main("NX0404", 5));
+}
+
+// ?, the operand of a catch, the binding of a payload and throw each move by themselves, which the
+// ownership checker rejects (NX0211, NX0210). A return of what they give is not a return of a place
+// (slice 6 spec: every other move of a T is left to slice 8).
+TEST(AnalysisGenericBodies, AMoveThatIsNotTheReturnItselfIsLeftToTheOwnershipChecker) {
+    EXPECT_EQ(type_errors("enum E { bad }\n"
+                          "fn question<T>(r: Result<T, E>) -> T throws(E) {\n"
+                          "    return r?\n"
+                          "}\n"
+                          "fn operand<T>(r: Result<T, E>, take z: T) -> T {\n"
+                          "    return r catch z\n"
+                          "}\n"
+                          "fn payload<T>(o: Option<T>, take z: T) -> T {\n"
+                          "    return match o { .some(v) => v, .none => z }\n"
+                          "}\n"
+                          "fn thrown<T>(x: T) throws(T) {\n"
+                          "    throw x\n"
+                          "}\n"),
+              std::vector<Reported>{});
+}
+
 TEST(AnalysisGenericBodies, GetNeedsACopyElement) {
     EXPECT_EQ(type_errors("fn g<T>(b: Buffer<T>) {\n    _ = b.get(0)\n}\n"),
               one_in_main("NX0401", 2));

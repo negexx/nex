@@ -2560,7 +2560,7 @@ struct Release: Ordered { major: u32 }  // rejected (NX0604): Ordered cannot be 
 | On a value of type `T` | Needs |
 |---|---|
 | `<`, `<=`, `>`, `>=` | `T: Ordered`, and two values of one type. `==` and `!=` are not given by any constraint |
-| `return` of it from a `read` or `edit` parameter, or from a part of one or of `self` | `T: Copy`. A `take` parameter is returned as it is |
+| `return` of it from a `read` or `edit` parameter, or from a part of one or of `self`, also as what a `match` arm or a `catch` fallback of the returned expression yields | `T: Copy`. A `take` parameter is returned as it is |
 | `get` on the elements of an array of `T` | `T: Copy` (NX0401 otherwise) |
 | A method call `x.f()` or a static call `T.f()` | A constraint interface with that signature |
 

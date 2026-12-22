@@ -54,6 +54,24 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
     return std::nullopt;
 }
 
+// A match and a catch pass a place on from their arms and from the handler: appends those, and is
+// false for any other expression. An arm or a handler that is a block is appended too, and is no
+// place.
+[[nodiscard]] bool push_passed(const SyntaxTree& syntax, ExprId expr, std::vector<ExprId>& into) {
+    const ExprData& data = syntax.expr(expr).data;
+    if (const auto* match = std::get_if<Match>(&data)) {
+        for (const Arm arm : syntax.list(match->arms)) {
+            into.push_back(arm.body);
+        }
+        return true;
+    }
+    if (const auto* caught = std::get_if<CatchExpr>(&data)) {
+        into.push_back(caught->handler);
+        return true;
+    }
+    return false;
+}
+
 // A match completes when one of its arms that a value reaches does: a block when its statements do,
 // another match when one of its arms does, and any other expression always. Appends the blocks of
 // those arms to parts.
@@ -587,7 +605,7 @@ bool Walker::check_thrown_case(ExprId call, const Callee& callee,
 
 // ----- return -----
 
-bool Walker::is_borrowed_place(ExprId place) {
+bool Walker::is_borrowed_name(ExprId named) {
     const Context& context = context_;
     if (!body_.function) {
         return false;
@@ -597,53 +615,78 @@ bool Walker::is_borrowed_place(ExprId place) {
         return false;
     }
     const bool receiver_taken = types->get().receiver == Receiver::take;
-    // Down to the name that the place starts at, through parentheses, members and indexes.
-    ExprId at = place;
-    for (;;) {
-        const ExprData& data = syntax().expr(at).data;
-        if (const auto* paren = std::get_if<Paren>(&data)) {
-            at = paren->inner;
-        } else if (const auto* member = std::get_if<Member>(&data)) {
-            at = member->base;
-        } else if (const auto* index = std::get_if<Index>(&data)) {
-            at = index->base;
-        } else {
-            break;
-        }
-    }
-    const ExprData& data = syntax().expr(at).data;
+    const ExprData& data = syntax().expr(named).data;
     std::optional<names::SymbolId> root;
     if (std::holds_alternative<SelfExpr>(data)) {
-        root = resolved(span_of(at));
+        root = resolved(span_of(named));
     } else if (const auto* path = std::get_if<PathExpr>(&data)) {
         root = resolved(syntax().list(path->path.segments).front());
     }
     if (!root) {
         return false;
     }
-    const names::Symbol& named = names::symbol(context.resolution, *root);
-    switch (named.kind) {
+    const names::Symbol& symbol = names::symbol(context.resolution, *root);
+    switch (symbol.kind) {
         case SymbolKind::self_value:
         case SymbolKind::field:  // a bare field is a part of self
             return !receiver_taken;
         case SymbolKind::param:
-            return named.parent == body_.function && named.index < types->get().modes.size() &&
-                   types->get().modes[named.index] != AccessMode::take;
+            return symbol.parent == body_.function && symbol.index < types->get().modes.size() &&
+                   types->get().modes[symbol.index] != AccessMode::take;
         default:
             return false;
     }
 }
 
+bool Walker::is_borrowed_place(ExprId place) {
+    std::vector<ExprId> places{place};
+    while (!places.empty()) {
+        // Down to the name that the place starts at, through parentheses, members and indexes.
+        ExprId at = places.back();
+        places.pop_back();
+        for (;;) {
+            const ExprData& data = syntax().expr(at).data;
+            if (const auto* paren = std::get_if<Paren>(&data)) {
+                at = paren->inner;
+            } else if (const auto* member = std::get_if<Member>(&data)) {
+                at = member->base;
+            } else if (const auto* index = std::get_if<Index>(&data)) {
+                at = index->base;
+            } else {
+                break;
+            }
+        }
+        // A part of what a match or a catch passes on is a part of each of those places.
+        if (!push_passed(syntax(), at, places) && is_borrowed_name(at)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // What is returned moves out of its place. A type parameter that is not Copy cannot move out of a
-// parameter or receiver that is only read or edited.
+// parameter or receiver that is only read or edited. A match or a catch returns what one of its
+// arms or its fallback yields, so each of those is a returned value of its own. What ? and the
+// operand of a catch take out of a Result, and what a pattern binds, is moved there and not here
+// (slice 8).
 void Walker::check_returned(ExprId value) {
     const TypeRef type = type_of(value);
-    if (kind_of(type) != TypeKind::generic_param || is_copy(type) || !is_borrowed_place(value)) {
+    if (kind_of(type) != TypeKind::generic_param || is_copy(type)) {
         return;
     }
-    report(kBadOperand, span_of(value),
-           std::format("`{}` is read here, and it is not `Copy`: take it, or declare `Copy`",
-                       spell(type)));
+    std::vector<ExprId> yielded{value};
+    while (!yielded.empty()) {
+        const ExprId at = yielded.back();
+        yielded.pop_back();
+        // One that is in error, or a block, yields no value of the type.
+        if (!push_passed(syntax(), without_parentheses(at), yielded) &&
+            kind_of(type_of(at)) == TypeKind::generic_param && is_borrowed_place(at)) {
+            report(
+                kBadOperand, span_of(at),
+                std::format("`{}` is read here, and it is not `Copy`: take it, or declare `Copy`",
+                            spell(type)));
+        }
+    }
 }
 
 void Walker::statement(const StmtWork& work, const Return& value) {

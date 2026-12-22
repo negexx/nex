@@ -1347,8 +1347,11 @@ private:
     // parameter, or from a part of one or of self.
     void check_returned(ExprId value);
     // Whether the place is, or is a part of, a parameter that is not taken, or self where the
-    // receiver is not taken. Iterative.
+    // receiver is not taken: for a part of a match or a catch, of any place that it passes on.
+    // Iterative.
     [[nodiscard]] bool is_borrowed_place(ExprId place);
+    // The same for the name, or self, that a place starts at.
+    [[nodiscard]] bool is_borrowed_name(ExprId named);
 
     // The other statements (statements.cpp).
     void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}
