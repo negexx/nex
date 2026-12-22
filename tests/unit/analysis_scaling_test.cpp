@@ -43,6 +43,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -92,6 +93,40 @@ TEST(AnalysisScaling, ManyCallsOfAFunctionWithManyParameters) {
                      .text = std::format("fn f({}) {{}}\nfn g() {{\n{}}}\n", numbered("p", ": u8"),
                                          repeated("    f()\n"))}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// The method of a constraint is found by its name, not by a scan of the interface: each of the
+// methods is called once through a constraint, with the methods of the interface in the thousands.
+TEST(AnalysisScaling, ManyCallsThroughAConstraintOfAnInterfaceWithManyMethods) {
+    std::string methods;
+    std::string calls;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        std::format_to(std::back_inserter(methods),
+                       "    fn m{0}() -> u8\n    static fn s{0}() -> u8\n", at);
+        std::format_to(std::back_inserter(calls), "    _ = x.m{0}()\n    _ = T.s{0}()\n", at);
+    }
+    EXPECT_EQ(type_errors(std::format("interface Big {{\n{}}}\nfn g<T: Big>(x: T) {{\n{}}}\n",
+                                      methods, calls)),
+              std::vector<Reported>{});
+}
+
+// The methods that the constraints of a parameter give are listed once for the parameter, not
+// looked for in each constraint at each new name: each of thousands of constraints gives one
+// method, and each is called once.
+TEST(AnalysisScaling, ManyConstraintsOfOneParameterEachCalledOnce) {
+    constexpr std::size_t kConstraints = 20'000;
+    std::string interfaces;
+    std::string constraints;
+    std::string calls;
+    for (std::size_t at = 0; at < kConstraints; ++at) {
+        std::format_to(std::back_inserter(interfaces), "interface I{0} {{ fn m{0}() -> u8 }}\n",
+                       at);
+        std::format_to(std::back_inserter(constraints), "{}I{}", at == 0 ? "" : " + ", at);
+        std::format_to(std::back_inserter(calls), "    _ = x.m{}()\n", at);
+    }
+    EXPECT_EQ(
+        type_errors(std::format("{}fn g<T: {}>(x: T) {{\n{}}}\n", interfaces, constraints, calls)),
+        std::vector<Reported>{});
 }
 
 TEST(AnalysisScaling, ManyPrintsOfAnEnumWithManyCases) {
@@ -162,7 +197,6 @@ TEST(AnalysisScaling, ManyCallsOfAGenericMethodOfAStructWithManyTypeParameters) 
                                          numbered("A", ""), bytes,
                                          repeated("    p.m(x)\n    p.m(true)\n    p.m(1)\n"))}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 // Each call is on a receiver of another type, which differs from the one before it in one argument:
@@ -186,8 +220,12 @@ TEST(AnalysisScaling, ManyReceiversThatEachDifferInOneOfManyTypeArguments) {
                               "}}\n"
                               "fn g(p0: P<{2}>) {{\n{3}}}\n",
                               numbered("A", ""), others, bytes, calls)}});
-    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
+    // Every call reaches an instance of its own, so the step that lists them stops at its limit:
+    // that is the one diagnostic, and what the checker does is as before.
+    const std::vector<Reported> reported =
+        names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
+    ASSERT_EQ(reported.size(), 1U);
+    EXPECT_EQ(reported.front().code, "NX0605");
 }
 
 TEST(AnalysisScaling, ManyUsesOfAGenericCaseWithManyPayloadTypes) {
@@ -318,8 +356,8 @@ TEST(AnalysisScaling, ManyGenericMethodsOfReceiversThatNameResolutionCannotName)
         sum += " + w.one(1)";
     }
     EXPECT_EQ(type_errors(std::format(
-                  "struct W {{\n    x: u8\n    fn one<U>(a: U) -> U {{ return a }}\n}}\n"
-                  "fn id<T>(x: T) -> T {{ return x }}\n"
+                  "struct W {{\n    x: u8\n    fn one<U>(take a: U) -> U {{ return a }}\n}}\n"
+                  "fn id<T>(take x: T) -> T {{ return x }}\n"
                   "fn g(a: u8) {{\n    let w = id(W {{ x: 1 }})\n{}    _ = a + {}\n}}\n",
                   repeated("    _ = id(W { x: 1 }).one(1) == a\n    _ = w.one(1) == a\n"), sum)),
               std::vector<Reported>{});
@@ -1008,6 +1046,173 @@ TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
                     "}}\n",
                     nested("[..", std::format("[{}]", elements), "]", kDepth));
     EXPECT_EQ(type_errors(spreads), std::vector<Reported>{});
+}
+
+// A condition travels along a chain of generic functions that each pass their parameter on, to the
+// one call that binds the first to a Result: once, whatever the length of the chain.
+TEST(AnalysisScaling, AChainOfGenericFunctionsThatPassOnTheirParameterIsReportedOnce) {
+    std::string text{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
+    for (std::size_t at = 0; at + 1 < kSize; ++at) {
+        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T) {{ c{1}(v) }}\n", at,
+                       at + 1);
+    }
+    std::format_to(std::back_inserter(text),
+                   "fn c{}<T>(take v: T) {{\n}}\nfn g() {{\n    c0(f())\n}}\n", kSize - 1);
+    EXPECT_EQ(type_errors(text),
+              (std::vector<Reported>{{.code = "NX0501", .module = "main", .line = kSize + 5}}));
+}
+
+// The same chain closed into a ring: the last function passes its parameter on only on one path, so
+// that it drops the value on the other, and that condition goes round the ring to its own caller.
+TEST(AnalysisScaling, ARingOfGenericFunctionsThatPassOnTheirParameterIsReportedOnce) {
+    std::string text{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
+    for (std::size_t at = 0; at + 1 < kSize; ++at) {
+        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T, n: u8) {{ c{1}(v, n) }}\n",
+                       at, at + 1);
+    }
+    std::format_to(std::back_inserter(text),
+                   "fn c{}<T>(take v: T, n: u8) {{ if n > 0 {{ c0(v, n) }} }}\n"
+                   "fn g() {{\n    c0(f(), 1)\n}}\n",
+                   kSize - 1);
+    EXPECT_EQ(type_errors(text),
+              (std::vector<Reported>{{.code = "NX0501", .module = "main", .line = kSize + 4}}));
+}
+
+// A type that drops its parameter, written many times with a Result for it: one report, for the
+// first of them.
+TEST(AnalysisScaling, ManyUsesOfOneInstanceThatTakesNoResultAreReportedOnce) {
+    EXPECT_EQ(type_errors(std::format(
+                  "{}struct Box<T> {{\n    fn put(take x: T) {{\n    }}\n}}\n"
+                  "{}",
+                  kFallible, numbered_lines(kSize, "fn c{0}(b: Box<Result<u8, E>>) {{\n}}"))),
+              (std::vector<Reported>{{.code = "NX0501", .module = "main", .line = 7}}));
+}
+
+// A function that drops its parameter, called with a Result at each of the uses: each is reported,
+// and the report of one costs what the uses of the function cost, not the uses of its parameters.
+TEST(AnalysisScaling, ManyCallsOfAGenericThatDropsItsParameterAreEachReported) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("{}fn sink<T>(take v: T) {{\n}}\nfn g() {{\n{}}}\n",
+                                         kFallible, repeated("    sink(f())\n"))}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// A call through a constraint to a method with many type parameters costs what the list of its type
+// arguments has that is new, not the arguments: the list is read once, whichever calls share it.
+TEST(AnalysisScaling, ManyCallsThroughAConstraintToAMethodWithManyTypeParameters) {
+    const std::string parameters = numbered("A", "");
+    std::string arguments{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        arguments += ", u8";
+    }
+    EXPECT_EQ(type_errors(std::format("struct Many<{0}> {{}}\n"
+                                      "type Bytes = Many<{1}>\n"
+                                      "interface Big {{\n"
+                                      "    fn same<{0}>(m: Many<{0}>) -> u8\n"
+                                      "}}\n"
+                                      "fn g<T: Big>(x: T, m: Bytes) {{\n{2}}}\n",
+                                      parameters, arguments, repeated("    _ = x.same(m)\n"))),
+              std::vector<Reported>{});
+}
+
+// The instances of c{at}, one for each function, with the types of a new array each: up to the
+// limit of 10,000 they are listed, and the next one is NX0605 in the function that asks for it.
+[[nodiscard]] Typed instances_of_functions(std::size_t count) {
+    std::string text{"fn id<T>(x: T) -> u8 {\n    return 0\n}\n"};
+    for (std::size_t at = 0; at < count; ++at) {
+        std::format_to(std::back_inserter(text), "fn c{0}(x: [u8; {1}]) {{ _ = id(x) }}\n", at,
+                       at + 1);
+    }
+    return type_check({{.path = "main", .text = std::move(text)}});
+}
+
+TEST(AnalysisScaling, ManyInstancesUpToTheLimit) {
+    const Typed at_the_limit = instances_of_functions(nex::analysis::kMaxInstances);
+    EXPECT_EQ(at_the_limit.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(at_the_limit.analysis.instances.size(), nex::analysis::kMaxInstances);
+
+    const Typed past = instances_of_functions(nex::analysis::kMaxInstances + 1);
+    // The first function is on line 4, so the last is on line 4 + kMaxInstances.
+    EXPECT_EQ(names_fixture::reported_of(past.checked, past.analysis.diagnostics),
+              (std::vector<Reported>{
+                  {.code = "NX0605", .module = "main", .line = 4 + nex::analysis::kMaxInstances}}));
+    EXPECT_EQ(past.analysis.instances.size(), nex::analysis::kMaxInstances);
+}
+
+// The instances of a function with many type parameters, each given another type for the last one:
+// an instance costs the path of the list that changed, and the types that it reaches too.
+TEST(AnalysisScaling, ManyInstancesWithManyArguments) {
+    constexpr std::size_t kInstances = 4'000;
+    const std::string parameters = numbered("B", "");
+    std::string rest;  // B1 to the last
+    for (std::size_t at = 1; at < kSize; ++at) {
+        std::format_to(std::back_inserter(rest), ", B{}", at);
+    }
+    std::string bytes{"u8"};
+    for (std::size_t at = 1; at < kSize; ++at) {
+        bytes += ", u8";
+    }
+    std::string text =
+        std::format("struct Many<{0}> {{\n    f: A0\n}}\n"
+                    "type W = Many<{1}>\n"
+                    "fn set0<{2}, X>(take m: Many<{2}>, take x: X) -> Many<X{3}> {{\n"
+                    "    return set0(m, x)\n"
+                    "}}\n",
+                    numbered("A", ""), bytes, parameters, rest);
+    for (std::size_t at = 0; at < kInstances; ++at) {
+        std::format_to(std::back_inserter(text),
+                       "fn c{0}(take m: W, take x: [u8; {1}]) {{ _ = set0(m, x) }}\n", at, at + 1);
+    }
+    const Typed typed = measured_check(std::move(text));
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    // set0 once for each function, the types that its result gives, and W.
+    const std::vector<nex::analysis::Instance>& instances = typed.analysis.instances;
+    EXPECT_EQ(instances.size(), (2 * kInstances) + 1);
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> distinct;
+    for (const nex::analysis::Instance& instance : instances) {
+        distinct.emplace(instance.declaration.index, instance.type_arguments.index,
+                         instance.arguments.index);
+    }
+    EXPECT_EQ(distinct.size(), instances.size());
+}
+
+// An array of many catches that each wait for the use to solve the failure of their operand, and
+// each of whose handlers is then wrong: the handlers are typed again once, and each is reported
+// once. Finding the handler of a held report costs a search, not a pass over all the handlers.
+TEST(AnalysisScaling, ManyCatchesInOneCallThatEachTypeTheirHandlerAgainAndAreWrong) {
+    std::string elements;
+    for (std::size_t at = 0; at < kSize; ++at) {
+        elements += at == 0 ? "" : ", ";
+        elements += "rh() catch |e| x + true";
+    }
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = std::format("struct Box<T> {{ v: T }}\n"
+                                         "struct Pair<T, S> {{ t: T, s: S }}\n"
+                                         "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
+                                         "fn many<T>(take a: [T; {0}], take b: Pair<T, u8>) {{}}\n"
+                                         "fn rh<U>() -> Result<U, Box<U>> {{ return rh() }}\n"
+                                         "fn f(x: u8) {{\n    many([{1}], mk(x))\n}}\n",
+                                         kSize, elements)}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
+}
+
+// Many parameters of one large interface, each asking for one member, cost what each asks for: the
+// methods of the interface are not listed again for each parameter. What is kept for that would be
+// the product of the two, which the bound on memory forbids.
+TEST(AnalysisScaling, ManyParametersOfOneLargeInterfaceEachCallingOne) {
+    constexpr std::size_t kCount = 5'000;
+    std::string methods;
+    std::string functions;
+    for (std::size_t at = 0; at < kCount; ++at) {
+        std::format_to(std::back_inserter(methods), "    fn m{}() -> u8\n", at);
+        std::format_to(std::back_inserter(functions),
+                       "fn f{0}<T: Big>(x: T) {{\n    _ = x.m{0}()\n}}\n", at);
+    }
+    const Typed typed =
+        measured_check(std::format("interface Big {{\n{}}}\n{}", methods, functions));
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
 }
 
 }  // namespace

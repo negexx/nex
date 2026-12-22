@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <format>
 #include <numeric>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -99,6 +100,94 @@ TEST(PersistentArrays, EqualArraysHaveOneHandleHoweverTheyWereBuilt) {
         expect_one_handle(length);
         expect_the_filled_one(length);
     }
+}
+
+// Many arrays that differ by one in an item, as they are where many arrays of one kind are made
+// one after the other.
+class ManyNodes {
+public:
+    static constexpr std::uint32_t kSide = 200;
+    static constexpr std::uint32_t kMade = 20'000;
+
+    // The leaves: 16 elements each in the first row, 1 to 16 in the second. All are new.
+    void make_leaves() {
+        first_.reserve(kSide);
+        second_.reserve(kSide);
+        for (std::uint32_t at = 0; at < kSide; ++at) {
+            first_.push_back(arrays_.make(std::vector<std::uint32_t>(16, at + 1)));
+        }
+        for (std::uint32_t at = 0; at < kSide; ++at) {
+            second_.push_back(
+                arrays_.make(std::vector<std::uint32_t>(1 + (at % 16), 1'000 + (at / 16))));
+        }
+        ASSERT_EQ(arrays_.count(), 1 + (2 * kSide));  // the empty array's, and the leaves
+    }
+
+    // Each pair of leaves is a node of two, of 17 to 32 elements, and new.
+    void make_pairs() {
+        pairs_.reserve(first_.size() * second_.size());
+        for (const ArrayRef left : first_) {
+            for (const ArrayRef right : second_) {
+                const std::size_t before = arrays_.count();
+                const std::array<std::uint32_t, 2> items{left.index, right.index};
+                const ArrayRef node = arrays_.stored(1, items);
+                ASSERT_EQ(node.index, before);
+                ASSERT_EQ(arrays_.count(), before + 1);
+                pairs_.push_back(node);
+            }
+        }
+    }
+
+    // Arrays of 17 to 32 elements that differ by one place from the one before.
+    void make_arrays() {
+        made_.reserve(kMade);
+        for (std::uint32_t at = 0; at < kMade; ++at) {
+            made_.push_back(arrays_.make(array_at(at)));
+        }
+        // No two of them are equal, so no two have one handle.
+        std::set<std::uint32_t> handles;
+        for (const ArrayRef each : made_) {
+            handles.insert(each.index);
+        }
+        EXPECT_EQ(handles.size(), made_.size());
+    }
+
+    // Made again, in the other order, every one is the same and none is added.
+    void make_again() {
+        const std::size_t count = arrays_.count();
+        for (std::size_t at = pairs_.size(); at-- > 0;) {
+            const std::array<std::uint32_t, 2> items{first_[at / kSide].index,
+                                                     second_[at % kSide].index};
+            ASSERT_EQ(arrays_.stored(1, items), pairs_[at]);
+        }
+        for (std::uint32_t at = kMade; at-- > 0;) {
+            ASSERT_EQ(arrays_.make(array_at(at)), made_[at]);
+        }
+        EXPECT_EQ(arrays_.count(), count);
+    }
+
+private:
+    [[nodiscard]] static std::vector<std::uint32_t> array_at(std::uint32_t at) {
+        std::vector<std::uint32_t> items(17 + (at % 16), (at / 16) + 1);
+        items.back() = at + 1;
+        return items;
+    }
+
+    PersistentArrays arrays_;
+    std::vector<ArrayRef> first_;
+    std::vector<ArrayRef> second_;
+    std::vector<ArrayRef> pairs_;
+    std::vector<ArrayRef> made_;
+};
+
+// Nodes that differ by one in an item are numbered in the order of their creation, and each is
+// found again by the number that it has.
+TEST(PersistentArrays, ManyNodesAreNumberedInTheOrderOfTheirCreationAndFoundAgain) {
+    ManyNodes nodes;
+    nodes.make_leaves();
+    nodes.make_pairs();
+    nodes.make_arrays();
+    nodes.make_again();
 }
 
 // A resized array is the one of its first elements, with zeros after them where it is longer, at

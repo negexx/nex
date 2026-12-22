@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -30,6 +31,9 @@ struct FnTypes {
     std::optional<TypeRef> throws;
     // Of a method that is declared in the body of a struct: the struct.
     std::optional<names::SymbolId> owner = std::nullopt;
+    // The word before the fn: none where there is none, which reads the receiver, and for a
+    // function that is not a method. Conformance compares it (slice 6, S13).
+    Receiver receiver = Receiver::none;
 };
 
 // What the declarations say, for the later stages.
@@ -46,14 +50,25 @@ struct DeclaredTypes {
     // the name (S6): names holds them apart from the members of the type. A method that takes the
     // name of another member of the type is NX0303 and is not here.
     std::map<std::pair<TypeRef, std::string_view>, names::SymbolId> exact_methods;
+    // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
+    // are not in functions: a call of one is not a call of an implementation.
+    std::map<names::SymbolId, FnTypes> interface_methods;
+    // The structs and enums that hold a view in a field or payload, or hold a type that does, with
+    // what their type arguments hold left out (slice 6 spec, Type constraints).
+    std::set<names::SymbolId> view_holders;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14
 // and E4a hold everywhere. It is typed once, and what is wrong with it is reported then, with the
 // placement. It is iterative. A type with an error in it is error. An array whose length reads
-// what is handed off is handed_off.
+// what has no type is handed_off.
 [[nodiscard]] TypeRef type_of_written(Context& context, names::ModuleId module, TypeId type,
                                       Placement placement);
+
+// Whether names holds the methods of an impl for this target apart from the members of its type:
+// it has type arguments or is an array, and is known. The target of an impl that names the
+// parameters of its type is not an exact one.
+[[nodiscard]] bool is_exact_target(const TypeTable& types, TypeRef target);
 
 // Types the aliases, then every signature, field, payload and impl target, and reports the cycles.
 void declare_types(Context& context);

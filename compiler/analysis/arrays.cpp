@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/constants.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/walker.hpp"
@@ -248,7 +249,8 @@ bool Walker::is_open(TypeRef type) const noexcept {
 TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements, TypeRef element) {
     std::uint64_t length = 0;
     bool counted = true;
-    bool open = false;  // the length of a spread is left to slice 6, and so is that of the whole
+    bool open =
+        false;  // the length of a spread is open (none is since slice 6), and so is the whole
     bool overflowed = false;
     bool failed = false;
     const auto add = [&length, &overflowed](std::uint64_t more) {
@@ -384,9 +386,6 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
         case TypeKind::error:
         case TypeKind::handed_off:
             return base;
-        case TypeKind::generic_param:
-            hand_off(span_of(expr), HandoffReason::generic_operation);
-            return of(TypeKind::handed_off);
         case TypeKind::str:
             if (!range) {
                 return refuse();  // R5
@@ -523,6 +522,10 @@ bool Walker::is_copy(TypeRef type) {
             case TypeKind::enumeration:
                 copy = data.symbol && payload_free(*data.symbol);
                 break;
+            case TypeKind::generic_param:
+                // A type parameter is Copy exactly where it declares Copy.
+                copy = data.symbol && constraints_of(context_.get(), *data.symbol).copy;
+                break;
             case TypeKind::option:
             case TypeKind::result:
                 // An Option and a Result have at most two.
@@ -552,14 +555,9 @@ void Walker::require_copy_element(TypeRef receiver, ExprId call) {
         return;
     }
     const TypeRef element = type_table().argument(receiver, 0);
-    const TypeKind kind = kind_of(element);
     if (!is_copy(element)) {
         report(kTypeMismatch, span_of(call),
                std::format("`get` needs a `Copy` element, and `{}` is not", spell(element)));
-    } else if (kind == TypeKind::generic_param ||
-               ((kind == TypeKind::option || kind == TypeKind::result) &&
-                type_table().mentions_generic(element))) {
-        hand_off(span_of(call), HandoffReason::generic_operation);
     }
 }
 

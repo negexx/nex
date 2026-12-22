@@ -1,0 +1,11 @@
+//! expect: ok
+//! covers: rule.interface-conformance
+// Reference: Conformance (a built-in type declares an interface by an impl).
+
+import std.fs.{File, IoError}
+
+interface Closable {
+    take fn close() throws(IoError)
+}
+
+impl Closable for File { }

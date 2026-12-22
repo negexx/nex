@@ -74,6 +74,8 @@ struct Variable {
     std::string_view name;
     std::optional<Span> declared;  // the let or var; a parameter is reported where it is dropped
     bool temporary{};
+    // The bare type parameter whose value it holds: its drops are conditions, not reports.
+    std::optional<TypeRef> condition;
 };
 
 // The bindings that each loop may give a result to, its inner loops included.
@@ -574,7 +576,8 @@ public:
     Collector(Context& context, names::ModuleId module)
         : context_{context}, module_{module}, syntax_{tree(context, module)} {}
 
-    void check(const FnBody& body, std::span<const names::SymbolId> owned);
+    void check(const FnBody& body, std::span<const Owned> owned,
+               std::span<const TypeRef> conditional);
 
 private:
     [[nodiscard]] TypeKind kind_of(TypeRef type) const noexcept {
@@ -587,16 +590,37 @@ private:
         return info ? kind_of(info->type) : TypeKind::error;
     }
 
-    // Whether the value of the expression is a result, one of a type that is left open included.
-    [[nodiscard]] bool gives_result(ExprId expr) const noexcept {
-        return kind_of(expr) == TypeKind::result || kind_of(expr) == TypeKind::handed_off;
+    // The type, where it is a parameter whose values count as results here.
+    [[nodiscard]] std::optional<TypeRef> condition_of(TypeRef type) const noexcept {
+        return !conditional_.empty() && kind_of(type) == TypeKind::generic_param &&
+                       std::ranges::binary_search(conditional_, type)
+                   ? std::optional{type}
+                   : std::nullopt;
     }
 
-    [[nodiscard]] bool binds_result(StmtId stmt) const {
+    [[nodiscard]] std::optional<TypeRef> condition_of(ExprId expr) const noexcept {
+        const Context& context = context_;
+        const auto& info = context.result.modules[module_.index].expressions[expr.index];
+        return info ? condition_of(info->type) : std::nullopt;
+    }
+
+    // Whether the value of the expression is a result, one of a type that is left open included,
+    // or a value of a conditional parameter.
+    [[nodiscard]] bool gives_result(ExprId expr) const noexcept {
+        return kind_of(expr) == TypeKind::result || kind_of(expr) == TypeKind::handed_off ||
+               condition_of(expr);
+    }
+
+    // The type that a binding holds where its value is to be handled: a Result, or a conditional
+    // parameter.
+    [[nodiscard]] std::optional<TypeRef> bound_type(StmtId stmt) const {
         const Context& context = context_;
         const auto& bindings = context.result.modules[module_.index].bindings;
         const auto found = bindings.find(stmt);
-        return found != bindings.end() && kind_of(found->second) == TypeKind::result;
+        return found != bindings.end() &&
+                       (kind_of(found->second) == TypeKind::result || condition_of(found->second))
+                   ? std::optional{found->second}
+                   : std::nullopt;
     }
 
     // The local or parameter that the name at this span is.
@@ -606,7 +630,8 @@ private:
     // The variable that an expression is, when it is the name of one alone.
     [[nodiscard]] std::optional<std::uint32_t> named_variable(ExprId expr) const;
     std::uint32_t declare(Variable added);
-    void declare_binding(names::SymbolId symbol, std::optional<Span> declared);
+    void declare_binding(names::SymbolId symbol, std::optional<Span> declared,
+                         std::optional<TypeRef> condition);
 
     void then(FlowKind kind, std::uint32_t var = 0, std::uint32_t from = 0, Span at = {}) {
         next_.emplace_back(FlowOp{.kind = kind, .var = var, .from = from, .at = at});
@@ -646,8 +671,9 @@ private:
     std::reference_wrapper<Context> context_;
     names::ModuleId module_;
     std::reference_wrapper<const SyntaxTree> syntax_;
-    std::vector<Step> steps_;  // the next one last
-    std::vector<Step> next_;   // of the step that is read, in the order they run
+    std::span<const TypeRef> conditional_;  // sorted
+    std::vector<Step> steps_;               // the next one last
+    std::vector<Step> next_;                // of the step that is read, in the order they run
     std::vector<FlowOp> ops_;
     std::vector<Variable> variables_;
     std::map<names::SymbolId, std::uint32_t> named_;  // the variable of each binding
@@ -693,12 +719,14 @@ std::uint32_t Collector::declare(Variable added) {
     return static_cast<std::uint32_t>(variables_.size() - 1);
 }
 
-void Collector::declare_binding(names::SymbolId symbol, std::optional<Span> declared) {
+void Collector::declare_binding(names::SymbolId symbol, std::optional<Span> declared,
+                                std::optional<TypeRef> condition) {
     const Context& context = context_;
     named_.insert_or_assign(symbol,
                             declare(Variable{.name = names::symbol(context.resolution, symbol).name,
                                              .declared = declared,
-                                             .temporary = false}));
+                                             .temporary = false,
+                                             .condition = condition}));
 }
 
 void Collector::gains(std::uint32_t var) {
@@ -749,11 +777,13 @@ void Collector::emit(FlowOp op) {
     ops_.push_back(op);
 }
 
-void Collector::check(const FnBody& body, std::span<const names::SymbolId> owned) {
+void Collector::check(const FnBody& body, std::span<const Owned> owned,
+                      std::span<const TypeRef> conditional) {
     const SyntaxTree& syntax = syntax_;
-    for (const names::SymbolId parameter : owned) {
-        declare_binding(parameter, std::nullopt);
-        emit(FlowOp{.kind = FlowKind::gen, .var = named_.at(parameter)});
+    conditional_ = conditional;
+    for (const Owned& parameter : owned) {
+        declare_binding(parameter.symbol, std::nullopt, parameter.condition);
+        emit(FlowOp{.kind = FlowKind::gen, .var = named_.at(parameter.symbol)});
     }
     // The end of the body drops what is left, at its `}` or at the expression after =>.
     Span end{};
@@ -788,6 +818,11 @@ void Collector::check(const FnBody& body, std::span<const names::SymbolId> owned
         const std::string_view name = variables_[finding.var].name;
         if (finding.kind == FindingKind::member) {
             report_member(finding.at);
+            continue;
+        }
+        if (const auto& condition = variables_[finding.var].condition) {
+            context_.get().drops.push_back(
+                Drop{.parameter = *condition, .module = module_, .at = finding.at});
             continue;
         }
         report(finding.at,
@@ -842,6 +877,9 @@ void Collector::read(StmtId stmt) {
     } else if (const auto* expression = std::get_if<ExprStmt>(&data)) {
         if (kind_of(expression->expr) == TypeKind::result) {
             report(at, "this `Result` is not handled: write `_ =` to discard it");
+        } else if (const auto condition = condition_of(expression->expr)) {
+            context_.get().drops.push_back(
+                Drop{.parameter = *condition, .module = module_, .at = at});
         }
         then(expression->expr);
     } else if (const auto* asserted = std::get_if<ComptimeAssert>(&data)) {
@@ -864,11 +902,14 @@ void Collector::read_block(const BlockStmt& block) {
     std::vector<std::uint32_t> declared;
     for (const StmtId stmt : syntax.list(block.statements)) {
         then(stmt);
-        if (!std::holds_alternative<Binding>(syntax.stmt(stmt).data) || !binds_result(stmt)) {
+        const std::optional<TypeRef> bound = std::holds_alternative<Binding>(syntax.stmt(stmt).data)
+                                                 ? bound_type(stmt)
+                                                 : std::nullopt;
+        if (!bound) {
             continue;
         }
         if (const auto local = context.queries.declared(module_, SymbolKind::local, stmt)) {
-            declare_binding(*local, syntax.span(syntax.stmt(stmt).span));
+            declare_binding(*local, syntax.span(syntax.stmt(stmt).span), condition_of(*bound));
             declared.push_back(named_.at(*local));
         }
     }
@@ -884,7 +925,8 @@ void Collector::read_binding(StmtId stmt, const Binding& binding) {
         then(binding.init);
         return;
     }
-    const std::uint32_t value = declare(Variable{.name = {}, .declared = {}, .temporary = true});
+    const std::uint32_t value =
+        declare(Variable{.name = {}, .declared = {}, .temporary = true, .condition = std::nullopt});
     then(binding.init, value);
     then(FlowKind::move, *var, value);
 }
@@ -898,7 +940,8 @@ void Collector::read_assignment(Span at, const Assignment& assignment) {
         then(assignment.value);
         return;
     }
-    const std::uint32_t value = declare(Variable{.name = {}, .declared = {}, .temporary = true});
+    const std::uint32_t value =
+        declare(Variable{.name = {}, .declared = {}, .temporary = true, .condition = std::nullopt});
     then(assignment.value, value);
     then(FlowKind::overwrite, *var, 0, at);
     then(FlowKind::move, *var, value);
@@ -1097,8 +1140,8 @@ void Collector::read_catch(ExprId expr, const CatchExpr& node, std::optional<std
 }  // namespace
 
 void check_handling(Context& context, names::ModuleId module, const FnBody& body,
-                    std::span<const names::SymbolId> owned) {
-    Collector{context, module}.check(body, owned);
+                    std::span<const Owned> owned, std::span<const TypeRef> conditional) {
+    Collector{context, module}.check(body, owned, conditional);
 }
 
 }  // namespace nex::analysis::detail

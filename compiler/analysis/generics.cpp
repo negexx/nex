@@ -4,6 +4,7 @@
 // NX0405. Constraints are not checked yet.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/persistent_arrays.hpp"
@@ -47,6 +48,42 @@ enum class Rank : std::uint8_t { floats, wide_integers, integers, literal_contex
         }
     }
     return std::nullopt;
+}
+
+// What a function, a method or the method signature of an interface writes: its types, the site of
+// its declaration, and the number of generic parameters of its own.
+struct WrittenFunction {
+    const FnTypes* types;
+    names::SymbolSite site;
+    std::size_t count;
+};
+
+// nullopt for one whose types are not known. A signature of an interface has no body, so its types
+// are kept apart from those of the functions that a call names.
+[[nodiscard]] std::optional<WrittenFunction>
+written_function(const Context& context, const names::Symbol& named, names::SymbolId declared) {
+    if (!named.module) {
+        return std::nullopt;
+    }
+    const SyntaxTree& declaring = tree(context, *named.module);
+    if (const auto* sig = std::get_if<SigId>(&named.site)) {
+        const auto held = context.declared.interface_methods.find(declared);
+        if (held == context.declared.interface_methods.end()) {
+            return std::nullopt;
+        }
+        return WrittenFunction{
+            .types = &held->second,
+            .site = *sig,
+            .count = declaring.list(declaring.sig(*sig).data.signature.generics).size()};
+    }
+    const std::optional<FnId> fn = declaring_fn(declaring, named);
+    const auto types = fn_types(context, declared);
+    if (!fn || !types) {
+        return std::nullopt;
+    }
+    return WrittenFunction{.types = &types->get(),
+                           .site = *fn,
+                           .count = declaring.list(declaring.fn(*fn).signature.generics).size()};
 }
 
 // The signature that a table holds, or nothing where the declaration has none.
@@ -180,21 +217,20 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
     std::span<const TypeRef> params;
     TypeRef result{};
     std::optional<names::SymbolId> parent;
-    std::optional<FnId> fn;
+    std::optional<names::SymbolSite> site;  // of the function, where it has generics of its own
     std::size_t count = 0;
     if (is_case) {
         parent = named.parent;
         params = payload_types(context, declared);
         result = declared_type(context, *named.parent).value_or(of(TypeKind::error));
     } else {
-        const SyntaxTree& declaring = tree(context, *named.module);
-        fn = declaring_fn(declaring, named);
-        const auto types = fn_types(context, declared);
-        if (!fn || !types) {
+        const std::optional<WrittenFunction> function = written_function(context, named, declared);
+        if (!function) {
             return found();
         }
-        count = declaring.list(declaring.fn(*fn).signature.generics).size();
-        const FnTypes& written = types->get();
+        site = function->site;
+        count = function->count;
+        const FnTypes& written = *function->types;
         parent = written.owner;
         params = written.params;
         result = written.throws ? result_type(written.result, *written.throws) : written.result;
@@ -214,8 +250,8 @@ Walker::generic_signature(names::SymbolId declared, bool owner_fixed) {
         signature.owner_count = owner->get().owner_count;
         signature.declared_owner = owner->get().declared_owner;
     }
-    if (fn) {
-        declare_parameters(signature, *named.module, *fn, count);
+    if (site) {
+        declare_parameters(signature, *named.module, *site, count);
     }
 
     classify_parameters(signature, params, result, fixed);
@@ -623,8 +659,8 @@ void Walker::begin_generic_call(const ExprWork& work, std::span<const ExprId> ar
     const Context& context = context_;
     Inference inference{.signature = signature};
     inference.reports = context.reports.size();
-    inference.handoffs = context.result.handoffs.size();
     inference.records = context.written.expressions.size();
+    inference.constrained = callee.constrained;
     if (callee.receiver) {
         inference.receiver = data_of(*callee.receiver).arguments;
         inference.state = receiver_state(signature, *callee.receiver);
@@ -763,7 +799,8 @@ void Walker::solve(const ExprWork& work, std::span<const ExprId> arguments, Infe
 
 // A literal is asked for the type only when all of it is fixed, and else it has its own (R1). A
 // context case that is the whole parameter needs a type to name its enum, so an unfixed one gets
-// none. Inside a type that has other parts, what is unfixed is left to slice 6.
+// none. Inside a type that has other parts, what is unfixed is solved by the fill pass at the end
+// of the use.
 std::optional<TypeRef> Walker::asked_of(const Inference& inference, TypeRef parameter,
                                         ExprId argument) {
     const GenericSignature& signature = inference.signature;
@@ -798,9 +835,7 @@ void Walker::report_argument(const Inference& inference, TypeRef parameter, Expr
 // A use inside another whose expected type is not solved waits for it. Else it is concluded, and
 // what it has solved is taken to its arguments.
 void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> arguments) {
-    const Context& context = context_;
     Inference& inference = inferences_.back();
-    inference.handed = context.result.handoffs.size() > inference.handoffs;
     const bool inside = inferences_.size() > 1;
     if (inside && may_be_solved(work.expected)) {
         const bool poisoned = std::ranges::any_of(arguments, [this](ExprId argument) {
@@ -817,8 +852,8 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const ExprId> a
             work_.emplace_back(FillWork{.expr = std::nullopt,
                                         .target = of(TypeKind::error),
                                         .reports = inference.reports,
-                                        .handoffs = inference.handoffs,
-                                        .records = inference.records});
+                                        .records = inference.records,
+                                        .held = {}});
         }
         fill(parts);
     }
@@ -868,9 +903,13 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
         agree_arguments(callee, signature, arguments);
     }
     retype(use.expr, generic_result(inference, callee.result, poisoned));
-    record_use(use.expr, inference);
+    const std::optional<GenericUse> recorded = record_use(use.expr, inference);
     // What is wrong is reported already where there is a report, so nothing more is compared.
     const bool quiet = context.reports.size() != inference.reports;
+    if (recorded && !quiet && !poisoned) {
+        (void)check_use(context_.get(), body_.module, span_of(use.expr), *recorded,
+                        owner_is_given(use, inference, *recorded), Placement::other);
+    }
     const bool waiting = !suspended_.empty() || !unnamed_.empty();
     for (std::size_t at = arguments.size(); at-- > 0;) {
         const std::optional<ExprInfo>& info = tables().expressions[arguments[at].index];
@@ -895,11 +934,11 @@ void Walker::resume_use(Suspended& use, const Filling& part, std::vector<Filling
     std::optional<TypeRef> wanted = part.target;
     // Where it says nothing of the result that the use does not have, the use is solved as far as
     // it can be: solving it again with error would only fill its state. What is left open is then
-    // its own to report, unless something was handed off or there is a report since the use began.
+    // its own to report, unless there is a report since the use began.
     if (const TypeRef result = type_of(part.expr);
         type_table().filled(result, part.target) == result && type_table().has_handed_off(result)) {
         const Context& context = context_;
-        const bool anothers = handed_in_body() || context.reports.size() != inference.reports;
+        const bool anothers = context.reports.size() != inference.reports;
         wanted = anothers ? std::optional{use.expected} : std::nullopt;
     } else if (signature.in_result && kind != TypeKind::void_type &&
                !unify(inference, use.callee.result, part.target, Side::result)) {
@@ -943,15 +982,14 @@ void Walker::infer_case(const ExprWork& work, const CaseUse& use) {
                                     .state = bindings_.filled(parameters_of(signature), 0)});
     const Context& context = context_;
     inferences_.back().reports = context.reports.size();
-    inferences_.back().handoffs = context.result.handoffs.size();
     inferences_.back().records = context.written.expressions.size();
     solve(work, {}, inferences_.back(), calls_.back());
     finish_generic_call(work, {});
 }
 
 // What nothing fixes is deferred where the type that is expected of the use, or an argument with a
-// type of its own, is deferred: its own handoff is made where that comes from. A test and a catch
-// expect a Result of any error, which fixes nothing and defers nothing.
+// type of its own, is deferred: the end of the use reports what is still open then. A test and a
+// catch expect a Result of any error, which fixes nothing and defers nothing.
 void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> arguments,
                            Inference& inference) {
     const GenericSignature& signature = inference.signature;
@@ -965,7 +1003,7 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
 
     bool deferred = may_be_solved(work.expected);
     for (std::size_t at = 0; at < arguments.size() && !deferred; ++at) {
-        deferred = signature.generic[at] && (inference.handed || synthesizes(arguments[at])) &&
+        deferred = signature.generic[at] && synthesizes(arguments[at]) &&
                    type_table().has_handed_off(given_by(arguments[at]));
     }
 
@@ -983,7 +1021,7 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const ExprId> argumen
         report_unfixed(work, signature, held, wanted, deferred);
     }
     inference.unbound = Unbound::failed;
-    // What an argument left open or handed off, and nothing else fixed, is error too. Only what is
+    // What an argument left open or unsolved, and nothing else fixed, is error too. Only what is
     // bound is looked at.
     if (!deferred && tally(held).fixed < bindings_.node(held).nonzero) {
         inference.state =
@@ -1053,10 +1091,13 @@ std::size_t Walker::first_unfixed(ArrayRef held, ArrayRef wanted, bool deferred)
 // What nothing has bound is handed off. The type arguments of the owner are those of the receiver
 // where there is one. Else they are written by the signature of the owner, whose positions are the
 // first of the state: what is made for them is then shared by every method of the struct.
-void Walker::record_use(ExprId at, const Inference& inference) {
+std::optional<GenericUse> Walker::record_use(ExprId at, const Inference& inference) {
     const GenericSignature& signature = inference.signature;
     ListRef type_arguments = signature.declared_owner;
-    if (inference.receiver) {
+    if (inference.constrained) {
+        // Through a constraint, the one receiver type: the instance step finds the method (S12).
+        type_arguments = type_table().list(std::array{*inference.constrained});
+    } else if (inference.receiver) {
         type_arguments = *inference.receiver;
     } else if (signature.owner) {
         const Inference of_owner{.signature = *signature.owner,
@@ -1069,7 +1110,32 @@ void Walker::record_use(ExprId at, const Inference& inference) {
                                             : signature.symbol,
                          .type_arguments = type_arguments,
                          .arguments = substitute(inference, signature.declared, inference.unbound)};
-    tables().generic_uses.insert_or_assign(at.index, use);
+    const auto [slot, added] = tables().generic_uses.try_emplace(at.index, use);
+    if (added) {
+        return use;
+    }
+    // A use that is typed again and has what it had is the one that was checked.
+    const GenericUse before = slot->second;
+    slot->second = use;
+    const bool same = before.declaration == use.declaration &&
+                      before.type_arguments == use.type_arguments &&
+                      before.arguments == use.arguments;
+    return same ? std::nullopt : std::optional{use};
+}
+
+// The owner of a method comes from the receiver, or from an expected type that is written or given
+// by another use, where its arguments are the ones that the expected type has.
+bool Walker::owner_is_given(const ExprWork& use, const Inference& inference,
+                            const GenericUse& recorded) const {
+    if (inference.receiver) {
+        return true;
+    }
+    if (!use.expected || recorded.type_arguments == ListRef{}) {
+        return false;
+    }
+    const TypeData& expected = data_of(*use.expected);
+    return (expected.kind == TypeKind::structure || expected.kind == TypeKind::enumeration) &&
+           expected.arguments == recorded.type_arguments;
 }
 
 // The arguments of parameters that are declared with one type are of one type, unless views of
@@ -1166,10 +1232,6 @@ void Walker::fill_node(const Filling& part, std::vector<Filling>& parts) {
     }
 }
 
-bool Walker::handed_in_body() const noexcept {
-    return context_.get().result.handoffs.size() > body_.handoffs;
-}
-
 // Only a wanted array says what the parts are. rejoin_array runs after the cases among them have
 // been typed again, which are pushed on top of it.
 void Walker::fill_untyped_array(const Filling& part, const ArrayLiteral& literal,
@@ -1181,7 +1243,8 @@ void Walker::fill_untyped_array(const Filling& part, const ArrayLiteral& literal
                                 .target = part.target,
                                 .site = part.site,
                                 .reports = part.quiet ? 0 : context.reports.size(),
-                                .rejoin = true});
+                                .rejoin = true,
+                                .held = {}});
     for (const ArrayElement each : syntax().list(literal.elements)) {
         parts.push_back(Filling{.expr = each.value,
                                 .target = each.spread ? spread : element,
@@ -1326,10 +1389,7 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         add_part(parts, part, holed, propagated->operand, with_success(type, propagated->operand),
                  ViewSite::none);
     } else if (const auto* caught = std::get_if<CatchExpr>(&data)) {
-        add_part(parts, part, holed, caught->lhs, with_success(type, caught->lhs), ViewSite::none);
-        if (!std::holds_alternative<BlockExpr>(syntax().expr(caught->handler).data)) {
-            add_part(parts, part, holed, caught->handler, type, part.site);
-        }
+        fill_catch(part, *caught, type, holed, parts);
     } else if (const auto* call = std::get_if<Call>(&data)) {
         fill_case(part, *call, type, holed, parts);
     } else if (const auto* literal = std::get_if<StructLiteral>(&data)) {
@@ -1343,6 +1403,17 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         }
     } else if (holed) {
         fill_operator(part, parts);
+    }
+}
+
+// The operand of a catch is a result whose success has the type, and so is its fallback.
+void Walker::fill_catch(const Filling& part, const CatchExpr& caught, TypeRef type, bool holed,
+                        std::vector<Filling>& parts) {
+    add_part(parts, part, holed, caught.lhs, with_success(type, caught.lhs), ViewSite::none);
+    // A handler that is typed again at the end of the use is filled then.
+    if (!std::holds_alternative<BlockExpr>(syntax().expr(caught.handler).data) &&
+        !catches_.contains(part.expr.index)) {
+        add_part(parts, part, holed, caught.handler, type, part.site);
     }
 }
 
@@ -1433,11 +1504,12 @@ void Walker::type_again(const Filling& part) {
     work_.emplace_back(FillWork{.expr = part.expr,
                                 .target = part.target,
                                 .site = part.site,
-                                .reports = context.reports.size()});
-    // Where nothing is known and nothing was handed off, the case is one that nothing names. That
-    // is not said again where the use has a report.
+                                .reports = context.reports.size(),
+                                .held = {}});
+    // Where nothing is known, the case is one that nothing names. That is not said again where the
+    // use has a report.
     std::optional<TypeRef> expected = part.target;
-    if (kind_of(part.target) == TypeKind::handed_off && !handed_in_body()) {
+    if (kind_of(part.target) == TypeKind::handed_off) {
         expected = part.quiet ? std::optional{of(TypeKind::error)} : std::nullopt;
     }
     work_.emplace_back(
@@ -1471,16 +1543,21 @@ void Walker::step(const FillWork& work) {
         fill(parts);
         return;
     }
+    if (!work.held.empty()) {
+        FillWork rest = work;
+        rest.held.clear();
+        work_.emplace_back(rest);
+        keep_held(work);
+        return;
+    }
+    if (!catches_.empty() && retype_catches(work)) {
+        return;
+    }
     if (suspended_.empty() && unnamed_.empty()) {
         concluded_.clear();
-        if (context.result.handoffs.size() != work.handoffs) {
-            return;  // what is open may be what was handed off
-        }
-        // What holds handed_off with no report and no handoff is what nothing fixes and no use
-        // has said so of.
+        // What holds handed_off with no report is what nothing fixes and no use has said so of.
         if (context.reports.size() == work.reports) {
-            const std::optional<ExprId> open =
-                handed_in_body() ? std::nullopt : first_open(work.records);
+            const std::optional<ExprId> open = first_open(work.records);
             if (!open) {
                 return;
             }

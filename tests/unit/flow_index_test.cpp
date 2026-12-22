@@ -446,9 +446,10 @@ TEST(FlowIndex, TheBaseOfAReceiverIsTakenAsTheMethodTakesIt) {
                                   "  return\n");
 }
 
-// A receiver of open type has no known mode, so neither is how its base is taken.
-TEST(FlowIndex, TheBaseOfAnOpenReceiverIsOpen) {
-    const Lowered made = lowered_main("fn f<T>(edit g: [T; 2]) {\n"
+// A receiver of the type of a parameter takes the mode that its constraint gives.
+TEST(FlowIndex, TheBaseOfAParameterReceiverIsBorrowedToItsMode) {
+    const Lowered made = lowered_main("interface Clear { fn clear() }\n"
+                                      "fn f<T: Clear>(edit g: [T; 2]) {\n"
                                       "    g[0].clear()\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
@@ -461,9 +462,7 @@ TEST(FlowIndex, TheBaseOfAnOpenReceiverIsOpen) {
                                   "  check-index %2, %3\n"
                                   "  begin %4\n"
                                   "  %4: T = access? %1[%2]\n"
-                                  "  begin %5\n"
-                                  "  %5: ? = call? clear(%4)\n"
-                                  "  end-scope %5\n"
+                                  "  call main.Clear.clear(%4)\n"
                                   "  end-scope %4\n"
                                   "  end-scope %1\n"
                                   "  jump c1\n"
@@ -472,10 +471,11 @@ TEST(FlowIndex, TheBaseOfAnOpenReceiverIsOpen) {
 }
 
 // A length is only read, so its base is borrowed to read whatever the length is used for: here an
-// operand of a call whose modes are not known, and an edit argument.
+// operand of a call through a constraint, and an edit argument.
 TEST(FlowIndex, TheBaseOfALengthIsBorrowedToRead) {
     const Lowered made = lowered_main("fn bump(edit n: usize) {}\n"
-                                      "fn f<T>(w: T, edit p: [Buffer<u8>; 2]) {\n"
+                                      "interface Sink { fn write(n: usize) }\n"
+                                      "fn f<T: Sink>(w: T, edit p: [Buffer<u8>; 2]) {\n"
                                       "    w.write(p[0].len)\n"
                                       "    bump((p[1]).len)\n"
                                       "}\n");
@@ -491,18 +491,16 @@ TEST(FlowIndex, TheBaseOfALengthIsBorrowedToRead) {
                                   "  check-index %3, %4\n"
                                   "  %5: Buffer<u8> = borrow read %2[%3]\n"
                                   "  %6: usize = len %5\n"
-                                  "  begin %7\n"
-                                  "  %7: ? = call? write(%1, %6)\n"
-                                  "  end-scope %7\n"
+                                  "  call main.Sink.write(%1, %6)\n"
                                   "  end-scope %1\n"
-                                  "  %8: [Buffer<u8>; 2] = borrow read p\n"
-                                  "  %9: usize = const 1\n"
-                                  "  %10: usize = len %8\n"
-                                  "  check-index %9, %10\n"
-                                  "  %11: Buffer<u8> = borrow read %8[%9]\n"
-                                  "  %12: usize = len %11\n"
-                                  "  %13: usize = borrow edit %12\n"
-                                  "  call main.bump(%13)\n"
+                                  "  %7: [Buffer<u8>; 2] = borrow read p\n"
+                                  "  %8: usize = const 1\n"
+                                  "  %9: usize = len %7\n"
+                                  "  check-index %8, %9\n"
+                                  "  %10: Buffer<u8> = borrow read %7[%8]\n"
+                                  "  %11: usize = len %10\n"
+                                  "  %12: usize = borrow edit %11\n"
+                                  "  call main.bump(%12)\n"
                                   "  jump c1\n"
                                   "c1:\n"
                                   "  return\n");

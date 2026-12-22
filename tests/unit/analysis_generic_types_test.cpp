@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -19,6 +20,7 @@
 namespace {
 
 using analysis_fixture::codes_in_body;
+using analysis_fixture::type_check;  // which also asserts that no recorded type holds handed_off
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 using nex::analysis::GenericUse;
@@ -36,16 +38,6 @@ using nex::analysis::TypeRef;
         all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
     }
     return all;
-}
-
-// What holds handed_off after the analysis is covered by a Handoff. Every program here is checked
-// for that: with no handoff at all, no table holds it.
-[[nodiscard]] Typed type_check(std::vector<names_fixture::Module> modules) {
-    Typed typed = analysis_fixture::type_check(std::move(modules));
-    if (typed.analysis.handoffs.empty()) {
-        analysis_fixture::expect_closed(typed);
-    }
-    return typed;
 }
 
 [[nodiscard]] std::vector<Reported> type_errors(std::string main_text) {
@@ -150,14 +142,14 @@ TEST(AnalysisGenericTypes, TheArgumentsAreInTheOrderOfTheDeclaration) {
 }
 
 TEST(AnalysisGenericTypes, AGenericMethodAndAResultFixedCallRecordTheirOwnArguments) {
-    const Typed typed =
-        type_check({{.path = "main",
-                     .text = "struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
-                             "fn make<T>() -> Option<T> { return .none }\n"
-                             "fn f(w: W, flag: bool) {\n"
-                             "    _ = w.one(flag)\n"
-                             "    let o: Option<u16> = make()\n"
-                             "}\n"}});
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "struct W {\n    x: u8\n    fn one<U>(take a: U) -> U { return a }\n}\n"
+                  "fn make<T>() -> Option<T> { return .none }\n"
+                  "fn f(w: W, flag: bool) {\n"
+                  "    _ = w.one(flag)\n"
+                  "    let o: Option<u16> = make()\n"
+                  "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     const GenericUse method = use_at(typed, 7);
     EXPECT_EQ(name_of(typed, method), "one");
@@ -247,7 +239,6 @@ TEST(AnalysisGenericTypes, SelfInAGenericBodyKeepsItsParameters) {
                                              "    }\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
     const GenericUse use = use_at(typed, 5);
     EXPECT_EQ(spelled(typed, use.type_arguments), (std::vector<std::string>{"K"}));
     EXPECT_EQ(spelled(typed, use.arguments), (std::vector<std::string>{"u8"}));
@@ -388,10 +379,11 @@ TEST(AnalysisGenericTypes, AStaticMethodOfAnInstanceIsReachedThroughAnAlias) {
 // G9: a method of such an impl may not take the name of a member of its type, nor of another impl
 // for the same type. It is NX0303 at the name of the impl method, and the later of two impls.
 TEST(AnalysisGenericTypes, AnImplMethodMayNotTakeTheNameOfAnotherMember) {
-    const std::string field{std::string{kExtra} + "struct Box<T> { v: T }\n"
-                                                  "impl I for Box<u8> {\n"
-                                                  "    fn v() -> u8 { return 0 }\n"
-                                                  "}\n"};
+    const std::string field{"interface I { fn v() -> u8 }\n"
+                            "struct Box<T> { v: T }\n"
+                            "impl I for Box<u8> {\n"
+                            "    fn v() -> u8 { return 0 }\n"
+                            "}\n"};
     EXPECT_EQ(type_errors(field), (std::vector<Reported>{{"NX0303", "main", 4}}));
     const std::string method{"interface L { fn get() -> u8 }\n"
                              "struct Box<T> {\n"
@@ -542,7 +534,6 @@ TEST(AnalysisGenericTypes, ACaseOfAKnownTypeRecordsItsArguments) {
                                              "    _ = Bytes.one(1)\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
     expect_owner_arguments(typed, "Maybe", {{4, "bool"}, {5, "u32"}, {6, "u8"}});
 }
 
@@ -585,7 +576,6 @@ TEST(AnalysisGenericTypes, ALiteralInfersItsArguments) {
                                              "    _ = Box { v: x }\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_TRUE(typed.analysis.handoffs.empty());
     expect_owner_arguments(typed, "Box", {{3, "u16"}, {4, "u8"}});
 }
 
@@ -667,13 +657,14 @@ TEST(AnalysisGenericTypes, AParameterThatNothingFixesIsNX0405) {
               (std::vector<Reported>{{"NX0405", "main", 3}}));
 }
 
-// What is deferred, such as a member of a type parameter, is not the use's to fix.
-TEST(AnalysisGenericTypes, ADeferredValueFixesNothingAndIsNotReported) {
-    EXPECT_EQ(type_errors("fn id<T>(x: T) -> T { return x }\n"
+// A member that no constraint gives is one NX0301, and what it fixes is error: nothing more is
+// said.
+TEST(AnalysisGenericTypes, AMissingMemberOfAParameterFixesNothingAndIsOneReport) {
+    EXPECT_EQ(type_errors("fn id<T>(take x: T) -> T { return x }\n"
                           "fn g<U>(u: U) {\n"
                           "    _ = id(u.zzz)\n"
                           "}\n"),
-              std::vector<Reported>{});
+              (std::vector<Reported>{{"NX0301", "main", 3}}));
 }
 
 // Programs in which a value is typed before the type that it has in a use is solved.
@@ -691,13 +682,26 @@ constexpr std::string_view kSolved{
     "fn want(take t: Two<bool>) {}\n"
     "fn some<T>(take a: Option<T>) {}\n"
     "fn keep<T>(take a: Option<T>, take b: Option<T>) {}\n"
+    "fn keep3<T>(take a: Option<T>, take b: Option<T>, take c: T) {}\n"
     "fn none_of<U>() -> Option<U> { return .none }\n"
     "fn id<T>(take a: T) -> T { return a }\n"
     "fn res<U>(take u: U) -> Result<U, E> { return .ok(u) }\n"
     "fn low<U>() -> Option<U> throws(E) { return .none }\n"
     "fn vs<T>(v: View<Option<T>>, take b: Pair<T, u8>) {}\n"
     "fn g2<U>() -> U { return g2() }\n"
-    "fn arr1<U>() -> [U; 1] { return arr1() }\n"};
+    "fn arr1<U>() -> [U; 1] { return arr1() }\n"
+    "struct Err1 { code: u8 }\n"
+    "fn rr<T, F>() -> Result<T, F> { return rr() }\n"
+    "fn rs<T>() -> Result<T, E> { return rs() }\n"
+    "fn rt<T>() -> Result<T, Err1> { return rt() }\n"
+    "fn rb<T, U>() -> Result<T, Box<U>> { return rb() }\n"
+    "fn rf<T, F>(take f: F) -> Result<T, F> { return rf(f) }\n"
+    "fn rh<U>() -> Result<U, Box<U>> { return rh() }\n"
+    "fn rg<U>() -> Result<Box<U>, Box<U>> { return rg() }\n"
+    "fn rh2<U>() -> Result<U, Two<U>> { return rh2() }\n"
+    "fn rh4<U>() -> Result<U, [U; 1]> { return rh4() }\n"
+    "interface Marker { fn mark() -> u8 }\n"
+    "struct Cap<T: Marker> { v: T }\n"};
 
 [[nodiscard]] Typed solved(std::string_view functions) {
     return type_check({{.path = "main", .text = std::format("{}{}", kSolved, functions)}});
@@ -708,7 +712,6 @@ constexpr std::string_view kSolved{
 [[nodiscard]] std::vector<std::string> solved_codes(std::string_view statements) {
     const Typed typed =
         solved(std::format("fn f(x: u8, b: bool, o: Option<u8>) {{\n    {}\n}}\n", statements));
-    analysis_fixture::expect_closed(typed);
     std::vector<std::string> codes;
     for (const Reported& each : reported(typed)) {
         codes.push_back(each.code);
@@ -759,7 +762,118 @@ TEST(AnalysisGenericTypes, WhatNothingSolvesInsideAnArgumentIsReported) {
     }
 }
 
-// The net under the rest: a type that is left open with no report and no Handoff is reported.
+// What a catch binds is the failure of what it handles, and the handler asks for any error. The
+// use that holds the catch solves it, or nothing does. Where the call's own arguments or its
+// signature fix it, the handler is checked as with a concrete failure. Where it shares a parameter
+// with the success, the handler is typed with nothing reported until the use has solved that, and
+// is typed again then. Where nothing fixes the parameter the use is reported once (NX0405) and what
+// the handler does with the name (a member, a pattern, a case) adds nothing.
+// The code, and the line of the statements, the first being 1.
+using Found = std::pair<std::string_view, std::uint64_t>;
+
+[[nodiscard]] std::vector<Reported> solved_reports(std::string_view statements) {
+    const Typed typed =
+        solved(std::format("fn f(x: u8, b: bool, o: Option<u8>) {{\n    {}\n}}\n", statements));
+    // kSolved ends the line before the head of f, which is the line before the first statement.
+    const auto before = static_cast<std::uint64_t>(std::ranges::count(kSolved, '\n')) + 1;
+    std::vector<Reported> found = reported(typed);
+    for (Reported& each : found) {
+        each.line -= before;
+    }
+    return found;
+}
+
+TEST(AnalysisGenericTypes, TheFailureOfACatchIsCheckedOnceTheUseHasSolvedIt) {
+    using Row = std::pair<std::string_view, std::vector<Found>>;
+
+    const std::vector<Row> rows{
+        // The failure is fixed by the arguments or the signature: as with a concrete failure.
+        {"opts(.some(rs() catch |e| x), mk(x))", {}},
+        {"opts(.some(rt() catch |e| e.code), mk(x))", {}},
+        {"opts(.some(rt() catch |e| e.zzz), mk(x))", {{"NX0301", 1}}},
+        {"opts(.some(rf(E.a) catch |e| x), mk(x))", {}},
+        {"opts(.some(rf(Box { v: x }) catch |e| e.v), mk(x))", {}},
+        {"opts(.some(rf(Box { v: x }) catch |e| e.v + true), mk(x))", {{"NX0404", 1}}},
+        // It shares a parameter with the success, which the arguments of the use fix.
+        {"opts(.some(rh() catch |e| e.v), mk(x))", {}},
+        {"opts(.some(rg() catch |e| e), mk(Box { v: x }))", {}},
+        {"boxes(Box { v: rh() catch |e| e.v }, mk(x))", {}},
+        {"arrs([rh() catch |e| e.v], mk(x))", {}},
+        {"opts(.some(rh2() catch |e| match (e) { .one(v) => v, .none => x }), mk(x))", {}},
+        {"opts(.some(rh() catch |e| { let y = e.v + 1\n    return }), mk(x))", {}},
+        {"opts(.some(rh() catch |e| id(e.v)), mk(x))", {}},
+        {"opts(.some(rh() catch |e| g2()), mk(x))", {}},
+        {"opts(.some(rh() catch |e| (rh() catch |f| f.v)), mk(x))", {}},
+        // The handler is checked against what is solved, with the diagnostics of a concrete catch.
+        {"let w = x\n    opts(.some(rh() catch |e| e.v + true), mk(x))", {{"NX0404", 2}}},
+        {"arrs([rh() catch |e| e.v + true], mk(x))", {{"NX0404", 1}}},
+        {"boxes(Box {\n        v: rh() catch |e| e.v + true }, mk(x))", {{"NX0404", 2}}},
+        {"keep(.some(rh() catch |e| e.v + true), .some(x))", {{"NX0404", 1}}},
+        {"opts(.some(rg() catch |e| e.v + true), mk(Box { v: x }))", {{"NX0404", 1}}},
+        {"opts(.some(rh4() catch |e| e[0] + true), mk(x))", {{"NX0404", 1}}},
+        {"let w = x\n    let u = w\n    opts(.some(rh() catch |e| e.zzz), mk(x))", {{"NX0301", 3}}},
+        {"opts(.some(rh() catch |e| id(e.v + true)), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rh() catch |e| (rh() catch |f| f.v + true)), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rh() catch |e| b), mk(x))", {{"NX0401", 1}}},
+        // What the handler fixes by itself is not lost, and is reported once if it is wrong.
+        {"opts(.some(rh() catch |e| x + true), mk(x))", {{"NX0404", 1}}},
+        {"let w = x\n    opts(.some(rh() catch |e| x + true), mk(x))", {{"NX0404", 2}}},
+        // Two wrong catches in one list are each reported once, in source order.
+        {"keep3(.some(rh() catch |e| e.v + true),\n        .some(rh() catch |e| e.v + true), x)",
+         {{"NX0404", 1}, {"NX0404", 2}}},
+        {"opts(.some(rh() catch |e| e.v + true), mk(x))\n    opts(.some(rh() catch |e| x + true), "
+         "mk(x))",
+         {{"NX0404", 1}, {"NX0404", 2}}},
+        {"keep3(.some(rh() catch |e| x + true),\n        .some(rh() catch |e| e.v + true), x)",
+         {{"NX0404", 1}, {"NX0404", 2}}},
+        // What an inner catch has to fix is not reported while the name of the outer one has no
+        // type, and is fixed once it has.
+        {"opts(.some(rh() catch |e| e.v + (rh() catch 1)), mk(x))", {}},
+        {"opts(.some(rh() catch |e| e.v + (rh() catch |f| f.v)), mk(x))", {}},
+        {"opts(.some(id(rh() catch |f| f.v)), mk(x))", {}},
+        {"opts(.some(rh() catch |e| e.v + (rh() catch |f| f.v + true)), mk(x))", {{"NX0404", 1}}},
+        {"opts(.some(rb() catch |e| e.v + (rb() catch 1)), mk(x))", {{"NX0405", 1}}},
+        // What the handler reports once is reported once, as is what it reports where the failure
+        // stays unsolved, which is kept from the first time it was typed.
+        {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return }), mk(x))",
+         {{"NX0601", 1}}},
+        {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return 1 }), mk(x))",
+         {{"NX0601", 1}, {"NX0504", 2}}},
+        {"opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n    let z: u8 = true\n"
+         "    return 1 }), mk(x))",
+         {{"NX0601", 1}, {"NX0401", 2}, {"NX0504", 3}}},
+        {"opts(.some(rh() catch |e| { let z: u8 = true\n    let w: Cap<u8> = Cap { v: x }\n"
+         "    return 1 }), mk(x))",
+         {{"NX0401", 1}, {"NX0601", 2}, {"NX0504", 3}}},
+        {"let q = x\n    opts(.some(rh() catch |e| { let w: Cap<u8> = Cap { v: x }\n"
+         "    let z: u8 = true\n    return 1 }), mk(x))",
+         {{"NX0601", 2}, {"NX0401", 3}, {"NX0504", 4}}},
+        {"opts(.some(rr() catch |e| { let w: Cap<u8> = Cap { v: x }\n    return }), mk(x))",
+         {{"NX0405", 1}, {"NX0601", 1}}},
+        {"opts(.some(rh2() catch |e| (rs() catch |e| e.zzz)), mk(x))", {{"NX0301", 1}}},
+        // Nothing fixes the failure: the use is reported, and the name says nothing more.
+        {"opts(.some(rr() catch |e| 1), mk(x))", {{"NX0405", 1}}},
+        {"opts(.some(rr() catch |e| e.code), mk(x))", {{"NX0405", 1}}},
+        {"opts(.some(rb() catch |e| e.v), mk(x))", {{"NX0405", 1}}},
+        {"opts(.some(rb() catch |e| e.extra()), mk(x))", {{"NX0405", 1}}},
+        {"some(.some(rr() catch |e| (match (e) { .code => 1, _ => 2 })))", {{"NX0405", 1}}},
+        {"opts(.some(rr() catch |e| 1), mk(x))\n    opts(.some(.none), mk(x))",
+         {{"NX0405", 1}, {"NX0405", 2}}},
+        {"let z = rh() catch |e| e.v\n    opts(.some(z), mk(x))", {{"NX0405", 1}}},
+    };
+    for (const auto& [statements, expected] : rows) {
+        SCOPED_TRACE(statements);
+        std::vector<Reported> want;
+        want.reserve(expected.size());
+        for (const Found& each : expected) {
+            want.push_back(
+                Reported{.code = std::string{each.first}, .module = "main", .line = each.second});
+        }
+        EXPECT_EQ(solved_reports(statements), want);
+    }
+}
+
+// The net under the rest: a type that is left open at the end of a use with no report is reported.
 TEST(AnalysisGenericTypes, WhatIsStillOpenAtTheEndOfAUseIsReported) {
     for (const std::string_view statements :
          {"some(.some([..1][0]))", "opts(.some([..1 + 2][0]), mk(x))",
@@ -812,7 +926,6 @@ TEST(AnalysisGenericTypes, APartThatOneValueLeavesOpenIsSolvedByAnother) {
         const Typed typed =
             solved(std::format("fn h(x: u8) throws(E) {{\n    {}\n}}\n", statements));
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        analysis_fixture::expect_closed(typed);
     }
     EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nwant(r)"),
               std::vector<std::string>{"NX0401"});
@@ -822,7 +935,7 @@ TEST(AnalysisGenericTypes, APartThatOneValueLeavesOpenIsSolvedByAnother) {
               std::vector<std::string>{"NX0405"});
 }
 
-TEST(AnalysisGenericTypes, NoRecordedTableHoldsHandedOffForASolvedUse) {
+TEST(AnalysisGenericTypes, NoRecordedTableHoldsAPlaceholderForASolvedUse) {
     for (const std::string_view statements :
          {"opts(none_of(), mk(x))", "opts((none_of()), mk(x))",
           "opts(match o { .some(v) => none_of(), .none => .none }, mk(x))",
@@ -836,11 +949,9 @@ TEST(AnalysisGenericTypes, NoRecordedTableHoldsHandedOffForASolvedUse) {
         const Typed typed =
             solved(std::format("fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", statements));
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        analysis_fixture::expect_closed(typed);
     }
     const Typed typed = solved("fn h(x: u8) throws(E) {\n    opts(low()?, mk(x))\n}\n");
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    analysis_fixture::expect_closed(typed);
 }
 
 // The view that an argument forms stays recorded when its values take their types afterwards.
@@ -859,18 +970,6 @@ TEST(AnalysisGenericTypes, AFilledViewArgumentKeepsItsConversion) {
             }
         }
         EXPECT_EQ(views, std::vector<std::string>{"View<Option<u8>>"});
-    }
-}
-
-// A value that is handed off as it is typed, such as a member of a type parameter, fixes nothing
-// for any use, however deep it is in the argument.
-TEST(AnalysisGenericTypes, AValueThatIsHandedOffInsideAnArgumentIsNotReported) {
-    for (const std::string_view statements :
-         {"some(.some(u.zzz))", "keep(.some(u.zzz), .none)", "keep(.none, .some(u.zzz))",
-          "some(Option.some(.some(u.zzz)))"}) {
-        SCOPED_TRACE(statements);
-        const Typed typed = solved(std::format("fn h<U>(u: U) {{\n    {}\n}}\n", statements));
-        EXPECT_EQ(reported(typed), std::vector<Reported>{});
     }
 }
 
@@ -896,7 +995,6 @@ TEST(AnalysisGenericTypes, NoRecordedTypeHoldsHandedOff) {
                          .text = std::format("{}fn f(x: u8, o: Option<u8>) {{\n    {}\n}}\n", kPick,
                                              statements)}});
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        analysis_fixture::expect_closed(typed);
     }
 }
 
@@ -920,7 +1018,6 @@ TEST(AnalysisGenericTypes, ALengthThroughAGenericFieldIsEvaluated) {
     EXPECT_EQ(reported(wrong), (std::vector<Reported>{{"NX0401", "main", 4}}));
     const Typed right = with_open_n("fn f(a: [u8; open.n]) {\n    let b: [u8; 2] = a\n}\n");
     EXPECT_EQ(reported(right), std::vector<Reported>{});
-    analysis_fixture::expect_closed(right);
 }
 
 TEST(AnalysisGenericTypes, AnAssertThroughAGenericFieldIsEvaluated) {
@@ -928,21 +1025,17 @@ TEST(AnalysisGenericTypes, AnAssertThroughAGenericFieldIsEvaluated) {
     EXPECT_EQ(reported(wrong), (std::vector<Reported>{{"NX0703", "main", 3}}));
     const Typed right = with_open_n("comptime assert(open.n == 2)\n");
     EXPECT_EQ(reported(right), std::vector<Reported>{});
-    analysis_fixture::expect_closed(right);
 }
 
-// What does not depend on the length is checked where the length is not known too: a length that
-// reads what nothing fixes has no value and makes no handoff, and the array is of no known type.
-TEST(AnalysisGenericTypes, ALengthThatReadsWhatNothingFixesIsNotHandedOff) {
+// A length that reads what nothing fixes is NX0405 where the value is made, has no value and no
+// open length, and the array is of no known type.
+TEST(AnalysisGenericTypes, ALengthThatReadsWhatNothingFixesHasNoValue) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "enum Gap<T> { g, held(T) }\n"
                                              "const b = Gap.g.value\n"
                                              "fn f(a: [u8; b.value]) {}\n"
                                              "comptime assert(b.value == 4)\n"}});
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        EXPECT_NE(handoff.reason, nex::analysis::HandoffReason::unevaluated_constant);
-    }
+    EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0405", "main", 2}}));
     for (const std::string& record : analysis_fixture::open_records(typed)) {
         EXPECT_FALSE(record.contains("open length")) << record;
     }

@@ -17,7 +17,6 @@
 #include <optional>
 #include <span>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -47,7 +46,6 @@ struct Merged {
 // The merges made with one combine, by the two arrays in their order.
 using MergeMemo = FlatMap<2, Merged>;  // by the numbers of the two
 
-// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::unordered_set allocates on move
 class PersistentArrays {
 public:
     // One node of an array: elements at height 0, the numbers of its children above it.
@@ -110,26 +108,12 @@ public:
     [[nodiscard]] ArrayRef restrict(ArrayRef array, ArrayRef mask);
 
 private:
-    // The set holds the numbers of the nodes, each of which it reads where they are stored.
-    class Hash {
-    public:
-        explicit Hash(const std::vector<Node>& nodes) noexcept : nodes_{&nodes} {}
-
-        [[nodiscard]] std::size_t operator()(std::uint32_t at) const noexcept;
-
-    private:
-        const std::vector<Node>* nodes_;
-    };
-
-    class Equal {
-    public:
-        explicit Equal(const std::vector<Node>& nodes) noexcept : nodes_{&nodes} {}
-
-        [[nodiscard]] bool operator()(std::uint32_t one, std::uint32_t other) const noexcept;
-
-    private:
-        const std::vector<Node>* nodes_;
-    };
+    // The hash of a node, from what it holds.
+    [[nodiscard]] static std::size_t hash_of(const Node& node) noexcept;
+    // The slot of the table that holds a node equal to this one, or else the free one where it
+    // goes. The slots are a power of two in number, and not all taken.
+    [[nodiscard]] std::size_t slot_of(const Node& node) const noexcept;
+    void grow_table();
 
     // The parts of a merge that is under way, at most one for each height.
     struct Merging {
@@ -166,9 +150,12 @@ private:
     template <class Combine>
     void combine_elements(Merging& frame, std::size_t count, Combine& combine) const;
 
-    // Held apart, so that moving the store moves no node that the set reads.
+    // Held apart, so that moving the store moves no node that the table reads.
     std::unique_ptr<std::vector<Node>> nodes_;
-    std::unordered_set<std::uint32_t, Hash, Equal> interned_;
+    // The interned nodes: the number of a node plus 1 in the slot that its hash probes to, or 0
+    // where free. An open table of numbers holds a node for little more than the node, where a set
+    // of them holds each in a node of its own (a table of many instances has millions of them).
+    std::vector<std::uint32_t> table_;
     FlatMap<2, ArrayRef> filled_;      // by size and element
     FlatMap<2, ArrayRef> restricted_;  // by array and mask
 };

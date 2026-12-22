@@ -83,6 +83,8 @@ TypeRef TypeTable::intern(TypeData data) {
                          data.kind == TypeKind::untyped_float ||
                          literal_lists_[data.arguments.index] != 0;
     literal_types_.push_back(static_cast<std::uint8_t>(literal));
+    const bool erroneous = data.kind == TypeKind::error || error_lists_[data.arguments.index] != 0;
+    error_types_.push_back(static_cast<std::uint8_t>(erroneous));
     return next;
 }
 
@@ -134,6 +136,10 @@ void TypeTable::note_lists() {
             return types ? literal_types_[item] != 0 : literal_lists_[item] != 0;
         });
         literal_lists_.push_back(static_cast<std::uint8_t>(literal));
+        const bool erroneous = std::ranges::any_of(items, [this, types](std::uint32_t item) {
+            return types ? error_types_[item] != 0 : error_lists_[item] != 0;
+        });
+        error_lists_.push_back(static_cast<std::uint8_t>(erroneous));
     }
 }
 
@@ -208,7 +214,7 @@ bool TypeTable::compatible(TypeRef left, TypeRef right) {
         if (detail::is_unknown(first.kind) || detail::is_unknown(second.kind)) {
             return true;
         }
-        // A length that is left to slice 6 may be any.
+        // An open length may be any.
         const bool open = first.open_length || second.open_length;
         return first.kind == second.kind && first.symbol == second.symbol &&
                (open || first.length == second.length) && arity(one) == arity(other) &&
@@ -362,32 +368,51 @@ TypeRef TypeTable::join(TypeRef type, TypeRef known, Takes takes) {
     return lengthened(type, known, takes).value_or(type);
 }
 
-std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) const {
-    // The types of a list node that are left to spell, from one item on.
-    struct Rest {
-        ListRef list;
-        std::size_t at{};
-    };
+namespace {
 
+// The types of a list node that are left to spell, from one item on.
+struct SpellRest {
+    ListRef list;
+    std::size_t at{};
+};
+
+// A type to spell, text to add, or what is left of a list.
+using SpellWork = std::variant<TypeRef, std::string, SpellRest>;
+
+// The name of a struct or enum, after the path of its module where it is qualified; of any other
+// type, its kind's name.
+[[nodiscard]] std::string spelled_name(const names::Resolution& resolution, const TypeData& data,
+                                       bool qualified) {
+    if (!data.symbol) {
+        return std::string{kind_name(data.kind)};
+    }
+    const names::Symbol& named = names::symbol(resolution, *data.symbol);
+    if (!qualified || !named.module) {
+        return named.name;
+    }
+    return std::format("{}.{}", resolution.modules[named.module->index].path, named.name);
+}
+
+// What the work spells, cut at kMaxSpelledLength. What is pushed last is taken first, so the parts
+// of a type are pushed from the end. A list is read a node at a time, so that the types that a cut
+// text does not reach cost nothing.
+[[nodiscard]] std::string spell_work(const TypeTable& types, std::vector<SpellWork> work,
+                                     const names::Resolution& resolution, bool qualified) {
     std::string spelled;
-    // A type to spell, text to add, or what is left of a list. What is pushed last is taken first,
-    // so the parts of a type are pushed from the end. A list is read a node at a time, so that the
-    // types that a cut text does not reach cost nothing.
-    std::vector<std::variant<TypeRef, std::string, Rest>> work{type};
     while (!work.empty() && spelled.size() <= kMaxSpelledLength) {
-        const std::variant<TypeRef, std::string, Rest> next = std::move(work.back());
+        const SpellWork next = std::move(work.back());
         work.pop_back();
         if (const auto* text = std::get_if<std::string>(&next)) {
             spelled += *text;
             continue;
         }
-        if (const auto* rest = std::get_if<Rest>(&next)) {
-            const ListNode node = list_node(rest->list);
+        if (const auto* rest = std::get_if<SpellRest>(&next)) {
+            const ListNode node = types.list_node(rest->list);
             if (rest->at + 1 < node.count) {
-                work.emplace_back(Rest{.list = rest->list, .at = rest->at + 1});
+                work.emplace_back(SpellRest{.list = rest->list, .at = rest->at + 1});
             }
             if (node.height > 0) {
-                work.emplace_back(Rest{.list = child_at(node, rest->at)});
+                work.emplace_back(SpellRest{.list = child_at(node, rest->at)});
                 continue;
             }
             if (!spelled.ends_with('<')) {
@@ -397,25 +422,22 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
             continue;
         }
         const TypeRef at = *std::get_if<TypeRef>(&next);
-        const TypeData& data = get(at);
+        const TypeData& data = types.get(at);
         if (data.kind == TypeKind::array) {
             // The closing part first, then the element.
             work.emplace_back(data.length ? std::format("; {}]", *data.length)
                                           : std::string{"; _]"});
-            work.emplace_back(argument(at, 0));
+            work.emplace_back(types.argument(at, 0));
             spelled += '[';
             continue;
         }
-        const std::string_view name =
-            data.symbol ? std::string_view{names::symbol(resolution, *data.symbol).name}
-                        : kind_name(data.kind);
-        spelled += name;
+        spelled += spelled_name(resolution, data, qualified);
         if (data.arguments == ListRef{}) {
             continue;
         }
         spelled += '<';
         work.emplace_back(std::string{">"});
-        work.emplace_back(Rest{.list = data.arguments});
+        work.emplace_back(SpellRest{.list = data.arguments});
     }
     if (spelled.size() > kMaxSpelledLength) {
         constexpr std::string_view kCut{"..."};
@@ -423,6 +445,25 @@ std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution) 
         spelled += kCut;
     }
     return spelled;
+}
+
+}  // namespace
+
+std::string TypeTable::spell(TypeRef type, const names::Resolution& resolution,
+                             bool qualified) const {
+    return spell_work(*this, std::vector<SpellWork>{type}, resolution, qualified);
+}
+
+std::string TypeTable::spell_arguments(ListRef list, const names::Resolution& resolution,
+                                       bool qualified) const {
+    if (list == ListRef{}) {
+        return {};
+    }
+    std::vector<SpellWork> work;
+    work.emplace_back(std::string{">"});
+    work.emplace_back(SpellRest{.list = list});
+    work.emplace_back(std::string{"<"});
+    return spell_work(*this, std::move(work), resolution, qualified);
 }
 
 namespace detail {

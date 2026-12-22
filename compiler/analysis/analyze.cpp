@@ -1,6 +1,7 @@
 // The stages of the checker, in order.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/conditions.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
@@ -29,6 +30,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
             return walker.array_length(module, length, placement);
         };
         context.resolve_units = [&walker] { walker.resolve_lengths(); };
+        context.copyable = [&walker](TypeRef type) { return walker.copyable(type); };
         detail::declare_types(context);
         // Plan decision D6: after a diagnostic at a signature place, no body, module constant or
         // comptime assert is checked.
@@ -41,6 +43,8 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
         }
         if (!context.result.signatures_rejected) {
             walker.check_bodies();
+            detail::solve_conditions(context);
+            walker.list_instances();
         }
         // No length that has no value goes unsaid.
         if (context.failed_length && context.reports.empty()) {

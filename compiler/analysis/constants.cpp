@@ -176,7 +176,7 @@ bool Evaluator::run(const Frame& root) {
     return false;
 }
 
-// A value that is left to slice 6 stops the evaluation, but what is no constant form is one all the
+// A value that has no type stops the evaluation, but what is no constant form is one all the
 // same, wherever it stands: in what was asked for and in each initializer on the way to the value,
 // the innermost first. not_constant says it at the constant that the initializer stands in, so once
 // for each of those, which also keeps its search down the frames to what has not been passed.
@@ -350,8 +350,7 @@ bool Evaluator::fits(ValueId value, TypeRef type) {
     return all;
 }
 
-// What is not a constant is said from the form of the node; what has no type is reported already,
-// or handed off.
+// What is not a constant is said from the form of the node; what has no type is reported already.
 void Evaluator::step(const Frame& frame) {
     const ExprData& data = syntax(frame.module).expr(frame.expr).data;
     if (std::holds_alternative<Match>(data) || std::holds_alternative<CatchExpr>(data) ||
@@ -513,15 +512,14 @@ void Evaluator::short_circuit(const Frame& frame, const Binary& node) {
     }
 }
 
-// NX0701 where the expression is no constant form. What has no type is reported already, or
-// handed off.
+// NX0701 where the expression is no constant form. What has no type is reported already.
 void Evaluator::check_form(names::ModuleId module, ExprId root) {
     std::vector<ExprId> stack{root};
     while (!stack.empty()) {
         const ExprId expr = stack.back();
         stack.pop_back();
         if (!is_constant_form(module, expr, stack)) {
-            left_open_ = false;  // said here, so nothing is handed off for it
+            left_open_ = false;  // said here, so it is not left open as well
             not_constant();
             return;
         }

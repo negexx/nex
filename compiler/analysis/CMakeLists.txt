@@ -8,7 +8,10 @@ add_library(nex_analysis STATIC
     arrays.cpp
     calls.cpp
     components.cpp
+    conditions.cpp
+    conformance.cpp
     constants.cpp
+    constraints.cpp
     context.cpp
     declarations.cpp
     exhaustiveness.cpp
@@ -26,6 +29,7 @@ add_library(nex_analysis STATIC
     flow/verify.cpp
     generics.cpp
     handling.cpp
+    instances.cpp
     integer.cpp
     literals.cpp
     needs.cpp

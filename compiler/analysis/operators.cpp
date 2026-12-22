@@ -2,6 +2,7 @@
 // what a condition takes (spec, Conversions and operators, R3).
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/literals.hpp"
 #include "analysis/walker.hpp"
@@ -107,10 +108,6 @@ TypeRef Walker::negated_type(ExprId operand, Span at) {
     if (kind == TypeKind::error || kind == TypeKind::handed_off || is_signed_number(kind)) {
         return type;
     }
-    if (kind == TypeKind::generic_param) {
-        hand_off(at, HandoffReason::generic_operation);
-        return of(TypeKind::handed_off);
-    }
     report(kBadOperand, at, std::format("`-` does not apply to `{}`", spell(type)));
     return of(TypeKind::error);
 }
@@ -184,7 +181,8 @@ TypeRef Walker::literal_default(Source source, bool wide) {
 }
 
 // An operand out of what the operator takes is NX0404, and two different types NX0401, both at the
-// operator. An operand that is a generic parameter is left to slice 6.
+// operator. A type parameter takes the four order comparisons where it declares Ordered, and
+// nothing else (G2).
 TypeRef Walker::check_operands(const Operation& operation) {
     const TypeRef left = type_of(operation.lhs);
     const TypeRef right = type_of(operation.rhs);
@@ -197,14 +195,13 @@ TypeRef Walker::check_operands(const Operation& operation) {
     if (either(TypeKind::handed_off)) {
         return of(TypeKind::handed_off);
     }
-    if (either(TypeKind::generic_param)) {
-        hand_off(operation.at, HandoffReason::generic_operation);
-        return of(TypeKind::handed_off);
-    }
     const bool equality = operation.op == BinaryOp::equal || operation.op == BinaryOp::not_equal;
-    const auto takes = [this, equality](TypeRef type) {
+    const bool order = operation.op == BinaryOp::less || operation.op == BinaryOp::less_equal ||
+                       operation.op == BinaryOp::greater || operation.op == BinaryOp::greater_equal;
+    const auto takes = [this, equality, order](TypeRef type) {
         const TypeKind kind = kind_of(type);
-        return is_number(kind) || (equality && kind == TypeKind::boolean);
+        return is_number(kind) || (equality && kind == TypeKind::boolean) ||
+               (order && orders(type));
     };
     if (takes(left) && left == right) {
         return left;
@@ -239,10 +236,7 @@ void Walker::fill_operator(const Filling& part, std::vector<Filling>& parts) {
     if (const auto* binary = std::get_if<Binary>(&data);
         binary != nullptr && is_arithmetic(binary->op)) {
         TypeRef operand = part.target;
-        if (kind == TypeKind::generic_param) {
-            hand_off(at, HandoffReason::generic_operation);
-            operand = of(TypeKind::error);
-        } else if (!unsolved && !is_number(kind)) {
+        if (!unsolved && !is_number(kind)) {
             const Span token = operator_span(binary->lhs, binary->rhs, token_of(binary->op));
             report(kBadOperand, token,
                    std::format("`{}` does not apply to `{}`", spelling(context_, token),
@@ -254,10 +248,7 @@ void Walker::fill_operator(const Filling& part, std::vector<Filling>& parts) {
     } else if (const auto* unary = std::get_if<Unary>(&data);
                unary != nullptr && unary->op == UnaryOp::negate) {
         TypeRef operand = part.target;
-        if (kind == TypeKind::generic_param) {
-            hand_off(at, HandoffReason::generic_operation);
-            operand = of(TypeKind::error);
-        } else if (!unsolved && !is_signed_number(kind)) {
+        if (!unsolved && !is_signed_number(kind)) {
             report(kBadOperand, at, std::format("`-` does not apply to `{}`", spell(part.target)));
             operand = of(TypeKind::error);
         }
@@ -277,12 +268,16 @@ Span Walker::operator_span(ExprId lhs, ExprId rhs, TokenKind token) const {
 void Walker::require_condition(ExprId expr) {
     const TypeRef type = type_of(expr);
     const TypeKind kind = kind_of(type);
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(expr), HandoffReason::generic_operation);
-    } else if (kind != TypeKind::boolean && kind != TypeKind::error &&
-               kind != TypeKind::handed_off) {
+    if (kind != TypeKind::boolean && kind != TypeKind::error && kind != TypeKind::handed_off) {
         report(kBadOperand, span_of(expr), std::format("expected `bool`, found `{}`", spell(type)));
     }
+}
+
+bool Walker::orders(TypeRef type) {
+    Context& context = context_;
+    const TypeData& data = data_of(type);
+    return data.kind == TypeKind::generic_param && data.symbol &&
+           constraints_of(context, *data.symbol).ordered;
 }
 
 }  // namespace nex::analysis::detail

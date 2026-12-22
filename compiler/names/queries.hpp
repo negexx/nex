@@ -63,6 +63,12 @@ public:
     [[nodiscard]] bool generic_impl_supplies(SymbolId type, std::string_view name) const;
     // Any built-in type, hidden ones included.
     [[nodiscard]] std::optional<SymbolId> builtin(std::string_view name) const;
+    // The constraints written on a generic parameter, in order: each an interface or a built-in
+    // constraint (Copy, Ordered). A path that resolved to neither is left out.
+    [[nodiscard]] std::vector<SymbolId> constraints_of(SymbolId generic_param) const;
+    // The method signatures of an interface, in the order written. A signature that repeats the
+    // name of an earlier one is not resolved, and is left out.
+    [[nodiscard]] std::vector<SymbolId> interface_methods(SymbolId interface) const;
 
 private:
     std::reference_wrapper<const SourceMap> map_;

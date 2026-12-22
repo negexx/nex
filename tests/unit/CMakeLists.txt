@@ -69,10 +69,20 @@ gtest_discover_tests(analysis_expressions_test TEST_FILTER "-${nex_slow_expressi
 nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 # The arrays that hold type arguments, and the lists of a TypeTable that are made of them.
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
-# Generic calls and the handoffs to slice 6 (slice 5, task 7).
+# Generic calls: what their arguments fix, and what nothing fixes (slice 5, task 7).
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 # The recorded type arguments of generic uses (slice 6, task 2).
 nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cpp)
+# Declared conformances (slice 6, task 10).
+nex_add_analysis_test(analysis_conformance_test analysis_conformance_test.cpp)
+# Constraint names, the signatures of interfaces and NX0604 (slice 6, task 9).
+nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
+# What a generic body may do with a type parameter (slice 6, task 12).
+nex_add_analysis_test(analysis_generic_bodies_test analysis_generic_bodies_test.cpp)
+# A Result as a type argument, through the conditions of the parameters (slice 6, task 13).
+nex_add_analysis_test(analysis_generic_results_test analysis_generic_results_test.cpp)
+# The instances that a package reaches and their listing (slice 6, task 14).
+nex_add_analysis_test(analysis_instances_test analysis_instances_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).

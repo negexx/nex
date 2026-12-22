@@ -1,0 +1,23 @@
+//! expect: ok
+//! covers: rule.interface-conformance
+// Reference: Conformance (a type that declares an interface satisfies the constraint).
+
+interface Sized {
+    fn size() -> u32
+}
+
+struct Chunk: Sized {
+    n: u32,
+
+    fn size() -> u32 {
+        return n
+    }
+}
+
+fn size_of<T: Sized>(x: T) -> u32 {
+    return x.size()
+}
+
+fn chunk_size(c: Chunk) -> u32 {
+    return size_of(c)
+}

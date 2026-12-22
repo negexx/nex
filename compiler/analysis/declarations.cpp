@@ -7,6 +7,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/needs.hpp"
@@ -144,7 +145,7 @@ using names::SymbolKind;
 
 // The length of an array type: that of an integer literal, in parentheses or not, or the value of
 // another constant expression. Where there is none, the kind of the type of the array: error where
-// it is reported or depends on something that is, handed_off where what it reads is handed off.
+// it is reported or depends on something that is, handed_off where what it reads has no type.
 [[nodiscard]] std::expected<std::uint64_t, TypeKind>
 array_length(Context& context, ModuleId module, ExprId length, Placement placement) {
     const SyntaxTree& syntax = tree(context, module);
@@ -381,13 +382,15 @@ struct Nominal {
 // A function or a method with a body. self is the type of its receiver, if it has one, and owner
 // the struct whose body declares it.
 void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self,
-                      std::optional<SymbolId> owner = std::nullopt) {
+                      std::optional<SymbolId> owner = std::nullopt,
+                      Receiver receiver = Receiver::none) {
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
         return;  // a duplicate method, which is not resolved
     }
     FnTypes types = signature_types(context, module, tree(context, module).fn(fn).signature);
     types.owner = owner;
+    types.receiver = receiver;
     for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
         set_type(context, signature->params[index], types.params[index]);
         context.result.modules[module.index].bindings.insert_or_assign(
@@ -445,7 +448,7 @@ void declare_struct(Context& context, ModuleId module, StructId id,
             nominal.members.push_back(
                 Held{.type = type, .at = syntax.span(syntax.type(field->type).span)});
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
-            declare_function(context, module, method->fn, self, *symbol);
+            declare_function(context, module, method->fn, self, *symbol, method->receiver);
         }
     }
     nominals.push_back(std::move(nominal));
@@ -478,18 +481,30 @@ void declare_enum(Context& context, ModuleId module, EnumId id, std::vector<Nomi
     nominals.push_back(std::move(nominal));
 }
 
-// The signatures of an interface have no body and are not checked further, but their types are.
+// The signatures of an interface have no body and are not checked further, but their types are, and
+// are kept for the methods that names resolved.
 void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     const SyntaxTree& syntax = tree(context, module);
+    const std::optional<SymbolId> symbol =
+        context.queries.declared(module, SymbolKind::interface, id);
+    const std::vector<SymbolId> methods =
+        symbol ? context.queries.interface_methods(*symbol) : std::vector<SymbolId>{};
+    std::size_t next = 0;  // the methods are in the order of the signatures
     for (const SigId sig : syntax.list(syntax.interface_decl(id).sigs)) {
-        static_cast<void>(signature_types(context, module, syntax.sig(sig).data.signature));
+        FnTypes types = signature_types(context, module, syntax.sig(sig).data.signature);
+        types.receiver = syntax.sig(sig).data.receiver;
+        const std::optional<SymbolId> own =
+            context.queries.declared(module, SymbolKind::method, sig);
+        if (own && next < methods.size() && methods[next] == *own) {
+            ++next;
+            context.declared.interface_methods.insert_or_assign(*own, std::move(types));
+        }
     }
 }
 
-// Whether names holds the methods of an impl for this target apart from the members of its type:
-// it has type arguments or is an array, and is known. The target of an impl that names the
-// parameters of its type is not an exact one.
-[[nodiscard]] bool is_exact_target(const TypeTable& types, TypeRef target) {
+}  // namespace
+
+bool is_exact_target(const TypeTable& types, TypeRef target) {
     if (types.mentions_generic(target) || types.has_handed_off(target) ||
         types.has_open_length(target)) {
         return false;
@@ -497,6 +512,8 @@ void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     const TypeKind kind = types.get(target).kind;
     return kind == TypeKind::array || (kind != TypeKind::error && types.arity(target) != 0);
 }
+
+namespace {
 
 // A method of an impl for an exact type (S6): it is found by that type and its name, unless it
 // takes the name of another member of the type, which is NX0303 at its name. Of two impls the later
@@ -531,7 +548,7 @@ void declare_impl(Context& context, ModuleId module, ImplId id, bool last_pass) 
     const bool exact = is_exact_target(context.result.types, target);
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-            declare_function(context, module, method->fn, target);
+            declare_function(context, module, method->fn, target, std::nullopt, method->receiver);
             if (exact) {
                 declare_exact_method(context, module, target, method->fn, last_pass);
             }
@@ -789,6 +806,83 @@ void report_containment(Context& context, std::span<const Nominal> nominals) {
     }
 }
 
+// The structs and enums that hold a view in a field or a payload, or a type that holds one or
+// names a struct or enum that does. The nodes of the graph are the declarations and the types that
+// they hold, and a node holds what the nodes that it leads to hold, so a type is looked at once
+// however many declarations hold it.
+std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal> nominals) {
+    const TypeTable& types = context.result.types;
+    std::map<SymbolId, std::uint32_t> declaration_nodes;
+    std::vector<std::vector<std::uint32_t>> holders;  // by node: the nodes that hold it
+    std::vector<bool> direct;
+    std::map<TypeRef, std::uint32_t> type_nodes;
+    std::vector<std::pair<TypeRef, std::uint32_t>> pending;
+    const auto add_node = [&holders, &direct] {
+        holders.emplace_back();
+        direct.push_back(false);
+        return static_cast<std::uint32_t>(holders.size() - 1);
+    };
+    for (const Nominal& nominal : nominals) {
+        declaration_nodes.emplace(nominal.symbol, add_node());
+    }
+    const auto node_of = [&](TypeRef type) {
+        const auto [at, added] = type_nodes.try_emplace(type, 0);
+        if (added) {
+            at->second = add_node();
+            pending.emplace_back(type, at->second);
+        }
+        return at->second;
+    };
+    for (const Nominal& nominal : nominals) {
+        for (const Held& member : nominal.members) {
+            holders[node_of(member.type)].push_back(declaration_nodes.at(nominal.symbol));
+        }
+    }
+    while (!pending.empty()) {
+        const auto [type, node] = pending.back();
+        pending.pop_back();
+        const TypeData& data = types.get(type);
+        direct[node] = data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
+                       data.kind == TypeKind::str;
+        if (const auto named =
+                data.symbol ? declaration_nodes.find(*data.symbol) : declaration_nodes.end();
+            named != declaration_nodes.end()) {
+            holders[named->second].push_back(node);
+        }
+        for (const TypeRef part : types.arguments(type)) {
+            holders[node_of(part)].push_back(node);
+        }
+    }
+    // Everything that leads to a view holds one.
+    std::vector<bool> holds(holders.size());
+    std::vector<std::uint32_t> reached;
+    const auto reach = [&holds, &reached](std::uint32_t node) {
+        if (!holds[node]) {
+            holds[node] = true;
+            reached.push_back(node);
+        }
+    };
+    for (std::uint32_t node = 0; node < holders.size(); ++node) {
+        if (direct[node]) {
+            reach(node);
+        }
+    }
+    while (!reached.empty()) {
+        const std::uint32_t node = reached.back();
+        reached.pop_back();
+        for (const std::uint32_t holder : holders[node]) {
+            reach(holder);
+        }
+    }
+    std::set<SymbolId> found;
+    for (const auto& [symbol, node] : declaration_nodes) {
+        if (holds[node]) {
+            found.insert(symbol);
+        }
+    }
+    return found;
+}
+
 }  // namespace
 
 TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placement placement) {
@@ -833,6 +927,9 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
         }
         typed[step.type.index] = result;
         record_written(context, module, step.type, result);
+        if (named != nullptr && !syntax.list(named->type_args).empty()) {
+            note_written(context, module, step.type, result, placement);
+        }
         context.written.types.emplace_back(module, step.type);
     }
     return typed[type.index].value_or(context.result.types.of(TypeKind::error));
@@ -926,6 +1023,10 @@ void declare_types(Context& context) {
             names::symbol(context.resolution, nominal.symbol).name_span.value_or(Span{}).begin};
     });
     report_containment(context, nominals);
+    context.declared.view_holders = view_holders(context, nominals);
+    // What a written type needs is known now: the conformances are declared, and the types of the
+    // declarations are typed. A signature that misses a constraint rejects the signatures.
+    check_pending_written(context);
 }
 
 std::optional<SymbolId> type_owner(const Context& context, TypeRef type) {

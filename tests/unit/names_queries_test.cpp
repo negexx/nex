@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -190,4 +191,90 @@ TEST(NamesQueries, AMovedResolutionStillAnswers) {
     const Resolution copy = *moved;
     moved.reset();
     EXPECT_EQ(answers(checked, copy), before);
+}
+
+namespace {
+
+// The names of the symbols, in order.
+[[nodiscard]] std::vector<std::string> names_of(const Checked& checked,
+                                                const std::vector<SymbolId>& symbols) {
+    std::vector<std::string> names;
+    names.reserve(symbols.size());
+    for (const SymbolId each : symbols) {
+        names.push_back(nex::names::symbol(checked.resolution, each).name);
+    }
+    return names;
+}
+
+// An interface of two signatures and a function of two parameters, the first with three
+// constraints.
+constexpr std::string_view kOrdered{"interface I {\n"
+                                    "    fn a()\n"
+                                    "    static fn b()\n"
+                                    "}\n"
+                                    "fn f<T: Ordered + I + Copy, U>(take x: T) {}\n"};
+
+// The symbols of the program above.
+struct OrderedSymbols {
+    SymbolId first;
+    SymbolId second;
+    SymbolId interface;
+};
+
+[[nodiscard]] std::optional<OrderedSymbols> ordered_symbols(const Queries& queries) {
+    constexpr ModuleId kOnly{.index = 0};
+    const auto first = queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 0);
+    const auto second =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 1);
+    const auto interface =
+        queries.declared(kOnly, SymbolKind::interface, nex::InterfaceId{.index = 0});
+    if (!first || !second || !interface) {
+        return std::nullopt;
+    }
+    return OrderedSymbols{.first = *first, .second = *second, .interface = *interface};
+}
+
+}  // namespace
+
+// The constraints of a parameter come in the order written.
+TEST(NamesQueries, ConstraintsAreInWrittenOrder) {
+    const Checked checked = names_fixture::check_one(std::string{kOrdered});
+    EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
+    const Queries queries{checked.map, checked.package, checked.resolution};
+    const auto symbols = ordered_symbols(queries);
+    ASSERT_TRUE(symbols.has_value());
+    EXPECT_EQ(names_of(checked, queries.constraints_of(symbols->first)),
+              (std::vector<std::string>{"Ordered", "I", "Copy"}));
+    EXPECT_EQ(names_of(checked, queries.constraints_of(symbols->second)),
+              std::vector<std::string>{});
+}
+
+// The signatures of an interface come in the order written. Anything else has neither them nor
+// constraints.
+TEST(NamesQueries, InterfaceMethodsAreInWrittenOrder) {
+    const Checked checked = names_fixture::check_one(std::string{kOrdered});
+    const Queries queries{checked.map, checked.package, checked.resolution};
+    const auto symbols = ordered_symbols(queries);
+    ASSERT_TRUE(symbols.has_value());
+    EXPECT_EQ(names_of(checked, queries.interface_methods(symbols->interface)),
+              (std::vector<std::string>{"a", "b"}));
+    EXPECT_TRUE(queries.constraints_of(symbols->interface).empty());
+    EXPECT_TRUE(queries.interface_methods(symbols->first).empty());
+}
+
+TEST(NamesQueries, AConstraintThatIsNoInterfaceIsLeftOut) {
+    const Checked checked = names_fixture::check_one("struct P { x: u8 }\n"
+                                                     "interface I {}\n"
+                                                     "fn f<T: P + I, U: Missing>(take x: T) {}\n");
+    const Queries queries{checked.map, checked.package, checked.resolution};
+    constexpr ModuleId kOnly{.index = 0};
+    const std::optional<SymbolId> first =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 0);
+    const std::optional<SymbolId> second =
+        queries.declared(kOnly, SymbolKind::generic_param, nex::FnId{.index = 0}, 1);
+    ASSERT_TRUE(first && second);
+    const std::vector<SymbolId> found = queries.constraints_of(*first);
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(nex::names::symbol(checked.resolution, found.front()).name, "I");
+    EXPECT_TRUE(queries.constraints_of(*second).empty());  // an unknown name: NX0301
 }

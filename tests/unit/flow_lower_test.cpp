@@ -272,8 +272,8 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                       "}\n"
                                       "struct Box<T> {\n"
                                       "    v: T\n"
-                                      "    fn mine() -> T => v\n"
-                                      "    fn other<U>(b: Box<U>) -> U => b.v\n"
+                                      "    take fn mine() -> T => v\n"
+                                      "    take fn other<U>(take b: Box<U>) -> U => b.v\n"
                                       "}\n");
     constexpr std::string_view kBody{"  local $ret: u8\n"
                                      "b0:\n"
@@ -317,43 +317,54 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                               "  end-scope was\n"
                                               "  jump c1\n");
     EXPECT_EQ(printed(made, "Box.mine"), "fn main.Box.mine\n"
-                                         "  param self: Box<T>\n"
+                                         "  param take self: Box<T>\n"
                                          "  local $ret: T\n"
                                          "b0:\n"
+                                         "  begin self\n"
                                          "  begin %1\n"
                                          "  %1: T = transfer? self.v\n"
                                          "  init $ret = %1\n"
-                                         "  jump c2\n"
+                                         "  jump c3\n"
                                          "c1:\n"
                                          "  return\n"
                                          "c2:\n"
+                                         "  end-scope self\n"
+                                         "  jump c1\n"
+                                         "c3:\n"
                                          "  end-scope %1\n"
-                                         "  jump c1\n");
+                                         "  jump c2\n");
     EXPECT_EQ(printed(made, "Box.other"), "fn main.Box.other\n"
-                                          "  param self: Box<T>\n"
-                                          "  param b: Box<U>\n"
+                                          "  param take self: Box<T>\n"
+                                          "  param take b: Box<U>\n"
                                           "  local $ret: U\n"
                                           "b0:\n"
+                                          "  begin self\n"
+                                          "  begin b\n"
                                           "  begin %1\n"
                                           "  %1: U = transfer? b.v\n"
                                           "  init $ret = %1\n"
-                                          "  jump c2\n"
+                                          "  jump c4\n"
                                           "c1:\n"
                                           "  return\n"
                                           "c2:\n"
+                                          "  end-scope self\n"
+                                          "  jump c1\n"
+                                          "c3:\n"
+                                          "  end-scope b\n"
+                                          "  jump c2\n"
+                                          "c4:\n"
                                           "  end-scope %1\n"
-                                          "  jump c1\n");
+                                          "  jump c3\n");
 }
 
-// A generic member call has no target, so no mode of it is known; a call of an interface signature
-// is known, and its modes and its result are not.
-TEST(FlowLower, OpenCallsAreMarked) {
-    const Lowered made = lowered_main("interface Show {\n"
-                                      "    static fn of(n: u8) -> u8\n"
+// A call through a constraint names the signature of the interface, and its modes and its result
+// are those that the signature says.
+TEST(FlowLower, ACallThroughAConstraintNamesTheSignature) {
+    const Lowered made = lowered_main("interface Frob {\n"
+                                      "    fn frob(n: u8) -> u8\n"
                                       "}\n"
-                                      "fn poke<T>(x: T, n: u8) {\n"
-                                      "    x.frob(n)\n"
-                                      "    _ = Show.of(n)\n"
+                                      "fn poke<T: Frob>(x: T, n: u8) {\n"
+                                      "    _ = x.frob(n)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "poke"), "fn main.poke\n"
                                      "  param x: T\n"
@@ -362,14 +373,8 @@ TEST(FlowLower, OpenCallsAreMarked) {
                                      "  begin %1\n"
                                      "  %1: T = access? x\n"
                                      "  %2: u8 = access? n\n"
-                                     "  begin %3\n"
-                                     "  %3: ? = call? frob(%1, %2)\n"
-                                     "  end-scope %3\n"
+                                     "  %3: u8 = call main.Frob.frob(%1, %2)\n"
                                      "  end-scope %1\n"
-                                     "  %4: u8 = access? n\n"
-                                     "  begin %5\n"
-                                     "  %5: ? = call main.Show.of(%4)\n"
-                                     "  end-scope %5\n"
                                      "  jump c1\n"
                                      "c1:\n"
                                      "  return\n");
@@ -435,21 +440,14 @@ TEST(FlowLower, SpansPointAtTheSource) {
                                                                   "  jump c1 @3:5\n");
 }
 
-// A literal and an open value are printed as they are written, and an instruction is one line: a
-// line break in the source, with the blanks around it, is one space. A string literal holds none.
+// A literal is printed as it is written, and an instruction is one line: a line break in the
+// source, with the blanks around it, is one space. A string literal holds none.
 TEST(FlowLower, SourceTextIsPrintedOnOneLine) {
-    const Lowered made = lowered_main("fn use1(x: u8) {}\n"
-                                      "fn f<T>() {\n"
-                                      "    T.x += use1(\n"
-                                      "        1)\n"
-                                      "}\n"
-                                      "fn g() -> i8 {\n"
+    const Lowered made = lowered_main("fn g() -> i8 {\n"
                                       "    return -(\r\n"
                                       "        1)\n"
                                       "}\n"
                                       "fn h() { print(\"two  spaces\") }\n");
-    const std::string open = printed(made, "f");
-    EXPECT_NE(open.find("  %4: ? = value? use1( 1)\n"), std::string::npos) << open;
     EXPECT_EQ(printed(made, "g"), "fn main.g\n"
                                   "  local $ret: i8\n"
                                   "b0:\n"
@@ -807,7 +805,6 @@ constexpr std::string_view kDeclarations{"enum E { bad }\n"
                                          "fn show(n: u8) {}\n"
                                          "fn keep(take s: Shape) {}\n"
                                          "fn one() {}\n"
-                                         "fn nothing() {}\n"
                                          "struct H {\n"
                                          "    buf: Buffer<u8>\n"
                                          "    r: Result<u8, E>\n"
@@ -826,15 +823,6 @@ constexpr std::array kForms{
     Form{.name = "range converted to a ViewMut",
          .function = "fn f(edit x: Buffer<u8>) { fill({}) }",
          .operand = "x[1..]"},
-    Form{.name = "open value, right operand",
-         .function = "fn f<T>(x: T) { let b = x == {} }",
-         .operand = "nothing()"},
-    Form{.name = "open value, left operand",
-         .function = "fn f<T>(x: T) { let b = {} == x }",
-         .operand = "nothing()"},
-    Form{.name = "open value, condition",
-         .function = "fn f<T>(x: T) { if x == {} { one() } }",
-         .operand = "nothing()"},
     Form{.name = "scrutinee that is a field",
          .function = "fn f(h: H) { match {} { .ok(_) => one(), .err(_) => one() } }",
          .operand = "h.r"},
@@ -993,7 +981,7 @@ TEST(FlowLower, ParenthesesAddNoSpanOfTheirOwn) {
     return text.substr(begin, text.find('\n', at) - begin);
 }
 
-// A read, an array that is viewed and a value that the checker left open come from the expression
+// A read and an array that is viewed come from the expression
 // inside the parentheses, so their spans start at what the parentheses hold. The `?` and the
 // `match` are the parenthesized expression's own results only where it is their operand, so they
 // keep the span of the whole expression, which starts at the parenthesis.
@@ -1004,7 +992,6 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
                                       "}\n"
                                       "fn see(v: View<u8>) {}\n"
                                       "fn one() {}\n"
-                                      "fn nothing() {}\n"
                                       "fn tried(h: H) throws(E) {\n"
                                       "    let y = (h.r)?\n"
                                       "}\n"
@@ -1016,43 +1003,16 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
                                       "}\n"
                                       "fn viewed() {\n"
                                       "    see(([1, 2]))\n"
-                                      "}\n"
-                                      "fn open<T>(x: T) {\n"
-                                      "    let b = x == (nothing())\n"
                                       "}\n");
     const nex::analysis::flow::PrintOptions spans{.spans = true, .work = false};
-    EXPECT_TRUE(line_with(printed(made, "tried", spans), "copy h.r").ends_with("copy h.r @9:14"));
+    EXPECT_TRUE(line_with(printed(made, "tried", spans), "copy h.r").ends_with("copy h.r @8:14"));
     EXPECT_TRUE(
-        line_with(printed(made, "matched", spans), "copy h.r").ends_with("copy h.r @12:12"));
+        line_with(printed(made, "matched", spans), "copy h.r").ends_with("copy h.r @11:12"));
     EXPECT_TRUE(
-        line_with(printed(made, "dropped", spans), "copy h.r").ends_with("copy h.r @15:10"));
-    EXPECT_TRUE(line_with(printed(made, "viewed", spans), "static").ends_with("static [2] @18:10"));
-    EXPECT_TRUE(
-        line_with(printed(made, "open", spans), "value?").ends_with("value? nothing() @21:19"));
+        line_with(printed(made, "dropped", spans), "copy h.r").ends_with("copy h.r @14:10"));
+    EXPECT_TRUE(line_with(printed(made, "viewed", spans), "static").ends_with("static [2] @17:10"));
     // The `?` is the whole expression, which starts at the parenthesis.
-    EXPECT_TRUE(line_with(printed(made, "tried", spans), "case %1 .ok").ends_with("@9:13"));
-}
-
-// An array whose length the checker left to slice 6 is not a known type, so the printer writes ?
-// for it as for a handed-off one, and the resolved mode of the verifier rejects each place that
-// holds it (spec, Verifier rule 6).
-TEST(FlowLower, AnOpenArrayLengthIsAnOpenType) {
-    const Lowered made = lowered_main("enum Gap<T> { g, held(T) }\n"
-                                      "const b = Gap.g.value\n"
-                                      "fn f(whole: Option<[u8; b.value]>, n: usize) {}\n");
-    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param whole: ?\n"
-                                  "  param n: usize\n"
-                                  "b0:\n"
-                                  "  jump c1\n"
-                                  "c1:\n"
-                                  "  return\n");
-    const nex::analysis::flow::Graph* graph = flow_fixture::graph_of(made, "f");
-    ASSERT_NE(graph, nullptr);
-    const auto problems = nex::analysis::flow::verify(*graph, made.typed.analysis.types,
-                                                      nex::analysis::flow::VerifyMode::resolved);
-    ASSERT_EQ(problems.size(), 1U);
-    EXPECT_EQ(problems.front().rule, nex::analysis::flow::Rule::resolved);
+    EXPECT_TRUE(line_with(printed(made, "tried", spans), "case %1 .ok").ends_with("@8:13"));
 }
 
 TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {

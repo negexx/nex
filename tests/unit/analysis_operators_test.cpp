@@ -26,7 +26,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 using nex::analysis::TargetKind;
 
 struct Row {
@@ -55,15 +54,6 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
         if (std::holds_alternative<nex::StmtId>(site)) {
             all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
         }
-    }
-    return all;
-}
-
-[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
     }
     return all;
 }
@@ -333,8 +323,9 @@ TEST(AnalysisOperators, AnUnknownOperandIsSilent) {
                                      {.code = "NX0701", .module = "main", .line = 2}}));
 }
 
-// Slice 6 checks an operation on a generic parameter against its constraints.
-TEST(AnalysisOperators, AnOperationOnAGenericParameterIsHandedOff) {
+// An operation on a generic parameter that no constraint justifies is NX0404, one for each line
+// that has one (`var c = a` has none).
+TEST(AnalysisOperators, AnOperationOnAGenericParameterIsNX0404) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "fn f<T>(a: T, b: T) {\n"
                                              "    _ = a < b\n"
@@ -350,10 +341,11 @@ TEST(AnalysisOperators, AnOperationOnAGenericParameterIsHandedOff) {
                                              "    var c = a\n"
                                              "    c += b\n"
                                              "}\n"}});
-    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
-              std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed),
-              std::vector<HandoffReason>(9, HandoffReason::generic_operation));
+    std::vector<Reported> expected;
+    for (const std::uint64_t line : {2U, 3U, 4U, 5U, 6U, 7U, 9U, 10U, 13U}) {
+        expected.push_back({.code = "NX0404", .module = "main", .line = line});
+    }
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics), expected);
 }
 
 }  // namespace

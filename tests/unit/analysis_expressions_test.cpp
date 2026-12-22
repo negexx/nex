@@ -214,8 +214,9 @@ TEST(AnalysisExpressions, PrintTakesTheErrorEnumsOfTheLibrary) {
               std::vector<Reported>{});
 }
 
-TEST(AnalysisExpressions, APrintOfAGenericParameterIsNotReported) {
-    EXPECT_EQ(type_errors("fn f<T>(x: T) {\n    print(x)\n}\n"), std::vector<Reported>{});
+// No constraint gives a type parameter a printed form.
+TEST(AnalysisExpressions, APrintOfAGenericParameterIsNX0404) {
+    EXPECT_EQ(type_errors("fn f<T>(x: T) {\n    print(x)\n}\n"), one_in_main("NX0404", 2));
 }
 
 TEST(AnalysisExpressions, AnUntypedConstantTakesEachUse) {
@@ -325,9 +326,6 @@ TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplHasTheTypeOfTheInstance)
                                              "}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
-    ASSERT_EQ(typed.analysis.handoffs.size(), 1U);  // the impl itself, which is unchecked
-    EXPECT_EQ(typed.analysis.handoffs.back().reason,
-              nex::analysis::HandoffReason::unchecked_interface);
 }
 
 TEST(AnalysisExpressions, BlocksAreWalked) {

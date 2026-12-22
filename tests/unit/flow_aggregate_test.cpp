@@ -519,23 +519,6 @@ TEST(FlowAggregate, ACaseOfAGenericInstanceIsTypedWithItsArguments) {
               "  jump c1\n");
 }
 
-TEST(FlowAggregate, ALiteralOfATypeParameterNamesNoStruct) {
-    const Lowered made = lowered_main("fn f<T>() {\n"
-                                      "    _ = T { v: 1 }\n"
-                                      "}\n");
-    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "b0:\n"
-                                  "  begin %1\n"
-                                  "  %1: ? = const 1\n"
-                                  "  begin %2\n"
-                                  "  %2: ? = aggregate ? { v: %1 }\n"
-                                  "  end-scope %2\n"
-                                  "  end-scope %1\n"
-                                  "  jump c1\n"
-                                  "c1:\n"
-                                  "  return\n");
-}
-
 TEST(FlowAggregate, ACaseAtTheHeadOfAPathIsTheReceiver) {
     const Lowered made = lowered_main("enum Light { on, off }\n"
                                       "enum Shape { dot, worse(u8) }\n"

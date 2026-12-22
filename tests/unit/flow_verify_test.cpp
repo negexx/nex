@@ -894,7 +894,8 @@ TEST(FlowVerify, AnOpenValuePassesBuiltAndFailsResolved) {
     EXPECT_EQ(problems(graph, types, VerifyMode::resolved), Found{"resolved b0"});
 }
 
-// A length that the checker left to slice 6 leaves a type open, as handed_off does, at any depth.
+// An array length that is open (the checker makes none since slice 6) leaves a type open, as
+// handed_off does, at any depth.
 TEST(FlowVerify, AnOpenArrayLengthIsAnOpenType) {
     TypeTable types;
     const std::array<TypeRef, 1> element{types.of(TypeKind::u8)};

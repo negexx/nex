@@ -25,7 +25,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 using nex::analysis::TargetKind;
 
 struct Row {
@@ -44,15 +43,6 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
 }
 
 [[nodiscard]] std::string with_light() { return std::string{kDecls} + "enum Light { on, off }\n"; }
-
-[[nodiscard]] std::vector<HandoffReason> handoff_reasons(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
-    }
-    return all;
-}
 
 [[nodiscard]] std::vector<Reported> reported(const Typed& typed) {
     return names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
@@ -446,17 +436,15 @@ TEST(AnalysisAggregates, APrivateCaseFromAnotherModuleIsNX0302) {
               (std::vector<Reported>{{.code = "NX0302", .module = "main", .line = 3}}));
 }
 
-// A field, a method and a case of an instance have its arguments in place. What depends on the type
-// parameters in a literal, or in a case whose type nothing gives, is left to slice 6, and what does
-// not is checked.
-TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
+// A field, a method and a case of an instance have its arguments in place, and a literal or a case
+// has its own inferred.
+TEST(AnalysisAggregates, TheMembersOfAnInstanceHaveItsArguments) {
     const Typed literal = type_check({{.path = "main",
                                        .text = "struct Pair<T> { a: T, n: u8 }\n"
                                                "fn f() {\n"
                                                "    _ = Pair { a: 1, n: 2 }\n"
                                                "}\n"}});
     EXPECT_EQ(reported(literal), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(literal), std::vector<HandoffReason>{});
 
     const Typed field = type_check({{.path = "main",
                                      .text = "struct Pair<T> { a: T, n: u8 }\n"
@@ -465,12 +453,11 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                              "    let a: u8 = p.a\n"
                                              "}\n"}});
     EXPECT_EQ(reported(field), std::vector<Reported>{});
-    EXPECT_TRUE(handoff_reasons(field).empty());
 
     const Typed method = type_check({{.path = "main",
                                       .text = "struct Pair<T> {\n"
                                               "    a: T\n"
-                                              "    fn get(n: u8) -> T { return self.a }\n"
+                                              "    take fn get(n: u8) -> T { return self.a }\n"
                                               "}\n"
                                               "enum Box<T> { full(T), empty }\n"
                                               "fn f(p: Pair<u8>) {\n"
@@ -482,7 +469,6 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
     EXPECT_EQ(reported(method), std::vector<Reported>{});
     // The method is checked with the arguments of its receiver, the cases with those of the
     // expected type, and the last one with what its value gives.
-    EXPECT_EQ(handoff_reasons(method), std::vector<HandoffReason>{});
 
     const Typed impl = type_check({{.path = "main",
                                     .text = "interface I { fn extra() -> u8 }\n"
@@ -493,14 +479,13 @@ TEST(AnalysisAggregates, WhatDependsOnTypeParametersIsHandedOff) {
                                             "    _ = v.extra()\n"
                                             "}\n"}});
     EXPECT_EQ(reported(impl), std::vector<Reported>{});
-    // The method is found on the type of the impl, so only the impl itself is unchecked.
-    EXPECT_EQ(handoff_reasons(impl),
-              std::vector<HandoffReason>{HandoffReason::unchecked_interface});
+    // The method is found on the type of the impl, and the impl is checked.
 }
 
-// A call through an interface name: no implementation is named, so what it gives and whether its
-// arguments fit are left to slice 6, and the arguments are checked for themselves.
-TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
+// A call through an interface name names no implementation: it is one NX0401, and what it gives is
+// then an error, so what is done with it reports nothing more. The arguments are checked for
+// themselves.
+TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsNX0401) {
     constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
     for (const std::string_view statements :
          {"let b: bool = I.f()", "_ = I.f()", "_ = I.f(123)", "_ = I.f().missing",
@@ -510,10 +495,8 @@ TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
         const Typed typed =
             type_check({{.path = "main",
                          .text = std::format("{}fn g() {{\n{}\n}}\n", kInterface, statements)}});
-        EXPECT_EQ(reported(typed), std::vector<Reported>{});
-        const std::vector<HandoffReason> handed = handoff_reasons(typed);
-        ASSERT_FALSE(handed.empty());
-        EXPECT_EQ(handed.front(), HandoffReason::unchecked_interface);
+        EXPECT_EQ(reported(typed),
+                  (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
     }
 }
 
@@ -521,11 +504,11 @@ TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsHandedOff) {
 TEST(AnalysisAggregates, TheArgumentsOfAStaticCallThroughAnInterfaceAreChecked) {
     constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(View.missing)"),
-              std::vector<std::string>{"NX0301"});
+              (std::vector<std::string>{"NX0401", "NX0301"}));
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(u8(1) + true)"),
-              std::vector<std::string>{"NX0404"});
+              (std::vector<std::string>{"NX0401", "NX0404"}));
     EXPECT_EQ(codes_in_body(kInterface, "_ = I.f(\"s\"[true])"),
-              std::vector<std::string>{"NX0404"});
+              (std::vector<std::string>{"NX0401", "NX0404"}));
 }
 
 // R13 for a built-in type that takes type arguments, which its bare name does not give: the name
@@ -552,13 +535,11 @@ TEST(AnalysisAggregates, AMissingMemberOfABareTypeName) {
               (std::vector<std::string>{"NX0301", "NX0301"}));
 }
 
-// A constraint that names no interface is left to slice 6.
-TEST(AnalysisAggregates, AConstraintThatIsNoInterfaceIsHandedOff) {
+// A constraint that names no interface is NX0401.
+TEST(AnalysisAggregates, AConstraintThatIsNoInterfaceIsNX0401) {
     const Typed typed =
         type_check({{.path = "main", .text = "struct P { x: u8 }\nfn f<T: P>(x: T) {}\n"}});
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed),
-              (std::vector<HandoffReason>{HandoffReason::unchecked_interface}));
+    EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0401", "main", 2}}));
 }
 
 }  // namespace

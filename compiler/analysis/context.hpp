@@ -3,6 +3,8 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/conformance.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
@@ -77,6 +79,7 @@ struct Report {
     Span at;
     // Its own, or one that other reports have too, which the diagnostic copies if it is kept.
     std::variant<std::string, std::reference_wrapper<const std::string>> message;
+    std::vector<RelatedLocation> related;
 };
 
 // What is read before it is typed, where needs.hpp did not say that it is needed. A read is noted,
@@ -98,6 +101,14 @@ struct Written {
     std::vector<names::SymbolId> defaults;                        // fields that are evaluated
 };
 
+// Where a body drops a value of a bare type parameter, as it would a Result that went unhandled
+// (slice 6, plan decision S9): a condition on the parameter, which is not reported there.
+struct Drop {
+    TypeRef parameter;
+    names::ModuleId module;
+    Span at;
+};
+
 // It refers to the map, the package and the resolution, which must outlive it.
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Context {
@@ -109,6 +120,12 @@ struct Context {
     Analysis result;
     DeclaredTypes declared;
     std::vector<Report> reports;  // in the order found
+    // While muted is not zero what is reported is held, and not kept in reports: a handler is typed
+    // once with a failure that the use around it has not solved, and again when it has
+    // (Walker::retype_catches), which finds the held reports of what is typed again again, and
+    // keeps the rest.
+    std::size_t muted{};
+    std::vector<Report> held;
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
     std::map<TypeRef, std::string> unfixed;  // "nothing fixes `T`" by the parameter, likewise
@@ -127,12 +144,22 @@ struct Context {
     std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;
     // The lengths that a body typed with a mistake, by module and ExprId: they are not evaluated.
     std::set<std::pair<std::uint32_t, std::uint32_t>> mistyped_lengths;
-    // The first length that has no value and is not handed off: reported where nothing else is.
+    // The first length that has no value and is not left open: reported where nothing else is.
     std::optional<std::pair<names::ModuleId, Span>> failed_length;
     mutable EarlyReads early{};  // a read of a const Context notes itself
     Written written{};
     // The constants that a report of a cycle of needs has named, by SymbolId: each is said once.
     std::set<std::uint32_t> said_cycles;
+    // The constraints of the generic parameters asked about (constraints.hpp).
+    ConstraintMemo constraints;
+    // The conformances that the declarations make (conformance.hpp).
+    Conformances conformances;
+    // What the checks of the uses of generic declarations keep (constraints.hpp).
+    UseChecks uses;
+    // Whether a type is Copy, as the walker knows it (reference, Copy types); set by analyze.
+    std::function<bool(TypeRef)> copyable;
+    // What the bodies of generic declarations drop, in the order found (conditions.hpp).
+    std::vector<Drop> drops;
 };
 
 // Notes a read of the type of the symbol. A constant that is being typed and has a type already, as
@@ -194,8 +221,12 @@ void report(Context& context, names::ModuleId module, DiagnosticCode code, Span 
 void report_shared(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
                    const std::string& message);
 
+// An error with other places that explain it, such as where a parameter is dropped.
+void report_related(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
+                    std::string message, std::vector<RelatedLocation> related);
+
 // Moves the reports into the result, ordered by module and begin offset (then the order found) and
-// limited as Options says, with one NX0105 note at the first one left out. Orders the handoffs.
+// limited as Options says, with one NX0105 note at the first one left out.
 [[nodiscard]] Analysis finish(Context context);
 
 }  // namespace nex::analysis::detail

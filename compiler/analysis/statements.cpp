@@ -160,7 +160,7 @@ std::optional<AssignedLocal> Walker::assigned_local(ExprId place) const {
     }
     const SegmentList segments = syntax().list(path->path.segments);
     const std::optional<std::size_t> head = value_head(segments);
-    // A field has the type that its struct declares, and a generic one is handed off.
+    // A field has the type that its struct declares, and a generic one is not solved yet.
     if (!head || *head + 1 != segments.size()) {
         return std::nullopt;
     }
@@ -186,7 +186,7 @@ void Walker::assign(const Assignment& assignment) {
     const Context& context = context_;
     const TypeRef value = type_of(assignment.value);
     TypeRef part = type_of(assignment.place);
-    // A place with nothing left to slice 6 in it has nothing to learn.
+    // A place with nothing unsolved in it has nothing to learn.
     const bool open = type_table().has_open_length(part) || type_table().has_handed_off(part);
     const std::optional<AssignedLocal> local =
         open ? assigned_local(assignment.place) : std::nullopt;
@@ -203,7 +203,7 @@ void Walker::assign(const Assignment& assignment) {
                 at = type_table().argument(at, 0);
             }
         }
-        // Where a step is no array, the place is what it was typed as: refused, or handed off.
+        // Where a step is no array, the place is what it was typed as: refused, or unsolved.
         if (layers.size() == local->depth || kind_of(at) == TypeKind::handed_off) {
             part = at;
         }
@@ -314,10 +314,11 @@ TypeRef Walker::counter_type(const For& loop) {
         return of(TypeKind::handed_off);
     }
     if (either(TypeKind::generic_param)) {
-        hand_off(span_of(loop.from), HandoffReason::generic_operation);
-        return of(TypeKind::handed_off);
-    }
-    if (!is_integer(kind_of(from))) {
+        // No constraint gives a type parameter a range (NX0404).
+        const bool first = kind_of(from) == TypeKind::generic_param;
+        report(kBadOperand, span_of(first ? loop.from : loop.to),
+               std::format("a bound of `for` is an integer, not `{}`", spell(first ? from : to)));
+    } else if (!is_integer(kind_of(from))) {
         report(kTypeMismatch, span_of(loop.from),
                std::format("a bound of `for` is an integer, not `{}`", spell(from)));
     } else if (to != from) {

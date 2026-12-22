@@ -40,6 +40,7 @@ rule.const-compile-time A const initializer must be a compile-time expression
 rule.const-overflow Overflow while evaluating a const initializer is rejected at compile time
 rule.constant-index A constant index past the end of a fixed array is rejected
 rule.copy-take-argument A Copy argument of a take parameter is copied and conflicts with nothing
+rule.declared-ordered Ordered and Copy cannot be declared for a type
 rule.discard-moves-binding _ = r moves a non-Copy binding, so a later r? is a use after move
 rule.discard-underscore _ = expr discards a result on purpose, with and without ?
 rule.discarded-results A Result that is not handled is rejected
@@ -63,6 +64,7 @@ rule.indexed-write-edit-in-index An index of a write that edits its base is reje
 rule.indexed-write-edit-in-value A right side that edits the base of the indexed write is rejected
 rule.indexed-write-move-in-value A right side that moves the base of the indexed write is rejected
 rule.indexed-write-reads-root The index and the right side of an indexed write may read its base
+rule.interface-conformance A type conforms to an interface only by declaring it, with a method that matches each signature
 rule.integer-conversions A narrowing integer conversion is rejected
 rule.integer-literal-context An integer literal takes its type from its context
 rule.integer-literal-range An integer literal that does not fit its type is rejected
