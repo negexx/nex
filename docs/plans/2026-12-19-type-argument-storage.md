@@ -1,6 +1,6 @@
 # Type-argument storage: design and plan
 
-> **For agentic workers:** use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** use ultraflow:execute to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** `nex check` costs O(N log² N) time and memory for N calls that each give another instance of a type with many arguments, so that 100,000 calls of a function with 100,000 type parameters check in seconds, not hours. Slice 6 builds on the type table, so its read interface is designed here for slices 6 and 7.
 

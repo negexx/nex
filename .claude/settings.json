@@ -1,6 +1,4 @@
 {
-  "model": "sonnet",
-  "effortLevel": "high",
   "permissions": {
     "allow": [
       "Bash(git status)",
@@ -12,5 +10,18 @@
       "Read(./.env)",
       "Read(./.env.*)"
     ]
+  },
+  "model": "sonnet",
+  "extraKnownMarketplaces": {
+    "ultraflow": {
+      "source": {
+        "source": "github",
+        "repo": "negexx/ultraflow"
+      }
+    }
+  },
+  "effortLevel": "high",
+  "enabledPlugins": {
+    "ultraflow@ultraflow": true
   }
 }

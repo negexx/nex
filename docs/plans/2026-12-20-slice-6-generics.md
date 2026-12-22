@@ -1,6 +1,6 @@
 # Slice 6: Generics with Constraints Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** use ultraflow:execute to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `nex check` checks generic code against its constraints, substitutes the type arguments of generic types, checks declared conformances, and lists the reachable instances, so that no handoff to slice 6 remains.
 
