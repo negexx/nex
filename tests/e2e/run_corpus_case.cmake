@@ -6,6 +6,9 @@
 #   DUMP         nex_syntax_dump, run as nex_syntax_dump <file>
 #   VALIDATOR    nex_json_validate, which checks the JSON document against SCHEMA
 #   WORK_DIR     a directory for the captured streams (created here)
+#   PENDING      optional: ok, for a fail/ case that expects an ownership code (NX02xx) which nex
+#                check does not yet give for this case (corpus_pending.cmake). Every run of it
+#                must be clean
 # The header file is the first .nex file of the case in byte order of its path below CASE. The
 # run of "//! " lines at its start holds "//! expect: <value>", and the value is one of:
 #   ok                 a pass/ case: the case is clean
@@ -15,14 +18,15 @@
 # A case is checked as packages. A single-file case is one run, nex check --json <CASE>. A
 # directory case is one run of its directory, or, when it has rev1/, one run of <CASE>/rev1 and one
 # of <CASE>/rev2.
-# The reported codes are those that nex check gives today: the syntax codes NX0101 to NX0103, the
-# name codes NX0301 to NX0306 and the type, result, generic and constant codes NX04xx, NX05xx,
-# NX06xx and NX07xx (NX0104, NX0408 and NX0605 are limits of this compiler, not rules of the
-# language, so no corpus program expects them). A case that expects one gives, in the run that
-# holds the named file, exactly one diagnostic with that code, of severity error, on line N (with a null range for NX0306), at the
-# path <run argument>/<path inside the run> (<CASE> itself for a single file), and nex check exits
-# 1.
-# Every other run, and every run of a case that expects ok or another code, is clean: an empty
+# The reported codes are those that a case can require of nex check: the syntax codes NX0101 to
+# NX0103, the ownership codes NX0201 to NX0211 (nex check gives some of them today, and a case of
+# another one is pending), the name codes NX0301 to NX0306 and the type, result, generic and constant
+# codes NX04xx, NX05xx, NX06xx and NX07xx (NX0104, NX0408 and NX0605 are limits of this compiler, not
+# rules of the language, so no corpus program expects them). A case that expects one gives, in the
+# run that holds the named file, exactly one diagnostic with that code, of severity error, on line N
+# (with a null range for NX0306), at the path <run argument>/<path inside the run> (<CASE> itself for
+# a single file), and nex check exits 1.
+# Every other run, and every run of a pending case or of one that expects ok, is clean: an empty
 # document and exit 0. Each run is made twice and must give the same exit status and
 # byte-identical standard output and standard error, and its JSON document validates. For every
 # file of the case nex_syntax_dump also runs twice with the same requirement, exits 0 and prints a
@@ -37,7 +41,7 @@
 #
 # Run as: cmake -DNEX=... -DVALIDATOR=... -DDUMP=... -DSCHEMA=... -DCASE=... -DWORK_DIR=...
 #                -P run_corpus_case.cmake
-#     or: cmake -DCORPUS=... -DEXPECT_CASES=122 -DEXPECT_FILES=137 -P run_corpus_case.cmake
+#     or: cmake -DCORPUS=... -DEXPECT_CASES=133 -DEXPECT_FILES=148 -P run_corpus_case.cmake
 # Any mismatch stops with FATAL_ERROR. CMakeLists.txt registers one test per case.
 cmake_minimum_required(VERSION 3.28)
 
@@ -178,10 +182,18 @@ else()
 endif()
 
 # A case that expects a reported code gives one diagnostic, in the run that holds the named file and
-# at the path of that file in that run. named_run stays empty for every other case.
+# at the path of that file in that run. named_run stays empty for every other case, and for a pending
+# one.
 set(named_run "")
 set(named_path "")
-if(expect_code MATCHES "^NX(010[1-3]|030[1-6]|0[4-7][0-9][0-9])$")
+if(DEFINED PENDING)
+    if(NOT PENDING STREQUAL "ok")
+        message(FATAL_ERROR "${CASE}: PENDING is '${PENDING}', not ok")
+    endif()
+    if(NOT case_kind STREQUAL "fail" OR NOT expect_code MATCHES "^NX02[0-9][0-9]$")
+        message(FATAL_ERROR "${CASE}: only a fail/ case that expects NX02xx can be pending")
+    endif()
+elseif(expect_code MATCHES "^NX(010[1-3]|020[1-9]|021[01]|030[1-6]|0[4-7][0-9][0-9])$")
     if(NOT named_file IN_LIST case_files)
         message(FATAL_ERROR "${CASE}: the file '${expect_path}' that its header names is not "
             "one of its files")

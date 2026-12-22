@@ -4,6 +4,7 @@
 #include "analysis/flow/dominators.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/flow/mentions.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -25,7 +26,12 @@ namespace nex::analysis::flow {
 namespace {
 
 using detail::Dominators;
+using detail::Mentions;
+using detail::mentions_in;
 using detail::successors;
+
+// By block: each instruction, then the terminator.
+using Names = std::vector<std::vector<Mentions>>;
 
 // Where a problem is: a block, and in it 0 for the block itself, i + 1 for instruction i and one
 // more than the last of those for the terminator.
@@ -70,138 +76,6 @@ private:
 
     std::vector<Found> found_;
 };
-
-// What an instruction or a terminator names. A marker names nothing here, as it is no use.
-struct Named {
-    std::optional<TempId> defined = std::nullopt;
-    std::vector<TempId> read;
-    std::vector<LocalId> locals;  // read or written
-};
-
-// By block: each instruction, then the terminator.
-using Names = std::vector<std::vector<Named>>;
-
-void add_place(Named& named, const Place& place) {
-    if (const auto* temp = std::get_if<TempId>(&place.root)) {
-        named.read.push_back(*temp);
-    } else {
-        named.locals.push_back(std::get<LocalId>(place.root));
-    }
-    for (const Projection& step : place.projections) {
-        if (step.index) {
-            named.read.push_back(*step.index);
-        }
-    }
-}
-
-[[nodiscard]] Named names_of(const Read& read) {
-    Named named{.defined = read.result, .read = {}, .locals = {}};
-    add_place(named, read.place);
-    return named;
-}
-
-[[nodiscard]] Named names_of(const Const& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const Static& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const DefaultValue& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const OpenValue& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const UnaryInstr& unary) {
-    return {.defined = unary.result, .read = {unary.operand}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const BinaryInstr& binary) {
-    return {.defined = binary.result, .read = {binary.lhs, binary.rhs}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const Convert& convert) {
-    return {.defined = convert.result, .read = {convert.operand}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const Len& len) {
-    return {.defined = len.result, .read = {len.base}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const CheckIndex& check) {
-    return {.read = {check.index, check.length}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const CheckRange& check) {
-    return {.read = {check.lower, check.upper, check.length}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const Subview& view) {
-    return {.defined = view.result, .read = {view.base, view.lower, view.upper}, .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const CallInstr& call) {
-    return {.defined = call.result,
-            .read = call.arguments | std::views::transform(&Argument::value) |
-                    std::ranges::to<std::vector>(),
-            .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const Aggregate& made) {
-    return {.defined = made.result,
-            .read =
-                made.parts | std::views::transform(&Part::value) | std::ranges::to<std::vector>(),
-            .locals = {}};
-}
-
-[[nodiscard]] Named names_of(const Init& init) {
-    Named named{.read = {}, .locals = {init.local}};
-    if (init.value) {
-        named.read.push_back(*init.value);
-    }
-    return named;
-}
-
-[[nodiscard]] Named names_of(const Store& store) {
-    Named named{.read = {store.value}, .locals = {}};
-    add_place(named, store.place);
-    return named;
-}
-
-[[nodiscard]] Named names_of(const FailTest& fail) { return {.read = {fail.error}, .locals = {}}; }
-
-[[nodiscard]] Named names_of(const Begin& /*begin*/) { return {}; }
-
-[[nodiscard]] Named names_of(const EndScope& /*end*/) { return {}; }
-
-[[nodiscard]] Named names_of(const Terminator& end) {
-    Named named;
-    if (const auto* branch = std::get_if<Branch>(&end)) {
-        named.read.push_back(branch->condition);
-    } else if (const auto* test = std::get_if<CaseTest>(&end)) {
-        add_place(named, test->place);
-    }
-    return named;
-}
-
-[[nodiscard]] Names names_in(const Graph& graph) {
-    Names names;
-    names.reserve(graph.blocks.size());
-    for (const Block& block : graph.blocks) {
-        std::vector<Named>& of_block = names.emplace_back();
-        of_block.reserve(block.instructions.size() + 1);
-        for (const Instruction& instruction : block.instructions) {
-            of_block.push_back(
-                std::visit([](const auto& data) { return names_of(data); }, instruction.data));
-        }
-        of_block.push_back(names_of(block.terminator));
-    }
-    return names;
-}
 
 [[nodiscard]] std::string temp_text(TempId temp) { return std::format("%{}", temp.index + 1); }
 
@@ -259,7 +133,7 @@ private:
         }
     }
 
-    void check_block(BlockId id, const std::vector<Named>& names) {
+    void check_block(BlockId id, const std::vector<Mentions>& names) {
         const Block& block = graph_.get().blocks[id.index];
         for (std::size_t at = 0; at < block.instructions.size(); ++at) {
             const Position where{.block = id, .at = at + 1};
@@ -300,7 +174,7 @@ private:
         }
     }
 
-    void check_named(const Named& named, Position where) {
+    void check_named(const Mentions& named, Position where) {
         if (named.defined) {
             check_temp(*named.defined, where);
         }
@@ -364,7 +238,7 @@ void for_each_reached(const Names& names, const Dominators& tree, Visit visit) {
                                                                     const Dominators& tree,
                                                                     Findings& findings) {
     std::vector<std::optional<Position>> definitions(graph.temps.size());
-    for_each_reached(names, tree, [&](Position where, const Named& named) {
+    for_each_reached(names, tree, [&](Position where, const Mentions& named) {
         if (!named.defined) {
             return;
         }
@@ -382,7 +256,7 @@ void for_each_reached(const Names& names, const Dominators& tree, Visit visit) {
 // A temporary that only unreached blocks name is theirs, and is not judged.
 void check_mentioned(const Graph& graph, const Names& names, Findings& findings) {
     std::vector<bool> mentioned(graph.temps.size());
-    for (const Named& named : names | std::views::join) {
+    for (const Mentions& named : names | std::views::join) {
         if (named.defined) {
             mentioned[named.defined->index] = true;
         }
@@ -403,7 +277,7 @@ void check_definitions(const Graph& graph, const Names& names, const Dominators&
                        Findings& findings) {
     const std::vector<std::optional<Position>> definitions =
         find_definitions(graph, names, tree, findings);
-    for_each_reached(names, tree, [&](Position where, const Named& named) {
+    for_each_reached(names, tree, [&](Position where, const Mentions& named) {
         for (const TempId temp : named.read) {
             const std::optional<Position>& definition = definitions[temp.index];
             if (!definition || !precedes(tree, *definition, where)) {
@@ -496,7 +370,7 @@ private:
     // The stack at the end of the block; none after a marker that does not fit.
     [[nodiscard]] std::optional<Node> walk(BlockId id, Node node) {
         const Block& block = graph_.get().blocks[id.index];
-        const std::vector<Named>& names = names_.get()[id.index];
+        const std::vector<Mentions>& names = names_.get()[id.index];
         for (std::size_t at = 0; at < block.instructions.size(); ++at) {
             const Position where{.block = id, .at = at + 1};
             const InstructionData& data = block.instructions[at].data;
@@ -526,7 +400,7 @@ private:
     }
 
     // A definition and a write are uses too: an item holds nothing before its begin.
-    void note(Node node, const Named& named, Position where) {
+    void note(Node node, const Mentions& named, Position where) {
         const Graph& graph = graph_.get();
         std::vector<Use>& uses = stacks_[node].uses;
         const auto note_temp = [&](TempId temp) {
@@ -639,7 +513,7 @@ using Taken = std::vector<std::vector<std::vector<TempId>>>;
 find_consumers(const Graph& graph, const Names& names, const Dominators& tree, const Taken& taken,
                Findings& findings) {
     std::vector<std::optional<Position>> consumers(graph.temps.size());
-    for_each_reached(names, tree, [&](Position where, const Named& /*named*/) {
+    for_each_reached(names, tree, [&](Position where, const Mentions& /*named*/) {
         for (const TempId temp : taken[where.block.index][where.at - 1]) {
             std::optional<Position>& consumer = consumers[temp.index];
             if (consumer) {
@@ -660,7 +534,7 @@ void check_consumption(const Graph& graph, const Names& names, const Dominators&
     const Taken taken = taken_in(graph);
     const std::vector<std::optional<Position>> consumers =
         find_consumers(graph, names, tree, taken, findings);
-    for_each_reached(names, tree, [&](Position where, const Named& named) {
+    for_each_reached(names, tree, [&](Position where, const Mentions& named) {
         const std::vector<TempId>& here = taken[where.block.index][where.at - 1];
         std::vector<TempId> read = named.read;
         std::ranges::sort(read);
@@ -925,7 +799,7 @@ void check_resolved(const Graph& graph, const TypeTable& types, Findings& findin
 
 std::vector<Problem> verify(const Graph& graph, const TypeTable& types, VerifyMode mode) {
     Findings findings;
-    const Names names = names_in(graph);
+    const Names names = mentions_in(graph);
     Structure{graph, types, findings}.check(names);
     if (!findings.empty()) {
         return std::move(findings).sorted();

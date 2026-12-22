@@ -1,0 +1,22 @@
+//! expect: ok
+//! covers: rule.match-whole-binding
+// Reference: Implicit transfer sites (a binding of the whole of a temporary moves it; a wildcard moves nothing).
+
+fn consume(take value: Option<Buffer<u8>>) { }
+
+fn make() -> Option<Buffer<u8>> {
+    return .none
+}
+
+fn bind() {
+    match make() {
+        s => consume(s),
+    }
+}
+
+fn ignore(take r: Option<Buffer<u8>>) {
+    match r {
+        _ => { }
+    }
+    consume(r)
+}

@@ -1,6 +1,6 @@
 # 0014. Generic types
 
-- Status: proposed
+- Status: accepted (by the owner on 22 December 2026)
 - Date: 2026-12-20
 
 ## Context
@@ -122,7 +122,7 @@ Constraints half:
 - **The per-type result condition is conservative.** Any method of `Box<T>` that drops its `T` makes every `Box<Result<..>>` NX0501, even where that method is never called (S9). This is the plan's rule and the spec's "once per module and type instance".
 - **Results and interfaces.** An `impl` that makes a `Result` conform to an interface, with a body that calls `x.finish()` through it, is still NX0501. The message "`g` does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call, where "handle" is less exact. A report through a constraint call has no related location.
 - **The instance listing.** The line of a method of an `impl` for an exact type, or for an array, does not spell the type that the impl is for: `impl M for W<u8>` and `impl M for W<u16>`, each with a generic `map<U>`, both print `method lib.W.map<bool>`, numbered `#1` and `#2`, and an array impl prints `method [T; n].map<bool>` numbered by position. A method line can pass 200 bytes, because the owner's arguments and the method's own are cut at 200 each. A generic type that appears only in the signature of a method that nothing calls, on a reached instance, is not listed (the spec says "instance when called"; its wording is ambiguous here). The step is skipped when any other diagnostic exists, so NX0605 is hidden until they are fixed.
-- **Slice 7 flow code for open values.** `value?`, `case?`, `access?`, `transfer?` and `call?` and `handed_off_` in `compiler/analysis/flow/` are left in place. `transfer?` is live for the operands of a generic parameter; the others are reachable only from invalid programs. Removing them is a follow-up for the slice 7 owner (`nex check --emit=cfg` over the corpus prints none of them).
+- **Slice 7 flow code for open values.** `value?`, `case?`, `access?`, `transfer?` and `call?` and `handed_off_` in `compiler/analysis/flow/` are left in place. These, `transfer?` among them, are reachable only from invalid programs: since slice 8 a value of a type parameter without `Copy` moves. Removing them is a follow-up for the slice 7 owner (`nex check --emit=cfg` over the corpus prints none of them).
 - **Dead code.** `TypeData::open_length` is never set since lengths that read an unresolved value became NX0405 or NX0701. About 20 sites still read it: `has_open_length` and the open-length branches in `analysis.hpp`, `types.cpp`, `arrays.cpp`, `calls.cpp`, `declarations.cpp`, `generics.cpp`, `substitution.cpp`, `statements.cpp`, `walker.cpp` and `flow/facts.cpp`. They are listed here, and not removed, to keep the change small.
 - **Built-in constraint names can be shadowed (final behaviour).** A user `interface Ordered` or `interface Copy` replaces the built-in name in its module, as any declaration does under name lookup, with no diagnostic. There `struct S: Ordered` is accepted (no NX0604), and `fn keep<T: Copy>` gives no copy: returning a read `T` is NX0404 and a `u8` argument is NX0601.
 - **Built-ins in instance lines.** A built-in type (`u8`, `Option`, `Result`, `File`, `IoError`) belongs to no module, so an instance line spells it without one, although other arguments are module-qualified.

@@ -1,0 +1,7 @@
+//! expect: NX0211 line 6
+//! covers: rule.move-out-of-borrowed
+// Reference: Implicit transfer sites (w is an edit parameter, so the view that the caller lent cannot be moved out).
+
+fn hand_back(edit w: ViewMut<u8>) -> ViewMut<u8> {
+    return w
+}

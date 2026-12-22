@@ -1,7 +1,8 @@
 # The checker's logic lives in nex_cli, so that the unit tests call it without a process. It reads a
 # file or a package directory (package_root.cpp finds its sources and package_load.cpp loads them,
 # with the manifest and module paths from nex_names; source_input.cpp reads each file), parses it
-# with nex_frontend, resolves its names with nex_names and checks its types with nex_analysis.
+# with nex_frontend, resolves its names with nex_names and checks types and ownership with
+# nex_analysis.
 # main.cpp is the thin process boundary. The platform-specific files are picked here rather than by
 # a macro in the sources: Windows sets binary mode on the standard streams and converts a path
 # argument from the active code page, POSIX has no text mode and takes the bytes as the path. The

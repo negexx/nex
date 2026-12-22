@@ -96,17 +96,14 @@ const std::vector<names::SymbolId>& Lowerer::defaulted_fields(names::SymbolId st
 void Lowerer::omitted_defaults(const ExprFrame& frame, names::SymbolId structure,
                                const std::set<names::SymbolId>& written, std::vector<Part>& parts) {
     const Span span = span_of(frame.expr);
-    const TypeTable& types = analysis_.get().types;
-    // Of an instance, the type of a field that names a type parameter is not given.
-    const TypeRef own = given(analysis_.get().declared[structure.index]);
-    const bool instance = types.arity(own) != 0 && info(frame.expr).type != own;
     for (const names::SymbolId field : defaulted_fields(structure)) {
         if (written.contains(field)) {
             continue;
         }
-        const TypeRef declared = given(analysis_.get().declared[field.index]);
-        const TempId result =
-            temporary(instance && types.mentions_generic(declared) ? handed_off_ : declared, span);
+        // Of an instance too: the tables are const and cannot intern the substituted type. The
+        // aggregate consumes the value at once, and a user generic holds no view (NX0602), so no
+        // ownership rule needs more.
+        const TempId result = temporary(given(analysis_.get().declared[field.index]), span);
         builder_.emit(DefaultValue{.result = result, .field = field}, span);
         depend(DependencyKind::field_default, field);
         parts.push_back({.value = result,

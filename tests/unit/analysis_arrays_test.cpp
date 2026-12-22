@@ -181,6 +181,66 @@ TEST(AnalysisArrays, GetOfATypeParameterNeedsItToBeCopy) {
               one_in_main("NX0401", 2));
 }
 
+// ADR 0017, clarification 10: a spread copies the elements, so they have to be Copy.
+TEST(AnalysisArrays, ASpreadNeedsCopyElements) {
+    constexpr std::string_view kDeclarations{"struct Point { x: u8 }\n"
+                                             "enum E { bad, worse }\n"};
+    for (const std::string_view element :
+         {"u8", "bool", "str", "View<String>", "E", "Option<u8>"}) {
+        SCOPED_TRACE(element);
+        EXPECT_EQ(type_errors(std::format("{0}fn g(a: [{1}; 1]) -> [{1}; 1] {{\n"
+                                          "    return [..a]\n}}\n",
+                                          kDeclarations, element)),
+                  std::vector<Reported>{});
+    }
+    for (const std::string_view element :
+         {"Buffer<u8>", "[u8; 1]", "String", "Point", "Option<String>"}) {
+        SCOPED_TRACE(element);
+        EXPECT_EQ(type_errors(std::format("{0}fn g(a: [{1}; 1]) -> [{1}; 1] {{\n"
+                                          "    return [..a]\n}}\n",
+                                          kDeclarations, element)),
+                  one_in_main("NX0401", 4));
+    }
+}
+
+TEST(AnalysisArrays, ASpreadOfOwnedElementsIsReportedWhateverItsSource) {
+    for (const std::string_view statements :
+         {"let a: [String; 0] = []\n    _ = [..a]", "_ = [..make()]", "_ = [..[make_one()]]",
+          "let a = make()\n    _ = [..a, make_one()]",
+          "let x: [Buffer<u8>; 1] = [..[id(make_one())]]", "let x: [Buffer<u8>; 1] = [..same()]",
+          "take_one([..same()])"}) {
+        SCOPED_TRACE(statements);
+        const Typed typed =
+            type_check({{.path = "main",
+                         .text = std::format("fn make() -> [Buffer<u8>; 1] {{ return make() }}\n"
+                                             "fn make_one() -> Buffer<u8> {{ return make_one() }}\n"
+                                             "fn id<T>(take x: T) -> T {{ return x }}\n"
+                                             "fn same<T>() -> [T; 1] {{ return same() }}\n"
+                                             "fn take_one(take v: [Buffer<u8>; 1]) {{}}\n"
+                                             "fn f() {{\n    {}\n}}\n",
+                                             statements)}});
+        ASSERT_EQ(reported(typed).size(), 1U);
+        EXPECT_EQ(reported(typed).front().code, "NX0401");
+    }
+}
+
+// One report for each spread, and none where the elements are of another type already.
+TEST(AnalysisArrays, ASpreadOfOwnedElementsIsReportedOncePerSpread) {
+    EXPECT_EQ(type_errors("fn f(a: [String; 1]) {\n    _ = [..a, ..a]\n}\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2},
+                                     {.code = "NX0401", .module = "main", .line = 2}}));
+    EXPECT_EQ(type_errors("fn f(a: [String; 1]) {\n    let x: [u8; 1] = [..a]\n}\n"),
+              one_in_main("NX0401", 2));
+}
+
+TEST(AnalysisArrays, ASpreadOfOwnedElementsNamesTheElement) {
+    const Typed typed =
+        type_check({{.path = "main", .text = "fn f(a: [Buffer<u8>; 1]) {\n    _ = [..a]\n}\n"}});
+    ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
+    EXPECT_EQ(typed.analysis.diagnostics.front().message,
+              "a spread needs `Copy` elements, and `Buffer<u8>` is not");
+}
+
 // ----- Where a view is formed -----
 
 TEST(AnalysisArrays, ConvertedTypesAreRecorded) {
@@ -336,7 +396,6 @@ TEST(AnalysisArrays, TheTypeOfALiteralComesFromTheElementThatHasOne) {
             // Literals of literals take their type from one of them.
             {.statements = "_ = [[1], [2]]", .code = ""},
             {.statements = "_ = [[[1]], [[2]]]", .code = ""},
-            {.statements = "_ = [..[[1]], ..[[2]]]", .code = ""},
             {.statements = "_ = [[1], [18446744073709551615]]", .code = ""},
             {.statements = "_ = [[1], [2, 3]]", .code = "NX0401"},
             {.statements = "_ = [[1], [2.5]]", .code = "NX0401"},
@@ -371,6 +430,9 @@ TEST(AnalysisArrays, TheTypeOfALiteralComesFromTheElementThatHasOne) {
             {.statements = "let y: [u8; 2] = id(pair(1))", .code = ""},
         },
         kDeclarations);
+    // The literals give the spreads their type. Each then spreads arrays, which are not Copy.
+    EXPECT_EQ(codes_in_body(kDeclarations, "_ = [..[[1]], ..[[2]]]"),
+              (std::vector<std::string>{"NX0401", "NX0401"}));
 }
 
 TEST(AnalysisArrays, ASpreadTakesAFixedArray) {
@@ -569,7 +631,7 @@ TEST(AnalysisArrays, WhatAnIndexOrASpreadAsksForReachesNestedLiterals) {
             {.statements = "let x: u8 = [[1, 2], [3, 4]][0][1]", .code = ""},
             // The elements still agree with one another: their lengths differ here.
             {.statements = "let x: u8 = [[], [[1]]][1][0][0]", .code = "NX0401"},
-            {.statements = "let x: u8 = [..[[], [[1]]][1]][0][0]", .code = "NX0401"},
+            {.statements = "let x: u8 = [..[[], [1]][1]][0]", .code = "NX0401"},
             {.statements = "let x: u8 = [[[1]]][0][0][0]", .code = ""},
             {.statements = "let z: [u8; 3] = [..[[1, 2]][0], 3]", .code = ""},
             {.statements = "take_view([[1, 2]][0][..])", .code = ""},

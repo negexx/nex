@@ -74,6 +74,8 @@ let last = tail[^1]
 
 ## Ownership and memory
 
+Of the rows below, `nex check` enforces only moves: a use after a transfer, a partial move and a move of what the function does not own (NX0203, NX0210 and NX0211). It checks no loan or view yet.
+
 | Stage | Choice and alternatives | Cost or validation |
 |---|---|---|
 | Core | A default `read` shares, `edit` borrows exclusively, `take` transfers. Allow `Copy` for eligible values. Keep `try_clone(alloc)?` explicit | Reject implicit duplication of an owner, double cleanup and reads after a transfer. Closing consumes even on error |

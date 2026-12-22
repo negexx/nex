@@ -118,6 +118,10 @@ nex_add_analysis_test(flow_handling_test flow_handling_test.cpp)
 # for the package loader.
 nex_add_analysis_test(flow_closure_test flow_closure_test.cpp)
 target_link_libraries(flow_closure_test PRIVATE nex_cli nex_syntax_test_support)
+# Moves and use after move (slice 8, step 5): from source texts, and from graphs written by hand.
+nex_add_analysis_test(ownership_moves_test ownership_moves_test.cpp)
+# What may not be moved: a part of a value, and what is only lent (slice 8, step 6).
+nex_add_analysis_test(ownership_places_test ownership_places_test.cpp)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
@@ -144,6 +148,10 @@ gtest_discover_tests(analysis_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_
 add_executable(flow_scaling_test flow_scaling_test.cpp)
 target_link_libraries(flow_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
 gtest_discover_tests(flow_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
+# The move checker at a large size (slice 8, step 9), with the same limit.
+add_executable(ownership_scaling_test ownership_scaling_test.cpp)
+target_link_libraries(ownership_scaling_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(ownership_scaling_test PROPERTIES LABELS slow TIMEOUT ${nex_scaling_timeout})
 # Required constants and compile-time assertions (slice 5, task 12). The tests of large inputs,
 # chains of up to 100,000 constants among them, are slow and the rest run in the quick preset.
 string(CONCAT nex_slow_constants

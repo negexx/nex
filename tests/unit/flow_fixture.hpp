@@ -101,7 +101,7 @@ struct Lowered {
 }
 
 // The graphs of the modules, which must type check with no diagnostic; every graph verifies in
-// built mode (ADD_FAILURE with the problems otherwise).
+// resolved mode (ADD_FAILURE with the problems otherwise).
 [[nodiscard]] inline Lowered lowered(std::vector<names_fixture::Module> modules) {
     namespace flow = nex::analysis::flow;
     Lowered made{.typed = analysis_fixture::type_check(std::move(modules)), .graphs = {}};
@@ -115,7 +115,7 @@ struct Lowered {
                                      typed.checked.resolution, typed.analysis);
     for (const flow::Graph& graph : made.graphs.graphs) {
         const std::vector<flow::Problem> problems =
-            flow::verify(graph, typed.analysis.types, flow::VerifyMode::built);
+            flow::verify(graph, typed.analysis.types, flow::VerifyMode::resolved);
         if (problems.empty()) {
             continue;
         }

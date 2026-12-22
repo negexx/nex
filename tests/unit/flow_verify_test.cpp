@@ -582,14 +582,14 @@ TEST(FlowVerify, AnOwnedTemporaryConsumedTwice) {
         EXPECT_EQ(problems(draft.take(), types), Found{"consumption b0"});
     }
     {
-        SCOPED_TRACE("taken and lent by one call");
+        SCOPED_TRACE("taken and read by one call");
         Draft draft;
         const TempId made = draft.add_temp(file, true);
         const BlockId b0 = draft.add_block();
         draft.emit(b0, Begin{.item = made});
         draft.emit(b0, define(made));
         draft.emit(b0, CallInstr{.arguments = {{.value = made, .mode = ArgumentMode::take},
-                                               {.value = made, .mode = ArgumentMode::lent}}});
+                                               {.value = made, .mode = ArgumentMode::read}}});
         draft.emit(b0, EndScope{.item = made});
         draft.end(b0, ReturnTerminator{});
         EXPECT_EQ(problems(draft.take(), types), Found{"consumption b0"});

@@ -1,12 +1,17 @@
 // What a generic body may do with a value of a type parameter (slice 6 spec, Inside a generic
 // body).
 #include "analysis/analysis.hpp"
+#include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
 #include "analysis_fixture.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <initializer_list>
@@ -298,6 +303,40 @@ TEST(AnalysisGenericBodies, GetNeedsACopyElement) {
               std::vector<Reported>{});
 }
 
+TEST(AnalysisGenericBodies, ASpreadNeedsCopyElements) {
+    EXPECT_EQ(type_errors("fn g<T>(a: [T; 1]) {\n    _ = [..a]\n}\n"), one_in_main("NX0401", 2));
+    EXPECT_EQ(type_errors("fn g<T: Copy>(a: [T; 1]) {\n    _ = [..a]\n}\n"),
+              std::vector<Reported>{});
+}
+
+// A spread whose elements are solved after it is typed, by another argument of the call.
+TEST(AnalysisGenericBodies, ASpreadOfElementsSolvedLaterNeedsCopy) {
+    constexpr std::string_view kDeclarations{"fn same<U>() -> [U; 1] { return same() }\n"
+                                             "fn one<U>() -> U { return one() }\n"
+                                             "fn arrays<T>(take a: [T; 1], take x: T) {}\n"
+                                             "fn options<T>(take a: [Option<T>; 1], take x: T) {}\n"
+                                             "fn two<T>(take a: [T; 2], take x: T) {}\n"};
+    for (const std::string_view call :
+         {"arrays([..same()], x)", "arrays([..[one()]], x)", "options([..[.none]], x)",
+          "options([..[Option.some(one())]], x)", "two([x, ..same()], x)",
+          "two([..same(), ..same()], x)"}) {
+        SCOPED_TRACE(call);
+        EXPECT_EQ(
+            type_errors(std::format("{}fn f(take x: u8) {{\n    {}\n}}\n", kDeclarations, call)),
+            std::vector<Reported>{});
+        const Typed typed =
+            type_check({{.path = "main",
+                         .text = std::format("{}fn f(take x: String) {{\n    {}\n}}\n",
+                                             kDeclarations, call)}});
+        const std::size_t spreads = call.starts_with("two([..") ? 2U : 1U;
+        ASSERT_EQ(typed.analysis.diagnostics.size(), spreads);
+        for (const auto& diagnostic : typed.analysis.diagnostics) {
+            EXPECT_TRUE(diagnostic.message.starts_with("a spread needs `Copy` elements"))
+                << diagnostic.message;
+        }
+    }
+}
+
 TEST(AnalysisGenericBodies, MembersComeFromTheConstraints) {
     constexpr std::string_view kA{"interface A { fn m() -> u8 }\n"};
     EXPECT_EQ(type_errors(std::format("{}fn g<T: A>(x: T) -> u8 {{\n    return x.m()\n}}\n", kA)),
@@ -570,6 +609,126 @@ TEST(AnalysisGenericBodies, AFieldDefaultOfAGenericStructIsCheckedAgainstTheCons
 // A literal names a struct: a type parameter is none (NX0407).
 TEST(AnalysisGenericBodies, ALiteralOfAParameterIsNX0407) {
     EXPECT_EQ(type_errors("fn f<T>() {\n    _ = T { v: 1 }\n}\n"), one_in_main("NX0407", 2));
+}
+
+enum class Outcome : std::uint8_t { code, any_error, accepted };
+
+// A program that could leave a graph open, and what type checking it gives.
+struct OpenForm {
+    std::string_view program;
+    Outcome outcome{};
+    std::string_view code;  // of Outcome::code
+};
+
+void expect_outcome(const OpenForm& row, const std::vector<Reported>& found) {
+    if (row.outcome == Outcome::code) {
+        EXPECT_TRUE(std::ranges::contains(found, row.code, &Reported::code));
+    } else if (row.outcome == Outcome::any_error) {
+        EXPECT_FALSE(found.empty());
+    } else {
+        EXPECT_EQ(found, std::vector<Reported>{});
+    }
+}
+
+// Each graph of the program verifies in resolved mode.
+void expect_resolved_graphs(const Typed& typed) {
+    const nex::analysis::flow::GraphSet set = nex::analysis::flow::build_graphs(
+        typed.checked.map, typed.checked.package, typed.checked.resolution, typed.analysis);
+    for (const nex::analysis::flow::Graph& graph : set.graphs) {
+        for (const nex::analysis::flow::Problem& problem : nex::analysis::flow::verify(
+                 graph, typed.analysis.types, nex::analysis::flow::VerifyMode::resolved)) {
+            ADD_FAILURE() << problem.message;
+        }
+    }
+}
+
+// The forms that could leave a graph open (ADR 0015): each is reported, or lowers to graphs that
+// verify in resolved mode.
+TEST(AnalysisGenericBodies, NoOpenFormReachesTheGraphs) {
+    using enum Outcome;
+    constexpr auto kRows = std::to_array<OpenForm>({
+        {.program = "fn f<T>(x: T) {\n    _ = x == nothing()\n}\n",
+         .outcome = code,
+         .code = "NX0404"},
+        {.program = "fn f(list: [u8; 2]) {\n    _ = list[nothing()]\n}\n",
+         .outcome = any_error,
+         .code = {}},
+        {.program = "fn f() {\n    for i in 0..nothing() {\n    }\n}\n",
+         .outcome = any_error,
+         .code = {}},
+        {.program = "fn f() {\n    var n: u8 = 0\n    n += nothing()\n}\n",
+         .outcome = any_error,
+         .code = {}},
+        {.program = "fn f<T>(x: T) throws(u8) {\n    _ = x?\n}\n",
+         .outcome = code,
+         .code = "NX0502"},
+        {.program = "fn f<T>() {\n    _ = T.x\n}\n", .outcome = code, .code = "NX0301"},
+        {.program = "fn f<T>() {\n    T.x.go()\n}\n", .outcome = code, .code = "NX0301"},
+        {.program = "fn one() {}\nfn f() {\n    _ = one.x\n}\n", .outcome = code, .code = "NX0401"},
+        {.program = "fn f<T>() {\n    T.x = nothing()\n}\n", .outcome = code, .code = "NX0301"},
+        // A void arm or fallback beside a value of a type parameter, on either side.
+        {.program = "enum C { a, b }\nfn f<T>(c: C, x: T) {\n"
+                    "    _ = match c { .a => nothing(), .b => x }\n}\n",
+         .outcome = code,
+         .code = "NX0401"},
+        {.program = "enum C { a, b }\nfn f<T>(c: C, x: T) {\n"
+                    "    _ = match c { .a => x, .b => nothing() }\n}\n",
+         .outcome = code,
+         .code = "NX0401"},
+        {.program = "fn f<T: Copy>(r: Result<T, u8>) {\n    _ = r catch nothing()\n}\n",
+         .outcome = code,
+         .code = "NX0401"},
+        {.program =
+             "fn f<T: Copy>(r: Result<T, u8>) {\n    _ = r catch {\n        nothing()\n    }\n}\n",
+         .outcome = code,
+         .code = "NX0401"},
+        {.program = "fn f() {\n    let x = nothing()\n}\n", .outcome = accepted, .code = {}},
+        {.program = "fn id<T>(take x: T) -> T {\n    return x\n}\nfn f() {\n    id(nothing())\n}\n",
+         .outcome = accepted,
+         .code = {}},
+    });
+    for (const OpenForm& row : kRows) {
+        SCOPED_TRACE(row.program);
+        const Typed typed = type_check(
+            {{.path = "main", .text = std::format("fn nothing() {{}}\n{}", row.program)}});
+        const std::vector<Reported> found =
+            names_fixture::reported_of(typed.checked, typed.analysis.diagnostics);
+        expect_outcome(row, found);
+        if (found.empty()) {
+            expect_resolved_graphs(typed);
+        }
+    }
+}
+
+// A method or a constraint is no value, so nothing can be read off it, called or written through
+// it.
+TEST(AnalysisGenericBodies, AMemberOfAMethodOrAConstraintIsReportedOnce) {
+    struct Case {
+        std::string_view program;
+        std::uint64_t line{};
+    };
+
+    constexpr auto kCases = std::to_array<Case>({
+        {.program = "struct S { static fn make() {} }\nfn f() {\n    _ = S.make.x\n}\n", .line = 3},
+        {.program = "struct S { static fn make() {} }\nfn f() {\n    S.make.x()\n}\n", .line = 3},
+        {.program = "struct S { static fn make() {} }\nfn f() {\n    _ = S.make.x.y\n}\n",
+         .line = 3},
+        {.program = "struct S { static fn make() {} }\nfn f() {\n    S.make.x = 1\n}\n", .line = 3},
+        {.program =
+             "struct S { static fn make() {} }\nfn f() throws(u8) {\n    throw S.make.x\n}\n",
+         .line = 3},
+        {.program = "interface I { static fn make() }\nfn f() {\n    _ = I.make.x\n}\n", .line = 3},
+        {.program = "interface I { static fn make() }\nfn f() {\n    I.make.x()\n}\n", .line = 3},
+        {.program = "import std.fs.{File}\nfn f() {\n    _ = File.open.x\n}\n", .line = 3},
+        {.program = "fn f() {\n    _ = Copy.x\n}\n", .line = 2},
+        {.program = "fn f() {\n    Copy.x()\n}\n", .line = 2},
+        {.program = "fn f() {\n    _ = Ordered.x.y\n}\n", .line = 2},
+        {.program = "fn f() {\n    Copy.x = 1\n}\n", .line = 2},
+    });
+    for (const Case& one : kCases) {
+        SCOPED_TRACE(one.program);
+        EXPECT_EQ(type_errors(std::string{one.program}), one_in_main("NX0401", one.line));
+    }
 }
 
 }  // namespace

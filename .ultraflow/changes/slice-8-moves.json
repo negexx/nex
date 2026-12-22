@@ -1,0 +1,833 @@
+{
+  "schema": 1,
+  "id": "slice-8-moves",
+  "title": "Slice 8 part 1: moves and use after move",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "s8-move",
+      "text": "A value is used only while available on every path (NX0203)",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\""
+    },
+    {
+      "id": "s8-own",
+      "text": "No move of what is not owned, no partial move (NX0210, NX0211)",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipPlaces\""
+    },
+    {
+      "id": "corpus",
+      "text": "12 cases reported, 25 pending exact, pass cases clean",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+    },
+    {
+      "id": "graphs",
+      "text": "Accepted graphs verify in resolved mode, never status 70",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Flow|AnalysisGenericBodies)\""
+    },
+    {
+      "id": "scale",
+      "text": "Move scaling tests stay within their bounds",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\""
+    }
+  ],
+  "tasks": [
+    {
+      "id": "facts",
+      "title": "Graph records let/var and read/edit",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^Flow\" -LE slow",
+      "after": [],
+      "covers": [
+        "graphs"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow/mentions.hpp",
+        "compiler/analysis/flow/mentions.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "compiler/analysis/flow/graph.hpp",
+        "compiler/analysis/flow/lowering.hpp",
+        "compiler/analysis/flow/lower.cpp",
+        "compiler/analysis/flow/lower_values.cpp",
+        "compiler/analysis/flow/lower_control.cpp",
+        "compiler/analysis/flow/verify.cpp",
+        "tests/unit/flow_graph_test.cpp",
+        "tests/unit/flow_print_test.cpp",
+        "tests/unit/flow_verify_test.cpp",
+        "tests/unit/flow_lower_test.cpp",
+        "tests/unit/flow_handling_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "9d37248b-7ce5-4022-8f3a-eae51404bd83",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^Flow 181/181 passed; reviewer (sonnet) pass, no blocker or major; minor 1 (comment) fixed, minor 2 (naming) left"
+    },
+    {
+      "id": "modes",
+      "title": "T moves; constraint calls take signature modes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^Flow\" -LE slow",
+      "after": [
+        "facts"
+      ],
+      "covers": [
+        "graphs"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow/modes.hpp",
+        "compiler/analysis/flow/modes.cpp",
+        "tests/unit/flow_lower_test.cpp",
+        "tests/unit/flow_index_test.cpp",
+        "tests/unit/flow_builder_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "bf458b8c-bbe7-47c3-802b-2323287dab11",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^Flow 183/183 passed; reviewer (sonnet) pass, no blocker or major; one minor (stale test comment) fixed"
+    },
+    {
+      "id": "resolved",
+      "title": "Every accepted graph verifies in resolved mode",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Flow|AnalysisGenericBodies|nex_emit)\" -LE slow",
+      "after": [
+        "modes"
+      ],
+      "covers": [
+        "graphs"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow/lower_aggregates.cpp",
+        "compiler/analysis/flow/print.cpp",
+        "compiler/analysis/flow/flow.hpp",
+        "compiler/analysis/expressions.cpp",
+        "tests/unit/flow_fixture.hpp",
+        "tests/unit/flow_aggregate_test.cpp",
+        "tests/unit/flow_closure_test.cpp",
+        "tests/unit/flow_scaling_test.cpp",
+        "tests/unit/analysis_generic_bodies_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "e5f0bac0-3117-4c59-b5af-ca757e9b85e0",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^(Flow|AnalysisGenericBodies|nex_emit) 216/216; reviewer (sonnet) found 2 blockers (method and constraint members left open), fixed with tests; re-review pass, none open"
+    },
+    {
+      "id": "visit",
+      "title": "Build and check one graph at a time",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Flow|Analysis|nex_emit)\" -LE slow",
+      "after": [
+        "resolved"
+      ],
+      "covers": [
+        "graphs"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow/flow.hpp",
+        "compiler/analysis/flow/lower.cpp",
+        "compiler/analysis/flow/print.cpp",
+        "compiler/analysis/context.hpp",
+        "compiler/analysis/context.cpp",
+        "tests/unit/flow_closure_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ede20166-2b69-4c02-a8be-20f6eeccd3e9",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^(Flow|Analysis|nex_emit) 647/647; reviewer (sonnet) pass, two minors (test comment, direct include) fixed"
+    },
+    {
+      "id": "moves",
+      "title": "Move checker: NX0203",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^OwnershipMoves\"",
+      "after": [
+        "visit"
+      ],
+      "covers": [
+        "s8-move"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/ownership.hpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "compiler/analysis/ownership/moves.hpp",
+        "compiler/analysis/ownership/moves.cpp",
+        "tests/unit/ownership_moves_test.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "compiler/analysis/codes.hpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6f381566-633c-4073-bbb2-62931e79e3a1",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^OwnershipMoves 25/25; reviewer (sonnet) pass, no blocker or major; nodiscard and nullable-pointer minors fixed; rule gap (same-pass use reported at the move) and per-value cost noted for ADR 0018"
+    },
+    {
+      "id": "places",
+      "title": "What may not be moved: NX0210, NX0211",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^Ownership\"",
+      "after": [
+        "moves"
+      ],
+      "covers": [
+        "s8-own"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/places.hpp",
+        "compiler/analysis/ownership/places.cpp",
+        "tests/unit/ownership_places_test.cpp",
+        "compiler/analysis/ownership/moves.cpp",
+        "compiler/analysis/codes.hpp",
+        "compiler/analysis/CMakeLists.txt",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0fcd1c04-79ff-4fd8-8f08-4fa337a283e1",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^Ownership 41/41; reviewer (sonnet) pass, no blocker or major; minor on ViewMut subview code left to PR 2; spread of owned array from a lent root noted as out of scope"
+    },
+    {
+      "id": "driver",
+      "title": "nex check reports it; corpus requires it",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(nex_|CheckCommand|PackageCommand|Ownership)\"",
+      "after": [
+        "places"
+      ],
+      "covers": [
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/e2e/corpus_pending.cmake",
+        "tests/e2e/fixtures/corpus_pending/fail/pending.nex",
+        "tools/nex/check.cpp",
+        "tests/e2e/run_corpus_case.cmake",
+        "tests/e2e/CMakeLists.txt",
+        "tests/unit/check_command_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "974998cb-a3ea-4647-ab2b-2cee8b208cef",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^(nex_|CheckCommand|PackageCommand|Ownership) passed; 12 required cases exact, 25 pending clean; reviewer (sonnet) pass; stale comments fixed; spread of owned elements from a lent root accepted - needs owner ruling"
+    },
+    {
+      "id": "corpus-docs",
+      "title": "Corpus cases, reference, registry, records",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"corpus|Corpus|Fuzz|^Flow|^nex_\" -E Scaling",
+      "after": [
+        "driver"
+      ],
+      "covers": [
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0018-move-checking.md",
+        "tests/conformance/coverage.txt",
+        "tests/conformance/README.md",
+        "tests/unit/corpus_parse_test.cpp",
+        "tests/unit/recovery_fuzz_test.cpp",
+        "tests/e2e/CMakeLists.txt",
+        "tests/e2e/run_corpus_case.cmake",
+        "docs/language/reference.md",
+        "docs/language/features.md",
+        "docs/language/README.md",
+        "docs/contracts/diagnostic-codes.md",
+        "docs/contracts/conformance-corpus.md",
+        "docs/architecture.md",
+        "docs/decisions/0014-generics.md",
+        "docs/decisions/0015-control-flow-form.md",
+        "tests/conformance/fail/move_in_loop.nex",
+        "tests/conformance/fail/generic_value_moved_twice.nex",
+        "tests/conformance/fail/pattern_binds_owned_payload.nex",
+        "tests/conformance/fail/partial_move_through_element.nex",
+        "tests/conformance/fail/match_binds_borrowed_whole.nex",
+        "tests/conformance/fail/move_out_of_element.nex",
+        "tests/conformance/fail/return_edit_viewmut.nex",
+        "tests/conformance/pass/match_binds_temporary.nex",
+        "tests/conformance/pass/subview_through_question.nex",
+        "tests/conformance/pass/moves_in_unreachable_code.nex"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "353e1050-164f-4a84-b25d-75f25414eea9",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest corpus|Corpus|Fuzz|^Flow|^nex_ passed; reviewer (sonnet) two majors (doc claim, spread text) and minors fixed; lexer_recovery_test pass count updated (outside plan file list)"
+    },
+    {
+      "id": "scaling",
+      "title": "Scaling tests for moves",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\"",
+      "after": [
+        "corpus-docs"
+      ],
+      "covers": [
+        "scale"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_scaling_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "741e5403-13a5-4d81-9e40-26d23fd60688",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^OwnershipScaling passed; reviewer (sonnet) found ManyTakeArguments skipped the analysis (major), fixed and rerun; depth kMaxDepth-3 recorded"
+    },
+    {
+      "id": "gate",
+      "title": "Final gate with tidy and full tests",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0 && ctest --preset clang-cl-release -j 6 -E WrapperPassesAPathWithSpaces",
+      "after": [
+        "scaling"
+      ],
+      "covers": [
+        "s8-move",
+        "s8-own",
+        "corpus",
+        "graphs",
+        "scale"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/changes/slice-8-ownership.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "265fa437-41eb-446a-a89a-a700a05acb8e",
+      "evidence": "worktree over f6a8cab; build+format-check+whole-tree tidy+ctest -j6 passed (WrapperPassesAPathWithSpaces excluded, owner-approved) on clang-cl-release; no new NOLINT"
+    },
+    {
+      "id": "spread",
+      "title": "Spread only of Copy elements",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -LE slow -E WrapperPassesAPathWithSpaces",
+      "after": [
+        "corpus-docs"
+      ],
+      "covers": [
+        "s8-own"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/arrays.cpp",
+        "compiler/analysis/context.hpp",
+        "tests/unit/analysis_arrays_test.cpp",
+        "tests/unit/analysis_generic_bodies_test.cpp",
+        "tests/conformance/fail/spread_of_owned_elements.nex",
+        "tests/conformance/coverage.txt",
+        "tests/conformance/README.md",
+        "tests/unit/corpus_parse_test.cpp",
+        "tests/unit/recovery_fuzz_test.cpp",
+        "tests/e2e/CMakeLists.txt",
+        "tests/e2e/run_corpus_case.cmake",
+        "docs/language/reference.md",
+        "docs/language/features.md",
+        "docs/language/README.md",
+        "docs/contracts/diagnostic-codes.md",
+        "docs/contracts/conformance-corpus.md",
+        "docs/decisions/0018-move-checking.md",
+        "docs/backlog.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "7debcf7a-a09a-4984-9759-64f9a9046f66",
+      "evidence": "worktree over f6a8cab (uncommitted); build+format-check+full non-slow ctest passed; reviewer (sonnet) major (uncached spread message) fixed and rerun, minor doc gap fixed; arrays of arrays/payload enums cannot be spread, 3 test expectations updated per ADR 0017 clarification 10"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-22T14:37:56.308Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-22T14:37:56.309Z",
+      "action": "criterion",
+      "key": "s8-move"
+    },
+    {
+      "at": "2026-12-22T14:37:56.309Z",
+      "action": "criterion",
+      "key": "s8-own"
+    },
+    {
+      "at": "2026-12-22T14:37:56.309Z",
+      "action": "criterion",
+      "key": "corpus"
+    },
+    {
+      "at": "2026-12-22T14:37:56.309Z",
+      "action": "criterion",
+      "key": "graphs"
+    },
+    {
+      "at": "2026-12-22T14:37:56.309Z",
+      "action": "criterion",
+      "key": "scale"
+    },
+    {
+      "at": "2026-12-22T14:37:56.310Z",
+      "action": "task",
+      "key": "facts"
+    },
+    {
+      "at": "2026-12-22T14:37:56.310Z",
+      "action": "task",
+      "key": "modes"
+    },
+    {
+      "at": "2026-12-22T14:37:56.310Z",
+      "action": "task",
+      "key": "resolved"
+    },
+    {
+      "at": "2026-12-22T14:37:56.311Z",
+      "action": "task",
+      "key": "visit"
+    },
+    {
+      "at": "2026-12-22T14:37:56.311Z",
+      "action": "task",
+      "key": "moves"
+    },
+    {
+      "at": "2026-12-22T14:37:56.312Z",
+      "action": "task",
+      "key": "places"
+    },
+    {
+      "at": "2026-12-22T14:37:56.312Z",
+      "action": "task",
+      "key": "driver"
+    },
+    {
+      "at": "2026-12-22T14:37:56.313Z",
+      "action": "task",
+      "key": "corpus-docs"
+    },
+    {
+      "at": "2026-12-22T14:37:56.313Z",
+      "action": "task",
+      "key": "scaling"
+    },
+    {
+      "at": "2026-12-22T14:37:56.313Z",
+      "action": "task",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-22T14:38:23.549Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: 'approve and build in a new session'. Covers docs/plans/slice-8-moves.md, including the tidy and full test run on clang-cl-release in the last task. MSVC and GCC runs are not covered."
+    },
+    {
+      "at": "2026-12-22T14:44:38.844Z",
+      "action": "start",
+      "key": "facts"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T14:53:19.629Z",
+      "key": "facts",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T14:53:32.582Z",
+      "key": "facts",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T14:54:52.786Z",
+      "key": "facts",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T14:54:52.917Z",
+      "action": "done",
+      "key": "facts",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^Flow 181/181 passed; reviewer (sonnet) pass, no blocker or major; minor 1 (comment) fixed, minor 2 (naming) left"
+    },
+    {
+      "at": "2026-12-22T14:54:53.036Z",
+      "action": "start",
+      "key": "modes"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T14:57:51.742Z",
+      "key": "modes",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T14:59:09.817Z",
+      "key": "modes",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T14:59:09.951Z",
+      "action": "done",
+      "key": "modes",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^Flow 183/183 passed; reviewer (sonnet) pass, no blocker or major; one minor (stale test comment) fixed"
+    },
+    {
+      "at": "2026-12-22T14:59:10.068Z",
+      "action": "start",
+      "key": "resolved"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:02:56.552Z",
+      "key": "resolved",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:08:20.087Z",
+      "key": "resolved",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T15:09:24.621Z",
+      "action": "done",
+      "key": "resolved",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^(Flow|AnalysisGenericBodies|nex_emit) 216/216; reviewer (sonnet) found 2 blockers (method and constraint members left open), fixed with tests; re-review pass, none open"
+    },
+    {
+      "at": "2026-12-22T15:09:24.733Z",
+      "action": "start",
+      "key": "visit"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:19:22.912Z",
+      "key": "visit",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:20:54.441Z",
+      "key": "visit",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T15:20:54.573Z",
+      "action": "done",
+      "key": "visit",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^(Flow|Analysis|nex_emit) 647/647; reviewer (sonnet) pass, two minors (test comment, direct include) fixed"
+    },
+    {
+      "at": "2026-12-22T15:20:54.695Z",
+      "action": "start",
+      "key": "moves"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:31:44.908Z",
+      "key": "moves",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:36:27.246Z",
+      "key": "moves",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T15:36:27.370Z",
+      "action": "done",
+      "key": "moves",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^OwnershipMoves 25/25; reviewer (sonnet) pass, no blocker or major; nodiscard and nullable-pointer minors fixed; rule gap (same-pass use reported at the move) and per-value cost noted for ADR 0018"
+    },
+    {
+      "at": "2026-12-22T15:36:27.488Z",
+      "action": "start",
+      "key": "places"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:42:31.342Z",
+      "key": "places",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T15:44:59.645Z",
+      "action": "done",
+      "key": "places",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^Ownership 41/41; reviewer (sonnet) pass, no blocker or major; minor on ViewMut subview code left to PR 2; spread of owned array from a lent root noted as out of scope"
+    },
+    {
+      "at": "2026-12-22T15:44:59.755Z",
+      "action": "start",
+      "key": "driver"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:49:51.730Z",
+      "key": "driver",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:51:23.406Z",
+      "key": "driver",
+      "note": "failed (exit 1)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:51:54.369Z",
+      "key": "driver",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T15:51:54.507Z",
+      "action": "done",
+      "key": "driver",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^(nex_|CheckCommand|PackageCommand|Ownership) passed; 12 required cases exact, 25 pending clean; reviewer (sonnet) pass; stale comments fixed; spread of owned elements from a lent root accepted - needs owner ruling"
+    },
+    {
+      "at": "2026-12-22T15:51:54.647Z",
+      "action": "start",
+      "key": "corpus-docs"
+    },
+    {
+      "at": "2026-12-22T15:53:47.021Z",
+      "action": "decision",
+      "key": "spread-copy",
+      "note": "Project owner, 22 December 2026, in chat: 'Yes, Copy only' - a spread is allowed only when the elements are Copy. Not yet implemented; where it lands is not decided.",
+      "status": "accepted"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:57:07.460Z",
+      "key": "corpus-docs",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T15:59:49.211Z",
+      "key": "corpus-docs",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T15:59:49.382Z",
+      "action": "done",
+      "key": "corpus-docs",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest corpus|Corpus|Fuzz|^Flow|^nex_ passed; reviewer (sonnet) two majors (doc claim, spread text) and minors fixed; lexer_recovery_test pass count updated (outside plan file list)"
+    },
+    {
+      "at": "2026-12-22T16:00:28.592Z",
+      "action": "task",
+      "key": "spread"
+    },
+    {
+      "at": "2026-12-22T16:00:28.699Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: 'approve and build in a new session' (plan, tidy and full test run on clang-cl-release), and later 'Add it here, continue' (the Copy-only spread rule added to this pull request as task spread). MSVC and GCC runs are not covered."
+    },
+    {
+      "at": "2026-12-22T16:00:28.920Z",
+      "action": "start",
+      "key": "scaling"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T16:03:24.054Z",
+      "key": "scaling",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T16:04:49.855Z",
+      "key": "scaling",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T16:04:49.995Z",
+      "action": "done",
+      "key": "scaling",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+ctest ^OwnershipScaling passed; reviewer (sonnet) found ManyTakeArguments skipped the analysis (major), fixed and rerun; depth kMaxDepth-3 recorded"
+    },
+    {
+      "at": "2026-12-22T16:04:50.116Z",
+      "action": "start",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-22T16:04:55.691Z",
+      "action": "block",
+      "key": "gate",
+      "note": "Waits for task spread: tidy and the full suite must cover it. Unblock when spread is done."
+    },
+    {
+      "at": "2026-12-22T16:04:55.819Z",
+      "action": "start",
+      "key": "spread"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T16:12:04.758Z",
+      "key": "spread",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T16:14:50.736Z",
+      "key": "spread",
+      "note": "failed (exit 1)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T16:15:54.932Z",
+      "key": "spread",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T16:15:58.025Z",
+      "action": "done",
+      "key": "spread",
+      "note": "worktree over f6a8cab (uncommitted); build+format-check+full non-slow ctest passed; reviewer (sonnet) major (uncached spread message) fixed and rerun, minor doc gap fixed; arrays of arrays/payload enums cannot be spread, 3 test expectations updated per ADR 0017 clarification 10"
+    },
+    {
+      "at": "2026-12-22T16:15:58.259Z",
+      "action": "start",
+      "key": "gate"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T16:39:05.299Z",
+      "key": "gate",
+      "note": "failed (exit 1)"
+    },
+    {
+      "at": "2026-12-22T17:54:24.713Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: answered 'Yes, both' to 'May I commit, and drop the known-failing test from the last task's check?' (NexFrontendMeasure.WrapperPassesAPathWithSpaces, failing before this change). Plan as approved before; MSVC and GCC runs are not covered."
+    },
+    {
+      "at": "2026-12-22T17:54:29.900Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: answered 'Yes, both' to 'May I commit, and drop the known-failing test from the last task's check?' (NexFrontendMeasure.WrapperPassesAPathWithSpaces, failing before this change). Plan as approved before; MSVC and GCC runs are not covered."
+    },
+    {
+      "at": "2026-12-22T17:54:40.812Z",
+      "action": "block",
+      "key": "gate",
+      "note": "Change the declared check, as the owner agreed"
+    },
+    {
+      "at": "2026-12-22T17:54:40.932Z",
+      "action": "scope",
+      "key": "gate",
+      "note": "cmake --build --preset clang-cl-release -j 6 --target all format-check && cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0 && ctest --preset clang-cl-release -j 6 -E WrapperPassesAPathWithSpaces"
+    },
+    {
+      "at": "2026-12-22T17:54:41.057Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: answered 'Yes, both' to 'May I commit, and drop the known-failing test from the last task's check?' (NexFrontendMeasure.WrapperPassesAPathWithSpaces, failing before this change). Plan as approved before; MSVC and GCC runs are not covered."
+    },
+    {
+      "at": "2026-12-22T17:54:41.332Z",
+      "action": "start",
+      "key": "gate"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T18:20:19.944Z",
+      "key": "gate",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T18:20:26.615Z",
+      "action": "done",
+      "key": "gate",
+      "note": "worktree over f6a8cab; build+format-check+whole-tree tidy+ctest -j6 passed (WrapperPassesAPathWithSpaces excluded, owner-approved) on clang-cl-release; no new NOLINT"
+    }
+  ],
+  "challengeRequired": true,
+  "decisions": [
+    {
+      "id": "spread-copy",
+      "status": "accepted",
+      "note": "Project owner, 22 December 2026, in chat: 'Yes, Copy only' - a spread is allowed only when the elements are Copy. Not yet implemented; where it lands is not decided."
+    }
+  ],
+  "approved": "Project owner, 22 December 2026, in chat: answered 'Yes, both' to 'May I commit, and drop the known-failing test from the last task's check?' (NexFrontendMeasure.WrapperPassesAPathWithSpaces, failing before this change). Plan as approved before; MSVC and GCC runs are not covered."
+}

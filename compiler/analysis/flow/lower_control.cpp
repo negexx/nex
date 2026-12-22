@@ -292,11 +292,13 @@ Place Lowerer::tested(const Value& value, ExprId operand) {
             .projections = {}};
 }
 
-LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Place& place) {
+LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Place& place,
+                      bool pattern) {
     const LocalId local = builder_.local(
         {.kind = LocalKind::binding, .name = spelled(name), .type = type, .span = name});
     builder_.begin(local, name);
-    builder_.emit(Init{.local = local, .value = take(place, type, Site::transfer, name)}, name);
+    builder_.emit(Init{.local = local, .value = take(place, type, Site::transfer, name, pattern)},
+                  name);
     locals_.emplace(given(queries_.declared(module_, names::SymbolKind::local, site)), local);
     return local;
 }
@@ -444,7 +446,7 @@ void Lowerer::lower_arm(const MatchFrame& frame, const Arm& arm) {
         const Span name =
             tree().span(std::get<BindingPattern>(tree().pattern(bound.pattern).data).name);
         next.bindings.push_back(
-            bind(bound.pattern, tables().bindings.at(bound.pattern), name, bound.place));
+            bind(bound.pattern, tables().bindings.at(bound.pattern), name, bound.place, true));
     }
     bound_.clear();
     work_.emplace_back(std::move(next));
@@ -589,7 +591,7 @@ void Lowerer::start_handler(const ExprFrame& frame, const CatchExpr& node) {
     builder_.switch_to(on_err);
     if (node.capture) {
         next.capture = bind(frame.expr, tables().bindings.at(frame.expr),
-                            tree().span(*node.capture), payload_of(result, "err"));
+                            tree().span(*node.capture), payload_of(result, "err"), false);
     }
     const std::optional<Site> site =
         next.result ? std::optional{Site::transfer} : std::optional<Site>{};

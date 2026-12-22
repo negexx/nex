@@ -191,12 +191,11 @@ TEST(FlowBuilder, Copyness) {
         Row{.function = "copied", .name = "oc", .expected = yes},
         Row{.function = "both", .name = "c", .expected = yes},
         Row{.function = "put", .name = "boxed", .expected = yes},
-        Row{.function = "keep", .name = "crated", .expected = open},
-        Row{.function = "generic", .name = "o", .expected = open},
-        Row{.function = "generic", .name = "u", .expected = open},
-        Row{.function = "generic", .name = "ou", .expected = open},
-        Row{.function = "generic", .name = "s", .expected = open},
-        // A part that is not Copy decides, whatever the other part is.
+        Row{.function = "keep", .name = "crated", .expected = no},
+        Row{.function = "generic", .name = "o", .expected = no},
+        Row{.function = "generic", .name = "u", .expected = no},
+        Row{.function = "generic", .name = "ou", .expected = no},
+        Row{.function = "generic", .name = "s", .expected = no},
         Row{.function = "generic", .name = "mixed", .expected = no},
     };
     for (const Row& row : kRows) {
@@ -289,9 +288,8 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
     expect_modes(TargetKind::builtin_function, SymbolKind::function, "print", std::nullopt, {read});
     expect_modes(TargetKind::builtin_function, SymbolKind::function, "assert", std::nullopt,
                  {read});
-    // A signature of an interface names no implementation.
-    EXPECT_FALSE(
-        modes.call_modes(target_of(typed, TargetKind::method, SymbolKind::method, "area"), {}));
+    // A signature of an interface has the modes that it declares.
+    expect_modes(TargetKind::method, SymbolKind::method, "area", read, {});
     // A field of a built-in type is no call.
     EXPECT_FALSE(modes.call_modes(Target{.kind = TargetKind::builtin_member,
                                          .symbol = std::nullopt,

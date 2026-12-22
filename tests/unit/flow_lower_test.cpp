@@ -12,9 +12,12 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
+
+namespace flow = nex::analysis::flow;
 
 using flow_fixture::block_lines;
 using flow_fixture::Lowered;
@@ -162,6 +165,43 @@ TEST(FlowLower, EditArgumentsAndReceivers) {
                                   "  jump c2\n");
 }
 
+TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
+    using Mode = flow::ArgumentMode;
+    const Lowered made = lowered_main(
+        "struct Counter {\n"
+        "    n: u8\n"
+        "    fn get() -> u8 => n\n"
+        "    edit fn bump() {}\n"
+        "    take fn finish() {}\n"
+        "}\n"
+        "fn mix(a: Buffer<u8>, edit b: Buffer<u8>, take c: Buffer<u8>, read d: Buffer<u8>) {}\n"
+        "fn f(a: Buffer<u8>, edit b: Buffer<u8>, take c: Buffer<u8>, d: Buffer<u8>,\n"
+        "     edit x: Counter, take y: Counter) {\n"
+        "    mix(a, b, c, d)\n"
+        "    let v = x.get()\n"
+        "    x.bump()\n"
+        "    y.finish()\n"
+        "}\n");
+    const flow::Graph* graph = flow_fixture::graph_of(made, "f");
+    ASSERT_NE(graph, nullptr);
+    std::vector<std::vector<Mode>> calls;
+    for (const flow::Block& block : graph->blocks) {
+        for (const flow::Instruction& instruction : block.instructions) {
+            if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
+                std::vector<Mode>& modes = calls.emplace_back();
+                for (const flow::Argument& argument : call->arguments) {
+                    modes.push_back(argument.mode);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(calls,
+              (std::vector<std::vector<Mode>>{{Mode::read, Mode::edit, Mode::take, Mode::read},
+                                              {Mode::read},
+                                              {Mode::edit},
+                                              {Mode::take}}));
+}
+
 // The body leaves its one statement, so the exit chain ends what the statement made.
 TEST(FlowLower, ExpressionBodiesWriteTheResult) {
     const Lowered made = lowered_main("fn pass(take b: Buffer<u8>) -> Buffer<u8> => b\n");
@@ -182,6 +222,26 @@ TEST(FlowLower, ExpressionBodiesWriteTheResult) {
                                      "c3:\n"
                                      "  end-scope %1\n"
                                      "  jump c2\n");
+}
+
+// Only a var can be assigned again: not a let, a parameter, a loop binding or what the compiler
+// makes.
+TEST(FlowLower, ABindingRecordsLetOrVar) {
+    const Lowered made = lowered_main("fn f(edit n: u8) -> u8 {\n"
+                                      "    let a: u8 = 1\n"
+                                      "    var b: u8 = 2\n"
+                                      "    for i in 0..n {}\n"
+                                      "    return a\n"
+                                      "}\n");
+    const flow::Graph* graph = flow_fixture::graph_of(made, "f");
+    ASSERT_NE(graph, nullptr);
+    std::vector<std::string_view> reassignable;
+    for (const flow::Local& local : graph->locals) {
+        if (local.reassignable) {
+            reassignable.push_back(local.name);
+        }
+    }
+    EXPECT_EQ(reassignable, std::vector<std::string_view>{"b"});
 }
 
 TEST(FlowLower, ShadowedNamesAreDistinctLocals) {
@@ -322,7 +382,7 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                          "b0:\n"
                                          "  begin self\n"
                                          "  begin %1\n"
-                                         "  %1: T = transfer? self.v\n"
+                                         "  %1: T = move self.v\n"
                                          "  init $ret = %1\n"
                                          "  jump c3\n"
                                          "c1:\n"
@@ -341,7 +401,7 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                           "  begin self\n"
                                           "  begin b\n"
                                           "  begin %1\n"
-                                          "  %1: U = transfer? b.v\n"
+                                          "  %1: U = move b.v\n"
                                           "  init $ret = %1\n"
                                           "  jump c4\n"
                                           "c1:\n"
@@ -370,14 +430,54 @@ TEST(FlowLower, ACallThroughAConstraintNamesTheSignature) {
                                      "  param x: T\n"
                                      "  param n: u8\n"
                                      "b0:\n"
-                                     "  begin %1\n"
-                                     "  %1: T = access? x\n"
-                                     "  %2: u8 = access? n\n"
+                                     "  %1: T = borrow read x\n"
+                                     "  %2: u8 = copy n\n"
                                      "  %3: u8 = call main.Frob.frob(%1, %2)\n"
-                                     "  end-scope %1\n"
                                      "  jump c1\n"
                                      "c1:\n"
                                      "  return\n");
+}
+
+TEST(FlowLower, AConstraintCallUsesEditAndTakeModes) {
+    const Lowered made = lowered_main("interface Sink {\n"
+                                      "    edit fn put(take b: Buffer<u8>)\n"
+                                      "}\n"
+                                      "fn fill<T: Sink>(edit x: T, take b: Buffer<u8>) {\n"
+                                      "    x.put(b)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "fill"), "fn main.fill\n"
+                                     "  param edit x: T\n"
+                                     "  param take b: Buffer<u8>\n"
+                                     "b0:\n"
+                                     "  begin b\n"
+                                     "  %1: T = borrow edit x\n"
+                                     "  begin %2\n"
+                                     "  %2: Buffer<u8> = move b\n"
+                                     "  call main.Sink.put(%1, take %2)\n"
+                                     "  end-scope %2\n"
+                                     "  jump c2\n"
+                                     "c1:\n"
+                                     "  return\n"
+                                     "c2:\n"
+                                     "  end-scope b\n"
+                                     "  jump c1\n");
+}
+
+TEST(FlowLower, AStaticConstraintCallHasNoReceiver) {
+    const Lowered made = lowered_main("interface Make {\n"
+                                      "    static fn make(n: u8) -> u8\n"
+                                      "}\n"
+                                      "fn build<T: Make>(n: u8) {\n"
+                                      "    _ = T.make(n)\n"
+                                      "}\n");
+    EXPECT_EQ(printed(made, "build"), "fn main.build\n"
+                                      "  param n: u8\n"
+                                      "b0:\n"
+                                      "  %1: u8 = copy n\n"
+                                      "  %2: u8 = call main.Make.make(%1)\n"
+                                      "  jump c1\n"
+                                      "c1:\n"
+                                      "  return\n");
 }
 
 // The nodes of add: the body block, let, a + 1, a, 1, the statement of the call, the call, b, the

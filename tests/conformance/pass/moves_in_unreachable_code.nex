@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.unreachable-code
+// Reference: Use after move (code that cannot be reached has no ownership diagnostics).
+
+fn consume(take packet: Buffer<u8>) { }
+fn peek(packet: Buffer<u8>) { }
+
+fn done(take packet: Buffer<u8>) {
+    consume(packet)
+    return
+    peek(packet)
+    consume(packet)
+}

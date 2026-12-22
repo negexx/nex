@@ -1,0 +1,10 @@
+//! expect: NX0203 line 9
+//! covers: rule.generic-moves
+// Reference: Implicit transfer sites (a value of a type parameter without Copy moves like any other).
+
+fn keep<T>(take value: T) { }
+
+fn twice<T>(take value: T) {
+    keep(value)
+    keep(value)
+}

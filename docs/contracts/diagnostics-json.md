@@ -139,8 +139,9 @@ The check runs in stages, and one run gives one document or one text, whatever t
 2. It lexes and parses every file. A recovered syntax error does not hide the diagnostics after it (a region that failed to parse gets at most one syntax diagnostic, never one per token; one mistake can still give more than one diagnostic, because the recovery has known limits). Any lexical or syntax error (NX0101 to NX0104) in any file stops the check after all files are parsed.
 3. It resolves names: declarations, imports and import cycles, signatures, then bodies (NX0301 to NX0305). An error in a function header or in a field or payload type stops before the bodies. One failed name is reported once, and each module reports a name missing from one place once, at its first mention.
 4. With no name error it checks types: signatures, then constants and bodies, patterns and result handling (NX0401 to NX0408, NX0501 to NX0504, NX0601 to NX0604 and NX0701 to NX0703). A rejected signature stops before any body. Constraints, conformances and generic bodies are checked in this stage. Afterwards the instances that the package reaches are listed (NX0605), only when no diagnostic exists.
+5. With no type error it checks ownership, one function body at a time (NX0203, NX0210 and NX0211).
 
-A check that gives `0` has no syntax, name, type, constraint or conformance error that this version can find, and nothing more. Ownership is not checked yet, so an ownership error is not reported ([ADR 0012](../decisions/0012-type-checking.md), [ADR 0014](../decisions/0014-generics.md)).
+A check that gives `0` has no syntax, name, type, constraint, conformance or move error that this version can find, and nothing more. Ownership is checked only in part: the other ownership rules, loans among them, are not reported ([ADR 0018](../decisions/0018-move-checking.md)).
 
 ## Diagnostic limit
 

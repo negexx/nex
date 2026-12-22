@@ -206,7 +206,7 @@ template <class Visit> void for_each_program(Visit visit) {
     }
     for (const flow::Graph& graph : set.graphs) {
         for (const flow::Problem& problem :
-             flow::verify(graph, typed.analysis.types, flow::VerifyMode::built)) {
+             flow::verify(graph, typed.analysis.types, flow::VerifyMode::resolved)) {
             ADD_FAILURE() << flow::print(graph, typed.checked.map, typed.checked.resolution,
                                          typed.analysis.types)
                           << problem.message;
@@ -294,6 +294,24 @@ TEST(FlowClosure, ModuleOrderDoesNotChangeTheGraphs) {
     EXPECT_GT(packages, 0U);
 }
 
+// build_graphs keeps what visit_graphs gives: the same graphs in the same order, printing the same
+// bytes. The order of the walk itself is pinned by WorkAndDependenciesMatchAFixture.
+TEST(FlowClosure, VisitingGivesTheGraphsOfTheSet) {
+    for_each_program([](const Program& program) {
+        const Typed& typed = program.typed;
+        std::vector<flow::Graph> visited;
+        flow::visit_graphs(typed.checked.map, typed.checked.package, typed.checked.resolution,
+                           typed.analysis,
+                           [&visited](flow::Graph graph) { visited.push_back(std::move(graph)); });
+        const flow::GraphSet set = built(typed);
+        ASSERT_EQ(visited.size(), set.graphs.size());
+        EXPECT_EQ(
+            flow::print(flow::GraphSet{.graphs = std::move(visited)}, typed.checked.map,
+                        typed.checked.resolution, typed.analysis.types),
+            flow::print(set, typed.checked.map, typed.checked.resolution, typed.analysis.types));
+    });
+}
+
 // The heading, the work counts and the dependencies of each graph.
 [[nodiscard]] std::string work_lines(const Typed& typed) {
     const std::string text = flow::print(built(typed), typed.checked.map, typed.checked.resolution,
@@ -373,6 +391,25 @@ TEST(FlowClosure, EmitNamesTheFirstProblem) {
     const auto text = flow::emit_cfg(graphs, map, resolution, types);
     ASSERT_FALSE(text.has_value());
     EXPECT_EQ(text.error(), "fn ? @1:2: rule 4 in c1: %1 is consumed again");
+}
+
+// A graph that the lowering left with an open mark is a fault too.
+TEST(FlowClosure, EmitNamesAnOpenMark) {
+    nex::SourceMap map;
+    ASSERT_TRUE(map.add("src/main.nex", "x\n"));
+    const nex::names::Resolution resolution;
+    nex::analysis::TypeTable types;
+
+    Draft draft;
+    const flow::TempId value = draft.add_temp(types.of(nex::analysis::TypeKind::u8), false);
+    const flow::BlockId body = draft.add_block();
+    draft.emit(body, flow::OpenValue{.result = value, .name = "x"});
+    draft.end(body, flow::ReturnTerminator{});
+    const flow::GraphSet graphs{.graphs = {draft.take()}};
+
+    const auto text = flow::emit_cfg(graphs, map, resolution, types);
+    ASSERT_FALSE(text.has_value());
+    EXPECT_EQ(text.error(), "fn ? @1:2: rule 6 in b0: a value is open");
 }
 
 }  // namespace

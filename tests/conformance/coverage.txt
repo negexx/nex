@@ -57,6 +57,7 @@ rule.float-literal-context A float literal takes f32 or f64 from its context
 rule.float-literal-range A float literal that rounds to infinity is rejected
 rule.for-ranges The bounds of a for range have one integer type, and a literal range is usize
 rule.generic-constraints A call must satisfy the Ordered and Copy constraints
+rule.generic-moves A value of a type parameter without Copy moves like any other
 rule.generics-over-views A generic parameter cannot be instantiated with a view type
 rule.head-restriction A struct literal directly in an if head is a syntax error
 rule.import-cycle An import cycle is reported at the import in the module that sorts last
@@ -74,8 +75,9 @@ rule.lexical-forms Digit separators, hex, binary and float literals, nested and 
 rule.match-arm-merge A binding moved by a match arm that continues is moved after the merge
 rule.match-arm-moves-binding A bare non-Copy binding as the value of a match arm is moved when the arm is taken
 rule.match-arm-returns-binding A match whose arms are bare take bindings may be returned, each arm moving its own binding
+rule.match-whole-binding A binding of a whole scrutinee moves a temporary and is rejected on a borrowed place
 rule.module-path A source file whose path is not a module path, such as a name with a hyphen, is rejected
-rule.move-out-of-borrowed A non-Copy value cannot be moved out of an edit parameter
+rule.move-out-of-borrowed A non-Copy value cannot be moved out of an edit parameter or an element
 rule.moves-across-branches Moves restored on a branch, or on a branch that returns, merge cleanly
 rule.moves-in-loops A move in a loop body that is restored, new each pass, or followed by return
 rule.multi-module A package of several modules with pub items and a qualified import
@@ -90,7 +92,7 @@ rule.origin-from-self A method result with from self
 rule.origin-mismatch A returned view must have the declared origin
 rule.origin-mixed-declared A returned binding with an origin that is not the declared one, and no local origin, is rejected
 rule.origin-mixed-local A returned binding that may borrow a local is rejected as a local view
-rule.partial-moves Moving a field out of a struct is rejected
+rule.partial-moves Moving a non-Copy field or payload out of its value is rejected
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used
 rule.propagation-operator ? needs a fallible enclosing function
@@ -105,14 +107,17 @@ rule.result-member A member of a Result is rejected
 rule.return-forms A path with no value in a function that needs one is rejected
 rule.self-containment A struct that holds itself by value is rejected
 rule.shadowing An inner block may shadow an outer name
+rule.spread-copy-elements A spread takes only elements that are Copy
 rule.static-data A view of static data can be returned on any path
 rule.struct-literals A struct literal must name every field that has no default
+rule.subview-through-question A subview passed to a call and taken out with ? is accepted
 rule.take-failing-call A take argument of a call that fails is consumed
 rule.take-then-use-in-call A take argument moves before a later argument of the same call
 rule.temporary-owners A view of a temporary owner may be used inside its statement and static data is exempt
 rule.temporary-view-bound A view of a temporary owner cannot be bound with let
 rule.throw-forms throw takes a case of the declared error type
 rule.unknown-attribute An attribute the first version does not know is rejected
+rule.unreachable-code Code that cannot be reached has no ownership diagnostics
 rule.unresolved-names Every name must resolve to a declaration
 rule.untyped-float-literal A let with a bare float literal and no annotation is rejected
 rule.untyped-integer-literal A let with a bare integer literal and no annotation is rejected

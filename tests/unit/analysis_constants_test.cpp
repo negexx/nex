@@ -871,6 +871,7 @@ TEST(AnalysisConstants, ALeadingDotCaseReachesItsLength) {
         std::string_view element;  // the constant that is inferred from another element
         std::string_view wrong;    // the same with a payload of the wrong length
         std::string_view extra;    // a declaration that it names
+        bool spreads{};            // elements of E, which has a payload case and is not Copy
     };
 
     const std::vector<Form> forms{
@@ -882,7 +883,8 @@ TEST(AnalysisConstants, ALeadingDotCaseReachesItsLength) {
          .extra = {}},
         {.element = "const k = [..z, .one([0, 0])]",
          .wrong = "const k = [..z, .one([0, 0, 0])]",
-         .extra = "const z = [E.zero]"},
+         .extra = "const z = [E.zero]",
+         .spreads = true},
         {.element = "const k = [Option.some(E.zero), .some(.one([0, 0]))]",
          .wrong = "const k = [Option.some(E.zero), .some(.one([0, 0, 0]))]",
          .extra = {}},
@@ -897,13 +899,19 @@ TEST(AnalysisConstants, ALeadingDotCaseReachesItsLength) {
             valid.push_back(form.extra);
             invalid.push_back(form.extra);
         }
-        expect_in_every_order(
-            valid, "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n",
-            [](std::span<const std::string_view>) { return std::vector<Reported>{}; });
-        expect_in_every_order(invalid, "", [](std::span<const std::string_view> lines) {
+        expect_in_every_order(valid, "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n",
+                              [&form](std::span<const std::string_view> lines) {
+                                  return form.spreads
+                                             ? one_in_main("NX0401", line_of(lines, "const k"))
+                                             : std::vector<Reported>{};
+                              });
+        expect_in_every_order(invalid, "", [&form](std::span<const std::string_view> lines) {
             std::vector<Reported> expected{
                 one_in_main("NX0401", line_of(lines, "const k")).front(),
                 one_in_main("NX0403", line_of(lines, "const bad")).front()};
+            if (form.spreads) {
+                expected.push_back(expected.front());
+            }
             std::ranges::sort(expected, {}, &Reported::line);
             return expected;
         });

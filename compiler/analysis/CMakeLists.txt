@@ -24,6 +24,7 @@ add_library(nex_analysis STATIC
     flow/lower_control.cpp
     flow/lower_index.cpp
     flow/lower_values.cpp
+    flow/mentions.cpp
     flow/modes.cpp
     flow/print.cpp
     flow/verify.cpp
@@ -34,6 +35,9 @@ add_library(nex_analysis STATIC
     literals.cpp
     needs.cpp
     operators.cpp
+    ownership/moves.cpp
+    ownership/ownership.cpp
+    ownership/places.cpp
     patterns.cpp
     persistent_arrays.cpp
     requirements.cpp

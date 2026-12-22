@@ -128,7 +128,8 @@ struct Context {
     std::vector<Report> held;
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
-    std::map<TypeRef, std::string> unfixed;  // "nothing fixes `T`" by the parameter, likewise
+    std::map<TypeRef, std::string> unfixed;   // "nothing fixes `T`" by the parameter, likewise
+    std::map<TypeRef, std::string> uncopied;  // "a spread needs `Copy` elements", likewise
     // Evaluates an array length that is not a literal, which needs the walk of the bodies. Where
     // there is none, the kind of the type that the array then is: error or handed_off.
     std::function<std::expected<std::uint64_t, TypeKind>(names::ModuleId, ExprId, Placement)>
@@ -171,6 +172,9 @@ inline void note_read(const Context& context, names::SymbolId symbol) {
         context.early.types.push_back(symbol);
     }
 }
+
+// The note that says how many errors were not reported, and where the first of them is.
+[[nodiscard]] Diagnostic not_reported_note(std::size_t left_out, const Location& first_left_out);
 
 // A context whose result has an empty table for each module.
 [[nodiscard]] Context make_context(const SourceMap& map, const names::Package& package,

@@ -1,0 +1,12 @@
+//! expect: NX0210 line 11
+//! covers: rule.partial-moves
+// Reference: Partial moves (the last step of pairs[0].first is a field, which decides the code).
+
+struct Pair {
+    first: Buffer<u8>,
+    second: Buffer<u8>,
+}
+
+fn split(take pairs: [Pair; 1]) -> Buffer<u8> {
+    return pairs[0].first
+}

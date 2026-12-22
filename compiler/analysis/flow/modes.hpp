@@ -83,10 +83,10 @@ public:
     // Whether a View, a ViewMut or a str is the type, or is in it through Option, Result and
     // arrays. A struct is never Copy, so what its fields hold changes no access.
     [[nodiscard]] bool holds_view(TypeRef type);
-    // Of a function or a method, from its declaration, and of a built-in method from the built-in
-    // table, where owner is the name that the table has for its type; print and assert read their
-    // argument. None for a signature of an interface, which names no implementation, for a field,
-    // for what the table does not name and for what is no call.
+    // Of a function, a method or a signature of an interface, from its declaration, and of a
+    // built-in method from the built-in table, where owner is the name that the table has for its
+    // type; print and assert read their argument. None for a field, for what the table does not
+    // name and for what is no call.
     [[nodiscard]] std::optional<CallModes> call_modes(const Target& target,
                                                       std::string_view owner) const;
 

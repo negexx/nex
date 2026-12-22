@@ -41,7 +41,15 @@ namespace {
     if (!mode) {
         return ArgumentMode::open;
     }
-    return *mode == ParamMode::take ? ArgumentMode::take : ArgumentMode::lent;
+    switch (*mode) {
+        case ParamMode::read:
+            return ArgumentMode::read;
+        case ParamMode::edit:
+            return ArgumentMode::edit;
+        case ParamMode::take:
+            return ArgumentMode::take;
+    }
+    std::unreachable();
 }
 
 // The mode of the parameter at that place; none where the callee declares no modes that are known.
@@ -159,10 +167,11 @@ void Lowerer::leave(const ExprFrame& frame, Value value) {
     values_.push_back(value_of(take(value, known.type, *frame.site, span)));
 }
 
-std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site, Span span) {
+std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site, Span span,
+                                    bool pattern) {
     if (const auto* place = std::get_if<Place>(&value)) {
         const Access access = access_at(site, modes_.copyness(type), modes_.holds_view(type));
-        return read(access, *place, type, span);
+        return read(access, *place, type, span, pattern);
     }
     const auto* temp = std::get_if<TempId>(&value);
     if (temp == nullptr) {
@@ -176,14 +185,16 @@ std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site,
         return *temp;
     }
     return read(access_at(site, copy, modes_.holds_view(own)),
-                Place{.root = *temp, .projections = {}}, own, span);
+                Place{.root = *temp, .projections = {}}, own, span, pattern);
 }
 
-TempId Lowerer::read(Access access, Place place, TypeRef type, Span span) {
+TempId Lowerer::read(Access access, Place place, TypeRef type, Span span, bool pattern) {
     const bool loan = access == Access::borrow_read || access == Access::borrow_edit ||
                       access == Access::view_read || access == Access::view_edit;
     const TempId result = temporary(type, span, loan ? TempKind::loan : TempKind::value);
-    builder_.emit(Read{.result = result, .access = access, .place = std::move(place)}, span);
+    builder_.emit(
+        Read{.result = result, .access = access, .place = std::move(place), .pattern = pattern},
+        span);
     return result;
 }
 

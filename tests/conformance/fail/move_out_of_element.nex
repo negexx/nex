@@ -1,0 +1,10 @@
+//! expect: NX0211 line 8
+//! covers: rule.move-out-of-borrowed
+// Reference: Bounds-checked indexing and get (an element that is not Copy cannot be moved out).
+
+fn consume(take packet: Buffer<u8>) { }
+
+fn first(take files: [Buffer<u8>; 1]) {
+    let g = files[0]
+    consume(g)
+}

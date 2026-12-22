@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/ownership.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "names/package.hpp"
@@ -247,6 +248,13 @@ struct ParsedPackage {
     return CheckRun{.status = 0, .out = std::move(text), .err = {}};
 }
 
+// A run that a fault of this compiler ended, and not one of the package.
+[[nodiscard]] CheckRun internal_error(std::string_view problem) {
+    return CheckRun{.status = kInternalStatus,
+                    .out = {},
+                    .err = std::format("nex: internal error: {}\n", problem)};
+}
+
 // The control-flow graphs of a package with no error. One that does not verify is a fault of this
 // compiler, and not of the package.
 [[nodiscard]] CheckRun emit_graphs(const SourceMap& map, const names::Package& package,
@@ -257,9 +265,7 @@ struct ParsedPackage {
     std::expected<std::string, std::string> text =
         analysis::flow::emit_cfg(graphs, map, resolution, analysis.types);
     if (!text) {
-        return CheckRun{.status = kInternalStatus,
-                        .out = {},
-                        .err = std::format("nex: internal error: {}\n", text.error())};
+        return internal_error(text.error());
     }
     return printed(std::move(*text));
 }
@@ -281,9 +287,9 @@ struct ParsedPackage {
     std::unreachable();
 }
 
-// The names of a package whose files all parsed, and then its types when the names have no error.
-// The limit on diagnostics is one for the package. A printed form replaces the diagnostics only
-// when there is no error.
+// The names of a package whose files all parsed, then its types when the names have no error, and
+// then its ownership when the types have none. The limit on diagnostics is one for the package. A
+// printed form replaces the diagnostics only when there is no error.
 [[nodiscard]] CheckRun check_semantics(const LoadedPackage& loaded,
                                        std::vector<names::ParsedModule> modules,
                                        const Request& request, std::size_t max_errors) {
@@ -295,14 +301,26 @@ struct ParsedPackage {
     analysis::Options options;
     options.max_diagnostics = max_errors;
     const analysis::Analysis analysis = analysis::analyze(loaded.map, package, resolution, options);
-    if (request.emit && !has_error(analysis.diagnostics)) {
+    if (has_error(analysis.diagnostics)) {
+        return finish(loaded.map, analysis.diagnostics, request.json);
+    }
+    const std::expected<std::vector<Diagnostic>, std::string> owned =
+        analysis::ownership::check(loaded.map, package, resolution, analysis, max_errors);
+    if (!owned) {
+        return internal_error(owned.error());
+    }
+    if (has_error(*owned)) {
+        return finish(loaded.map, *owned, request.json);
+    }
+    if (request.emit) {
         return emit_form(*request.emit, loaded.map, package, resolution, analysis);
     }
     return finish(loaded.map, analysis.diagnostics, request.json);
 }
 
 // Every stage: what reading the package reported, or else what parsing its modules did, or else
-// what resolving its names did, or else what checking its types did.
+// what resolving its names did, or else what checking its types did, or else what checking its
+// ownership did.
 [[nodiscard]] CheckRun check_package(const LoadedPackage& package, const Request& request) {
     if (!package.diagnostics.empty()) {
         return finish(package.map, package.diagnostics, request.json);

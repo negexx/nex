@@ -255,8 +255,10 @@ private:
     // The place that case tests read, for the value of an operand that was lowered unread: a
     // temporary and the local of a match or a catch as they are, any other place by a read of it.
     [[nodiscard]] Place tested(const Value& value, ExprId operand);
-    // Begins a binding of a pattern or of a catch, and transfers the place into it.
-    [[nodiscard]] LocalId bind(names::SymbolSite site, TypeRef type, Span name, const Place& place);
+    // Begins a binding of a pattern or of a catch, and transfers the place into it. A match pattern
+    // passes true, so that its read is marked.
+    [[nodiscard]] LocalId bind(names::SymbolSite site, TypeRef type, Span name, const Place& place,
+                               bool pattern);
     // The success, at 0, or the error, at 1, of a Result; not given where the type is not one.
     [[nodiscard]] TypeRef result_part(TypeRef type, std::size_t at) const;
 
@@ -348,10 +350,12 @@ private:
     // The length of the value, which is read for it.
     [[nodiscard]] Value length(const Value& base, TypeRef base_type, TypeRef type, Span span);
     // The temporary that holds the value as the site takes it, by an instruction of its own where a
-    // place is read or a temporary is borrowed. The type is that of a place. None for no value.
-    [[nodiscard]] std::optional<TempId> take(const Value& value, TypeRef type, Site site,
-                                             Span span);
-    [[nodiscard]] TempId read(Access access, Place place, TypeRef type, Span span);
+    // place is read or a temporary is borrowed. The type is that of a place. None for no value. A
+    // pattern makes the reads it takes, which are marked so.
+    [[nodiscard]] std::optional<TempId> take(const Value& value, TypeRef type, Site site, Span span,
+                                             bool pattern = false);
+    [[nodiscard]] TempId read(Access access, Place place, TypeRef type, Span span,
+                              bool pattern = false);
     // A new temporary, begun here where it is owned.
     [[nodiscard]] TempId temporary(TypeRef type, Span span, TempKind kind = TempKind::value);
     [[nodiscard]] TempId constant(decltype(Const::value) value, TypeRef type, Span span);

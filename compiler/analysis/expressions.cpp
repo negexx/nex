@@ -374,6 +374,13 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             }
         } else if (deferred_reason(segment) == names::DeferReason::library_member) {
             missing_library_member(*before, segment);
+        } else if (named.kind == SymbolKind::function || named.kind == SymbolKind::method) {
+            // The names pass leaves a member of these to a later check, as they have no type.
+            report(kTypeMismatch, before_at,
+                   std::format("`{}` is a function, which can only be called", named.name));
+        } else if (named.kind == SymbolKind::constraint) {
+            report(kTypeMismatch, before_at,
+                   std::format("`{}` is a constraint, not a value", named.name));
         }
         break;
     }
