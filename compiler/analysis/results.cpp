@@ -678,9 +678,9 @@ void Walker::check_returned(ExprId value) {
     while (!yielded.empty()) {
         const ExprId at = yielded.back();
         yielded.pop_back();
-        // One that is in error, or a block, yields no value of the type.
-        if (!push_passed(syntax(), without_parentheses(at), yielded) &&
-            kind_of(type_of(at)) == TypeKind::generic_param && is_borrowed_place(at)) {
+        // One of another type is already in error, and a block yields no value of the type.
+        if (!push_passed(syntax(), without_parentheses(at), yielded) && type_of(at) == type &&
+            is_borrowed_place(at)) {
             report(
                 kBadOperand, span_of(at),
                 std::format("`{}` is read here, and it is not `Copy`: take it, or declare `Copy`",

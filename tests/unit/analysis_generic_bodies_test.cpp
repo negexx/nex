@@ -196,6 +196,12 @@ TEST(AnalysisGenericBodies, AReturnedMatchThatOwnsWhatItYieldsIsAccepted) {
                           "    return match c { .a => x.nope, .b => z }\n"
                           "}\n"),
               one_in_main("NX0301", 3));
+    // Nor is an arm of another type parameter: the mismatch is all there is to say.
+    EXPECT_EQ(type_errors("enum C { a, b }\n"
+                          "fn f<T, V: Copy>(y: V, take z: T, c: C) -> T {\n"
+                          "    return match c { .a => z, .b => y }\n"
+                          "}\n"),
+              one_in_main("NX0401", 3));
 }
 
 // A part of a place, and a part of what a match or a catch passes on, are parts all the same.
