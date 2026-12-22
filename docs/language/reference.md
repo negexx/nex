@@ -345,7 +345,7 @@ A read of an element or a range lends its base from before the first index or bo
 
 A spread copies the elements of its source, so it is allowed only when they are `Copy` ([ADR 0017](../decisions/0017-slice-8-rulings.md), clarification 10). A spread of other elements is rejected (NX0401), as in `fn f(a: [Buffer<u8>; 1]) -> [Buffer<u8>; 1] { return [..a] }`, whether the source is a parameter, a local, a temporary, a literal or a constant. Arrays, and enums with a payload case, are not `Copy`, so neither can be spread as an element, in a constant too. A type parameter is `Copy` only where it declares `Copy`.
 
-**Not settled.** A spread lends its source to the literal. No rule says yet what `[..a, change(a)]` holds, so a program must not depend on it. An index or a bound that edits or moves the base of a read, as in `a[grow(a)]` where `grow` edits `a`, has no rule yet either.
+**Ruled, not yet checked.** A spread lends its source to the literal until the elements are copied, so in `[..a, change(a)]` the edit between is rejected. An index or a bound that edits or moves the base of a read, as in `a[grow(a)]` where `grow` edits `a`, is rejected: NX0204 for an edit, NX0203 for a move ([ADR 0017](../decisions/0017-slice-8-rulings.md)). `nex check` does not report either yet, since both need loans.
 
 ```nex
 fn bump(edit x: u8) -> u8 {

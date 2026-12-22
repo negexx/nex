@@ -38,4 +38,4 @@ The owner can veto these.
 ## Open points
 
 - A spread is allowed only when its elements are `Copy` ([ADR 0017](0017-slice-8-rulings.md), clarification 10). The type checker enforces this (NX0401), so the graph, which borrows the source of a spread, never gives an element a second owner.
-- Without loans, a move of a value while it is lent within one statement or call is not reported: a nested move, or an index or right side that moves the base of a pending access. Pull request 2 adds loans.
+- Without loans, a move of a value while it is lent is not reported: a nested move, an index or right side that moves the base of a pending access, or a move while a named view of the value is still used later (`let v: View<u8> = p`, then `consume(p)`, then `v.len`). Pull request 2 adds loans.
