@@ -59,7 +59,7 @@ void order_diagnostics(Context& context) {
                        .message = own != nullptr ? std::move(*own)
                                                  : std::string(std::get<1>(report.message).get()),
                        .primary = report.at,
-                       .related = {},
+                       .related = std::move(report.related),
                        .help = std::nullopt});
     }
     if (kept < context.reports.size()) {
@@ -67,6 +67,11 @@ void order_diagnostics(Context& context) {
             not_reported_note(context.reports.size() - kept, context.reports[kept].at));
     }
     context.reports.clear();
+}
+
+// Where a report goes: held while a handler is typed that may be typed again.
+[[nodiscard]] std::vector<Report>& sink(Context& context) noexcept {
+    return context.muted != 0 ? context.held : context.reports;
 }
 
 }  // namespace
@@ -81,6 +86,7 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .result = {},
                     .declared = {},
                     .reports = {},
+                    .held = {},
                     .mismatches = {},
                     .unfixed = {},
                     .computed_length = {},
@@ -90,7 +96,12 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .unreached_arms = {},
                     .mistyped_lengths = {},
                     .failed_length = {},
-                    .said_cycles = {}};
+                    .said_cycles = {},
+                    .constraints = {},
+                    .conformances = {},
+                    .uses = {},
+                    .copyable = {},
+                    .drops = {}};
     // Who reads the finished tables cannot intern, and may have to name a type that they leave
     // open, or that of a length, which a range with no bound has nowhere else.
     static_cast<void>(context.result.types.of(TypeKind::handed_off));
@@ -128,21 +139,27 @@ void report(Context& context, names::ModuleId module, DiagnosticCode code, Span 
             std::string message, Placement placement) {
     context.result.signatures_rejected =
         context.result.signatures_rejected || placement == Placement::signature;
-    context.reports.push_back(
-        Report{.module = module, .code = code, .at = at, .message = std::move(message)});
+    sink(context).push_back(Report{
+        .module = module, .code = code, .at = at, .message = std::move(message), .related = {}});
 }
 
 void report_shared(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
                    const std::string& message) {
-    context.reports.push_back(
-        Report{.module = module, .code = code, .at = at, .message = std::cref(message)});
+    sink(context).push_back(Report{
+        .module = module, .code = code, .at = at, .message = std::cref(message), .related = {}});
+}
+
+void report_related(Context& context, names::ModuleId module, DiagnosticCode code, Span at,
+                    std::string message, std::vector<RelatedLocation> related) {
+    sink(context).push_back(Report{.module = module,
+                                   .code = code,
+                                   .at = at,
+                                   .message = std::move(message),
+                                   .related = std::move(related)});
 }
 
 Analysis finish(Context context) {
     order_diagnostics(context);
-    std::ranges::stable_sort(context.result.handoffs, {}, [](const Handoff& handoff) noexcept {
-        return std::tuple{handoff.module, handoff.at.begin};
-    });
     context.result.unreached_arms = std::move(context.unreached_arms);
     context.result.declared = std::move(context.declared.symbols);
     return std::move(context.result);

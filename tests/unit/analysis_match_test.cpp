@@ -28,7 +28,6 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::HandoffReason;
 
 constexpr std::string_view kDecls{"enum C { a, b, c(u8) }\n"
                                   "enum E { bad }\n"};
@@ -129,15 +128,6 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
         if (std::holds_alternative<nex::PatternId>(site)) {
             all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
         }
-    }
-    return all;
-}
-
-[[nodiscard]] std::vector<HandoffReason> handoffs(const Typed& typed) {
-    std::vector<HandoffReason> all;
-    all.reserve(typed.analysis.handoffs.size());
-    for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-        all.push_back(handoff.reason);
     }
     return all;
 }
@@ -468,7 +458,8 @@ TEST(AnalysisMatch, AnArmThatNoValueReachesCompletesNoPath) {
 
 // Where the match is not judged, every arm is one that may be taken.
 TEST(AnalysisMatch, AnArmOfAMatchThatIsNotJudgedCounts) {
-    expect_function("fn f<T>(t: T) -> u8 { match t { _ => { return 1 }, .a => {} } }", {"NX0504"});
+    expect_function("fn f<T>(t: T) -> u8 { match t { _ => { return 1 }, .a => {} } }",
+                    {"NX0401", "NX0504"});
     expect_function("fn f(m: M) -> u8 { match m { .nope => { return 1 }, _ => { return 2 }, "
                     ".a => {} } }",
                     {"NX0301", "NX0504"});
@@ -543,15 +534,16 @@ TEST(AnalysisMatch, ManyArmsAreJudgedInLinearTime) {
 
 // ----- Generic types -----
 
-TEST(AnalysisMatch, WhatDependsOnATypeParameterIsHandedOff) {
+// A type parameter has no cases, whatever its constraints: NX0401.
+TEST(AnalysisMatch, WhatDependsOnATypeParameterIsChecked) {
     const Typed typed = checked_main("fn f<T>(x: Option<T>, y: T) {\n"
                                      "    match x { .some(v) => { }, .none => { } }\n"
                                      "    match x { .some(.a) => { }, .none => { } }\n"
                                      "    match y { _ => { } }\n"
                                      "}\n");
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoffs(typed), (std::vector<HandoffReason>{HandoffReason::generic_operation,
-                                                           HandoffReason::generic_operation}));
+    EXPECT_EQ(reported(typed),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3},
+                                     {.code = "NX0401", .module = "main", .line = 4}}));
 }
 
 TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
@@ -561,7 +553,6 @@ TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
                     kDeclarations));
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     EXPECT_EQ(binding_types(typed), std::vector<std::string>{"u8"});
-    EXPECT_EQ(handoffs(typed), std::vector<HandoffReason>{});
     EXPECT_EQ(
         type_errors(std::format("{}fn f(b: Box<u8>) {{\n    _ = match b {{ .full(v) => 1 }}\n}}\n",
                                 kDeclarations)),

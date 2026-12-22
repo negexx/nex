@@ -1,0 +1,14 @@
+//! expect: NX0601 line 13
+//! covers: rule.generic-constraints
+// Reference: Ordered and Copy constraints (f64 is not Ordered: floats have no total order).
+
+fn min<T: Ordered + Copy>(a: T, b: T) -> T {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn shorter(a: f64, b: f64) -> f64 {
+    return min(a, b)
+}

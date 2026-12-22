@@ -56,7 +56,7 @@ namespace {
     std::unreachable();
 }
 
-// Whether the temporary is known to hold an integer. A type parameter or a type that was handed off
+// Whether the temporary is known to hold an integer. A type parameter or a type that is handed_off
 // is not known to.
 [[nodiscard]] bool is_integer_type(const Graph& graph, const TypeTable& types, TempId temp) {
     const TypeKind kind = types.get(graph.temps[temp.index].type).kind;

@@ -1,0 +1,23 @@
+//! expect: NX0601 line 22
+//! covers: rule.interface-conformance
+// Reference: Conformance (a method of the right name without a declaration does not conform).
+
+interface Sized {
+    fn size() -> u32
+}
+
+struct Chunk {
+    n: u32,
+
+    fn size() -> u32 {
+        return n
+    }
+}
+
+fn size_of<T: Sized>(x: T) -> u32 {
+    return x.size()
+}
+
+fn chunk_size(c: Chunk) -> u32 {
+    return size_of(c)
+}

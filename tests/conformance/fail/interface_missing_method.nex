@@ -1,0 +1,11 @@
+//! expect: NX0603 line 11
+//! covers: rule.interface-conformance
+// Reference: Conformance (Log declares Closable but has no close).
+
+interface Closable {
+    fn close()
+}
+
+struct Log { n: u32 }
+
+impl Closable for Log { }

@@ -4,6 +4,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/queries.hpp"
@@ -15,8 +16,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -48,6 +52,24 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
         return assignment->value;
     }
     return std::nullopt;
+}
+
+// A match and a catch pass a place on from their arms and from the handler: appends those, and is
+// false for any other expression. An arm or a handler that is a block is appended too, and is no
+// place.
+[[nodiscard]] bool push_passed(const SyntaxTree& syntax, ExprId expr, std::vector<ExprId>& into) {
+    const ExprData& data = syntax.expr(expr).data;
+    if (const auto* match = std::get_if<Match>(&data)) {
+        for (const Arm arm : syntax.list(match->arms)) {
+            into.push_back(arm.body);
+        }
+        return true;
+    }
+    if (const auto* caught = std::get_if<CatchExpr>(&data)) {
+        into.push_back(caught->handler);
+        return true;
+    }
+    return false;
 }
 
 // A match completes when one of its arms that a value reaches does: a block when its statements do,
@@ -231,10 +253,6 @@ TypeRef Walker::propagated_type(ExprId expr, ExprId operand) {
     if (is_unknown(kind)) {
         return type;
     }
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(expr), HandoffReason::generic_operation);
-        return of(TypeKind::handed_off);
-    }
     const Span whole = span_of(expr);
     const Span mark{.file = whole.file, .begin = whole.end - 1, .end = whole.end};
     const bool reports = body_.kind != BodyKind::constant;
@@ -276,16 +294,27 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         const bool guessed = work.expected && kind_of(*work.expected) == TypeKind::error;
         const TypeRef success = guessed ? of(TypeKind::error) : given;
         set_type(work.expr, success);
-        if (node.capture) {
-            // An error that the use around this has not solved is read before it is.
-            if (!inferences_.empty() && type_table().has_handed_off(failure)) {
-                hand_off(span_of(node.lhs), HandoffReason::generic_operation);
-            }
-            bind_error(work.expr, failure);
+        if (node.capture && !inferences_.empty() && type_table().has_handed_off(failure)) {
+            // The use around this may solve the error: the handler is typed with its reports held
+            // and the name an error, and typed again, if the use does, at the end of the use. If it
+            // does not, that use reports its parameter (NX0405) and the held reports are kept.
+            bind_error(work.expr, of(TypeKind::error));
+            catches_.insert_or_assign(work.expr.index, PendingCatch{.work = work,
+                                                                    .operand = node.lhs,
+                                                                    .handler = node.handler,
+                                                                    .muted = true});
+            ++context_.get().muted;
+        } else if (node.capture) {
+            bind_error(work.expr, type_table().closed(failure));
         }
         resume(work);
         push(node.handler, success, work.site);
         return;
+    }
+    if (const auto pending = catches_.find(work.expr.index);
+        pending != catches_.end() && pending->second.muted) {
+        pending->second.muted = false;
+        --context_.get().muted;
     }
     if (const auto* block = std::get_if<BlockExpr>(&syntax().expr(node.handler).data)) {
         check_handler_block(node.handler, block->block, type_of(work.expr));
@@ -304,6 +333,118 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
     }
 }
 
+// What the use has solved is the failure of its operand, which no handler can fix: the name has the
+// type that a catch of a concrete failure gives it, and the handler is checked against the solved
+// success, with the diagnostics of such a catch. Where the use has not solved it, the handler stays
+// as it was typed and the use is reported.
+bool Walker::retype_catches(const FillWork& net) {
+    std::map<std::uint32_t, PendingCatch> pending = std::move(catches_);
+    catches_.clear();
+    std::vector<std::pair<ExprId, PendingCatch>> again;
+    while (!pending.empty()) {
+        const auto last = std::prev(pending.end());
+        const ExprId catch_expr{.index = last->first};
+        const PendingCatch found = last->second;
+        pending.erase(last);
+        const std::optional<ExprInfo>& operand = tables().expressions[found.operand.index];
+        const std::optional<ExprInfo>& whole = tables().expressions[catch_expr.index];
+        if (!operand || !whole || kind_of(operand->type) != TypeKind::result ||
+            type_table().has_handed_off(operand->type) ||
+            type_table().has_handed_off(whole->type)) {
+            continue;
+        }
+        // A catch in the handler is typed again with it.
+        pending.erase(pending.upper_bound(found.operand.index),
+                      pending.upper_bound(found.handler.index));
+        again.emplace_back(catch_expr, found);
+    }
+    // What the handlers reported while the failure was not solved is kept, unless it is typed
+    // again. The handlers do not overlap, so the one that can hold a report is the last that
+    // begins at or before it. What a handler that is typed again held as a use that nothing fixes
+    // is not kept: it was typed with a name that had no type, and the new typing says it again if
+    // it is so.
+    Context& context = context_;
+    FillWork then = net;
+    std::vector<Span> handlers;
+    handlers.reserve(again.size());
+    for (const auto& each : again) {
+        handlers.push_back(span_of(each.second.handler));
+    }
+    const auto before = [](const Span& left, const Span& right) {
+        return std::tuple{left.file.index, left.file.revision, left.begin} <
+               std::tuple{right.file.index, right.file.revision, right.begin};
+    };
+    std::ranges::sort(handlers, before);
+    for (Report& report : context.held) {
+        const auto next = std::ranges::upper_bound(handlers, report.at, before);
+        const bool again_inside = report.module == body_.module && next != handlers.begin() &&
+                                  std::prev(next)->file == report.at.file &&
+                                  std::prev(next)->begin <= report.at.begin &&
+                                  report.at.end <= std::prev(next)->end;
+        if (!again_inside) {
+            context.reports.push_back(std::move(report));
+        } else if (report.code != kCannotInfer) {
+            then.held.push_back(std::move(report));
+        }
+    }
+    context.held.clear();
+    then.held_from = context.reports.size();
+    if (again.empty()) {
+        return false;
+    }
+    work_.emplace_back(then);
+    for (const auto& [catch_expr, found] : again) {
+        take_back(found.operand, found.handler);
+        const TypeRef failure = type_table().argument(type_of(found.operand), 1);
+        bind_error(catch_expr, failure);
+        work_.emplace_back(ExprWork{.expr = catch_expr,
+                                    .step = 2,
+                                    .expected = found.work.expected,
+                                    .site = found.work.site,
+                                    .returned = found.work.returned});
+        push(found.handler, type_of(catch_expr), found.work.site);
+    }
+    return true;
+}
+
+void Walker::take_back(ExprId after, ExprId last) {
+    Context& context = context_;
+    const std::uint32_t module = body_.module.index;
+    for (std::uint32_t at = after.index + 1; at <= last.index; ++at) {
+        tables().expressions[at].reset();
+        tables().targets[at].reset();
+        tables().paths.erase(at);
+        tables().generic_uses.erase(at);
+        suspended_.erase(at);
+        concluded_.erase(at);
+        unnamed_.erase(at);
+        said_.erase({module, at});
+        context.unreached_arms.erase({module, at});
+        sources_[module][at] = {};
+    }
+}
+
+void Walker::keep_held(const FillWork& net) {
+    Context& context = context_;
+    // What was reported since is looked up in a sorted copy of its places, which adding to the
+    // reports does not move.
+    const auto key_of = [](const Report& report) {
+        return std::tuple{report.module.index,     report.code.number(), report.at.file.index,
+                          report.at.file.revision, report.at.begin,      report.at.end};
+    };
+    std::vector<decltype(key_of(std::declval<const Report&>()))> after;
+    after.reserve(context.reports.size() - net.held_from);
+    for (std::size_t at = net.held_from; at < context.reports.size(); ++at) {
+        after.push_back(key_of(context.reports[at]));
+    }
+    std::ranges::sort(after);
+    for (const Report& held : net.held) {
+        if (!std::ranges::binary_search(after, key_of(held))) {
+            context.reports.push_back(held);
+        }
+    }
+}
+
 // The success and the error of what is caught. A catch of anything else is NX0401.
 std::pair<TypeRef, TypeRef> Walker::caught_types(ExprId caught) {
     const TypeRef type = type_of(caught);
@@ -313,10 +454,6 @@ std::pair<TypeRef, TypeRef> Walker::caught_types(ExprId caught) {
     }
     if (is_unknown(kind)) {
         return {type, type};
-    }
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(caught), HandoffReason::generic_operation);
-        return {of(TypeKind::handed_off), of(TypeKind::handed_off)};
     }
     report(kTypeMismatch, span_of(caught),
            std::format("`catch` takes a `Result`, not `{}`", spell(type)));
@@ -338,11 +475,7 @@ void Walker::check_handler_block(ExprId handler, StmtId block, TypeRef success) 
         !completes_normally(body_.module, block)) {
         return;
     }
-    // A type parameter can stand for void.
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(handler), HandoffReason::generic_operation);
-        return;
-    }
+    // A type parameter is never void, so a block that completes gives no value of it either.
     report(
         kTypeMismatch, span_of(handler),
         std::format("the block has no value of `{}`: it must `return` or `throw`", spell(success)));
@@ -377,7 +510,7 @@ bool Walker::wrong_case(ExprId thrown, TypeRef failure) {
     const Context& context = context_;
     const TypeKind kind = kind_of(failure);
     const ExprId named = thrown_name(thrown);
-    if (is_unknown(kind) || kind == TypeKind::generic_param || !writes_case(body_.module, named)) {
+    if (is_unknown(kind) || !writes_case(body_.module, named)) {
         return false;
     }
     const std::optional<names::SymbolId> owner = owner_of(failure);
@@ -436,7 +569,7 @@ void Walker::statement(const StmtWork& work, const Throw& node) {
         skip_thrown(node.value);
         return;
     }
-    TypeRef asked = *body_.thrown;
+    const TypeRef asked = *body_.thrown;
     if (wrong_case(node.value, asked)) {
         report(kBadThrow, at,
                std::format("this is not a case of `{}` with these values", spell(asked)));
@@ -447,11 +580,6 @@ void Walker::statement(const StmtWork& work, const Throw& node) {
     const ExprId named = thrown_name(value);
     if (value != named && writes_case(body_.module, named)) {
         thrown_calls_.emplace(std::pair{body_.module.index, value.index}, at);
-    }
-    // A case of a type parameter is known with what stands for it.
-    if (kind_of(asked) == TypeKind::generic_param &&
-        std::holds_alternative<ContextCase>(syntax().expr(named).data)) {
-        asked = of(TypeKind::handed_off);
     }
     resume(work);
     push(node.value, asked);
@@ -477,11 +605,96 @@ bool Walker::check_thrown_case(ExprId call, const Callee& callee,
 
 // ----- return -----
 
+bool Walker::is_borrowed_name(ExprId named) {
+    const Context& context = context_;
+    if (!body_.function) {
+        return false;
+    }
+    const auto types = fn_types(context, *body_.function);
+    if (!types) {
+        return false;
+    }
+    const bool receiver_taken = types->get().receiver == Receiver::take;
+    const ExprData& data = syntax().expr(named).data;
+    std::optional<names::SymbolId> root;
+    if (std::holds_alternative<SelfExpr>(data)) {
+        root = resolved(span_of(named));
+    } else if (const auto* path = std::get_if<PathExpr>(&data)) {
+        root = resolved(syntax().list(path->path.segments).front());
+    }
+    if (!root) {
+        return false;
+    }
+    const names::Symbol& symbol = names::symbol(context.resolution, *root);
+    switch (symbol.kind) {
+        case SymbolKind::self_value:
+        case SymbolKind::field:  // a bare field is a part of self
+            return !receiver_taken;
+        case SymbolKind::param:
+            return symbol.parent == body_.function && symbol.index < types->get().modes.size() &&
+                   types->get().modes[symbol.index] != AccessMode::take;
+        default:
+            return false;
+    }
+}
+
+bool Walker::is_borrowed_place(ExprId place) {
+    std::vector<ExprId> places{place};
+    while (!places.empty()) {
+        // Down to the name that the place starts at, through parentheses, members and indexes.
+        ExprId at = places.back();
+        places.pop_back();
+        for (;;) {
+            const ExprData& data = syntax().expr(at).data;
+            if (const auto* paren = std::get_if<Paren>(&data)) {
+                at = paren->inner;
+            } else if (const auto* member = std::get_if<Member>(&data)) {
+                at = member->base;
+            } else if (const auto* index = std::get_if<Index>(&data)) {
+                at = index->base;
+            } else {
+                break;
+            }
+        }
+        // A part of what a match or a catch passes on is a part of each of those places.
+        if (!push_passed(syntax(), at, places) && is_borrowed_name(at)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// What is returned moves out of its place. A type parameter that is not Copy cannot move out of a
+// parameter or receiver that is only read or edited. A match or a catch returns what one of its
+// arms or its fallback yields, so each of those is a returned value of its own. What ? and the
+// operand of a catch take out of a Result, and what a pattern binds, is moved there and not here
+// (slice 8).
+void Walker::check_returned(ExprId value) {
+    const TypeRef type = type_of(value);
+    if (kind_of(type) != TypeKind::generic_param || is_copy(type)) {
+        return;
+    }
+    std::vector<ExprId> yielded{value};
+    while (!yielded.empty()) {
+        const ExprId at = yielded.back();
+        yielded.pop_back();
+        // One of another type is already in error, and a block yields no value of the type.
+        if (!push_passed(syntax(), without_parentheses(at), yielded) && type_of(at) == type &&
+            is_borrowed_place(at)) {
+            report(
+                kBadOperand, span_of(at),
+                std::format("`{}` is read here, and it is not `Copy`: take it, or declare `Copy`",
+                            spell(type)));
+        }
+    }
+}
+
 void Walker::statement(const StmtWork& work, const Return& value) {
     const Span at = syntax().span(syntax().stmt(work.stmt).span);
     const bool none = kind_of(body_.result) == TypeKind::void_type;
     if (work.step != 0) {
         if (value.value) {  // only a value is waited for
+            check_returned(*value.value);
             require_at(*value.value, body_.result, ViewSite::value, at, kBadReturn);
         }
         return;

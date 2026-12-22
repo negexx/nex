@@ -153,25 +153,25 @@ TEST(FlowControl, ConditionsKeepTheirFacts) {
 
 // A fact needs two integers (spec, Guard facts). x is a type parameter, so neither order of the
 // pair gives one.
-TEST(FlowControl, ABranchOnAnIntegerAndATypeParameterHasNoFacts) {
-    const Lowered made = lowered_main("fn below<T>(x: T) -> bool {\n"
-                                      "    if 1 < x {\n"
+TEST(FlowControl, ABranchOnATypeParameterHasNoFacts) {
+    const Lowered made = lowered_main("fn below<T: Ordered + Copy>(x: T, y: T) -> bool {\n"
+                                      "    if y < x {\n"
                                       "        return true\n"
                                       "    }\n"
                                       "    return false\n"
                                       "}\n"
-                                      "fn above<T>(x: T) -> bool {\n"
-                                      "    if x > 1 {\n"
+                                      "fn above<T: Ordered + Copy>(x: T, y: T) -> bool {\n"
+                                      "    if x > y {\n"
                                       "        return true\n"
                                       "    }\n"
                                       "    return false\n"
                                       "}\n");
     EXPECT_EQ(block_lines(printed(made, "below")).at("b0"),
-              (std::vector<std::string>{"%1: i64 = const 1", "%2: T = borrow read x",
-                                        "%3: bool = lt %1, %2", "branch %3 -> b1, b2"}));
+              (std::vector<std::string>{"%1: T = copy y", "%2: T = copy x", "%3: bool = lt %1, %2",
+                                        "branch %3 -> b1, b2"}));
     EXPECT_EQ(block_lines(printed(made, "above")).at("b0"),
-              (std::vector<std::string>{"%1: T = borrow read x", "%2: i64 = const 1",
-                                        "%3: bool = gt %1, %2", "branch %3 -> b1, b2"}));
+              (std::vector<std::string>{"%1: T = copy x", "%2: T = copy y", "%3: bool = gt %1, %2",
+                                        "branch %3 -> b1, b2"}));
 }
 
 TEST(FlowControl, OrAndNotOnlyChooseTheTargets) {
@@ -442,20 +442,6 @@ TEST(FlowControl, ALoopBeginsItsBindingOnEachPass) {
 }
 
 // Bounds of a type parameter are not known to be Copy: what a step makes must end in that step.
-TEST(FlowControl, AStepOverOpenBoundsEndsWhatItMakes) {
-    const Lowered made = lowered_main("fn f<T>(a: T, b: T) {\n"
-                                      "    for i in a..b {\n"
-                                      "    }\n"
-                                      "}\n");
-    const std::string graph = printed(made, "f");
-    auto blocks = block_lines(graph);
-    EXPECT_EQ(blocks["b2"], (Events{"begin i", "%5: ? = borrow read $1", "init i = %5",
-                                    "end-scope i", "%6: ? = borrow read $1", "begin %7",
-                                    "%7: ? = const 1", "begin %8", "%8: ? = add %6, %7",
-                                    "store $1 = %8", "end-scope %8", "end-scope %7", "jump b1"}))
-        << graph;
-}
-
 TEST(FlowControl, ALoopBoundIsEvaluatedOnce) {
     const Lowered made = lowered_main("fn size(p: Buffer<u8>) -> usize => 0\n"
                                       "fn f(p: Buffer<u8>) {\n"

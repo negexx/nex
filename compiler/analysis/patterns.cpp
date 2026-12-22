@@ -97,7 +97,7 @@ void Walker::push_arms(std::span<const ArrayElement> bodies, TypeRef type, ViewS
     }
 }
 
-// What is all left to slice 6 may be a view, which the arms at a site of one then form.
+// What a use has not solved at all may be a view, which the arms at a site of one then form.
 bool Walker::may_view_later(TypeRef type, ViewSite site) const noexcept {
     return kind_of(type) == TypeKind::handed_off && site != ViewSite::none;
 }
@@ -195,8 +195,8 @@ void Walker::expression(const ExprWork& work, const Match& match) {
 
 // ----- Patterns -----
 
-// R6. The type that the patterns are matched against; an error for a scrutinee that has no cases.
-// What a type parameter has is known with its constraints.
+// R6. The type that the patterns are matched against; an error for a scrutinee that has no cases,
+// a type parameter included: no constraint gives one.
 TypeRef Walker::scrutinee_type(ExprId scrutinee, PatternTyping& typing) {
     const TypeRef type = type_of(scrutinee);
     const TypeKind kind = kind_of(type);
@@ -204,10 +204,6 @@ TypeRef Walker::scrutinee_type(ExprId scrutinee, PatternTyping& typing) {
         return type;
     }
     typing.checkable = false;
-    if (kind == TypeKind::generic_param) {
-        hand_off(span_of(scrutinee), HandoffReason::generic_operation);
-        return type;
-    }
     if (is_unknown(kind)) {
         return type;
     }
@@ -350,16 +346,17 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
     if (kind == TypeKind::error) {
         return std::unexpected{type};
     }
-    // What a handoff points at: the case, and the type parameter before it where the path goes
-    // through one.
+    // What a mistake of the case points at: the case, and the type parameter before it where the
+    // path goes through one.
     const bool through_parameter =
         deferred_reason(segments.front()) == names::DeferReason::generic_type;
     const Span at = through_parameter
                         ? Span{.file = name.file, .begin = segments.front().begin, .end = name.end}
                         : name;
-    if (kind == TypeKind::handed_off || kind == TypeKind::generic_param) {
-        hand_off(at, HandoffReason::generic_operation);
-        return std::unexpected{of(TypeKind::handed_off)};
+    // A value that a use has not solved yet is matched by no case: nothing is checked of it, and
+    // the end of the use reports what nothing solves (NX0405).
+    if (kind == TypeKind::handed_off) {
+        return std::unexpected{unsolved()};
     }
     if (!has_cases(kind)) {
         report(kTypeMismatch, name, std::format("`{}` has no cases", spell(type)));
@@ -380,8 +377,10 @@ std::expected<CaseUse, TypeRef> Walker::pattern_case(const CasePattern& node, Ty
             missing_library_member(*before, name);
             return std::unexpected{of(TypeKind::error)};
         }
-        hand_off(at, HandoffReason::generic_member);
-        return std::unexpected{of(TypeKind::handed_off)};
+        // The path goes through a type parameter, which has no cases.
+        report(kTypeMismatch, at,
+               std::format("`{}` is not a case of `{}`", spelling(context, name), spell(type)));
+        return std::unexpected{of(TypeKind::error)};
     }
     const names::Symbol& named = names::symbol(context.resolution, *symbol);
     // An alias before the case gives the type arguments of the enum.

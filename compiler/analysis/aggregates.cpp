@@ -3,6 +3,8 @@
 // literal or a case of a generic type with none to take infers them (slice 6 spec, Generic types).
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/conformance.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/walker.hpp"
@@ -86,8 +88,160 @@ const BuiltinSignature& Walker::builtin_signature(TypeRef receiver,
     return at->second;
 }
 
+namespace {
+
+// Adds a method of the name to what the constraints before it gave: the first stays, and another
+// with a signature that differs from it makes a conflict.
+void note_method(Context& context, ConstraintLookup& lookup, SymbolId method) {
+    if (!lookup.found) {
+        lookup.found = method;
+    } else if (*lookup.found != method && !same_signature(context, *lookup.found, method)) {
+        lookup.conflict = true;
+    }
+}
+
+// The method of the name, static or not, that the interfaces give, in the order written: each is
+// asked for the one member of that name.
+ConstraintLookup search_constraints(Context& context, std::span<const SymbolId> interfaces,
+                                    std::string_view name, bool is_static) {
+    ConstraintLookup lookup;
+    for (const SymbolId interface : interfaces) {
+        // A signature that repeats a name is no member.
+        const std::optional<SymbolId> method = context.queries.member_of(interface, name);
+        if (!method) {
+            continue;
+        }
+        const names::Symbol& named = names::symbol(context.resolution, *method);
+        if (named.kind == SymbolKind::method && named.is_static == is_static) {
+            note_method(context, lookup, *method);
+        }
+    }
+    return lookup;
+}
+
+// The same answers as search_constraints gives, for every name, from one reading of the methods.
+ConstraintMethods constraint_methods(Context& context, std::span<const SymbolId> interfaces) {
+    ConstraintMethods methods;
+    for (const SymbolId interface : interfaces) {
+        for (const SymbolId method : context.queries.interface_methods(interface)) {
+            const names::Symbol& named = names::symbol(context.resolution, method);
+            const std::pair key{std::string_view{named.name}, named.is_static};
+            note_method(context, methods[key], method);
+        }
+    }
+    return methods;
+}
+
+}  // namespace
+
+// A name is looked for in each constraint, which costs the number of constraints, and the answer is
+// kept. Once that has cost a parameter more than its constraints have methods, those are listed
+// and every later name is found in the list. So a parameter costs at most about twice the cheaper
+// of the two, whether it has many constraints and asks for many names, or has one large interface
+// and asks for one.
+ConstraintLookup Walker::constraint_lookup(SymbolId parameter, std::string_view name,
+                                           bool is_static) {
+    Context& context = context_;
+    const std::vector<SymbolId>& interfaces = constraints_of(context, parameter).interfaces;
+    const auto [state, first] = constraint_scans_.try_emplace(parameter);
+    ConstraintScans& scans = state->second;
+    if (first) {
+        for (const SymbolId interface : interfaces) {
+            const auto [size, uncounted] = interface_sizes_.try_emplace(interface);
+            if (uncounted) {
+                size->second = context.queries.interface_methods(interface).size();
+            }
+            scans.methods += size->second;
+        }
+    }
+    if (!scans.listed && scans.scanned > scans.methods) {
+        scans.listed = constraint_methods(context, interfaces);
+    }
+    if (scans.listed) {
+        const auto found = scans.listed->find(std::pair{name, is_static});
+        return found == scans.listed->end() ? ConstraintLookup{} : found->second;
+    }
+    const auto [kept, added] = constrained_.try_emplace(std::tuple{parameter, name, is_static});
+    if (added) {
+        kept->second = search_constraints(context, interfaces, name, is_static);
+        scans.scanned += interfaces.size();
+    }
+    return kept->second;
+}
+
+// The methods of the interfaces that the parameter declares.
+std::optional<FoundMember> Walker::constraint_member(TypeRef parameter, std::string_view name,
+                                                     bool is_static, std::optional<Span> at) {
+    Context& context = context_;
+    const TypeData& data = data_of(parameter);
+    if (data.kind != TypeKind::generic_param || !data.symbol) {
+        return std::nullopt;
+    }
+    const ConstraintLookup lookup = constraint_lookup(*data.symbol, name, is_static);
+    if (!lookup.found || lookup.conflict) {
+        if (at && lookup.conflict) {
+            report(kTypeMismatch, *at,
+                   std::format("the constraints of `{}` give `{}` with different signatures",
+                               spell(parameter), name));
+        } else if (at) {
+            missing_member(parameter, *at);
+        }
+        return std::nullopt;
+    }
+    const auto held = context.declared.interface_methods.find(*lookup.found);
+    TypeRef type = of(TypeKind::error);
+    if (held != context.declared.interface_methods.end()) {
+        const FnTypes& types = held->second;
+        type = types.throws ? result_type(types.result, *types.throws) : types.result;
+    }
+    return FoundMember{.target = Target{.kind = TargetKind::method,
+                                        .symbol = lookup.found,
+                                        .builtin_member = {},
+                                        .type = {}},
+                       .type = type,
+                       .method = true};
+}
+
+std::optional<TypeRef> Walker::generic_named(Span name) {
+    const Context& context = context_;
+    const std::optional<SymbolId> scope = body_.function ? body_.function : body_.owner;
+    if (!scope) {
+        return std::nullopt;
+    }
+    if (scope_function_ != scope) {
+        scope_function_ = scope;
+        scope_names_.clear();
+        // The parameters of the struct first, so that those of the function hide them.
+        if (const auto signature = generic_signature(*scope)) {
+            const auto add = [this, &context](TypeRef parameter) {
+                if (const std::optional<SymbolId> symbol = data_of(parameter).symbol) {
+                    scope_names_.insert_or_assign(names::symbol(context.resolution, *symbol).name,
+                                                  parameter);
+                }
+            };
+            if (signature->get().owner) {
+                std::ranges::for_each(signature->get().owner->get().own, add);
+            }
+            std::ranges::for_each(signature->get().own, add);
+        }
+    }
+    const auto found = scope_names_.find(spelling(context, name));
+    return found == scope_names_.end() ? std::nullopt : std::optional{found->second};
+}
+
+void Walker::record_constraint_use(ExprId at, SymbolId method, TypeRef parameter,
+                                   ListRef arguments) {
+    tables().generic_uses.insert_or_assign(
+        at.index, GenericUse{.declaration = method,
+                             .type_arguments = type_table().list(std::array{parameter}),
+                             .arguments = arguments});
+}
+
 std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view name) {
     const Context& context = context_;
+    if (kind_of(receiver) == TypeKind::generic_param) {
+        return constraint_member(receiver, name, false);
+    }
     const std::optional<SymbolId> owner = owner_of(receiver);
     const std::optional<SymbolId> found =
         owner ? context.queries.member_of(*owner, name) : std::nullopt;
@@ -181,17 +335,25 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     if (kind == TypeKind::error || kind == TypeKind::result) {
         return std::unexpected{of(TypeKind::error)};
     }
-    if (kind == TypeKind::handed_off || kind == TypeKind::generic_param) {
-        hand_off(name, HandoffReason::generic_member);
-        return std::unexpected{of(TypeKind::handed_off)};
+    // The type of what a use has not solved yet is not known, so nothing of it is looked up: the
+    // member is not solved either, and the end of the use reports what nothing solves (NX0405).
+    if (kind == TypeKind::handed_off) {
+        return std::unexpected{unsolved()};
     }
     const std::string_view text = spelling(context, name);
+    if (kind == TypeKind::generic_param) {
+        // What the constraints of a type parameter give, and nothing else: they report the rest.
+        if (const std::optional<FoundMember> given =
+                constraint_member(receiver, text, false, name)) {
+            return *given;
+        }
+        return std::unexpected{of(TypeKind::error)};
+    }
     const std::optional<FoundMember> found = member(receiver, text);
     if (!found) {
-        // What a handed-off part of the receiver is decides which impl it has.
+        // What an unsolved part of the receiver is decides which impl it has.
         if (type_table().has_handed_off(receiver) && exact_may_supply(receiver, text)) {
-            hand_off(name, HandoffReason::generic_member);
-            return std::unexpected{of(TypeKind::handed_off)};
+            return std::unexpected{unsolved()};
         }
         missing_member(receiver, name);
         return std::unexpected{of(TypeKind::error)};
@@ -199,9 +361,6 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     if (found->target.symbol && !context.queries.is_visible(*found->target.symbol, body_.module)) {
         report(kPrivateName, name, std::format("`{}` is private", text));
         return std::unexpected{of(TypeKind::error)};
-    }
-    if (kind_of(found->type) == TypeKind::handed_off) {
-        hand_off(name, HandoffReason::generic_member);
     }
     return *found;
 }
@@ -233,6 +392,9 @@ void Walker::missing_library_member(names::SymbolId type, Span name) {
 
 bool Walker::first_missing(TypeKind kind, std::optional<names::SymbolId> symbol, Span name) {
     Context& context = context_;
+    if (context.muted != 0) {
+        return true;  // the report is held, and its index is not that of a report
+    }
     const auto [at, added] =
         missing_.try_emplace(std::tuple{body_.module.index, kind, symbol, spelling(context, name)},
                              context.reports.size());
@@ -345,8 +507,10 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
     if (expected && kind_of(*expected) == TypeKind::error) {
         return std::unexpected{of(TypeKind::error)};
     }
-    if (expected && kind_of(*expected) == TypeKind::handed_off) {
-        return std::unexpected{deferred_case(name)};
+    // Inside a use, the case waits for the type that the use solves, and is typed again then
+    // (note_unnamed). With no use around there is nothing to wait for: it is as with no type.
+    if (expected && kind_of(*expected) == TypeKind::handed_off && !inferences_.empty()) {
+        return std::unexpected{of(TypeKind::handed_off)};
     }
     if (!expected || !has_cases(kind_of(*expected))) {
         report(kCannotInfer, name, std::format("`.{}` needs an expected enum type", text));
@@ -369,11 +533,8 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
     return case_of(*expected, *found, given);
 }
 
-TypeRef Walker::deferred_case(Span name) {
-    if (inferences_.empty()) {
-        hand_off(name, HandoffReason::generic_operation);
-    }
-    return of(TypeKind::handed_off);
+TypeRef Walker::unsolved() {
+    return of(inferences_.empty() ? TypeKind::error : TypeKind::handed_off);
 }
 
 // Inside a generic use, a case that is handed off is one that the use has not solved: the fill
@@ -441,8 +602,8 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
     if (named.module) {
         return generic_case(name);  // a generic enum with no type arguments to take
     }
-    if (wanted == TypeKind::handed_off) {
-        return std::unexpected{deferred_case(at)};
+    if (wanted == TypeKind::handed_off && !inferences_.empty()) {
+        return std::unexpected{of(TypeKind::handed_off)};  // as in context_case
     }
     if (named.name == "some") {
         return CaseUse{.symbol = name, .type = of(TypeKind::error), .payload = {}, .wraps = true};
@@ -453,7 +614,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
                std::format("nothing here gives the type arguments of `{}`", named.name));
         return std::unexpected{of(TypeKind::error)};
     }
-    if (!expected) {
+    if (!expected || wanted == TypeKind::handed_off) {
         report(kCannotInfer, at,
                std::format("nothing here gives the type arguments of `{}`", named.name));
         return std::unexpected{of(TypeKind::error)};
@@ -578,13 +739,10 @@ void Walker::literal_of_no_struct(const ExprWork& work, const StructLiteral& lit
     const Span last = syntax().list(literal.path.segments).back();
     const FieldInitList fields = syntax().list(literal.fields);
     TypeRef type = of(TypeKind::error);
-    if (names_no_value(last)) {
+    // A type parameter is no struct: no constraint gives a literal.
+    if (names_no_value(last) || deferred_reason(last) == names::DeferReason::generic_type) {
         report(kBadLiteral, span_of(work.expr),
                std::format("`{}` is not a struct", spelling(context, last)));
-    } else if (deferred_reason(last) == names::DeferReason::generic_type) {
-        // What a type parameter can be built from is known with its constraints.
-        hand_off(span_of(work.expr), HandoffReason::generic_operation);
-        type = of(TypeKind::handed_off);
     }
     set_type(work.expr, type);
     for (std::size_t index = fields.size(); index-- > 0;) {

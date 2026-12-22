@@ -3,6 +3,8 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/conditions.hpp"
+#include "analysis/conformance.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
@@ -15,10 +17,12 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -57,17 +61,16 @@ void Walker::check_bodies() {
             check_item(module, syntax_tree.declaration_of(item));
         }
     }
-    // Name resolution leaves a constraint that names no interface to the checker, which has no
-    // rule for it yet. That of a conformance or an impl is recorded with it.
+    check_conformances(context_);
+    // Name resolution leaves a constraint, a conformance or an impl path that names no interface
+    // and no built-in constraint to the checker: NX0401.
     for (const names::DeferredLookup& lookup : context.resolution.get().deferred) {
         if (std::holds_alternative<std::monostate>(lookup.node) &&
-            lookup.reason == names::DeferReason::wrong_kind &&
-            !unchecked_.contains({lookup.module.index, lookup.name.begin})) {
+            lookup.reason == names::DeferReason::wrong_kind) {
             Context& writable = context_;
-            writable.result.handoffs.push_back(
-                Handoff{.module = lookup.module,
-                        .at = lookup.name,
-                        .reason = HandoffReason::unchecked_interface});
+            detail::report(
+                writable, lookup.module, kTypeMismatch, lookup.name,
+                std::format("`{}` is neither an interface nor a constraint", lookup.member));
         }
     }
 }
@@ -88,28 +91,12 @@ void Walker::check_item(ModuleId module, DeclId id) {
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
-        if (const auto& conformance = syntax_tree.struct_decl(*structure).conformance) {
-            unchecked(module, *conformance);
-        }
         check_methods(syntax_tree.list(syntax_tree.struct_decl(*structure).members));
-    } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-        if (const auto& conformance = syntax_tree.enum_decl(*enumeration).conformance) {
-            unchecked(module, *conformance);
-        }
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
-        unchecked(module, syntax_tree.impl_decl(*impl).path);
         check_methods(syntax_tree.list(syntax_tree.impl_decl(*impl).methods));
     } else if (const auto* test = std::get_if<TestDecl>(&data)) {
         check_test(module, test->body);
     }
-}
-
-void Walker::unchecked(ModuleId module, const Path& interface) {
-    Context& context = context_;
-    const Span name = tree(context, module).list(interface.segments).back();
-    unchecked_.emplace(module.index, name.begin);
-    context.result.handoffs.push_back(
-        Handoff{.module = module, .at = name, .reason = HandoffReason::unchecked_interface});
 }
 
 void Walker::check_function(ModuleId module, FnId fn) {
@@ -135,7 +122,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
                      [&context](names::SymbolId self) { return declared_type(context, self); }),
                  .thrown = thrown,
                  .propagated = propagated,
-                 .handoffs = context.result.handoffs.size()};
+                 .function = signature->symbol};
     const FnBody& body = tree(context, module).fn(fn).body;
     if (const auto* block = std::get_if<StmtId>(&body)) {
         push(*block);
@@ -145,16 +132,37 @@ void Walker::check_function(ModuleId module, FnId fn) {
         // An expression body is the value of a return.
         push(*value, result, ViewSite::value, true);
         run();
+        check_returned(*value);
         require_at(*value, result, ViewSite::value, span_of(*value), kBadReturn);
     }
-    std::vector<names::SymbolId> owned;  // the take parameters that hold a Result
+    // The type parameters of the function and of its struct that count as results: a value of one
+    // is handled as a Result, and what that would report is a condition on it (S9).
+    std::vector<TypeRef> conditional;
+    if (const auto generic = generic_signature(signature->symbol)) {
+        const auto add = [this, &conditional](const GenericSignature& from) {
+            std::ranges::copy_if(
+                from.own, std::back_inserter(conditional),
+                [this](TypeRef parameter) { return counts_as_result(context_, parameter); });
+        };
+        if (generic->get().owner) {
+            add(generic->get().owner->get());
+        }
+        add(generic->get());
+        std::ranges::sort(conditional);
+    }
+    std::vector<Owned> owned;  // the take parameters that hold a Result, or a conditional value
     for (std::size_t at = 0; at < signature->params.size(); ++at) {
-        if (types->get().modes[at] == AccessMode::take &&
-            kind_of(types->get().params[at]) == TypeKind::result) {
-            owned.push_back(signature->params[at]);
+        const TypeRef parameter = types->get().params[at];
+        if (types->get().modes[at] != AccessMode::take) {
+            continue;
+        }
+        if (kind_of(parameter) == TypeKind::result) {
+            owned.push_back(Owned{.symbol = signature->params[at], .condition = std::nullopt});
+        } else if (std::ranges::binary_search(conditional, parameter)) {
+            owned.push_back(Owned{.symbol = signature->params[at], .condition = parameter});
         }
     }
-    check_handling(context_, module, body, owned);
+    check_handling(context_, module, body, owned, conditional);
 }
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).
@@ -176,8 +184,8 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::field_default,
-                 .handoffs = context.result.handoffs.size()};
+                 .owner = names::symbol(context.resolution, *symbol).parent,
+                 .kind = BodyKind::field_default};
     const TypeRef expected = declared_type(context, *symbol).value_or(of(TypeKind::error));
     push(value, expected);
     run();
@@ -189,8 +197,7 @@ void Walker::check_test(ModuleId module, StmtId body) {
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::test,
-                 .handoffs = context_.get().result.handoffs.size()};
+                 .kind = BodyKind::test};
     push(body);
     run();
     check_handling(context_, module, FnBody{body});
@@ -202,6 +209,12 @@ void Walker::run() {
         work_.pop_back();
         std::visit([this](auto& work) { step(work); }, next);
     }
+    // A net runs at the end of every use and keeps what was held, so nothing is left; if it were,
+    // it would be reported.
+    Context& context = context_;
+    context.muted = 0;
+    std::ranges::move(context.held, std::back_inserter(context.reports));
+    context.held.clear();
 }
 
 void Walker::step(const ExprWork& work) {
@@ -290,9 +303,7 @@ namespace {
 }  // namespace
 
 bool Walker::agree_case(Agreement& agreed, ExprId value, TypeRef given) {
-    const auto has_none = [](TypeKind kind) {
-        return !is_unknown(kind) && !has_cases(kind) && kind != TypeKind::generic_param;
-    };
+    const auto has_none = [](TypeKind kind) { return !is_unknown(kind) && !has_cases(kind); };
     std::optional<TypeRef> other;
     if (is_dot_case(value)) {
         if (agreed.viewable) {
@@ -320,7 +331,7 @@ void Walker::agree(Agreement& agreed, ExprId value, TypeRef said, bool views) {
         return;
     }
     const Source source = source_of(ExprRef{.module = body_.module, .expr = value});
-    // A number that took the handed-off type is still a number. Any other value that took it says
+    // A number that took the unsolved type is still a number. Any other value that took it says
     // nothing.
     const bool handed_number = kind == TypeKind::handed_off &&
                                (source == Source::integers || source == Source::floats) &&
@@ -517,11 +528,6 @@ void Walker::report_mismatch(DiagnosticCode code, Span at, TypeRef expected, Typ
 
 void Walker::report(DiagnosticCode code, Span at, std::string message) {
     detail::report(context_, body_.module, code, at, std::move(message));
-}
-
-void Walker::hand_off(Span at, HandoffReason reason) {
-    Context& context = context_;
-    context.result.handoffs.push_back(Handoff{.module = body_.module, .at = at, .reason = reason});
 }
 
 const SyntaxTree& Walker::syntax() const noexcept { return tree(context_, body_.module); }

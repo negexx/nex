@@ -626,8 +626,7 @@ void Walker::check_constant(SymbolId constant, bool evaluated) {
     body_ = Body{.module = site->module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::constant,
-                 .handoffs = context.result.handoffs.size()};
+                 .kind = BodyKind::constant};
     std::optional<TypeRef> declared = context.declared.symbols[constant.index];  // its own
     if (site->annotation) {
         const TypeRef expected = declared.value_or(of(TypeKind::error));
@@ -658,8 +657,7 @@ std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, Exp
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = outer.self_type,
-                 .kind = BodyKind::constant,
-                 .handoffs = context.result.handoffs.size()};
+                 .kind = BodyKind::constant};
     const std::size_t reports = context.reports.size();
     if (!tables().expressions[length.index]) {
         push_sources(std::array{length});
@@ -682,8 +680,8 @@ std::expected<std::uint64_t, TypeKind> Walker::array_length(ModuleId module, Exp
             left_open = evaluator_.left_open();
         }
     }
-    // One that reads what is handed off has no value and is not reported here: the array that it
-    // makes is handed off, as the value that it reads is.
+    // One that reads what has no type has no value and is not reported here, its own report says
+    // so: the array that it makes is handed_off, as the value that it reads is.
     if (!result && !left_open && !context.failed_length) {
         context.failed_length.emplace(module, span_of(length));
     }
@@ -745,8 +743,7 @@ void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asse
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::constant,
-                 .handoffs = context.result.handoffs.size()};
+                 .kind = BodyKind::constant};
     push_sources(std::array{asserted.condition});
     run();
     push(asserted.condition, of(TypeKind::boolean));
@@ -761,7 +758,7 @@ void Walker::check_assert(ModuleId module, DeclId id, const ComptimeAssert& asse
 // NX0703 at the comptime that begins the assert.
 void Walker::verify_assert(ExprId condition, Span at) {
     const auto value = evaluator_.evaluate(body_.module, condition, of(TypeKind::boolean));
-    // One that reads what is handed off has no value, and is not reported.
+    // One that reads what has no type has no value, and is not reported again.
     if (value && evaluator_.is_false(*value)) {
         constexpr std::uint32_t kKeywordLength = 8;  // comptime
         report(kAssertFalse,

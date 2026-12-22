@@ -23,6 +23,15 @@ inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
 inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
 inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();
 inline constexpr DiagnosticCode kBadReturn = DiagnosticCode::code<504>();
+// Generics and constraints (slice 6): a type argument that misses a constraint, one that holds a
+// view, a method that a declared conformance lacks or has with another signature, and a
+// conformance to Copy or Ordered.
+inline constexpr DiagnosticCode kConstraintNotMet = DiagnosticCode::code<601>();
+inline constexpr DiagnosticCode kViewTypeArgument = DiagnosticCode::code<602>();
+inline constexpr DiagnosticCode kNotConforming = DiagnosticCode::code<603>();
+inline constexpr DiagnosticCode kBuiltinConformance = DiagnosticCode::code<604>();
+// A limit of this compiler, as NX0104 is: the instance step lists no more than kMaxInstances.
+inline constexpr DiagnosticCode kInstanceLimit = DiagnosticCode::code<605>();
 inline constexpr DiagnosticCode kNotConstant = DiagnosticCode::code<701>();
 inline constexpr DiagnosticCode kConstantOverflow = DiagnosticCode::code<702>();
 inline constexpr DiagnosticCode kAssertFalse = DiagnosticCode::code<703>();

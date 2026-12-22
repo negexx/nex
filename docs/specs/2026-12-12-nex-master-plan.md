@@ -108,9 +108,9 @@ Blocked by: 4.
 
 ### 6. Generics with constraints
 Blocked by: 5.
-- [ ] Generic bodies are checked against declared constraints (`Ordered + Copy`). Confirm mode and error compatibility for declared interfaces. Reject accidental conformance.
-- [ ] `min<T: Ordered + Copy>` checks. A type without ordering is rejected at the call with a diagnostic. Float ordering requires an explicit policy.
-- [ ] Reachable instances are enumerated and listed. Code generation is not part of this slice.
+- [x] Generic bodies are checked against declared constraints (`Ordered + Copy`). Confirm mode and error compatibility for declared interfaces. Reject accidental conformance.
+- [x] `min<T: Ordered + Copy>` checks. A type without ordering is rejected at the call with a diagnostic. Float ordering requires an explicit policy.
+- [x] Reachable instances are enumerated and listed. Code generation is not part of this slice.
 
 ### 7. Control-flow form
 Blocked by: 5.

@@ -44,7 +44,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Errors and results | [The propagation operator](#the-propagation-operator) · [throw and return forms](#throw-and-return-forms) · [Discarded results](#discarded-results) · [Handling a result with match](#handling-a-result-with-match) · [catch with a fallback value](#catch-with-a-fallback-value) |
 | Names, types and matching | [Unresolved names](#unresolved-names) · [Nominal type identity](#nominal-type-identity) · [Struct literals](#struct-literals) · [Exhaustive match](#exhaustive-match) · [Arms must name cases of the scrutinee type](#arms-must-name-cases-of-the-scrutinee-type) · [Private items across modules](#private-items-across-modules) |
 | Numbers and indexing | [Integer types and conversions](#integer-types-and-conversions) · [Mixed integer operand types](#mixed-integer-operand-types) · [Narrowing and sign-changing conversions](#narrowing-and-sign-changing-conversions) · [Integer literals](#integer-literals) · [The width of usize](#the-width-of-usize) · [Overflow and constants](#overflow-and-constants) · [Float literals](#float-literals) · [Bounds-checked indexing and get](#bounds-checked-indexing-and-get) · [For ranges](#for-ranges) · [Conditions and operand types](#conditions-and-operand-types) |
-| Generics | [Generic types](#generic-types) · [Ordered and Copy constraints](#ordered-and-copy-constraints) · [Operations a constraint justifies](#operations-a-constraint-justifies) · [Generics over views](#generics-over-views) |
+| Generics | [Generic types](#generic-types) · [Ordered and Copy constraints](#ordered-and-copy-constraints) · [Operations a constraint justifies](#operations-a-constraint-justifies) · [Generics over views](#generics-over-views) · [Conformance](#conformance) · [Results through type parameters](#results-through-type-parameters) · [Instances](#instances) |
 | Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Libraries and executables](#libraries-and-executables) · [Duplicate declarations](#duplicate-declarations) |
 | Contracts, syntax and reporting | [Compile-time assertions](#compile-time-assertions) · [Lexical and syntax errors](#lexical-and-syntax-errors) · [Statements](#statements) · [Attributes](#attributes) · [One diagnostic per program](#one-diagnostic-per-program) |
 | Traps and stubs | [Traps and runtime failure](#traps-and-runtime-failure) · [Names usable without an import](#names-usable-without-an-import) · [Described signatures](#described-signatures) |
@@ -2514,9 +2514,17 @@ fn narrow(input: View<u8>, n: u8) {
 
 ### Ordered and Copy constraints
 
-**Prototype.** A generic body is checked against its declared constraints. A call infers `T` from the arguments, so two arguments of different types for one `T` are rejected (NX0401). Every constraint must be satisfied by the inferred type, or the call is rejected (NX0601), reported at the call. Returning a `read` parameter of type `T` copies it, which needs `T: Copy`.
+**Prototype.** A constraint is `Copy`, `Ordered` or an interface. A name of anything else in a constraint, a conformance or an `impl` position is rejected (NX0401). A type parameter satisfies exactly the constraints that it declares, so a parameter with no constraint satisfies none. A call infers `T` from the arguments, so two arguments of different types for one `T` are rejected (NX0401). Every constraint must be satisfied by the inferred type, or the use is rejected (NX0601).
 
-`Copy` is satisfied by the types in [copy types](#copy-types). `Ordered` is satisfied by the integer types `i8` to `i64`, `u8` to `u64`, `isize` and `usize`. It is not satisfied by `f32` and `f64`, because floating point with NaNs needs a deliberate ordering policy, and it is not satisfied by `bool`, `str`, views, arrays, `Option` or `Result` in the first version. A struct or enum satisfies it only when it declares it (`struct Version: Ordered` or `impl Ordered for Version`). The methods of `Ordered` are Prototype. The corpus has no program that declares conformance, so a struct without a declaration never satisfies it. Comparing two `f32` values with `<` in non-generic code is allowed.
+| Constraint | Satisfied by |
+|---|---|
+| `Copy` | The types marked Yes in [copy types](#copy-types). No struct, since `@derive(Copy)` does not exist yet |
+| `Ordered` | `i8` to `i64`, `u8` to `u64`, `isize` and `usize`. Not `f32` or `f64`, not `bool`, `str`, views, arrays, `Option`, `Result`, structs or enums: floating point with NaNs needs a deliberate ordering policy |
+| An interface `I` | A type that declares `I`, by `: I` or by `impl I for`. See [conformance](#conformance) |
+
+**Where it is checked.** The constraints are checked where a use binds its own type arguments: at a generic call (a call through a constraint included, against the constraints of the interface signature), a struct literal, a case and a static call of a generic type, and at a generic type written in a signature, a field, a payload or a `let` (where the argument list is written, not where an alias names it). One use gives one diagnostic: the view rule first (NX0602), else the first failing parameter and constraint (NX0601). A method called on a receiver checks only its own parameters, since the receiver's type was checked where it was written. A nested wrong type is reported at each level that is written wrong: `Box<Box<f64>>` over `struct Box<T: Ordered>` gives two reports. A type argument that is already in error gives no second report.
+
+**Declaring them.** `Ordered` and `Copy` cannot be declared for a type: `struct Version: Ordered`, `enum E: Copy` and `impl Ordered for Version` are rejected (NX0604), at the constraint name. That holds until `Ordered` has a compare method and `@derive(Copy)` exists. `Ordered` gives `<`, `<=`, `>` and `>=`, and not `==` or `!=`. Comparing two `f32` values with `<` in non-generic code is allowed.
 
 ```nex
 fn min<T: Ordered + Copy>(a: T, b: T) -> T {
@@ -2541,11 +2549,36 @@ fn newest(a: Version, b: Version) -> Version {
 fn smaller_f(a: f64, b: f64) -> f64 {
     return min(a, b)                    // rejected (NX0601): f64 is not Ordered
 }
+
+struct Release: Ordered { major: u32 }  // rejected (NX0604): Ordered cannot be declared
 ```
 
 #### Operations a constraint justifies
 
-**Prototype.** Inside a generic body, only operations that a declared constraint justifies are accepted. `a < b` needs `T: Ordered`, and returning a `read` parameter needs `T: Copy`. An operation that no constraint justifies is rejected (NX0404), reported at the operation.
+**Prototype.** A generic body is checked once, against its declared constraints, and not again for each instance. Only operations that a constraint justifies are accepted. A value of type `T` that no constraint justifies is treated as a type that the operation does not take, so the code is the one that a concrete type of that kind would give.
+
+| On a value of type `T` | Needs |
+|---|---|
+| `<`, `<=`, `>`, `>=` | `T: Ordered`, and two values of one type. `==` and `!=` are not given by any constraint |
+| `return` of it from a `read` or `edit` parameter, or from a part of one or of `self`, also as what a `match` arm or a `catch` fallback of the returned expression yields | `T: Copy`. A `take` parameter is returned as it is |
+| `get` on the elements of an array of `T` | `T: Copy` (NX0401 otherwise) |
+| A method call `x.f()` or a static call `T.f()` | A constraint interface with that signature |
+
+An operator, condition, index, `for` bound or built-in argument that no constraint justifies is rejected (NX0404), reported at the operation. So is returning a bare `T` that is only read: take it, or declare `Copy`. A member that no constraint supplies is NX0301. Where two constraints of one parameter give a method name with different signatures, a use of that name is NX0401, and so is naming a method of a type parameter without calling it (`let f = T.make`). A `T` is never `void`, so a `catch` block whose success type is `T` must give a value. `T { v: 1 }` is NX0407. Every other move of a `T` is left to the ownership checker, which treats a `T` without `Copy` as not `Copy`.
+
+A call through a constraint has the parameter types, modes, result and `throws` of the interface signature, so result handling and `?` apply as usual. A static call needs an implementation: `T.f()` through a constraint, or `Type.f()` on a type that has it. A call through the name of an interface, `Make.make()`, names no implementation and is rejected (NX0401).
+
+`T.size` is not a member of anything. In a signature, `[u8; T.size]` is a length that cannot be evaluated (NX0701). In a body, `T.size` is NX0301.
+
+```nex
+interface Sized {
+    fn size() -> u32
+}
+
+fn total<T: Sized>(a: T, b: T) -> u32 {
+    return a.size() + b.size()          // accepted: a constraint gives size
+}
+```
 
 ```text
 fn pick<T: Copy>(a: T, b: T) -> T {
@@ -2554,11 +2587,22 @@ fn pick<T: Copy>(a: T, b: T) -> T {
     }
     return b
 }
+
+fn keep<T>(a: T) -> T {
+    return a                            // rejected (NX0404): a is only read, and T is not Copy
+}
 ```
 
 #### Generics over views
 
-**Draft.** In the first version, a type parameter of a user-declared generic function cannot be instantiated with a view-bearing type: `View<T>`, `ViewMut<T>`, `str`, a view holder, or an `Option` or `Result` of one. The call is rejected (NX0602), reported at the call, and this check comes before the constraint check, so a view argument is NX0602 and not NX0601. The origin of a view would have to flow through a type parameter, and the first version has no rule for that. `Option` and `Result` themselves are the built-in exception: their view content is tracked structurally, as in [views through results, options and match](#views-through-results-options-and-match).
+**Draft.** In the first version, a type parameter of a user-declared generic function, struct or enum cannot be instantiated with a view-bearing type: `View<T>`, `ViewMut<T>`, `str`, a view holder, or an `Option` or `Result` of one. The use is rejected (NX0602), reported at the call, the literal or the written type, and this check comes before the constraint check, so a view argument is NX0602 and not NX0601. The origin of a view would have to flow through a type parameter, and the first version has no rule for that. `Option` and `Result` themselves are the built-in exception: their view content is tracked structurally, as in [views through results, options and match](#views-through-results-options-and-match).
+
+| Written type | Outcome |
+|---|---|
+| `Box<View<u8>>` | NX0602 |
+| `Box<Option<View<u8>>>` | NX0602 |
+| `Option<View<u8>>` | Accepted |
+| `Result<View<u8>, IoError>` | Accepted |
 
 ```nex
 fn id<T: Copy>(x: T) -> T {
@@ -2576,7 +2620,93 @@ fn view_id() -> usize {
     let v = id(l[..])                   // rejected (NX0602): T would be View<u8>
     return v.len
 }
+
+fn boxed(b: Box<View<u8>>) { }          // rejected (NX0602): Box is a user-declared generic struct
 ```
+
+### Conformance
+
+**Prototype.** A type conforms to an interface only by declaring it, with `struct S: I` or `impl I for S`. A type that has methods that match the signatures does not conform: `size_of(c)` with `T: Sized` is rejected (NX0601) for a `Chunk` that never declared `Sized`. The same rules hold for built-in and user-declared types.
+
+For each method signature of the interface, the type needs one method of that name, from its body, from an `impl`, or built into the type, with:
+
+- the same receiver (`read`, `edit`, `take` or `static`), where no receiver and `read` are the same,
+- the same number of parameters, with the same types and modes, where an unmarked parameter and `read` are the same,
+- the same result type and the same `throws`, so a method that cannot fail does not satisfy a `throws` signature,
+- the same number of generic parameters, with the same constraints in order.
+
+Parameter names and attributes do not matter. A missing or different method is rejected (NX0603), once for each method, at the interface name of the declaration. A second declaration of one interface for one type, whichever of `: I` and `impl I for` come first, is NX0303 at the later interface name, and its methods are not checked. A conformance that is broken still counts when a constraint is checked, so one mistake is reported once. A conformance declared on a generic type, `struct Box<T>: I`, covers every instance. A method of a generic type is compared as declared, so only a method that does not mention the type's own parameters implements an interface through `struct Box<T>: I`. `impl I for Box<u8>` supplies the methods of that exact type. A `from` clause in an interface is not compared yet.
+
+**Privacy.** The method must be visible from the module that declares the conformance: it is `pub`, built in, or declared in that module. A private method of another module is rejected (NX0302) at the interface name. So a module can conform its own private methods, which are then callable through the interface, and no other module can expose them.
+
+**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. A method that needs a `Copy` element (`get`) counts only where the element is `Copy`. A field such as `len` never satisfies a method. In this version only conformance reads the modes. The ownership checker will enforce them.
+
+```nex
+import std.fs.{File, IoError}
+
+interface Closable {
+    take fn close() throws(IoError)
+}
+
+impl Closable for File { }              // accepted: File has take fn close() throws(IoError)
+```
+
+```text
+struct Log { n: u32 }
+
+impl Closable for Log { }               // rejected (NX0603): Log has no close
+```
+
+### Results through type parameters
+
+**Prototype.** A type argument may be a `Result`, and the duty to handle it survives inside the generic. The body is checked once, for result handling, as if every value of a bare type parameter were a `Result`. What that would report is recorded as a condition on the parameter, "this `T` must not be a `Result`", and no diagnostic is raised in the body. A call, type or literal that makes such a parameter a `Result` is rejected (NX0501), reported there, with the place in the body that drops the value as a related location.
+
+```nex
+fn sink<T>(take value: T) {
+    _ = value                           // handles a Result, so sink accepts one
+}
+```
+
+```text
+fn drops<T>(take value: T) {
+}
+
+fn example(take file: File) {
+    drops(file.close())                 // rejected (NX0501): drops does not handle its T
+}
+```
+
+- A generic that passes its `T` on to another generic takes on the condition, so conditions are solved over the whole call graph, recursion included.
+- `_ = value`, `return`, passing the value on and storing it handle it, as for any `Result`.
+- For the parameters of a struct or enum the report is made once for each module and type instance, at its first use in the source, whichever way it is used. It is per type: any method of `Box<T>` that drops its `T` makes `Box<Result<void, IoError>>` rejected, even where that method is never called.
+- For the own parameter of a function or a method it is made at every use.
+- A parameter that is `Copy` or declares an interface counts, because a `Result` can satisfy them (`Result<void, IoError>` is `Copy`, and an `impl` can make it conform). A parameter that is `Ordered` does not, since no `Result` is `Ordered`. Where the `Result` does not meet the constraint, the use is NX0601 only.
+- A call through a constraint to a generic method cannot take a `Result` as a type argument (NX0501), because the implementation is not known. That report has no related location, and it is not made where the signature already refuses the use (NX0601 or NX0602).
+- Known gaps: a body that finishes a value through an interface that an `impl` gave a `Result` (`x.finish()`) is still NX0501. The message "does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call.
+
+### Instances
+
+**Prototype.** An instance is a generic function, method or type with concrete type arguments. The compiler lists the instances that a package reaches, as a set, for the later stages. The roots are all code and declarations that are not generic: functions and their signatures, methods (those of concrete `impl`s too), test blocks, fields, payloads and constants. A package needs no `main`. The set follows calls from the roots, including calls through constraints and calls inside instances. A type instance is reached when a root or a reached instance has a value or a written type of it, or when it is a field or a payload of a reached type instance. Only instances of the package's own declarations are listed, not `Option<u8>` or `Buffer<u8>`.
+
+`nex check --emit=instances` prints one line for each instance, sorted, and nothing else. It is text for people and not a stable format, and it cannot be combined with `--json`. The lines are:
+
+```text
+fn <module>.<name><arguments>
+method <module>.<Type><arguments>.<name><own arguments>
+type <module>.<Type><arguments>
+```
+
+```text
+fn lib.min<u32>
+method lib.Box<u8>.get
+type lib.Box<u8>
+```
+
+Instances are told apart by their declaration and arguments, never by their text. Arguments are spelled module-qualified, except built-in types (`u8`, `Option`, `Result`, `File`, `IoError`), which belong to no module and are spelled without one, as in `fn lib.keep<Result<void, IoError>>`. A line is cut at 200 bytes as type names in messages are. Lines that would be equal are numbered ` #1`, ` #2`, in the order their instances were first reached, which is the same on every run.
+
+**The limit.** The set need not end: a generic function may call itself with a larger type, and `struct L<T> { next: Buffer<L<Option<T>>> }` holds one. `nex check` computes the set even without `--emit`. Past 10,000 instances, the call, literal or field type that asked for the next one is rejected (NX0605), a limit of this compiler. The step runs only when no other diagnostic exists, so NX0605 stays hidden until the other errors are fixed, and `--emit=instances` prints nothing for a package with an error.
+
+Known gaps in the listing: a generic type that appears only in the signature of a method that nothing calls, on a reached instance, is not listed. The line of a method of an `impl` for an exact type, or for an array, does not spell the type that the impl is for (`impl M for W<u8>` and `impl M for W<u16>` give two lines `method lib.W.map<bool> #1` and `#2`), and a method line can pass 200 bytes because the owner's arguments and the method's own are cut separately.
 
 ### Conditions and operand types
 

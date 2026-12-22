@@ -136,7 +136,7 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
 # Four more tests, with names of the same prefix, make sure that those tests are all there and all
 # ran (check_corpus_gate.cmake), so that a case that is not registered, or a test that did not run
 # to its end, fails the full run:
-#   nex_corpus_count       the corpus has 116 cases in 131 .nex files
+#   nex_corpus_count       the corpus has 122 cases in 137 .nex files
 #   nex_corpus_registered  ctest lists exactly one test for each case on the disk, running that
 #                          case, none disabled or expected to fail
 #   nex_corpus_setup       a fixture setup: removes the stamps that earlier runs left
@@ -147,8 +147,8 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
 # An empty selection fails by itself, through the noTestsAction of the test presets. The names start
 # with nex_corpus, so ctest -R nex_corpus runs them all.
 include("${CMAKE_CURRENT_SOURCE_DIR}/corpus_cases.cmake")
-set(nex_corpus_expect_cases 116)
-set(nex_corpus_expect_files 131)
+set(nex_corpus_expect_cases 122)
+set(nex_corpus_expect_files 137)
 set(nex_corpus_root "${PROJECT_SOURCE_DIR}/tests/conformance")
 set(nex_corpus_script "${CMAKE_CURRENT_SOURCE_DIR}/run_corpus_case.cmake")
 set(nex_corpus_gate "${CMAKE_CURRENT_SOURCE_DIR}/check_corpus_gate.cmake")

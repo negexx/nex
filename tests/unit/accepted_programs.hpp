@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -112,6 +113,17 @@ struct Program {
     return programs;
 }
 
+// The packages of the pass/ cases of the corpus, each revision of one counted: every one is
+// accepted, so the corpus has at least that many.
+[[nodiscard]] inline std::size_t pass_packages() {
+    std::size_t count = 0;
+    for (const fs::directory_entry& entry :
+         fs::directory_iterator{nex_test::repo_root() / "tests" / "conformance" / "pass"}) {
+        count += fs::is_directory(entry.path() / "rev1") ? 2U : 1U;
+    }
+    return count;
+}
+
 // What the corpus does not reach: the kinds of deferred lookups and the places of expressions.
 [[nodiscard]] inline std::vector<std::vector<Module>> written_programs() {
     return {
@@ -192,23 +204,34 @@ struct Program {
                   "pub struct Pair { pub left: u8, pub right: u8 }\n"}},
         {{.path = "main",
           .text = "interface Show { fn show() -> u8 }\n"
+                  "interface Sized {\n"
+                  "    fn size() -> usize\n"
+                  "    static fn fresh() -> u8\n"
+                  "}\n"
                   "struct Box<T> { item: T, count: usize,\n"
                   "    fn held() -> usize { return count }\n"
                   "}\n"
                   "enum Choice<T> { one(T), none }\n"
                   "struct Point: Show { x: u8, fn show() -> u8 { return self.x } }\n"
+                  "impl Sized for Point {\n"
+                  "    fn size() -> usize { return 1 }\n"
+                  "    static fn fresh() -> u8 { return 0 }\n"
+                  "}\n"
                   "impl Show for Box<u8> {\n"
                   "    fn show() -> u8 { return self.item }\n"
                   "    static fn zero() -> u8 { return 0 }\n"
                   "}\n"
                   "type Bytes = Box<u8>\n"
-                  "fn first<T>(value: T) -> T {\n"
-                  "    let copy = value\n"
-                  "    let size = copy.len\n"
-                  "    _ = copy.show()\n"
-                  "    let made: T = T.new()\n"
-                  "    if copy < value { return copy }\n"
-                  "    return made\n"
+                  "fn first<T: Show + Sized>(take value: T) -> T {\n"
+                  "    let size = value.size()\n"
+                  "    _ = value.show()\n"
+                  "    let made: u8 = T.fresh()\n"
+                  "    print(size + usize(made))\n"
+                  "    return value\n"
+                  "}\n"
+                  "fn lesser<T: Ordered + Copy>(a: T, b: T) -> T {\n"
+                  "    if a < b { return a }\n"
+                  "    return b\n"
                   "}\n"
                   "fn generics(box: Box<u8>, choice: Choice<u8>) -> u8 {\n"
                   "    let made: Box<u8> = Box { item: 1, count: 1 }\n"
@@ -217,7 +240,7 @@ struct Program {
                   "    let shown = box.show()\n"
                   "    let zero = Bytes.zero()\n"
                   "    let point = first(Point { x: 1 })\n"
-                  "    let picked: Choice<u8> = .one(first(u8(1)))\n"
+                  "    let picked: Choice<u8> = .one(lesser(u8(1), u8(2)))\n"
                   "    print(point.x + held_of(box))\n"
                   "    return match choice {\n"
                   "        .one(inner) => inner,\n"
@@ -233,84 +256,47 @@ struct Program {
                   "struct Wire<T> { bytes: [u8; 8], held: T,\n"
                   "    fn first() -> u8 { return bytes[0] + self.bytes[1] }\n"
                   "}\n"
-                  "fn open<T>(value: T, list: [T; 2]) -> usize {\n"
-                  "    let lit = T { x: 1, y: value }\n"
-                  "    let deep = value.a.b.c\n"
-                  "    let made = T.new(deep).field\n"
-                  "    match value { T.a => {}, T.b(n) => { _ = n }, .c => {}, _ => {} }\n"
-                  "    match list[0] { .some(inner) => { _ = inner.more }, _ => {} }\n"
-                  "    return value.len + list.len\n"
+                  "fn open<T: Sized>(value: T, list: [T; 2]) -> usize {\n"
+                  "    return value.size() + list.len\n"
                   "}\n"}},
         {{.path = "main",
-          .text =
-              "enum E { bad }\n"
-              "struct Point { x: u8 }\n"
-              "struct Box<T> { item: T, list: [T; 2] }\n"
-              "struct S<T> { held: T }\n"
-              "interface Make { static fn extra(n: u8) -> u8 }\n"
-              "impl Make for S<u8> {\n"
-              "    static fn extra(n: u8) -> u8 { return n }\n"
-              "}\n"
-              "type Ones = S<u8>\n"
-              "fn g() -> u8 throws(E) { return 0 }\n"
-              "fn id<T>(value: T) -> T { return value }\n"
-              "fn under<T>(value: T, list: View<T>) -> u8 throws(E) {\n"
-              "    _ = value.m(1, [2, 3], [], .none, Point { x: 1 }, g()?, \"s\", 1.5, -1, true)\n"
-              "    _ = T.new([1, 2], .some(1), (3), 4 + 5, !false, g() catch 0)\n"
-              "    var total: u8 = value.count + 1\n"
-              "    total += value.step\n"
-              "    value.count = 2\n"
-              "    value.items[0] = [value.one, 2]\n"
-              "    let joined: [u8; 4] = [..value.head, ..value.tail]\n"
-              "    for i in 0..value.len { _ = value[i] + list.len }\n"
-              "    if value.flag && -value.x > 0 { print(value.x) }\n"
-              "    if value.a == value.b || 1 < value.c { assert(value.d) }\n"
-              "    let part = value[1..value.len]\n"
-              "    let sum = value.f() catch |err| { throw .bad }\n"
-              "    _ = value.f()?\n"
-              "    match value.f() {\n"
-              "        .ok(n) => { _ = n.more },\n"
-              "        .err(_) => {},\n"
-              "    }\n"
-              "    print(value.e)\n"
-              "    let some = Option.some(value.x)\n"
-              "    let casted = u8(value.wide)\n"
-              "    let v: View<u8> = value.bytes\n"
-              "    let elements = list[0].inner.more(value.y)\n"
-              "    let ref = id(value).field + id(Point { x: 1 }).x\n"
-              "    _ = id(value.z).other(.thing, [[1], [2]])\n"
-              "    return value.result\n"
-              "}\n"
-              "fn uses(box: Box<u8>) -> u8 throws(E) {\n"
-              "    let made: Box<u8> = Box { item: 1, list: [2, 3] }\n"
-              "    let held: Box<[u8; 0]> = Box { item: [], list: [[], []] }\n"
-              "    let cased = Box { item: .none, list: [.none, Option.some(g()?)] }\n"
-              "    let n = Ones.extra(1)\n"
-              "    let made_by = Make.extra(Make.extra(n))\n"
-              "    _ = Make.extra([1, 2], .some(1), .none, \"s\")\n"
-              "    match Make.extra(made_by) { .ok(value) => { _ = value.len }, _ => {} }\n"
-              "    for i in 0..Make.extra(1) { _ = Make.extra(1)[i] + made_by }\n"
-              "    let h: u8 = id(box).item\n"
-              "    for i in 0..box.list.len { _ = box.list[i] }\n"
-              "    return box.item + made.item\n"
-              "}\n"
-              "test \"handed off\" {\n"
-              "    let held = Make.extra(1)\n"
-              "    expect.equal(held, 1)\n"
-              "    expect.equal(1, held)\n"
-              "    expect.error(held, .bad)\n"
-              "}\n"}},
-        {{.path = "main",
-          .text = "enum Gap<T> { g, held(T) }\n"
-                  "const b = Gap.g.value\n"
-                  "const open: [u8; b.value] = [1, 2]\n"
-                  "const length: usize = open.len\n"
-                  "comptime assert(b.value == 4)\n"
-                  "struct S { list: [u8; b.value + 1] }\n"
-                  "fn f(a: [u8; length], s: S) {\n"
-                  "    let local: [[u8; b.value]; 2] = [[1], [..a]]\n"
-                  "    print(local.len + s.list.len + usize(open[0]))\n"
-                  "    comptime assert(open.len == 2)\n"
+          .text = "enum E { bad }\n"
+                  "struct Point { x: u8 }\n"
+                  "struct Box<T> { item: T, list: [T; 2] }\n"
+                  "struct S<T> { held: T }\n"
+                  "interface Make { static fn extra(n: u8) -> u8 }\n"
+                  "impl Make for S<u8> {\n"
+                  "    static fn extra(n: u8) -> u8 { return n }\n"
+                  "}\n"
+                  "type Ones = S<u8>\n"
+                  "fn g() -> u8 throws(E) { return 0 }\n"
+                  "fn id<T>(take value: T) -> T { return value }\n"
+                  "interface Wide {\n"
+                  "    fn m(n: u8) -> u8\n"
+                  "    fn f() -> u8 throws(E)\n"
+                  "    static fn new(n: u8) -> u8\n"
+                  "}\n"
+                  "fn under<T: Wide>(value: T, list: View<T>) -> u8 throws(E) {\n"
+                  "    _ = value.m(1)\n"
+                  "    _ = T.new(2)\n"
+                  "    let sum = value.f() catch |err| { throw .bad }\n"
+                  "    _ = value.f()?\n"
+                  "    match value.f() {\n"
+                  "        .ok(n) => { _ = n + 1 },\n"
+                  "        .err(_) => {},\n"
+                  "    }\n"
+                  "    print(sum)\n"
+                  "    return value.m(sum)\n"
+                  "}\n"
+                  "fn uses(box: Box<u8>) -> u8 throws(E) {\n"
+                  "    let made: Box<u8> = Box { item: 1, list: [2, 3] }\n"
+                  "    let held: Box<[u8; 0]> = Box { item: [], list: [[], []] }\n"
+                  "    let cased = Box { item: .none, list: [.none, Option.some(g()?)] }\n"
+                  "    let n = Ones.extra(1)\n"
+                  "    let made_by = Ones.extra(Ones.extra(n))\n"
+                  "    let h: u8 = id(box).item\n"
+                  "    for i in 0..box.list.len { _ = box.list[i] }\n"
+                  "    return box.item + made.item\n"
                   "}\n"}},
         {{.path = "main",
           .text = "struct Open<T> { n: T }\n"
@@ -323,6 +309,26 @@ struct Program {
                   "    let local: [[u8; b.n]; 2] = [[1, 2], [..a]]\n"
                   "    print(local.len + s.list.len + usize(open[0]))\n"
                   "    comptime assert(open.len == 2)\n"
+                  "}\n"}},
+        // The name of a catch inside a use has the failure that the use solves.
+        {{.path = "main",
+          .text = "struct Box<T> { v: T }\n"
+                  "struct Pair<T, S> { t: T, s: S }\n"
+                  "enum Two<T> { one(T), none }\n"
+                  "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(a) }\n"
+                  "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {}\n"
+                  "fn arrs<T>(take a: [T; 1], take b: Pair<T, u8>) {}\n"
+                  "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {}\n"
+                  "fn rh<U>() -> Result<U, Box<U>> { return rh() }\n"
+                  "fn rg<U>() -> Result<Box<U>, Box<U>> { return rg() }\n"
+                  "fn rh2<U>() -> Result<U, Two<U>> { return rh2() }\n"
+                  "fn f(x: u8) {\n"
+                  "    opts(.some(rh() catch |e| e.v), mk(x))\n"
+                  "    opts(.some(rg() catch |e| e), mk(Box { v: x }))\n"
+                  "    boxes(Box { v: rh() catch |e| e.v }, mk(x))\n"
+                  "    arrs([rh() catch |e| e.v], mk(x))\n"
+                  "    opts(.some(rh2() catch |e| match (e) { .one(v) => v, .none => x }), mk(x))\n"
+                  "    opts(.some(rh() catch |e| { let y = e.v + 1\n        return }), mk(x))\n"
                   "}\n"}},
     };
 }

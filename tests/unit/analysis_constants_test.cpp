@@ -299,9 +299,9 @@ TEST(AnalysisConstants, ACycleOfConstantsIsNX0701Once) {
          .code = "NX0701"},
         {.source = "struct W {\n"
                    "    x: bool\n"
-                   "    fn one<U>(a: U) -> U { return a }\n"
+                   "    fn one<U>(take a: U) -> U { return a }\n"
                    "}\n"
-                   "fn wrap<T>(a: T, w: W) -> W { return w }\n"
+                   "fn wrap<T>(a: T, take w: W) -> W { return w }\n"
                    "const a = wrap(a, W { x: true }).one(1)\n"
                    "fn f() {\n    _ = a\n}\n",
          .code = "NX0701",
@@ -1041,10 +1041,10 @@ TEST(AnalysisConstants, ManyDefaultsThatLiteralsLeaveAreCheap) {
     EXPECT_EQ(type_errors(text), std::vector<Reported>{});
 }
 
-// A length or a comptime assert that reads a handed-off value has no value, directly or through
-// constants, lengths and fields: it is not evaluated, not reported and not handed off (ADR 0012
-// had an unevaluated_constant handoff for it).
-TEST(AnalysisConstants, WhatReadsAHandedOffValueIsNotEvaluatedAndNotHandedOff) {
+// A length or a comptime assert that reads a value that nothing gives a type has no value,
+// directly or through constants, lengths and fields: it is not evaluated and not reported again.
+// The one report is NX0405 where the value is made.
+TEST(AnalysisConstants, WhatReadsAnUnfixedValueIsNotEvaluatedAndReportsNothingMore) {
     const std::vector<std::string_view> sources{
         "fn f() { let a: [u8; b.value] = [1, 2] }",
         "fn f() { let a: [u8; b.value + 1] = [1, 2] }",
@@ -1058,7 +1058,6 @@ TEST(AnalysisConstants, WhatReadsAHandedOffValueIsNotEvaluatedAndNotHandedOff) {
         "fn f() {\n    const a: [u8; b.value] = [1, 2]\n    let c: [u8; a.len] = [1]\n}",
         "struct S { n: usize }\nconst s: S = S { n: b.value }\ncomptime assert(s.n == 4)",
         "struct D { n: usize = b.value }\nconst t: D = D { }\nfn f(x: [u8; t.n], y: [u8; t.n]) {}",
-        "fn g<T>(x: T) { comptime assert(T.size > 0) }",
         "const c: usize = b.value",
         "comptime assert(true || b.value == 4)",
     };
@@ -1070,11 +1069,11 @@ TEST(AnalysisConstants, WhatReadsAHandedOffValueIsNotEvaluatedAndNotHandedOff) {
                                                                "const b = Gap.g.value\n{}\n",
                                                                source)}});
         EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
-                  std::vector<Reported>{});
-        for (const nex::analysis::Handoff& handoff : typed.analysis.handoffs) {
-            EXPECT_NE(handoff.reason, nex::analysis::HandoffReason::unevaluated_constant);
-        }
+                  (std::vector<Reported>{{.code = "NX0405", .module = "main", .line = 2}}));
     }
+    // T.size is no member that a constraint gives: NX0301, and the length has no value.
+    EXPECT_EQ(type_errors("fn g<T>(x: T) { comptime assert(T.size > 0) }\n"),
+              (std::vector<Reported>{{.code = "NX0301", .module = "main", .line = 1}}));
 }
 
 // An array whose length is read through a field of a generic struct is of that length, and is
@@ -1085,7 +1084,7 @@ TEST(AnalysisConstants, AnArrayOfALengthThroughAGenericFieldIsCheckedAsAnyArrayI
                                      "fn view(v: View<u8>) {}\n"
                                      "fn flags(v: View<bool>) {}\n"
                                      "fn same<T>(x: T, y: T) {}\n"
-                                     "fn head<T>(x: [T; 2]) -> T { return x[0] }\n"};
+                                     "fn head<T>(take x: [T; 2]) -> T { return x[0] }\n"};
     const auto check = [kHead](std::string_view text, const std::vector<std::string>& codes) {
         SCOPED_TRACE(text);
         std::vector<std::string> found;
@@ -1146,11 +1145,11 @@ TEST(AnalysisConstants, AnArrayOfALengthThroughAGenericFieldIsCheckedAsAnyArrayI
           {"NX0703"});
 }
 
-// The initializers on the way to a value that is left open are each checked for their form, and
-// what stands in the same constant is said once.
-TEST(AnalysisConstants, AFormOnTheWayToAnOpenValueIsSaidOnceForEachConstant) {
-    constexpr std::string_view kHead{"enum Gap<T> { g, held(T) }\n"
-                                     "const b = Gap.g.value\n"
+// The initializers on the way to a value are each checked for their form, and what is wrong in a
+// constant is said once, where it is first needed: what reads that constant says nothing more.
+TEST(AnalysisConstants, AFormOnTheWayToAValueIsSaidOnceForEachConstant) {
+    constexpr std::string_view kHead{"struct Box<T> { value: T }\n"
+                                     "const b: Box<usize> = Box { value: 3 }\n"
                                      "fn helper() -> usize { return 1 }\n"
                                      "struct D2 { m: usize = b.value + helper() }\n"};
     EXPECT_EQ(type_errors(std::format("{}struct D1 {{ n: usize = D2 {{ }}.m + helper() }}\n"
@@ -1161,18 +1160,27 @@ TEST(AnalysisConstants, AFormOnTheWayToAnOpenValueIsSaidOnceForEachConstant) {
                                       "const y: usize = D2 {{ }}.m + helper()\n"
                                       "const x = D1 {{ }}.n\n",
                                       kHead)),
-              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6},
+              one_in_main("NX0701", 6));
+    // This input once read `const b = Gap.g.value`, a value that has no type, which was not
+    // evaluated, so D1 and y were each reported (lines 6 and 7). With a known b the
+    // evaluation reaches y first, where it is said once; D1 reads that constant and says nothing
+    // more. Two constants that are wrong on their own are one report each.
+    EXPECT_EQ(type_errors(std::format("{}const y: usize = D2 {{ }}.m + helper()\n"
+                                      "const x = y\n"
+                                      "const z: usize = helper()\n",
+                                      kHead)),
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 5},
                                      {.code = "NX0701", .module = "main", .line = 7}}));
 }
 
-// What is no constant form is none whatever its type, and a type that is left to slice 6 says
-// nothing about it. The forms that are permitted wait for slice 6 with no diagnostic.
+// What is no constant form is none whatever its type, and the type says nothing about it. The forms
+// that are permitted give no diagnostic.
 TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
     constexpr std::string_view kOpen{"struct Box<T> { value: T }\n"
                                      "const b: Box<usize> = Box { value: 3 }\n"
                                      "enum C<T> { one(T), none }\n"
                                      "struct S { n: usize }\n"
-                                     "fn id<T>(x: T) -> T { return x }\n"
+                                     "fn id<T>(take x: T) -> T { return x }\n"
                                      "fn helper() -> usize { return 1 }\n"};
     const auto check = [kOpen](std::string_view text, const std::vector<std::string>& codes) {
         SCOPED_TRACE(text);
@@ -1201,10 +1209,10 @@ TEST(AnalysisConstants, AFormThatIsNoConstantIsOneWhateverItsType) {
              "fn f() { const n = id(b.value) }",
              "struct D { n: usize = id(b.value) }\nconst d: D = D { }\nconst m = d.n",
              "struct D { n: usize = b.value + helper() }\nconst d: D = D { }\nconst m = d.n",
-             "fn f<T>(x: T) { const n = T.new() }",
          }) {
         check(text, {"NX0701"});
     }
+    check("fn f<T>(x: T) { const n = T.new() }", {"NX0301"});
     for (const std::string_view text : {
              "const n = b.value",
              "const n = (b.value) + 1",

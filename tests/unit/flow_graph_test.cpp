@@ -164,7 +164,7 @@ TEST(FlowGraph, NoFactsForFloatsBoolsOrNonComparisons) {
     }
 }
 
-// A fact orders two integers. Where one operand is a type parameter or is handed off, the order of
+// A fact orders two integers. Where one operand is a type parameter or is handed_off, the order of
 // the pair is not known, whichever side it stands on.
 TEST(FlowGraph, NoFactUnlessBothOperandsAreIntegers) {
     const BlockId head{.index = 0};
