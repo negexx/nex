@@ -7,27 +7,62 @@
     {
       "id": "s8-move",
       "text": "A value is used only while available on every path (NX0203)",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T18:25:03.630Z",
+        "run": "17608422-799c-4b31-bb33-0052010fa968",
+        "commit": "cf3bcbf2850507dfd1707a3e819275cf19db0012",
+        "exit": 0
+      }
     },
     {
       "id": "s8-own",
       "text": "No move of what is not owned, no partial move (NX0210, NX0211)",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipPlaces\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipPlaces\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T18:25:01.922Z",
+        "run": "cc0b2f9d-eac3-46ba-ab23-7caadb54ea08",
+        "commit": "cf3bcbf2850507dfd1707a3e819275cf19db0012",
+        "exit": 0
+      }
     },
     {
       "id": "corpus",
       "text": "12 cases reported, 25 pending exact, pass cases clean",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T18:25:08.975Z",
+        "run": "8321ea3e-7d89-4e57-b258-c20d786526a2",
+        "commit": "cf3bcbf2850507dfd1707a3e819275cf19db0012",
+        "exit": 0
+      }
     },
     {
       "id": "graphs",
       "text": "Accepted graphs verify in resolved mode, never status 70",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Flow|AnalysisGenericBodies)\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Flow|AnalysisGenericBodies)\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T18:25:11.897Z",
+        "run": "b276110c-9695-49fa-a0c2-f3ce144518f4",
+        "commit": "cf3bcbf2850507dfd1707a3e819275cf19db0012",
+        "exit": 0
+      }
     },
     {
       "id": "scale",
       "text": "Move scaling tests stay within their bounds",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T18:25:13.418Z",
+        "run": "ea895826-b8c3-40a6-b593-f9abe0e357a0",
+        "commit": "cf3bcbf2850507dfd1707a3e819275cf19db0012",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -819,6 +854,71 @@
       "action": "done",
       "key": "gate",
       "note": "worktree over f6a8cab; build+format-check+whole-tree tidy+ctest -j6 passed (WrapperPassesAPathWithSpaces excluded, owner-approved) on clang-cl-release; no new NOLINT"
+    },
+    {
+      "action": "verify",
+      "key": "s8-move",
+      "at": "2026-12-22T18:20:46.124Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "s8-own",
+      "at": "2026-12-22T18:20:46.818Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "corpus",
+      "at": "2026-12-22T18:20:52.240Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "graphs",
+      "at": "2026-12-22T18:20:55.160Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "scale",
+      "at": "2026-12-22T18:20:56.930Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "s8-own",
+      "at": "2026-12-22T18:25:01.922Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "s8-move",
+      "at": "2026-12-22T18:25:03.630Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "corpus",
+      "at": "2026-12-22T18:25:08.975Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "graphs",
+      "at": "2026-12-22T18:25:11.897Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "scale",
+      "at": "2026-12-22T18:25:13.418Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-22T18:25:13.740Z",
+      "action": "review",
+      "note": "Branch review by ultraflow:branch-reviewer (opus) of f6a8cab..cf1062c: PASS, no blocker or major; minor document findings fixed afterwards in a docs-only commit that the reviewer did not see, then retested (ctest 2504/2504, one excluded) and criteria reverified. Checks: clang-cl-release build, format-check, whole-tree tidy, ctest. Not run: MSVC, GCC, Debug. Rollback: remove the ownership::check call and relist the cases as pending; revert the spread rule separately."
     }
   ],
   "challengeRequired": true,
@@ -829,5 +929,9 @@
       "note": "Project owner, 22 December 2026, in chat: 'Yes, Copy only' - a spread is allowed only when the elements are Copy. Not yet implemented; where it lands is not decided."
     }
   ],
-  "approved": "Project owner, 22 December 2026, in chat: answered 'Yes, both' to 'May I commit, and drop the known-failing test from the last task's check?' (NexFrontendMeasure.WrapperPassesAPathWithSpaces, failing before this change). Plan as approved before; MSVC and GCC runs are not covered."
+  "approved": "Project owner, 22 December 2026, in chat: answered 'Yes, both' to 'May I commit, and drop the known-failing test from the last task's check?' (NexFrontendMeasure.WrapperPassesAPathWithSpaces, failing before this change). Plan as approved before; MSVC and GCC runs are not covered.",
+  "branchReview": "PASS (clang-cl-release evidence); document findings fixed after review",
+  "counterexamples": "About 135 probe programs (loops, branches, ?, catch, match, generics, calls, construction, limits): no two owners, use after move or wrong rejection outside documented gaps; one wrong report line in loops, fixed with tests. Branch reviewer traced generics, spreads, catch, loop rule, limits, by reading.",
+  "reviewedCommit": "cf3bcbf2850507dfd1707a3e819275cf19db0012",
+  "review": "Branch review by ultraflow:branch-reviewer (opus) of f6a8cab..cf1062c: PASS, no blocker or major; minor document findings fixed afterwards in a docs-only commit that the reviewer did not see, then retested (ctest 2504/2504, one excluded) and criteria reverified. Checks: clang-cl-release build, format-check, whole-tree tidy, ctest. Not run: MSVC, GCC, Debug. Rollback: remove the ownership::check call and relist the cases as pending; revert the spread rule separately."
 }
