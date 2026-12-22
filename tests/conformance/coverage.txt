@@ -48,6 +48,7 @@ rule.duplicate-function A second function with the name of an earlier one is rej
 rule.duplicate-import A second import that binds an existing name is rejected
 rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
 rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations
+rule.edit-method-on-view An edit method of an impl on a view type holds a view and is rejected
 rule.edit-param-holds-view An edit parameter cannot hold a view
 rule.error-type-across-modules records.DecodeError and an imported DecodeError are the same error type
 rule.error-type-mismatch-across-modules ? with an error type of another module that is not identical is rejected
@@ -107,6 +108,7 @@ rule.result-member A member of a Result is rejected
 rule.return-forms A path with no value in a function that needs one is rejected
 rule.self-containment A struct that holds itself by value is rejected
 rule.shadowing An inner block may shadow an outer name
+rule.shared-view-not-mutable Nothing is changed through a str or a View, so a part of one cannot be passed for edit
 rule.spread-copy-elements A spread takes only elements that are Copy
 rule.static-data A view of static data can be returned on any path
 rule.struct-literals A struct literal must name every field that has no default
@@ -128,6 +130,8 @@ rule.viewmut-edit-origin A ViewMut result needs an edit origin
 rule.viewmut-edit-parameter-passed-on An edit ViewMut parameter may be passed on for an edit parameter
 rule.viewmut-exclusive A live ViewMut blocks a read use of its owner
 rule.viewmut-no-eligible-parameter A ViewMut result with no eligible parameter is rejected at the header
+rule.viewmut-part-as-edit-argument A part of a ViewMut may be passed for an edit parameter
+rule.viewmut-part-bound A part of a ViewMut cannot be bound to a name
 rule.viewmut-read-parameter-passed-on A read ViewMut parameter cannot be passed on for an edit parameter
 rule.viewmut-read-parameter-write A read ViewMut parameter cannot be written through
 rule.viewmut-reborrow A ViewMut passed for an edit parameter is a reborrow

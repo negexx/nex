@@ -1,0 +1,347 @@
+{
+  "schema": 1,
+  "id": "slice-8-loans",
+  "title": "Slice 8 part 2b: loans and conflicts in one function",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "conflicts",
+      "text": "Conflicts inside a statement (NX0204, NX0203) and under live views (NX0201, NX0209)",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\""
+    },
+    {
+      "id": "lifetime",
+      "text": "Local NX0202",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\""
+    },
+    {
+      "id": "count",
+      "text": "Conservative rejections counted by cause",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipCorpus\""
+    },
+    {
+      "id": "scaling",
+      "text": "Solver stays within the planned bounds",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\""
+    },
+    {
+      "id": "corpus",
+      "text": "Only the three part 3 cases stay pending, pass cases clean",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s6",
+      "title": "Move shared walk code out of moves.cpp",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^Ownership\"",
+      "after": [],
+      "covers": [
+        "conflicts"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/walk.hpp",
+        "compiler/analysis/ownership/walk.cpp",
+        "compiler/analysis/ownership/moves.cpp",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "s7",
+      "title": "Roots and conflicts inside a statement",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "conflicts",
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/roots.hpp",
+        "compiler/analysis/ownership/roots.cpp",
+        "compiler/analysis/ownership/loans.hpp",
+        "compiler/analysis/ownership/loans.cpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "compiler/analysis/ownership/moves.hpp",
+        "compiler/analysis/codes.hpp",
+        "compiler/analysis/CMakeLists.txt",
+        "tests/unit/ownership_loans_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "tests/e2e/corpus_pending.cmake"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "extreme",
+      "failureCost": "high"
+    },
+    {
+      "id": "s8",
+      "title": "Live views: NX0201 and NX0209",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "s7"
+      ],
+      "covers": [
+        "conflicts",
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/holders.hpp",
+        "compiler/analysis/ownership/holders.cpp",
+        "compiler/analysis/ownership/loans.hpp",
+        "compiler/analysis/ownership/loans.cpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "compiler/analysis/codes.hpp",
+        "compiler/analysis/CMakeLists.txt",
+        "tests/unit/ownership_loans_test.cpp",
+        "tests/e2e/corpus_pending.cmake"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "extreme",
+      "failureCost": "high"
+    },
+    {
+      "id": "s9",
+      "title": "Local NX0202",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "s8"
+      ],
+      "covers": [
+        "lifetime",
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/loans.cpp",
+        "compiler/analysis/ownership/holders.hpp",
+        "compiler/analysis/ownership/holders.cpp",
+        "compiler/analysis/codes.hpp",
+        "tests/unit/ownership_loans_test.cpp",
+        "tests/e2e/corpus_pending.cmake"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s10",
+      "title": "Counter of conservative rejections",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(OwnershipCorpus|Corpus\\.|CorpusChecker|RecoveryFuzzInputs|nex_corpus)\"",
+      "after": [
+        "s9"
+      ],
+      "covers": [
+        "count"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_corpus_test.cpp",
+        "tests/conformance/fail/exchange_disjoint_fields.nex",
+        "compiler/analysis/ownership/ownership.hpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "compiler/analysis/ownership/loans.cpp",
+        "tests/unit/CMakeLists.txt",
+        "tests/unit/corpus_parse_test.cpp",
+        "tests/unit/recovery_fuzz_test.cpp",
+        "tests/e2e/CMakeLists.txt",
+        "tests/e2e/run_corpus_case.cmake",
+        "tests/conformance/coverage.txt",
+        "tests/conformance/README.md",
+        "docs/contracts/conformance-corpus.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "s11",
+      "title": "2b corpus, documents and ADR 0020",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -LE slow && ctest --preset clang-cl-release -j 6 -R \"^RecoveryFuzzInputs\"",
+      "after": [
+        "s10"
+      ],
+      "covers": [
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0020-loan-checking.md",
+        "tests/conformance/fail/index_replaces_base.nex",
+        "tests/conformance/fail/spread_source_edited.nex",
+        "tests/conformance/fail/index_edits_viewed_owner.nex",
+        "tests/conformance/pass/index_reads_own_length.nex",
+        "tests/conformance/pass/view_rebound_before_edit.nex",
+        "tests/e2e/CMakeLists.txt",
+        "tests/unit/corpus_parse_test.cpp",
+        "tests/unit/recovery_fuzz_test.cpp",
+        "tests/conformance/coverage.txt",
+        "tests/conformance/README.md",
+        "docs/contracts/conformance-corpus.md",
+        "docs/contracts/diagnostic-codes.md",
+        "docs/language/reference.md",
+        "docs/language/features.md",
+        "docs/language/README.md",
+        "docs/architecture.md",
+        "docs/backlog.md",
+        "docs/changes/slice-8-ownership.md",
+        "docs/plans/memory-safety.md",
+        "docs/roadmap.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "s12",
+      "title": "Scaling tests and 2b gate",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6",
+      "after": [
+        "s11"
+      ],
+      "covers": [
+        "scaling"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_scaling_test.cpp",
+        "docs/changes/slice-8-ownership.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-22T19:00:49.048Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-22T19:00:49.048Z",
+      "action": "criterion",
+      "key": "conflicts"
+    },
+    {
+      "at": "2026-12-22T19:00:49.048Z",
+      "action": "criterion",
+      "key": "lifetime"
+    },
+    {
+      "at": "2026-12-22T19:00:49.048Z",
+      "action": "criterion",
+      "key": "count"
+    },
+    {
+      "at": "2026-12-22T19:00:49.048Z",
+      "action": "criterion",
+      "key": "scaling"
+    },
+    {
+      "at": "2026-12-22T19:00:49.049Z",
+      "action": "criterion",
+      "key": "corpus"
+    },
+    {
+      "at": "2026-12-22T19:00:49.049Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-22T19:00:49.050Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-22T19:00:49.050Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-22T19:00:49.051Z",
+      "action": "task",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-22T19:00:49.052Z",
+      "action": "task",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-22T19:00:49.052Z",
+      "action": "task",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-22T19:00:49.053Z",
+      "action": "task",
+      "key": "s12"
+    },
+    {
+      "at": "2026-12-22T19:09:12.543Z",
+      "action": "scope",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-22T19:09:12.649Z",
+      "action": "scope",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-22T19:09:12.759Z",
+      "action": "scope",
+      "key": "s10",
+      "note": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(OwnershipCorpus|Corpus\\.|CorpusChecker|RecoveryFuzzInputs|nex_corpus)\""
+    },
+    {
+      "at": "2026-12-22T19:09:12.856Z",
+      "action": "scope",
+      "key": "s11",
+      "note": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -LE slow && ctest --preset clang-cl-release -j 6 -R \"^RecoveryFuzzInputs\""
+    },
+    {
+      "at": "2026-12-22T19:10:51.666Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: 'Approve and start 2a' - approved docs/plans/slice-8-loans.md with its readings."
+    }
+  ],
+  "challengeRequired": true,
+  "requires": [
+    "slice-8-places"
+  ],
+  "approved": "Project owner, 22 December 2026, in chat: 'Approve and start 2a' - approved docs/plans/slice-8-loans.md with its readings."
+}

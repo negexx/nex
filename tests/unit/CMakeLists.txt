@@ -55,6 +55,8 @@ endfunction()
 # The declarations and the exact integers of the checker (slice 5, task 3).
 nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
 nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
+# Views in declarations and written types (slice 8, part 2).
+nex_add_analysis_test(analysis_view_headers_test analysis_view_headers_test.cpp)
 # Operators, conversions, conditions and for ranges (slice 5, task 5).
 nex_add_analysis_test(analysis_operators_test analysis_operators_test.cpp)
 # Structs, enums, members and the deferred lookups (slice 5, task 6).
@@ -122,6 +124,8 @@ target_link_libraries(flow_closure_test PRIVATE nex_cli nex_syntax_test_support)
 nex_add_analysis_test(ownership_moves_test ownership_moves_test.cpp)
 # What may not be moved: a part of a value, and what is only lent (slice 8, step 6).
 nex_add_analysis_test(ownership_places_test ownership_places_test.cpp)
+# What may be assigned, edited or viewed by a ViewMut (slice 8, part 2, step 3).
+nex_add_analysis_test(ownership_mutability_test ownership_mutability_test.cpp)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for

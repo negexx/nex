@@ -56,6 +56,11 @@ struct DeclaredTypes {
     // The structs and enums that hold a view in a field or payload, or hold a type that does, with
     // what their type arguments hold left out (slice 6 spec, Type constraints).
     std::set<names::SymbolId> view_holders;
+    // The structs and enums that contain borrowable storage (reference, Borrowable storage): a
+    // view, a str, an array, a Buffer or a String in a field or payload, directly or through
+    // Option, Result, a struct or enum, or a type argument that is held by value. A bare T holds
+    // none.
+    std::set<names::SymbolId> borrowable_holders;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14

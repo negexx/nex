@@ -1,0 +1,469 @@
+{
+  "schema": 1,
+  "id": "slice-8-places",
+  "title": "Slice 8 part 2a: declarations and mutable places",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "headers",
+      "text": "View-holding types (NX0208) and the ViewMut header rule (NX0206)",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Analysis\""
+    },
+    {
+      "id": "places",
+      "text": "Edit access needs a mutable place (NX0207), NX0208 in bodies",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\""
+    },
+    {
+      "id": "corpus",
+      "text": "8 pending cases reported, the rest exact, pass cases clean",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s1",
+      "title": "View facts through fields, payloads and type arguments",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Flow|Analysis)\" -LE slow",
+      "after": [],
+      "covers": [
+        "headers"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/codes.hpp",
+        "compiler/analysis/declarations.hpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/constraints.cpp",
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/context.cpp",
+        "compiler/analysis/flow/modes.hpp",
+        "compiler/analysis/flow/modes.cpp",
+        "tests/unit/flow_builder_test.cpp",
+        "tests/unit/analysis_declarations_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "1d47957a-7baa-42a1-afb8-e00674ecd445",
+      "evidence": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Flow|Analysis) -LE slow 649/649; ultraflow:reviewer pass, no findings. Added analysis.hpp and context.cpp to the file list (owner approved)."
+    },
+    {
+      "id": "s2",
+      "title": "Header NX0208 and NX0206, written local types",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Analysis|Flow|Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "headers",
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/view_headers.hpp",
+        "compiler/analysis/view_headers.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/analyze.cpp",
+        "tests/unit/analysis_view_headers_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "tests/unit/analysis_arrays_test.cpp",
+        "tests/unit/analysis_results_test.cpp",
+        "tests/unit/flow_builder_test.cpp",
+        "tests/unit/analysis_constraints_test.cpp",
+        "tests/unit/analysis_constants_test.cpp",
+        "tests/unit/analysis_declarations_test.cpp",
+        "tests/unit/analysis_match_test.cpp",
+        "tests/unit/analysis_aggregates_test.cpp",
+        "tests/e2e/corpus_pending.cmake"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "35e9e36c-7234-42db-843a-5352003f5b17",
+      "evidence": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Analysis|Flow|Ownership|nex_corpus) -LE slow 847/847; ultraflow:reviewer found a double report and a weakened fixture, both fixed, recheck pass."
+    },
+    {
+      "id": "s3",
+      "title": "NX0207 mutable places and one diagnostic limit",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "s2"
+      ],
+      "covers": [
+        "places",
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/mutability.hpp",
+        "compiler/analysis/ownership/mutability.cpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "tests/unit/ownership_mutability_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "tests/unit/ownership_moves_test.cpp",
+        "tests/unit/ownership_places_test.cpp",
+        "tests/e2e/corpus_pending.cmake"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b2747515-6c6c-4559-89d5-c68be1231819",
+      "evidence": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 199/199; ultraflow:reviewer found a rejected valid match program and a merge cost defect, both fixed, recheck pass."
+    },
+    {
+      "id": "s4",
+      "title": "NX0208 in bodies",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "s3"
+      ],
+      "covers": [
+        "places"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/places.hpp",
+        "compiler/analysis/ownership/places.cpp",
+        "compiler/analysis/ownership/moves.hpp",
+        "compiler/analysis/ownership/moves.cpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/declarations.cpp",
+        "tests/unit/ownership_places_test.cpp",
+        "tests/unit/ownership_moves_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "7ef6974a-0d48-490c-9bea-1a4cabd014fe",
+      "evidence": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 209/209; ultraflow:reviewer pass, one style minor fixed."
+    },
+    {
+      "id": "s5",
+      "title": "2a corpus, documents and gate",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -E WrapperPassesAPathWithSpaces",
+      "after": [
+        "s4"
+      ],
+      "covers": [
+        "corpus"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/conformance/fail/fill_part_of_str.nex",
+        "tests/conformance/fail/viewmut_part_bound.nex",
+        "tests/conformance/fail/edit_method_on_view.nex",
+        "tests/conformance/pass/viewmut_part_as_edit_argument.nex",
+        "tests/e2e/CMakeLists.txt",
+        "tests/e2e/run_corpus_case.cmake",
+        "tests/unit/corpus_parse_test.cpp",
+        "tests/unit/recovery_fuzz_test.cpp",
+        "tests/unit/lexer_recovery_test.cpp",
+        "tests/conformance/coverage.txt",
+        "tests/conformance/README.md",
+        "docs/contracts/conformance-corpus.md",
+        "docs/contracts/diagnostic-codes.md",
+        "docs/language/reference.md",
+        "docs/language/features.md",
+        "docs/language/README.md",
+        "docs/architecture.md",
+        "docs/backlog.md",
+        "docs/changes/slice-8-ownership.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "9503fe73-a3de-4621-99d9-9c6a2c4a4ebf",
+      "evidence": "uncommitted over 24a18c4; build+format-check clean, ctest 2557/2557 with WrapperPassesAPathWithSpaces left out (owner), clang-tidy clean; ultraflow:branch-reviewer findings M1, M2, M4 fixed and rechecked."
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-22T19:00:48.892Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-22T19:00:48.893Z",
+      "action": "criterion",
+      "key": "headers"
+    },
+    {
+      "at": "2026-12-22T19:00:48.893Z",
+      "action": "criterion",
+      "key": "places"
+    },
+    {
+      "at": "2026-12-22T19:00:48.893Z",
+      "action": "criterion",
+      "key": "corpus"
+    },
+    {
+      "at": "2026-12-22T19:00:48.894Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-22T19:00:48.894Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-22T19:00:48.894Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-22T19:00:48.894Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-22T19:00:48.895Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-22T19:00:49.141Z",
+      "action": "decision",
+      "key": "owner-rulings",
+      "note": "Project owner, 22 December 2026, in chat: 'Accept all six and ADR 18' - ADR 0019 (split into 2a/2b and five language rulings) and ADR 0018.",
+      "status": "accepted"
+    },
+    {
+      "at": "2026-12-22T19:09:12.433Z",
+      "action": "scope",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-22T19:10:25.090Z",
+      "action": "scope",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-22T19:10:51.581Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: 'Approve and start 2a' - approved docs/plans/slice-8-loans.md with its readings."
+    },
+    {
+      "at": "2026-12-22T19:15:26.390Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-22T19:20:38.907Z",
+      "action": "block",
+      "key": "s1",
+      "note": "File list omitted analysis.hpp and context.cpp, needed to expose the holder set to Modes"
+    },
+    {
+      "at": "2026-12-22T19:20:39.002Z",
+      "action": "scope",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-22T19:31:36.303Z",
+      "action": "decision",
+      "key": "file-lists",
+      "note": "Project owner, 22 December 2026, in chat: 'Approve, fix lists freely' - the coordinator may add files a step needs and re-record approval; design, rule, check or step changes still go to the owner. Added files are reported.",
+      "status": "accepted"
+    },
+    {
+      "at": "2026-12-22T19:31:36.389Z",
+      "action": "approve",
+      "note": "Project owner, 22 December 2026, in chat: 'Approve, fix lists freely' - plan re-approved with analysis.hpp and context.cpp added to s1."
+    },
+    {
+      "at": "2026-12-22T19:31:36.592Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T19:35:26.673Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T19:36:33.325Z",
+      "action": "done",
+      "key": "s1",
+      "note": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Flow|Analysis) -LE slow 649/649; ultraflow:reviewer pass, no findings. Added analysis.hpp and context.cpp to the file list (owner approved)."
+    },
+    {
+      "at": "2026-12-22T19:36:33.444Z",
+      "action": "start",
+      "key": "s2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T19:46:42.558Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T19:50:56.224Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T19:51:27.300Z",
+      "action": "done",
+      "key": "s2",
+      "note": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Analysis|Flow|Ownership|nex_corpus) -LE slow 847/847; ultraflow:reviewer found a double report and a weakened fixture, both fixed, recheck pass."
+    },
+    {
+      "at": "2026-12-22T19:51:27.435Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T20:02:29.982Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T20:08:02.729Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T20:08:38.669Z",
+      "action": "done",
+      "key": "s3",
+      "note": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 199/199; ultraflow:reviewer found a rejected valid match program and a merge cost defect, both fixed, recheck pass."
+    },
+    {
+      "at": "2026-12-22T20:08:38.789Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T20:16:28.582Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T20:20:01.249Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T20:20:01.371Z",
+      "action": "done",
+      "key": "s4",
+      "note": "uncommitted over 24a18c4; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 209/209; ultraflow:reviewer pass, one style minor fixed."
+    },
+    {
+      "at": "2026-12-22T20:20:01.503Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-22T20:27:51.374Z",
+      "action": "block",
+      "key": "s5",
+      "note": "File list omitted tests/unit/lexer_recovery_test.cpp, which counts the pass corpus"
+    },
+    {
+      "at": "2026-12-22T20:27:51.467Z",
+      "action": "scope",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-22T20:27:51.559Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing permission of 22 December 2026 ('Approve, fix lists freely'): added tests/unit/lexer_recovery_test.cpp (and run_corpus_case.cmake comment) to s5's file list; no design, check or step change."
+    },
+    {
+      "at": "2026-12-22T20:27:51.775Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-22T22:58:23.773Z",
+      "action": "block",
+      "key": "s5",
+      "note": "Recorded check runs a test that fails before this change (PowerShell execution policy)"
+    },
+    {
+      "at": "2026-12-22T22:58:44.036Z",
+      "action": "scope",
+      "key": "s5",
+      "note": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -E WrapperPassesAPathWithSpaces"
+    },
+    {
+      "at": "2026-12-22T22:58:44.137Z",
+      "action": "approve",
+      "note": "Owner, 22 December 2026, answering 'Change S5's check to skip the known test, then commit 2a and open a PR?' with 'Yes, both': s5's check now leaves out NexFrontendMeasure.WrapperPassesAPathWithSpaces, which fails before this change."
+    },
+    {
+      "at": "2026-12-22T22:58:44.372Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T22:59:43.260Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T22:59:51.238Z",
+      "action": "done",
+      "key": "s5",
+      "note": "uncommitted over 24a18c4; build+format-check clean, ctest 2557/2557 with WrapperPassesAPathWithSpaces left out (owner), clang-tidy clean; ultraflow:branch-reviewer findings M1, M2, M4 fixed and rechecked."
+    }
+  ],
+  "challengeRequired": true,
+  "decisions": [
+    {
+      "id": "owner-rulings",
+      "status": "accepted",
+      "note": "Project owner, 22 December 2026, in chat: 'Accept all six and ADR 18' - ADR 0019 (split into 2a/2b and five language rulings) and ADR 0018."
+    },
+    {
+      "id": "file-lists",
+      "status": "accepted",
+      "note": "Project owner, 22 December 2026, in chat: 'Approve, fix lists freely' - the coordinator may add files a step needs and re-record approval; design, rule, check or step changes still go to the owner. Added files are reported."
+    }
+  ],
+  "approved": "Owner, 22 December 2026, answering 'Change S5's check to skip the known test, then commit 2a and open a PR?' with 'Yes, both': s5's check now leaves out NexFrontendMeasure.WrapperPassesAPathWithSpaces, which fails before this change."
+}

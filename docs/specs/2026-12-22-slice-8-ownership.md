@@ -28,10 +28,13 @@ Rejected: dense block-by-local bit sets (memory is quadratic), and extending the
 
 ## Delivery
 
+The owner split part 2 into 2a and 2b on 22 December 2026 ([ADR 0019](../decisions/0019-loan-rulings.md), [plan](../plans/slice-8-loans.md)). Below, "pull request 2" means both.
+
 | Pull request | Delivers | Corpus cases |
 |---|---|---|
 | 1 | Moves and use after move, partial moves, moves of what is not owned (NX0203 without loans, NX0210, NX0211), across joins, loops and payloads | 12 |
-| 2 | Loans and conflicts in one function (NX0201, NX0204, NX0207, NX0208, NX0209, local NX0202, NX0203 under a loan), the header rule for `ViewMut` results (NX0206) and the counter of conservative rejections | 22 |
+| 2a | Mutable places (NX0207), view-holding types (NX0208) and the header rule for `ViewMut` results (NX0206) | 8 |
+| 2b | Loans and conflicts in one function (NX0201, NX0204, NX0209, local NX0202, NX0203 under a loan) and the counter of conservative rejections | 14 |
 | 3 | Returned origins (NX0205, the rest of NX0206), loans from call results, origins in the module interface, checks across modules | 3 |
 
 Graph and type gaps closed first, in pull request 1 unless noted: a `T` without `Copy` moves instead of printing `transfer?`; a call through a constraint takes its modes from the interface signature; every checked graph passes the verifier in resolved mode; a local records `let` or `var`; `read` and `edit` arguments are told apart; view holding looks into struct fields (pull request 2); `from` is resolved, checked and compared for conformance (pull request 3).

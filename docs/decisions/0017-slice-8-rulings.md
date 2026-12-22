@@ -32,7 +32,7 @@ The [open points of ADR 0015](0015-control-flow-form.md#open-points) and a revie
 
 Whole-owner conflicts stay: no field-precise borrowing.
 
-Slice 8 is delivered in three pull requests: moves and use after move, then loans and conflicts in one function, then returned origins across modules. `nex check` checks ownership only in part until the third merges.
+Slice 8 is delivered in three pull requests: moves and use after move, then loans and conflicts in one function, then returned origins across modules. `nex check` checks ownership only in part until the third merges. [ADR 0019](0019-loan-rulings.md) splits the second into two, so there are four.
 
 ## Clarifications
 

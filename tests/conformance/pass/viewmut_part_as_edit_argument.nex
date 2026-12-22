@@ -1,0 +1,8 @@
+//! expect: ok
+//! covers: rule.viewmut-part-as-edit-argument
+
+fn fill(edit w: ViewMut<u8>) { }
+
+fn f(edit w: ViewMut<u8>) {
+    fill(w[1..])
+}

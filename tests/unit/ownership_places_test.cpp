@@ -1,8 +1,10 @@
 // What may not be moved (NX0210 and NX0211): a part of a value, and what the function does not own
 // (reference, Implicit transfer sites, Partial moves, and Bounds-checked indexing and get; ADR
-// 0017). Each expected code, place and text is written from them by hand.
+// 0017). And what may not hold a view or a view holder in a body (NX0208; reference, View holders
+// stay local; ADR 0019). Each expected code, place and text is written from them by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/flow/modes.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -47,13 +49,18 @@ constexpr std::string_view kHelpers{
     "fn make_pair() -> Pair => make_pair()\n"
     "fn search() -> Search => search()\n"
     "fn two() -> Two => two()\n"
-    "fn attempt() -> Buffer<u8> throws(Failure) { return attempt()? }\n"};
+    "fn attempt() -> Buffer<u8> throws(Failure) { return attempt()? }\n"
+    "struct Parts { head: View<u8> }\n"
+    "fn see(views: View<View<u8>>) { }\n"};
 
 constexpr std::string_view kElement{"an element cannot be moved out of its array or buffer"};
 constexpr std::string_view kField{"a field cannot be moved out of its value"};
 constexpr std::string_view kPattern{"a pattern cannot move out a payload that is not `Copy`"};
 constexpr std::string_view kPayload{
     "a payload cannot be moved out of a value that is only borrowed here"};
+constexpr std::string_view kViewArray{"an array cannot hold views unless it is static data"};
+constexpr std::string_view kHolder{
+    "a view holder is bound only from its struct literal, and is not moved, passed or stored"};
 constexpr std::string_view kBorrowed{"a borrowed value cannot be moved out of its place"};
 
 [[nodiscard]] std::string lent(std::string_view name) {
@@ -78,6 +85,10 @@ struct Found {
 };
 
 using Founds = std::vector<Found>;
+
+[[nodiscard]] Found held(std::int64_t line, std::string_view at, std::string_view message) {
+    return {.line = line, .at = std::string{at}, .code = "NX0208", .message = std::string{message}};
+}
 
 [[nodiscard]] Found partial(std::int64_t line, std::string_view at, std::string_view message) {
     return {.line = line, .at = std::string{at}, .code = "NX0210", .message = std::string{message}};
@@ -407,6 +418,169 @@ TEST(OwnershipPlaces, WhatIsCopiedOrOnlyReadIsNoMove) {
     });
 }
 
+// ----- Arrays of views -----
+
+TEST(OwnershipPlaces, AnArrayOfViewsThatIsNotStaticDataIsRefused) {
+    expect_rejected({
+        {.text = "fn f() {\n    let names = [\"a\", \"b\"]\n}\n",
+         .found = held(2, R"(["a", "b"])", kViewArray)},
+        {.text = "fn f(input: View<u8>) {\n    let list = [input]\n}\n",
+         .found = held(2, "[input]", kViewArray)},
+        {.text = "fn f(v: View<u8>) {\n    see([v])\n}\n", .found = held(2, "[v]", kViewArray)},
+        {.text = "fn f(v: View<u8>) -> usize {\n    return [v][0].len\n}\n",
+         .found = held(2, "[v]", kViewArray)},
+        {.text = "fn f(v: View<u8>) {\n    let p = Parts { head: v }\n    _ = [p]\n}\n",
+         .found = held(3, "[p]", kViewArray)},
+    });
+}
+
+TEST(OwnershipPlaces, AnArrayOfViewsThatIsStaticDataOrOfNoViewIsAccepted) {
+    expect_clean({
+        "fn f() -> usize {\n    let names: View<str> = [\"a\", \"b\"]\n    return names.len\n}\n",
+        "fn f(n: u8) -> usize {\n    let bytes = [n, 2]\n    return bytes.len\n}\n",
+    });
+}
+
+// ----- View holders -----
+
+TEST(OwnershipPlaces, AViewHolderIsNotStoredInAnotherValue) {
+    expect_rejected({
+        {.text = "fn f(v: View<u8>) {\n    _ = Option.some(Parts { head: v })\n}\n",
+         .found = held(2, "Parts { head: v }", kHolder)},
+        {.text = "fn f(v: View<u8>) {\n    let o: Option<Parts> = .some(Parts { head: v })\n}\n",
+         .found = held(2, "Parts { head: v }", kHolder)},
+        {.text = "fn f(v: View<u8>) {\n    let list = [Parts { head: v }]\n}\n",
+         .found = held(2, "[Parts { head: v }]", kViewArray)},
+    });
+    // An Option of a holder with no holder in it.
+    expect_clean({"fn f() {\n    let o: Option<Parts> = .none\n}\n"});
+}
+
+TEST(OwnershipPlaces, AViewHolderIsNotAssignedMovedOrPassed) {
+    expect_rejected({
+        {.text = "fn f(v: View<u8>) {\n    var p = Parts { head: v }\n"
+                 "    p = Parts { head: v }\n}\n",
+         .found = held(3, "p = Parts { head: v }", kHolder)},
+        {.text = "fn f(v: View<u8>) {\n    let p = Parts { head: v }\n"
+                 "    var r = Parts { head: v }\n    r = p\n}\n",
+         .found = held(4, "r = p", kHolder)},
+        {.text = "fn f(v: View<u8>) {\n    let p = Parts { head: v }\n    let q = p\n}\n",
+         .found = held(3, "p", kHolder)},
+    });
+}
+
+// A graph that passes a made struct of the type to a call is refused for it.
+void expect_argument_refused(const analysis_fixture::Typed& typed, flow::detail::Modes& modes,
+                             nex::analysis::TypeRef type, flow::ArgumentMode mode) {
+    Draft draft;
+    const flow::TempId made = draft.add_temp(type, true);
+    const flow::BlockId entry = draft.add_block();
+    draft.emit(entry, flow::Aggregate{.result = made,
+                                      .kind = flow::AggregateKind::structure,
+                                      .name = {},
+                                      .parts = {}});
+    draft.emit(entry, flow::CallInstr{.callee = {.kind = flow::CalleeKind::builtin_function,
+                                                 .owner = {},
+                                                 .name = "keep"},
+                                      .arguments = {{.value = made, .mode = mode}}});
+    draft.end(entry, flow::ReturnTerminator{});
+    const ownership::detail::Findings findings = ownership::detail::check_moves(
+        draft.graph(), typed.checked.resolution, nex::kDefaultMaxDiagnostics,
+        ownership::detail::ViewTypes{typed.analysis.types, modes});
+    ASSERT_EQ(findings.kept.size(), 1U);
+    EXPECT_EQ(findings.kept.front().code.text(), "NX0208");
+    EXPECT_EQ(findings.kept.front().message, kHolder);
+}
+
+// No source reaches this: a parameter that holds a view is refused at its header, `print` takes no
+// struct and no type argument holds a view.
+TEST(OwnershipPlaces, AViewHolderIsNotAnArgument) {
+    const analysis_fixture::Typed typed = analysis_fixture::type_check(
+        {{.path = "main", .text = "struct Parts { head: View<u8> }\n"}});
+    ASSERT_EQ(typed.analysis.view_holders.size(), 1U);
+    const std::optional<nex::analysis::TypeRef> parts =
+        typed.analysis.declared[typed.analysis.view_holders.begin()->index];
+    ASSERT_TRUE(parts.has_value());
+    flow::detail::Modes modes{typed.checked.map, typed.checked.package, typed.checked.resolution,
+                              typed.analysis};
+    for (const flow::ArgumentMode mode : {flow::ArgumentMode::read, flow::ArgumentMode::take}) {
+        expect_argument_refused(typed, modes, *parts, mode);
+    }
+}
+
+TEST(OwnershipPlaces, AViewHolderIsBoundOnlyFromItsStructLiteral) {
+    expect_rejected({
+        {.text = "fn f(v: View<u8>, s: Search) {\n    let p = match s {\n"
+                 "        .none => Parts { head: v }\n        _ => Parts { head: v }\n"
+                 "    }\n}\n",
+         .found = held(2,
+                       "match s {\n        .none => Parts { head: v }\n"
+                       "        _ => Parts { head: v }\n    }",
+                       kHolder)},
+        {.text = "fn f(v: View<u8>) {\n"
+                 "    let r: Result<Parts, Failure> = .err(.unknown)\n"
+                 "    let p = r catch Parts { head: v }\n}\n",
+         .found = held(3, "r catch Parts { head: v }", kHolder)},
+        {.text = "fn f(v: View<u8>, s: Search) -> usize {\n    let p = Parts { head: v }\n"
+                 "    return (match s {\n        .none => p\n"
+                 "        _ => Parts { head: v }\n    }).head.len\n}\n",
+         .found = held(4, "p", kHolder)},
+    });
+    // A pattern reaches a holder only as a payload, which it does not move out: that comes first.
+    expect_rejected({
+        {.text = "fn f() {\n    let o: Option<Parts> = .none\n    match o {\n"
+                 "        .some(q) => { }\n        .none => { }\n    }\n}\n",
+         .found = partial(4, "q", kPattern)},
+    });
+}
+
+TEST(OwnershipPlaces, AViewHolderIsReadAndDiscardedInPlace) {
+    expect_clean({
+        "fn f(v: View<u8>) -> usize {\n    let p = Parts { head: v }\n    _ = p\n"
+        "    return p.head.len\n}\n",
+        "fn f(v: View<u8>) -> usize {\n    return Parts { head: v }.head.len\n}\n",
+        "fn f(v: View<u8>) -> usize {\n    let head = Parts { head: v }.head\n"
+        "    _ = Parts { head: v }\n    return head.len\n}\n",
+        "fn f(v: View<u8>, s: Search) -> usize {\n    return (match s {\n"
+        "        .none => Parts { head: v }\n        _ => Parts { head: v }\n"
+        "    }).head.len\n}\n",
+    });
+}
+
+TEST(OwnershipPlaces, ARefusedUseOfAViewHolderMovesNothing) {
+    EXPECT_EQ(found_in(R"(fn f(v: View<u8>) -> usize {
+    let p = Parts { head: v }
+    let q = p
+    let r = p
+    return p.head.len
+})"),
+              (Founds{held(3, "p", kHolder), held(4, "p", kHolder)}));
+}
+
+TEST(OwnershipPlaces, AViewHolderInCodeThatIsNotReachedIsSilent) {
+    expect_clean({"fn f(v: View<u8>) {\n    return\n    let p = Parts { head: v }\n"
+                  "    let q = p\n    let list = [v]\n}\n"});
+}
+
+// An assignment to a `let` is also refused as no mutable place, which this comes before. The limit
+// is reached before the assignment, which counts once all the same.
+TEST(OwnershipPlaces, AHeldViewComesBeforeWhatIsNotMutableAndCountsOnce) {
+    constexpr std::string_view kProgram{R"(fn f(v: View<u8>, pair: Pair) {
+    let p = Parts { head: v }
+    keep(pair.first)
+    keep(pair.second)
+    p = Parts { head: v }
+})"};
+    const Founds all{partial(3, "pair.first", kField), partial(4, "pair.second", kField),
+                     held(5, "p = Parts { head: v }", kHolder)};
+    EXPECT_EQ(found_in(kProgram), all);
+    EXPECT_EQ(found_in(kProgram, 1), (Founds{all[0],
+                                             {.line = 4,
+                                              .at = "pair.second",
+                                              .code = "NX0105",
+                                              .message = "2 further errors were not reported"}}));
+}
+
 // ----- With what is used after it was moved -----
 
 TEST(OwnershipPlaces, ARejectedMoveMovesNothing) {
@@ -458,6 +632,88 @@ TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
     EXPECT_EQ(
         found_in(kProgram, 2),
         (Founds{all[0], all[1], note(5, "pair.second", "2 further errors were not reported")}));
+}
+
+// ----- With what is not mutable -----
+
+[[nodiscard]] Found immutable(std::int64_t line, std::string_view at, std::string_view name) {
+    return {.line = line,
+            .at = std::string{at},
+            .code = "NX0207",
+            .message = std::format("`{}` is not a `var` binding, so it cannot be changed", name)};
+}
+
+[[nodiscard]] Found left_out(std::int64_t line, std::string_view at) {
+    return {.line = line,
+            .at = std::string{at},
+            .code = "NX0105",
+            .message = "1 further error was not reported"};
+}
+
+TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
+    constexpr std::string_view kMoveFirst{R"(fn f(take a: Buffer<u8>) {
+    let n: usize = 0
+    keep(a)
+    keep(a)
+    n = 1
+})"};
+    const Founds move_first{used(4, "a", "a"), immutable(5, "n = 1", "n")};
+    EXPECT_EQ(found_in(kMoveFirst), move_first);
+    EXPECT_EQ(found_in(kMoveFirst, 1), (Founds{move_first[0], left_out(5, "n = 1")}));
+
+    constexpr std::string_view kMoveLast{R"(fn f(take a: Buffer<u8>) {
+    let n: usize = 0
+    n = 1
+    keep(a)
+    keep(a)
+})"};
+    EXPECT_EQ(found_in(kMoveLast, 1), (Founds{immutable(3, "n = 1", "n"), left_out(5, "a")}));
+}
+
+// One access has one diagnostic: what is not mutable comes before a use of what was moved.
+TEST(OwnershipPlaces, AnAccessThatBothRefuseIsReportedAsNotMutable) {
+    constexpr std::string_view kOne{R"(fn reset(edit b: Buffer<u8>) { }
+fn f(take b: Buffer<u8>) {
+    let a = b
+    keep(a)
+    reset(a)
+})"};
+    EXPECT_EQ(found_in(kOne), (Founds{immutable(5, "a", "a")}));
+    // The dropped one is not counted, whether or not the limit has room for it.
+    constexpr std::string_view kPast{R"(fn reset(edit b: Buffer<u8>) { }
+fn f(take b: Buffer<u8>) {
+    let n: usize = 0
+    n = 1
+    let a = b
+    keep(a)
+    reset(a)
+})"};
+    EXPECT_EQ(found_in(kPast, 1), (Founds{immutable(4, "n = 1", "n"), left_out(7, "a")}));
+    EXPECT_EQ(found_in(kPast), (Founds{immutable(4, "n = 1", "n"), immutable(7, "a", "a")}));
+}
+
+// With an access that is not mutable too, a value past the limit counts once, as its reports are
+// not worked out.
+TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
+    constexpr std::string_view kProgram{
+        R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>, take c: Buffer<u8>, take d: Buffer<u8>) {
+    let n: usize = 0
+    keep(a)
+    keep(a)
+    keep(b)
+    keep(b)
+    keep(c)
+    keep(c)
+    c = d
+    keep(c)
+    keep(c)
+    n = 1
+})"};
+    EXPECT_EQ(found_in(kProgram, 1), (Founds{used(4, "a", "a"),
+                                             {.line = 6,
+                                              .at = "b",
+                                              .code = "NX0105",
+                                              .message = "3 further errors were not reported"}}));
 }
 
 }  // namespace

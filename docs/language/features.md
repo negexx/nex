@@ -74,7 +74,7 @@ let last = tail[^1]
 
 ## Ownership and memory
 
-Of the rows below, `nex check` enforces only moves: a use after a transfer, a partial move and a move of what the function does not own (NX0203, NX0210 and NX0211). It checks no loan or view yet.
+Of the rows below, `nex check` enforces moves (a use after a transfer, a partial move and a move of what the function does not own: NX0203, NX0210 and NX0211), mutable places (NX0207) and the view rules that need no loan (NX0206 for a `ViewMut` result with no edit origin, and NX0208). It checks no loan yet, so NX0201, NX0202, NX0204 and NX0209 are not reported, and NX0205 is not checked.
 
 | Stage | Choice and alternatives | Cost or validation |
 |---|---|---|

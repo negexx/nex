@@ -5,6 +5,7 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
+#include "analysis/view_headers.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -44,6 +45,8 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
         if (!context.result.signatures_rejected) {
             walker.check_bodies();
             detail::solve_conditions(context);
+            // A constant without an annotation has its type only now.
+            detail::check_written_views(context);
             walker.list_instances();
         }
         // No length that has no value goes unsaid.

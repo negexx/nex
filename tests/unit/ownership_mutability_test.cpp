@@ -1,0 +1,391 @@
+// Mutable places (NX0207): what may be assigned, passed for editing or viewed by a ViewMut
+// (reference, Access modes and call sites, and Forming a ViewMut; ADR 0017; ADR 0019). Each
+// expected place and text is written from them by hand.
+#include "analysis/analysis.hpp"
+#include "analysis/ownership/ownership.hpp"
+#include "analysis_fixture.hpp"
+#include "frontend/diagnostic_list.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <ostream>
+#include <print>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace ownership = nex::analysis::ownership;
+
+// On lines of their own before each program.
+constexpr std::string_view kHelpers{"struct Parts { w: ViewMut<u8>, n: usize }\n"
+                                    "struct Pair { first: Buffer<u8>, total: usize }\n"
+                                    "struct Shown { v: View<u8> }\n"
+                                    "fn keep<T>(take value: T) { }\n"
+                                    "fn peek(v: View<u8>) { }\n"
+                                    "fn look(w: ViewMut<u8>) { }\n"
+                                    "fn fill(edit w: ViewMut<u8>) { }\n"
+                                    "fn reset(edit b: Buffer<u8>) { }\n"
+                                    "fn whole_mut(edit p: Buffer<u8>) -> ViewMut<u8> => p\n"
+                                    "fn fresh() -> Buffer<u8> => fresh()\n"
+                                    "fn pair() -> Pair => pair()\n"};
+
+constexpr std::string_view kTemporary{"a temporary value or a constant cannot be changed"};
+constexpr std::string_view kShared{"nothing can be changed through a `View` or a `str`"};
+constexpr std::string_view kPart{
+    "a part of a `ViewMut` can only be an `edit` argument, or be read, written or measured in place"};
+
+[[nodiscard]] std::string fixed(std::string_view name) {
+    return std::format("`{}` is not a `var` binding, so it cannot be changed", name);
+}
+
+[[nodiscard]] std::string read_only(std::string_view name) {
+    return std::format("`{}` is a `read` parameter, so it cannot be changed", name);
+}
+
+[[nodiscard]] std::string lent(std::string_view name) {
+    return std::format("`{}` is lent to this function, so it cannot be assigned", name);
+}
+
+struct Found {
+    std::int64_t line{};
+    std::string at;
+    std::string code;
+    std::string message;
+
+    friend bool operator==(const Found&, const Found&) = default;
+
+    friend std::ostream& operator<<(std::ostream& out, const Found& found) {
+        std::print(out, R"({{{}, "{}", {}, "{}"}})", found.line, found.at, found.code,
+                   found.message);
+        return out;
+    }
+};
+
+using Founds = std::vector<Found>;
+
+[[nodiscard]] Found immutable(std::int64_t line, std::string_view at, std::string_view message) {
+    return {.line = line, .at = std::string{at}, .code = "NX0207", .message = std::string{message}};
+}
+
+// What the checker says of the program, which must have no other error.
+[[nodiscard]] Founds found_in(std::string_view program,
+                              std::size_t limit = nex::kDefaultMaxDiagnostics) {
+    const std::string text = std::format("{}{}", kHelpers, program);
+    const analysis_fixture::Typed typed =
+        analysis_fixture::type_check({{.path = "main", .text = text}});
+    if (!typed.checked.resolution.diagnostics.empty() || !typed.analysis.diagnostics.empty()) {
+        ADD_FAILURE() << "the program has another error\n" << program;
+        for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
+            ADD_FAILURE() << diagnostic.code.text() << ": " << diagnostic.message;
+        }
+        return {};
+    }
+    const auto checked = ownership::check(typed.checked.map, typed.checked.package,
+                                          typed.checked.resolution, typed.analysis, limit);
+    if (!checked) {
+        ADD_FAILURE() << checked.error() << "\n" << program;
+        return {};
+    }
+    Founds founds;
+    for (const nex::Diagnostic& diagnostic : *checked) {
+        const nex::Span span = std::get<nex::Span>(diagnostic.primary);
+        const auto at = typed.checked.map.locate(span.file, span.begin);
+        founds.push_back({.line = static_cast<std::int64_t>(at.value_or(nex::LineColumn{}).line) -
+                                  std::ranges::count(kHelpers, '\n'),
+                          .at = text.substr(span.begin, span.end - span.begin),
+                          .code = std::string{diagnostic.code.text()},
+                          .message = diagnostic.message});
+    }
+    return founds;
+}
+
+struct Rejected {
+    std::string_view text;
+    Found found;
+};
+
+void expect_rejected(const std::vector<Rejected>& programs) {
+    for (const auto& [text, found] : programs) {
+        EXPECT_EQ(found_in(text), Founds{found}) << text;
+    }
+}
+
+void expect_clean(const std::vector<std::string_view>& programs) {
+    for (const std::string_view text : programs) {
+        EXPECT_EQ(found_in(text), Founds{}) << text;
+    }
+}
+
+// ----- Each kind of root -----
+
+TEST(OwnershipMutability, OnlyAVarBindingIsAssignedOrEdited) {
+    expect_rejected({
+        {.text = "fn f() {\n    let n: usize = 0\n    n += 1\n}\n",
+         .found = immutable(3, "n += 1", fixed("n"))},
+        {.text = "fn f() {\n    let b = fresh()\n    reset(b)\n}\n",
+         .found = immutable(3, "b", fixed("b"))},
+        {.text = "fn f() {\n    let p = pair()\n    p.total = 1\n}\n",
+         .found = immutable(3, "p.total = 1", fixed("p"))},
+        {.text = "fn f() {\n    let b = fresh()\n    b[0] = 1\n}\n",
+         .found = immutable(3, "b[0] = 1", fixed("b"))},
+        {.text = "fn f() {\n    let b = fresh()\n    let w: ViewMut<u8> = b\n}\n",
+         .found = immutable(3, "b", fixed("b"))},
+        {.text = "fn f() {\n    let b = fresh()\n    fill(b[1..])\n}\n",
+         .found = immutable(3, "b[1..]", fixed("b"))},
+    });
+    expect_clean({
+        "fn f() {\n    var n: usize = 0\n    n += 1\n    n = 2\n}\n",
+        "fn f() {\n    var b = fresh()\n    reset(b)\n    b[0] = 1\n    b[0] += 1\n"
+        "    let w: ViewMut<u8> = b\n    fill(b[1..])\n}\n",
+        "fn f() {\n    var p = pair()\n    p.total = 1\n    reset(p.first)\n}\n",
+    });
+}
+
+TEST(OwnershipMutability, APatternALoopOrACatchBindingIsNotMutable) {
+    expect_rejected({
+        {.text = "fn f(o: Option<usize>) {\n    match o {\n        .some(n) => { n = 1 }\n"
+                 "        .none => { }\n    }\n}\n",
+         .found = immutable(3, "n = 1", fixed("n"))},
+        {.text = "fn f() {\n    for i in 0..3 {\n        i = 1\n    }\n}\n",
+         .found = immutable(3, "i = 1", fixed("i"))},
+    });
+    // The hidden counter of a loop is stored to, which is no write of the program.
+    expect_clean({"fn f() {\n    for i in 0..3 {\n        keep(i)\n    }\n    for _ in 0..3 { }\n"
+                  "}\n"});
+}
+
+TEST(OwnershipMutability, AParameterIsMutableWhenItIsEditOrTake) {
+    expect_rejected({
+        {.text = "fn f(n: usize) {\n    n = 1\n}\n",
+         .found = immutable(2, "n = 1", read_only("n"))},
+        {.text = "fn f(read b: Buffer<u8>) {\n    reset(b)\n}\n",
+         .found = immutable(2, "b", read_only("b"))},
+        {.text = "fn f(b: Buffer<u8>) {\n    b[0] = 1\n}\n",
+         .found = immutable(2, "b[0] = 1", read_only("b"))},
+    });
+    expect_clean({
+        "fn f(edit n: usize, take m: usize) {\n    n = 1\n    m = 1\n}\n",
+        "fn f(edit b: Buffer<u8>, take c: Buffer<u8>) {\n    reset(b)\n    reset(c)\n"
+        "    b[0] = 1\n    c[0] = 1\n}\n",
+    });
+}
+
+TEST(OwnershipMutability, SelfIsMutableInAnEditOrATakeMethod) {
+    expect_rejected({
+        {.text = "struct C { n: usize\n    fn set() {\n        n = 1\n    }\n}\n",
+         .found = immutable(3, "n = 1", read_only("self"))},
+        {.text = "struct C { b: Buffer<u8>\n    fn set() {\n        reset(self.b)\n    }\n}\n",
+         .found = immutable(3, "self.b", read_only("self"))},
+    });
+    expect_clean({
+        "struct C { n: usize, b: Buffer<u8>\n    edit fn set() {\n        n = 1\n"
+        "        reset(self.b)\n    }\n    take fn done() {\n        n = 1\n    }\n}\n",
+    });
+}
+
+TEST(OwnershipMutability, ATemporaryOrAConstantIsNotMutable) {
+    expect_rejected({
+        {.text = "fn f() {\n    reset(fresh())\n}\n", .found = immutable(2, "fresh()", kTemporary)},
+        {.text = "fn f() {\n    fresh().clear()\n}\n",
+         .found = immutable(2, "fresh()", kTemporary)},
+        {.text = "fn f() {\n    pair().total = 1\n}\n",
+         .found = immutable(2, "pair().total = 1", kTemporary)},
+        {.text = "fn f() {\n    let w: ViewMut<u8> = fresh()\n}\n",
+         .found = immutable(2, "fresh()", kTemporary)},
+    });
+}
+
+// ----- A ViewMut -----
+
+TEST(OwnershipMutability, AViewMutBindingThatHoldsItsOwnViewIsWritten) {
+    expect_rejected({
+        {.text = "fn f(a: ViewMut<u8>) {\n    a[0] = 1\n}\n",
+         .found = immutable(2, "a[0] = 1", read_only("a"))},
+        {.text = "fn f(a: ViewMut<u8>) {\n    fill(a)\n}\n",
+         .found = immutable(2, "a", read_only("a"))},
+        {.text = "fn f(a: ViewMut<u8>) {\n    fill(a[1..])\n}\n",
+         .found = immutable(2, "a[1..]", read_only("a"))},
+        {.text = "fn f(a: ViewMut<u8>) {\n    a[1..][0] = 1\n}\n",
+         .found = immutable(2, "a[1..][0] = 1", read_only("a"))},
+    });
+    expect_clean({
+        "fn f(edit a: ViewMut<u8>, take b: ViewMut<u8>, edit p: Buffer<u8>) {\n    a[0] = 1\n"
+        "    fill(a)\n    b[0] = 1\n    fill(b)\n    let w: ViewMut<u8> = p\n    w[0] = 1\n"
+        "    fill(w)\n}\n",
+        "fn f(a: ViewMut<u8>) -> usize {\n    look(a)\n    keep(a[0])\n    return a.len\n}\n",
+    });
+}
+
+TEST(OwnershipMutability, AnEditViewMutParameterIsNotAssigned) {
+    expect_rejected({
+        {.text = "fn f(edit dst: ViewMut<u8>, edit p: Buffer<u8>) {\n"
+                 "    let w: ViewMut<u8> = p\n    dst = w\n}\n",
+         .found = immutable(3, "dst = w", lent("dst"))},
+    });
+    // The assignment and the move of what is assigned are two accesses.
+    EXPECT_EQ(found_in("fn f(edit dst: ViewMut<u8>, edit other: ViewMut<u8>) {\n"
+                       "    dst = other\n}\n"),
+              (Founds{immutable(2, "dst = other", lent("dst")),
+                      {.line = 2,
+                       .at = "other",
+                       .code = "NX0211",
+                       .message = "`other` is lent to this function, so it cannot be moved"}}));
+    expect_clean({"fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, take t: ViewMut<u8>) {\n"
+                  "    let x: ViewMut<u8> = q\n    var w: ViewMut<u8> = p\n    w = x\n"
+                  "    let y: ViewMut<u8> = q\n    t = y\n}\n"});
+}
+
+TEST(OwnershipMutability, ACallResultViewMutIsNotAMutablePlace) {
+    expect_rejected({
+        {.text = "fn f(edit p: Buffer<u8>) {\n    fill(whole_mut(p))\n}\n",
+         .found = immutable(2, "whole_mut(p)", kTemporary)},
+        {.text = "fn f(edit p: Buffer<u8>) {\n    whole_mut(p)[0] = 1\n}\n",
+         .found = immutable(2, "whole_mut(p)[0] = 1", kTemporary)},
+    });
+    expect_clean({"fn f(edit p: Buffer<u8>) {\n    fill(whole_mut(p)[1..])\n"
+                  "    keep(whole_mut(p)[0])\n}\n"});
+}
+
+TEST(OwnershipMutability, TheElementsOfAViewMutInAHolderAreWritten) {
+    expect_clean(
+        {"fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n    let h = Parts { w: w, n: 0 }\n    h.w[0] = 1\n"
+         "    fill(h.w)\n    fill(h.w[1..])\n}\n"});
+    expect_rejected({
+        {.text =
+             "fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n    let h = Parts { w: w, n: 0 }\n    h.n = 1\n}\n",
+         .found = immutable(4, "h.n = 1", fixed("h"))},
+    });
+}
+
+// ----- A part of a ViewMut -----
+
+TEST(OwnershipMutability, APartOfAViewMutIsUsedOnlyInPlaceOrForEditing) {
+    expect_rejected({
+        {.text = "fn f(edit w: ViewMut<u8>) {\n    let x: ViewMut<u8> = w[1..]\n}\n",
+         .found = immutable(2, "w[1..]", kPart)},
+        {.text = "fn f(edit p: Buffer<u8>) -> ViewMut<u8> {\n    let w: ViewMut<u8> = p\n"
+                 "    return w[1..]\n}\n",
+         .found = immutable(3, "w[1..]", kPart)},
+        {.text = "fn f(edit w: ViewMut<u8>) {\n    look(w[1..])\n}\n",
+         .found = immutable(2, "w[1..]", kPart)},
+        {.text = "fn f(edit w: ViewMut<u8>) {\n    _ = w[1..]\n}\n",
+         .found = immutable(2, "w[1..]", kPart)},
+        {.text = "fn f(edit w: ViewMut<u8>) {\n    fill(w[1..][1..])\n}\n",
+         .found = immutable(2, "w[1..]", kPart)},
+    });
+    expect_clean({"fn f(edit w: ViewMut<u8>) -> usize {\n    fill(w[1..])\n    w[1..][0] = 1\n"
+                  "    w[1..][0] += 1\n    keep(w[1..][0])\n    return w[1..].len\n}\n",
+                  "fn f(w: ViewMut<u8>) -> usize {\n    keep(w[1..][0])\n    return w[1..].len\n"
+                  "}\n",
+                  "fn f(edit p: Buffer<u8>) {\n    let v: View<u8> = p[1..]\n    peek(p[1..])\n"
+                  "}\n"});
+}
+
+// ----- What is shared -----
+
+TEST(OwnershipMutability, NothingIsChangedThroughAViewOrAStr) {
+    expect_rejected({
+        {.text = "fn f(edit p: Buffer<u8>) {\n    var v: View<u8> = p\n    v[0] = 1\n}\n",
+         .found = immutable(3, "v[0] = 1", kShared)},
+        {.text = "fn f(edit p: Buffer<u8>) {\n    var v: View<u8> = p\n"
+                 "    let w: ViewMut<u8> = v\n}\n",
+         .found = immutable(3, "v", kShared)},
+        {.text = "fn f(edit p: Buffer<u8>) {\n    var v: View<u8> = p\n    fill(v)\n}\n",
+         .found = immutable(3, "v", kShared)},
+        {.text = "fn f() {\n    var s: str = \"abc\"\n    fill(s[1..])\n}\n",
+         .found = immutable(3, "s[1..]", kShared)},
+        // A chain that crosses a View, whatever is below it.
+        {.text = "fn f(edit p: Buffer<u8>) {\n    var v: View<u8> = p\n    fill(v[1..][1..])\n}\n",
+         .found = immutable(3, "v[1..][1..]", kShared)},
+        // The type of a field is that of its declaration.
+        {.text =
+             "fn f(edit p: Buffer<u8>) {\n    let u: View<u8> = p\n    var h = Shown { v: u }\n    fill(h.v)\n}\n",
+         .found = immutable(4, "h.v", kShared)},
+        {.text =
+             "fn f(edit p: Buffer<u8>) {\n    let u: View<u8> = p\n    var h = Shown { v: u }\n    h.v[0] = 1\n}\n",
+         .found = immutable(4, "h.v[0] = 1", kShared)},
+    });
+    // The view itself is rebound.
+    expect_clean({"fn f(edit p: Buffer<u8>) {\n    var v: View<u8> = p\n    v = p[1..]\n}\n"});
+}
+
+// An element that is a View or a str shares what it views, wherever the element itself is kept.
+TEST(OwnershipMutability, NoViewMutIsFormedOfAnElementThatIsShared) {
+    expect_rejected({
+        {.text = "fn f(edit w: ViewMut<View<u8>>) {\n    fill(w[0])\n}\n",
+         .found = immutable(2, "w[0]", kShared)},
+        {.text = "fn g(edit w: ViewMut<str>) {\n    let x: ViewMut<u8> = w[0]\n}\n",
+         .found = immutable(2, "w[0]", kShared)},
+        {.text = "fn f(w: View<View<u8>>) {\n    fill(w[0])\n}\n",
+         .found = immutable(2, "w[0]", kShared)},
+    });
+    expect_clean({"fn h(edit w: ViewMut<ViewMut<u8>>) {\n    fill(w[0])\n}\n"});
+}
+
+// A range of an owner has the type of a View, so what is taken of it again is reached through one.
+TEST(OwnershipMutability, OnlyOneRangeOfAnOwnerIsMutable) {
+    expect_clean({"fn f(edit p: Buffer<u8>) {\n    fill(p[1..])\n}\n"});
+    expect_rejected({
+        {.text = "fn f(edit p: Buffer<u8>) {\n    fill(p[1..][1..])\n}\n",
+         .found = immutable(2, "p[1..][1..]", kShared)},
+        {.text = "fn f(edit p: Buffer<u8>) {\n    p[1..][0] = 1\n}\n",
+         .found = immutable(2, "p[1..][0] = 1", kShared)},
+    });
+}
+
+// The arms of a match pass the place through, and each forms the ViewMut that is passed.
+TEST(OwnershipMutability, AMatchWhoseArmsFormAViewMutIsPassedForEditing) {
+    expect_clean({
+        "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, o: Option<usize>) {\n"
+        "    fill(match o { .some(_) => p, .none => q })\n}\n",
+        "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, o: Option<usize>) {\n"
+        "    fill(match o { .some(_) => p[1..], .none => q })\n}\n",
+        "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, o: Option<usize>) {\n"
+        "    fill(match o { .some(_) => p, .none => match o { .some(_) => q[1..], .none => q } })"
+        "\n}\n",
+    });
+    expect_rejected({
+        {.text = "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, o: Option<usize>) {\n"
+                 "    fill(match o { .some(_) => p, .none => whole_mut(q) })\n}\n",
+         .found = immutable(2, "match o { .some(_) => p, .none => whole_mut(q) }", kTemporary)},
+        // An arm that is refused where it forms is reported there alone.
+        {.text = "fn f(edit p: Buffer<u8>, q: Buffer<u8>, o: Option<usize>) {\n"
+                 "    fill(match o { .some(_) => p, .none => q })\n}\n",
+         .found = immutable(2, "q", read_only("q"))},
+    });
+}
+
+// The success of a catch is what a call returned, whatever the fallback forms.
+TEST(OwnershipMutability, ACatchThatPassesACallResultIsNotAMutablePlace) {
+    expect_rejected({
+        {.text = "enum E { bad }\n"
+                 "fn part(edit p: Buffer<u8>) -> ViewMut<u8> throws(E) { return p }\n"
+                 "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) {\n"
+                 "    fill(part(p) catch q)\n}\n",
+         .found = immutable(4, "part(p) catch q", kTemporary)},
+    });
+}
+
+TEST(OwnershipMutability, ACatchBindingIsNotMutable) {
+    expect_rejected({
+        {.text = "enum E { bad, worse }\n"
+                 "fn number() -> usize throws(E) { return 1 }\n"
+                 "fn f() {\n    let n = number() catch |e| {\n        e = E.worse\n"
+                 "        return\n    }\n}\n",
+         .found = immutable(5, "e = E.worse", fixed("e"))},
+    });
+}
+
+TEST(OwnershipMutability, CodeThatIsNotReachedIsSilent) {
+    expect_clean({"fn f(a: ViewMut<u8>) {\n    return\n    a[0] = 1\n    fill(a)\n}\n"});
+}
+
+}  // namespace

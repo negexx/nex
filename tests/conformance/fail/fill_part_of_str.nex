@@ -1,0 +1,10 @@
+//! expect: NX0207 line 9
+//! covers: rule.shared-view-not-mutable
+// Reference: Access modes and call sites (nothing is changed through a str or a View, so a part of a str cannot be passed for edit).
+
+fn fill(edit w: ViewMut<u8>) { }
+
+fn f() {
+    var s: str = "abc"
+    fill(s[1..])
+}
