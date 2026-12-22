@@ -43,6 +43,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -426,7 +427,6 @@ enum class Unbound : std::uint8_t { handed_off, kept, hinted, failed };
 
 // The inference of one call. The arguments that have no type of their own are typed one at a time,
 // so that each is asked for what the ones before it have fixed.
-// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Inference {
     std::reference_wrapper<const GenericSignature> signature;
     // The type arguments that the receiver or an alias gives the owner; unset where they are
@@ -459,6 +459,9 @@ struct Inference {
     // Of a call through a constraint: the type parameter that it is made on.
     std::optional<TypeRef> constrained = std::nullopt;
 };
+
+// A span into the values of one stays valid when inferences_ grows, which moves the elements.
+static_assert(std::is_nothrow_move_constructible_v<Inference>);
 
 // Which side of a call a type is matched for: an argument against its parameter, or the expected
 // type against the result.
@@ -527,6 +530,10 @@ struct ConstraintLookup {
     bool conflict{};
 };
 
+// The methods that the constraints of one type parameter give, by name and whether the method is
+// static: all of them are found once, in the time of the methods that the constraints have.
+using ConstraintMethods = std::map<std::pair<std::string_view, bool>, ConstraintLookup>;
+
 // What the fill of a solved use takes to an expression: the type that it has there.
 struct Filling {
     ExprId expr;
@@ -538,7 +545,6 @@ struct Filling {
 
 // A generic use inside another whose type is not solved yet: it is finished when the fill of the
 // other reaches it with that type, so that it is checked once, against what is solved.
-// NOLINTNEXTLINE(bugprone-exception-escape): of its Inference
 struct Suspended {
     Inference inference;
     Callee callee;
@@ -1419,8 +1425,8 @@ private:
     std::map<std::pair<names::SymbolId, TypeRef>, std::vector<TypeRef>> case_payloads_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
     std::map<TypeRef, bool> copy_;                          // of is_copy
-    // Of constraint_member, by type parameter, name and whether the method is static.
-    std::map<std::tuple<names::SymbolId, std::string_view, bool>, ConstraintLookup> constrained_;
+    // Of constraint_member, by type parameter.
+    std::map<names::SymbolId, ConstraintMethods> constrained_;
     // The type parameters that generic_named looks in: those of this function or struct, by name.
     std::optional<names::SymbolId> scope_function_;
     std::map<std::string_view, TypeRef> scope_names_;

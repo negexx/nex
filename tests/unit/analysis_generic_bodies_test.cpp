@@ -191,6 +191,22 @@ TEST(AnalysisGenericBodies, TwoConstraintsWithOneNameDiffer) {
                           "interface B { fn m() -> u8 }\n"
                           "fn g<T: A + B>(x: T) -> u8 {\n    return x.m()\n}\n"),
               std::vector<Reported>{});
+    // A constraint written twice does not differ from itself.
+    EXPECT_EQ(type_errors("interface A { fn m() -> u8 }\n"
+                          "fn g<T: A + A>(x: T) -> u8 {\n    return x.m()\n}\n"),
+              std::vector<Reported>{});
+    // A static method and an instance method of one name are two methods, and the third constraint
+    // differs from the first of its kind only.
+    EXPECT_EQ(type_errors("interface A { fn m() -> u8 }\n"
+                          "interface B { static fn m() -> u16 }\n"
+                          "fn g<T: A + B>(x: T) {\n    let a: u8 = x.m()\n    let b: u16 = T.m()\n"
+                          "    _ = a\n    _ = b\n}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors("interface A { fn m() -> u8 }\n"
+                          "interface B { fn m() -> u8 }\n"
+                          "interface C { fn m() -> u16 }\n"
+                          "fn g<T: A + B + C>(x: T) {\n    _ = x.m()\n}\n"),
+              one_in_main("NX0401", 5));
 }
 
 TEST(AnalysisGenericBodies, StaticCallsNeedAnImplementation) {

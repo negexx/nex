@@ -110,6 +110,25 @@ TEST(AnalysisScaling, ManyCallsThroughAConstraintOfAnInterfaceWithManyMethods) {
               std::vector<Reported>{});
 }
 
+// The methods that the constraints of a parameter give are listed once for the parameter, not
+// looked for in each constraint at each new name: each of thousands of constraints gives one
+// method, and each is called once.
+TEST(AnalysisScaling, ManyConstraintsOfOneParameterEachCalledOnce) {
+    constexpr std::size_t kConstraints = 20'000;
+    std::string interfaces;
+    std::string constraints;
+    std::string calls;
+    for (std::size_t at = 0; at < kConstraints; ++at) {
+        std::format_to(std::back_inserter(interfaces), "interface I{0} {{ fn m{0}() -> u8 }}\n",
+                       at);
+        std::format_to(std::back_inserter(constraints), "{}I{}", at == 0 ? "" : " + ", at);
+        std::format_to(std::back_inserter(calls), "    _ = x.m{}()\n", at);
+    }
+    EXPECT_EQ(
+        type_errors(std::format("{}fn g<T: {}>(x: T) {{\n{}}}\n", interfaces, constraints, calls)),
+        std::vector<Reported>{});
+}
+
 TEST(AnalysisScaling, ManyPrintsOfAnEnumWithManyCases) {
     EXPECT_EQ(type_errors(std::format("enum E {{ {} }}\nfn g(e: E) {{\n{}}}\n", numbered("c", ""),
                                       repeated("    print(e)\n"))),
