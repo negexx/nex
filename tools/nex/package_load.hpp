@@ -49,7 +49,7 @@ struct LoadedPackage {
 
 // How many source files a package has before they are read ahead by other threads, and by how many
 // threads. Below kParallelFromFiles the files are read one by one by the caller: with fewer files
-// the threads gain nothing, and they cost memory. Both numbers are measured (ADR 0014): 16 is the
+// the threads gain nothing, and they cost memory. Both numbers are measured (ADR 0016): 16 is the
 // least size at which four readers were at least 5% faster than the caller on both compilers.
 inline constexpr std::size_t kParallelFromFiles{16};
 inline constexpr std::size_t kReaderThreads{4};

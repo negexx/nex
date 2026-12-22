@@ -142,7 +142,7 @@ public:
 
     // Readers wait for room or for work, so they are told to stop, and then joined. A thread, not a
     // jthread: the stop token of a jthread needs the atomic wait library of the standard library,
-    // which a program then loads at start, whether or not it ever reads ahead (ADR 0014).
+    // which a program then loads at start, whether or not it ever reads ahead (ADR 0016).
     ~Reads() {
         {
             const std::scoped_lock lock{mutex_};

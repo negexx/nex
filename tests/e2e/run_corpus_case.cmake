@@ -15,12 +15,12 @@
 # A case is checked as packages. A single-file case is one run, nex check --json <CASE>. A
 # directory case is one run of its directory, or, when it has rev1/, one run of <CASE>/rev1 and one
 # of <CASE>/rev2.
-# The reported codes are those that nex check gives today: the syntax codes NX0101 to NX0103 and the
-# name codes NX0301 to NX0306 (NX0104 is a limit of this compiler, not a rule of the language, so no
-# corpus program expects it, as in the in-process corpus test). A case that expects one gives, in
-# the run that holds the named file, exactly one diagnostic with that code, of severity error,
-# on line N (with a null range for NX0306), at the path <run argument>/<path inside the run>
-# (<CASE> itself for a single file), and nex check exits 1.
+# The reported codes are those that nex check gives today: the syntax codes NX0101 to NX0103, the
+# name codes NX0301 to NX0306 and the type, result and constant codes NX04xx, NX05xx and NX07xx
+# (NX0104 and NX0408 are limits of this compiler, not rules of the language, so no corpus program
+# expects them). A case that expects one gives, in the run that holds the named file, exactly one
+# diagnostic with that code, of severity error, on line N (with a null range for NX0306), at the path <run argument>/<path inside
+# the run> (<CASE> itself for a single file), and nex check exits 1.
 # Every other run, and every run of a case that expects ok or another code, is clean: an empty
 # document and exit 0. Each run is made twice and must give the same exit status and
 # byte-identical standard output and standard error, and its JSON document validates. For every
@@ -36,7 +36,7 @@
 #
 # Run as: cmake -DNEX=... -DVALIDATOR=... -DDUMP=... -DSCHEMA=... -DCASE=... -DWORK_DIR=...
 #                -P run_corpus_case.cmake
-#     or: cmake -DCORPUS=... -DEXPECT_CASES=107 -DEXPECT_FILES=122 -P run_corpus_case.cmake
+#     or: cmake -DCORPUS=... -DEXPECT_CASES=116 -DEXPECT_FILES=131 -P run_corpus_case.cmake
 # Any mismatch stops with FATAL_ERROR. CMakeLists.txt registers one test per case.
 cmake_minimum_required(VERSION 3.28)
 
@@ -180,7 +180,7 @@ endif()
 # at the path of that file in that run. named_run stays empty for every other case.
 set(named_run "")
 set(named_path "")
-if(expect_code MATCHES "^NX(010[1-3]|030[1-6])$")
+if(expect_code MATCHES "^NX(010[1-3]|030[1-6]|0[457][0-9][0-9])$")
     if(NOT named_file IN_LIST case_files)
         message(FATAL_ERROR "${CASE}: the file '${expect_path}' that its header names is not "
             "one of its files")
@@ -204,14 +204,16 @@ foreach(run IN LISTS runs)
     math(EXPR index "${index} + 1")
     set(stem "${WORK_DIR}/run${index}")
     set(must_report FALSE)
-    set(expect_status 0)
     if(run STREQUAL named_run)
         set(must_report TRUE)
-        set(expect_status 1)
     endif()
 
     run_twice(check_status "${run} (nex check --json)" "${stem}.check"
         "${NEX}" check --json "${run}")
+    set(expect_status 0)
+    if(must_report)
+        set(expect_status 1)
+    endif()
     file(READ "${stem}.check.1.stdout" document)
     file(READ "${stem}.check.1.stderr" check_errors)
     if(NOT check_status EQUAL expect_status)

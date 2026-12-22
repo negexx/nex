@@ -79,9 +79,9 @@ Outcome BodyWalker::visible_member(SymbolId member, Span name) {
     return detail::visible_member(context, body_.module, member, name, body_.placement);
 }
 
-// Locals and parameters, then the fields of the self type, the generic parameters in scope, the
-// module namespace and the prelude. A generic parameter shadows what the last two hold, as in a
-// type position. It is no value, so it resolves to nothing, and its members wait for slice 6.
+// Locals and parameters, then the fields of the self type, the generic parameters, the module
+// namespace and the prelude. A generic parameter is no value, but it is a name that exists, and it
+// is declared nearer than a module item, as in a type position.
 Outcome BodyWalker::first_name(Span name) {
     const Context& context = context_;
     const std::string_view text = spelling(context, name);
@@ -198,7 +198,7 @@ void BodyWalker::path_expression(ExprId id, const PathExpr& node, Role role) {
         ++index;
         before = resolved_symbol(outcome);
         if (last && before && is_no_value(symbol(context.result, *before).kind) &&
-            !(role.callee && numeric_type_of(context, *before))) {
+            !(role.callee && names_scalar_type(context, *before))) {
             outcome = Deferred{DeferReason::wrong_kind};
             before.reset();
         }

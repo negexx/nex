@@ -18,6 +18,7 @@ add_library(nex_names STATIC
     manifest.cpp
     messages.cpp
     package.cpp
+    queries.cpp
     render.cpp
     report_list.cpp
     resolve.cpp

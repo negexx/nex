@@ -1,5 +1,8 @@
 #include "nex/check.hpp"
 
+#include "analysis/analysis.hpp"
+#include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "names/package.hpp"
@@ -44,7 +47,7 @@ constexpr int kUsageStatus = 2;
 
 // The last line of every usage error.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg] <path>\n"};
 
 // The options. The two that take a value are written up to it.
 constexpr std::string_view kJsonOption{"--json"};
@@ -55,6 +58,7 @@ constexpr std::string_view kEmitOption{"--emit="};
 enum class Emit : std::uint8_t {
     interface,
     deps,
+    cfg,
 };
 
 // The arguments of one check: the path, whether the JSON document is wanted, the most diagnostics
@@ -87,6 +91,9 @@ static_assert(count_of("42") == 42U && !count_of("4x") && !count_of(""));
     }
     if (text == "deps") {
         return Emit::deps;
+    }
+    if (text == "cfg") {
+        return Emit::cfg;
     }
     return std::nullopt;
 }
@@ -231,36 +238,65 @@ struct ParsedPackage {
     return run;
 }
 
-// The text of the printed form that --emit asks for, of a resolution with no error.
-[[nodiscard]] std::string render_form(Emit form, const SourceMap& map,
-                                      const names::Package& package,
-                                      const names::Resolution& resolution) {
+// A run that printed a form.
+[[nodiscard]] CheckRun printed(std::string text) {
+    return CheckRun{.status = 0, .out = std::move(text), .err = {}};
+}
+
+// The control-flow graphs of a package with no error. One that does not verify is a fault of this
+// compiler, and not of the package.
+[[nodiscard]] CheckRun emit_graphs(const SourceMap& map, const names::Package& package,
+                                   const names::Resolution& resolution,
+                                   const analysis::Analysis& analysis) {
+    const analysis::flow::GraphSet graphs =
+        analysis::flow::build_graphs(map, package, resolution, analysis);
+    std::expected<std::string, std::string> text =
+        analysis::flow::emit_cfg(graphs, map, resolution, analysis.types);
+    if (!text) {
+        return CheckRun{.status = kInternalStatus,
+                        .out = {},
+                        .err = std::format("nex: internal error: {}\n", text.error())};
+    }
+    return printed(std::move(*text));
+}
+
+// The printed form that --emit asks for, of a package with no error.
+[[nodiscard]] CheckRun emit_form(Emit form, const SourceMap& map, const names::Package& package,
+                                 const names::Resolution& resolution,
+                                 const analysis::Analysis& analysis) {
     switch (form) {
         case Emit::interface:
-            return names::render_interface(map, package, resolution);
+            return printed(names::render_interface(map, package, resolution));
         case Emit::deps:
-            return names::render_dependencies(package, resolution);
+            return printed(names::render_dependencies(package, resolution));
+        case Emit::cfg:
+            return emit_graphs(map, package, resolution, analysis);
     }
     std::unreachable();
 }
 
-// Stages 3 to 7: the names of a package whose files all parsed. The limit on diagnostics is one for
-// the package. A printed form replaces the diagnostics only when there is no error.
-[[nodiscard]] CheckRun check_names(const LoadedPackage& loaded,
-                                   std::vector<names::ParsedModule> modules, const Request& request,
-                                   std::size_t max_errors) {
+// The names of a package whose files all parsed, and then its types when the names have no error.
+// The limit on diagnostics is one for the package. A printed form replaces the diagnostics only
+// when there is no error.
+[[nodiscard]] CheckRun check_semantics(const LoadedPackage& loaded,
+                                       std::vector<names::ParsedModule> modules,
+                                       const Request& request, std::size_t max_errors) {
     const names::Package package = names::make_package(std::move(modules), loaded.standalone);
     const names::Resolution resolution = names::resolve(loaded.map, package, max_errors);
-    if (request.emit && !has_error(resolution.diagnostics)) {
-        return CheckRun{.status = 0,
-                        .out = render_form(*request.emit, loaded.map, package, resolution),
-                        .err = {}};
+    if (has_error(resolution.diagnostics)) {
+        return finish(loaded.map, resolution.diagnostics, request.json);
     }
-    return finish(loaded.map, resolution.diagnostics, request.json);
+    analysis::Options options;
+    options.max_diagnostics = max_errors;
+    const analysis::Analysis analysis = analysis::analyze(loaded.map, package, resolution, options);
+    if (request.emit && !has_error(analysis.diagnostics)) {
+        return emit_form(*request.emit, loaded.map, package, resolution, analysis);
+    }
+    return finish(loaded.map, analysis.diagnostics, request.json);
 }
 
 // Every stage: what reading the package reported, or else what parsing its modules did, or else
-// what resolving its names did.
+// what resolving its names did, or else what checking its types did.
 [[nodiscard]] CheckRun check_package(const LoadedPackage& package, const Request& request) {
     if (!package.diagnostics.empty()) {
         return finish(package.map, package.diagnostics, request.json);
@@ -270,7 +306,7 @@ struct ParsedPackage {
     if (!parsed.diagnostics.empty()) {
         return finish(package.map, parsed.diagnostics, request.json);
     }
-    return check_names(package, std::move(parsed.modules), request, max_errors);
+    return check_semantics(package, std::move(parsed.modules), request, max_errors);
 }
 
 }  // namespace

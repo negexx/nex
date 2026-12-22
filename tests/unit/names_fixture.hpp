@@ -19,6 +19,7 @@
 #include <optional>
 #include <ostream>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -88,10 +89,11 @@ struct Reported {
     }
 };
 
-// The diagnostics of the resolution, in order.
-[[nodiscard]] inline std::vector<Reported> reported(const Checked& checked) {
+// Diagnostics of the package, in the order given.
+[[nodiscard]] inline std::vector<Reported> reported_of(const Checked& checked,
+                                                       std::span<const nex::Diagnostic> found_in) {
     std::vector<Reported> all;
-    for (const nex::Diagnostic& diagnostic : checked.resolution.diagnostics) {
+    for (const nex::Diagnostic& diagnostic : found_in) {
         Reported one{.code = diagnostic.code.text(), .module = {}, .line = 0};
         if (const auto* span = std::get_if<nex::Span>(&diagnostic.primary)) {
             const auto found = std::ranges::find(
@@ -105,6 +107,11 @@ struct Reported {
         all.push_back(std::move(one));
     }
     return all;
+}
+
+// The diagnostics of the resolution, in order.
+[[nodiscard]] inline std::vector<Reported> reported(const Checked& checked) {
+    return reported_of(checked, checked.resolution.diagnostics);
 }
 
 [[nodiscard]] constexpr bool is_word_character(char character) noexcept {

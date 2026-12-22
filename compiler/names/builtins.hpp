@@ -2,6 +2,8 @@
 // with their members and cases, the functions, the constraints and the attributes.
 #pragma once
 
+#include "frontend/syntax.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -13,13 +15,22 @@ namespace nex::names {
 enum class BuiltinHome : std::uint8_t { prelude, std_fs, hidden };
 
 // A field or a method of a built-in type. The result and the error are names of built-in types,
-// and an error is empty when the member does not throw.
+// and an error is empty when the member does not throw. The element is that of an Option or a View
+// result, and empty for any other. The parameters are the types in the order written. In the
+// element and the parameters, "T" is the element type of the receiver, and "E" the error type of
+// the Result before it. The receiver is none for a field and static_fn for a static method, and
+// modes holds one access mode for each parameter, both as the reference's described signatures
+// give them.
 struct BuiltinMember {
     std::string_view name;
     bool method{};
     bool is_static{};
     std::string_view result;
     std::string_view error;
+    std::string_view element;
+    std::span<const std::string_view> params;
+    Receiver receiver{};
+    std::span<const AccessMode> modes;
 };
 
 struct BuiltinType {
@@ -30,9 +41,12 @@ struct BuiltinType {
     std::span<const std::string_view> cases;
 };
 
+// print has no parameters here: its argument is checked by a rule of its own, as that of
+// expect.equal is.
 struct BuiltinFunction {
     std::string_view name;
     std::string_view result;
+    std::span<const std::string_view> params;
 };
 
 // The prelude types in the order of the appendix, then those of std.fs, then the hidden ones: the
@@ -43,7 +57,7 @@ struct BuiltinFunction {
 // The attributes that the first version knows.
 [[nodiscard]] std::span<const std::string_view> builtin_attributes() noexcept;
 // The field or method of a built-in type, both by name; nullopt when the table has none. A member
-// is a few views and flags, so the result is a copy and keeps no pointer into the table.
+// is a few views and flags, so the result is a copy. Its views and spans are of static data.
 [[nodiscard]] std::optional<BuiltinMember> find_builtin_member(std::string_view type,
                                                                std::string_view member) noexcept;
 

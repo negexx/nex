@@ -8,6 +8,7 @@
 #include "names/generic_scope.hpp"
 #include "names/local_scopes.hpp"
 #include "names/pending.hpp"
+#include "names/queries.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -23,6 +24,7 @@
 namespace nex::names::detail {
 
 struct Context;
+struct Tables;
 enum class Placement : std::uint8_t;
 
 // The built-in type of every "[T; n]".
@@ -75,18 +77,14 @@ resolve_type(Context& context, ModuleId module, TypeId root, const TypeScope& sc
 // type, an unresolved path or a type node that was never resolved.
 [[nodiscard]] std::optional<SymbolId> named_type_symbol(const Context& context, ModuleId module,
                                                         TypeId type) noexcept;
+[[nodiscard]] std::optional<SymbolId> named_type_symbol(const Tables& tables, ModuleId module,
+                                                        TypeId type) noexcept;
 
 // Whether the written type is a named type with type arguments.
 [[nodiscard]] bool has_type_arguments(const Context& context, ModuleId module, TypeId type);
 
-// What a chain of aliases comes to: the type, the last written type of the chain, and whether any
-// written type of the chain has type arguments.
-struct AliasEnd {
-    SymbolId type;
-    ModuleId module;
-    TypeId node;
-    bool takes_arguments{};
-};
+// The end of a chain of aliases, which is also what Queries::alias_target gives (queries.hpp).
+using AliasEnd = AliasTarget;
 
 // What a written type comes to as one link of a chain: the alias that it names, or the end that it
 // is, or neither when it does not resolve. An array type ends a chain at the built-in array type.
@@ -101,11 +99,19 @@ void cache_alias_ends(Context& context);
 // unresolved target or a symbol that is no alias. An array type ends a chain at the built-in array
 // type.
 [[nodiscard]] std::optional<AliasEnd> follow_aliases(const Context& context, SymbolId alias);
+[[nodiscard]] std::optional<AliasEnd> follow_aliases(const Tables& tables, SymbolId alias);
 
 // The symbol itself, or the end of its chain for a type alias; nullopt for a chain with no end.
 [[nodiscard]] std::optional<SymbolId> unaliased(const Context& context, SymbolId type);
+[[nodiscard]] std::optional<SymbolId> unaliased(const Tables& tables, const Resolution& resolution,
+                                                SymbolId type);
 
-// The numeric built-in type that the symbol names, aliases followed: a call of it is a conversion.
+// The numeric built-in type that the symbol names, aliases followed: a call of it is a conversion
+// whose type is known.
 [[nodiscard]] std::optional<SymbolId> numeric_type_of(const Context& context, SymbolId type);
+
+// Whether the symbol names a scalar, a numeric type or bool: each one can be called, as the
+// conversion T(x).
+[[nodiscard]] bool names_scalar_type(const Context& context, SymbolId type);
 
 }  // namespace nex::names::detail

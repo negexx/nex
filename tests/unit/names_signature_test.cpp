@@ -147,11 +147,10 @@ described(const detail::Context& context,
         }
         return all;
     };
-    return std::format("{}({})<{}> type={} self={}{}", name_of(context, info.symbol),
+    return std::format("{}({})<{}> type={} self={}", name_of(context, info.symbol),
                        names(info.params),
                        names(context.tables->generic_scopes.declared(info.types)),
-                       name_of(context, info.self_type), name_of(context, info.self_value),
-                       info.self_generic ? " generic" : "");
+                       name_of(context, info.self_type), name_of(context, info.self_value));
 }
 
 }  // namespace
@@ -499,7 +498,7 @@ TEST(NamesSignatures, FunctionInformationDescribesAMethodAndAFunction) {
     }
     EXPECT_EQ(functions, (std::vector<std::string>{
                              "set(u, t)<T, U> type=Box self=self", "make()<T> type=Box self=-",
-                             "show()<> type=Box self=self generic", "free(a)<> type=- self=-"}));
+                             "show()<> type=Box self=self", "free(a)<> type=- self=-"}));
 }
 
 TEST(NamesSignatures, DuplicateMethodHasNoFunctionInformation) {

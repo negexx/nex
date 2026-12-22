@@ -1,5 +1,5 @@
 // Reading the source files of a package one by one, or ahead of the loader by other threads
-// (docs/decisions/0014-adaptive-source-loading.md). Whichever way the files are read, the package
+// (docs/decisions/0016-adaptive-source-loading.md). Whichever way the files are read, the package
 // that comes out is the same: the same modules and texts, the same file ids, the same diagnostics
 // in the same order, and the same exceptions. The tests set the policy to reach each path.
 #include "nex/package_load.hpp"

@@ -180,6 +180,16 @@ TEST(NamesBodies, DuplicateBindingIsRelatedToTheFirstAndStaysOutOfScope) {
     EXPECT_EQ(line_of(checked, resolved(checked, use_of(checked, "main", "n", 3))), 2U);
 }
 
+TEST(NamesBodies, AGenericParameterHidesAModuleItemInAnExpression) {
+    const auto checked = check_one("const T: u8 = 0\nfn f<T>(x: T) {\n    print(T)\n}\n");
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 3), DeferReason::generic_type);
+}
+
+TEST(NamesBodies, AParameterHidesAGenericParameterInAnExpression) {
+    const Checked checked = check_one("fn f<T>(T: u8) {\n    print(T)\n}\n");
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "T", 2)).kind, SymbolKind::param);
+}
+
 TEST(NamesBodies, LocalIsInScopeAfterItsInitializer) {
     EXPECT_EQ(reported(check_one("fn f() {\n    let x = x\n}\n")),
               Diagnostics{unresolved("main", 2)});
@@ -759,7 +769,7 @@ TEST(NamesBodies, WrongKindIsDeferred) {
                                             "    let m = records\n"
                                             "    let c = Counter()\n"
                                             "    let t = usize\n"
-                                            "    let b = bool(1)\n"
+                                            "    let b = str(1)\n"
                                             "}\n"},
                                    {.path = "records", .text = ""}});
     EXPECT_EQ(reported(checked), Diagnostics{});
@@ -767,7 +777,7 @@ TEST(NamesBodies, WrongKindIsDeferred) {
     EXPECT_EQ(deferred_reason(checked, "main", "records", 1), DeferReason::wrong_kind);
     EXPECT_EQ(deferred_reason(checked, "main", "Counter", 2), DeferReason::wrong_kind);
     EXPECT_EQ(deferred_reason(checked, "main", "usize"), DeferReason::wrong_kind);
-    EXPECT_EQ(deferred_reason(checked, "main", "bool"), DeferReason::wrong_kind);
+    EXPECT_EQ(deferred_reason(checked, "main", "str"), DeferReason::wrong_kind);
 }
 
 TEST(NamesBodies, NumericConversionResolvesTheType) {
@@ -781,6 +791,20 @@ TEST(NamesBodies, NumericConversionResolvesTheType) {
     EXPECT_EQ(type.kind, SymbolKind::builtin_type);
     EXPECT_EQ(type.name, "usize");
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "Index", 1)).kind, SymbolKind::type_alias);
+}
+
+// bool is a scalar too, so a call of it is the identity conversion, through an alias as well.
+TEST(NamesBodies, BoolConversionResolvesTheType) {
+    const Checked checked = check_one("type Flag = bool\n"
+                                      "fn f(x: bool) {\n"
+                                      "    print(bool(x))\n"
+                                      "    print(Flag(x))\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    const Symbol& type = resolved(checked, use_of(checked, "main", "bool", 2));
+    EXPECT_EQ(type.kind, SymbolKind::builtin_type);
+    EXPECT_EQ(type.name, "bool");
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "Flag", 1)).kind, SymbolKind::type_alias);
 }
 
 TEST(NamesBodies, StructLiteralFields) {

@@ -206,7 +206,7 @@ From the reference's [appendix](../language/reference.md#appendix-stub-declarati
 | `expect` | `error()`, `equal()`, in `test` blocks only |
 | `std.fs.File` | `static open(str) -> File throws(IoError)`, `take close() throws(IoError)` |
 
-The declared results and error types are those of the appendix, and they are all the table holds beside the member names and whether a member is `static`. Parameter types and access modes are deferred: slice 5 adds the parameter types and slice 8 the modes and origins, each when something first reads them. An unknown member of a built-in **value** is NX0301. An unknown member of a built-in **type name** (`u32.max`, `str.from_utf8`) is deferred, because the library slices define them. `File` and `IoError` need their import.
+The declared results are those of the appendix. Slice 5 adds the parameter types and the generic results to the table, and slice 8 adds the modes and origins ([slice 5 spec](2026-12-18-slice-5-types.md#proposed-rulings-for-adr-0011)). An unknown member of a built-in **value** is NX0301. An unknown member of a built-in **type name** (`u32.max`, `str.from_utf8`) is deferred, because the library slices define them. `File` and `IoError` need their import.
 
 ## Diagnostics
 

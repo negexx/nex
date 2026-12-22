@@ -1,7 +1,7 @@
 // The nex check command: its arguments, reading a file or a package (package_load.hpp), parsing,
-// resolving names (nex_names) and choosing what goes to standard output and standard error. It
-// returns the bytes and the exit status and writes nothing itself, so the unit tests call it
-// without a process.
+// resolving names (nex_names), checking types (nex_analysis) and choosing what goes to standard
+// output and standard error. It returns the bytes and the exit status and writes nothing itself,
+// so the unit tests call it without a process.
 #pragma once
 
 #include "nex/source_input.hpp"
@@ -13,6 +13,10 @@
 #include <string_view>
 
 namespace nex {
+
+// The status of an internal failure, EX_SOFTWARE of sysexits.h. Outside 0, 1 and 2, so that a
+// failure is never read as a diagnostic or a usage error.
+inline constexpr int kInternalStatus = 70;
 
 // What nex check writes, byte for byte, and the exit status it returns. A usage error fills err
 // only.
@@ -27,8 +31,10 @@ struct CheckRun {
 // and 2 for a usage error. A file larger than limit bytes gets NX0002 and is not read. run_check
 // uses kSourceSizeLimit; tests pass a small limit.
 // --max-errors=<n> is the most diagnostics to report (0: all), in place of kDefaultMaxDiagnostics:
-// lexical and syntax diagnostics per file, and the diagnostics of name resolution for the whole
-// package. --emit=interface|deps puts that printed form in out when no diagnostic is an error.
+// lexical and syntax diagnostics per file, and the diagnostics of name resolution and then of type
+// checking for the whole package. --emit=interface|deps|cfg puts that printed form in out when no
+// diagnostic is an error. cfg is the control-flow graphs; one that does not verify is
+// kInternalStatus, with the problem in err.
 [[nodiscard]] CheckRun run_check(std::span<const std::string_view> args,
                                  std::uintmax_t limit = kSourceSizeLimit);
 

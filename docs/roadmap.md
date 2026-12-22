@@ -1,14 +1,14 @@
 # Nex implementation roadmap
 
-**Project status · 18 December 2026.** Slices 0–4 are implemented. Slice 4 merged in PR #9 (`5c7ad27`). Its proposed refactor is awaiting approval. Slice 5 type checking is in progress on `ultraflow/slice-5`. These are project milestones. A checkout of an earlier branch may only parse files.
+**Project status · 20 December 2026.** Slices 0–5 are implemented. Slice 4 merged in PR #9 (`5c7ad27`). Its proposed refactor is awaiting approval. Slice 5 type checking merged in PR #12. Slice 7 is in progress: `nex check --emit=cfg` prints control-flow graphs ([ADR 0015](decisions/0015-control-flow-form.md), proposed), and `clang-tidy` and the MSVC build have run on it, with every finding fixed (the slice is not merged; see the [backlog](backlog.md) for what was run). These are project milestones. A checkout of an earlier branch may only parse files.
 
 The [language overview](../Nex.md), [reference](language/reference.md) and [architecture](architecture.md) describe the design. The [master plan](specs/2026-12-12-nex-master-plan.md) and approved slice specifications define delivery. The [backlog](backlog.md) tracks the work and the separate evidence needed to claim that each migration problem has been addressed.
 
 ## Current work
 
 - **Keep slice 4 closed.** Package loading, name resolution, `--emit=interface` and `--emit=deps` provide the starting point. Printed modes and `from` clauses describe declarations. Checking their meaning and inferring origins belong to slice 8.
-- **Preserve the refactor plan.** The proposed `docs/plans/slice-4-refactor.md` in the slice 4 worktree defines its own comparisons, correctness exceptions and performance thresholds. Reuse its snapshots when available. Run new edit experiments separately against the merged version and repeat after integration. Neither the refactor nor a cache implementation blocks slice 5.
-- **Finish slice 5 under its existing spec.** Verify types, results, required constants and reasoned handoffs to generics. Keep the 19 original type, result and constant failures as a regression set alongside the new cases. Capture timing and counts outside the checker first. Leave any new instrumentation to a follow-up when it would change the active plan.
+- **Preserve the refactor plan.** The proposed `docs/plans/slice-4-refactor.md` in the slice 4 worktree defines its own comparisons, correctness exceptions and performance thresholds. Reuse its snapshots when available. Run new edit experiments separately against the merged version and repeat after integration. Neither the refactor nor a cache implementation blocks later slices.
+- **Start slice 6 from what slice 5 hands off.** Slice 5 checks types, results and required constants and hands generic questions on with a reason ([ADR 0012](decisions/0012-type-checking.md)). Keep the 19 original type, result and constant failures as a regression set alongside the new cases. Capture timing and counts outside the checker first. Leave any new instrumentation to a follow-up when it would change an active plan.
 
 A throwaway probe on 12 December 2026 built and ran a checked addition through LLVM 23.1.7's C++ API (see the [verified toolchain](architecture.md#verified-local-toolchain)). Slice 10 reproduces it inside the repository.
 
@@ -23,7 +23,7 @@ The first end-to-end milestone is slice 11. A C application calls a checked Nex 
 | 2 · Compiler foundation | 1 · Checker | 1 | CMake and Ninja build a C++23 driver without LLVM. CTest validates source locations and structured diagnostics |
 | 3 · Lexing and parsing | 1 | 2 | Valid examples parse deterministically. Independent syntax errors retain their ranges |
 | 4 · Modules | 1 | 3 | Implemented in #9. Load a package, resolve declarations, imports and visibility, and print declared interfaces and dependencies |
-| 5 · Type checking | 1 | 4 | In progress. Check the decoder, matches, numeric loop and constants. Reject type and result errors. Account for all deferred lookups |
+| 5 · Type checking | 1 | 4 | Implemented in #12. Check the decoder, matches, numeric loop and constants. Reject type and result errors. Account for all deferred lookups |
 | 6 · Generic constraints | 1 | 5 | Verify constrained bodies and enumerate concrete instances without generating code |
 | 7 · Control flow | 1 | 5 | Print deterministic per-function graphs with moves, branches, exits and source spans |
 | 8 · Ownership | 1 | 7, plus 6 for generics | Validate returned origins across modules and diagnose invalidation at the borrow, conflict and last use |

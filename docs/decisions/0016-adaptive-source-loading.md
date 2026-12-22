@@ -1,4 +1,4 @@
-# 0014. Adaptive source loading
+# 0016. Adaptive source loading
 
 - Status: accepted (the approach and the memory exception, by the owner on 21 December 2026; the measured constants are open to review)
 - Date: 2026-12-21

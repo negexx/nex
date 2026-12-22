@@ -748,7 +748,7 @@ TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
     for (std::size_t index = 0; index < 20; ++index) {
         hash = nex_test::fnv1a_of(input_at(index, rng).text, hash);
     }
-    EXPECT_EQ(hash, 0x9feef9950df0a6dcULL) << std::format("{:#x}", hash);
+    EXPECT_EQ(hash, 0x2abe2a362ca5a382ULL) << std::format("{:#x}", hash);
 }
 
 // The pieces cover every kind of token of the lexer (the line break and the end of the file are

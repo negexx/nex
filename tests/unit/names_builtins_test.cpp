@@ -1,5 +1,6 @@
 // The built-in names (slice 4 spec, Built-in names; reference appendix): the table, its symbols and
 // the lookups that reach them.
+#include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/resolution.hpp"
@@ -11,12 +12,15 @@
 #include <format>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
+using nex::AccessMode;
+using nex::Receiver;
 using nex::names::BuiltinHome;
 using nex::names::BuiltinType;
 using nex::names::SymbolId;
@@ -47,13 +51,15 @@ using Names = std::vector<std::string_view>;
 // The members of the type of that name, one line each: name, form, result and error.
 [[nodiscard]] std::vector<std::string> members_of(std::string_view type_name) {
     std::vector<std::string> lines;
-    for (const auto& [name, method, is_static, result, error] : type_named(type_name).members) {
+    for (const nex::names::BuiltinMember& member : type_named(type_name).members) {
         std::string_view form = "field";
-        if (method) {
-            form = is_static ? "static" : "method";
+        if (member.method) {
+            form = member.is_static ? "static" : "method";
         }
-        lines.push_back(error.empty() ? std::format("{} {} {}", name, form, result)
-                                      : std::format("{} {} {} {}", name, form, result, error));
+        lines.push_back(
+            member.error.empty()
+                ? std::format("{} {} {}", member.name, form, member.result)
+                : std::format("{} {} {} {}", member.name, form, member.result, member.error));
     }
     return lines;
 }
@@ -64,10 +70,21 @@ using Names = std::vector<std::string_view>;
 
 [[nodiscard]] std::vector<std::string> function_lines() {
     std::vector<std::string> lines;
-    for (const auto& [name, result] : nex::names::builtin_functions()) {
-        lines.push_back(std::format("{} {}", name, result));
+    for (const nex::names::BuiltinFunction& function : nex::names::builtin_functions()) {
+        lines.push_back(std::format("{} {}", function.name, function.result));
     }
     return lines;
+}
+
+// A member or a function as "<name> <result>[<element>](<parameter>, ...)".
+[[nodiscard]] std::string row_line(std::string_view name, std::string_view result,
+                                   std::string_view element,
+                                   std::span<const std::string_view> params) {
+    std::string types;
+    for (const std::string_view param : params) {
+        types += std::format("{}{}", types.empty() ? "" : ", ", param);
+    }
+    return std::format("{} {}[{}]({})", name, result, element, types);
 }
 
 // The names of the symbols of one kind, in symbol order.
@@ -79,6 +96,54 @@ using Names = std::vector<std::string_view>;
         }
     }
     return names;
+}
+
+[[nodiscard]] std::string_view receiver_name(Receiver receiver) {
+    switch (receiver) {
+        case Receiver::none:
+            return "-";
+        case Receiver::read:
+            return "read";
+        case Receiver::edit:
+            return "edit";
+        case Receiver::take:
+            return "take";
+        case Receiver::static_fn:
+            return "static";
+    }
+    return "?";
+}
+
+[[nodiscard]] std::string_view mode_name(AccessMode mode) {
+    switch (mode) {
+        case AccessMode::implicit_read:
+            return "implicit";
+        case AccessMode::read:
+            return "read";
+        case AccessMode::edit:
+            return "edit";
+        case AccessMode::take:
+            return "take";
+    }
+    return "?";
+}
+
+// The member, its receiver and then one mode for each parameter.
+[[nodiscard]] std::string modes_line(const BuiltinType& type,
+                                     const nex::names::BuiltinMember& member) {
+    std::string line =
+        std::format("{}.{} {}", type.name, member.name, receiver_name(member.receiver));
+    for (const AccessMode mode : member.modes) {
+        line += std::format(" {}", mode_name(mode));
+    }
+    return line;
+}
+
+// What the modes of a member agree with in its row.
+void expect_modes_agree(const nex::names::BuiltinMember& member) {
+    EXPECT_EQ(member.modes.size(), member.params.size()) << member.name;
+    EXPECT_EQ(member.is_static, member.receiver == Receiver::static_fn) << member.name;
+    EXPECT_EQ(member.method, member.receiver != Receiver::none) << member.name;
 }
 
 }  // namespace
@@ -130,6 +195,86 @@ TEST(NamesBuiltins, FunctionsConstraintsAndAttributesAreThoseOfTheAppendix) {
               (Names{"Copy", "Ordered"}));
     EXPECT_EQ(nex::names::builtin_attributes() | std::ranges::to<Names>(),
               (Names{"repr", "export"}));
+}
+
+TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
+    struct Row {
+        std::string_view name;  // "<type>.<member>", or a function
+        std::string_view result;
+        std::string_view element;
+        Names params;
+    };
+
+    const std::vector<Row> expected{
+        {.name = "str.len", .result = "usize", .element = "", .params = {}},
+        {.name = "str.bytes", .result = "View", .element = "u8", .params = {}},
+        {.name = "View.len", .result = "usize", .element = "", .params = {}},
+        {.name = "View.get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "ViewMut.len", .result = "usize", .element = "", .params = {}},
+        {.name = "Buffer.len", .result = "usize", .element = "", .params = {}},
+        {.name = "Buffer.get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "Buffer.clear", .result = "void", .element = "", .params = {}},
+        {.name = "Buffer.try_reserve", .result = "void", .element = "", .params = {"usize"}},
+        {.name = "Buffer.push_reserved", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Buffer.try_push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "File.open", .result = "File", .element = "", .params = {"str"}},
+        {.name = "File.close", .result = "void", .element = "", .params = {}},
+        {.name = "[T; n].len", .result = "usize", .element = "", .params = {}},
+        {.name = "[T; n].get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "expect.error", .result = "void", .element = "", .params = {"Result", "E"}},
+        {.name = "expect.equal", .result = "void", .element = "", .params = {}},
+        {.name = "print", .result = "void", .element = "", .params = {}},
+        {.name = "assert", .result = "void", .element = "", .params = {"bool"}},
+    };
+
+    std::vector<std::string> expected_lines;
+    expected_lines.reserve(expected.size());
+    for (const auto& [name, result, element, params] : expected) {
+        expected_lines.push_back(row_line(name, result, element, params));
+    }
+    std::vector<std::string> lines;
+    for (const BuiltinType& type : nex::names::builtin_types()) {
+        for (const nex::names::BuiltinMember& member : type.members) {
+            lines.push_back(row_line(std::format("{}.{}", type.name, member.name), member.result,
+                                     member.element, member.params));
+        }
+    }
+    for (const nex::names::BuiltinFunction& function : nex::names::builtin_functions()) {
+        lines.push_back(row_line(function.name, function.result, "", function.params));
+    }
+    EXPECT_EQ(lines, expected_lines);
+}
+
+// The receiver and then one mode for each parameter, as the described signatures of the reference
+// give them: a plain fn reads its receiver, and an unmarked parameter is read.
+TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
+    std::vector<std::string> lines;
+    for (const BuiltinType& type : nex::names::builtin_types()) {
+        for (const nex::names::BuiltinMember& member : type.members) {
+            lines.push_back(modes_line(type, member));
+            expect_modes_agree(member);
+        }
+    }
+    const std::vector<std::string> expected{
+        "str.len -",
+        "str.bytes read",
+        "View.len -",
+        "View.get read read",
+        "ViewMut.len -",
+        "Buffer.len -",
+        "Buffer.get read read",
+        "Buffer.clear edit",
+        "Buffer.try_reserve edit read",
+        "Buffer.push_reserved edit take",
+        "Buffer.try_push edit take",
+        "File.open static read",
+        "File.close take",
+        "[T; n].len -",
+        "[T; n].get read read",
+        "expect.error read read read",
+        "expect.equal read",
+    };
+    EXPECT_EQ(lines, expected);
 }
 
 TEST(NamesBuiltins, EmptyPackageHasEveryBuiltinSymbolAndNoDiagnostic) {

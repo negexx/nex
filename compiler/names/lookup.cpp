@@ -30,7 +30,11 @@ std::optional<SymbolId> bound_declaration(const Context& context, SymbolId bindi
 }
 
 bool is_visible(const Context& context, SymbolId symbol_id, ModuleId from) noexcept {
-    const Symbol& named = symbol(context.result, symbol_id);
+    return is_visible(context.result, symbol_id, from);
+}
+
+bool is_visible(const Resolution& resolution, SymbolId symbol_id, ModuleId from) noexcept {
+    const Symbol& named = symbol(resolution, symbol_id);
     return named.is_pub || !named.module || named.module == from;
 }
 

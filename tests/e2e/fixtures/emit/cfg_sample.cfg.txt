@@ -1,0 +1,37 @@
+fn cfg_sample.sum @3:1
+  param n: u8 @3:8
+  local $ret: Result<u8, E> @3:4
+  local rest: u8 @7:9
+b0:
+  %1: u8 = copy n @4:8
+  %2: u8 = const 0 @4:13
+  %3: bool = eq %1, %2 @4:8
+  branch %3 -> b1 [%1 == %2], b2 [%1 != %2] @4:8
+b1:
+  %4: u8 = const 0 @5:16
+  init $ret = .ok(%4) @5:9
+  jump c1 @5:9
+b2:
+  begin rest @7:9
+  %5: u8 = copy n @7:20
+  %6: u8 = const 1 @7:24
+  %7: u8 = sub %5, %6 @7:20
+  %8: Result<u8, E> = call cfg_sample.sum(%7) @7:16
+  case %8 .ok -> b3, b4 @7:16
+b3:
+  %9: u8 = copy %8.ok @7:16
+  init rest = %9 @7:5
+  %11: u8 = copy rest @8:12
+  init $ret = .ok(%11) @8:5
+  jump c2 @8:5
+b4:
+  %10: E = copy %8.err @7:16
+  init $ret = .err(%10) @7:16
+  jump c2 @7:16
+c1:
+  return @5:9
+c2:
+  end-scope rest @7:16
+  jump c1 @7:16
+work: nodes 16, blocks 7, instructions 17, temporaries 11
+uses: fn cfg_sample.sum

@@ -266,12 +266,12 @@ From the merged tree alone, the end-to-end gain is -17.9% / -19.6% on `names2000
 
 **Remaining owner choices.**
 
-- **A threaded loader.** Done at the owner's word of 21 December 2026, as an adaptive loader: see [the adaptive source loader](#the-adaptive-source-loader) and [ADR 0014](../decisions/0014-adaptive-source-loading.md).
+- **A threaded loader.** Done at the owner's word of 21 December 2026, as an adaptive loader: see [the adaptive source loader](#the-adaptive-source-loader) and [ADR 0016](../decisions/0016-adaptive-source-loading.md).
 - **The status query before each open.** It takes about 40 of the 110 ms of loading 1,000 files. Folding it into the open, or trusting the folder listing, changes what the status checks see, which the plan rules out; it is the largest remaining cost of the file families.
 
 ## The adaptive source loader
 
-The owner asked for the threaded loader of step 24 to be built properly: sequential for small packages, bounded parallel loading for larger ones, the crossover found by measuring, order and diagnostics unchanged, in-flight memory bounded, and an exception to the 5% memory gate for the fixed overhead of the threads. The design, the measurements and the exception are in [ADR 0014](../decisions/0014-adaptive-source-loading.md). Commits, in order:
+The owner asked for the threaded loader of step 24 to be built properly: sequential for small packages, bounded parallel loading for larger ones, the crossover found by measuring, order and diagnostics unchanged, in-flight memory bounded, and an exception to the 5% memory gate for the fixed overhead of the threads. The design, the measurements and the exception are in [ADR 0016](../decisions/0016-adaptive-source-loading.md). Commits, in order:
 
 | Commit | Change |
 |---|---|

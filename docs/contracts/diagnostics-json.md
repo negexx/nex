@@ -84,9 +84,9 @@ A file with a syntax error gets the same shape. This is the document for a file 
 - Diagnostics are listed in the order the checker reports them, and the same input always gives the same order:
   - Errors of reading a package come without any other: one for a bad manifest or source root, else one for each bad source file, in byte order of the file's path in the package.
   - Lexical and syntax errors come by module path (byte order), and inside a file by start offset of the primary range, a lexical diagnostic before a syntax diagnostic at the same offset.
-  - Name errors come by module path, then by start offset.
+  - Name errors come by module path, then by start offset, and so do type errors (groups 04, 05 and 07).
 
-  An `NX0105` note of the [diagnostic limit](#diagnostic-limit) follows the diagnostics that its limit kept: after those of its file for lexical and syntax errors, last for name errors. It points at the first diagnostic that was left out. A check with no problems gives `"diagnostics": []`.
+  An `NX0105` note of the [diagnostic limit](#diagnostic-limit) follows the diagnostics that its limit kept: after those of its file for lexical and syntax errors, last for name and type errors. It points at the first diagnostic that was left out. A check with no problems gives `"diagnostics": []`.
 
 ## Text
 
@@ -112,7 +112,7 @@ A long line is shown through a window: the 80 cells before the range, the range,
 
 ## `nex check`
 
-`nex check [--json] [--max-errors=<n>] [--emit=interface|deps] <path>` checks a file or a package: its syntax and its names.
+`nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg] <path>` checks a file or a package: its syntax, names, types, result handling and required constants.
 
 | `<path>` | Meaning |
 |---|---|
@@ -124,12 +124,12 @@ A path that does not exist is NX0001. A directory was NX0001 before slice 4.
 | Part | Behaviour |
 |---|---|
 | Standard output | With `--json`, the document above. With `--emit`, the printed form, and only when the check has no error. Otherwise nothing |
-| Standard error | Without `--json`, the text of every diagnostic. A usage error message and the usage line. An internal failure message (`nex: internal error: <what>`, `nex: cannot set binary mode on the standard streams` or `nex: cannot write to standard output`, for the JSON document and for a printed form). Nothing else |
-| Exit status | `0` when no diagnostic has severity `error`, `1` when one does, `2` for a usage error, `70` for an internal failure (an exception reaches `main`, a write to standard output or error fails, or binary mode cannot be set). A usage error and an internal failure write no JSON document |
+| Standard error | Without `--json`, the text of every diagnostic. A usage error message and the usage line. An internal failure message (`nex: internal error: <what>`, `nex: cannot set binary mode on the standard streams` or `nex: cannot write to standard output`, for the JSON document and for a printed form). For a control-flow graph that fails the verifier, `<what>` names the graph, the rule, the block where there is one, and the problem, and nothing is printed to standard output. Nothing else |
+| Exit status | `0` when no diagnostic has severity `error`, `1` when one does, `2` for a usage error, `70` for an internal failure (an exception reaches `main`, a write to standard output or error fails, binary mode cannot be set, or a control-flow graph built for `--emit=cfg` fails the verifier). A usage error and an internal failure write no JSON document |
 
-The arguments are `nex check`, the options, then the path. The options are `--json`, `--max-errors=<n>` and `--emit=<form>`, in any order, each at most once, and all before the path. `<n>` is the [diagnostic limit](#diagnostic-limit): decimal digits, `0` for none. `<form>` is `interface` or `deps`. Any other form of the command is a usage error: a missing command, an unknown command, no file, more than one file, an option twice, an option after the file, a value of `--max-errors` that is empty, is not decimal digits or does not fit the host's `size_t`, another value of `--emit`, `--emit` with `--json`, or any other argument that starts with `-` (`--max-errors <n>` with a space included), so a file called `-x` is written `./-x` (there is no `--` terminator).
+The arguments are `nex check`, the options, then the path. The options are `--json`, `--max-errors=<n>` and `--emit=<form>`, in any order, each at most once, and all before the path. `<n>` is the [diagnostic limit](#diagnostic-limit): decimal digits, `0` for none. `<form>` is `interface`, `deps` or `cfg`. Any other form of the command is a usage error: a missing command, an unknown command, no file, more than one file, an option twice, an option after the file, a value of `--max-errors` that is empty, is not decimal digits or does not fit the host's `size_t`, another value of `--emit`, `--emit` with `--json`, or any other argument that starts with `-` (`--max-errors <n>` with a space included), so a file called `-x` is written `./-x` (there is no `--` terminator).
 
-`--emit=interface` prints the public items of every module and `--emit=deps` the modules that each module imports. Both are text for people and tests, and neither is a stable format. A check that stops at an error of reading, parsing or names prints its diagnostics as usual and no printed form.
+`--emit=interface` prints the public items of every module, `--emit=deps` the modules that each module imports and `--emit=cfg` the [control-flow graph](../decisions/0015-control-flow-form.md) of every function and method body, `test` block and field default. All three are text for people and tests, and none is a stable format. A check that stops at an error of reading, parsing, names or types prints its diagnostics as usual and no printed form.
 
 Known limit on Windows in slice 2: the path argument is read through the process's ANSI code page, by an explicit conversion (`MultiByteToWideChar` with `CP_ACP` and `MB_ERR_INVALID_CHARS`, in `nex::native_path`), so it is the same under the MSVC standard library and libstdc++. A byte that the page cannot map makes the file unreadable and gives NX0001, with the system's reason. The `path` in a diagnostic is always the argument bytes, never the converted text. A path with a character outside the active code page cannot be given at all, because the argument itself was already rewritten when the process started. Giving `nex.exe` a UTF-8 code page manifest is the planned fix and is not part of slice 2. The reason text of NX0001 is the operating system's own message and may not be UTF-8 on Windows. Bytes that are not valid UTF-8 in either are shown as U+FFFD.
 
@@ -138,12 +138,13 @@ The check runs in stages, and one run gives one document or one text, whatever t
 1. It reads the manifest and the source files. An error here (NX0001, NX0002, NX0003 or NX0306) stops the check.
 2. It lexes and parses every file. A recovered syntax error does not hide the diagnostics after it (a region that failed to parse gets at most one syntax diagnostic, never one per token; one mistake can still give more than one diagnostic, because the recovery has known limits). Any lexical or syntax error (NX0101 to NX0104) in any file stops the check after all files are parsed.
 3. It resolves names: declarations, imports and import cycles, signatures, then bodies (NX0301 to NX0305). An error in a function header or in a field or payload type stops before the bodies. One failed name is reported once, and each module reports a name missing from one place once, at its first mention.
+4. With no name error it checks types: signatures, then constants and bodies, patterns and result handling (NX0401 to NX0408, NX0501 to NX0504, NX0701 to NX0703). A rejected signature stops before any body.
 
-A check that gives `0` has no syntax error and no name error that this version can find, and nothing more. There is no type checker yet, so a type that does not fit and an ownership error are not reported, and a lookup that needs a type is left to a later slice without a diagnostic ([ADR 0011](../decisions/0011-names-and-modules.md)).
+A check that gives `0` has no syntax, name or type error that this version can find, and nothing more. Constraints and ownership are not checked yet, so a constraint that is not satisfied and an ownership error are not reported, and what depends on a generic type parameter is left to slice 6 without a diagnostic ([ADR 0012](../decisions/0012-type-checking.md)).
 
 ## Diagnostic limit
 
-A file that is wrong in every byte would otherwise give one diagnostic for each, so the checker keeps a limited number of diagnostics: 1,000 unless `--max-errors=<n>` says otherwise, and `0` means no limit. The limit counts lexical and syntax diagnostics for each file, and name diagnostics once for the whole package. It is a limit of this compiler and not a rule of the language. It was added with slice 3, and it changes neither the shape of the document nor `schema_version`.
+A file that is wrong in every byte would otherwise give one diagnostic for each, so the checker keeps a limited number of diagnostics: 1,000 unless `--max-errors=<n>` says otherwise, and `0` means no limit. The limit counts lexical and syntax diagnostics for each file, and name or type diagnostics once for the whole package. It is a limit of this compiler and not a rule of the language. It was added with slice 3, and it changes neither the shape of the document nor `schema_version`.
 
 - The ones kept are the first `n` in the order above, lexical and syntax counted together.
 - When some are left out, one more diagnostic follows them: code `NX0105`, severity `note`, message `N further errors were not reported` (`1 further error was not reported` for one), with the primary range of the first diagnostic left out. When none is left out there is no such note, so a file with exactly `n` diagnostics has none. In a package, each file over the limit has its own note.

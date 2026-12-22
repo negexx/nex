@@ -1,0 +1,4 @@
+//! expect: NX0403 line 4
+//! covers: fixture
+
+fn too_big() -> u8 { return 256 }

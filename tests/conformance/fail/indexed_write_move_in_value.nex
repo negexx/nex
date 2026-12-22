@@ -1,0 +1,11 @@
+//! expect: NX0203 line 10
+//! covers: rule.indexed-write-move-in-value
+// Reference: Evaluation order (p is borrowed to edit for the write before the right side moves it).
+
+fn consume_byte(take packet: Buffer<u8>) -> u8 {
+    return 0
+}
+
+fn f(take p: Buffer<u8>) {
+    p[0] = consume_byte(p)
+}

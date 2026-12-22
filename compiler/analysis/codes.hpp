@@ -1,0 +1,30 @@
+// The diagnostic codes of the type checker (slice 5 spec, Typing rules; plan decision D1). They
+// are built with DiagnosticCode::code<N>(), so the list in support/diagnostic.hpp stays as it is.
+#pragma once
+
+#include "support/diagnostic.hpp"
+
+namespace nex::analysis::detail {
+
+// Three codes of name resolution, for the lookups and declarations that it left to the checker.
+inline constexpr DiagnosticCode kUnresolvedName = DiagnosticCode::code<301>();
+inline constexpr DiagnosticCode kPrivateName = DiagnosticCode::code<302>();
+inline constexpr DiagnosticCode kDuplicateName = DiagnosticCode::code<303>();
+inline constexpr DiagnosticCode kTypeMismatch = DiagnosticCode::code<401>();
+inline constexpr DiagnosticCode kNonExhaustive = DiagnosticCode::code<402>();
+inline constexpr DiagnosticCode kBadConversion = DiagnosticCode::code<403>();
+inline constexpr DiagnosticCode kBadOperand = DiagnosticCode::code<404>();
+inline constexpr DiagnosticCode kCannotInfer = DiagnosticCode::code<405>();
+inline constexpr DiagnosticCode kBadIndex = DiagnosticCode::code<406>();
+inline constexpr DiagnosticCode kBadLiteral = DiagnosticCode::code<407>();
+// A compiler limit, as NX0104 is.
+inline constexpr DiagnosticCode kMatchTooLarge = DiagnosticCode::code<408>();
+inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
+inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
+inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();
+inline constexpr DiagnosticCode kBadReturn = DiagnosticCode::code<504>();
+inline constexpr DiagnosticCode kNotConstant = DiagnosticCode::code<701>();
+inline constexpr DiagnosticCode kConstantOverflow = DiagnosticCode::code<702>();
+inline constexpr DiagnosticCode kAssertFalse = DiagnosticCode::code<703>();
+
+}  // namespace nex::analysis::detail

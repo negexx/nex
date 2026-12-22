@@ -193,9 +193,14 @@ Symbol source_symbol(const Context& context, ModuleId module, SymbolKind kind, S
 
 std::optional<SymbolId> declared_symbol(const Context& context, ModuleId module, SymbolKind kind,
                                         SymbolSite site, std::uint32_t index) {
-    const auto found = tables_of(context).declarations.find(
+    return declared_symbol(tables_of(context), module, kind, site, index);
+}
+
+std::optional<SymbolId> declared_symbol(const Tables& tables, ModuleId module, SymbolKind kind,
+                                        SymbolSite site, std::uint32_t index) {
+    const auto found = tables.declarations.find(
         DeclarationKey{.module = module, .kind = kind, .site = site, .index = index});
-    if (found == tables_of(context).declarations.end()) {
+    if (found == tables.declarations.end()) {
         return std::nullopt;
     }
     return found->second;
@@ -291,8 +296,12 @@ std::optional<SymbolId> bind_module_name(Context& context, ModuleId module, Symb
 }
 
 std::optional<SymbolId> member_of(const Context& context, SymbolId type, std::string_view name) {
-    const auto found = tables_of(context).member_names.find(type);
-    if (found == tables_of(context).member_names.end()) {
+    return member_of(tables_of(context), type, name);
+}
+
+std::optional<SymbolId> member_of(const Tables& tables, SymbolId type, std::string_view name) {
+    const auto found = tables.member_names.find(type);
+    if (found == tables.member_names.end()) {
         return std::nullopt;
     }
     return find_name(found->second, name);
@@ -320,7 +329,11 @@ std::optional<SymbolId> prelude(const Context& context, std::string_view name, b
 }
 
 std::optional<SymbolId> builtin(const Context& context, std::string_view type_name) {
-    return find_name(tables_of(context).builtin_names, type_name);
+    return builtin(tables_of(context), type_name);
+}
+
+std::optional<SymbolId> builtin(const Tables& tables, std::string_view type_name) {
+    return find_name(tables.builtin_names, type_name);
 }
 
 std::optional<SymbolId> attribute(const Context& context, std::string_view name) {

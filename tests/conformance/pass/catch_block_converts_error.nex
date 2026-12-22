@@ -1,0 +1,18 @@
+//! expect: ok
+//! covers: rule.catch-block
+// Reference: catch with a fallback value (a catch block that throws converts the error).
+
+import std.fs.{File, IoError}
+
+enum RecordsError { unreadable }
+
+fn open_records() -> File throws(RecordsError) {
+    let file = File.open("records.bin") catch |err| {
+        throw .unreadable
+    }
+    return file
+}
+
+fn close_records(take file: File) throws(IoError) {
+    file.close()?
+}
