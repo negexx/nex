@@ -2702,7 +2702,7 @@ method lib.Box<u8>.get
 type lib.Box<u8>
 ```
 
-Instances are told apart by their declaration and arguments, never by their text. Arguments are spelled module-qualified, and a line is cut at 200 bytes as type names in messages are. Lines that would be equal are numbered ` #1`, ` #2`, in the order their instances were first reached, which is the same on every run.
+Instances are told apart by their declaration and arguments, never by their text. Arguments are spelled module-qualified, except built-in types (`u8`, `Option`, `Result`, `File`, `IoError`), which belong to no module and are spelled without one, as in `fn lib.keep<Result<void, IoError>>`. A line is cut at 200 bytes as type names in messages are. Lines that would be equal are numbered ` #1`, ` #2`, in the order their instances were first reached, which is the same on every run.
 
 **The limit.** The set need not end: a generic function may call itself with a larger type, and `struct L<T> { next: Buffer<L<Option<T>>> }` holds one. `nex check` computes the set even without `--emit`. Past 10,000 instances, the call, literal or field type that asked for the next one is rejected (NX0605), a limit of this compiler. The step runs only when no other diagnostic exists, so NX0605 stays hidden until the other errors are fixed, and `--emit=instances` prints nothing for a package with an error.
 

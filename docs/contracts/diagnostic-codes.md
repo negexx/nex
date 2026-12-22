@@ -1,6 +1,6 @@
 # Diagnostic codes
 
-Status: registry for slices 1 to 6. The group 00 rows NX0001 and NX0002 were added in slice 2, NX0003 and NX0306 in slice 4, NX0408 in slice 5, and NX0604 and NX0605 in slice 6. Each rejection rule in the language reference has a row.
+Status: registry for slices 1 to 6. The group 00 rows NX0001 and NX0002 were added in slice 2, NX0003 and NX0306 in slice 4, NX0408 in slice 5, and NX0603 to NX0605 in slice 6. Each rejection rule in the language reference has a row.
 
 ## Scheme
 

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <format>
 #include <numeric>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -141,11 +142,14 @@ public:
     void make_arrays() {
         made_.reserve(kMade);
         for (std::uint32_t at = 0; at < kMade; ++at) {
-            const std::size_t before = arrays_.count();
             made_.push_back(arrays_.make(array_at(at)));
-            ASSERT_GE(arrays_.count(), before);
-            ASSERT_LT(made_.back().index, arrays_.count());
         }
+        // No two of them are equal, so no two have one handle.
+        std::set<std::uint32_t> handles;
+        for (const ArrayRef each : made_) {
+            handles.insert(each.index);
+        }
+        EXPECT_EQ(handles.size(), made_.size());
     }
 
     // Made again, in the other order, every one is the same and none is added.
@@ -177,8 +181,7 @@ private:
 };
 
 // Nodes that differ by one in an item are numbered in the order of their creation, and each is
-// found again by the number that it has. The pairs (a, b) of two consecutive leaves are the shape
-// that a weak hash of the items would put in few places of the table.
+// found again by the number that it has.
 TEST(PersistentArrays, ManyNodesAreNumberedInTheOrderOfTheirCreationAndFoundAgain) {
     ManyNodes nodes;
     nodes.make_leaves();

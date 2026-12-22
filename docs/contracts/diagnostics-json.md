@@ -12,7 +12,7 @@ The machine-readable form is [`diagnostics.schema.json`](diagnostics.schema.json
 | severity | `error`, `warning` or `note` |
 | message | One sentence for a person |
 | primary location | The place the diagnostic is about: a byte range in a source file, or only a path when it is about a file or a directory as a whole |
-| related locations | Zero or more other byte ranges, each with its own message, for example where a conflicting view starts, or the place in a generic body that drops a value that a `Result` type argument would reach (NX0501). Since slice 6 the checker fills it for that code only |
+| related locations | Zero or more other byte ranges, each with its own message, for example where a conflicting view starts, or the place in a generic body that drops a value that a `Result` type argument would reach (NX0501). The name resolver and the type checker fill it; in the type checker, since slice 6, for NX0501 only |
 | help | Optional advice for a person |
 
 Locations are byte ranges of an immutable source snapshot. A range is half open, so its end is the position just after its last byte, and an empty range marks a point.

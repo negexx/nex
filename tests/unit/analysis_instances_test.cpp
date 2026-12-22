@@ -2,6 +2,7 @@
 // lists, its lines, and the limit that stops a generic that makes ever larger types.
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
+#include "names/resolution.hpp"
 #include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -21,6 +22,7 @@ using names_fixture::Reported;
 using nex::analysis::kMaxInstances;
 using nex::analysis::kMaxSpelledLength;
 using nex::analysis::render_instances;
+using nex::analysis::TypeKind;
 
 constexpr std::string_view kLib{"pub fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n"
                                 "    if a < b {\n"
@@ -173,6 +175,42 @@ TEST(AnalysisInstances, AnErrorElsewhereMeansNoInstances) {
     EXPECT_EQ(listed(typed), "");
 }
 
+// A method of an impl for a built-in or an array type that is generic itself is listed where a
+// constraint call reaches it.
+TEST(AnalysisInstances, AGenericMethodOfAnImplForABuiltInIsReachedThroughAConstraint) {
+    EXPECT_EQ(
+        listed("interface M { fn map<U>(take u: U) -> U }\n"
+               "impl M for u8 {\n    fn map<U>(take u: U) -> U {\n        return u\n    }\n}\n"
+               "impl M for [u8; 2] {\n"
+               "    fn map<U>(take u: U) -> U {\n        return u\n    }\n}\n"
+               "fn call<T: M>(t: T) {\n    _ = t.map(true)\n}\n"
+               "fn f(a: u8, b: [u8; 2]) {\n    call(a)\n    call(b)\n}\n"),
+        "fn main.call<[u8; 2]>\nfn main.call<u8>\n"
+        "method [T; n].map<bool>\nmethod u8.map<bool>\n");
+}
+
+TEST(AnalysisInstances, AnAliasAndWhatItStandsForAreOneInstance) {
+    EXPECT_EQ(listed("type A = Option<u8>\n"
+                     "fn id<T>(take x: T) {\n}\n"
+                     "fn f(a: A, b: Option<u8>) {\n    id(a)\n    id(b)\n}\n"),
+              "fn main.id<Option<u8>>\n");
+}
+
+TEST(AnalysisInstances, MutualRecursionWithOneTypeEnds) {
+    EXPECT_EQ(listed("fn even<T>(take x: T) {\n    odd(x)\n}\n"
+                     "fn odd<U>(take y: U) {\n    even(y)\n}\n"
+                     "fn f(a: u8) {\n    even(a)\n}\n"),
+              "fn main.even<u8>\nfn main.odd<u8>\n");
+}
+
+// Nothing but the result of h writes or makes a Box.
+TEST(AnalysisInstances, ATypeInTheSignatureOfAReachedFunctionIsReached) {
+    EXPECT_EQ(listed("struct Box<T> {\n    v: T\n}\n"
+                     "fn h<T>(take x: T) -> Box<T> {\n    return h(x)\n}\n"
+                     "fn f(a: u8) {\n    _ = h(a)\n}\n"),
+              "fn main.h<u8>\ntype main.Box<u8>\n");
+}
+
 // A use that nothing fixes has an error argument, which is no instance.
 TEST(AnalysisInstances, ACallThatNothingFixesIsNoInstance) {
     const Typed typed = type_check({{.path = "main",
@@ -255,6 +293,32 @@ void expect_cut_and_numbered(std::string_view line, std::string_view prefix, std
     EXPECT_LE(line.size() - prefix.size() - suffix.size(), kMaxSpelledLength) << line;
 }
 
+// Of each instance of a function, in the order reached: the last type argument of the struct that
+// is its one argument.
+[[nodiscard]] std::vector<TypeKind> last_argument_of_calls(const Typed& typed) {
+    const nex::analysis::TypeTable& types = typed.analysis.types;
+    std::vector<TypeKind> found;
+    for (const nex::analysis::Instance& instance : typed.analysis.instances) {
+        const nex::names::Symbol& named =
+            nex::names::symbol(typed.checked.resolution, instance.declaration);
+        if (named.kind == nex::names::SymbolKind::function) {
+            const nex::analysis::TypeRef big = types.element(instance.arguments, 0);
+            found.push_back(types.get(types.argument(big, types.arity(big) - 1)).kind);
+        }
+    }
+    return found;
+}
+
+// The fn lines come first, then the type lines: two of each, one text before their numbers.
+void expect_two_numbered_pairs(const std::vector<std::string>& lines) {
+    ASSERT_EQ(lines.size(), 4U);
+    for (std::size_t at = 0; at < lines.size(); ++at) {
+        expect_cut_and_numbered(lines[at], at < 2 ? "fn main.id" : "type main.Big", (at % 2) + 1);
+    }
+    EXPECT_EQ(lines[0].substr(0, lines[0].size() - 2), lines[1].substr(0, lines[1].size() - 2));
+    EXPECT_EQ(lines[2].substr(0, lines[2].size() - 2), lines[3].substr(0, lines[3].size() - 2));
+}
+
 // Types whose spellings pass 200 bytes and differ only after it: the lines are cut, and the ones
 // that are then equal are numbered, in the order of their instances.
 TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
@@ -269,14 +333,10 @@ TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
                                                          big.parameters, big.same, big.other)}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 0U);
     EXPECT_EQ(typed.analysis.instances.size(), 4U);
-    const std::vector<std::string> lines = lines_of(listed(typed));
-    ASSERT_EQ(lines.size(), 4U);
-    // fn lines first, then type lines.
-    for (std::size_t at = 0; at < lines.size(); ++at) {
-        expect_cut_and_numbered(lines[at], at < 2 ? "fn main.id" : "type main.Big", (at % 2) + 1);
-    }
-    EXPECT_EQ(lines[0].substr(0, lines[0].size() - 2), lines[1].substr(0, lines[1].size() - 2));
-    EXPECT_NE(lines[0], lines[1]);
+    expect_two_numbered_pairs(lines_of(listed(typed)));
+    // Lines that are equal stand for instances that are not: the ones of id are numbered in the
+    // order of its calls, that of a first.
+    EXPECT_EQ(last_argument_of_calls(typed), (std::vector<TypeKind>{TypeKind::u8, TypeKind::u16}));
 }
 
 }  // namespace

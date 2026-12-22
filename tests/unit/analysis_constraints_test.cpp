@@ -62,6 +62,17 @@ TEST(AnalysisConstraints, AnEnumThatDeclaresCopyIsNX0604) {
     EXPECT_EQ(type_errors("enum E: Copy { a }\n"), (std::vector<Reported>{{"NX0604", "main", 1}}));
 }
 
+// A user interface of a built-in name replaces that name in its module, as any declaration does
+// under name lookup. This is the final behaviour (ADR 0014, known gaps), not a diagnostic that is
+// still missing: S declares the interface and not the built-in one, and T: Copy gives no copy.
+TEST(AnalysisConstraints, AUserInterfaceNamedOrderedOrCopyShadowsTheBuiltInOne) {
+    EXPECT_EQ(type_errors("interface Ordered {}\nstruct S: Ordered {}\n"), std::vector<Reported>{});
+    EXPECT_EQ(type_errors("interface Copy {}\n"
+                          "fn keep<T: Copy>(a: T) -> T {\n    return a\n}\n"
+                          "fn f(x: u8) {\n    _ = keep(x)\n}\n"),
+              (std::vector<Reported>{{"NX0404", "main", 3}, {"NX0601", "main", 6}}));
+}
+
 // As a constraint of a parameter, either name is as good as an interface.
 TEST(AnalysisConstraints, CopyAndOrderedOnAParameterAreNotNX0604) {
     EXPECT_EQ(type_errors("fn f<T: Ordered + Copy>(take x: T) {}\n"), std::vector<Reported>{});
