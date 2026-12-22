@@ -335,7 +335,7 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                           "  local $ret: U\n"
                                           "b0:\n"
                                           "  begin %1\n"
-                                          "  %1: ? = transfer? b.v?\n"
+                                          "  %1: U = transfer? b.v\n"
                                           "  init $ret = %1\n"
                                           "  jump c2\n"
                                           "c1:\n"
@@ -1037,11 +1037,9 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
 // for it as for a handed-off one, and the resolved mode of the verifier rejects each place that
 // holds it (spec, Verifier rule 6).
 TEST(FlowLower, AnOpenArrayLengthIsAnOpenType) {
-    const Lowered made = lowered_main("struct Box<T> {\n"
-                                      "    value: usize\n"
-                                      "}\n"
-                                      "const box = Box { value: 3 }\n"
-                                      "fn f(whole: Option<[u8; box.value]>, n: usize) {}\n");
+    const Lowered made = lowered_main("enum Gap<T> { g, held(T) }\n"
+                                      "const b = Gap.g.value\n"
+                                      "fn f(whole: Option<[u8; b.value]>, n: usize) {}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "  param whole: ?\n"
                                   "  param n: usize\n"

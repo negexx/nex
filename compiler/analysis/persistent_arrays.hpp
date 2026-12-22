@@ -71,6 +71,10 @@ public:
     // A copy of the path to the position. O(kFanout * height).
     [[nodiscard]] ArrayRef set(ArrayRef array, std::size_t position, std::uint32_t element);
 
+    // The array of the size with these elements first: zeros follow where it is longer than they
+    // are, and those past the size are dropped. O(kFanout * height).
+    [[nodiscard]] ArrayRef resized(ArrayRef array, std::size_t size);
+
     // The array whose node has these items: elements at height 0, and above it the numbers of
     // arrays of the sizes that the shape asks there.
     [[nodiscard]] ArrayRef stored(std::uint8_t height, std::span<const std::uint32_t> items);

@@ -66,20 +66,18 @@ using nex::analysis::TypeKind;
 }
 
 // Whether a handoff is that of the name, and not merely around it: of the name alone, of the path
-// that begins or ends with it, or of the literal of a generic type that has it. An
-// unevaluated_constant leaves an evaluation open and no lookup, so it closes none.
+// that begins or ends with it, or of the literal of a type parameter that has it.
 [[nodiscard]] bool handed_off(const Typed& typed, nex::names::ModuleId module, Span name,
                               std::optional<Span> literal) {
     return std::ranges::any_of(typed.analysis.handoffs, [&](const nex::analysis::Handoff& handoff) {
         const Span at = handoff.at;
-        if (handoff.reason == nex::analysis::HandoffReason::unevaluated_constant ||
-            handoff.module != module || !covers(at, name)) {
+        if (handoff.module != module || !covers(at, name)) {
             return false;
         }
         if (at.begin == name.begin && at.end == name.end) {
             return true;
         }
-        if (handoff.reason == nex::analysis::HandoffReason::generic_literal && literal &&
+        if (handoff.reason == nex::analysis::HandoffReason::generic_operation && literal &&
             at.begin == literal->begin && at.end == literal->end) {
             return true;
         }

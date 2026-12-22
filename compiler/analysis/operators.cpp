@@ -222,6 +222,49 @@ TypeRef Walker::check_operands(const Operation& operation) {
     return of(TypeKind::error);
 }
 
+// The operands of an arithmetic operator and of `-` take the type of the result, where it can be
+// one of the operator. Else this is reported, and they take error.
+void Walker::fill_operator(const Filling& part, std::vector<Filling>& parts) {
+    const ExprData& data = syntax().expr(part.expr).data;
+    const auto add = [&parts, &part](ExprId expr, TypeRef target) {
+        parts.push_back(Filling{.expr = expr,
+                                .target = target,
+                                .site = ViewSite::none,
+                                .check = true,
+                                .quiet = part.quiet});
+    };
+    const TypeKind kind = kind_of(part.target);
+    const bool unsolved = kind == TypeKind::error || kind == TypeKind::handed_off;
+    const Span at = span_of(part.expr);
+    if (const auto* binary = std::get_if<Binary>(&data);
+        binary != nullptr && is_arithmetic(binary->op)) {
+        TypeRef operand = part.target;
+        if (kind == TypeKind::generic_param) {
+            hand_off(at, HandoffReason::generic_operation);
+            operand = of(TypeKind::error);
+        } else if (!unsolved && !is_number(kind)) {
+            const Span token = operator_span(binary->lhs, binary->rhs, token_of(binary->op));
+            report(kBadOperand, token,
+                   std::format("`{}` does not apply to `{}`", spelling(context_, token),
+                               spell(part.target)));
+            operand = of(TypeKind::error);
+        }
+        add(binary->lhs, operand);
+        add(binary->rhs, operand);
+    } else if (const auto* unary = std::get_if<Unary>(&data);
+               unary != nullptr && unary->op == UnaryOp::negate) {
+        TypeRef operand = part.target;
+        if (kind == TypeKind::generic_param) {
+            hand_off(at, HandoffReason::generic_operation);
+            operand = of(TypeKind::error);
+        } else if (!unsolved && !is_signed_number(kind)) {
+            report(kBadOperand, at, std::format("`-` does not apply to `{}`", spell(part.target)));
+            operand = of(TypeKind::error);
+        }
+        add(unary->operand, operand);
+    }
+}
+
 // A node keeps no operator position, so what stands between the operands is lexed: the operator,
 // with comments and line breaks round it.
 Span Walker::operator_span(ExprId lhs, ExprId rhs, TokenKind token) const {

@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -42,6 +43,77 @@ struct Typed {
         EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
     }
     return Typed{.checked = std::move(checked), .analysis = std::move(analysis)};
+}
+
+// The types of a list, in its order.
+[[nodiscard]] inline std::vector<nex::analysis::TypeRef>
+elements(const nex::analysis::TypeTable& types, nex::analysis::ListRef list) {
+    std::vector<nex::analysis::TypeRef> found;
+    std::vector<nex::analysis::ListRef> left{list};  // the nodes to read, the next one last
+    while (!left.empty()) {
+        const nex::analysis::ListNode node = types.list_node(left.back());
+        left.pop_back();
+        if (node.height == 0) {
+            for (std::size_t at = 0; at < node.count; ++at) {
+                found.push_back(nex::analysis::value_at(node, at));
+            }
+            continue;
+        }
+        for (std::size_t at = node.count; at-- > 0;) {
+            left.push_back(nex::analysis::child_at(node, at));
+        }
+    }
+    return found;
+}
+
+// The records of the analysis whose type holds handed_off or has an open length, each as the table
+// and the place in it: the expressions (as typed and as converted), the segments of the paths, the
+// bindings and the type arguments of the generic uses.
+[[nodiscard]] inline std::vector<std::string> open_records(const Typed& typed) {
+    const nex::analysis::TypeTable& types = typed.analysis.types;
+    std::vector<std::string> open;
+    const auto type = [&](nex::analysis::TypeRef found, std::string_view table, std::uint32_t at) {
+        if (types.has_handed_off(found)) {
+            open.push_back(std::format("{} {}", table, at));
+        }
+        if (types.has_open_length(found)) {
+            open.push_back(std::format("{} {} (open length)", table, at));
+        }
+    };
+    const auto list = [&](nex::analysis::ListRef found, std::string_view table, std::uint32_t at) {
+        for (const nex::analysis::TypeRef each : elements(types, found)) {
+            type(each, table, at);
+        }
+    };
+    for (const nex::analysis::ModuleTypes& module : typed.analysis.modules) {
+        for (std::uint32_t at = 0; at < module.expressions.size(); ++at) {
+            if (const auto& info = module.expressions[at]) {
+                type(info->type, "expression", at);
+                type(info->converted.value_or(info->type), "converted", at);
+            }
+        }
+        for (const auto& [at, segments] : module.paths) {
+            for (const nex::analysis::SegmentInfo& segment : segments) {
+                type(segment.type, "path", at);
+            }
+        }
+        for (const auto& [site, bound] : module.bindings) {
+            type(bound, "binding", 0);
+        }
+        for (const auto* table : {&module.generic_uses, &module.generic_types}) {
+            for (const auto& [at, use] : *table) {
+                list(use.type_arguments, "use", at);
+                list(use.arguments, "use", at);
+            }
+        }
+    }
+    return open;
+}
+
+// No recorded expression, binding or segment type, and no type argument of a use, holds handed_off
+// or has an open length.
+inline void expect_closed(const Typed& typed) {
+    EXPECT_EQ(open_records(typed), std::vector<std::string>{});
 }
 
 // The type diagnostics of one module "main", in order.

@@ -146,6 +146,10 @@ TypeRef TypeTable::argument(TypeRef type, std::size_t at) const noexcept {
     return TypeRef{.index = arguments_.at(list, at)};
 }
 
+TypeRef TypeTable::element(ListRef list, std::size_t at) const noexcept {
+    return TypeRef{.index = arguments_.at(ArrayRef{.index = list.index}, at)};
+}
+
 std::vector<TypeRef> TypeTable::arguments(TypeRef type) const {
     std::vector<TypeRef> found;
     found.reserve(arity(type));
@@ -232,14 +236,17 @@ bool TypeTable::compatible(TypeRef left, TypeRef right) {
 }
 
 std::optional<TypeRef> TypeTable::lengthened(TypeRef type, TypeRef known, Takes takes) const {
-    const bool fills = takes == Takes::handed_off && has_handed_off(type);
-    if ((!has_open_length(type) && !fills) || type == known) {
+    const bool fills = takes != Takes::lengths && has_handed_off(type);
+    if (takes == Takes::closed ? !fills : (!has_open_length(type) && !fills) || type == known) {
         return type;
     }
     const TypeData& data = get(type);
     const TypeData& other = get(known);
     if (fills && data.kind == TypeKind::handed_off) {
-        return other.kind == TypeKind::error ? type : known;
+        if (takes == Takes::closed) {
+            return error_;
+        }
+        return other.kind == TypeKind::error && takes != Takes::solved ? type : known;
     }
     // Where one of them is error or handed_off, or a view is formed, there is nothing to take.
     if (data.kind != other.kind || data.symbol != other.symbol || arity(type) != arity(known)) {
@@ -250,8 +257,9 @@ std::optional<TypeRef> TypeTable::lengthened(TypeRef type, TypeRef known, Takes 
 }
 
 std::optional<ListRef> TypeTable::lengthened(ListRef list, ListRef known, Takes takes) const {
-    const bool fills = takes == Takes::handed_off && handed_off_lists_[list.index] != 0;
-    if ((open_length_lists_[list.index] == 0 && !fills) || list == known) {
+    const bool fills = takes != Takes::lengths && handed_off_lists_[list.index] != 0;
+    if (takes == Takes::closed ? !fills
+                               : (open_length_lists_[list.index] == 0 && !fills) || list == known) {
         return list;
     }
     const auto found = lengthened_lists_.find({list, known, takes});
@@ -315,6 +323,14 @@ TypeRef TypeTable::with_lengths(TypeRef type, TypeRef known) {
 
 TypeRef TypeTable::filled(TypeRef type, TypeRef known) {
     return join(type, known, Takes::handed_off);
+}
+
+TypeRef TypeTable::solved(TypeRef type, TypeRef known) { return join(type, known, Takes::solved); }
+
+// The type is its own known one: the walk then takes nothing from it, and only closes.
+TypeRef TypeTable::closed(TypeRef type) {
+    error_ = of(TypeKind::error);
+    return join(type, type, Takes::closed);
 }
 
 TypeRef TypeTable::join(TypeRef type, TypeRef known, Takes takes) {

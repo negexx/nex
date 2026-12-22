@@ -177,14 +177,15 @@ void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
     const std::string_view text = spelling(context, last);
     switch (names::symbol(context.resolution, *symbol).kind) {
         case SymbolKind::enum_case: {
-            const std::expected<CaseUse, TypeRef> use = path_case(work.expected, segments, *symbol);
-            case_value(work.expr, use);
+            const std::expected<CaseUse, TypeRef> use =
+                path_case(work.expected, segments, *symbol, 0);
+            case_value(work, use);
             if (use) {
                 std::vector<SegmentInfo> infos(
                     segments.size(),
                     SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-                infos.back() =
-                    SegmentInfo{.target = tables().targets[work.expr.index], .type = use->type};
+                infos.back() = SegmentInfo{.target = tables().targets[work.expr.index],
+                                           .type = type_of(work.expr)};
                 tables().paths.insert_or_assign(work.expr.index, std::move(infos));
             }
             return;
@@ -274,11 +275,9 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
         declared = declared_type(context, *named.parent);
     }
     TypeRef type = declared.value_or(of(TypeKind::error));
-    // In an impl for an instance of a generic struct, a bare field needs its type arguments.
-    if (named.kind == SymbolKind::field && named.parent &&
-        declared_type(context, *named.parent) != body_.self_type) {
-        hand_off(segment_at(segments, head), HandoffReason::generic_member);
-        type = of(TypeKind::handed_off);
+    // A bare field has the type that the instance of its method or impl gives it.
+    if (named.kind == SymbolKind::field && body_.self_type) {
+        type = member_type(*body_.self_type, *value);
     }
     if (context.result.types.is_untyped(type)) {
         const std::optional<TypeRef> wanted = head + 1 == segments.size() ? expected : std::nullopt;
@@ -324,7 +323,8 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
 }
 
 // A type parameter is a type, so it is no value by itself, and what follows it is looked up with
-// the type that it stands for. So is a static member that only a generic impl supplies. The
+// the type that it stands for. A static member that only an impl for an exact type supplies is of
+// that type alone, which an alias names (S6): through the bare generic type it is NX0301. The
 // appendix lists what a built-in type has, so another name after one is no member (R13). A case
 // with type parameters stands before a member only when nothing gives its type arguments. The
 // other reasons that reach here are of later checks.
@@ -364,8 +364,16 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             report(kCannotInfer, before_at,
                    std::format("nothing here gives the type arguments of `{}`", named.name));
         } else if (deferred_reason(segment) == names::DeferReason::generic_type) {
-            hand_off(segment, HandoffReason::generic_impl_member);
-            return of(TypeKind::handed_off);
+            // Only an impl for the exact type has the method, and a call of it is begun at once
+            // (begin_path_call): what reaches here names it without calling it, or names none.
+            const std::string_view text = spelling(context, segment);
+            if (exact_static(*before, text)) {
+                report(kTypeMismatch, segment,
+                       std::format("`{}` is a function, which can only be called", text));
+            } else {
+                report(kUnresolvedName, segment,
+                       std::format("`{}` has no static fn or case `{}`", named.name, text));
+            }
         } else if (deferred_reason(segment) == names::DeferReason::library_member) {
             missing_library_member(*before, segment);
         }

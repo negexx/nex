@@ -200,15 +200,26 @@ array_length(Context& context, ModuleId module, ExprId length, Placement placeme
     if (types.get(element).kind == TypeKind::error) {
         return types.of(TypeKind::error);
     }
-    if (!length && length.error() != TypeKind::handed_off) {
+    if (!length) {
         return types.of(length.error());
     }
-    // One whose length is left open is still an array of its elements.
     return types.intern(TypeData{.kind = TypeKind::array,
                                  .arguments = types.list(std::array{element}),
-                                 .length = length ? std::optional{*length} : std::nullopt,
-                                 .symbol = {},
-                                 .open_length = !length});
+                                 .length = *length,
+                                 .symbol = {}});
+}
+
+// Records the type arguments of a written type that is a generic struct or enum, or an alias of
+// one.
+void record_written(Context& context, ModuleId module, TypeId written, TypeRef type) {
+    const TypeData& data = context.result.types.get(type);
+    const bool nominal = data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
+    if (!nominal || !data.symbol || data.arguments == ListRef{}) {
+        return;
+    }
+    context.result.modules[module.index].generic_types.insert_or_assign(
+        written.index,
+        GenericUse{.declaration = *data.symbol, .type_arguments = data.arguments, .arguments = {}});
 }
 
 // ----- Declarations -----
@@ -367,13 +378,16 @@ struct Nominal {
     return types;
 }
 
-// A function or a method with a body. self is the type of its receiver, if it has one.
-void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self) {
+// A function or a method with a body. self is the type of its receiver, if it has one, and owner
+// the struct whose body declares it.
+void declare_function(Context& context, ModuleId module, FnId fn, std::optional<TypeRef> self,
+                      std::optional<SymbolId> owner = std::nullopt) {
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
         return;  // a duplicate method, which is not resolved
     }
     FnTypes types = signature_types(context, module, tree(context, module).fn(fn).signature);
+    types.owner = owner;
     for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
         set_type(context, signature->params[index], types.params[index]);
         context.result.modules[module.index].bindings.insert_or_assign(
@@ -431,7 +445,7 @@ void declare_struct(Context& context, ModuleId module, StructId id,
             nominal.members.push_back(
                 Held{.type = type, .at = syntax.span(syntax.type(field->type).span)});
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
-            declare_function(context, module, method->fn, self);
+            declare_function(context, module, method->fn, self, *symbol);
         }
     }
     nominals.push_back(std::move(nominal));
@@ -472,13 +486,55 @@ void declare_interface(Context& context, ModuleId module, InterfaceId id) {
     }
 }
 
-void declare_impl(Context& context, ModuleId module, ImplId id) {
+// Whether names holds the methods of an impl for this target apart from the members of its type:
+// it has type arguments or is an array, and is known. The target of an impl that names the
+// parameters of its type is not an exact one.
+[[nodiscard]] bool is_exact_target(const TypeTable& types, TypeRef target) {
+    if (types.mentions_generic(target) || types.has_handed_off(target) ||
+        types.has_open_length(target)) {
+        return false;
+    }
+    const TypeKind kind = types.get(target).kind;
+    return kind == TypeKind::array || (kind != TypeKind::error && types.arity(target) != 0);
+}
+
+// A method of an impl for an exact type (S6): it is found by that type and its name, unless it
+// takes the name of another member of the type, which is NX0303 at its name. Of two impls the later
+// is the one. A pass that is not the last reports nothing: it can be made before the lengths that
+// some targets need are known, and the last one starts with none held.
+void declare_exact_method(Context& context, ModuleId module, TypeRef target, FnId fn,
+                          bool last_pass) {
+    const std::optional<names::Signature> signature = context.queries.function(module, fn);
+    if (!signature) {
+        // Names resolves every method of an impl for an exact type, so a method with no signature
+        // is one that names rejected as a duplicate, and it has said so (NX0303) already.
+        return;
+    }
+    const Span at = tree(context, module).span(tree(context, module).fn(fn).signature.name);
+    const std::string_view name = spelling(context, at);
+    const std::optional<SymbolId> owner = type_owner(context, target);
+    const bool taken = (owner && context.queries.member_of(*owner, name)) ||
+                       context.declared.exact_methods.contains({target, name});
+    if (!taken) {
+        context.declared.exact_methods.emplace(std::pair{target, name}, signature->symbol);
+    } else if (last_pass) {
+        report(context, module, kDuplicateName, at,
+               std::format("`{}` is already a member of `{}`", name,
+                           context.result.types.spell(target, context.resolution)));
+    }
+}
+
+void declare_impl(Context& context, ModuleId module, ImplId id, bool last_pass) {
     const SyntaxTree& syntax = tree(context, module);
     const ImplDecl& declaration = syntax.impl_decl(id);
     const TypeRef target = type_of_written(context, module, declaration.type, Placement::other);
+    const bool exact = is_exact_target(context.result.types, target);
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
             declare_function(context, module, method->fn, target);
+            if (exact) {
+                declare_exact_method(context, module, target, method->fn, last_pass);
+            }
         }
     }
 }
@@ -776,6 +832,7 @@ TypeRef type_of_written(Context& context, ModuleId module, TypeId type, Placemen
             result = array_type(context, module, *array, placement);
         }
         typed[step.type.index] = result;
+        record_written(context, module, step.type, result);
         context.written.types.emplace_back(module, step.type);
     }
     return typed[type.index].value_or(context.result.types.of(TypeKind::error));
@@ -827,7 +884,7 @@ void declare_types(Context& context) {
         late_aliases.insert(alias.symbol);
     }
     // The aliases are declared by now, or with the lengths that they need.
-    const auto declare_all = [&context](std::vector<Nominal>& nominals) {
+    const auto declare_all = [&context](std::vector<Nominal>& nominals, bool last_pass) {
         for_each_declaration(context, [&](ModuleId module, DeclId id) {
             const auto& data = tree(context, module).decl(id).data;
             if (const auto* fn = std::get_if<FnId>(&data)) {
@@ -839,7 +896,7 @@ void declare_types(Context& context) {
             } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
                 declare_interface(context, module, *interface);
             } else if (const auto* impl = std::get_if<ImplId>(&data)) {
-                declare_impl(context, module, *impl);
+                declare_impl(context, module, *impl, last_pass);
             }
         });
     };
@@ -852,14 +909,16 @@ void declare_types(Context& context) {
             context.pending.emplace(unit.module.index, unit.type.index);
         }
         std::vector<Nominal> early;
-        declare_all(early);
+        declare_all(early, false);
         if (context.resolve_units) {
             context.resolve_units();
         }
         context.pending.clear();
     }
+    // The methods of the impls for exact types are held again, in the order of the declarations.
+    context.declared.exact_methods.clear();
     std::vector<Nominal> nominals;
-    declare_all(nominals);
+    declare_all(nominals, true);
     // The cycles of containment are reported in diagnostic order.
     std::ranges::sort(nominals, {}, [&context](const Nominal& nominal) {
         return std::pair{
@@ -867,6 +926,23 @@ void declare_types(Context& context) {
             names::symbol(context.resolution, nominal.symbol).name_span.value_or(Span{}).begin};
     });
     report_containment(context, nominals);
+}
+
+std::optional<SymbolId> type_owner(const Context& context, TypeRef type) {
+    // The built-in array type, which no type position names.
+    constexpr std::string_view kArray{"[T; n]"};
+    const TypeData& data = context.result.types.get(type);
+    if (data.kind == TypeKind::structure || data.kind == TypeKind::enumeration) {
+        return data.symbol;
+    }
+    if (data.kind == TypeKind::array) {
+        return context.queries.builtin(kArray);
+    }
+    const auto found = std::ranges::find(kBuiltinShapes, data.kind, &BuiltinShape::kind);
+    if (found == kBuiltinShapes.end()) {
+        return std::nullopt;
+    }
+    return context.queries.builtin(found->name);
 }
 
 std::optional<TypeRef> declared_type(const Context& context, SymbolId symbol) {

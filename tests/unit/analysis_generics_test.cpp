@@ -158,7 +158,7 @@ TEST(AnalysisGenerics, CallsOfOneFunctionDoNotAffectEachOther) {
                           "    _ = second(x, 1) == true\n"  // line 11
                           "    unwrap(3)\n"
                           "    unwrap(3)\n"
-                          "    unwrap(.none)\n"
+                          "    unwrap(.none)\n"  // line 14: nothing fixes T
                           "    unwrap(.some(x))\n"
                           "    unwrap(3)\n"
                           "}\n"),
@@ -166,6 +166,7 @@ TEST(AnalysisGenerics, CallsOfOneFunctionDoNotAffectEachOther) {
                                      {"NX0401", "main", 11},
                                      {"NX0401", "main", 12},
                                      {"NX0401", "main", 13},
+                                     {"NX0405", "main", 14},
                                      {"NX0401", "main", 16}}));
 }
 
@@ -178,7 +179,7 @@ TEST(AnalysisGenerics, AnOperandBesideAGenericCall) {
             {.statements = "let a: u8 = 1\n_ = a == bare()", .code = ""},
             {.statements = "let x: u8 = bare() + 1", .code = ""},
             {.statements = "let x: u8 = pick(bare(), 1)", .code = ""},
-            {.statements = "_ = bare() + 1", .code = ""},
+            {.statements = "_ = bare() + 1", .code = "NX0405"},
         },
         kGenerics);
 }
@@ -238,7 +239,7 @@ TEST(AnalysisGenerics, AConstantOfAModuleThatIsCheckedLaterIsInferredTheSameWay)
 }
 
 // Constants that name each other through such receivers: each is typed once, so each of the two
-// calls of make is handed off once, and the cycle is one mistake (R12).
+// calls of make has one NX0405, for V, and the cycle is one mistake (R12).
 TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
     const std::string text{"struct W {\n    x: u8\n    fn one<U>(a: U) -> U { return a }\n}\n"
                            "fn make<T, U, V>(t: T, u: U) -> U { return u }\n"
@@ -246,10 +247,10 @@ TEST(AnalysisGenerics, AReceiverInACycleOfConstantsIsTypedOnce) {
                            "const b = make(a, W { x: 1 }).one(1)\n"};
     const Typed typed = type_check({{.path = "main", .text = text}});
     EXPECT_EQ(reported(typed),
-              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6}}));
-    EXPECT_EQ(handoff_reasons(typed),
-              (std::vector<HandoffReason>{HandoffReason::unfixed_parameter,
-                                          HandoffReason::unfixed_parameter}));
+              (std::vector<Reported>{{.code = "NX0701", .module = "main", .line = 6},
+                                     {.code = "NX0405", .module = "main", .line = 6},
+                                     {.code = "NX0405", .module = "main", .line = 7}}));
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisGenerics, AWrongCallIsOneMistake) {
@@ -284,10 +285,10 @@ TEST(AnalysisGenerics, AnErrorTypeCausesNoSecondDiagnostic) {
 
 // A parameter that nothing fixes leaves no mismatch behind where its type is used again.
 TEST(AnalysisGenerics, WhatIsUnfixedGoesWithEveryType) {
-    expect_handoffs(std::string{kGenerics} + "fn f() {\n    let o = make()\n    take(o)\n}\n",
-                    {HandoffReason::unfixed_parameter});
-    expect_handoffs(std::string{kGenerics} + "fn f() {\n    _ = bare() == bare()\n}\n",
-                    {HandoffReason::unfixed_parameter, HandoffReason::unfixed_parameter});
+    EXPECT_EQ(codes_in_body(kGenerics, "let o = make()\ntake(o)"),
+              std::vector<std::string>{"NX0405"});
+    // The second takes the type of the first, which is error.
+    EXPECT_EQ(codes_in_body(kGenerics, "_ = bare() == bare()"), std::vector<std::string>{"NX0405"});
 }
 
 TEST(AnalysisGenerics, AGenericBodyIsHandedOffNotReported) {
@@ -298,8 +299,9 @@ TEST(AnalysisGenerics, AGenericBodyIsHandedOffNotReported) {
 
 TEST(AnalysisGenerics, TheFirstHandoffOfAPathCoversTheRest) {
     expect_handoffs("fn g<T>(a: T) {\n    _ = a.b.c.d\n}\n", {HandoffReason::generic_member});
-    expect_handoffs("struct W<T> { a: T }\nfn g(w: W<u8>) {\n    _ = w.a.b.c\n}\n",
-                    {HandoffReason::generic_member});
+    // A field of an instance has its type, so what follows it is looked up in that.
+    EXPECT_EQ(type_errors("struct W<T> { a: T }\nfn g(w: W<u8>) {\n    _ = w.a.b.c\n}\n"),
+              (std::vector<Reported>{{"NX0301", "main", 3}}));
 }
 
 TEST(AnalysisGenerics, ReturningALiteralForTIsNX0504) {
@@ -317,18 +319,17 @@ TEST(AnalysisGenerics, AGenericCallThatReturnsTheWrongTypeIsNX0504) {
     EXPECT_EQ(type_errors(id + "fn g() -> u8 { return id(1) }\n"), std::vector<Reported>{});
 }
 
-TEST(AnalysisGenerics, AUserGenericStructIsHandedOff) {
-    expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n",
-                    {HandoffReason::generic_literal});
-    expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n",
-                    {HandoffReason::generic_member});
+TEST(AnalysisGenerics, AUserGenericStructIsChecked) {
+    expect_handoffs("struct Pair<T> { a: T }\nfn f() {\n    _ = Pair { a: 1 }\n}\n", {});
+    expect_handoffs("struct Pair<T> { a: T }\nfn f(p: Pair<u8>) {\n    _ = p.a\n}\n", {});
 }
 
-TEST(AnalysisGenerics, UnfixedParameterIsHandedOff) {
-    expect_handoffs("fn make<T>() -> Option<T> { return .none }\nfn f() {\n    _ = make()\n}\n",
-                    {HandoffReason::unfixed_parameter});
-    expect_handoffs("fn none<T>() {}\nfn f() {\n    none()\n}\n",
-                    {HandoffReason::unfixed_parameter});
+TEST(AnalysisGenerics, AnUnfixedParameterIsNX0405) {
+    EXPECT_EQ(type_errors("fn make<T>() -> Option<T> { return .none }\n"
+                          "fn f() {\n    _ = make()\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
+    EXPECT_EQ(type_errors("fn none<T>() {}\nfn f() {\n    none()\n}\n"),
+              (std::vector<Reported>{{"NX0405", "main", 3}}));
 }
 
 TEST(AnalysisGenerics, InterfacesAreHandedOff) {
@@ -364,24 +365,34 @@ TEST(AnalysisGenerics, AMemberOfAGenericParameterIsHandedOff) {
     expect_handoffs("fn h<T>() {\n    _ = T.zzz.more\n}\n", {HandoffReason::generic_member});
 }
 
-TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsHandedOff) {
+// The static method of an impl for one instance is not a member of the bare generic type (S6): it
+// is NX0301 there, and no member is handed off.
+TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsNotOfTheBareType) {
     const std::string declarations{"interface I { static fn extra() -> u8 }\n"
                                    "struct S<T> {}\n"
                                    "impl I for S<u8> {\n"
                                    "    static fn extra() -> u8 { return 0 }\n"
                                    "}\n"};
-    // The one of the impl itself comes first.
-    expect_handoffs(declarations + "fn f() {\n    let v: u8 = S.extra()\n}\n",
-                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
-    expect_handoffs(declarations + "fn f() {\n    _ = S.extra\n}\n",
-                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+    for (const std::string_view statement : {"let v: u8 = S.extra()", "_ = S.extra"}) {
+        SCOPED_TRACE(statement);
+        const Typed typed = type_check(
+            {{.path = "main",
+              .text = std::format("{}fn f() {{\n    {}\n}}\n", declarations, statement)}});
+        EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0301", "main", 7}}));
+        // The one of the impl itself.
+        EXPECT_EQ(handoff_reasons(typed),
+                  std::vector<HandoffReason>{HandoffReason::unchecked_interface});
+    }
 }
 
-TEST(AnalysisGenerics, AMemberFromAnArrayImplIsHandedOff) {
-    expect_handoffs("interface I { fn m() }\n"
-                    "impl I for [u8; 2] {\n    fn m() {}\n}\n"
-                    "fn f(a: [u8; 2]) {\n    a.m()\n}\n",
-                    {HandoffReason::unchecked_interface, HandoffReason::generic_impl_member});
+TEST(AnalysisGenerics, AMemberFromAnArrayImplIsFoundOnThatArrayOnly) {
+    const std::string declarations{"interface I { fn m() }\n"
+                                   "impl I for [u8; 2] {\n    fn m() {}\n}\n"};
+    expect_handoffs(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n",
+                    {HandoffReason::unchecked_interface});
+    const Typed other =
+        type_check({{.path = "main", .text = declarations + "fn f(a: [u8; 3]) {\n    a.m()\n}\n"}});
+    EXPECT_EQ(reported(other), (std::vector<Reported>{{"NX0301", "main", 6}}));
 }
 
 TEST(AnalysisGenerics, AMemberAfterACaseIsAnUnknownMember) {
@@ -407,13 +418,13 @@ TEST(AnalysisGenerics, AMemberAfterACaseIsAnUnknownMember) {
 
 constexpr std::string_view kMethods{"struct W {\n"
                                     "    x: u8\n"
-                                    "    fn two<U>(a: U, b: u8) -> U { return a }\n"
-                                    "    static fn one<U>(a: U) -> U { return a }\n"
+                                    "    fn two<U>(take a: U, b: u8) -> U { return a }\n"
+                                    "    static fn one<U>(take a: U) -> U { return a }\n"
                                     "}\n"
                                     "struct Box<K> {\n"
                                     "    v: K\n"
-                                    "    fn put<U>(k: K, u: U) -> U { return u }\n"
-                                    "    static fn of<U>(k: K, u: U) -> U { return u }\n"
+                                    "    fn put<U>(k: K, take u: U) -> U { return u }\n"
+                                    "    static fn of<U>(k: K, take u: U) -> U { return u }\n"
                                     "    fn again(k: K) {\n"
                                     "        let n: u8 = self.put(k, 1)\n"
                                     "    }\n"
@@ -436,18 +447,17 @@ TEST(AnalysisGenerics, GenericMethodsInferAsFunctionsDo) {
         declarations + "struct Point { x: u8 }\n");
 }
 
-// The parameters of the receiver's type are not substituted here, and the method's own are
-// inferred.
-TEST(AnalysisGenerics, AGenericMethodOfAGenericStructIsPartlyHandedOff) {
+// The receiver fixes the arguments of its type, so only the method's own are inferred; a static
+// call infers both.
+TEST(AnalysisGenerics, TheReceiverFixesTheOwnerAndTheCallItsOwn) {
     const Typed typed =
         type_check({{.path = "main",
                      .text = std::string{kMethods} + "fn f(b: Box<u8>) {\n"
                                                      "    let x: u16 = b.put(true, 2)\n"
                                                      "    let y: u16 = Box.of(true, 2)\n"
                                                      "}\n"}});
-    EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(handoff_reasons(typed), (std::vector<HandoffReason>{HandoffReason::generic_member,
-                                                                  HandoffReason::generic_member}));
+    EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0401", "main", 15}}));
+    EXPECT_TRUE(typed.analysis.handoffs.empty());
 }
 
 TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
@@ -652,18 +662,23 @@ TEST(AnalysisGenerics, AConstantOfLiteralCasesIsTypedInEitherOrder) {
               std::vector<std::string>{"NX0405"});
 }
 
-// The binding states of two calls can be equal though one substitutes the parameters of the
-// receiver and the other does not: what is found for a state is then kept for each apart.
-TEST(AnalysisGenerics, AReceiverThatIsNotSubstitutedIsInferredApart) {
+// The calls of one method on receivers of two types start from two states, one of which binds the
+// parameter of the struct to itself: what is found for a state is then kept for each apart.
+TEST(AnalysisGenerics, AReceiverOfTheOwnTypeIsInferredApartFromAnInstance) {
     constexpr std::string_view kInside{"struct Box<T> {\n"
                                        "    fn join<U>(x: Result<T, U>) {}\n"
                                        "    fn f() { self.join(.ok(1)) }\n"
                                        "}\n"};
     constexpr std::string_view kOutside{"fn g(b: Box<u8>) { b.join(.ok(1)) }\n"};
+    // Nothing fixes U in either call.
     EXPECT_EQ(type_errors(std::format("{}{}", kInside, kOutside)),
-              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+              (std::vector<Reported>{{.code = "NX0405", .module = "main", .line = 3},
+                                     {.code = "NX0401", .module = "main", .line = 3},
+                                     {.code = "NX0405", .module = "main", .line = 5}}));
     EXPECT_EQ(type_errors(std::format("{}{}", kOutside, kInside)),
-              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 4}}));
+              (std::vector<Reported>{{.code = "NX0405", .module = "main", .line = 1},
+                                     {.code = "NX0405", .module = "main", .line = 4},
+                                     {.code = "NX0401", .module = "main", .line = 4}}));
 }
 
 // Every diagnostic says that it expected the type and found it, where both are cut to the same

@@ -71,6 +71,8 @@ nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
 # Generic calls and the handoffs to slice 6 (slice 5, task 7).
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
+# The recorded type arguments of generic uses (slice 6, task 2).
+nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).

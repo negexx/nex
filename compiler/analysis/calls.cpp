@@ -88,7 +88,9 @@ void Walker::begin_call(const ExprWork& work, const Call& call) {
         resume(work);
         push(access->base);
     } else if (const auto* name = std::get_if<ContextCase>(&callee)) {
-        begin_case_call(work, call, context_case(work.expected, syntax().span(name->name)));
+        begin_case_call(work, call,
+                        context_case(work.expected, syntax().span(name->name),
+                                     syntax().list(call.args).size()));
     } else if (const auto* path = std::get_if<PathExpr>(&callee)) {
         begin_path_call(work, call, *path);
     } else {
@@ -98,7 +100,6 @@ void Walker::begin_call(const ExprWork& work, const Call& call) {
 
 void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path) {
     const Context& context = context_;
-    const ExprId named = without_parentheses(call.callee);
     const SegmentList segments = syntax().list(path.path.segments);
     if (names_no_value(segments.back())) {
         set_callee_type(call.callee, of(TypeKind::error));
@@ -106,22 +107,14 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
         return;
     }
     if (const std::optional<std::size_t> head = value_head(segments)) {
-        const std::expected<FoundMember, TypeRef> found =
-            value_path(named, segments, *head, std::nullopt);
-        if (!found) {
-            set_callee_type(call.callee, found.error());
-            skip_call(work, call, found.error());
-        } else if (found->method) {
-            begin_method_call(work, call, tables().paths.at(named.index)[segments.size() - 2].type,
-                              *found);
-        } else {
-            set_callee_type(call.callee, found->type);
-            not_a_function(work, call);
-        }
+        begin_value_path_call(work, call, segments, *head);
         return;
     }
     const std::optional<names::SymbolId> symbol = resolved(segments.back());
     if (!symbol) {
+        if (begin_exact_call(work, call, segments)) {
+            return;
+        }
         const TypeRef type = unresolved_path(segments);
         set_callee_type(call.callee, type);
         skip_call(work, call, type);
@@ -155,7 +148,9 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
                 not_a_function(work, call);
                 return;
             }
-            begin_case_call(work, call, path_case(work.expected, segments, *symbol));
+            begin_case_call(
+                work, call,
+                path_case(work.expected, segments, *symbol, syntax().list(call.args).size()));
             return;
         case SymbolKind::builtin_type:
         case SymbolKind::type_alias:
@@ -173,6 +168,48 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
     }
     set_callee_type(call.callee, of(TypeKind::error));
     skip_call(work, call, of(TypeKind::error));
+}
+
+void Walker::begin_value_path_call(const ExprWork& work, const Call& call,
+                                   const SegmentList& segments, std::size_t head) {
+    const ExprId named = without_parentheses(call.callee);
+    const std::expected<FoundMember, TypeRef> found =
+        value_path(named, segments, head, std::nullopt);
+    if (!found) {
+        set_callee_type(call.callee, found.error());
+        skip_call(work, call, found.error());
+    } else if (found->method) {
+        begin_method_call(work, call, tables().paths.at(named.index)[segments.size() - 2].type,
+                          *found);
+    } else {
+        set_callee_type(call.callee, found->type);
+        not_a_function(work, call);
+    }
+}
+
+bool Walker::begin_exact_call(const ExprWork& work, const Call& call, const SegmentList& segments) {
+    const Context& context = context_;
+    if (deferred_reason(segments.back()) != names::DeferReason::generic_type ||
+        segments.size() <= 1) {
+        return false;
+    }
+    const std::optional<names::SymbolId> before =
+        resolved(segment_at(segments, segments.size() - 2));
+    const std::optional<names::SymbolId> exact =
+        before ? exact_static(*before, spelling(context, segments.back())) : std::nullopt;
+    if (!exact) {
+        return false;
+    }
+    // An impl for the exact type that the alias stands for supplies it.
+    if (context.queries.is_visible(*exact, body_.module)) {
+        begin_static_call(work, call, segments, *exact);
+    } else {
+        report(kPrivateName, segments.back(),
+               std::format("`{}` is private", spelling(context, segments.back())));
+        set_callee_type(call.callee, of(TypeKind::error));
+        skip_call(work, call, of(TypeKind::error));
+    }
+    return true;
 }
 
 void Walker::begin_member_call(const ExprWork& work, const Call& call, const Member& access) {
@@ -214,8 +251,7 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
                                   .modes = {},
-                                  .result = signature.result,
-                                  .substituted = false},
+                                  .result = signature.result},
                            built_in->name);
         return;
     }
@@ -224,17 +260,14 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
         skip_call(work, call, of(TypeKind::error));
         return;
     }
-    if (substitutes(receiver) && depends(*method.target.symbol, callee->params, callee->result)) {
-        callee->substituted = true;
-        if (!callee->generic) {  // else what is substituted gives the result
-            callee->result = of(TypeKind::handed_off);
-        }
+    if (callee->generic && callee->generic->get().owner) {
+        callee->receiver = receiver;
     }
     begin_checked_call(work, call, *callee,
                        names::symbol(context.resolution, *method.target.symbol).name);
 }
 
-// The type before the method gives no type arguments that are substituted here.
+// An alias before the method gives the type arguments of its struct; else the call infers them.
 void Walker::begin_static_call(const ExprWork& work, const Call& call, const SegmentList& segments,
                                names::SymbolId method) {
     const Context& context = context_;
@@ -265,8 +298,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
                                   .modes = {},
-                                  .result = signature.result,
-                                  .substituted = false},
+                                  .result = signature.result},
                            built_in->name);
         return;
     }
@@ -280,13 +312,18 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         skip_call(work, call, of(TypeKind::handed_off));
         return;
     }
-    const std::optional<TypeRef> own = declared_type(context, *owner);
-    if (own && type_table().arity(*own) != 0 && depends(method, callee->params, callee->result)) {
-        hand_off(segments.back(), HandoffReason::generic_member);
-        callee->substituted = true;
-        if (!callee->generic) {  // else what is substituted gives the result
-            callee->result = of(TypeKind::handed_off);
+    if (callee->generic && callee->generic->get().owner &&
+        names::symbol(context.resolution, *before).kind == SymbolKind::type_alias) {
+        const TypeRef aliased = declared_type(context, *before).value_or(of(TypeKind::error));
+        if (kind_of(aliased) != TypeKind::structure) {
+            // What the alias stands for is reported or handed off where it is declared.
+            skip_call(work, call,
+                      of(kind_of(aliased) == TypeKind::handed_off ? TypeKind::handed_off
+                                                                  : TypeKind::error));
+            return;
         }
+        callee->receiver = aliased;
+        callee->generic = generic_signature(method, true);
     }
     begin_checked_call(work, call, *callee, named.name);
 }
@@ -296,6 +333,7 @@ void Walker::begin_case_call(const ExprWork& work, const Call& call,
     if (!use) {
         set_callee_type(call.callee, use.error());
         skip_call(work, call, use.error());
+        note_unnamed(work.expr, use.error());
         return;
     }
     if (declares_no_payload(use->symbol)) {
@@ -308,13 +346,17 @@ void Walker::begin_case_call(const ExprWork& work, const Call& call,
                        .symbol = use->symbol,
                        .builtin_member = {},
                        .type = {}});
-    set_callee_type(call.callee, use->type);
+    // Where the case infers the type arguments, the callee has the type once the call has it.
+    set_callee_type(call.callee, use->generic ? of(TypeKind::error) : use->type);
+    if (!use->generic) {
+        record_instance(work.expr, use->type);
+    }
     begin_checked_call(work, call,
                        Callee{.form = use->wraps ? CallForm::wraps : CallForm::parameters,
                               .params = use->payload,
                               .modes = {},
                               .result = use->type,
-                              .substituted = use->substituted},
+                              .generic = use->generic},
                        names::symbol(context.resolution, use->symbol).name);
 }
 
@@ -341,8 +383,7 @@ void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::Sy
     const Callee callee{.form = equal ? CallForm::expect_equal : CallForm::expect_error,
                         .params = {},
                         .modes = {},
-                        .result = of(TypeKind::void_type),
-                        .substituted = false};
+                        .result = of(TypeKind::void_type)};
     const auto arguments = syntax().list(call.args);
     if (arguments.size() != arity_of(callee)) {
         report(kTypeMismatch, span_of(work.expr),
@@ -453,14 +494,19 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
                            arity_of(callee) == 1 ? "" : "s", arguments.size()));
     }
     if (counted && callee.generic) {
-        begin_generic_call(work, call, callee, callee.generic->get());
+        begin_generic_call(work, arguments, callee, callee.generic->get());
         return;
     }
     Callee checked = callee;
     if (checked.generic) {  // the count is wrong, so nothing is inferred
-        checked.result = checked.generic->get().in_result.empty()
-                             ? seen(checked.result, checked.substituted)
-                             : of(TypeKind::error);
+        const GenericSignature& signature = checked.generic->get();
+        if (signature.in_result) {
+            checked.result = of(TypeKind::error);
+        } else if (checked.receiver) {
+            const Inference of_receiver{.signature = signature,
+                                        .state = receiver_state(signature, *checked.receiver)};
+            checked.result = instantiated(of_receiver, checked.result);
+        }
         checked.generic.reset();
     }
     set_type(work.expr, checked.result);
@@ -472,7 +518,7 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
         if (!counted) {
             expected = of(TypeKind::error);
         } else if (callee.form == CallForm::parameters) {
-            expected = seen(callee.params[at], callee.substituted);
+            expected = callee.params[at];
             site = parameter_site(callee.modes, at);
         } else if (callee.form == CallForm::wraps && work.expected &&
                    context_.get().result.types.is_untyped(*work.expected)) {
@@ -497,7 +543,10 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     }
     const Callee callee = calls_.back();
     if (callee.generic) {
-        continue_generic_call(work, call);
+        continue_generic_call(work, syntax().list(call.args));
+        if (target && target->kind == TargetKind::enum_case) {
+            set_callee_type(call.callee, type_of(work.expr));
+        }
         return;
     }
     const bool is_expect =
@@ -518,8 +567,8 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
             }
             for (std::size_t at = 0; at < arguments.size(); ++at) {
                 const ExprId argument = arguments[at];
-                require_at(argument, seen(callee.params[at], callee.substituted),
-                           parameter_site(callee.modes, at), span_of(argument), kTypeMismatch);
+                require_at(argument, callee.params[at], parameter_site(callee.modes, at),
+                           span_of(argument), kTypeMismatch);
             }
             join_case_lengths(work.expr, arguments);
             break;
@@ -658,8 +707,7 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                       .params = is_print ? std::span<const TypeRef>{}
                                          : std::span<const TypeRef>{&boolean_, 1},
                       .modes = {},
-                      .result = of(TypeKind::void_type),
-                      .substituted = false};
+                      .result = of(TypeKind::void_type)};
     }
     const auto types = fn_types(context, function);
     if (!types) {
@@ -671,7 +719,6 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                   .modes = signature.modes,
                   .result = signature.throws ? result_type(signature.result, *signature.throws)
                                              : signature.result,
-                  .substituted = false,
                   .generic = generic_signature(function)};
 }
 

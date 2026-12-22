@@ -134,7 +134,8 @@ void Walker::check_function(ModuleId module, FnId fn) {
                  .self_type = signature->self_value.and_then(
                      [&context](names::SymbolId self) { return declared_type(context, self); }),
                  .thrown = thrown,
-                 .propagated = propagated};
+                 .propagated = propagated,
+                 .handoffs = context.result.handoffs.size()};
     const FnBody& body = tree(context, module).fn(fn).body;
     if (const auto* block = std::get_if<StmtId>(&body)) {
         push(*block);
@@ -175,7 +176,8 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::field_default};
+                 .kind = BodyKind::field_default,
+                 .handoffs = context.result.handoffs.size()};
     const TypeRef expected = declared_type(context, *symbol).value_or(of(TypeKind::error));
     push(value, expected);
     run();
@@ -187,7 +189,8 @@ void Walker::check_test(ModuleId module, StmtId body) {
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
-                 .kind = BodyKind::test};
+                 .kind = BodyKind::test,
+                 .handoffs = context_.get().result.handoffs.size()};
     push(body);
     run();
     check_handling(context_, module, FnBody{body});

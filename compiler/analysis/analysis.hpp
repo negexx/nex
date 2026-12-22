@@ -89,7 +89,7 @@ struct TypeData {
     ListRef arguments;                      // element; success then error; generic arguments
     std::optional<std::uint64_t> length;    // array
     std::optional<names::SymbolId> symbol;  // structure, enumeration, generic_param
-    bool open_length{};                     // array: its length is left to slice 6, and unknown
+    bool open_length{};                     // array: never set since slice 6
 
     friend auto operator<=>(const TypeData&, const TypeData&) = default;
 };
@@ -143,6 +143,8 @@ public:
     [[nodiscard]] std::size_t arity(TypeRef type) const noexcept;
     // O(log arity).
     [[nodiscard]] TypeRef argument(TypeRef type, std::size_t at) const noexcept;
+    // The type at the position of a list that has it. O(log size).
+    [[nodiscard]] TypeRef element(ListRef list, std::size_t at) const noexcept;
     // All of them, in O(arity): for declared types, the dump and the tests, never per instance.
     [[nodiscard]] std::vector<TypeRef> arguments(TypeRef type) const;
     // For work over many instances: what is kept by ListRef is found once for a shared part.
@@ -179,9 +181,21 @@ public:
     // same place. It is what the values of a join say together, and is the type of nothing.
     [[nodiscard]] TypeRef filled(TypeRef type, TypeRef known);
 
+    // As filled, but a part that is handed_off takes what known has there, error included: it is
+    // what a use has given an expression that was typed before that was known.
+    [[nodiscard]] TypeRef solved(TypeRef type, TypeRef known);
+
+    // Each part of type that is handed_off made error, the rest as it is: what a use that fixes
+    // nothing there gives. Iterative.
+    [[nodiscard]] TypeRef closed(TypeRef type);
+
     // Whether handed_off is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_handed_off(TypeRef type) const noexcept {
         return handed_off_types_[type.index] != 0;
+    }
+
+    [[nodiscard]] bool has_handed_off(ListRef list) const noexcept {
+        return handed_off_lists_[list.index] != 0;
     }
 
     // Whether a type that a literal has when nothing gives it one, i64, u64, f64 or an untyped
@@ -203,7 +217,7 @@ public:
 
 private:
     // What a part of the first type of a join takes from the second.
-    enum class Takes : std::uint8_t { lengths, handed_off };
+    enum class Takes : std::uint8_t { lengths, handed_off, solved, closed };
 
     // A pair of types, or of list nodes, that with_lengths or filled has yet to join.
     struct Lengthening {
@@ -243,6 +257,7 @@ private:
     std::vector<std::uint8_t> generic_lists_{0};
     std::vector<std::uint8_t> open_length_lists_{0};
     std::vector<std::uint8_t> handed_off_lists_{0};
+    TypeRef error_;  // that of closed, interned by its first call
     std::vector<std::uint8_t> literal_lists_{0};
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
     // Of with_lengths and filled.
@@ -288,6 +303,16 @@ struct SegmentInfo {
     TypeRef type;
 };
 
+// The type arguments of one use of a generic declaration (spec, What slice 7 sees).
+struct GenericUse {
+    names::SymbolId declaration;  // a function, method, struct, enum, or an interface method
+                                  // called through a constraint
+    ListRef type_arguments;  // of the struct or enum that declares the method or case, or of the
+                             // struct or enum itself; through a constraint, the one receiver type;
+                             // empty for a function
+    ListRef arguments;       // the declaration's own, in the order of its <...>
+};
+
 // The tables of one module.
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct ModuleTypes {
@@ -296,6 +321,10 @@ struct ModuleTypes {
     std::vector<std::optional<Target>> patterns;              // by PatternId.index: the case named
     std::map<std::uint32_t, std::vector<SegmentInfo>> paths;  // by ExprId.index of a PathExpr
     std::map<BindingSite, TypeRef> bindings;
+    // By ExprId.index: a call, a struct literal, a case.
+    std::map<std::uint32_t, GenericUse> generic_uses;
+    // By TypeId.index: a written type of a generic struct or enum, aliases included.
+    std::map<std::uint32_t, GenericUse> generic_types;
 };
 
 enum class HandoffReason : std::uint8_t {
@@ -305,7 +334,8 @@ enum class HandoffReason : std::uint8_t {
     generic_literal,
     unfixed_parameter,
     unchecked_interface,
-    // An array length or a comptime assert that is not evaluated: what it reads is handed off.
+    // Never produced since slice 6: a length or an assert that reads what is handed off has no
+    // value and is not reported, and what it reads is handed off by its own handoff.
     unevaluated_constant,
 };
 

@@ -196,7 +196,10 @@ std::optional<TypeRef> Walker::asked_of_result(ExprId operand, std::optional<Typ
         return std::nullopt;
     }
     const TypeKind kind = kind_of(*success);
-    if (is_unknown(kind) || kind == TypeKind::untyped_integer || kind == TypeKind::untyped_float) {
+    // Inside a generic use, what is not solved yet is still asked for: the call then waits for it.
+    const bool waits = kind == TypeKind::handed_off && !inferences_.empty();
+    if ((is_unknown(kind) && !waits) || kind == TypeKind::untyped_integer ||
+        kind == TypeKind::untyped_float) {
         return std::nullopt;
     }
     Context& context = context_;
@@ -274,6 +277,10 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         const TypeRef success = guessed ? of(TypeKind::error) : given;
         set_type(work.expr, success);
         if (node.capture) {
+            // An error that the use around this has not solved is read before it is.
+            if (!inferences_.empty() && type_table().has_handed_off(failure)) {
+                hand_off(span_of(node.lhs), HandoffReason::generic_operation);
+            }
             bind_error(work.expr, failure);
         }
         resume(work);
@@ -285,9 +292,14 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
     } else {
         check_fallback(work, node.handler);
         TypeRef joined = type_of(work.expr);
-        join_lengths(joined, type_of(node.handler));
+        // Where the success is not solved, the fallback says what it is of, as an arm does.
+        std::optional<Agreement> agreed = agreement_of(joined);
+        join_value(joined, agreed, node.handler, type_of(node.handler), false);
         if (std::optional<ExprInfo>& info = tables().expressions[work.expr.index]) {
             info->type = joined;
+        }
+        if (agreed) {
+            record_said(work.expr, agreed->type, joined);
         }
     }
 }
@@ -384,7 +396,7 @@ bool Walker::wrong_case(ExprId thrown, TypeRef failure) {
     if (symbol.kind != SymbolKind::enum_case || symbol.parent != owner) {
         return true;
     }
-    const std::size_t arity = case_of(failure, *found).payload.size();
+    const std::size_t arity = case_of(failure, *found, 0).payload.size();
     const auto* call = std::get_if<Call>(&syntax().expr(without_parentheses(thrown)).data);
     if (call == nullptr) {
         return arity != 0;
@@ -453,7 +465,7 @@ bool Walker::check_thrown_case(ExprId call, const Callee& callee,
         return false;
     }
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        const TypeRef payload = seen(callee.params[at], callee.substituted);
+        const TypeRef payload = callee.params[at];
         const TypeRef actual = type_of(arguments[at]);
         if (!goes_with(actual, payload)) {
             report_mismatch(kBadThrow, found->second, payload, actual);

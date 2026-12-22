@@ -482,15 +482,16 @@ TEST(FlowAggregate, CasesWithAndWithoutPayloads) {
                                      "  return\n");
 }
 
-// What is expected of a field of an instance depends on a type parameter. A case that the tables
-// then do not name is marked; one that they name keeps its name, and only its type is open.
-TEST(FlowAggregate, ACaseThatTheTablesLeaveOpenIsNamedAsWritten) {
-    const Lowered made = lowered_main("enum Pick<T> { idle, took(T) }\n"
-                                      "struct Box<T> { a: Option<T>, b: Option<T>, c: T, d: T }\n"
-                                      "fn f(n: u8) {\n"
-                                      "    let x: Box<u8> = Box { a: .some(n), b: Option.none, "
-                                      "c: Pick.idle, d: .idle }\n"
-                                      "}\n");
+// What is expected of a field of an instance depends on a type parameter. Since slice 6 the tables
+// type each case with the arguments of the instance, so none is marked and none is open.
+TEST(FlowAggregate, ACaseOfAGenericInstanceIsTypedWithItsArguments) {
+    const Lowered made =
+        lowered_main("enum Pick<T> { idle, took(T) }\n"
+                     "struct Box<T> { a: Option<T>, b: Option<T>, c: Pick<T>, d: Pick<T> }\n"
+                     "fn f(n: u8) {\n"
+                     "    let x: Box<u8> = Box { a: .some(n), b: Option.none, "
+                     "c: Pick.idle, d: .idle }\n"
+                     "}\n");
     EXPECT_EQ(printed(made, "f"),
               "fn main.f\n"
               "  param n: u8\n"
@@ -498,22 +499,18 @@ TEST(FlowAggregate, ACaseThatTheTablesLeaveOpenIsNamedAsWritten) {
               "b0:\n"
               "  begin x\n"
               "  %1: u8 = copy n\n"
-              "  begin %2\n"
-              "  %2: ? = aggregate case? .some(%1)\n"
-              "  begin %3\n"
-              "  %3: ? = aggregate case? .none\n"
+              "  %2: Option<u8> = aggregate .some(%1)\n"
+              "  %3: Option<u8> = aggregate .none\n"
               "  begin %4\n"
-              "  %4: ? = aggregate main.Pick.idle\n"
+              "  %4: Pick<u8> = aggregate main.Pick.idle\n"
               "  begin %5\n"
-              "  %5: ? = aggregate case? .idle\n"
+              "  %5: Pick<u8> = aggregate main.Pick.idle\n"
               "  begin %6\n"
               "  %6: Box<u8> = aggregate main.Box { a: %2, b: %3, c: %4, d: %5 }\n"
               "  init x = %6\n"
               "  end-scope %6\n"
               "  end-scope %5\n"
               "  end-scope %4\n"
-              "  end-scope %3\n"
-              "  end-scope %2\n"
               "  jump c2\n"
               "c1:\n"
               "  return\n"
