@@ -783,6 +783,8 @@ private:
                                                                  ExprId callee, Shape& shape);
     [[nodiscard]] std::optional<names::SymbolId> method_named(TypeRef receiver,
                                                               std::string_view name);
+    // The static method that the constraints of the type parameter written there give by the name.
+    [[nodiscard]] std::optional<names::SymbolId> constraint_static(Span parameter, Span name);
     [[nodiscard]] Shape shape_of(ExprRef at);
     // The shape of a match, of a call and of a path.
     void match_shape(Shape& shape, ExprRef at, const Match& match);
