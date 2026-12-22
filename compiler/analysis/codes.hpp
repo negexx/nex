@@ -8,6 +8,11 @@ namespace nex::analysis::detail {
 
 // Ownership (slice 8): a use of a value after it was moved.
 inline constexpr DiagnosticCode kUseAfterMove = DiagnosticCode::code<203>();
+// A ViewMut result whose origin cannot be edited, an edit of a place that is not mutable, and a
+// view or a view holder where none may be.
+inline constexpr DiagnosticCode kReturnedOrigin = DiagnosticCode::code<206>();
+inline constexpr DiagnosticCode kImmutablePlace = DiagnosticCode::code<207>();
+inline constexpr DiagnosticCode kHeldView = DiagnosticCode::code<208>();
 // A part of a value moved out of it, and a move of what the function does not own.
 inline constexpr DiagnosticCode kPartialMove = DiagnosticCode::code<210>();
 inline constexpr DiagnosticCode kMoveOfBorrowed = DiagnosticCode::code<211>();

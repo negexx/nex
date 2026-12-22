@@ -1,6 +1,6 @@
 # 0018 · Move checking
 
-**Proposed** · 22 December 2026 · Slice 8, pull request 1. Nothing here binds the project until the owner accepts it.
+**Accepted** by the owner on 22 December 2026 · Slice 8, pull request 1.
 
 This record fixes the decisions that the move checker took inside the approved [spec](../specs/2026-12-22-slice-8-ownership.md) and [ADR 0017](0017-slice-8-rulings.md). The code is in `compiler/analysis/ownership/`. It reports NX0203, NX0210 and NX0211 and tracks no loans. There is no code generation, and nothing here is a benchmark.
 

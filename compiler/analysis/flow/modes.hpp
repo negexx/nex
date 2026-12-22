@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -80,8 +81,8 @@ public:
           const Analysis& analysis);
 
     [[nodiscard]] Copyness copyness(TypeRef type);
-    // Whether a View, a ViewMut or a str is the type, or is in it through Option, Result and
-    // arrays. A struct is never Copy, so what its fields hold changes no access.
+    // Whether the type is a View, a ViewMut, a str or a view holder, or has a type argument of
+    // which that is so, at any depth. A view holder is never Copy, so it changes no access.
     [[nodiscard]] bool holds_view(TypeRef type);
     // Of a function, a method or a signature of an interface, from its declaration, and of a
     // built-in method from the built-in table, where owner is the name that the table has for its
@@ -99,6 +100,7 @@ private:
     std::reference_wrapper<const names::Package> package_;
     std::reference_wrapper<const names::Resolution> resolution_;
     std::reference_wrapper<const TypeTable> types_;
+    std::reference_wrapper<const std::set<names::SymbolId>> view_holders_;
     std::map<TypeRef, Copyness> copy_;
     std::map<TypeRef, bool> view_;
     std::map<names::SymbolId, bool> payload_free_;

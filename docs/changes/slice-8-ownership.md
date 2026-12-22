@@ -1,6 +1,6 @@
 # slice-8-ownership
 
-Mode: critical. Spec: [slice 8](../specs/2026-12-22-slice-8-ownership.md). Rulings: [ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0009](../decisions/0009-ownership-rulings.md).
+Mode: critical. Spec: [slice 8](../specs/2026-12-22-slice-8-ownership.md). Rulings: [ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0009](../decisions/0009-ownership-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md). Part 2 is two pull requests, 2a and 2b ([plan](../plans/slice-8-loans.md)).
 
 Consumers: users of `nex check` and its `--json` output; slices 9 to 11, which assume these rules hold; `--emit=interface` readers. Exclusions and rollback: as in the spec.
 
@@ -39,4 +39,17 @@ None.
 - `clang-tidy` over the whole tree (`--target tidy -- -k 0`): the first run had about 48 findings in the new and changed files. They were fixed in code and tests, with no new `NOLINT`, and the last run had none.
 - A review by probe programs then found that a move between two uses in a loop was reported on the wrong line. It was fixed with a test before the last run.
 - `ctest -j 6`, slow tests included: 2504 tests, none failed, with `NexFrontendMeasure.WrapperPassesAPathWithSpaces` left out (agreed by the owner). It failed before this change: the PowerShell execution policy blocks `measure_frontend.ps1`. 8 tests that need symbolic links or non-regular files were skipped.
+- Not run: `msvc-*`, `gcc-*` and the Debug presets.
+
+## Results, pull request 2a
+
+Branch `claude/slice-8-loans-31e29f`, `clang-cl-release` only, over `24a18c4`.
+
+Last run, on the final tree:
+
+- `cmake --build --target all format-check`: passed.
+- `ctest -j 6`, slow tests included: 2557 tests, none failed, with `NexFrontendMeasure.WrapperPassesAPathWithSpaces` left out as in pull request 1. 8 tests that need symbolic links or non-regular files were skipped.
+- `clang-tidy` over the whole tree (`--target tidy -- -k 0`): passed. The first run had findings in the new and changed files; they were fixed with no new `NOLINT`.
+- While those findings were being fixed, part of `ownership/mutability.cpp` (not yet tracked) was deleted by mistake and rebuilt from the earlier edits. The final review read the file whole.
+- The final review found that a `ViewMut` could be formed from a shared view held as an element of a `ViewMut`. It was fixed with a test before the last run.
 - Not run: `msvc-*`, `gcc-*` and the Debug presets.

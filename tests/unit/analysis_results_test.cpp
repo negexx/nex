@@ -495,7 +495,6 @@ TEST(AnalysisResults, AnUnannotatedInitializerIsASiteOfAView) {
 TEST(AnalysisResults, AFallbackFormsNoViewAwayFromASite) {
     const std::string_view decls{"enum E { bad }\n"
                                  "struct P { v: View<u8> }\n"
-                                 "enum W { w(View<u8>) }\n"
                                  "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"
                                  "fn keep(take a: View<u8>) {}\n"};
     expect_rows(
@@ -503,7 +502,8 @@ TEST(AnalysisResults, AFallbackFormsNoViewAwayFromASite) {
          {.function = "fn f(a: View<u8>) { var v = a\nv = pick(a) catch [] }", .code = "NX0401"},
          {.function = "fn f(a: View<u8>) { keep(pick(a) catch [1, 2]) }", .code = "NX0401"},
          {.function = "fn f(a: View<u8>) { let p = P { v: pick(a) catch [] } }", .code = "NX0401"},
-         {.function = "fn f(a: View<u8>) { let w: W = .w(pick(a) catch []) }", .code = "NX0401"},
+         {.function = "fn f(a: View<u8>) { let o: Option<View<u8>> = .some(pick(a) catch []) }",
+          .code = "NX0401"},
          {.function = "fn f(a: View<u8>, o: [u8; 2]) { _ = pick(a) catch o }", .code = "NX0401"}},
         decls);
 }

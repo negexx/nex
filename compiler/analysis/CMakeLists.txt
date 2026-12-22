@@ -36,6 +36,7 @@ add_library(nex_analysis STATIC
     needs.cpp
     operators.cpp
     ownership/moves.cpp
+    ownership/mutability.cpp
     ownership/ownership.cpp
     ownership/places.cpp
     patterns.cpp
@@ -47,6 +48,7 @@ add_library(nex_analysis STATIC
     substitution.cpp
     types.cpp
     units.cpp
+    view_headers.cpp
     walker.cpp)
 target_include_directories(nex_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_analysis PUBLIC nex_names nex_frontend nex_support nex_options)
