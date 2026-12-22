@@ -5,7 +5,7 @@
 
 ## Context
 
-Reading the source files of a package is the largest cost of `nex check` for a package of many small files: for a package of 1,000 small files most of a run of 104 to 113 ms is the file system (a status query, an open and a read for each file), not the compiler, and reading ahead brings the run to 47 to 50 ms. The [slice 4 refactor](../reviews/slice-4-refactor-results.md) tried a threaded loader as a prototype (step 24): 34 to 40% faster end to end on 1,000 files, but 12.5 to 13.4% more peak working set, where the plan allows 5%, so it was rejected. The owner then asked for it to be built properly, as an adaptive loader, with an exception to the 5% gate for the fixed overhead of the threads. The measurements below show where that overhead is, and that it is only paid by the packages that gain from it.
+Reading the source files of a package is the largest cost of `nex check` for a package of many small files: for a package of 1,000 small files most of a run of 103 to 105 ms is the file system (a status query, an open and a read for each file), not the compiler, and reading ahead brings the run to 43 to 44 ms. The [slice 4 refactor](../reviews/slice-4-refactor-results.md) tried a threaded loader as a prototype (step 24): 34 to 40% faster end to end on 1,000 files, but 12.5 to 13.4% more peak working set, where the plan allows 5%, so it was rejected. The owner then asked for it to be built properly, as an adaptive loader, with an exception to the 5% gate for the fixed overhead of the threads. The measurements below show where that overhead is, and that it is only paid by the packages that gain from it.
 
 ## Decision
 
@@ -44,15 +44,17 @@ Four are the knee: two more readers give 6 points of time for 0.14 MB, and the t
 
 | Workload | Time | Peak working set | Heap of the reading phase |
 |---|---|---|---|
-| 1 to 8 files (read by the caller) | unchanged | +0.3 to +0.5% | unchanged |
-| 16 files | -4% | +0.50 MB (+10.6%) | +4.6 KB |
-| 32 files | -12 to -14% | +0.46 MB (+9.6%) | +8.9 KB |
-| 64 files | -22 to -26% | +0.46 MB (+9.4%) | +17 KB |
-| 1,000 files | -55% | +0.53 to +0.64 MB (+7.7 to +9.0%) | +16.5 KB (+4.2%) |
-| 64 files of 1 MiB | -21 / -28% | +0.43 to +0.44 MB (+0.6%) | +17 KB (+0.0%) |
-| 20,000 names, 20,000 errors, 20,000 short lines, 2,000 lines, 2,000 mixed (below 16 files) | unchanged | within ±1.5% | +0.0% |
+| 1 to 8 files (read by the caller) | within the noise of the method | +0.1 to +0.3% | unchanged |
+| 16 files | -3 to -4% | +0.46 to +0.53 MB (+9.8 to +11.3%) | +4.6 KB |
+| 32 files | -10 to -12% | +0.47 MB (+9.9 to +10.5%) | +8.6 KB |
+| 64 files | -20 to -24% | +0.43 MB (+9.2 to +9.3%) | +16 KB |
+| 1,000 files | -58% | +0.51 to +0.58 MB (+7.5 to +8.5%) | +16 KB (+4.0%) |
+| 64 files of 1 MiB | -26 / -30% | +0.43 MB (+0.6%) | +16 KB (+0.0%) |
+| 20,000 names, 20,000 errors, 20,000 short lines, 2,000 lines, 2,000 mixed (below 16 files) | unchanged, but for `line2000` on MSVC (see below) | within ±3.1% | +0.0% |
 
-A package below 16 files is the code before the loader plus 12 to 24 KB (+0.2 to +0.4%) of larger code. A package from 16 files pays a fixed 0.43 to 0.64 MB, which is 8 to 11% of the peak of a package of 16 to 1,000 small files and 0.6% of one of 64 MB, and is faster for it. **The 5% gate on the peak working set is waived for this and only this: the fixed cost of the reader threads, in packages that have them.** It is not waived for the heap, which is a few KB, nor for any other workload, and it is still checked for every change.
+A package below 16 files is the code before the loader plus 4 to 16 KB (+0.1 to +0.3%) of larger code. A package from 16 files pays a fixed 0.43 to 0.59 MB, which is 8 to 11% of the peak of a package of 16 to 1,000 small files and 0.6% of one of 64 MB, and is faster for it. **The 5% gate on the peak working set is waived for this and only this: the fixed cost of the reader threads, in packages that have them.** It is not waived for the heap, which is a few KB, nor for any other workload, and it is still checked for every change.
+
+One small workload is slower on one compiler: `line2000` (one 20 KB file) with MSVC, +6 to +8%. The loader does no work for it that the old code did not; it appears with a change to two lines that such a package never runs, so it is taken to be code placement. The [record](../reviews/slice-4-refactor-results.md#the-adaptive-source-loader) has the measurements.
 
 ## Alternatives that were measured and rejected
 
