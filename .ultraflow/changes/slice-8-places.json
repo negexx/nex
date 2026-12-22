@@ -7,17 +7,38 @@
     {
       "id": "headers",
       "text": "View-holding types (NX0208) and the ViewMut header rule (NX0206)",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^Analysis\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Analysis\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T23:03:52.208Z",
+        "run": "2e29da4f-c3c2-496a-a31f-777932ab682b",
+        "commit": "7c9a2d08d717a28650e40e301c54919c4698c44d",
+        "exit": 0
+      }
     },
     {
       "id": "places",
       "text": "Edit access needs a mutable place (NX0207), NX0208 in bodies",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T23:03:54.115Z",
+        "run": "f716938e-0bc7-4688-95d4-67f70a7bc57b",
+        "commit": "7c9a2d08d717a28650e40e301c54919c4698c44d",
+        "exit": 0
+      }
     },
     {
       "id": "corpus",
       "text": "8 pending cases reported, the rest exact, pass cases clean",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-22T23:04:00.130Z",
+        "run": "54944af1-85e2-43a2-aec4-8c761da6c429",
+        "commit": "7c9a2d08d717a28650e40e301c54919c4698c44d",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -450,6 +471,47 @@
       "action": "done",
       "key": "s5",
       "note": "uncommitted over 24a18c4; build+format-check clean, ctest 2557/2557 with WrapperPassesAPathWithSpaces left out (owner), clang-tidy clean; ultraflow:branch-reviewer findings M1, M2, M4 fixed and rechecked."
+    },
+    {
+      "action": "verify",
+      "key": "headers",
+      "at": "2026-12-22T23:02:55.585Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "places",
+      "at": "2026-12-22T23:02:57.438Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "corpus",
+      "at": "2026-12-22T23:03:03.570Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "headers",
+      "at": "2026-12-22T23:03:52.208Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "places",
+      "at": "2026-12-22T23:03:54.115Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "corpus",
+      "at": "2026-12-22T23:04:00.130Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-22T23:04:00.686Z",
+      "action": "review",
+      "note": "Commit 7c9a2d0. Task reviews per step (ultraflow:reviewer), then ultraflow:branch-reviewer over the whole change: one NX0207 miss and stale documents found, fixed, rechecked. format-check and clang-tidy clean, ctest 2557/2557 with the known PowerShell test left out (owner), 8 link tests skipped; MSVC, GCC and Debug not run. Risks: two match arms naming ViewMut bindings are refused; a module const of a holder type is accepted. Rollback: revert the two commits."
     }
   ],
   "challengeRequired": true,
@@ -465,5 +527,9 @@
       "note": "Project owner, 22 December 2026, in chat: 'Approve, fix lists freely' - the coordinator may add files a step needs and re-record approval; design, rule, check or step changes still go to the owner. Added files are reported."
     }
   ],
-  "approved": "Owner, 22 December 2026, answering 'Change S5's check to skip the known test, then commit 2a and open a PR?' with 'Yes, both': s5's check now leaves out NexFrontendMeasure.WrapperPassesAPathWithSpaces, which fails before this change."
+  "approved": "Owner, 22 December 2026, answering 'Change S5's check to skip the known test, then commit 2a and open a PR?' with 'Yes, both': s5's check now leaves out NexFrontendMeasure.WrapperPassesAPathWithSpaces, which fails before this change.",
+  "branchReview": "PASS",
+  "counterexamples": "By reading: ViewMut from a View or str element (fixed with a test), chains through shared views, parts of a ViewMut, call results, match and catch arms, holders moved or stored, non-static view arrays, duplicates at the diagnostic limit, long chains.",
+  "reviewedCommit": "7c9a2d08d717a28650e40e301c54919c4698c44d",
+  "review": "Commit 7c9a2d0. Task reviews per step (ultraflow:reviewer), then ultraflow:branch-reviewer over the whole change: one NX0207 miss and stale documents found, fixed, rechecked. format-check and clang-tidy clean, ctest 2557/2557 with the known PowerShell test left out (owner), 8 link tests skipped; MSVC, GCC and Debug not run. Risks: two match arms naming ViewMut bindings are refused; a module const of a holder type is accepted. Rollback: revert the two commits."
 }
