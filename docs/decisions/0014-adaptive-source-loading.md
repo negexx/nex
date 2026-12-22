@@ -54,7 +54,7 @@ Four are the knee: two more readers give 6 points of time for 0.14 MB, and the t
 
 A package below 16 files is the code before the loader plus 4 to 16 KB (+0.1 to +0.3%) of larger code. A package from 16 files pays a fixed 0.43 to 0.59 MB, which is 8 to 11% of the peak of a package of 16 to 1,000 small files and 0.6% of one of 64 MB, and is faster for it. **The 5% gate on the peak working set is waived for this and only this: the fixed cost of the reader threads, in packages that have them.** It is not waived for the heap, which is a few KB, nor for any other workload, and it is still checked for every change.
 
-One small workload is slower on one compiler: `line2000` (one 20 KB file) with MSVC, +6 to +8%. The loader does no work for it that the old code did not; it appears with a change to two lines that such a package never runs, so it is taken to be code placement. The [record](../reviews/slice-4-refactor-results.md#the-adaptive-source-loader) has the measurements.
+One small workload is slower on one compiler: `line2000` (one 20 KB file) with MSVC, +6 to +8%. The loader does no work for it that the old code did not: it is code placement, since the same source linked in another order is as slow. The [record](../reviews/slice-4-refactor-results.md#the-adaptive-source-loader) has the measurements.
 
 ## Alternatives that were measured and rejected
 
