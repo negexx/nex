@@ -115,8 +115,8 @@ template <class Value, class Leaf, class Join>
     std::unreachable();
 }
 
-[[nodiscard]] std::vector<ParamMode> param_modes(const SyntaxTree& tree, FnId fn) {
-    return tree.list(tree.fn(fn).signature.params) |
+[[nodiscard]] std::vector<ParamMode> param_modes(const SyntaxTree& tree, ParamListId params) {
+    return tree.list(params) |
            std::views::transform([](const Param& written) { return param_mode(written.mode); }) |
            std::ranges::to<std::vector>();
 }
@@ -177,7 +177,7 @@ Copyness Modes::copyness(TypeRef type) {
             case enumeration:
                 return data.symbol && payload_free(*data.symbol) ? Copyness::yes : Copyness::no;
             case generic_param:
-                return data.symbol && declared_copy(*data.symbol) ? Copyness::yes : Copyness::open;
+                return data.symbol && declared_copy(*data.symbol) ? Copyness::yes : Copyness::no;
             case error:
             case handed_off:
                 return Copyness::open;
@@ -226,12 +226,18 @@ std::optional<CallModes> Modes::call_modes(const Target& target, std::string_vie
     }
     const SyntaxTree& tree = package_.get().modules[callee.module->index].tree;
     if (const auto* fn = std::get_if<FnId>(&callee.site)) {
-        return CallModes{.receiver = std::nullopt, .params = param_modes(tree, *fn)};
+        return CallModes{.receiver = std::nullopt,
+                         .params = param_modes(tree, tree.fn(*fn).signature.params)};
+    }
+    if (const auto* signature = std::get_if<SigId>(&callee.site)) {
+        const auto& declared = tree.sig(*signature).data;
+        return CallModes{.receiver = receiver_mode(declared.receiver),
+                         .params = param_modes(tree, declared.signature.params)};
     }
     if (const auto* member = std::get_if<MemberId>(&callee.site)) {
         if (const auto* method = std::get_if<MethodDecl>(&tree.member(*member).data)) {
             return CallModes{.receiver = receiver_mode(method->receiver),
-                             .params = param_modes(tree, method->fn)};
+                             .params = param_modes(tree, tree.fn(method->fn).signature.params)};
         }
     }
     return std::nullopt;

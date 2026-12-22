@@ -279,28 +279,28 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
                                         .symbol = named(resolution, SymbolKind::function, "f"),
                                         .owner = {},
                                         .name = {}},
-                             .arguments = {{.value = t1, .mode = ArgumentMode::lent},
+                             .arguments = {{.value = t1, .mode = ArgumentMode::read},
                                            {.value = t2, .mode = ArgumentMode::take}}});
     draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::method,
                                         .symbol = named(resolution, SymbolKind::method, "bump"),
                                         .owner = {},
                                         .name = {}},
-                             .arguments = {{.value = t5, .mode = ArgumentMode::lent}},
+                             .arguments = {{.value = t5, .mode = ArgumentMode::read}},
                              .receiver = true});
     draft.emit(
         b0,
         CallInstr{.callee = {.kind = CalleeKind::builtin_function, .owner = {}, .name = "print"},
-                  .arguments = {{.value = t4, .mode = ArgumentMode::lent}}});
+                  .arguments = {{.value = t4, .mode = ArgumentMode::read}}});
     draft.emit(
         b0, CallInstr{
                 .callee = {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"},
-                .arguments = {{.value = t5, .mode = ArgumentMode::lent}},
+                .arguments = {{.value = t5, .mode = ArgumentMode::read}},
                 .receiver = true});
     draft.emit(
         b0, CallInstr{
                 .callee = {.kind = CalleeKind::builtin_member, .owner = "expect", .name = "equal"},
-                .arguments = {{.value = t1, .mode = ArgumentMode::lent},
-                              {.value = t1, .mode = ArgumentMode::lent}}});
+                .arguments = {{.value = t1, .mode = ArgumentMode::read},
+                              {.value = t1, .mode = ArgumentMode::read}}});
     draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::open, .owner = {}, .name = "grow"},
                              .arguments = {{.value = t8, .mode = ArgumentMode::open}}});
 

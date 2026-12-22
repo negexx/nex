@@ -46,7 +46,8 @@ struct Local {
     Span span{};
     // Of a parameter or self only. implicit_read prints nothing, read prints "read".
     std::optional<AccessMode> mode = std::nullopt;
-    bool marked{};  // it has begin and end-scope markers
+    bool marked{};        // it has begin and end-scope markers
+    bool reassignable{};  // a var binding
 };
 
 enum class TempKind : std::uint8_t { value, loan, static_view };
@@ -95,6 +96,7 @@ struct Read {
     TempId result{};
     Access access{};
     Place place{};
+    bool pattern{};  // a match pattern made it
 };
 
 // A literal by its source span, a named constant, or a synthesized bool or integer.
@@ -160,7 +162,7 @@ struct Callee {
     std::string_view name;   // built-ins and open callees
 };
 
-enum class ArgumentMode : std::uint8_t { take, lent, open };
+enum class ArgumentMode : std::uint8_t { take, read, edit, open };
 
 struct Argument {
     TempId value{};

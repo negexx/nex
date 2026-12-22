@@ -148,8 +148,8 @@ TEST(FlowAggregate, ADefaultThatBuildsItsOwnStructDoesNotLoop) {
               "uses: default main.A.n, fn main.size\n");
 }
 
-// The type of a default that depends on a type parameter is not given for an instance.
-TEST(FlowAggregate, ADefaultOfAnInstanceHasAnOpenType) {
+// The tables cannot intern the type of an instance's field, so its default has the declared one.
+TEST(FlowAggregate, ADefaultOfAnInstanceHasItsDeclaredType) {
     const Lowered made = lowered_main("struct Slot<T> { item: Option<T> = .none, n: u8 = 0 }\n"
                                       "fn f() {\n"
                                       "    let s: Slot<u8> = Slot {}\n"
@@ -159,7 +159,7 @@ TEST(FlowAggregate, ADefaultOfAnInstanceHasAnOpenType) {
                                   "b0:\n"
                                   "  begin s\n"
                                   "  begin %1\n"
-                                  "  %1: ? = default main.Slot.item\n"
+                                  "  %1: Option<T> = default main.Slot.item\n"
                                   "  %2: u8 = default main.Slot.n\n"
                                   "  begin %3\n"
                                   "  %3: Slot<u8> = aggregate main.Slot { item: %1, n: %2 }\n"

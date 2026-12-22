@@ -1,0 +1,12 @@
+//! expect: NX0210 line 9
+//! covers: rule.partial-moves
+// Reference: Implicit transfer sites (a pattern cannot move out a payload that is not Copy).
+
+fn consume(take packet: Buffer<u8>) { }
+
+fn drain(take held: Option<Buffer<u8>>) {
+    match held {
+        .some(packet) => consume(packet),
+        .none => { }
+    }
+}

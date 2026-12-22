@@ -1,14 +1,14 @@
 # Nex implementation roadmap
 
-**Project status · 21 December 2026.** Slices 0–5 are implemented. Slice 6, generics with constraints, is built on its branch in two parts (generic types, then constraints, conformance, generic bodies, results through type parameters and `--emit=instances`; [ADR 0014](decisions/0014-generics.md), proposed) and is not merged. Slice 4 merged in PR #9 (`5c7ad27`). Its proposed refactor is awaiting approval. Slice 5 type checking merged in PR #12. Slice 7 is in progress: `nex check --emit=cfg` prints control-flow graphs ([ADR 0015](decisions/0015-control-flow-form.md), proposed), and `clang-tidy` and the MSVC build have run on it, with every finding fixed (the slice is not merged; see the [backlog](backlog.md) for what was run). These are project milestones. A checkout of an earlier branch may only parse files.
+**Project status · 22 December 2026.** Slices 0–7 are implemented and merged into `main`. Slice 4 merged in PR #9 (`5c7ad27`) and its refactor in PR #18. Slice 5, type checking, merged in PR #12. Slice 6, generics with constraints, merged in PRs #16 and #17 ([ADR 0014](decisions/0014-generics.md), accepted). Slice 7, control-flow graphs (`nex check --emit=cfg`), merged in PR #14 ([ADR 0015](decisions/0015-control-flow-form.md), accepted). Slice 8, ownership checking, is in progress: its first pull request reports moves (NX0203 without loans, NX0210, NX0211). These are project milestones. A checkout of an earlier branch may only parse files.
 
 The [language overview](../Nex.md), [reference](language/reference.md) and [architecture](architecture.md) describe the design. The [master plan](specs/2026-12-12-nex-master-plan.md) and approved slice specifications define delivery. The [backlog](backlog.md) tracks the work and the separate evidence needed to claim that each migration problem has been addressed.
 
 ## Current work
 
 - **Keep slice 4 closed.** Package loading, name resolution, `--emit=interface` and `--emit=deps` provide the starting point. Printed modes and `from` clauses describe declarations. Checking their meaning and inferring origins belong to slice 8.
-- **Preserve the refactor plan.** The proposed `docs/plans/slice-4-refactor.md` in the slice 4 worktree defines its own comparisons, correctness exceptions and performance thresholds. Reuse its snapshots when available. Run new edit experiments separately against the merged version and repeat after integration. Neither the refactor nor a cache implementation blocks later slices.
-- **Finish slice 6.** The branch holds the generics and constraints work with no handoff left ([ADR 0014](decisions/0014-generics.md)). It opens as two pull requests, generic types first. Its known gaps (the per-type result condition, the instance listing of impl methods and the dead open-length code) are in that record. Keep the 19 original type, result and constant failures as a regression set alongside the new cases.
+- **Slice 4 refactor.** Merged in PR #18 with the adaptive source loader ([ADR 0016](decisions/0016-adaptive-source-loading.md)). Its measurements are in the [results](reviews/slice-4-refactor-results.md).
+- **Start slice 8.** It checks ownership, moves, borrows and returned origins on the slice 7 graphs, in critical mode. The known gaps of slice 6 (the per-type result condition, the instance listing of impl methods and the dead open-length code) stay recorded in [ADR 0014](decisions/0014-generics.md). Keep the 19 original type, result and constant failures as a regression set.
 
 A throwaway probe on 12 December 2026 built and ran a checked addition through LLVM 23.1.7's C++ API (see the [verified toolchain](architecture.md#verified-local-toolchain)). Slice 10 reproduces it inside the repository.
 
@@ -24,8 +24,8 @@ The first end-to-end milestone is slice 11. A C application calls a checked Nex 
 | 3 · Lexing and parsing | 1 | 2 | Valid examples parse deterministically. Independent syntax errors retain their ranges |
 | 4 · Modules | 1 | 3 | Implemented in #9. Load a package, resolve declarations, imports and visibility, and print declared interfaces and dependencies |
 | 5 · Type checking | 1 | 4 | Implemented in #12. Check the decoder, matches, numeric loop and constants. Reject type and result errors. Account for all deferred lookups |
-| 6 · Generic constraints | 1 | 5 | Verify constrained bodies and enumerate concrete instances without generating code |
-| 7 · Control flow | 1 | 5 | Print deterministic per-function graphs with moves, branches, exits and source spans |
+| 6 · Generic constraints | 1 | 5 | Implemented in #16 and #17. Verify constrained bodies and enumerate concrete instances without generating code |
+| 7 · Control flow | 1 | 5 | Implemented in #14. Print deterministic per-function graphs with moves, branches, exits and source spans |
 | 8 · Ownership | 1 | 7, plus 6 for generics | Validate returned origins across modules and diagnose invalidation at the borrow, conflict and last use |
 | 9 · Lowering | 2 · Native library | 8 | Explicit cleanup and trap paths run in a limited test interpreter. Decoder outputs match independent cases |
 | 10 · Native backend | 2 | 9 | Verify direct LLVM C++ integration, emit Windows x86-64 objects and test linked output. The LLVM-free configuration still passes |

@@ -1,0 +1,8 @@
+//! expect: NX0201 line 6
+//! covers: fixture
+
+fn clear_early(edit packet: Buffer<u8>) -> usize {
+    let head = packet[..2]
+    packet.clear()
+    return head.len
+}

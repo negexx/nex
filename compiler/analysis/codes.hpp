@@ -6,6 +6,11 @@
 
 namespace nex::analysis::detail {
 
+// Ownership (slice 8): a use of a value after it was moved.
+inline constexpr DiagnosticCode kUseAfterMove = DiagnosticCode::code<203>();
+// A part of a value moved out of it, and a move of what the function does not own.
+inline constexpr DiagnosticCode kPartialMove = DiagnosticCode::code<210>();
+inline constexpr DiagnosticCode kMoveOfBorrowed = DiagnosticCode::code<211>();
 // Three codes of name resolution, for the lookups and declarations that it left to the checker.
 inline constexpr DiagnosticCode kUnresolvedName = DiagnosticCode::code<301>();
 inline constexpr DiagnosticCode kPrivateName = DiagnosticCode::code<302>();

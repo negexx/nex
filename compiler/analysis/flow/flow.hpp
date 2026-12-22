@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,8 +20,13 @@
 namespace nex::analysis::flow {
 
 // The graphs of every function and method with a body, test block and field default, in module
-// path order, then source order. The analysis must be one of this package with no error
+// path order, then source order, each given to visit as it is lowered: visit owns it, and it need
+// not be kept after visit returns. The analysis must be one of this package with no error
 // diagnostic. Generic bodies once, not per instance.
+void visit_graphs(const SourceMap& map, const names::Package& package,
+                  const names::Resolution& resolution, const Analysis& analysis,
+                  const std::function<void(Graph)>& visit);
+// The same graphs, all kept, in the order that visit_graphs gives them.
 [[nodiscard]] GraphSet build_graphs(const SourceMap& map, const names::Package& package,
                                     const names::Resolution& resolution, const Analysis& analysis);
 
@@ -87,7 +93,13 @@ struct PrintOptions {
                                 const names::Resolution& resolution, const TypeTable& types,
                                 PrintOptions options = {});
 
-// What nex check --emit=cfg prints: verifies every graph in built mode and prints them, or names
+// The first problem of the graph in resolved mode, as emit_cfg names it: "<graph line>: rule <n> in
+// <block>: <message>", or nothing when the graph verifies.
+[[nodiscard]] std::optional<std::string> fault_of(const Graph& graph, const SourceMap& map,
+                                                  const names::Resolution& resolution,
+                                                  const TypeTable& types);
+
+// What nex check --emit=cfg prints: verifies every graph in resolved mode and prints them, or names
 // the first problem, as "<graph line>: rule <n> in <block>: <message>", with the block as it is
 // printed and with no block for a problem of the graph. A problem is a fault of the lowering.
 [[nodiscard]] std::expected<std::string, std::string> emit_cfg(const GraphSet& graphs,

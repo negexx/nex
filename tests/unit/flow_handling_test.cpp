@@ -1,16 +1,22 @@
 // The lowering of match, ?, catch, throw and test blocks: each golden and each trace is written
 // from its source by hand, and every lowered graph verifies (flow_fixture::lowered).
+#include "analysis/flow/graph.hpp"
 #include "flow_fixture.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
+
+namespace flow = nex::analysis::flow;
 
 using flow_fixture::block_lines;
 using flow_fixture::Lowered;
@@ -341,6 +347,57 @@ TEST(FlowHandling, CatchJoinsUnlessTheHandlerLeaves) {
                                        "c3:\n"
                                        "  end-scope $1\n"
                                        "  jump c2\n");
+}
+
+// reads: by the temporary that a read defines, whether a pattern made the read. bound: by binding,
+// the same of the read whose value it is begun with.
+void collect_pattern_reads(const flow::Graph& graph, std::map<flow::TempId, bool>& reads,
+                           std::map<std::string_view, bool>& bound) {
+    for (const flow::Block& block : graph.blocks) {
+        for (const flow::Instruction& instruction : block.instructions) {
+            if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
+                reads.emplace(read->result, read->pattern);
+            } else if (const auto* init = std::get_if<flow::Init>(&instruction.data)) {
+                const flow::Local& local = graph.locals[init->local.index];
+                if (local.kind != flow::LocalKind::binding) {
+                    continue;
+                }
+                if (init->value) {
+                    bound.emplace(local.name, reads.at(*init->value));
+                } else {
+                    ADD_FAILURE() << "no value begins " << local.name;
+                }
+            }
+        }
+    }
+}
+
+TEST(FlowHandling, OnlyAMatchPatternMarksItsRead) {
+    const Lowered made = lowered_main("enum E { bad }\n"
+                                      "fn check() -> u8 throws(E) => 1\n"
+                                      "fn show(n: u8) {}\n"
+                                      "fn f(o: Option<u8>) -> u8 {\n"
+                                      "    match o {\n"
+                                      "        .some(x) => show(x),\n"
+                                      "        .none => {},\n"
+                                      "    }\n"
+                                      "    match o {\n"
+                                      "        y => {},\n"
+                                      "    }\n"
+                                      "    let v = check() catch |e| {\n"
+                                      "        return 0\n"
+                                      "    }\n"
+                                      "    return v\n"
+                                      "}\n");
+    const flow::Graph* graph = flow_fixture::graph_of(made, "f");
+    ASSERT_NE(graph, nullptr);
+    std::map<flow::TempId, bool> reads;
+    std::map<std::string_view, bool> bound;
+    collect_pattern_reads(*graph, reads, bound);
+    EXPECT_EQ(bound, (std::map<std::string_view, bool>{
+                         {"e", false}, {"v", false}, {"x", true}, {"y", true}}));
+    // No other read is marked.
+    EXPECT_EQ(std::ranges::count(reads | std::views::values, true), 2);
 }
 
 // The ? of the first arm leaves before the second arm makes its temporary, which was begun before

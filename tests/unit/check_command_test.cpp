@@ -831,6 +831,59 @@ TEST(CheckCommand, EmitsTheGraphs) {
     EXPECT_EQ(both.err, std::format("nex: --emit cannot be used with --json\n{}", kUsageLine));
 }
 
+// A program with no name or type error that uses a value after it moved: once in the first
+// function, and once in the second.
+constexpr std::string_view kMovedTwice{"fn consume(take packet: Buffer<u8>) { }\n"
+                                       "fn first(take a: Buffer<u8>) {\n"
+                                       "    consume(a)\n"
+                                       "    consume(a)\n"
+                                       "}\n"
+                                       "fn second(take b: Buffer<u8>) {\n"
+                                       "    consume(b)\n"
+                                       "    consume(b)\n"
+                                       "}\n"};
+
+TEST(CheckCommand, UseAfterMoveIsNx0203WithTheMoveAsARelatedLocation) {
+    const std::string source{kMovedTwice.substr(0, kMovedTwice.find("fn second"))};
+
+    const nex::CheckRun json = check_source(source, true);
+    const nex::CheckRun text = check_source(source, false);
+
+    EXPECT_EQ(json.status, 1);
+    EXPECT_EQ(json.err, "");
+    const nlohmann::json document = parse_document(json.out);
+    ASSERT_FALSE(document.is_discarded());
+    const nlohmann::json& diagnostics = document.at("diagnostics");
+    ASSERT_EQ(diagnostics.size(), 1U);
+    const nlohmann::json& found = diagnostics.front();
+    EXPECT_EQ(found.at("code"), "NX0203");
+    EXPECT_EQ(found.at("severity"), "error");
+    EXPECT_EQ(found.at("location").at("range").at("start").at("line"), 4);
+    ASSERT_EQ(found.at("related").size(), 1U);
+    EXPECT_EQ(found.at("related").front().at("location").at("range").at("start").at("line"), 3);
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_TRUE(text.err.starts_with("error[NX0203]: ")) << text.err;
+    EXPECT_NE(text.err.find("--> t.nex:4:"), std::string::npos) << text.err;
+    EXPECT_NE(text.err.find("note: "), std::string::npos) << text.err;
+    EXPECT_NE(text.err.find("--> t.nex:3:"), std::string::npos) << text.err;
+}
+
+// An ownership error comes before every printed form, also one that needs no graph.
+TEST(CheckCommand, UseAfterMoveIsReportedInPlaceOfAnEmittedForm) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), kMovedTwice);
+
+    for (const std::string_view form : {"--emit=interface", "--emit=cfg"}) {
+        const nex::CheckRun emit = run({"check", form, dir.file("t.nex")});
+
+        EXPECT_EQ(emit.status, 1) << form;
+        EXPECT_EQ(emit.out, "") << form;
+        EXPECT_TRUE(emit.err.starts_with("error[NX0203]: ")) << form << "\n" << emit.err;
+    }
+}
+
 // The fixture of the instance listing, as the two modules of a package: written in the order given.
 void write_instance_package(const TempDirectory& dir, bool lib_first) {
     constexpr std::string_view kLib{"pub fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n"
@@ -1402,6 +1455,19 @@ TEST(CheckCommand, MaxErrorsAtTheNumberOfDiagnosticsOrTheLargestValueAddsNoNote)
         const nex::CheckRun json = run({"check", "--json", option, path});
         EXPECT_EQ(found_in(json.out), expected_for_each_line(5)) << option;
     }
+}
+
+TEST(CheckCommand, MaxErrorsAppliesToOwnershipErrors) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), kMovedTwice);
+
+    const nex::CheckRun text = run({"check", "--max-errors=1", dir.file("t.nex")});
+
+    EXPECT_EQ(text.status, 1);
+    EXPECT_EQ(text.out, "");
+    EXPECT_EQ(count_of(text.err, "error[NX0203]"), 1U) << text.err;
+    EXPECT_NE(text.err.find("note[NX0105]: 1 further error was not reported\n"), std::string::npos)
+        << text.err;
 }
 
 TEST(CheckCommand, MaxErrorsDoesNotChangeAReadFailure) {

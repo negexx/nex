@@ -244,6 +244,25 @@ bool Walker::is_open(TypeRef type) const noexcept {
     return context_.get().result.types.openness(type) != Openness::closed;
 }
 
+// Where an array of any length is still asked for, no element is a literal of literals, so the
+// first one gives the type that the others are checked against. So it does in a constant made of
+// literals, whose elements can be arrays.
+std::optional<TypeRef>
+Walker::spread_element(ExprId literal, std::span<const ArrayElement> elements, TypeRef element) {
+    if (!is_open(element) && !is_untyped_kind(kind_of(element))) {
+        return element;
+    }
+    if (elements.empty()) {
+        report(kCannotInfer, span_of(literal), "`[]` needs an expected array or view type");
+        return std::nullopt;
+    }
+    const TypeRef first = type_of(elements.front().value);
+    if (elements.front().spread && kind_of(first) == TypeKind::array) {
+        return type_table().argument(first, 0);
+    }
+    return first;
+}
+
 // R5: a spread takes a fixed array and adds its length. The length of a literal does not depend on
 // what is expected of it, so the place that expects another reports that.
 TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements, TypeRef element) {
@@ -257,19 +276,11 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
         overflowed = overflowed || more > std::numeric_limits<std::uint64_t>::max() - length;
         length += more;
     };
-    // Where an array of any length is still asked for, no element is a literal of literals, so
-    // the first one gives the type that the others are checked against. So it does in a constant
-    // made of literals, whose elements can be arrays.
-    if (is_open(element) || is_untyped_kind(kind_of(element))) {
-        if (elements.empty()) {
-            report(kCannotInfer, span_of(literal), "`[]` needs an expected array or view type");
-            return of(TypeKind::error);
-        }
-        element = type_of(elements.front().value);
-        if (elements.front().spread && kind_of(element) == TypeKind::array) {
-            element = type_table().argument(element, 0);
-        }
+    const std::optional<TypeRef> checked_against = spread_element(literal, elements, element);
+    if (!checked_against) {
+        return of(TypeKind::error);
     }
+    element = *checked_against;
     std::optional<Agreement> agreed = agreement_of(element);
     for (const ArrayElement each : elements) {
         const TypeRef type = type_of(each.value);
@@ -297,6 +308,10 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
             }
         }
     }
+    // A literal that is not counted is typed again, and its spreads are checked then.
+    if (counted || failed) {
+        require_copy_spreads(elements, element);
+    }
     if (failed || kind_of(element) == TypeKind::error) {
         return of(TypeKind::error);
     }
@@ -316,6 +331,35 @@ TypeRef Walker::array_of(ExprId literal, std::span<const ArrayElement> elements,
     const TypeRef type = context.result.types.intern(array);
     record_elements_said(literal, array, type, agreed);
     return type;
+}
+
+// ADR 0017, clarification 10. A spread of another type than the literal's is reported already.
+// Where the elements of its source are not solved, those of the literal stand for them, and where
+// neither is solved, fill_parts checks.
+void Walker::require_copy_spreads(std::span<const ArrayElement> elements, TypeRef element) {
+    for (const ArrayElement each : elements) {
+        if (!each.spread || kind_of(type_of(each.value)) != TypeKind::array) {
+            continue;
+        }
+        const TypeRef source = type_table().argument(type_of(each.value), 0);
+        const TypeRef copied = type_table().has_handed_off(source) ? element : source;
+        if (goes_with(source, element) && !type_table().has_handed_off(copied)) {
+            require_copy_spread(each.value, copied);
+        }
+    }
+}
+
+void Walker::require_copy_spread(ExprId source, TypeRef element) {
+    if (is_copy(element)) {
+        return;
+    }
+    Context& context = context_;
+    const auto [message, added] = context.uncopied.try_emplace(element);
+    if (added) {
+        message->second =
+            std::format("a spread needs `Copy` elements, and `{}` is not", spell(element));
+    }
+    report_shared(context, body_.module, kTypeMismatch, span_of(source), message->second);
 }
 
 // An array of what its elements say they are of.

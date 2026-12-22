@@ -850,6 +850,10 @@ private:
     // The one type of elements that are literals and untyped constants alone (R1).
     [[nodiscard]] TypeRef literal_element(std::span<const ArrayElement> elements);
     void push_elements(std::span<const ArrayElement> elements, TypeRef element);
+    // The element that array_of checks the others against; nullopt where an empty literal gives
+    // none, which it reports.
+    [[nodiscard]] std::optional<TypeRef>
+    spread_element(ExprId literal, std::span<const ArrayElement> elements, TypeRef element);
     // The type of a literal whose elements are typed, each checked against the element.
     [[nodiscard]] TypeRef array_of(ExprId literal, std::span<const ArrayElement> elements,
                                    TypeRef element);
@@ -867,6 +871,9 @@ private:
     [[nodiscard]] bool is_copy(TypeRef type);
     // get needs a Copy element (NX0401); a type parameter is Copy where it declares it.
     void require_copy_element(TypeRef receiver, ExprId call);
+    // A spread copies the elements of its source, so they are Copy (NX0401).
+    void require_copy_spreads(std::span<const ArrayElement> elements, TypeRef element);
+    void require_copy_spread(ExprId source, TypeRef element);
 
     // Operators and what a condition takes (operators.cpp).
     void expression(const ExprWork& work, const Unary& unary);
@@ -1123,6 +1130,9 @@ private:
     void fill_parts(const Filling& part, TypeRef type, bool holed, std::vector<Filling>& parts);
     void fill_case(const Filling& part, const Call& node, TypeRef type, bool holed,
                    std::vector<Filling>& parts);
+    // Of an array literal, each element of which has the element type.
+    void fill_elements(const Filling& part, const ArrayLiteral& literal, TypeRef type, bool holed,
+                       std::vector<Filling>& parts);
     // Of an index, a range of it, or the fields of a struct literal.
     void fill_indexed(const Filling& part, const Index& index, TypeRef type, bool holed,
                       std::vector<Filling>& parts);

@@ -583,20 +583,27 @@ std::string print(const GraphSet& graphs, const SourceMap& map, const names::Res
     return out;
 }
 
+std::optional<std::string> fault_of(const Graph& graph, const SourceMap& map,
+                                    const names::Resolution& resolution, const TypeTable& types) {
+    const std::vector<Problem> problems = verify(graph, types, VerifyMode::resolved);
+    if (problems.empty()) {
+        return std::nullopt;
+    }
+    const Printer printer{graph, map, resolution, types, {}};
+    const Problem& first = problems.front();
+    const std::string where =
+        first.block ? std::format(" in {}", printer.label(*first.block)) : std::string{};
+    return std::format("{}: rule {}{}: {}", printer.title(), std::to_underlying(first.rule), where,
+                       first.message);
+}
+
 std::expected<std::string, std::string> emit_cfg(const GraphSet& graphs, const SourceMap& map,
                                                  const names::Resolution& resolution,
                                                  const TypeTable& types) {
     for (const Graph& graph : graphs.graphs) {
-        const std::vector<Problem> problems = verify(graph, types, VerifyMode::built);
-        if (problems.empty()) {
-            continue;
+        if (std::optional<std::string> fault = fault_of(graph, map, resolution, types)) {
+            return std::unexpected(std::move(*fault));
         }
-        const Printer printer{graph, map, resolution, types, {}};
-        const Problem& first = problems.front();
-        const std::string where =
-            first.block ? std::format(" in {}", printer.label(*first.block)) : std::string{};
-        return std::unexpected(std::format("{}: rule {}{}: {}", printer.title(),
-                                           std::to_underlying(first.rule), where, first.message));
     }
     return print(graphs, map, resolution, types);
 }

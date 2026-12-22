@@ -1,0 +1,11 @@
+//! expect: NX0210 line 9
+//! covers: rule.match-whole-binding
+// Reference: Implicit transfer sites (a scrutinee that is a place is borrowed, so a binding of the whole of it cannot move it).
+
+fn consume(take value: Option<Buffer<u8>>) { }
+
+fn pass_on(take r: Option<Buffer<u8>>) {
+    match r {
+        s => consume(s),
+    }
+}

@@ -1,0 +1,11 @@
+//! expect: NX0203 line 9
+//! covers: rule.moves-in-loops
+// Reference: Moves in loops (the next pass uses packet, which the pass before it moved).
+
+fn consume(take packet: Buffer<u8>) { }
+
+fn drain(take packet: Buffer<u8>, n: usize) {
+    for _ in 0..n {
+        consume(packet)
+    }
+}

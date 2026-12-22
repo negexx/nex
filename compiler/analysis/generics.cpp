@@ -1373,12 +1373,7 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
     if (const auto* paren = std::get_if<Paren>(&data)) {
         add_part(parts, part, holed, paren->inner, type, part.site);
     } else if (const auto* array = std::get_if<ArrayLiteral>(&data)) {
-        const TypeRef element =
-            kind_of(type) == TypeKind::array ? type_table().argument(type, 0) : of(TypeKind::error);
-        for (const ArrayElement each : syntax().list(array->elements)) {
-            add_part(parts, part, holed, each.value, each.spread ? any_length(element) : element,
-                     ViewSite::none);
-        }
+        fill_elements(part, *array, type, holed, parts);
     } else if (const auto* match = std::get_if<Match>(&data)) {
         for (const Arm arm : syntax().list(match->arms)) {
             add_part(parts, part, holed, arm.body, type, part.site);
@@ -1403,6 +1398,23 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         }
     } else if (holed) {
         fill_operator(part, parts);
+    }
+}
+
+void Walker::fill_elements(const Filling& part, const ArrayLiteral& literal, TypeRef type,
+                           bool holed, std::vector<Filling>& parts) {
+    const TypeRef element =
+        kind_of(type) == TypeKind::array ? type_table().argument(type, 0) : of(TypeKind::error);
+    for (const ArrayElement each : syntax().list(literal.elements)) {
+        // A spread whose elements were not solved when the literal was typed, nor those of
+        // the literal. The part is not filled yet, so it still has that type.
+        if (holed && each.spread && !part.quiet && !type_table().has_handed_off(element) &&
+            kind_of(type_of(each.value)) == TypeKind::array &&
+            type_table().has_handed_off(type_table().argument(type_of(each.value), 0))) {
+            require_copy_spread(each.value, element);
+        }
+        add_part(parts, part, holed, each.value, each.spread ? any_length(element) : element,
+                 ViewSite::none);
     }
 }
 

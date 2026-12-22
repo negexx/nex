@@ -56,7 +56,7 @@ struct Made {
     const std::string lowered = lap(at);
     for (const flow::Graph& graph : made.graphs.graphs) {
         const std::vector<flow::Problem> problems =
-            flow::verify(graph, typed.analysis.types, flow::VerifyMode::built);
+            flow::verify(graph, typed.analysis.types, flow::VerifyMode::resolved);
         EXPECT_TRUE(problems.empty()) << problems.front().message;
     }
     const std::string verified = lap(at);

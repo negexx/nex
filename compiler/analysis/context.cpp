@@ -27,9 +27,7 @@
 
 namespace nex::analysis::detail {
 
-namespace {
-
-[[nodiscard]] Diagnostic not_reported_note(std::size_t left_out, const Location& first_left_out) {
+Diagnostic not_reported_note(std::size_t left_out, const Location& first_left_out) {
     return Diagnostic{
         .code = kErrorsNotReported,
         .severity = Severity::note,
@@ -40,6 +38,8 @@ namespace {
         .help = std::nullopt,
     };
 }
+
+namespace {
 
 void order_diagnostics(Context& context) {
     std::ranges::stable_sort(context.reports, {}, [](const Report& report) noexcept {
@@ -89,6 +89,7 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .held = {},
                     .mismatches = {},
                     .unfixed = {},
+                    .uncopied = {},
                     .computed_length = {},
                     .units = {},
                     .pending = {},

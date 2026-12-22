@@ -14,6 +14,7 @@
 #include "support/source_map.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -268,7 +269,8 @@ void Lowerer::statement(const StmtFrame& frame, const Binding& binding) {
         const LocalId local = builder_.local({.kind = LocalKind::binding,
                                               .name = spelled(name),
                                               .type = tables().bindings.at(frame.stmt),
-                                              .span = name});
+                                              .span = name,
+                                              .reassignable = binding.kind == BindingKind::var});
         builder_.begin(local, name);
         locals_.emplace(symbol, local);
         scopes_.back().push_back(local);
@@ -363,16 +365,16 @@ void Lowerer::statement(const StmtFrame& frame, const BlockStmt& /*block*/) {
 
 }  // namespace detail
 
-GraphSet build_graphs(const SourceMap& map, const names::Package& package,
-                      const names::Resolution& resolution, const Analysis& analysis) {
+void visit_graphs(const SourceMap& map, const names::Package& package,
+                  const names::Resolution& resolution, const Analysis& analysis,
+                  const std::function<void(Graph)>& visit) {
     detail::Lowerer lowerer{map, package, resolution, analysis};
-    GraphSet set;
     for (std::uint32_t index = 0; index < package.modules.size(); ++index) {
         const names::ModuleId module{.index = index};
         const SyntaxTree& tree = package.modules[index].tree;
-        const auto add = [&set, &tree](Graph graph, LocalSpan declaration) {
+        const auto add = [&visit, &tree](Graph graph, LocalSpan declaration) {
             graph.span = tree.span(declaration);
-            set.graphs.push_back(std::move(graph));
+            visit(std::move(graph));
         };
         const auto add_method = [&lowerer, &tree, &add, module](MemberId id) {
             const MemberNode& member = tree.member(id);
@@ -400,6 +402,13 @@ GraphSet build_graphs(const SourceMap& map, const names::Package& package,
             }
         }
     }
+}
+
+GraphSet build_graphs(const SourceMap& map, const names::Package& package,
+                      const names::Resolution& resolution, const Analysis& analysis) {
+    GraphSet set;
+    visit_graphs(map, package, resolution, analysis,
+                 [&set](Graph graph) { set.graphs.push_back(std::move(graph)); });
     return set;
 }
 
