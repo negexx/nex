@@ -1,6 +1,6 @@
 # Slice 4: Names and Modules Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** use ultraflow:execute to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `nex check` checks a package of several files: every name resolves to a declaration, is deferred to a later slice with a recorded reason, or gets an NX03xx diagnostic. It can print a module interface and a dependency graph.
 

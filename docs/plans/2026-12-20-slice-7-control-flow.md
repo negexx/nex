@@ -1,6 +1,6 @@
 # Slice 7: Control-Flow Form Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** use ultraflow:execute to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every function, method, test block and struct field default of a package that `nex check` accepts lowers to a verified control-flow graph over places and numbered temporaries, printed by `nex check --emit=cfg`.
 

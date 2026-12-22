@@ -1,6 +1,6 @@
 # Slice 5: Type Checking Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** use ultraflow:execute to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `nex check` also checks types, patterns, results and required constants, and records the type of every expression for slice 7.
 
