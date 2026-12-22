@@ -1,0 +1,2 @@
+//! expect: NX0306 src/b.nex
+//! covers: a

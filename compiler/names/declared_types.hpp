@@ -9,6 +9,7 @@
 #include "support/source_map.hpp"
 
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -41,5 +42,11 @@ struct BodyFacts {
 // Module constants in an order where a constant comes after the one its initializer's type depends
 // on, each once.
 [[nodiscard]] std::vector<std::pair<ModuleId, DeclId>> constant_order(const Context& context);
+
+// Gives every constant without an annotation the type of its initializer, so that a walk finds it
+// wherever it uses the constant. order is that of constant_order, and facts has one entry for each
+// module, which is left as it was. It reports nothing and records no use.
+void infer_constant_types(Context& context, std::span<const std::pair<ModuleId, DeclId>> order,
+                          std::span<BodyFacts> facts);
 
 }  // namespace nex::names::detail

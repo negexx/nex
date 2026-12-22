@@ -21,9 +21,12 @@ target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann
 # check_command_test.
 nex_add_unit_test(package_command_test package_command_test.cpp)
 target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
+# Reading the files of a package one by one or ahead by other threads (ADR 0016).
+nex_add_unit_test(package_load_parallel_test package_load_parallel_test.cpp)
+target_link_libraries(package_load_parallel_test PRIVATE nex_cli)
 
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
-# parse_fixture.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
+# repo_root.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
 # makes CMake write its discovery JSON into that directory, the source tree.
 # nex_frontend_test_labels, when set around a call, labels every test of that executable. The
 # slow ones (100,000-level and 100,000-term inputs, the oracle) carry `slow`: ctest -LE slow skips
@@ -403,6 +406,7 @@ add_test(NAME NexKeywordLookup.AWordThatTheCopyLacksFailsTheCheck
 # Bodies: scopes, lookup and deferred lookups (slice 4, task 5). The depth test builds bodies of
 # 100,000 elements, so it is slow.
 nex_add_names_test(names_body_test names_body_test.cpp)
+nex_add_names_test(names_messages_test names_messages_test.cpp)
 # Generic parameters in bodies, under growth of the symbols (slice 4 corrective work).
 nex_add_names_test(names_generic_test names_generic_test.cpp)
 # The same with 100,000 generic parameters, so it is slow, and it has a time limit: a scan for each
@@ -430,9 +434,8 @@ add_executable(names_diagnostic_depth_test names_diagnostic_depth_test.cpp)
 target_link_libraries(names_diagnostic_depth_test PRIVATE nex_names nex_options GTest::gtest_main)
 gtest_discover_tests(names_diagnostic_depth_test PROPERTIES LABELS slow TIMEOUT 300)
 # The printed forms (slice 4, task 7). Two tests read programs of the corpus, found through
-# repo_root() in parse_fixture.hpp, whose headers come with nex_syntax_test_support.
+# repo_root() in repo_root.hpp.
 nex_add_names_test(names_render_test names_render_test.cpp)
-target_link_libraries(names_render_test PRIVATE nex_syntax_test_support)
 # The printed forms of 100,000 elements, so it is slow, and it has a time limit: in the alias,
 # module and field tests of 100,000 a recursion would overflow the stack, and an alias walk for each
 # impl would take far longer. The type and array tests nest 250 deep, as far as the parser allows

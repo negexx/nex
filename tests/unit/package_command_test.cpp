@@ -3,6 +3,7 @@
 // order).
 #include "nex/check.hpp"
 #include "nex/package_load.hpp"
+#include "nex/source_input.hpp"
 #include "parse_document.hpp"
 #include "support/source_map.hpp"
 #include "temp_directory.hpp"
@@ -12,6 +13,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -187,6 +189,21 @@ TEST(PackageCommand, MissingSourceRootIsNx0003AtItsPath) {
     EXPECT_TRUE(result.out.contains("source root does not exist")) << result.out;
 }
 
+// Windows refuses these names outright, where POSIX just has no such directory. Either way there is
+// no source root.
+TEST(PackageCommand, SourceRootNameThatNoDirectoryCanHaveDoesNotExist) {
+    for (const std::string_view source : {"a*b", "a?b", "a<b", "x/a|b"}) {
+        const Package package;
+        package.put("nex.toml",
+                    std::format("[package]\nname = \"records\"\nsource = \"{}\"\n", source));
+
+        const nex::CheckRun result = check(package);
+        EXPECT_TRUE(result.out.contains("NX0003")) << source << "\n" << result.out;
+        EXPECT_TRUE(result.out.contains("source root does not exist")) << source << "\n"
+                                                                       << result.out;
+    }
+}
+
 TEST(PackageCommand, SourceRootThatIsAFileSaysItIsNotADirectory) {
     const Package package;
     package.put("nex.toml", "[package]\nname = \"records\"\nsource = \"code\"\n");
@@ -270,8 +287,66 @@ TEST(PackageCommand, DirectorySymlinkIsNotFollowed) {
     expect_clean(check(package));
 }
 
+// The rules for linked folders, with symbolic links. The e2e tests nex_linked_* check them with
+// junctions, which need no privilege.
+TEST(PackageCommand, ASymlinkedFolderOfTheSourcePathIsNx0003) {
+    const Package package;
+    package.put("nex.toml", "[package]\nname = \"p\"\nsource = \"a/b\"\n");
+    const fs::path outside{package.beside("outside")};
+    ASSERT_TRUE(fs::create_directories(outside / "b"));
+    write_bytes_at(outside / "b" / "x.nex", kSyntaxError);
+    std::error_code error;
+    fs::create_directory_symlink(outside, fs::path{package.at("a")}, error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0003", .path = package.at("a"), .line = std::nullopt}});
+}
+
+TEST(PackageCommand, ADanglingSymlinkAsTheSourceRootIsNx0003) {
+    const Package package;
+    std::error_code error;
+    fs::create_directory_symlink(fs::path{package.beside("gone")}, fs::path{package.at("src")},
+                                 error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package),
+                 {{.code = "NX0003", .path = package.at("src"), .line = std::nullopt}});
+}
+
+TEST(PackageCommand, ASymlinkCycleUnderTheSourceRootIsNotEntered) {
+    const Package package;
+    package.put("src/a.nex", "const a = 1\n");
+    std::error_code error;
+    fs::create_directory_symlink(fs::path{package.at("src")}, fs::path{package.at("src/loop")},
+                                 error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_clean(check(package));
+}
+
+TEST(PackageCommand, ASymlinkToASourceFileIsRead) {
+    const Package package;
+    package.put("src/a.nex", "const a = 1\n");
+    const fs::path outside{package.beside("outside.nex")};
+    write_bytes_at(outside, kSyntaxError);
+    std::error_code error;
+    fs::create_symlink(outside, fs::path{package.at("src/b.nex")}, error);
+    if (error) {
+        GTEST_SKIP() << "cannot create a symbolic link: " << error.message();
+    }
+
+    expect_found(check(package), {{.code = "NX0102", .path = package.at("src/b.nex"), .line = 1U}});
+}
+
 // The e2e tests nex_dangling_* check the same two with a directory junction, which needs no
-// privilege on Windows. They are registered for the MSVC library only.
+// privilege on Windows. They are registered for Windows.
 TEST(PackageCommand, DanglingManifestLinkIsNx0003AtItsPath) {
     const Package package;
     package.put("src/a.nex", "const a = 1\n");
@@ -466,15 +541,11 @@ TEST(PackageCommand, EmitWithErrorsPrintsOnlyDiagnostics) {
     EXPECT_TRUE(result.err.starts_with("error[NX0301]")) << result.err;
 }
 
-// The text of the syntax error of src/a.nex and nothing else, whatever form was asked for.
-void expect_only_the_syntax_error(const Package& package, std::string_view form) {
-    const nex::CheckRun result = check_with({form}, package.root());
-
-    EXPECT_EQ(result.status, 1) << form;
-    EXPECT_EQ(result.out, "") << form;
-    EXPECT_TRUE(result.err.starts_with("error[NX0102]")) << form << ": " << result.err;
-    EXPECT_TRUE(result.err.contains(package.at("src/a.nex"))) << form << ": " << result.err;
-    EXPECT_FALSE(result.err.contains("module")) << form << ": " << result.err;
+// The run failed, printed no form and began its text with the error of that code.
+void expect_only_the_error(const nex::CheckRun& result, std::string_view code) {
+    EXPECT_EQ(result.status, 1);
+    EXPECT_EQ(result.out, "");
+    EXPECT_TRUE(result.err.starts_with(std::format("error[{}]", code))) << result.err;
 }
 
 // A syntax error stops the printing as an error in the names does: the text of the error, no form.
@@ -484,7 +555,12 @@ TEST(PackageCommand, EmitWithASyntaxErrorPrintsOnlyTheDiagnostic) {
     package.put("src/b.nex", "pub fn f() { }\n");
 
     for (const std::string_view form : {"--emit=interface", "--emit=deps"}) {
-        expect_only_the_syntax_error(package, form);
+        SCOPED_TRACE(form);
+        const nex::CheckRun result = check_with({form}, package.root());
+
+        expect_only_the_error(result, "NX0102");
+        EXPECT_TRUE(result.err.contains(package.at("src/a.nex"))) << form << ": " << result.err;
+        EXPECT_FALSE(result.err.contains("module")) << form << ": " << result.err;
     }
 }
 
@@ -621,8 +697,11 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
 // directory in, the entries reach these functions in it, so feeding them each permutation shows
 // what the listing cannot: that they sort. The names are chosen so that three orders differ: the
 // byte order below, the case-folded order of NTFS, and the order the entries are given in first.
-[[nodiscard]] std::vector<std::string> entries_in_byte_order() {
-    return {"B.nex", "Z-1.nex", "_x.nex", "a-b.nex", "a.nex", "a/z.nex"};
+constexpr std::array<std::string_view, 6> kEntriesInByteOrder{"B.nex",   "Z-1.nex", "_x.nex",
+                                                              "a-b.nex", "a.nex",   "a/z.nex"};
+
+[[nodiscard]] std::vector<std::string> strings(std::span<const std::string_view> views) {
+    return {views.begin(), views.end()};
 }
 
 [[nodiscard]] std::vector<nex::SourceEntry> entries_of(std::span<const std::string> names) {
@@ -646,15 +725,18 @@ TEST(PackageCommand, ReadErrorsAreInByteOrderOfPathsWhateverTheFileSystemLists) 
 }
 
 TEST(PackageLoadOrder, EntriesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
-    const std::vector<std::string> byte_order = entries_in_byte_order();
-    std::vector<std::string> names = byte_order;
+    const std::vector<std::string> expected = strings(kEntriesInByteOrder);
+    std::vector<std::string> names = expected;
     std::size_t permutations = 0;
     // The first permutation is the byte order, then every other, in lexicographic order, so the
     // reversed order is the last.
-    for (bool more = true; more; more = std::ranges::next_permutation(names).found) {
-        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(names))), byte_order)
+    while (true) {
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(names))), expected)
             << "input " << permutations;
         ++permutations;
+        if (!std::ranges::next_permutation(names).found) {
+            break;
+        }
     }
     EXPECT_EQ(permutations, 720U);
 }
@@ -667,19 +749,19 @@ TEST(PackageLoadOrder, EntriesInTheOrderOfNtfsAndOfCreationAreSortedToo) {
                                         "B.nex",   "Z-1.nex", "_x.nex"};
     const std::vector<std::string> creation{"a/z.nex", "a.nex",   "B.nex",
                                             "_x.nex",  "Z-1.nex", "a-b.nex"};
-    const std::vector<std::string> byte_order = entries_in_byte_order();
-    std::vector<std::string> reversed_order = byte_order;
+    const std::vector<std::string> expected = strings(kEntriesInByteOrder);
+    std::vector<std::string> reversed_order = expected;
     std::ranges::reverse(reversed_order);
-    std::vector<std::string> rotated_order = byte_order;
+    std::vector<std::string> rotated_order = expected;
     std::ranges::rotate(rotated_order, rotated_order.begin() + 2);
     const std::vector<std::string> reversed = std::move(reversed_order);
     const std::vector<std::string> rotated = std::move(rotated_order);
 
     for (const std::vector<std::string>* given : {&ntfs, &creation, &reversed, &rotated}) {
-        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(*given))), byte_order);
+        EXPECT_EQ(relative_of(nex::in_path_order(entries_of(*given))), expected);
     }
-    EXPECT_NE(ntfs, byte_order);
-    EXPECT_NE(creation, byte_order);
+    EXPECT_NE(ntfs, expected);
+    EXPECT_NE(creation, expected);
 }
 
 TEST(PackageLoadOrder, ALongListIsSortedFromReversedRotatedAndStridedOrders) {
@@ -720,31 +802,31 @@ TEST(PackageLoadOrder, ALongListIsSortedFromReversedRotatedAndStridedOrders) {
 }
 
 // The module paths of the entries above, by the rules of module_path_of: "a/z.nex" is "a.z".
-[[nodiscard]] std::vector<std::string> modules_in_byte_order() {
-    return {"B", "Z-1", "_x", "a", "a-b", "a.z"};
-}
+constexpr std::array<std::string_view, 6> kModulesInByteOrder{"B", "Z-1", "_x", "a", "a-b", "a.z"};
 
-// The modules of the paths, however they are given, come out as `expected`, each with its file.
-void expect_in_module_order(std::span<const std::string> paths,
-                            std::span<const std::string> expected, std::size_t permutation) {
+// The modules of the paths as given come out in byte order, each with its own file.
+void expect_modules_in_order(std::span<const std::string> paths, std::size_t input) {
+    SCOPED_TRACE(input);
     const std::vector<nex::LoadedModule> sorted = nex::in_module_order(modules_of(paths));
     ASSERT_EQ(sorted.size(), paths.size());
     for (std::size_t index = 0; index < sorted.size(); ++index) {
-        EXPECT_EQ(sorted[index].path, expected[index]) << "input " << permutation;
+        EXPECT_EQ(sorted[index].path, kModulesInByteOrder.at(index));
         // The file stays with its module: it was numbered by its place in the input.
-        const std::size_t given_at =
+        const auto given_at =
             static_cast<std::size_t>(std::ranges::find(paths, sorted[index].path) - paths.begin());
         EXPECT_EQ(sorted[index].file.index, given_at);
     }
 }
 
 TEST(PackageLoadOrder, ModulesAreInByteOrderOfPathsWhateverOrderTheyArriveIn) {
-    const std::vector<std::string> byte_order = modules_in_byte_order();
-    std::vector<std::string> paths = byte_order;
+    std::vector<std::string> paths = strings(kModulesInByteOrder);
     std::size_t permutations = 0;
-    for (bool more = true; more; more = std::ranges::next_permutation(paths).found) {
-        expect_in_module_order(paths, byte_order, permutations);
+    while (true) {
+        expect_modules_in_order(paths, permutations);
         ++permutations;
+        if (!std::ranges::next_permutation(paths).found) {
+            break;
+        }
     }
     EXPECT_EQ(permutations, 720U);
 }
@@ -757,6 +839,92 @@ TEST(PackageCommand, StandaloneModulePathIsTheFileStem) {
     EXPECT_EQ(nex::standalone_module_path("a.b.nex"), "a.b");
     EXPECT_EQ(nex::standalone_module_path("dir/.nex"), ".nex");
     EXPECT_EQ(nex::standalone_module_path("dir.x/my-file.txt"), "my-file");
+}
+
+// An argument and the module of the file it names.
+struct Stem {
+    std::string_view argument;
+    std::string_view module;
+};
+
+constexpr std::array<Stem, 5> kDriveRelativeStems{{
+    {.argument = "C:stem.nex", .module = "stem"},
+    {.argument = "c:a.b.nex", .module = "a.b"},
+    {.argument = "C:.nex", .module = ".nex"},
+    {.argument = R"(C:dir\stem.nex)", .module = "stem"},
+    {.argument = "C:dir/stem.nex", .module = "stem"},
+}};
+
+// Where a colon is not after the letter of a drive, the module is the same on every system.
+constexpr std::array<Stem, 3> kStemsOfEverySystem{{
+    {.argument = R"(C:\dir\stem.nex)", .module = "stem"},
+    {.argument = "ab:stem.nex", .module = "ab:stem"},
+    {.argument = "1:stem.nex", .module = "1:stem"},
+}};
+
+void expect_stems(std::span<const Stem> stems) {
+    for (const auto& [argument, module] : stems) {
+        EXPECT_EQ(nex::standalone_module_path(argument), module) << argument;
+    }
+}
+
+// A drive-relative argument names a file in the current directory of its drive, so the drive is no
+// part of the file name. On other systems a colon is a character like any other.
+TEST(PackageCommand, StandaloneModulePathLeavesTheDriveOut) {
+    if constexpr (fs::path::preferred_separator == '\\') {
+        expect_stems(kDriveRelativeStems);
+    } else {
+        EXPECT_EQ(nex::standalone_module_path("C:stem.nex"), "C:stem");
+    }
+    expect_stems(kStemsOfEverySystem);
+}
+
+// Puts the working directory back when a test that moved it ends.
+class WorkingDirectory {
+public:
+    explicit WorkingDirectory(const fs::path& to) : previous_{fs::current_path()} {
+        fs::current_path(to);
+    }
+
+    ~WorkingDirectory() {
+        std::error_code error;
+        fs::current_path(previous_, error);
+    }
+
+    WorkingDirectory(const WorkingDirectory&) = delete;
+    WorkingDirectory& operator=(const WorkingDirectory&) = delete;
+    WorkingDirectory(WorkingDirectory&&) = delete;
+    WorkingDirectory& operator=(WorkingDirectory&&) = delete;
+
+private:
+    fs::path previous_;
+};
+
+// "C:stem.nex" names the file of that name in the current directory of drive C. The diagnostic
+// path stays the argument as it was typed.
+TEST(PackageCommand, DriveRelativeFileIsTheModuleOfItsStem) {
+    if constexpr (fs::path::preferred_separator != '\\') {
+        GTEST_SKIP() << "a drive is a part of a Windows path";
+    }
+    const TempDirectory directory;
+    write_bytes(directory.file("stem.nex"), "pub const x = 1\n");
+    write_bytes(directory.file("bad.nex"), kSyntaxError);
+    const fs::path here{directory.file("")};
+    const std::string drive = here.root_name().string();
+    ASSERT_FALSE(drive.empty());
+    const WorkingDirectory moved{here};
+
+    const std::string relative = drive + "stem.nex";
+    const nex::CheckRun typed = check_with({"--emit=interface"}, relative);
+    const nex::CheckRun dotted = check_with({"--emit=interface"}, R"(.\stem.nex)");
+    EXPECT_EQ(typed.status, dotted.status);
+    EXPECT_EQ(typed.out, dotted.out);
+    EXPECT_TRUE(typed.out.starts_with("module stem\n")) << typed.out;
+    EXPECT_EQ(typed.err, "");
+
+    const nex::CheckRun broken = check_with({"--json"}, drive + "bad.nex");
+    EXPECT_EQ(found_in(broken.out),
+              (std::vector<Found>{{.code = "NX0102", .path = drive + "bad.nex", .line = 1U}}));
 }
 
 }  // namespace

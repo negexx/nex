@@ -15,7 +15,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -677,6 +676,30 @@ TEST(NamesBodies, InterfaceValueMembersStayDeferred) {
     EXPECT_EQ(deferred_reason(checked, "main", "nope"), DeferReason::unknown_receiver);
 }
 
+// Whether an interface is a type of values is for slice 5 to say. Until then, however a value of
+// that type is reached, its members are deferred and none is reported.
+TEST(NamesBodies, MembersOfAnInterfaceTypedFieldResultAndLocalStayDeferred) {
+    const Checked checked = check_one("interface I {\n"
+                                      "    fn run()\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    held: I,\n"
+                                      "}\n"
+                                      "fn give(x: I) -> I {\n"
+                                      "    return x\n"
+                                      "}\n"
+                                      "fn f(s: S, x: I) {\n"
+                                      "    s.held.nope()\n"
+                                      "    give(x).gone()\n"
+                                      "    let local: I = x\n"
+                                      "    local.missing()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    for (const std::string_view name : {"nope", "gone", "missing"}) {
+        EXPECT_EQ(deferred_reason(checked, "main", name), DeferReason::unknown_receiver) << name;
+    }
+}
+
 TEST(NamesBodies, PrivateStaticMethodOfAnotherModuleIsNx0302) {
     const Checked checked = check({{.path = "main",
                                     .text = "import s.{S}\n"
@@ -875,6 +898,38 @@ TEST(NamesBodies, ThrowOfAStaticFnResolvesIt) {
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "make", 2)).kind, SymbolKind::method);
 }
 
+// Only the thrown path, and one call of it, may name a case that does not exist (NX0503, slice 5),
+// with parentheses or without. A further call does not pass that on to the path inside.
+TEST(NamesBodies, TheThrowExceptionReachesOneCallAndNoFurther) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    a,\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    throw E.one\n"
+                                      "    throw (E.two)\n"
+                                      "    throw E.three()\n"
+                                      "    throw (E.four)()\n"
+                                      "    throw (E.five())\n"
+                                      "    throw E.call1()()\n"
+                                      "    throw (E.call2())()\n"
+                                      "    throw ((E.call3()))(E.a)\n"
+                                      "    throw E.call4()()()\n"
+                                      "    throw E.six(E.argument)\n"
+                                      "    throw E.a()()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved("main", 10), unresolved("main", 11), unresolved("main", 12),
+                           unresolved("main", 13), unresolved("main", 14)}));
+    for (const std::string_view excused : {"one", "two", "three", "four", "five", "six"}) {
+        EXPECT_EQ(deferred_reason(checked, "main", excused), DeferReason::later_rule) << excused;
+    }
+    for (const std::string_view nested : {"call1", "call2", "call3", "call4"}) {
+        EXPECT_TRUE(
+            std::holds_alternative<nex::names::Failed>(use_of(checked, "main", nested).outcome))
+            << nested;
+    }
+}
+
 TEST(NamesBodies, CasePatterns) {
     const Checked checked = check_one(std::string{kLookup} + "fn f(l: Lookup) -> u8 {\n"
                                                              "    return match l {\n"
@@ -937,6 +992,71 @@ TEST(NamesBodies, GenericParameterInAnExpressionIsDeferred) {
     EXPECT_EQ(reported(checked), Diagnostics{});
     EXPECT_EQ(deferred_reason(checked, "main", "T", 1), DeferReason::generic_type);
     EXPECT_EQ(deferred_reason(checked, "main", "make"), DeferReason::unknown_receiver);
+}
+
+// A generic parameter shadows a package type, an import and the prelude in an expression, as it
+// does in a type position. It is no value, so nothing resolves to it, and what follows is deferred.
+TEST(NamesBodies, AGenericParameterShadowsAPackageTypeInAnExpression) {
+    const Checked checked = check_one("struct T {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "fn f<T>(x: [u8; T.size]) {\n"
+                                      "    let v = T\n"
+                                      "    let a = T.nope\n"
+                                      "    T.more.deeper()\n"
+                                      "    let b = v.field\n"
+                                      "}\n"
+                                      "fn g() {\n"
+                                      "    let c = T.nope\n"
+                                      "}\n");
+    // Only where no generic parameter has the name is it the struct.
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 11)});
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 2), DeferReason::generic_type);  // the length
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 3), DeferReason::generic_type);  // the value
+    EXPECT_EQ(deferred_reason(checked, "main", "T", 4), DeferReason::generic_type);
+    EXPECT_EQ(deferred_reason(checked, "main", "more"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "deeper"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "field"), DeferReason::unknown_receiver);
+}
+
+TEST(NamesBodies, AGenericParameterShadowsAnImportAndThePrelude) {
+    const Checked checked = check({{.path = "main",
+                                    .text = "import other.{Item}\n"
+                                            "fn f<Item, print, other>() {\n"
+                                            "    let a = Item.nope\n"
+                                            "    let b = print.nope\n"
+                                            "    let c = other.nope\n"
+                                            "}\n"},
+                                   {.path = "other", .text = "pub struct Item {\n}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    for (const std::string_view name : {"Item", "print", "other"}) {
+        EXPECT_EQ(deferred_reason(checked, "main", name, name == "print" ? 1 : 2),
+                  DeferReason::generic_type)
+            << name;
+    }
+}
+
+// Locals, parameters and the fields of the receiver come before a generic parameter.
+TEST(NamesBodies, LocalsAndReceiverFieldsComeBeforeAGenericParameter) {
+    const Checked checked = check_one("struct S<F> {\n"
+                                      "    F: u8,\n"
+                                      "    fn get() {\n"
+                                      "        print(F)\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "fn f<L, P>(P: u8) {\n"
+                                      "    print(P)\n"
+                                      "    if true {\n"
+                                      "        let L = 1\n"
+                                      "        print(L)\n"
+                                      "    }\n"
+                                      "    L.zero()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "F", 2)).kind, SymbolKind::field);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "P", 2)).kind, SymbolKind::param);
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "L", 2)).kind, SymbolKind::local);
+    EXPECT_EQ(deferred_reason(checked, "main", "L", 3), DeferReason::generic_type);
 }
 
 TEST(NamesBodies, GenericParameterInASignatureLengthOrADefaultIsDeferred) {
@@ -1058,28 +1178,31 @@ struct Marked {
     return std::format("{}@{}", text.substr(begin, end - begin), begin);
 }
 
-// The line of the first match of needle in text.
-// The word at each place.
+// The words at these offsets of the text, each with its offset.
 [[nodiscard]] std::vector<std::string> words_at(std::string_view text,
-                                                std::span<const std::uint32_t> places) {
-    std::vector<std::string> words;
-    words.reserve(places.size());
-    for (const std::uint32_t begin : places) {
-        words.push_back(word_at(text, begin));
-    }
-    return words;
+                                                std::span<const std::uint32_t> offsets) {
+    return offsets | std::views::transform([text](std::uint32_t at) { return word_at(text, at); }) |
+           std::ranges::to<std::vector>();
 }
 
-// The words of from that without does not hold, each as often as it is there beyond that, in order.
-[[nodiscard]] std::vector<std::string> left_over(std::vector<std::string> from,
-                                                 std::vector<std::string> without) {
-    std::ranges::sort(from);
-    std::ranges::sort(without);
-    std::vector<std::string> left;
-    std::ranges::set_difference(from, without, std::back_inserter(left));
-    return left;
+// The recorded words are the expected ones, in order. The lists are long, so a gap is also shown
+// by itself.
+void expect_same_words(const std::vector<std::string>& recorded,
+                       const std::vector<std::string>& expected) {
+    std::vector<std::string> missing;
+    std::vector<std::string> extra;
+    std::vector<std::string> sorted_recorded = recorded;
+    std::vector<std::string> sorted_expected = expected;
+    std::ranges::sort(sorted_recorded);
+    std::ranges::sort(sorted_expected);
+    std::ranges::set_difference(sorted_expected, sorted_recorded, std::back_inserter(missing));
+    std::ranges::set_difference(sorted_recorded, sorted_expected, std::back_inserter(extra));
+    EXPECT_EQ(missing, std::vector<std::string>{});
+    EXPECT_EQ(extra, std::vector<std::string>{});
+    EXPECT_EQ(recorded, expected);
 }
 
+// The line of the first match of needle in text.
 [[nodiscard]] std::uint64_t line_containing(std::string_view text, std::string_view needle) {
     const std::size_t at = text.find(needle);
     if (at == std::string_view::npos) {
@@ -1170,18 +1293,13 @@ TEST(NamesBodies, EveryUseIsRecordedWhereItIsWritten) {
     EXPECT_EQ(reported(checked),
               Diagnostics{unresolved("main", line_containing(source.text, "only_in_g"))});
     const std::vector<nex::names::NameUse>& uses = checked.resolution.modules.front().uses;
-    const auto places =
+    const std::vector<std::uint32_t> begins =
         uses |
         std::views::transform([](const nex::names::NameUse& use) { return use.name.begin; }) |
         std::ranges::to<std::vector>();
-    const std::vector<std::string> recorded = words_at(source.text, places);
-    const std::vector<std::string> expected = words_at(source.text, source.uses);
-    // The lists are long, so a gap is also shown by itself.
-    EXPECT_EQ(left_over(expected, recorded), std::vector<std::string>{});
-    EXPECT_EQ(left_over(recorded, expected), std::vector<std::string>{});
-    EXPECT_EQ(recorded, expected);
+    expect_same_words(words_at(source.text, begins), words_at(source.text, source.uses));
     // The same names at the same places, which the words alone would not tell apart.
-    EXPECT_EQ(places, source.uses);
+    EXPECT_EQ(begins, source.uses);
     // Binding names do not look anything up, so they are not uses.
     EXPECT_FALSE(has_use(checked, "x", 0));
 }
@@ -1315,94 +1433,4 @@ TEST(NamesBodies, TheLimitCountsAfterRepeatsAreDropped) {
     ASSERT_EQ(one.resolution.diagnostics.size(), 2U);
     EXPECT_EQ(one.resolution.diagnostics.back().message, "1 further error was not reported");
     EXPECT_EQ(reported(one).back().line, 5U);
-}
-
-// ----- Messages -----
-
-namespace {
-
-// The message of the only diagnostic.
-[[nodiscard]] std::string only_message(const Checked& checked) {
-    if (checked.resolution.diagnostics.size() != 1) {
-        ADD_FAILURE() << "expected one diagnostic";
-        return {};
-    }
-    return checked.resolution.diagnostics.front().message;
-}
-
-}  // namespace
-
-TEST(NamesMessages, ATypeThatIsNotDeclaredSaysSo) {
-    EXPECT_EQ(only_message(check_one("fn f(a: Nope) { }\n")), "`Nope` is not declared");
-    EXPECT_EQ(only_message(check_one("fn f(a: u8) {\n    match a {\n"
-                                     "        Nope.one => 1,\n        _ => 2,\n    }\n}\n")),
-              "`Nope` is not declared");
-    EXPECT_EQ(only_message(check_one("fn g() { }\nfn f(a: g) { }\n")), "`g` is not a type");
-    EXPECT_EQ(only_message(check_one("fn g() { }\nfn f(a: u8) {\n    match a {\n"
-                                     "        g.one => 1,\n        _ => 2,\n    }\n}\n")),
-              "`g` is not a type");
-}
-
-// A visible value is declared, so in a type position it is a name of the wrong kind.
-TEST(NamesMessages, AValueUsedAsATypeSaysItIsNotAType) {
-    struct Use {
-        std::string_view text;
-        std::uint64_t line{};
-    };
-
-    constexpr std::array kUses{
-        Use{.text = "fn f() {\n    let n = 1\n    let x: n = 2\n}\n", .line = 3},
-        Use{.text = "fn f(n: u8) {\n    let x: n = 2\n}\n", .line = 2},
-        Use{.text = "struct S {\n    n: u8,\n    fn f() {\n        let x: n = 2\n    }\n}\n",
-            .line = 4},
-        Use{.text =
-                "fn f(n: u8) {\n    match n {\n        n.one => 1,\n        _ => 2,\n    }\n}\n",
-            .line = 3},
-        Use{.text = "fn f(n: u8) {\n    let x = n { }\n}\n", .line = 2},
-        Use{.text = "fn f(n: u8) {\n    let x: View<n> = 2\n}\n", .line = 2},
-        Use{.text = "fn f(n: u8) {\n    let x: n.other = 2\n}\n", .line = 2},
-    };
-    for (const auto& [text, line] : kUses) {
-        const Checked checked = check_one(std::string{text});
-        EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", line)}) << text;
-        EXPECT_EQ(only_message(checked), "`n` is not a type") << text;
-    }
-}
-
-// A local of another function or of a closed block is not visible, nor is a name in its own
-// annotation, a field in a static fn or a parameter in a signature.
-TEST(NamesMessages, AValueThatIsNotVisibleIsNotDeclared) {
-    constexpr std::array<std::string_view, 5> kTexts{
-        "fn g() {\n    let n = 1\n}\nfn f() {\n    let x: n = 2\n}\n",
-        "fn f() {\n    {\n        let n = 1\n    }\n    let x: n = 2\n}\n",
-        "fn f() {\n    let n: n = 1\n}\n",
-        "struct S {\n    n: u8,\n    static fn f() {\n        let x: n = 2\n    }\n}\n",
-        "fn f(n: u8, x: n) { }\n",
-    };
-    for (const std::string_view text : kTexts) {
-        EXPECT_EQ(only_message(check_one(std::string{text})), "`n` is not declared") << text;
-    }
-}
-
-// A name of the wrong kind is reported at each use and is no missing name.
-TEST(NamesMessages, AValueUsedAsATypeDoesNotHideAMissingName) {
-    const Checked checked = check_one("fn f(n: u8) {\n    let a: n = 1\n    let b: n = 2\n}\n"
-                                      "fn g() {\n    n()\n}\n");
-    EXPECT_EQ(reported(checked),
-              (Diagnostics{unresolved("main", 2), unresolved("main", 3), unresolved("main", 6)}));
-}
-
-TEST(NamesMessages, ASecondMemberNamesItsType) {
-    EXPECT_EQ(only_message(check_one("struct S {\n    a: u8,\n    a: u8,\n}\n")),
-              "`a` is already a member of `S`");
-    EXPECT_EQ(only_message(check_one("enum E {\n    a,\n    a,\n}\n")),
-              "`a` is already a member of `E`");
-    EXPECT_EQ(only_message(check_one("interface I {\n    fn f()\n    fn f()\n}\n")),
-              "`f` is already a member of `I`");
-    EXPECT_EQ(only_message(check_one("interface I {\n    fn len() -> usize\n}\n"
-                                     "impl I for str {\n    fn len() -> usize {\n"
-                                     "        return 1\n    }\n}\n")),
-              "`len` is already a member of `str`");
-    EXPECT_EQ(only_message(check_one("fn f(a: u8, a: u8) { }\n")),
-              "`a` is already declared in this scope");
 }

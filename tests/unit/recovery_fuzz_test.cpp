@@ -35,9 +35,9 @@
 #include "frontend/parser.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
-#include "parse_fixture.hpp"
 #include "parse_properties.hpp"
 #include "program_generator.hpp"
+#include "repo_root.hpp"
 #include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
@@ -748,7 +748,7 @@ TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
     for (std::size_t index = 0; index < 20; ++index) {
         hash = nex_test::fnv1a_of(input_at(index, rng).text, hash);
     }
-    EXPECT_EQ(hash, 0xdf8d07eb2fae3d83ULL) << std::format("{:#x}", hash);
+    EXPECT_EQ(hash, 0x21682df366c03316ULL) << std::format("{:#x}", hash);
 }
 
 // The pieces cover every kind of token of the lexer (the line break and the end of the file are

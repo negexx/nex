@@ -8,7 +8,7 @@
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/token.hpp"
-#include "parse_fixture.hpp"
+#include "repo_root.hpp"
 #include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"

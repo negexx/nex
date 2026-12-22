@@ -4,6 +4,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/generic_scope.hpp"
 #include "names/resolution.hpp"
 #include "names/types.hpp"
 

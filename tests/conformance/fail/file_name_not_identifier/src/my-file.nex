@@ -1,0 +1,4 @@
+//! expect: NX0306 src/my-file.nex
+//! covers: rule.module-path
+
+fn a() {}

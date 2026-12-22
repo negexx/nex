@@ -11,6 +11,7 @@
 #   ok                 a pass/ case: the case is clean
 #   NXnnnn line N      a single-file case
 #   NXnnnn <path>:N    a directory case, <path> is the file that gives the diagnostic
+#   NX0306 <path>      a directory case: the diagnostic is at <path> with a null range
 # A case is checked as packages. A single-file case is one run, nex check --json <CASE>. A
 # directory case is one run of its directory, or, when it has rev1/, one run of <CASE>/rev1 and one
 # of <CASE>/rev2.
@@ -18,7 +19,7 @@
 # name codes NX0301 to NX0306 and the type, result, generic and constant codes NX04xx, NX05xx,
 # NX06xx and NX07xx (NX0104, NX0408 and NX0605 are limits of this compiler, not rules of the
 # language, so no corpus program expects them). A case that expects one gives, in the run that
-# holds the named file, exactly one diagnostic with that code, of severity error, on line N, at the
+# holds the named file, exactly one diagnostic with that code, of severity error, on line N (with a null range for NX0306), at the
 # path <run argument>/<path inside the run> (<CASE> itself for a single file), and nex check exits
 # 1.
 # Every other run, and every run of a case that expects ok or another code, is clean: an empty
@@ -36,7 +37,7 @@
 #
 # Run as: cmake -DNEX=... -DVALIDATOR=... -DDUMP=... -DSCHEMA=... -DCASE=... -DWORK_DIR=...
 #                -P run_corpus_case.cmake
-#     or: cmake -DCORPUS=... -DEXPECT_CASES=121 -DEXPECT_FILES=136 -P run_corpus_case.cmake
+#     or: cmake -DCORPUS=... -DEXPECT_CASES=122 -DEXPECT_FILES=137 -P run_corpus_case.cmake
 # Any mismatch stops with FATAL_ERROR. CMakeLists.txt registers one test per case.
 cmake_minimum_required(VERSION 3.28)
 
@@ -149,9 +150,19 @@ elseif(expected MATCHES "^(NX[0-9][0-9][0-9][0-9]) (.+):([0-9]+)$")
         message(FATAL_ERROR "${CASE}: a single-file case names its line as NXnnnn line N")
     endif()
     set(named_file "${CASE}/${expect_path}")
+elseif(expected MATCHES "^(NX0306) ([^ :]+)$")
+    set(expect_code "${CMAKE_MATCH_1}")
+    set(expect_path "${CMAKE_MATCH_2}")
+    if(NOT IS_DIRECTORY "${CASE}")
+        message(FATAL_ERROR "${CASE}: only a directory case expects ${expect_code}")
+    endif()
+    set(named_file "${CASE}/${expect_path}")
 else()
-    message(FATAL_ERROR "${header_file}: expect value '${expected}' is not ok, NXnnnn line N "
-        "or NXnnnn <path>:N")
+    message(FATAL_ERROR "${header_file}: expect value '${expected}' is not ok, NXnnnn line N, "
+        "NXnnnn <path>:N or NX0306 <path>")
+endif()
+if(expect_code STREQUAL "NX0306" AND NOT expect_number STREQUAL "")
+    message(FATAL_ERROR "${CASE}: NX0306 has no line, it is expected as NX0306 <path>")
 endif()
 if(case_kind STREQUAL "pass" AND NOT expect_ok)
     message(FATAL_ERROR "${CASE}: a pass/ case must expect ok")
@@ -246,10 +257,18 @@ foreach(run IN LISTS runs)
             message(FATAL_ERROR "${run}: the diagnostic is in ${found_path}, "
                 "expected ${named_path}")
         endif()
-        string(JSON found_line GET "${document}" diagnostics 0 location range start line)
-        if(NOT found_line EQUAL expect_number)
-            message(FATAL_ERROR "${run}: the diagnostic is on line ${found_line}, "
-                "expected ${expect_number}")
+        if(expect_number STREQUAL "")
+            string(JSON range_type TYPE "${document}" diagnostics 0 location range)
+            if(NOT range_type STREQUAL "NULL")
+                message(FATAL_ERROR "${run}: the diagnostic has a range, expected none\n"
+                    "${document}")
+            endif()
+        else()
+            string(JSON found_line GET "${document}" diagnostics 0 location range start line)
+            if(NOT found_line EQUAL expect_number)
+                message(FATAL_ERROR "${run}: the diagnostic is on line ${found_line}, "
+                    "expected ${expect_number}")
+            endif()
         endif()
     elseif(NOT diagnostic_count EQUAL 0)
         message(FATAL_ERROR "${run}: ${diagnostic_count} diagnostics, expected none\n${document}")

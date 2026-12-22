@@ -68,7 +68,7 @@
 // The scanner takes text, not a path, so the tests of the scanner itself feed it synthetic source.
 #include "file_text.hpp"
 #include "frontend/parser_depth.hpp"
-#include "parse_fixture.hpp"
+#include "repo_root.hpp"
 
 #include <gtest/gtest.h>
 

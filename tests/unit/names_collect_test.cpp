@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -387,13 +388,14 @@ namespace {
         .code = nex::names::kUnresolvedName.text(), .module = std::move(module), .line = line};
 }
 
-// Under the limit: those diagnostics, the last of which is the note with that message.
-void expect_under_limit(const std::vector<names_fixture::Module>& modules, std::size_t limit,
-                        const Diagnostics& expected, std::string_view note_message) {
+// The diagnostics of a limit, and the message of the note at their end.
+void expect_limited(const std::vector<names_fixture::Module>& modules, std::size_t limit,
+                    const Diagnostics& expected, std::string_view note) {
+    SCOPED_TRACE(limit);
     const Checked checked = check(modules, false, limit);
-    EXPECT_EQ(reported(checked), expected) << limit;
-    ASSERT_EQ(checked.resolution.diagnostics.size(), expected.size()) << limit;
-    EXPECT_EQ(checked.resolution.diagnostics.back().message, note_message) << limit;
+    EXPECT_EQ(reported(checked), expected);
+    ASSERT_FALSE(checked.resolution.diagnostics.empty());
+    EXPECT_EQ(checked.resolution.diagnostics.back().message, note);
 }
 
 }  // namespace
@@ -418,13 +420,113 @@ TEST(NamesCollect, TheLimitKeepsTheFirstInSourceOrderNotTheFirstFound) {
         return Reported{.code = "NX0105", .module = std::move(module), .line = line};
     };
 
-    expect_under_limit(modules, 1, {unresolved("a", 2), note("a", 5)},
-                       "3 further errors were not reported");
-    expect_under_limit(modules, 2, {unresolved("a", 2), duplicate("a", 5), note("b", 2)},
-                       "2 further errors were not reported");
-    expect_under_limit(modules, 3,
-                       {unresolved("a", 2), duplicate("a", 5), duplicate("b", 2), note("b", 4)},
-                       "1 further error was not reported");
+    expect_limited(modules, 1, {unresolved("a", 2), note("a", 5)},
+                   "3 further errors were not reported");
+    expect_limited(modules, 2, {unresolved("a", 2), duplicate("a", 5), note("b", 2)},
+                   "2 further errors were not reported");
+    expect_limited(modules, 3,
+                   {unresolved("a", 2), duplicate("a", 5), duplicate("b", 2), note("b", 4)},
+                   "1 further error was not reported");
 
     EXPECT_EQ(reported(check(modules, false, 0)), reported(check(modules)));
+}
+
+// ----- The members of a duplicate type are not collected -----
+
+namespace {
+
+// The count of symbols of that kind with that name.
+[[nodiscard]] std::size_t symbols_named(const Checked& checked, std::string_view name) {
+    return static_cast<std::size_t>(
+        std::ranges::count(checked.resolution.symbols, name, &nex::names::Symbol::name));
+}
+
+}  // namespace
+
+TEST(NamesCollect, TheMembersOfADuplicateTypeAreNotCollected) {
+    const Checked structs = check_one("struct S {}\n"
+                                      "struct S {\n"
+                                      "    x: u8\n"
+                                      "    x: u8\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    bad()\n"
+                                      "}\n");
+    EXPECT_EQ(reported(structs), (Diagnostics{duplicate("main", 2), unresolved("main", 7)}));
+    EXPECT_FALSE(structs.resolution.signatures_rejected);
+    EXPECT_EQ(symbols_named(structs, "x"), 0U);
+
+    const Checked enums = check_one("enum E {\n"
+                                    "    a,\n"
+                                    "}\n"
+                                    "enum E {\n"
+                                    "    x,\n"
+                                    "    x,\n"
+                                    "}\n"
+                                    "fn f() {\n"
+                                    "    bad()\n"
+                                    "}\n");
+    EXPECT_EQ(reported(enums), (Diagnostics{duplicate("main", 4), unresolved("main", 9)}));
+    EXPECT_EQ(symbols_named(enums, "x"), 0U);
+
+    const Checked interfaces = check_one("interface I {\n"
+                                         "}\n"
+                                         "interface I {\n"
+                                         "    fn x()\n"
+                                         "    fn x()\n"
+                                         "}\n"
+                                         "fn f() {\n"
+                                         "    bad()\n"
+                                         "}\n");
+    EXPECT_EQ(reported(interfaces), (Diagnostics{duplicate("main", 3), unresolved("main", 8)}));
+    EXPECT_EQ(symbols_named(interfaces, "x"), 0U);
+}
+
+// The members of the retained type are checked as before: a repeated field rejects the signatures,
+// and the first holders and the dependency edges do not change.
+TEST(NamesCollect, TheRetainedTypeAndTheEdgesOfADuplicateAreUnchanged) {
+    const Checked retained = check_one("struct S {\n"
+                                       "    x: u8\n"
+                                       "    x: u8\n"
+                                       "}\n"
+                                       "struct S {}\n"
+                                       "fn f() {\n"
+                                       "    bad()\n"
+                                       "}\n");
+    EXPECT_EQ(reported(retained), (Diagnostics{duplicate("main", 3), duplicate("main", 5)}));
+    EXPECT_TRUE(retained.resolution.signatures_rejected);
+
+    const Checked imports = check({{.path = "a",
+                                    .text = "import b.{x}\n"
+                                            "import b.{x}\n"},
+                                   {.path = "b",
+                                    .text = "import a\n"
+                                            "pub const x = 1\n"}});
+    EXPECT_EQ(imports.resolution.edges.size(), 3U);
+}
+
+// A module's names are looked up after the symbols have moved many times as they grew, so every one
+// is still found: names that a string holds in itself, and names that it allocates.
+TEST(NamesCollect, EveryModuleNameIsFoundAfterTheSymbolsHaveMoved) {
+    constexpr std::size_t kPairs = 500;
+    constexpr std::string_view kLong{"a_name_too_long_to_be_held_in_the_string_itself_"};
+    std::string text;
+    std::vector<std::string> names;
+    for (std::size_t index = 0; index < kPairs; ++index) {
+        names.push_back(std::format("s{}", index));
+        names.push_back(std::format("{}{}", kLong, index));
+    }
+    for (const std::string& name : names) {
+        text += std::format("const {}: u8 = 1\n", name);
+    }
+    text += std::format("const s0: u8 = 2\nconst {}0: u8 = 2\n", kLong);
+    const Checked checked = check_one(text);
+    EXPECT_EQ(reported(checked), (Diagnostics{duplicate("main", (2 * kPairs) + 1),
+                                              duplicate("main", (2 * kPairs) + 2)}));
+
+    const detail::Context context = collected(checked);
+    const nex::names::ModuleId module{.index = 0};
+    for (const std::string& name : names) {
+        EXPECT_EQ(symbol_of(context, detail::module_binding(context, module, name)).name, name);
+    }
 }

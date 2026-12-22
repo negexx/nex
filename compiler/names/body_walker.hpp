@@ -7,6 +7,7 @@
 #include "frontend/syntax.hpp"
 #include "names/context.hpp"
 #include "names/declared_types.hpp"
+#include "names/generic_scope.hpp"
 #include "names/local_scopes.hpp"
 #include "names/pending.hpp"
 #include "names/resolution.hpp"
@@ -48,7 +49,7 @@ private:
     // Where an expression stands.
     struct Role {
         bool callee{};  // of a call
-        bool thrown{};  // the operand of a throw, or the callee of it
+        bool thrown{};  // the operand of a throw, or the callee of that operand
     };
 
     struct EnterExpr {

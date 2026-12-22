@@ -4,9 +4,9 @@
 
 #include "frontend/syntax.hpp"
 #include "names/generic_scope.hpp"
-#include "names/missing_name.hpp"
 #include "names/package.hpp"
 #include "names/pending.hpp"
+#include "names/report_list.hpp"
 #include "names/resolution.hpp"
 #include "names/signatures.hpp"
 #include "names/types.hpp"
@@ -24,7 +24,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace nex::names::detail {
@@ -32,14 +31,6 @@ namespace nex::names::detail {
 // Where a diagnostic sits: at a place whose failure rejects a signature (a parameter, a result or
 // throws type, a field or a payload), or anywhere else.
 enum class Placement : std::uint8_t { other, signature };
-
-// A diagnostic as it was found, formatted or not. finish orders them and formats the ones that it
-// keeps.
-struct Report {
-    ModuleId module;
-    std::uint64_t sequence{};  // the order of finding, which breaks a tie in the source order
-    std::variant<Diagnostic, Pending> what;
-};
 
 // What tells one declared symbol of a module from every other.
 struct DeclarationKey {
@@ -54,6 +45,10 @@ struct DeclarationKey {
 // One namespace.
 using NameTable = std::map<std::string, SymbolId, std::less<>>;
 
+// The namespace of a module, keyed by views of the source, which outlives the tables, so that no
+// name is copied for it.
+using ModuleNames = std::map<std::string_view, SymbolId>;
+
 // A written type of a module.
 struct WrittenType {
     ModuleId module;
@@ -65,14 +60,20 @@ struct KnownType {
     SymbolId type;                       // struct, enum, interface, built-in type or generic_param,
                                          // aliases followed
     std::optional<WrittenType> written;  // the type as written, to read T of Result<T, E>
+    // Read from an interface signature, where nothing substitutes a generic parameter, so no T of
+    // it, however deep, is one.
+    bool of_signature{};
 };
+
+// Module paths that stay where they are, so that a view of one stays valid.
+using ModulePaths = std::set<std::string, std::less<>>;
 
 // The namespaces, the index of the declarations and what stage 5 leaves for the later ones. No map
 // or set here is iterated for output. resolve moves them into its result, so nothing here may point
-// into the context: missing_reports indexes the reports of the context, and finish empties it.
+// into the context: finish has ordered and written the reports before that.
 struct Tables {
     std::map<DeclarationKey, SymbolId> declarations;
-    std::vector<NameTable> module_names;  // by ModuleId::index
+    std::vector<ModuleNames> module_names;  // by ModuleId::index
     std::map<SymbolId, NameTable> member_names;
     NameTable prelude_names;  // prelude types, constraints and functions
     NameTable builtin_names;  // every built-in type, hidden ones included
@@ -88,23 +89,22 @@ struct Tables {
     std::vector<PendingLength> pending_lengths;  // in the order that stage 5 finds them
     std::vector<TypeScope> length_scopes;        // the generics of the pending lengths
     GenericScopes generic_scopes;                // the frames that every TypeScope names
-    // The report that holds each missing name of a module, by its index in Context::reports.
-    std::map<std::pair<ModuleId, Missing>, std::size_t> missing_reports;
+    // Stage 6 finds it, so that the lengths see the types of the constants, and stage 7 walks it.
+    std::vector<std::pair<ModuleId, DeclId>> constant_order;
     // The module paths that the missing names view: a path is joined from its segments.
-    std::set<std::string, std::less<>> module_paths;
+    ModulePaths module_paths;
 };
 
 struct Context {
     std::reference_wrapper<const SourceMap> map;
     std::reference_wrapper<const Package> package;
     Resolution result{};
-    std::vector<Report> reports;
+    ReportList reports;  // finish orders them and writes the ones that it keeps
     std::vector<std::optional<KnownType>> symbol_types;  // by SymbolId::index
     // Behind a pointer, so that a Context moves without allocating: MSVC's std::map allocates
     // when it is moved.
     std::unique_ptr<Tables> tables = std::make_unique<Tables>();
-    std::uint64_t reports_made{};  // the reports that were made, retained or not
-    bool signature_rejected{};     // some report was about a place that rejects a signature
+    bool signature_rejected{};  // some report was about a place that rejects a signature
 };
 
 // A context with the module symbols, one ModuleResolution for each module, and the built-ins.
@@ -141,8 +141,8 @@ void report(Context& context, ModuleId module, Diagnostic diagnostic,
             Placement placement = Placement::other);
 void report(Context& context, ModuleId module, const Pending& pending,
             Placement placement = Placement::other);
-// The path of a module as a stable view: the context keeps one copy of each path that it is given.
-[[nodiscard]] std::string_view keep_module_path(Context& context, std::string path);
+// The path of a module as a stable view: the store keeps one copy of each path that it is given.
+[[nodiscard]] std::string_view keep_module_path(ModulePaths& paths, std::string path);
 // NX0303 at the name of second, related at the name of first when first has one (a built-in has
 // none). second must have a name span.
 void report_duplicate(Context& context, ModuleId module, SymbolId first, SymbolId second,
@@ -192,6 +192,10 @@ void replace_member(Context& context, SymbolId type, SymbolId member);
 // Whether the name of first comes before the name of second in diagnostic order; built-ins first.
 [[nodiscard]] bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept;
 [[nodiscard]] bool has_signature_error(const Context& context) noexcept;
+
+// The stages of a resolution in their order, up to finish: what resolve does before it orders the
+// diagnostics. Defined with resolve (resolve.cpp).
+void run_stages(Context& context);
 
 // Moves the reports into the result, ordered by module, begin offset and the order found, each
 // missing name of a module once, and limited as resolve says. Puts the uses and the deferred

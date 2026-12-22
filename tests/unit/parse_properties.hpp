@@ -26,6 +26,7 @@
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "parse_fixture.hpp"
+#include "repo_root.hpp"
 #include "source_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"

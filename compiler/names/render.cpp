@@ -1,6 +1,7 @@
 #include "names/render.hpp"
 
 #include "frontend/syntax.hpp"
+#include "names/alias_chain.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
@@ -135,6 +136,12 @@ using TypePiece = std::variant<TypeId, ExprId, std::string_view>;
 // so the pieces of a type are pushed from its end to its start.
 void append_type(std::string& out, const ModuleView& view, TypeId root) {
     const SyntaxTree& syntax = tree_of(view);
+    // A name with no type argument, which most types are, needs no stack.
+    if (const auto* named = std::get_if<NamedType>(&syntax.type(root).data);
+        named != nullptr && syntax.list(named->type_args).empty()) {
+        append_path(out, view, named->path);
+        return;
+    }
     std::vector<TypePiece> work{root};
     while (!work.empty()) {
         const TypePiece piece = work.back();
@@ -339,46 +346,48 @@ void append_import(std::string& out, const ModuleView& view, const ImportDecl& i
 // once however many impls reach it.
 using PublicTypes = std::map<SymbolId, bool>;
 
+// The link of an alias for the public check: what its written target comes to. An array and a
+// public named type are public.
+[[nodiscard]] detail::ChainStep<bool> public_step(const ModuleView& view, SymbolId alias) {
+    const std::optional<detail::AliasDeclaration> declared =
+        detail::alias_declaration(symbol(view.resolution, alias));
+    if (!declared) {
+        return {};
+    }
+    ModuleView declaring = view;
+    declaring.module = declared->module;
+    const SyntaxTree& syntax = tree_of(declaring);
+    const auto* written = std::get_if<TypeAlias>(&syntax.decl(declared->declaration).data);
+    if (written == nullptr) {
+        return {};
+    }
+    const TypeData& data = syntax.type(written->type).data;
+    const auto* target = std::get_if<NamedType>(&data);
+    if (target == nullptr) {
+        return {.next = std::nullopt, .end = std::holds_alternative<ArrayType>(data)};
+    }
+    const std::optional<SymbolId> at = path_symbol(declaring, target->path);
+    if (!at) {
+        return {};
+    }
+    const Symbol& next = symbol(view.resolution, *at);
+    if (detail::alias_declaration(next)) {
+        return {.next = at};
+    }
+    return {.next = std::nullopt, .end = next.is_pub};
+}
+
 // Whether the type that the symbol names, aliases followed, is public. A built-in type and an array
 // are. A cycle of aliases names no type.
 [[nodiscard]] bool names_public_type(const ModuleView& view, SymbolId type, PublicTypes& known) {
-    const Resolution& resolution = view.resolution;
-    std::vector<SymbolId> chain;
-    bool is_public = false;
-    std::optional<SymbolId> at = type;
-    while (at) {
-        const Symbol& named = symbol(resolution, *at);
-        const auto* declaration = std::get_if<DeclId>(&named.site);
-        if (named.kind != SymbolKind::type_alias || !named.module || declaration == nullptr) {
-            is_public = named.is_pub;
-            break;
-        }
-        const auto [entry, added] = known.try_emplace(*at, false);
-        if (!added) {
-            // Followed before, or on this chain: a cycle, whose entry is still false.
-            is_public = entry->second;
-            break;
-        }
-        chain.push_back(*at);
-        ModuleView declaring = view;
-        declaring.module = *named.module;
-        const SyntaxTree& syntax = tree_of(declaring);
-        const auto* alias = std::get_if<TypeAlias>(&syntax.decl(*declaration).data);
-        if (alias == nullptr) {
-            break;
-        }
-        const TypeData& data = syntax.type(alias->type).data;
-        const auto* target = std::get_if<NamedType>(&data);
-        if (target == nullptr) {
-            is_public = std::holds_alternative<ArrayType>(data);
-            break;
-        }
-        at = path_symbol(declaring, target->path);
+    const Symbol& named = symbol(view.resolution, type);
+    if (!detail::alias_declaration(named)) {
+        return named.is_pub;
     }
-    for (const SymbolId followed : chain) {
-        known.insert_or_assign(followed, is_public);
-    }
-    return is_public;
+    detail::ChainLinks links;
+    return detail::follow_chain(
+        known, links, type, [&view](SymbolId alias) { return public_step(view, alias); },
+        [](bool& /*is_public*/, bool /*arguments*/) {});
 }
 
 // An impl is listed when its interface and its target are public. The target is the type that

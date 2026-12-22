@@ -24,6 +24,11 @@ namespace {
 
 }  // namespace
 
+std::optional<SymbolId> bound_declaration(const Context& context, SymbolId binding) {
+    const Symbol& bound = symbol(context.result, binding);
+    return bound.kind == SymbolKind::import_binding ? bound.target : binding;
+}
+
 bool is_visible(const Context& context, SymbolId symbol_id, ModuleId from) noexcept {
     return is_visible(context.result, symbol_id, from);
 }
@@ -57,11 +62,10 @@ ModuleMember module_member(const Context& context, SymbolId module, std::string_
     if (!binding) {
         return ModuleMember{};
     }
-    const Symbol& bound = symbol(context.result, *binding);
     return ModuleMember{
         .access = is_visible(context, *binding, from) ? Access::found : Access::private_item,
         .binding = binding,
-        .target = bound.kind == SymbolKind::import_binding ? bound.target : binding,
+        .target = bound_declaration(context, *binding),
     };
 }
 

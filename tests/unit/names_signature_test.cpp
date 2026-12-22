@@ -517,6 +517,19 @@ constexpr std::string_view kImpls{"interface I { }\n"
                                   "impl I for Box {\n    fn plain() { }\n}\n"
                                   "impl I for Missing {\n    fn lost() { }\n}\n"};
 
+// An array is not yet a type with its own member names (a limitation until slice 5), and no two
+// arrays are one type: the same method twice, on one array or on two, and a method named like a
+// built-in member, are all left alone.
+TEST(NamesSignatures, ArrayImplsStayOutsideTheMemberNamespace) {
+    const Checked checked = check_one("interface I { }\n"
+                                      "interface J { }\n"
+                                      "impl I for [u8; 4] {\n    fn show() { }\n}\n"
+                                      "impl J for [u8; 4] {\n    fn show() { }\n}\n"
+                                      "impl I for [u8; 8] {\n    fn show() { }\n}\n"
+                                      "impl I for [u16; 4] {\n    fn len() { }\n}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+}
+
 TEST(NamesSignatures, ImplTargetsAreTheirBaseTypes) {
     const Checked checked = check_one(std::string{kImpls});
     const detail::Context context = through_signatures(checked);
@@ -804,4 +817,41 @@ TEST(NamesSignatures, DuplicatesWithoutAnImplNameTheFirstBodyMember) {
                                       "    a: u16,\n"
                                       "}\n");
     EXPECT_EQ(duplicate_links(checked), (Links{"main:3 -> main:2", "main:4 -> main:2"}));
+}
+
+// A member of an inferred constant in an array length is part of the signature, so a miss there
+// stops the check before any body, also when the report limit keeps nothing.
+TEST(NamesSignatures, MemberOfAnInferredConstantInASignatureLengthRejectsTheSignature) {
+    constexpr std::string_view kText{"struct S {\n"
+                                     "    n: u8,\n"
+                                     "}\n"
+                                     "const v = S { n: 1 }\n"
+                                     "fn f(p: [u8; v.nope]) {\n"
+                                     "    bad()\n"
+                                     "}\n"
+                                     "fn g(p: [u8; v.nope]) {\n"
+                                     "    let x = v.nope\n"
+                                     "}\n"};
+    const Checked checked = check_one(std::string{kText});
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved("main", 5)});
+    EXPECT_TRUE(checked.resolution.signatures_rejected);
+    const auto body = static_cast<std::uint32_t>(kText.find("bad"));
+    EXPECT_FALSE(nex::names::use_at(checked.resolution.modules.front(), body).has_value());
+
+    const Checked capped = check({{.path = "main", .text = std::string{kText}}}, false, 0);
+    EXPECT_TRUE(capped.resolution.signatures_rejected);
+    EXPECT_FALSE(nex::names::use_at(capped.resolution.modules.front(), body).has_value());
+}
+
+// A member that the type has is found in a length, and nothing is reported or deferred.
+TEST(NamesSignatures, MemberOfAnInferredConstantInASignatureLengthResolves) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "const v = w\n"
+                                      "const w = S { n: 1 }\n"
+                                      "fn f(p: [u8; v.n]) {}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_TRUE(checked.resolution.deferred.empty());
+    EXPECT_EQ(resolved(checked, use_of(checked, "main", "n", 2)).kind, SymbolKind::field);
 }

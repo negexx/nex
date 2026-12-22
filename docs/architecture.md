@@ -22,6 +22,8 @@ path → package loading (nex.toml, source files) → source snapshots → token
 
 An ordinary check builds no graph. `nex check` stops at the first stage that reports an error: reading, then parsing, then names, then types. A rejected signature stops type checking before any body. A check with no error found no syntax error, no name error and no type, constraint or conformance error, and nothing more: ownership is not checked. Names that need a type (a member of a value of unknown type, for example) are recorded by name resolution as deferred lookups in `Resolution::deferred` ([ADR 0011](decisions/0011-names-and-modules.md)). Type checking resolves or reports each.
 
+Reading is adaptive ([ADR 0016](decisions/0016-adaptive-source-loading.md)). A package of fewer than 16 source files is read by the calling thread, one file at a time, and starts no thread. From 16 files, four reader threads read ahead, within a window of 64 files and 16 MiB, and the loader takes the files in path order, so the modules, the file ids, the diagnostics and the exceptions are those of reading one by one. Only `nex_cli` has threads.
+
 ### Planned complete pipeline
 
 Of the stages after type checking, only the control-flow graphs exist, and `nex check` builds them only for `--emit=cfg`.

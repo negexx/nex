@@ -4,6 +4,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "names/alias_chain.hpp"
 #include "names/generic_scope.hpp"
 #include "names/local_scopes.hpp"
 #include "names/pending.hpp"
@@ -84,6 +85,11 @@ resolve_type(Context& context, ModuleId module, TypeId root, const TypeScope& sc
 
 // The end of a chain of aliases, which is also what Queries::alias_target gives (queries.hpp).
 using AliasEnd = AliasTarget;
+
+// What a written type comes to as one link of a chain: the alias that it names, or the end that it
+// is, or neither when it does not resolve. An array type ends a chain at the built-in array type.
+[[nodiscard]] ChainStep<std::optional<AliasEnd>> written_step(const Context& context,
+                                                              ModuleId module, TypeId written);
 
 // Follows the chain of every type alias of the package once, with a loop, and keeps each end. It
 // comes after the alias targets are resolved.

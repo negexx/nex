@@ -108,7 +108,7 @@ The name in a `from` clause is not resolved: what it may name is an ownership ru
 
 - **Module namespace**, one for all: functions, structs, enums, aliases, interfaces, constants and import bindings. A second binding of a name is NX0303 at the second in source order. `test`, `impl` and `comptime assert` bind nothing.
 - **Member namespace of a type**, one for all: fields, cases, methods of the body and methods of every `impl` for it in the package. A second is NX0303; across files, the second is the later one in diagnostic order. An `impl` for a built-in type adds its methods to that type.
-- An `impl` whose target has type arguments, such as `Box<u8>` or `View<f32>`, or is an array type, stays outside that namespace: two instantiations may each have a `show`. Its methods are not checked for duplicates, and a member that only such an `impl` supplies is deferred (slice 6).
+- An `impl` whose target has type arguments, such as `Box<u8>` or `View<f32>`, or is an array type, such as `[u8; 4]`, stays outside that namespace: two instantiations, or two array types, may each have a `show`. Its methods are not checked for duplicates, and a member that only such an `impl` supplies is deferred (slice 6). For arrays this is a temporary limitation: slice 5 defines when two array types are the same one, and until then no two are merged into one built-in type.
 - Two parameters, or two generic parameters, with one name are NX0303. So are two bindings of one name in one pattern.
 - **Blocks.** Parameters share the function body's outermost scope. A `let`, `var` or `const` that repeats a name of its own block is NX0303. A nested block may shadow. A local is in scope after its initializer. A `for` variable, a `catch` capture and the bindings of a match arm enclose their block or arm expression, so the block may shadow them.
 
@@ -118,8 +118,11 @@ The name in a `from` clause is not resolved: what it may name is an ownership ru
 
 1. locals and parameters, innermost first
 2. in a method with a receiver, the **fields** of that type
-3. the module's declarations and import bindings
-4. the prelude
+3. the generic parameters in scope
+4. the module's declarations and import bindings
+5. the prelude
+
+A generic parameter shadows a declaration, an import or a built-in of the same name, as in a type position. It is not a value: a use of it, and whatever is named after it, is deferred until slice 6.
 
 No match is NX0301. A method is not found by a bare name: write `self.name()`, and the diagnostic's help says so. A `static fn` has no receiver, so a field name there is NX0301, and so is `self` outside a method.
 
@@ -140,7 +143,7 @@ A name of the wrong kind in an expression (a module or a type used as a value) i
 
 Two unknown names belong to a later rule and are deferred, not NX0301:
 
-- an unknown case that is the operand of `throw`, which is NX0503 (slice 5)
+- an unknown case in the path that is the operand of `throw`, or in the path of one call that is the operand, with or without parentheses, which is NX0503 (slice 5). A further call does not pass this on: in `throw E.missing()()` the name is NX0301
 - an unknown field in a struct literal, which is NX0407, as a repeated one is (slice 5)
 
 A known field of a literal still resolves, so a private one is NX0302.
@@ -178,6 +181,7 @@ Everything else is unknown: literals, operators, indexing and slicing, `catch`, 
 
 - A call of a `throws` function without `?` has a `Result`. A member of a `Result` value is deferred, because slice 5 reports the unhandled result better.
 - A generic parameter is unknown. Type arguments are never substituted, except to read `T` from a written `Result<T, E>`.
+- The members of a value whose declared type is an interface are deferred (unknown receiver), known and misspelled ones alike: slice 5 decides whether an interface is a type of values. An interface named as a type (`I.name`) has the lookup of any type.
 - Aliases are followed. A cyclic alias or constant gives unknown (slice 5 reports it).
 
 ## Deferred lookups
@@ -258,4 +262,4 @@ ADR 0011 records what this spec decides where the reference is silent: the resol
 
 ## Left to the builder
 
-Data structures, the file split in `compiler/names/`, message wording, test file layout, how the driver walks directories (symbolic links to directories are not followed).
+Data structures, the file split in `compiler/names/`, message wording, test file layout, how the driver walks directories (links: see the [package manifest contract](../contracts/package-manifest.md#module-paths)).

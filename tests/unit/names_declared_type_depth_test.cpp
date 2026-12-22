@@ -11,6 +11,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -95,4 +96,28 @@ TEST(NamesDeclaredTypeDepth, LocalChainOfOneHundredThousand) {
     EXPECT_EQ(reported(checked), Diagnostics{});
     EXPECT_TRUE(checked.resolution.deferred.empty());
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "n", 1)).kind, SymbolKind::field);
+}
+
+// The operand is walked before the chain it names, so the types of the whole chain are found
+// first.
+TEST(NamesDeclaredTypeDepth, OperandUseOfAConstantAtTheHeadOfAChainOfOneHundredThousand) {
+    std::string text{"struct S {\n    next: S,\n    n: u8,\n}\nconst first = 1 + c0.nope\n"};
+    for (std::uint32_t index = 0; index + 1 < kElements; ++index) {
+        text += std::format("const c{} = c{}.next\n", index, index + 1);
+    }
+    text += std::format("const c{} = S {{ n: 1 }}\n", kElements - 1);
+    const Checked checked = check_one(std::move(text));
+    ASSERT_EQ(reported(checked).size(), 1U);
+    EXPECT_EQ(reported(checked).front().line, 5U);
+}
+
+// The type chain of one initializer, as deep as the parser allows a chain of members to be.
+TEST(NamesDeclaredTypeDepth, OperandUseOfAConstantWithAMemberChainOfOneHundredThousand) {
+    const Checked checked =
+        check_one("struct S {\n    next: S,\n    n: u8,\n}\n"
+                  "const first = 1 + deep.nope\n"
+                  "const deep = start" +
+                  repeated(".next", kElements) + "\nconst start = S { n: 1 }\n");
+    ASSERT_EQ(reported(checked).size(), 1U);
+    EXPECT_EQ(reported(checked).front().line, 5U);
 }

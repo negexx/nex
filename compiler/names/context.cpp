@@ -1,13 +1,11 @@
 #include "names/context.hpp"
 
-#include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax.hpp"
-#include "frontend/syntax_codes.hpp"
 #include "names/builtins.hpp"
-#include "names/missing_name.hpp"
-#include "names/name_codes.hpp"
+#include "names/messages.hpp"
 #include "names/package.hpp"
 #include "names/pending.hpp"
+#include "names/report_list.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -15,11 +13,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -39,7 +35,8 @@ constexpr std::string_view kTestContext{"expect"};
     return tables;
 }
 
-[[nodiscard]] std::optional<SymbolId> find_name(const NameTable& table, std::string_view name) {
+template <typename Table>
+[[nodiscard]] std::optional<SymbolId> find_name(const Table& table, std::string_view name) {
     const auto found = table.find(name);
     if (found == table.end()) {
         return std::nullopt;
@@ -121,165 +118,22 @@ void add_built_ins(Context& context) {
         add_symbol(context, built_in(SymbolKind::test_context, kTestContext));
 }
 
-// Every diagnostic of the resolver has a span.
-[[nodiscard]] Location primary_of(const Report& report) {
-    if (const auto* pending = std::get_if<Pending>(&report.what)) {
-        return pending->primary;
-    }
-    return std::get<Diagnostic>(report.what).primary;
-}
-
-[[nodiscard]] std::uint32_t begin_offset(const Report& report) noexcept {
-    if (const auto* pending = std::get_if<Pending>(&report.what)) {
-        return pending->primary.begin;
-    }
-    // A report is a Pending or a Diagnostic; get_if cannot throw, as std::get would.
-    const Diagnostic* diagnostic = std::get_if<Diagnostic>(&report.what);
-    const Span* span = diagnostic != nullptr ? std::get_if<Span>(&diagnostic->primary) : nullptr;
-    return span != nullptr ? span->begin : 0;
-}
-
-[[nodiscard]] Diagnostic with_declared_here(Diagnostic diagnostic, const Context& context,
-                                            SymbolId declared) {
-    if (const std::optional<Span> span = symbol(context.result, declared).name_span) {
-        diagnostic.related.push_back(
-            RelatedLocation{.span = *span, .message = "declared here without pub"});
-    }
-    return diagnostic;
-}
-
-[[nodiscard]] Diagnostic format_duplicate(const Context& context, const Pending& pending) {
-    const Symbol& repeated = symbol(context.result, pending.owner);
-    // A member belongs to its type and not to a scope.
-    const bool is_member = repeated.kind == SymbolKind::field ||
-                           repeated.kind == SymbolKind::method ||
-                           repeated.kind == SymbolKind::enum_case;
-    // The first declaration of a member is the one that holds the name once every stage is done:
-    // an impl method in an earlier place replaces the member that held it when the repeat was
-    // found, and the repeat must not name one that is itself a duplicate by then.
-    SymbolId first = pending.subject;
-    if (is_member && repeated.parent) {
-        if (const std::optional<SymbolId> holder =
-                member_of(context, *repeated.parent, repeated.name)) {
-            first = *holder;
-        }
-    }
-    const Symbol& kept = symbol(context.result, first);
-    std::vector<RelatedLocation> related;
-    if (kept.name_span) {
-        related.push_back(
-            RelatedLocation{.span = *kept.name_span, .message = "first declared here"});
-    }
-    std::string message =
-        is_member && repeated.parent
-            ? std::format("`{}` is already a member of `{}`", repeated.name,
-                          symbol(context.result, *repeated.parent).name)
-            : std::format("`{}` is already declared in this scope", repeated.name);
-    return error(kDuplicateDeclaration, std::move(message), pending.primary, std::move(related));
-}
-
-// The message of a pending diagnostic. Each is the text that the code which found it used to build
-// at once.
-[[nodiscard]] Diagnostic format_pending(const Context& context, const Pending& pending) {
-    using enum PendingKind;
-    const std::string_view text = pending.text;
-    const Span at = pending.primary;
-    const auto owner = [&context, &pending] -> const std::string& {
-        return symbol(context.result, pending.owner).name;
-    };
-    switch (pending.kind) {
-        case needs_value_of_type:
-            return error(kUnresolvedName,
-                         std::format("`{}` needs a value of type `{}`", text, owner()), at);
-        case no_static_or_case:
-            return error(kUnresolvedName,
-                         std::format("`{}` has no static fn or case `{}`", owner(), text), at);
-        case not_a_module:
-            return error(kUnresolvedName,
-                         std::format("`{}` is not a module, so it has no `{}`", owner(), text), at);
-        case no_module_item:
-            return error(kUnresolvedName,
-                         std::format("module `{}` has no item `{}`", owner(), text), at);
-        case no_case:
-            return error(kUnresolvedName, std::format("`{}` has no case `{}`", owner(), text), at);
-        case no_member:
-            return error(kUnresolvedName, std::format("`{}` has no member `{}`", owner(), text),
-                         at);
-        case is_a_case:
-            return error(kUnresolvedName, std::format("`{}` is a case and needs its type", text),
-                         at);
-        case is_static_fn:
-            return error(kUnresolvedName,
-                         std::format("`{}` is a static fn and takes no receiver", text), at);
-        case not_declared:
-            return error(kUnresolvedName, std::format("`{}` is not declared", text), at);
-        case not_declared_method:
-            return error(kUnresolvedName, std::format("`{}` is not declared", text), at, {},
-                         std::format("write self.{}() to call the method", text));
-        case self_outside_method:
-            return error(kUnresolvedName, "`self` is declared only in a method with a receiver",
-                         at);
-        case no_module_path:
-            return error(kUnresolvedName, std::format("module `{}` does not exist", text), at);
-        case unknown_attribute:
-            return error(kUnresolvedName, std::format("unknown attribute `@{}`", text), at);
-        case not_a_type:
-            return error(kUnresolvedName, std::format("`{}` is not a type", text), at);
-        case private_member:
-            return with_declared_here(
-                error(kPrivateItem, std::format("`{}` is private to its module", owner()), at),
-                context, pending.owner);
-        case private_module_item:
-            return with_declared_here(
-                error(kPrivateItem, std::format("`{}` is private to module `{}`", text, owner()),
-                      at),
-                context, pending.subject);
-        case duplicate:
-            return format_duplicate(context, pending);
-    }
-    return error(kUnresolvedName, std::string{}, at);
-}
-
-[[nodiscard]] Diagnostic not_reported_note(std::size_t left_out, const Location& first_left_out) {
-    return Diagnostic{
-        .code = kErrorsNotReported,
-        .severity = Severity::note,
-        .message = left_out == 1 ? std::string{"1 further error was not reported"}
-                                 : std::format("{} further errors were not reported", left_out),
-        .primary = first_left_out,
-        .related = {},
-        .help = std::nullopt,
-    };
-}
-
-void order_diagnostics(Context& context, std::size_t max_diagnostics) {
-    std::ranges::sort(context.reports, {}, [](const Report& report) noexcept {
-        return std::tuple{report.module, begin_offset(report), report.sequence};
-    });
-    // A missing name was kept once for each module, at its first mention in diagnostic order, as
-    // the reports were made (see report). Only the ones that the limit keeps become messages.
+// Moves what the limit keeps of the reports into the result as diagnostics, then the note that
+// counts the others. Only those are written as messages.
+void emit_diagnostics(Context& context, std::size_t max_diagnostics) {
+    Selection selected = context.reports.take(max_diagnostics);
     std::vector<Diagnostic>& diagnostics = context.result.diagnostics;
-    std::size_t left_out = 0;
-    std::optional<Location> first_left_out;
-    for (Report& report : context.reports) {
-        if (max_diagnostics == kNoDiagnosticLimit || diagnostics.size() < max_diagnostics) {
-            if (const auto* pending = std::get_if<Pending>(&report.what)) {
-                diagnostics.push_back(format_pending(context, *pending));
-            } else {
-                diagnostics.push_back(std::move(std::get<Diagnostic>(report.what)));
-            }
-            continue;
+    for (Report& report : selected.kept) {
+        if (const auto* pending = std::get_if<Pending>(&report.what)) {
+            diagnostics.push_back(format_pending(context, *pending));
+        } else {
+            diagnostics.push_back(
+                std::move(selected.messages[std::get<Formatted>(report.what).index]));
         }
-        if (!first_left_out) {
-            first_left_out = primary_of(report);
-        }
-        ++left_out;
     }
-    if (first_left_out) {
-        diagnostics.push_back(not_reported_note(left_out, *first_left_out));
+    if (selected.first_left_out) {
+        diagnostics.push_back(not_reported_note(selected.left_out, *selected.first_left_out));
     }
-    context.reports.clear();
-    context.tables->missing_reports.clear();
 }
 
 }  // namespace
@@ -366,38 +220,19 @@ Diagnostic error(DiagnosticCode code, std::string message, Span primary,
 
 void report(Context& context, ModuleId module, Diagnostic diagnostic, Placement placement) {
     context.signature_rejected = context.signature_rejected || placement == Placement::signature;
-    context.reports.push_back(Report{
-        .module = module, .sequence = context.reports_made++, .what = std::move(diagnostic)});
+    context.reports.add(module, std::move(diagnostic));
 }
 
 void report(Context& context, ModuleId module, const Pending& pending, Placement placement) {
     // The gate of rejected signatures reads every report, retained or not.
     context.signature_rejected = context.signature_rejected || placement == Placement::signature;
-    const std::uint64_t sequence = context.reports_made++;
-    const std::optional<Missing> missing = missing_of(pending);
-    if (!missing) {
-        context.reports.push_back(Report{.module = module, .sequence = sequence, .what = pending});
-        return;
-    }
-    // A missing name is reported at its first mention in its module. The order of finding is not
-    // the source order, so a mention that comes earlier in the source replaces the one retained.
-    // When two have the same offset the one found first is retained, as the order of reports says.
-    const auto [at, added] = context.tables->missing_reports.try_emplace(
-        std::pair{module, *missing}, context.reports.size());
-    if (added) {
-        context.reports.push_back(Report{.module = module, .sequence = sequence, .what = pending});
-        return;
-    }
-    Report& retained = context.reports[at->second];
-    if (pending.primary.begin < begin_offset(retained)) {
-        retained = Report{.module = module, .sequence = sequence, .what = pending};
-    }
+    context.reports.add(module, pending);
 }
 
-std::string_view keep_module_path(Context& context, std::string path) {
+std::string_view keep_module_path(ModulePaths& paths, std::string path) {
     // A set node never moves, so the view stays valid as paths are added. Of equal paths the first
     // is kept, and kept is its node whether or not this one was new.
-    const auto [kept, inserted] = tables_of(context).module_paths.insert(std::move(path));
+    const auto [kept, inserted] = paths.insert(std::move(path));
     return *kept;
 }
 
@@ -446,8 +281,13 @@ std::optional<SymbolId> module_binding(const Context& context, ModuleId module,
 }
 
 std::optional<SymbolId> bind_module_name(Context& context, ModuleId module, SymbolId symbol_id) {
+    const std::optional<Span> declared = symbol(context.result, symbol_id).name_span;
+    if (!declared) {
+        return std::nullopt;  // only what a source declares binds a name of its module
+    }
+    // The key views the source and not the name of the symbol, which moves as the symbols grow.
     const auto [at, added] = tables_of(context).module_names[module.index].try_emplace(
-        symbol(context.result, symbol_id).name, symbol_id);
+        spelling(context, *declared), symbol_id);
     if (!added) {
         return at->second;
     }
@@ -528,7 +368,7 @@ bool earlier(const Context& context, SymbolId first, SymbolId second) noexcept {
 bool has_signature_error(const Context& context) noexcept { return context.signature_rejected; }
 
 void finish(Context& context, std::size_t max_diagnostics) {
-    order_diagnostics(context, max_diagnostics);
+    emit_diagnostics(context, max_diagnostics);
     for (ModuleResolution& resolution : context.result.modules) {
         std::ranges::sort(resolution.uses, {},
                           [](const NameUse& use) noexcept { return use.name.begin; });

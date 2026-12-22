@@ -16,9 +16,11 @@ add_library(nex_names STATIC
     local_scopes.cpp
     lookup.cpp
     manifest.cpp
+    messages.cpp
     package.cpp
     queries.cpp
     render.cpp
+    report_list.cpp
     resolve.cpp
     signatures.cpp
     types.cpp)

@@ -5,12 +5,8 @@
 // them whatever the speed of the machine.
 #pragma once
 
-#include "names/bodies.hpp"
-#include "names/collect.hpp"
 #include "names/context.hpp"
 #include "names/generic_scope.hpp"
-#include "names/imports.hpp"
-#include "names/signatures.hpp"
 #include "names_fixture.hpp"
 
 #include <bit>
@@ -31,14 +27,10 @@ using names_fixture::Checked;
 using names_fixture::reported;
 using Diagnostics = std::vector<names_fixture::Reported>;
 
-// The context after stage 7.
+// The context after its stages.
 [[nodiscard]] inline detail::Context through_bodies(const Checked& checked) {
     detail::Context context = detail::make_context(checked.map, checked.package);
-    detail::collect_declarations(context);
-    detail::resolve_imports(context);
-    detail::resolve_signatures(context);
-    detail::resolve_signature_lengths(context);
-    detail::resolve_bodies(context);
+    detail::run_stages(context);
     return context;
 }
 

@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -494,7 +495,7 @@ TEST(NamesDeclaredTypes, PublicFieldOfAGenericImplResolvesBothWays) {
         const Symbol& field = resolved(checked, use_of(checked, "b", "p", occurrence));
         EXPECT_EQ(field.kind, SymbolKind::field);
         ASSERT_TRUE(field.parent.has_value());
-        EXPECT_EQ(nex::names::symbol(checked.resolution, field.parent.value()).name, "Box");
+        EXPECT_EQ(nex::names::symbol(checked.resolution, *field.parent).name, "Box");
     }
 }
 
@@ -759,4 +760,229 @@ TEST(NamesDeclaredTypes, GenericImplOfABuiltinTypeWithArgumentsKnowsItsMembers) 
     const Checked bare = impl_of_target("", "View<u8>", "        return len\n");
     EXPECT_EQ(reported(bare), Diagnostics{});
     EXPECT_EQ(owner_of(bare, "len"), "View");
+}
+
+// ----- The declared result of an interface signature -----
+
+TEST(NamesDeclaredTypes, ResultOfAStaticSignatureIsKnownAsOfAFunction) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "interface I {\n"
+                                      "    static fn make() -> S\n"
+                                      "}\n"
+                                      "fn make() -> S {\n"
+                                      "    return S { n: 1 }\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    let v1 = I.make().nope\n"
+                                      "    let v2 = make().gone\n"
+                                      "    let v3 = I.make().n\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(11), unresolved(12)}));
+    EXPECT_EQ(owner_of(checked, "n", 2), "S");
+}
+
+TEST(NamesDeclaredTypes, ResultOfAStaticSignatureKeepsTheVisibilityOfItsFields) {
+    const Checked checked = check({{.path = "a",
+                                    .text = "pub struct S {\n"
+                                            "    n: u8,\n"
+                                            "}\n"
+                                            "pub interface I {\n"
+                                            "    static fn make() -> S\n"
+                                            "}\n"},
+                                   {.path = "main",
+                                    .text = "import a.{I}\n"
+                                            "fn f() {\n"
+                                            "    let v4 = I.make().n\n"
+                                            "}\n"}});
+    EXPECT_EQ(reported(checked), Diagnostics{private_item(3)});
+    ASSERT_EQ(checked.resolution.diagnostics.size(), 1U);
+    const auto& related = checked.resolution.diagnostics.front().related;
+    ASSERT_EQ(related.size(), 1U);
+    EXPECT_EQ(checked.map.locate(related.front().span.file, related.front().span.begin)->line, 2U);
+}
+
+TEST(NamesDeclaredTypes, ResultOfAThrowingStaticSignature) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    oops,\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "interface I {\n"
+                                      "    static fn make() -> S throws(E)\n"
+                                      "}\n"
+                                      "fn f() throws(E) {\n"
+                                      "    let v5 = I.make()?.nope\n"
+                                      "    let v6 = I.make().gone\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{unresolved(11)});
+    EXPECT_EQ(deferred_reason(checked, "main", "gone"), DeferReason::result_value);
+}
+
+TEST(NamesDeclaredTypes, VoidAndAliasedResultsOfStaticSignatures) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "type T = S\n"
+                                      "interface I {\n"
+                                      "    static fn go()\n"
+                                      "    static fn make() -> T\n"
+                                      "}\n"
+                                      "fn f() {\n"
+                                      "    let v7 = I.go().nope\n"
+                                      "    let v8 = I.make().gone\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(10), unresolved(11)}));
+}
+
+// Nothing substitutes a generic parameter, so the T of a signature stays as unknown as before.
+// That a call gives a Result is known from the written result, so only that changes.
+TEST(NamesDeclaredTypes, GenericResultOfAStaticSignatureStaysUnknown) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    oops,\n"
+                                      "}\n"
+                                      "interface I {\n"
+                                      "    static fn make<T>() -> T\n"
+                                      "    static fn wrap<T>() -> Result<T, E>\n"
+                                      "    static fn risk<T>() -> T throws(E)\n"
+                                      "}\n"
+                                      "fn f() throws(E) {\n"
+                                      "    let v9 = I.make().a\n"
+                                      "    let v10 = I.wrap()?.b\n"
+                                      "    let v11 = I.risk()?.c\n"
+                                      "    let v12 = I.wrap().d\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "a"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "b"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "c"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "d"), DeferReason::result_value);
+}
+
+// A Result in a Result gives its success types one ? at a time, as that of a function does. A T
+// further down stays unknown, and an alias that is a Result of itself ends with each ?.
+TEST(NamesDeclaredTypes, NestedResultOfAStaticSignatureIsKnownAsOfAFunction) {
+    const Checked checked = check_one("enum E {\n"
+                                      "    oops,\n"
+                                      "}\n"
+                                      "struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "type R = Result<R, E>\n"
+                                      "interface I {\n"
+                                      "    static fn make() -> Result<Result<S, E>, E>\n"
+                                      "    static fn deep<T>() -> Result<Result<T, E>, E>\n"
+                                      "    static fn again() -> R\n"
+                                      "}\n"
+                                      "fn make() -> Result<Result<S, E>, E> {\n"
+                                      "    return make()\n"
+                                      "}\n"
+                                      "fn f() throws(E) {\n"
+                                      "    let v13 = I.make()??.nope\n"
+                                      "    let v14 = make()??.gone\n"
+                                      "    let v15 = I.deep()??.e\n"
+                                      "    let v16 = I.again()???.g\n"
+                                      "    let v17 = I.make()?.h\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(17), unresolved(18)}));
+    EXPECT_EQ(deferred_reason(checked, "main", "e"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "g"), DeferReason::result_value);
+    EXPECT_EQ(deferred_reason(checked, "main", "h"), DeferReason::result_value);
+}
+
+// ----- A member of an inferred constant, wherever the initializer uses it -----
+
+namespace {
+
+constexpr std::string_view kStructS{"struct S {\n    n: u8,\n}\n"};
+
+}  // namespace
+
+TEST(NamesDeclaredTypes, MemberOfAnInferredConstantInAnOperandIsCheckedInEitherOrder) {
+    for (const std::string_view constants : {"const a = v.nope + 1\nconst v = S { n: 1 }\n",
+                                             "const v = S { n: 1 }\nconst a = v.nope + 1\n"}) {
+        const Checked checked = check_one(std::format("{}{}", kStructS, constants));
+        const std::uint64_t line = constants.starts_with("const a") ? 4 : 5;
+        EXPECT_EQ(reported(checked), Diagnostics{unresolved(line)}) << constants;
+        const nex::names::NameUse use = use_of(checked, "main", "nope");
+        EXPECT_TRUE(std::holds_alternative<nex::names::Failed>(use.outcome)) << constants;
+    }
+}
+
+TEST(NamesDeclaredTypes, InferredConstantsReachedThroughOperandsAndImports) {
+    // "main" sorts before "shapes", so its constants are walked first.
+    const Checked checked = check({{.path = "main",
+                                    .text = "import shapes.{v, chain}\n"
+                                            "const a = 1 + v.nope\n"
+                                            "const b = 1 + v.n\n"
+                                            "const c = 1 + chain.gone\n"},
+                                   {.path = "shapes",
+                                    .text = "pub struct S {\n"
+                                            "    n: u8,\n"
+                                            "}\n"
+                                            "pub const chain = link\n"
+                                            "const link = v\n"
+                                            "pub const v = S { n: 1 }\n"}});
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(2), private_item(3), unresolved(4)}));
+}
+
+TEST(NamesDeclaredTypes, ConstantsUsedInCyclesStayQuiet) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "}\n"
+                                      "const a = b.x + 1\n"
+                                      "const b = a.y\n"
+                                      "const c = d.n\n"
+                                      "const d = c.n\n"
+                                      "fn f() {\n"
+                                      "    print(c.z)\n"
+                                      "}\n");
+    EXPECT_EQ(reported(checked), Diagnostics{});
+    EXPECT_EQ(deferred_reason(checked, "main", "x"), DeferReason::unknown_receiver);
+    EXPECT_EQ(deferred_reason(checked, "main", "z"), DeferReason::unknown_receiver);
+}
+
+// The type of a constant follows every declared source on its spine.
+TEST(NamesDeclaredTypes, InferredConstantsThroughEverySourceAreReadByAnEarlierOperand) {
+    const Checked checked = check_one("struct S {\n"
+                                      "    n: u8,\n"
+                                      "    next: T,\n"
+                                      "    fn make() -> S {\n"
+                                      "        return self\n"
+                                      "    }\n"
+                                      "}\n"
+                                      "struct T {\n"
+                                      "    m: u8,\n"
+                                      "}\n"
+                                      "fn build() -> Result<S, u8> {\n"
+                                      "    return build()\n"
+                                      "}\n"
+                                      "const u1 = 1 + field.a\n"
+                                      "const u2 = 1 + method.b\n"
+                                      "const u3 = 1 + success.c\n"
+                                      "const u4 = 1 + number.d\n"
+                                      "const u5 = 1 + paren.e\n"
+                                      "const field = literal.next\n"
+                                      "const method = literal.make()\n"
+                                      "const success = build()?\n"
+                                      "const number = usize(literal.n)\n"
+                                      "const paren = ((literal))\n"
+                                      "const literal = S { n: 1, next: T { m: 2 } }\n");
+    EXPECT_EQ(reported(checked), (Diagnostics{unresolved(14), unresolved(15), unresolved(16),
+                                              unresolved(17), unresolved(18)}));
+}
+
+// A second constant of one name is neither typed nor walked: the name keeps the type of the first,
+// and nothing in the second initializer is reported.
+TEST(NamesDeclaredTypes, ADuplicateConstantGivesNoTypeAndIsNotWalked) {
+    const Checked checked = check_one("struct S { n: u8 }\n"
+                                      "const b = a.missing\n"
+                                      "const a = S { n: 1 }\n"
+                                      "const a = nope\n");
+    EXPECT_EQ(reported(checked),
+              (Diagnostics{unresolved(2), Reported{.code = nex::names::kDuplicateDeclaration.text(),
+                                                   .module = "main",
+                                                   .line = 4}}));
 }

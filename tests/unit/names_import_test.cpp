@@ -665,8 +665,9 @@ TEST(NamesCycles, TiesInsideTheShortestPathGoToTheFirstImportInSourceOrder) {
 
 namespace {
 
-// Two modules that import x from each other, and a third one that uses it through both.
+// Each module of the two imports x from the other one, privately, and a third one uses it.
 void expect_only_the_cycle(const std::string& first, const std::string& second) {
+    SCOPED_TRACE(first + " " + second);
     const Checked checked =
         check({{.path = first, .text = std::format("import {}.{{x}}\n", second)},
                {.path = second, .text = std::format("import {}.{{x}}\n", first)},
@@ -675,7 +676,7 @@ void expect_only_the_cycle(const std::string& first, const std::string& second) 
                                     "fn f() {{\n    x()\n    {}.x()\n}}\n",
                                     first, second, second)}});
     const std::string last = std::max(first, second);
-    EXPECT_EQ(reported(checked), (Diagnostics{cycle(last, 1)})) << first << " " << second;
+    EXPECT_EQ(reported(checked), (Diagnostics{cycle(last, 1)}));
     EXPECT_EQ(target_of(checked, first, "x"), "poisoned");
     EXPECT_EQ(target_of(checked, second, "x"), "poisoned");
     EXPECT_EQ(target_of(checked, "outside", "x"), "poisoned");

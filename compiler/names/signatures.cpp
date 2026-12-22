@@ -1,6 +1,7 @@
 #include "names/signatures.hpp"
 
 #include "frontend/syntax.hpp"
+#include "names/alias_chain.hpp"
 #include "names/context.hpp"
 #include "names/generic_scope.hpp"
 #include "names/pending.hpp"
@@ -63,11 +64,11 @@ void resolve_attributes(Context& context, ModuleId module, AttributeList attribu
     }
 }
 
-// Makes the generic parameters of a function or a type, opens a frame of them in the scope, and
+// Makes the generic parameters of a function or a type, opens a frame of them inside outer, and
 // resolves their constraints with all of them in it. A repeated one stays out and is not resolved
-// further.
-void declare_generics(Context& context, ModuleId module, GenericListId generics, SymbolId owner,
-                      SymbolSite site, TypeScope& scope) {
+// further. Gives the scope inside the declaration.
+[[nodiscard]] TypeScope declare_generics(Context& context, ModuleId module, GenericListId generics,
+                                         SymbolId owner, SymbolSite site, TypeScope outer) {
     const SyntaxTree& syntax = tree(context, module);
     NameTable seen;
     std::vector<ConstraintListId> constraints;  // of the parameters that are in the scope
@@ -89,12 +90,13 @@ void declare_generics(Context& context, ModuleId module, GenericListId generics,
             report_duplicate(context, module, first->second, id);
         }
     }
-    scope = context.tables->generic_scopes.open(scope, std::move(declared));
+    const TypeScope scope = context.tables->generic_scopes.open(outer, std::move(declared));
     for (const ConstraintListId list : constraints) {
         for (const Path& constraint : syntax.list(list)) {
             static_cast<void>(resolve_constraint(context, module, constraint, scope));
         }
     }
+    return scope;
 }
 
 // Makes the parameters of a signature and resolves their types. A repeated one is not resolved
@@ -122,12 +124,19 @@ void declare_generics(Context& context, ModuleId module, GenericListId generics,
     return all;
 }
 
-// The generics, parameters and types of one signature; gives the parameter symbols. The name of a
-// from clause is an ownership rule, so it is not looked up.
-std::vector<SymbolId> resolve_signature(Context& context, ModuleId module,
-                                        const FnSignature& signature, SymbolId owner,
-                                        SymbolSite site, TypeScope& scope) {
-    declare_generics(context, module, signature.generics, owner, site, scope);
+// What one signature declares: the scope inside it and its parameter symbols.
+struct Signature {
+    TypeScope types;
+    std::vector<SymbolId> params;
+};
+
+// The generics, parameters and types of one signature. The name of a from clause is an ownership
+// rule, so it is not looked up.
+[[nodiscard]] Signature resolve_signature(Context& context, ModuleId module,
+                                          const FnSignature& signature, SymbolId owner,
+                                          SymbolSite site, TypeScope outer) {
+    const TypeScope scope =
+        declare_generics(context, module, signature.generics, owner, site, outer);
     std::vector<SymbolId> params =
         declare_params(context, module, signature.params, owner, site, scope);
     if (signature.result) {
@@ -136,7 +145,7 @@ std::vector<SymbolId> resolve_signature(Context& context, ModuleId module,
     if (signature.throws) {
         resolve_written(context, module, *signature.throws, scope, Placement::signature);
     }
-    return params;
+    return Signature{.types = scope, .params = std::move(params)};
 }
 
 // The information of a function before its signature is read.
@@ -152,8 +161,10 @@ std::vector<SymbolId> resolve_signature(Context& context, ModuleId module,
 // A function, or a method, whose self is declared by the member receiver.
 void resolve_function(Context& context, ModuleId module, FnId fn, FnInfo info,
                       std::optional<MemberId> receiver) {
-    info.params = resolve_signature(context, module, tree(context, module).fn(fn).signature,
-                                    info.symbol, fn, info.types);
+    Signature signature = resolve_signature(context, module, tree(context, module).fn(fn).signature,
+                                            info.symbol, fn, info.types);
+    info.types = signature.types;
+    info.params = std::move(signature.params);
     if (receiver) {
         info.self_value = add_symbol(context, Symbol{.kind = SymbolKind::self_value,
                                                      .name = "self",
@@ -182,8 +193,8 @@ void resolve_method(Context& context, ModuleId module, MemberId member, const Me
 void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId id) {
     const SyntaxTree& syntax = tree(context, module);
     const StructDecl& declaration = syntax.struct_decl(id);
-    TypeScope scope;
-    declare_generics(context, module, declaration.generics, type, id, scope);
+    const TypeScope scope =
+        declare_generics(context, module, declaration.generics, type, id, TypeScope{});
     if (declaration.conformance) {
         static_cast<void>(resolve_constraint(context, module, *declaration.conformance, scope));
     }
@@ -205,8 +216,8 @@ void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId i
 void resolve_enum(Context& context, ModuleId module, SymbolId type, EnumId id) {
     const SyntaxTree& syntax = tree(context, module);
     const EnumDecl& declaration = syntax.enum_decl(id);
-    TypeScope scope;
-    declare_generics(context, module, declaration.generics, type, id, scope);
+    const TypeScope scope =
+        declare_generics(context, module, declaration.generics, type, id, TypeScope{});
     if (declaration.conformance) {
         static_cast<void>(resolve_constraint(context, module, *declaration.conformance, scope));
     }
@@ -225,8 +236,9 @@ void resolve_interface(Context& context, ModuleId module, SymbolId type, Interfa
     const SyntaxTree& syntax = tree(context, module);
     for (const SigId sig : syntax.list(syntax.interface_decl(id).sigs)) {
         if (const auto own = live_member(context, type, module, SymbolKind::method, sig)) {
-            TypeScope scope;
-            resolve_signature(context, module, syntax.sig(sig).data.signature, *own, sig, scope);
+            // Nothing reads the parameters or the scope of an interface signature again.
+            static_cast<void>(resolve_signature(context, module, syntax.sig(sig).data.signature,
+                                                *own, sig, TypeScope{}));
         }
     }
 }
@@ -244,19 +256,8 @@ struct ImplHead {
 // What the written target of an impl comes to: nullopt for an unresolved path or an alias cycle.
 [[nodiscard]] std::optional<AliasEnd> target_end(const Context& context, ModuleId module,
                                                  TypeId written) {
-    if (is_array(context, module, written)) {
-        return builtin(context, kArrayTypeName).transform([module, written](SymbolId array) {
-            return AliasEnd{.type = array, .module = module, .node = written};
-        });
-    }
-    const std::optional<SymbolId> named = named_type_symbol(context, module, written);
-    if (!named) {
-        return std::nullopt;
-    }
-    if (symbol(context.result, *named).kind == SymbolKind::type_alias) {
-        return follow_aliases(context, *named);
-    }
-    return AliasEnd{.type = *named, .module = module, .node = written};
+    const ChainStep<std::optional<AliasEnd>> step = written_step(context, module, written);
+    return step.next ? follow_aliases(context, *step.next) : step.end;
 }
 
 [[nodiscard]] ImplHead impl_head(const Context& context, ModuleId module, TypeId written) {

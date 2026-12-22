@@ -11,6 +11,7 @@
 #include "names/resolve.hpp"
 #include "nex/native_path.hpp"
 #include "nex/package_load.hpp"
+#include "nex/source_input.hpp"
 #include "support/diagnostic.hpp"
 #include "support/json_render.hpp"
 #include "support/source_map.hpp"

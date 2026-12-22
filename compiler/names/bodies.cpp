@@ -12,9 +12,11 @@
 #include "names/signatures.hpp"
 #include "names/types.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -35,8 +37,8 @@ namespace {
 }
 
 // A place of module scope: no local and no self.
-[[nodiscard]] BodyContext module_scope(ModuleId module, TypeScope types,
-                                       Placement placement = Placement::other) {
+[[nodiscard]] constexpr BodyContext module_scope(ModuleId module, TypeScope types,
+                                                 Placement placement = Placement::other) noexcept {
     return BodyContext{.module = module,
                        .types = types,
                        .self_type = std::nullopt,
@@ -44,6 +46,8 @@ namespace {
                        .in_test = false,
                        .placement = placement};
 }
+
+static_assert(!module_scope(ModuleId{}, TypeScope{}).in_test);
 
 // The type of a field of a built-in type, from the table.
 [[nodiscard]] std::optional<KnownType> built_in_field_type(const Context& context,
@@ -116,12 +120,16 @@ void walk_constant(Context& context, std::vector<BodyFacts>& facts, ModuleId mod
     if (constant == nullptr || !own || !holds_name(context, module, *own)) {
         return;
     }
+    // What the walker does for a literal, which most initializers are, without making one.
+    if (std::holds_alternative<Literal>(syntax.expr(constant->init).data)) {
+        BodyFacts& stored = facts[module.index];
+        stored.expr_types[constant->init.index] =
+            type_of_expression(context, module, stored, constant->init);
+        return;
+    }
     const TypeScope types;
     BodyWalker walker{context, module_scope(module, types), facts[module.index]};
     walker.walk_expression(constant->init);
-    if (!constant->type) {
-        context.symbol_types[own->index] = facts[module.index].expr_types[constant->init.index];
-    }
 }
 
 // The types of self and of the parameters of a function, which its body reads. The self of an impl
@@ -231,12 +239,30 @@ void walk_item(Context& context, BodyFacts& facts, ModuleId module, DeclId id) {
     }
 }
 
+// Whether a constant of the order has no annotation, so that its type is to be inferred.
+[[nodiscard]] bool infers_a_type(const Context& context,
+                                 std::span<const std::pair<ModuleId, DeclId>> order) {
+    return std::ranges::any_of(order, [&context](const std::pair<ModuleId, DeclId>& named) {
+        const DeclData& data = tree(context, named.first).decl(named.second).data;
+        const auto* constant = std::get_if<ConstDecl>(&data);
+        return constant != nullptr && !constant->type;
+    });
+}
+
 }  // namespace
 
 void resolve_signature_lengths(Context& context) {
     set_declared_types(context);
+    context.tables->constant_order = constant_order(context);
+    const std::span<const PendingLength> lengths = pending_lengths(context);
+    // The facts have a slot for every expression of the package, so they are made only when there
+    // is a type to infer or a length to walk.
+    if (lengths.empty() && !infers_a_type(context, context.tables->constant_order)) {
+        return;
+    }
     std::vector<BodyFacts> facts = empty_facts(context);
-    for (const PendingLength& pending : pending_lengths(context)) {
+    infer_constant_types(context, context.tables->constant_order, facts);
+    for (const PendingLength& pending : lengths) {
         BodyWalker walker{
             context,
             module_scope(pending.module, length_scope(context, pending), pending.placement),
@@ -247,7 +273,7 @@ void resolve_signature_lengths(Context& context) {
 
 void resolve_bodies(Context& context) {
     std::vector<BodyFacts> facts = empty_facts(context);
-    for (const auto& [module, id] : constant_order(context)) {
+    for (const auto& [module, id] : context.tables->constant_order) {
         walk_constant(context, facts, module, id);
     }
     const auto count = static_cast<std::uint32_t>(context.result.modules.size());

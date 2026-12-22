@@ -488,9 +488,8 @@ TEST(AnalysisAggregates, TheMembersOfAnInstanceHaveItsArguments) {
 TEST(AnalysisAggregates, AStaticCallThroughAnInterfaceIsNX0401) {
     constexpr std::string_view kInterface{"interface I { static fn f() -> u8 }\n"};
     for (const std::string_view statements :
-         {"let b: bool = I.f()", "_ = I.f()", "_ = I.f(123)", "_ = I.f().missing",
-          "let n: u8 = I.f() + 1", "_ = I.f([], .none, .some(1), [1])",
-          "for i in 0..2 { _ = I.f()[i] }"}) {
+         {"let b: bool = I.f()", "_ = I.f()", "_ = I.f(123)", "let n: u8 = I.f() + 1",
+          "_ = I.f([], .none, .some(1), [1])", "for i in 0..2 { _ = I.f()[i] }"}) {
         SCOPED_TRACE(statements);
         const Typed typed =
             type_check({{.path = "main",

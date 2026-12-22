@@ -12,6 +12,7 @@
 #include "names_fixture.hpp"
 #include "nex/package_load.hpp"
 #include "parse_fixture.hpp"
+#include "repo_root.hpp"
 #include "support/diagnostic.hpp"
 
 #include <gtest/gtest.h>

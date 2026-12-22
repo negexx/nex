@@ -1,6 +1,7 @@
 #include "names/types.hpp"
 
 #include "frontend/syntax.hpp"
+#include "names/alias_chain.hpp"
 #include "names/builtins.hpp"
 #include "names/context.hpp"
 #include "names/generic_scope.hpp"
@@ -20,20 +21,12 @@
 #include <optional>
 #include <ranges>
 #include <string_view>
-#include <utility>
 #include <variant>
 #include <vector>
 
 namespace nex::names::detail {
 
 namespace {
-
-// The kinds of symbol that a type position may name.
-[[nodiscard]] constexpr bool is_type(SymbolKind kind) noexcept {
-    using enum SymbolKind;
-    return kind == struct_type || kind == enum_type || kind == type_alias || kind == interface ||
-           kind == builtin_type || kind == generic_param;
-}
 
 // Whether the name is a local, a parameter or a field that is visible by its bare name.
 [[nodiscard]] bool is_value(const Context& context, const ValueScope& values,
@@ -57,14 +50,10 @@ namespace {
         return *generic;
     }
     if (const std::optional<SymbolId> binding = module_binding(context, module, text)) {
-        const Symbol& bound = symbol(context.result, *binding);
-        if (bound.kind != SymbolKind::import_binding) {
-            return *binding;
+        if (const std::optional<SymbolId> declaration = bound_declaration(context, *binding)) {
+            return *declaration;
         }
-        if (!bound.target) {
-            return std::unexpected{std::nullopt};
-        }
-        return *bound.target;
+        return std::unexpected{std::nullopt};
     }
     if (const std::optional<SymbolId> built_in = prelude(context, text, false)) {
         return *built_in;
@@ -98,45 +87,20 @@ void resolve_named_type(Context& context, ModuleId module, TypeId node, const Na
     context.tables->type_symbols[module.index][node.index] = end->symbol;
 }
 
-// One step along the chain of an alias: the next alias, or the end of the chain. Neither is there
-// when the target does not resolve.
-struct ChainStep {
-    std::optional<SymbolId> next;
-    std::optional<AliasEnd> end;
-    bool takes_arguments{};  // the target of this alias has type arguments
-};
-
-[[nodiscard]] ChainStep alias_step(const Context& context, SymbolId alias) {
-    const Symbol& named = symbol(context.result, alias);
-    const auto* declaration = std::get_if<DeclId>(&named.site);
-    if (!named.module || declaration == nullptr) {
+// The link of a type alias: what its written target comes to.
+[[nodiscard]] ChainStep<std::optional<AliasEnd>> alias_step(const Context& context,
+                                                            SymbolId alias) {
+    const std::optional<AliasDeclaration> declared =
+        alias_declaration(symbol(context.result, alias));
+    if (!declared) {
         return {};
     }
-    const ModuleId module = *named.module;
-    const SyntaxTree& syntax = tree(context, module);
-    const auto* written = std::get_if<TypeAlias>(&syntax.decl(*declaration).data);
+    const SyntaxTree& syntax = tree(context, declared->module);
+    const auto* written = std::get_if<TypeAlias>(&syntax.decl(declared->declaration).data);
     if (written == nullptr) {
         return {};
     }
-    const TypeId node = written->type;
-    if (std::holds_alternative<ArrayType>(syntax.type(node).data)) {
-        return ChainStep{
-            .next = std::nullopt,
-            .end = builtin(context, kArrayTypeName).transform([module, node](SymbolId array) {
-                return AliasEnd{.type = array, .module = module, .node = node};
-            })};
-    }
-    const std::optional<SymbolId> target = named_type_symbol(context, module, node);
-    if (!target) {
-        return {};
-    }
-    const bool arguments = has_type_arguments(context, module, node);
-    if (symbol(context.result, *target).kind == SymbolKind::type_alias) {
-        return ChainStep{.next = target, .end = std::nullopt, .takes_arguments = arguments};
-    }
-    return ChainStep{.next = std::nullopt,
-                     .end = AliasEnd{.type = *target, .module = module, .node = node},
-                     .takes_arguments = arguments};
+    return written_step(context, declared->module, written->type);
 }
 
 }  // namespace
@@ -199,6 +163,12 @@ std::vector<ExprId> resolve_type(Context& context, ModuleId module, TypeId root,
                                  const TypeScope& scope, Placement placement,
                                  const std::optional<ValueScope>& values) {
     const SyntaxTree& syntax = tree(context, module);
+    // A name with no type argument, which most types are, needs no stack.
+    if (const auto* named = std::get_if<NamedType>(&syntax.type(root).data);
+        named != nullptr && syntax.list(named->type_args).empty()) {
+        resolve_named_type(context, module, root, *named, scope, placement, values);
+        return {};
+    }
     std::vector<ExprId> lengths;
     // A type to resolve, or the length of an array whose element is done. What is pushed last is
     // taken first, so the source order is pushed in reverse.
@@ -259,38 +229,46 @@ bool has_type_arguments(const Context& context, ModuleId module, TypeId type) {
     return named != nullptr && !syntax.list(named->type_args).empty();
 }
 
+ChainStep<std::optional<AliasEnd>> written_step(const Context& context, ModuleId module,
+                                                TypeId written) {
+    if (std::holds_alternative<ArrayType>(tree(context, module).type(written).data)) {
+        return {.next = std::nullopt,
+                .end =
+                    builtin(context, kArrayTypeName).transform([module, written](SymbolId array) {
+                        return AliasEnd{.type = array, .module = module, .node = written};
+                    })};
+    }
+    const std::optional<SymbolId> target = named_type_symbol(context, module, written);
+    if (!target) {
+        return {};
+    }
+    const bool arguments = has_type_arguments(context, module, written);
+    if (symbol(context.result, *target).kind == SymbolKind::type_alias) {
+        return {.next = target, .end = std::nullopt, .takes_arguments = arguments};
+    }
+    return {.next = std::nullopt,
+            .end = AliasEnd{.type = *target, .module = module, .node = written},
+            .takes_arguments = arguments};
+}
+
 void cache_alias_ends(Context& context) {
     std::map<SymbolId, std::optional<AliasEnd>>& ends = context.tables->alias_ends;
-    // The aliases followed, each with whether its own target has type arguments.
-    std::vector<std::pair<SymbolId, bool>> chain;
+    ChainLinks links;
     const auto count = static_cast<std::uint32_t>(context.result.symbols.size());
     for (std::uint32_t index = 0; index < count; ++index) {
         if (context.result.symbols[index].kind != SymbolKind::type_alias) {
             continue;
         }
-        chain.clear();
-        std::optional<AliasEnd> end;
-        std::optional<SymbolId> at = SymbolId{.index = index};
-        while (at) {
-            const auto [entry, added] = ends.try_emplace(*at);
-            if (!added) {
-                // Followed before, or on this chain: a cycle, whose entry is still nullopt.
-                end = entry->second;
-                break;
-            }
-            const ChainStep step = alias_step(context, *at);
-            chain.emplace_back(*at, step.takes_arguments);
-            end = step.end;
-            at = step.next;
-        }
         // From the end of the chain back: an alias has the arguments of its own target and of
         // every link after it.
-        for (const auto& [followed, arguments] : chain | std::views::reverse) {
-            if (end) {
-                end->takes_arguments = end->takes_arguments || arguments;
-            }
-            ends.insert_or_assign(followed, end);
-        }
+        static_cast<void>(follow_chain(
+            ends, links, SymbolId{.index = index},
+            [&context](SymbolId alias) { return alias_step(context, alias); },
+            [](std::optional<AliasEnd>& end, bool arguments) {
+                if (end) {
+                    end->takes_arguments = end->takes_arguments || arguments;
+                }
+            }));
     }
 }
 

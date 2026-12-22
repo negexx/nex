@@ -15,10 +15,13 @@ namespace nex::names::detail {
 
 namespace {
 
-SymbolId declare_item(Context& context, ModuleId module, Symbol item) {
+// The symbol of the item, or nothing when another declaration holds its name. What a rejected type
+// declares inside it is not collected, so that none of it is checked.
+std::optional<SymbolId> declare_item(Context& context, ModuleId module, Symbol item) {
     const SymbolId id = add_symbol(context, std::move(item));
     if (const auto first = bind_module_name(context, module, id)) {
         report_duplicate(context, module, *first, id);
+        return std::nullopt;
     }
     return id;
 }
@@ -58,14 +61,17 @@ void collect_import(Context& context, ModuleId module, DeclId id, const ImportDe
 void collect_struct(Context& context, ModuleId module, StructId id) {
     const SyntaxTree& syntax = tree(context, module);
     const StructDecl& declaration = syntax.struct_decl(id);
-    const SymbolId type =
+    const std::optional<SymbolId> type =
         declare_item(context, module,
                      source_symbol(context, module, SymbolKind::struct_type,
                                    syntax.span(declaration.name), id, declaration.pub));
+    if (!type) {
+        return;
+    }
     for (const MemberId member : syntax.list(declaration.members)) {
         const MemberData& data = syntax.member(member).data;
         if (const auto* field = std::get_if<Field>(&data)) {
-            declare_member(context, module, type,
+            declare_member(context, module, *type,
                            source_symbol(context, module, SymbolKind::field,
                                          syntax.span(field->name), member, field->pub),
                            Placement::signature);
@@ -75,7 +81,7 @@ void collect_struct(Context& context, ModuleId module, StructId id) {
                 source_symbol(context, module, SymbolKind::method,
                               syntax.span(function.signature.name), member, function.pub);
             symbol.is_static = method->receiver == Receiver::static_fn;
-            declare_member(context, module, type, std::move(symbol));
+            declare_member(context, module, *type, std::move(symbol));
         }
     }
 }
@@ -83,32 +89,38 @@ void collect_struct(Context& context, ModuleId module, StructId id) {
 void collect_enum(Context& context, ModuleId module, EnumId id) {
     const SyntaxTree& syntax = tree(context, module);
     const EnumDecl& declaration = syntax.enum_decl(id);
-    const SymbolId type =
+    const std::optional<SymbolId> type =
         declare_item(context, module,
                      source_symbol(context, module, SymbolKind::enum_type,
                                    syntax.span(declaration.name), id, declaration.pub));
+    if (!type) {
+        return;
+    }
     std::uint32_t index = 0;
     for (const EnumCase enum_case : syntax.list(declaration.cases)) {
         Symbol symbol = source_symbol(context, module, SymbolKind::enum_case, enum_case.name, id,
                                       declaration.pub);
         symbol.index = index++;
-        declare_member(context, module, type, std::move(symbol));
+        declare_member(context, module, *type, std::move(symbol));
     }
 }
 
 void collect_interface(Context& context, ModuleId module, InterfaceId id) {
     const SyntaxTree& syntax = tree(context, module);
     const InterfaceDecl& declaration = syntax.interface_decl(id);
-    const SymbolId type =
+    const std::optional<SymbolId> type =
         declare_item(context, module,
                      source_symbol(context, module, SymbolKind::interface,
                                    syntax.span(declaration.name), id, declaration.pub));
+    if (!type) {
+        return;
+    }
     for (const SigId sig : syntax.list(declaration.sigs)) {
         const MethodSig& method = syntax.sig(sig).data;
         Symbol symbol = source_symbol(context, module, SymbolKind::method,
                                       syntax.span(method.signature.name), sig, declaration.pub);
         symbol.is_static = method.receiver == Receiver::static_fn;
-        declare_member(context, module, type, std::move(symbol));
+        declare_member(context, module, *type, std::move(symbol));
     }
 }
 
