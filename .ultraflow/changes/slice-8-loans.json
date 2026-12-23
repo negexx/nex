@@ -7,27 +7,62 @@
     {
       "id": "conflicts",
       "text": "Conflicts inside a statement (NX0204, NX0203) and under live views (NX0201, NX0209)",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:28.465Z",
+        "run": "d6b9794f-b0f2-44bc-a13f-ca5933008654",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "lifetime",
       "text": "Local NX0202",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:29.252Z",
+        "run": "b58185c3-b330-4ac6-9702-469c70c41db0",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "count",
       "text": "Conservative rejections counted by cause",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipCorpus\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipCorpus\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:29.837Z",
+        "run": "b4ecd428-f08c-4035-95ff-924104d651fc",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "scaling",
       "text": "Solver stays within the planned bounds",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:41.573Z",
+        "run": "0c3f1344-7797-4b99-9f2a-f2ffe78a42c8",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "corpus",
       "text": "Only the three part 3 cases stay pending, pass cases clean",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:47.605Z",
+        "run": "efdb9862-932b-4bb8-a1d9-f1c4d89b42a7",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -712,11 +747,50 @@
       "action": "done",
       "key": "s12",
       "note": "uncommitted over be4adf8; recorded check passed (full suite with the known PowerShell test left out), clang-tidy clean."
+    },
+    {
+      "action": "verify",
+      "key": "conflicts",
+      "at": "2026-12-23T10:48:28.465Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "lifetime",
+      "at": "2026-12-23T10:48:29.252Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "count",
+      "at": "2026-12-23T10:48:29.837Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "scaling",
+      "at": "2026-12-23T10:48:41.573Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "corpus",
+      "at": "2026-12-23T10:48:47.605Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-23T10:48:52.636Z",
+      "action": "review",
+      "note": "Fresh branch-reviewer (opus) on the full 2b diff: REVISE (B1, M1, M2, then N1), all fixed with tests, last recheck PASS. Gate on the final tree: format-check, 2626 tests (PowerShell wrapper test left out, 8 link tests skipped), clang-tidy. msvc, gcc and Debug not run. Risks: ADR 0020 limits. Rollback: the plan's back-out."
     }
   ],
   "challengeRequired": true,
   "requires": [
     "slice-8-places"
   ],
-  "approved": "Re-recorded under the owner's standing 'fix lists freely': s11 also writes diagnostics-json.md; no design, check or step change."
+  "approved": "Re-recorded under the owner's standing 'fix lists freely': s11 also writes diagnostics-json.md; no design, check or step change.",
+  "branchReview": "PASS",
+  "counterexamples": "Borrow through a named view as a pending operand; view stored through a ViewMut parameter, moved local and struct; read through a range of a ViewMut; refused store followed by a use; loops, joins, rebinding, match and catch, holders, block ends, returns. Failures found were fixed and pinned by tests; two reports through a local ViewMut remain (ADR 0020).",
+  "reviewedCommit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+  "review": "Fresh branch-reviewer (opus) on the full 2b diff: REVISE (B1, M1, M2, then N1), all fixed with tests, last recheck PASS. Gate on the final tree: format-check, 2626 tests (PowerShell wrapper test left out, 8 link tests skipped), clang-tidy. msvc, gcc and Debug not run. Risks: ADR 0020 limits. Rollback: the plan's back-out."
 }
