@@ -1,0 +1,14 @@
+//! expect: NX0201 line 13
+//! covers: rule.call-stores-view
+// Reference: Calls that can store a view (put may leave the view of p in w, which the caller has).
+// The body of put does not matter. Its signature says that it may store the view.
+
+fn put(edit w: ViewMut<View<u8>>, v: View<u8>) {
+    w[0] = v
+}
+
+fn remember(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {
+    p.clear()
+    put(w, p[..])
+    p.clear()
+}

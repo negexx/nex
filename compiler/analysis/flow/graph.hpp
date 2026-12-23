@@ -174,6 +174,9 @@ struct CallInstr {
     Callee callee{};
     std::vector<Argument> arguments;  // the receiver first; a void argument has no operand
     bool receiver{};
+    // The one of the arguments that the views in the result are borrowed from. None where the
+    // result holds no view, or static data only.
+    std::optional<std::uint32_t> origin = std::nullopt;
 };
 
 enum class AggregateKind : std::uint8_t { structure, array, enum_case, open_case };

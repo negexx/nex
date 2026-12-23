@@ -190,7 +190,8 @@ public:
 
     [[nodiscard]] std::span<const Clash> clashes() const noexcept { return clashes_; }
 
-    // What is given to a binding, to the result and through a view of what the caller lends.
+    // What is given to a binding, to the result and through a view of what the caller lends, by a
+    // call that may store it there too.
     [[nodiscard]] std::span<const Handover> handovers() const noexcept { return handovers_; }
 
     // Where the handover at that place is.
@@ -250,6 +251,10 @@ private:
             for (const flow::Argument& argument : call->arguments) {
                 if (argument.mode == flow::ArgumentMode::edit) {
                     edit(argument.value, point, span_of(argument.value));
+                }
+                if (roots_.get().storing(argument.value).source) {
+                    handovers_.push_back({.value = argument.value, .stored = true});
+                    handed_at_.push_back(point);
                 }
             }
         } else if (const auto* store = std::get_if<flow::Store>(&instruction.data)) {
@@ -355,13 +360,13 @@ private:
     }
 
     // A binding or a result that is given a ViewMut of an owner edits it, where the ViewMut is
-    // formed.
+    // formed. One that a call gives was formed for the call, which is the edit.
     void form(TempId value, Point point) {
         if (roots_.get().kind_of(graph_.get().temps[value.index].type) != TypeKind::view_mut) {
             return;
         }
         for (const Hold& hold : roots_.get().holds(roots_.get().held(value).views)) {
-            if (!hold.named) {
+            if (!hold.named && !hold.edited) {
                 accesses_.push_back({.point = point,
                                      .root = hold.root,
                                      .kind = AccessKind::edit,
@@ -1045,7 +1050,7 @@ std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
     // What `from` could not name either is wrong whatever the signature says.
     analysis::detail::StorageFacts storage{analysis_};
     std::erase_if(parameters, [this, &storage](LocalId parameter) {
-        return storage.holds_storage(graph_.get().locals[parameter.index].type);
+        return storage.may_lend(graph_.get().locals[parameter.index].type);
     });
     const std::vector<Borrowed> never = holders_.borrowed_from(parameters, handovers);
     for (Other& other : others) {
@@ -1175,7 +1180,7 @@ void Loans::explain_late(Violation& violation, const Late& late) const {
             evidence.name.empty() ? "this value" : std::format("`{}`", evidence.name), name);
     } else if (const std::optional<Handover>& handover = late.handover) {
         // What is late without the end of a block is handed over.
-        formed = holders_.formed_at(handover->value, late.owner);
+        formed = holders_.formed_at(*handover, late.owner);
         if (const std::optional<LocalId> into = handover->into) {
             violation.message =
                 std::format("`{}` is given a view of a temporary, which ends with its statement",
@@ -1216,7 +1221,7 @@ void Loans::explain_other(Violation& violation, const Late& late) const {
     violation.related.push_back({.span = graph_.get().locals[lent.index].span,
                                  .message = std::format("`{}` is declared here", named(lent))});
     const std::optional<Span> formed =
-        late.handover ? holders_.formed_at(late.handover->value, late.owner) : std::nullopt;
+        late.handover ? holders_.formed_at(*late.handover, late.owner) : std::nullopt;
     if (formed) {
         violation.related.push_back({.span = *formed, .message = "the view starts here"});
     }

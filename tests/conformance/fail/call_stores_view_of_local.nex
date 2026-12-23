@@ -1,0 +1,12 @@
+//! expect: NX0202 line 11
+//! covers: rule.call-stores-view-of-local
+// Reference: Calls that can store a view (a view of local would outlive the function in w).
+
+fn put(edit w: ViewMut<View<u8>>, v: View<u8>) {
+    w[0] = v
+}
+
+fn remember_local(edit w: ViewMut<View<u8>>) {
+    let local: [u8; 3] = [1, 2, 3]
+    put(w, local[..])
+}

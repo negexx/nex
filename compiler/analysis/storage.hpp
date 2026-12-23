@@ -24,6 +24,9 @@ public:
     // Whether the type itself says that it holds data, whatever a struct has in its fields: a view,
     // an array, a Buffer or a String, an Option of one, or a Result with one as its success.
     [[nodiscard]] bool visibly_holds(TypeRef type);
+    // Whether a view may be borrowed from a value of it: it contains storage, or holds by value
+    // what may have some. So may a type that a use has not solved yet.
+    [[nodiscard]] bool may_lend(TypeRef type);
 
 private:
     struct Facts {

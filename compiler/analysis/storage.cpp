@@ -17,6 +17,11 @@ bool StorageFacts::holds_parameter(TypeRef type) { return facts(type).parameter;
 
 bool StorageFacts::visibly_holds(TypeRef type) { return facts(type).visible; }
 
+bool StorageFacts::may_lend(TypeRef type) {
+    const Facts& found = facts(type);
+    return found.storage || found.parameter || analysis_.get().types.has_handed_off(type);
+}
+
 const StorageFacts::Facts& StorageFacts::facts(TypeRef type) {
     std::vector<TypeRef> work{type};
     while (!work.empty()) {

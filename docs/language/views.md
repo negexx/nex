@@ -139,7 +139,7 @@ Bounds checks remain unless proved redundant. A removed check must keep the same
 |---|---|
 | `ViewMut` read as `View` | Programs rejected today (NX0401) become legal |
 | Named and returned parts | A ruling in [ADR 0017](../decisions/0017-slice-8-rulings.md) (NX0207), which the owner must approve |
-| Loans on parts and returns | Needs the loan tracking that slice 8 has not finished |
+| Loans on parts and returns | Needs loans on parts. The checker follows returned views, but only whole owners |
 
 The reference, the diagnostic cases and the checker change together. Build in this order, each step with its rejection cases:
 

@@ -28,6 +28,11 @@ row.7 Changing a generic body in another module, two revisions that both pass an
 
 # Further rules of docs/language/reference.md
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
+rule.call-result-across-modules A view that a function of another module returns is a loan of its argument
+rule.call-result-origin The result of a call is a view of its origin alone, so the other arguments are free after it
+rule.call-result-unnamed A view that a call returns conflicts inside its expression, though no binding holds it
+rule.call-stores-view A call that is given a ViewMut of views may store the other arguments there
+rule.call-stores-view-of-local A view of a local cannot be passed beside a ViewMut of views
 rule.catch-block A catch block that throws converts an error, and the owned success is used once
 rule.catch-fallback expr catch fallback with static data as the fallback
 rule.catch-fallback-keeps-owner A catch fallback that views an owner keeps it borrowed, so consuming the owner while the result is live is rejected
@@ -102,6 +107,7 @@ rule.origin-mixed-declared A returned binding with an origin that is not the dec
 rule.origin-mixed-local A returned binding that may borrow a local is rejected as a local view
 rule.origin-needs-from Two parameters that hold data need from
 rule.origin-struct-needs-from No origin is inferred from a struct parameter, so borrowing from one needs from
+rule.origin-type-parameter from may name a parameter that holds a type parameter by value, and it is never inferred
 rule.partial-moves Moving a non-Copy field or payload out of its value is rejected
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used

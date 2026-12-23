@@ -128,8 +128,10 @@ template <class Value, class Leaf, class Join>
     if (!member || !member->method) {
         return std::nullopt;
     }
-    return CallModes{.receiver = receiver_mode(member->receiver),
-                     .params = builtin_params(owner, name, member->modes)};
+    const std::optional<ParamMode> receiver = receiver_mode(member->receiver);
+    return CallModes{.receiver = receiver,
+                     .params = builtin_params(owner, name, member->modes),
+                     .origin = receiver ? std::optional{Origin{.self = true}} : std::nullopt};
 }
 
 }  // namespace
@@ -157,7 +159,8 @@ std::string_view builtin_type_name(TypeKind kind) noexcept {
 
 Modes::Modes(const SourceMap& /*map*/, const names::Package& package,
              const names::Resolution& resolution, const Analysis& analysis)
-    : package_{package}, resolution_{resolution}, types_{analysis.types} {}
+    : package_{package}, resolution_{resolution}, types_{analysis.types},
+      origins_{analysis.origins} {}
 
 Copyness Modes::copyness(TypeRef type) {
     const auto leaf = [this](const TypeData& data) -> std::optional<Copyness> {
@@ -222,20 +225,28 @@ std::optional<CallModes> Modes::call_modes(const Target& target, std::string_vie
     const SyntaxTree& tree = package_.get().modules[callee.module->index].tree;
     if (const auto* fn = std::get_if<FnId>(&callee.site)) {
         return CallModes{.receiver = std::nullopt,
-                         .params = param_modes(tree, tree.fn(*fn).signature.params)};
+                         .params = param_modes(tree, tree.fn(*fn).signature.params),
+                         .origin = origin_of(*target.symbol)};
     }
     if (const auto* signature = std::get_if<SigId>(&callee.site)) {
         const auto& declared = tree.sig(*signature).data;
         return CallModes{.receiver = receiver_mode(declared.receiver),
-                         .params = param_modes(tree, declared.signature.params)};
+                         .params = param_modes(tree, declared.signature.params),
+                         .origin = origin_of(*target.symbol)};
     }
     if (const auto* member = std::get_if<MemberId>(&callee.site)) {
         if (const auto* method = std::get_if<MethodDecl>(&tree.member(*member).data)) {
             return CallModes{.receiver = receiver_mode(method->receiver),
-                             .params = param_modes(tree, tree.fn(method->fn).signature.params)};
+                             .params = param_modes(tree, tree.fn(method->fn).signature.params),
+                             .origin = origin_of(*target.symbol)};
         }
     }
     return std::nullopt;
+}
+
+std::optional<Origin> Modes::origin_of(names::SymbolId callee) const {
+    const auto found = origins_.get().find(callee);
+    return found == origins_.get().end() ? std::nullopt : std::optional{found->second};
 }
 
 bool Modes::payload_free(names::SymbolId enumeration) {

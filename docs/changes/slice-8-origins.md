@@ -17,8 +17,8 @@ Consumers: users of `nex check`, its `--json` output and `--emit=interface`; cha
 
 ## Results
 
-Built on branch `claude/slice-8-part-3` over `71e5bc9`, not merged. The rules above are implemented ([ADR 0023](../decisions/0023-call-loans.md), proposed). The corpus has 151 cases in 166 files, and one case is still pending: `inspect_clear_while_view_live`.
+Built on branch `claude/slice-8-part-3` over `71e5bc9`, merged in PR #27. The rules above are implemented ([ADR 0023](../decisions/0023-call-loans.md), proposed). At that merge the corpus had 151 cases in 166 files, with one still pending: `inspect_clear_while_view_live`.
 
-Not checked until part 3b ([slice-8-call-loans](slice-8-call-loans.md)): any loan through the result of a call. So `return whole(scratch)` in a function with `from input` is accepted, and so are the NX0201, NX0202 and NX0205 errors that need such a loan, a view that a method of a bare `T` gives, and a call that stores a view.
+This part followed no loan through the result of a call and no view that a call stores. Part 3b ([slice-8-call-loans](slice-8-call-loans.md)) adds both.
 
 Gate on 23 December 2026 (`clang-cl-release`, uncommitted on 71e5bc9): `format-check` and `tidy` pass. Full `ctest -j 6`: 2,665 tests, one failure, `NexFrontendMeasure.WrapperPassesAPathWithSpaces`, because this machine's PowerShell policy blocks the script; this change does not touch it. Eight symlink and non-regular-file tests are skipped. Task o5 stays open in the ledger for that failure.

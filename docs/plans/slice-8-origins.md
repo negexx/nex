@@ -132,6 +132,7 @@ Check: BUILD, `ctest --preset clang-cl-release -j 6`, once `cmake --build --pres
 ### 3b: loans through calls
 
 **C1. Results of calls hold loans.**
+Added after approval (owner, 23 December 2026, see the spec, "Type parameters"): one predicate, `may_lend(type)` = `holds_storage || holds_parameter`, in `storage.{hpp,cpp}`, used by `nameable`, by the `CallInstr` loan (with `handed_off` treated as lending) and by the counter. `inferable` still requires `holds_storage` for a concrete `self`. A copied argument must not become a temporary root. C2 uses the same predicate for its sources. C5 adds `pass/type_parameter_from.nex` and `fail/type_parameter_not_named.nex`, so the counts end at 158 cases and 174 files.
 Interfaces: `CallModes` gains `std::optional<Origin> origin`; `CallInstr` gains `std::optional<std::uint32_t> origin`, an index into `arguments`, range-checked by the verifier.
 Reuse: `storage_at`, `views_at`, `unite`, `Maker::make`, `Scan`, `Cover`.
 Files: modify `compiler/analysis/flow/{graph.hpp,modes.hpp,modes.cpp,lower_values.cpp,verify.cpp}`, `compiler/analysis/ownership/{roots,holders}.{hpp,cpp}`, `compiler/analysis/ownership/loans.cpp`, `tests/unit/{flow_lower_test,flow_verify_test,ownership_loans_test}.cpp`, `tests/e2e/corpus_pending.cmake`.

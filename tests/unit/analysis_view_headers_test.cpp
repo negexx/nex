@@ -642,10 +642,45 @@ TEST(AnalysisViewHeaders, FromNamesAnyReadOrEditParameterWithStorage) {
         {.text = "fn f(n: usize, v: View<u8>) -> View<u8> from n { return v }", .expected = origin},
         {.text = "fn f(e: Flat) -> str from e { return \"\" }", .expected = origin},
         {.text = "fn f(t: Tag<Buffer<u8>>) -> View<u8> from t { return [] }", .expected = origin},
-        {.text = "fn f<T>(t: T) -> View<u8> from t { return [] }", .expected = origin},
+        {.text = "fn f<T>(take t: T) -> View<u8> from t { return [] }", .expected = origin},
+        {.text = "fn f<T>(t: T, m: Tag<T>) -> View<u8> from m { return [] }", .expected = origin},
         {.text = "fn f(v: View<u8>) -> View<u8> from other { return v }", .expected = origin},
         {.text = "fn f(v: View<u8>) -> View<u8> from self { return v }", .expected = origin},
         {.text = "fn f() -> str from self { return \"\" }", .expected = origin},
+    });
+}
+
+// Only what the use gives for T says whether it has storage, so `from` may name one that is held by
+// value. It is never a reason to infer an origin.
+TEST(AnalysisViewHeaders, FromNamesWhatHoldsATypeParameterByValue) {
+    expect_origins({
+        {.text = "fn f<T>(t: T) -> View<u8> from t { return [] }", .expected = {"f: 0"}},
+        {.text = "fn f<T>(v: View<u8>, t: Option<T>) -> View<u8> from t { return [] }",
+         .expected = {"f: 1"}},
+        {.text = "fn f<T>(t: T, p: Pair<u8, T>) -> View<u8> from p { return [] }",
+         .expected = {"f: 1"}},
+        {.text = "fn f<T>(edit t: T) -> ViewMut<u8> from t { return f(t) }", .expected = {"f: 0"}},
+        {.text = "fn f<T>(t: T) -> View<u8> { return [] }", .expected = {}},
+        {.text = "struct Box<T> {\n    value: T\n    fn m() -> View<u8> from self { return [] }\n}",
+         .expected = {"m: self"}},
+        {.text = "struct Box<T> {\n    value: T\n    fn m() -> View<u8> { return [] }\n}",
+         .expected = {}},
+        // The receiver is not inferred, so it is no second choice beside a parameter that is.
+        {.text = "struct Box<T> {\n    value: T\n    fn m(s: str) -> str { return s }\n}",
+         .expected = {"m: 0"}},
+        {.text =
+             "struct Box<T> {\n    value: T\n    fn m(s: str) -> str from self { return \"\" }\n}",
+         .expected = {"m: self"}},
+    });
+    expect_cases({
+        {.text = "fn f<T>(edit t: T) -> ViewMut<u8> { return f(t) }", .expected = one("NX0206")},
+        {.text = "fn f<T>(t: T) -> ViewMut<u8> from t { return f(t) }", .expected = one("NX0206")},
+        {.text =
+             "struct Box<T> {\n    value: T\n    take fn m() -> str from self { return \"\" }\n}",
+         .expected = one("NX0206", 3)},
+        {.text =
+             "struct Tagged<T> {\n    n: Tag<T>\n    fn m() -> str from self { return \"\" }\n}",
+         .expected = one("NX0206", 3)},
     });
 }
 

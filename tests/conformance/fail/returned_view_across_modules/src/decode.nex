@@ -1,0 +1,7 @@
+//! expect: NX0201 src/main.nex:5
+//! covers: rule.call-result-across-modules
+// Reference: Loans through calls (the signature of body says that its result is a view of input).
+
+pub fn body(input: View<u8>) -> View<u8> {
+    return input[1..]
+}

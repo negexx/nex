@@ -1,0 +1,18 @@
+//! expect: ok
+//! covers: rule.origin-type-parameter
+
+interface Named {
+    fn name() -> str
+}
+
+fn name_of<T: Named>(t: T) -> str from t {
+    return t.name()
+}
+
+struct Box<T: Named> {
+    value: T
+
+    fn name() -> str from self {
+        return value.name()
+    }
+}

@@ -11,7 +11,7 @@
 | In the compiler | `len`, `get`, `clear`, `try_reserve`, `push_reserved`, `try_push` |
 | Not in the compiler | `capacity`, `new`, the allocator parameter and everything else below |
 | Draft rules | A `take` argument is consumed even on failure. Failed growth returns `AllocError` and leaves the buffer unchanged. Elements cannot be views |
-| Not yet checked | Move errors and loan conflicts inside one function are reported. Loans through call results are not, so no `Buffer` program is safe on the checker's word yet |
+| Checked | Moves and loan conflicts, also through the results of calls and calls that may store a view. Nothing has been compiled or run |
 
 ## API
 

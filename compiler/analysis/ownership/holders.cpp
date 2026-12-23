@@ -11,6 +11,16 @@
 // A view that is stored through a ViewMut goes to the binding that the ViewMut is reached by, and
 // to the caller too: no local can own storage whose elements are views. So it is used where the
 // function is left, whatever becomes of the binding.
+//
+// A call that is given a ViewMut of views may store the other arguments through it, so it is such a
+// store. What each argument gives has a holder of its own, which has what the argument lends too.
+// All before an argument and all after it are joined step by step, so that each of many targets has
+// all but itself with a fixed number of edges for each argument.
+//
+// The result of a call that is given a ViewMut to edit holds its binding too, so that the old value
+// is not used beside the new one. In `x = f(x)` the store ends the old value, so the new version of
+// x does not hold x itself (ADR 0023). All that the old one viewed comes along the edges still, and
+// any other view through it is live at the store or is not used again.
 #include "analysis/ownership/holders.hpp"
 
 #include "analysis/analysis.hpp"
@@ -27,9 +37,11 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <queue>
 #include <ranges>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -186,11 +198,16 @@ frontiers_of(const Edges& edges, const flow::detail::Dominators& dominators) {
     return frontiers;
 }
 
-// What an instruction does to a local that may hold views.
+// A local that may hold views is given a value.
 struct Change {
     LocalId local;
     std::optional<TempId> value;
-    bool through{};  // it stores the value through a ViewMut that the local holds, and keeps that
+};
+
+// Something is stored through a ViewMut that the binding holds, which keeps that too.
+struct Stored {
+    LocalId binding;
+    TempId temp;  // the value, or the argument of a call that the others may be stored in
 };
 
 class Maker {
@@ -214,6 +231,9 @@ public:
             const flow::detail::Dominators dominators{graph};
             place_meetings(dominators);
             walk(dominators);
+            for (const Replaced& replaced : replaced_) {
+                release(replaced);
+            }
             keep_passed();
         }
     }
@@ -223,6 +243,8 @@ public:
     [[nodiscard]] std::vector<std::optional<std::uint32_t>> take_temps() {
         return std::move(of_temp_);
     }
+
+    [[nodiscard]] std::map<TempId, std::uint32_t> take_stored() { return std::move(of_stored_); }
 
     [[nodiscard]] std::vector<Track> take_tracks() { return std::move(tracks_); }
 
@@ -235,6 +257,12 @@ private:
     struct Passed {
         std::uint32_t from{};
         Point point;
+    };
+
+    // A ViewMut binding is assigned.
+    struct Replaced {
+        std::uint32_t version{};  // the new one
+        std::uint32_t value{};
     };
 
     [[nodiscard]] const flow::Local& local(LocalId id) const {
@@ -269,26 +297,39 @@ private:
         if (store == nullptr) {
             return std::nullopt;
         }
-        if (const auto* through = std::get_if<TempId>(&store->place.root)) {
-            return holds_views(store->value) ? store_through(*through, store->value) : std::nullopt;
-        }
         // A local that may hold views has no field, so this replaces its value.
         const std::optional<LocalId> stored = followed(store->place.root);
         return stored ? std::optional{Change{.local = *stored, .value = store->value}}
                       : std::nullopt;
     }
 
-    // The binding that a ViewMut is reached by is the one that supplies what it views. There is one
-    // at most: what a match gives is a temporary, which cannot be stored through (NX0207).
-    [[nodiscard]] std::optional<Change> store_through(TempId view, TempId value) const {
-        const std::span<const Hold> holds = roots_.get().holds(roots_.get().held(view).views);
-        const auto binding = std::ranges::find_if(holds, &Hold::named);
-        if (binding == holds.end()) {
-            return std::nullopt;
+    // What is stored through a ViewMut, by each binding that the ViewMut is reached by.
+    [[nodiscard]] std::vector<Stored> stores_of(const Instruction& instruction) const {
+        std::vector<Stored> stores;
+        if (const auto* store = std::get_if<flow::Store>(&instruction.data)) {
+            const auto* through = std::get_if<TempId>(&store->place.root);
+            if (through != nullptr && holds_views(store->value)) {
+                store_through(*through, store->value, stores);
+            }
+        } else if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
+            for (const flow::Argument& argument : call->arguments) {
+                if (roots_.get().storing(argument.value).target) {
+                    store_through(argument.value, argument.value, stores);
+                }
+            }
         }
-        return Change{.local = {.index = roots_.get().root(binding->root).index},
-                      .value = value,
-                      .through = true};
+        return stores;
+    }
+
+    // A binding that a ViewMut is reached by is one that supplies what it views. After a match
+    // there may be several.
+    void store_through(TempId view, TempId temp, std::vector<Stored>& stores) const {
+        for (const Hold& hold : roots_.get().holds(roots_.get().held(view).views)) {
+            if (hold.named) {
+                stores.push_back(
+                    {.binding = {.index = roots_.get().root(hold.root).index}, .temp = temp});
+            }
+        }
     }
 
     // ----- The locals -----
@@ -325,11 +366,14 @@ private:
             }
             if (const std::optional<Change> change = change_of(instruction)) {
                 changed_[change->local.index].push_back({.index = block});
-                if (change->through) {
-                    changed_[caller_.index].push_back({.index = block});
-                } else {
-                    tracks_[change->local.index].defs.push_back(point);
-                }
+                tracks_[change->local.index].defs.push_back(point);
+            }
+            const std::vector<Stored> stores = stores_of(instruction);
+            for (const Stored& stored : stores) {
+                changed_[stored.binding.index].push_back({.index = block});
+            }
+            if (!stores.empty()) {
+                changed_[caller_.index].push_back({.index = block});
             }
             ++point.at;
         }
@@ -396,16 +440,21 @@ private:
 
     std::uint32_t add(flow::Root of) {
         const auto id = static_cast<std::uint32_t>(holders_.size());
-        Holder& made = holders_.emplace_back(
-            Holder{.of = of, .formed = {}, .from = {}, .stored = std::nullopt, .track = {}});
+        Holder& made = holders_.emplace_back(Holder{.of = of,
+                                                    .formed = {},
+                                                    .from = {},
+                                                    .stored = std::nullopt,
+                                                    .track = {},
+                                                    .released = std::nullopt});
         passed_.emplace_back();
         if (const auto* temp = std::get_if<TempId>(&of)) {
-            const TypeKind kind = roots_.get().kind_of(graph_.get().temps[temp->index].type);
+            const TypeKind kind =
+                roots_.get().unwrapped_kind_of(graph_.get().temps[temp->index].type);
             made.shared = is_shared_view(kind);
             made.exclusive = kind == TypeKind::view_mut;
         } else if (const LocalId holding = std::get<LocalId>(of); holding != caller_) {
             made.binding = !passes_on(holding);
-            made.shared = is_shared_view(roots_.get().kind_of(local(holding).type));
+            made.shared = is_shared_view(roots_.get().unwrapped_kind_of(local(holding).type));
         }
         return id;
     }
@@ -459,10 +508,14 @@ private:
         Point point{.block = block, .at = 1};
         for (const Instruction& instruction : from.instructions) {
             use(flow::detail::mentions_of(instruction).read, point);
+            if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
+                gather(*call);
+            }
             make(instruction, point);
             if (const std::optional<Change> change = change_of(instruction)) {
-                apply(*change, point);
+                apply(*change, point, std::holds_alternative<flow::Store>(instruction.data));
             }
+            store(instruction, point);
             ++point.at;
         }
         use(flow::detail::mentions_of(from.terminator).read, point);
@@ -522,6 +575,15 @@ private:
             }
         } else if (const auto* range = std::get_if<flow::Subview>(&instruction.data)) {
             make(range->result, point, of_temp_[range->base.index]);
+        } else if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
+            if (call->result && call->origin) {
+                const TempId origin = call->arguments[*call->origin].value;
+                make(*call->result, point, of_temp_[origin.index]);
+                // It is borrowed from the argument as the call leaves that.
+                if (const std::optional<std::uint32_t> holder = of_temp_[call->result->index]) {
+                    holders_[*holder].stored = stored_in(origin);
+                }
+            }
         } else if (const auto* made = std::get_if<flow::Aggregate>(&instruction.data);
                    made != nullptr && holds_views(made->result)) {
             const std::uint32_t holder = add(made->result, point);
@@ -555,35 +617,198 @@ private:
         return holder;
     }
 
-    void apply(const Change& change, Point point) {
+    void apply(const Change& change, Point point, bool replaces) {
         const std::optional<std::uint32_t> value =
             change.value ? of_temp_[change.value->index] : std::nullopt;
         const std::optional<std::uint32_t> before = current_[change.local.index];
         const bool passing = is_passing(local(change.local).kind);
         const std::uint32_t into = passing && before ? *before : add(flow::Root{change.local});
-        if (change.through) {
-            holders_[into].stored = value;
-            leave_to_caller(change.local, value, point);
-        } else if (value) {
+        if (value) {
             holders_[into].from.push_back(*value);
         }
         if (passing) {
             return;
         }
-        holders_[into].track.defs.push_back(point);
-        if (change.through) {
-            pass(before, into, point);
+        if (value && replaces &&
+            roots_.get().kind_of(local(change.local).type) == TypeKind::view_mut) {
+            replaced_.push_back({.version = into, .value = *value});
         }
+        holders_[into].track.defs.push_back(point);
         set_current(change.local, into);
     }
 
-    // The caller has the value beside what it has already. A holder between the two has the name of
-    // the binding for a report, and only what is stored: the binding may view something else too.
-    void leave_to_caller(LocalId through, std::optional<std::uint32_t> value, Point point) {
-        const std::uint32_t named = add(flow::Root{through});
-        holders_[named].stored = value;
+    // ----- What a ViewMut binding is replaced by -----
+
+    // Of the value and all that it comes from up to the bindings, those that hold the root because
+    // it is formed there or on the way. What a match or a catch gives has all its edges only after
+    // the walk.
+    [[nodiscard]] std::vector<std::uint32_t> made_through(RootId root, std::uint32_t value) const {
+        std::map<std::uint32_t, std::vector<std::uint32_t>> into{{value, {}}};
+        std::vector<std::uint32_t> waiting{value};
+        std::vector<std::uint32_t> made;
+        std::set<std::uint32_t> known;
+        while (!waiting.empty()) {
+            const std::uint32_t at = waiting.back();
+            waiting.pop_back();
+            if (std::ranges::contains(roots_.get().holds(holders_[at].formed), root, &Hold::root)) {
+                made.push_back(at);
+                known.insert(at);
+            }
+            for (const std::uint32_t from : holders_[at].from) {
+                if (holders_[from].binding) {
+                    continue;
+                }
+                const auto [found, added] = into.try_emplace(from);
+                found->second.push_back(at);
+                if (added) {
+                    waiting.push_back(from);
+                }
+            }
+        }
+        for (std::size_t at = 0; at < made.size(); ++at) {
+            for (const std::uint32_t next : into.at(made[at])) {
+                if (known.insert(next).second) {
+                    made.push_back(next);
+                }
+            }
+        }
+        return made;
+    }
+
+    // Gives the new version copies of these that do not hold the binding. They themselves still do,
+    // as operands up to the store. Each value is assigned once, so all copies together are linear.
+    void release(const Replaced& replaced) {
+        const RootId binding = Roots::storage(std::get<LocalId>(holders_[replaced.version].of));
+        std::map<std::uint32_t, std::uint32_t> copies;
+        for (const std::uint32_t at : made_through(binding, replaced.value)) {
+            copies.emplace(at, static_cast<std::uint32_t>(holders_.size()));
+            Holder copy = holders_[at];
+            copy.track = {};
+            copy.released = binding;
+            holders_.push_back(std::move(copy));
+            passed_.emplace_back();
+        }
+        const auto to_copy = [&copies](std::uint32_t& from) {
+            const auto copy = copies.find(from);
+            from = copy != copies.end() ? copy->second : from;
+        };
+        for (const std::uint32_t copy : copies | std::views::values) {
+            std::ranges::for_each(holders_[copy].from, to_copy);
+        }
+        std::ranges::for_each(holders_[replaced.version].from, to_copy);
+    }
+
+    // ----- What is stored through a ViewMut -----
+
+    // A holder of what both have.
+    std::uint32_t join(std::uint32_t one, std::uint32_t other) {
+        const std::uint32_t both = add(holders_[one].of);
+        holders_[both].binding = false;
+        holders_[both].shared = false;
+        holders_[both].exclusive = false;
+        holders_[both].from = {one, other};
+        return both;
+    }
+
+    std::optional<std::uint32_t> join(std::optional<std::uint32_t> one,
+                                      std::optional<std::uint32_t> other) {
+        if (one && other) {
+            return join(*one, *other);
+        }
+        return one ? one : other;
+    }
+
+    // What the callee may make of the argument: a View of what it holds or lends, or a ViewMut.
+    std::uint32_t give(TempId argument, bool exclusive) {
+        const std::uint32_t given = add(flow::Root{argument});
+        holders_[given].shared = !exclusive;
+        holders_[given].exclusive = exclusive;
+        holders_[given].formed = roots_.get().storing(argument).formed;
+        if (const std::optional<std::uint32_t> own = of_temp_[argument.index]) {
+            holders_[given].from.push_back(*own);
+        }
+        of_stored_.try_emplace(argument, given);
+        return given;
+    }
+
+    // Finds what the call may store in each of its arguments: all of the others. The targets that
+    // can hold a ViewMut are apart, as what they have is exclusive.
+    void gather(const flow::CallInstr& call) {
+        for (const bool exclusive : {false, true}) {
+            const auto is_target = [this, exclusive](const flow::Argument& argument) {
+                const Storing storing = roots_.get().storing(argument.value);
+                return storing.target && storing.exclusive == exclusive;
+            };
+            if (std::ranges::any_of(call.arguments, is_target)) {
+                gather(call.arguments, exclusive, is_target);
+            }
+        }
+    }
+
+    void gather(std::span<const flow::Argument> arguments, bool exclusive, const auto& is_target) {
+        std::vector<std::optional<std::uint32_t>> given;
+        for (const flow::Argument& argument : arguments) {
+            const Storing storing = roots_.get().storing(argument.value);
+            given.push_back(storing.source
+                                ? std::optional{give(argument.value, exclusive && storing.edits)}
+                                : std::nullopt);
+        }
+        std::vector<std::optional<std::uint32_t>> after(given.size() + 1);
+        for (std::size_t at = given.size(); at-- > 0;) {
+            after[at] = join(given[at], after[at + 1]);
+        }
+        std::optional<std::uint32_t> before;
+        for (std::size_t at = 0; at < given.size(); ++at) {
+            if (is_target(arguments[at])) {
+                if (const std::optional<std::uint32_t> others = join(before, after[at + 1])) {
+                    in_target_.emplace(arguments[at].value, *others);
+                }
+            }
+            before = join(before, given[at]);
+        }
+    }
+
+    // What the call may store in the argument.
+    [[nodiscard]] std::optional<std::uint32_t> stored_in(TempId argument) const {
+        const auto found = in_target_.find(argument);
+        return found == in_target_.end() ? std::nullopt : std::optional{found->second};
+    }
+
+    // Each binding has the value beside what it has already, and so has the caller. All that one
+    // instruction stores makes one version of each.
+    void store(const Instruction& instruction, Point point) {
+        const bool called = std::holds_alternative<flow::CallInstr>(instruction.data);
+        std::map<LocalId, std::uint32_t> values;
+        for (const auto& [binding, temp] : stores_of(instruction)) {
+            if (const auto value = called ? stored_in(temp) : of_temp_[temp.index]) {
+                const auto [known, added] = values.try_emplace(binding, *value);
+                if (!added) {
+                    known->second = join(known->second, *value);
+                }
+            }
+        }
+        if (values.empty()) {
+            return;
+        }
+        for (const auto [binding, value] : values) {
+            const std::uint32_t into = add(flow::Root{binding});
+            holders_[into].stored = value;
+            holders_[into].track.defs.push_back(point);
+            pass(current_[binding.index], into, point);
+            set_current(binding, into);
+        }
+        leave_to_caller(values, point);
+    }
+
+    // A holder between a value and the caller has the name of the binding for a report, and only
+    // what is stored: the binding may view something else too.
+    void leave_to_caller(const std::map<LocalId, std::uint32_t>& values, Point point) {
         const std::uint32_t left = add(flow::Root{caller_});
-        holders_[left].from.push_back(named);
+        for (const auto [binding, value] : values) {
+            const std::uint32_t named = add(flow::Root{binding});
+            holders_[named].stored = value;
+            holders_[left].from.push_back(named);
+        }
         holders_[left].track.defs.push_back(point);
         pass(current_[caller_.index], left, point);
         set_current(caller_, left);
@@ -625,8 +850,11 @@ private:
     std::vector<Track> tracks_;                  // by LocalId
     std::vector<std::vector<BlockId>> changed_;  // by LocalId: where it is given a view
     std::vector<Holder> holders_;
+    std::vector<Replaced> replaced_;
     std::vector<std::vector<Passed>> passed_;            // by holder: what goes into it
     std::vector<std::optional<std::uint32_t>> of_temp_;  // by TempId
+    std::map<TempId, std::uint32_t> of_stored_;          // by argument: what it gives to be stored
+    std::map<TempId, std::uint32_t> in_target_;          // by argument: what is stored in it
     std::vector<std::optional<std::uint32_t>> current_;  // by LocalId: its holder at the walk
     std::vector<std::optional<std::uint32_t>> given_;    // by LocalId: that of a parameter first
     std::vector<std::pair<LocalId, std::optional<std::uint32_t>>> undo_;
@@ -722,8 +950,9 @@ private:
                 into[*stored].push_back(at);
             }
             for (const Hold& hold : roots_.get().holds(holders_[at].formed)) {
-                if (counts(hold) && (changed[hold.root.index] ||
-                                     (holders_[at].exclusive && read[hold.root.index]))) {
+                if (keeps(holders_[at], hold) && counts(hold) &&
+                    (changed[hold.root.index] ||
+                     (holders_[at].exclusive && read[hold.root.index]))) {
                     viewed[hold.root.index] = true;
                     raise(at, Lead::plain, waiting);
                 }
@@ -849,20 +1078,25 @@ private:
             }
         }
         for (const std::uint32_t holder : reached) {
-            const auto [named, plain, direct] = std::exchange(reach_[holder], {});
-            for (const Hold& hold : roots_.get().holds(holders_[holder].formed)) {
-                if (!counts(hold)) {
-                    continue;
-                }
-                // A view of what ends with the function is refused where it is stored.
-                const bool refused = !hold.reborrowed && !roots_.get().is_lent(hold.root);
-                const std::uint64_t kept = refused ? direct : ~std::uint64_t{0};
-                add(held_[hold.root.index],
-                    {.all = named.all & kept,
-                     .exclusive = holders_[holder].exclusive ? named.exclusive & kept : 0});
-                owned_[hold.root.index] |= hold.reborrowed ? 0 : direct;
-                rooted_.push_back(hold.root);
+            gather_roots(holder);
+        }
+    }
+
+    // Gives each root that is formed in the holder what reached it.
+    void gather_roots(std::uint32_t holder) {
+        const auto [named, plain, direct] = std::exchange(reach_[holder], {});
+        for (const Hold& hold : roots_.get().holds(holders_[holder].formed)) {
+            if (!keeps(holders_[holder], hold) || !counts(hold)) {
+                continue;
             }
+            // A view of what ends with the function is refused where it is stored.
+            const bool refused = !hold.reborrowed && !roots_.get().is_lent(hold.root);
+            const std::uint64_t kept = refused ? direct : ~std::uint64_t{0};
+            add(held_[hold.root.index],
+                {.all = named.all & kept,
+                 .exclusive = holders_[holder].exclusive ? named.exclusive & kept : 0});
+            owned_[hold.root.index] |= hold.reborrowed ? 0 : direct;
+            rooted_.push_back(hold.root);
         }
     }
 
@@ -1160,9 +1394,10 @@ private:
 // the order in which they begin.
 class Spreading {
 public:
-    Spreading(std::span<const Holder> holders,
-              std::span<const std::optional<std::uint32_t>> of_temp, const Roots& roots,
-              std::span<const Handover> handovers)
+    // With the holder of each handover.
+    Spreading(std::span<const Holder> holders, const Roots& roots,
+              std::span<const Handover> handovers,
+              std::span<const std::optional<std::uint32_t>> handed)
         : holders_{holders}, roots_{roots}, handovers_{handovers}, into_(holders.size()),
           handed_(holders.size()), known_(holders.size()), fresh_(holders.size()),
           found_(handovers.size()) {
@@ -1172,7 +1407,7 @@ public:
             }
         }
         for (std::size_t at = 0; at < handovers.size(); ++at) {
-            if (const std::optional<std::uint32_t> holder = of_temp[handovers[at].value.index]) {
+            if (const std::optional<std::uint32_t> holder = handed[at]) {
                 handed_[*holder].push_back(at);
             }
         }
@@ -1327,8 +1562,17 @@ Holders::Holders(const flow::Graph& graph, const Roots& roots, const Edges& edge
     Maker maker{graph, roots, edges};
     holders_ = maker.take_holders();
     of_temp_ = maker.take_temps();
+    of_stored_ = maker.take_stored();
     tracks_ = maker.take_tracks();
     given_ = maker.take_given();
+}
+
+std::optional<std::uint32_t> Holders::holder_of(const Handover& handover) const {
+    if (!handover.stored) {
+        return of_temp_[handover.value.index];
+    }
+    const auto found = of_stored_.find(handover.value);
+    return found == of_stored_.end() ? std::nullopt : std::optional{found->second};
 }
 
 std::vector<LiveView> Holders::live_at(std::span<const Access> accesses,
@@ -1366,7 +1610,11 @@ std::vector<Outlived> Holders::outlived(std::span<const Handover> handovers) con
     if (holders_.empty() || handovers.empty()) {
         return {};
     }
-    return Spreading{holders_, of_temp_, roots_, handovers}.run();
+    const std::vector<std::optional<std::uint32_t>> handed =
+        handovers |
+        std::views::transform([this](const Handover& handover) { return holder_of(handover); }) |
+        std::ranges::to<std::vector>();
+    return Spreading{holders_, roots_, handovers, handed}.run();
 }
 
 // Each holder is given the first of the parameters that reaches it, so it is passed once.
@@ -1409,7 +1657,7 @@ std::vector<Borrowed> Holders::borrowed_from(std::span<const LocalId> parameters
     std::vector<Borrowed> borrowed;
     for (std::size_t at = 0; at < handovers.size(); ++at) {
         const std::optional<std::uint32_t> holder =
-            handovers[at].returned ? of_temp_[handovers[at].value.index] : std::nullopt;
+            handovers[at].returned ? holder_of(handovers[at]) : std::nullopt;
         if (const std::optional<LocalId> from = holder ? first[*holder] : std::nullopt) {
             borrowed.push_back({.handover = at, .parameter = *from});
         }
@@ -1417,7 +1665,7 @@ std::vector<Borrowed> Holders::borrowed_from(std::span<const LocalId> parameters
     return borrowed;
 }
 
-std::optional<Span> Holders::formed_at(TempId value, RootId owner) const {
+std::optional<Span> Holders::formed_at(const Handover& handover, RootId owner) const {
     std::vector<bool> passed(holders_.size());
     std::queue<std::uint32_t> waiting;
     const auto go_on = [&](std::uint32_t holder) {
@@ -1426,7 +1674,7 @@ std::optional<Span> Holders::formed_at(TempId value, RootId owner) const {
             waiting.push(holder);
         }
     };
-    if (const std::optional<std::uint32_t> holder = of_temp_[value.index]) {
+    if (const std::optional<std::uint32_t> holder = holder_of(handover)) {
         go_on(*holder);
     }
     while (!waiting.empty()) {
@@ -1452,10 +1700,10 @@ bool Holders::blocked_by(const Holder& holder, const Access& access, bool exclus
         return false;
     }
     const bool ends = access.kind == AccessKind::end;
-    return std::ranges::any_of(roots_.get().holds(holder.formed),
-                               [&access, ends](const Hold& hold) {
-                                   return hold.root == access.root && (!ends || !hold.reborrowed);
-                               });
+    return std::ranges::any_of(
+        roots_.get().holds(holder.formed), [&holder, &access, ends](const Hold& hold) {
+            return keeps(holder, hold) && hold.root == access.root && (!ends || !hold.reborrowed);
+        });
 }
 
 // The nearest view of the root that the holder has, through a binding.

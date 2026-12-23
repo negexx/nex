@@ -1,0 +1,11 @@
+//! expect: NX0205 line 10
+//! covers: rule.origin-type-parameter
+// Reference: Inferred origin (no origin is inferred from a type parameter, so from t is missing).
+
+interface Named {
+    fn name() -> str
+}
+
+fn name_of<T: Named>(t: T) -> str {
+    return t.name()
+}

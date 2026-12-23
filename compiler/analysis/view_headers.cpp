@@ -131,10 +131,12 @@ private:
     void report_several_origins(ModuleId module, const Header& header, TypeId result,
                                 const std::vector<Origin>& origins);
     void check_origin(ModuleId module, const Header& header, TypeId result);
-    // What `from` may name: what is not taken and contains borrowable storage.
+    // What `from` may name: what is not taken and may lend, so also what holds a type parameter by
+    // value.
     [[nodiscard]] Lenders nameable(ModuleId module, const Header& header);
-    // Every origin that the signature may have without `from`: the receiver, and the parameters
-    // that visibly hold data.
+    // Every origin that the signature may have without `from`: the receiver, if it contains
+    // borrowable storage, and the parameters that visibly hold data. A type parameter is no reason
+    // to infer one.
     [[nodiscard]] std::vector<Origin> inferable(ModuleId module, const Header& header);
     // The one that `from` names. nullopt where it may not name that.
     // The origin that `from` names, or a report where it names none that can be borrowed from.
@@ -515,19 +517,19 @@ Lenders ViewRules::nameable(ModuleId module, const Header& header) {
     for (const Param param : tree(context_, module).list(header.signature->params)) {
         const std::optional<TypeRef> type = known_type(module, param.type);
         lenders.parameters.push_back(param.mode != AccessMode::take && type &&
-                                     storage_.holds_storage(*type));
+                                     storage_.may_lend(*type));
     }
     // The receiver of an interface method always counts (ADR 0017).
     lenders.self = header.receiver && *header.receiver != Receiver::take &&
                    *header.receiver != Receiver::static_fn &&
-                   (!header.self || storage_.holds_storage(*header.self));
+                   (!header.self || storage_.may_lend(*header.self));
     return lenders;
 }
 
 std::vector<Origin> ViewRules::inferable(ModuleId module, const Header& header) {
     const Lenders lenders = nameable(module, header);
     std::vector<Origin> origins;
-    if (lenders.self) {
+    if (lenders.self && (!header.self || storage_.holds_storage(*header.self))) {
         origins.push_back(Origin{.parameter = 0, .self = true});
     }
     const auto params = tree(context_, module).list(header.signature->params);
@@ -559,7 +561,8 @@ std::optional<Origin> ViewRules::written_origin(ModuleId module, const Header& h
     }
     report_origin(module, header, result,
                   std::format("`{}` cannot be an origin: `from` names a `read` or `edit` "
-                              "parameter, or `self`, that contains borrowable storage",
+                              "parameter, or `self`, that contains borrowable storage or holds a "
+                              "type parameter by value",
                               name));
     return std::nullopt;
 }
@@ -574,7 +577,7 @@ std::optional<std::string> ViewRules::view_mut_error(ModuleId module, const Head
                                                      std::optional<Origin> origin) const {
     if (!origin) {
         return "a `ViewMut` result needs an `edit` origin: borrow from an `edit` parameter or "
-               "receiver, and name a struct with `from`";
+               "receiver, and name a struct or a type parameter with `from`";
     }
     const auto params = tree(context_, module).list(header.signature->params);
     if (origin->self ? header.receiver == Receiver::edit

@@ -27,7 +27,7 @@ Invariants: a package that breaks no ownership rule stays clean; a caller's NX02
 - A spread is allowed only of `Copy` elements (owner, 22 December 2026).
 - The scaling test of nested loops uses `kMaxDepth - 3`, the deepest nest that parses, not the plan's `kMaxDepth - 2`.
 
-- Pull request 2b reports NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209 inside one function, and counts the rejections that only the whole-owner rule causes. A call result carries no loan until part 3, so three corpus cases stay pending. The design is in [ADR 0020](../decisions/0020-loan-checking.md) (proposed).
+- Pull request 2b reports NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209 inside one function, and counts the rejections that only the whole-owner rule causes. In that pull request a call result carried no loan, so three corpus cases stayed pending. Part 3 ([slice-8-origins](slice-8-origins.md), [slice-8-call-loans](slice-8-call-loans.md)) added them. The design is in [ADR 0020](../decisions/0020-loan-checking.md) (proposed).
 
 ## Removed
 

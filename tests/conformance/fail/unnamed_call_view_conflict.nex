@@ -1,0 +1,14 @@
+//! expect: NX0204 line 13
+//! covers: rule.call-result-unnamed
+// Reference: Loans through calls (head(p) is a view of p that no binding holds, and p is edited).
+
+fn head(v: View<u8>) -> View<u8> {
+    return v[..1]
+}
+
+fn append_view(edit out: Buffer<u8>, v: View<u8>) {
+}
+
+fn twice(edit p: Buffer<u8>) {
+    append_view(p, head(p))
+}

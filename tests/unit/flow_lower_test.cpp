@@ -8,7 +8,9 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -200,6 +202,66 @@ TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
                                               {Mode::read},
                                               {Mode::edit},
                                               {Mode::take}}));
+}
+
+// The origin of the callee as a place among the arguments of the call: the receiver comes first,
+// and what gives no value has no place. A result that holds no view has none.
+TEST(FlowLower, ACallNamesTheArgumentThatItsResultIsBorrowedFrom) {
+    using Origins = std::vector<std::optional<std::uint32_t>>;
+    constexpr std::string_view kCallees{
+        "struct Frame {\n"
+        "    b: Buffer<u8>\n"
+        "    fn all() -> View<u8> { return b }\n"
+        "    fn size() -> usize { return b.len }\n"
+        "    fn pick(n: u8, v: View<u8>) -> View<u8> from v { return v }\n"
+        "    fn skip(x: void, v: View<u8>) -> View<u8> from v { return v }\n"
+        "    static fn of(n: u8, v: View<u8>) -> View<u8> { return v }\n"
+        "}\n"
+        "interface Named {\n    fn name() -> str\n"
+        "    static fn of(n: u8, v: View<u8>) -> View<u8>\n}\n"
+        "fn nothing() { }\n"
+        "fn first(v: View<u8>, n: u8) -> View<u8> { return v }\n"
+        "fn last(x: void, n: u8, v: View<u8>) -> Option<View<u8>> { return .some(v) }\n"
+        "fn fixed(n: u8) -> str { return \"\" }\n"};
+
+    struct Call {
+        std::string_view text;
+        Origins expected;
+    };
+
+    for (const auto& [text, expected] : {
+             Call{.text = "first(v, 1)", .expected = {0}},
+             Call{.text = "last(nothing(), 1, v)", .expected = {std::nullopt, 1}},
+             Call{.text = "fixed(1)", .expected = {std::nullopt}},
+             Call{.text = "x.all()", .expected = {0}},
+             Call{.text = "x.size()", .expected = {std::nullopt}},
+             Call{.text = "x.pick(1, v)", .expected = {2}},
+             Call{.text = "x.skip(nothing(), v)", .expected = {std::nullopt, 1}},
+             Call{.text = "Frame.of(1, v)", .expected = {1}},
+             // Through a constraint, that of the interface.
+             Call{.text = "t.name()", .expected = {0}},
+             Call{.text = "T.of(1, v)", .expected = {1}},
+             // A built-in method borrows from its receiver.
+             Call{.text = "s.bytes()", .expected = {0}},
+             Call{.text = "vs.get(0)", .expected = {0}},
+             Call{.text = "v.get(0)", .expected = {std::nullopt}},
+         }) {
+        const Lowered made =
+            lowered_main(std::format("{}fn f<T: Named>(x: Frame, v: View<u8>, vs: View<View<u8>>,"
+                                     " s: str, t: T) {{\n    _ = {}\n}}\n",
+                                     kCallees, text));
+        const flow::Graph* graph = flow_fixture::graph_of(made, "f");
+        ASSERT_NE(graph, nullptr) << text;
+        Origins found;
+        for (const flow::Block& block : graph->blocks) {
+            for (const flow::Instruction& instruction : block.instructions) {
+                if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
+                    found.push_back(call->origin);
+                }
+            }
+        }
+        EXPECT_EQ(found, expected) << text;
+    }
 }
 
 // The body leaves its one statement, so the exit chain ends what the statement made.

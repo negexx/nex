@@ -1,0 +1,7 @@
+import decode
+
+fn inspect(edit packet: Buffer<u8>) -> usize {
+    let bytes = decode.body(packet)
+    packet.clear()
+    return bytes.len
+}
