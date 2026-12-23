@@ -6,7 +6,7 @@ Draft 0.2 · 13 December 2026 · Language and library options
 
 **Core** is a design commitment. **Prototype** identifies a candidate to validate in the compiler or library. **Later** requires a separate proposal and evidence. **Defer** keeps a competing design out of the initial language. None of these labels indicates a shipped feature. API spellings outside the core are illustrative.
 
-The [owner decisions of 23 December 2026](../reviews/feature-audit.md#owner-decisions) are included below, cited by number. **Cut** marks an option that a decision removed; it is kept so that the choice stays visible. [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed) records them; each still needs a reference change and checker work.
+The [owner decisions of 23 December 2026](../reviews/feature-audit.md#owner-decisions) are included below, cited by number. **Cut** marks an option that a decision removed; it is kept so that the choice stays visible. [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records them; each still needs a reference change and checker work.
 
 ## Sources and scope
 

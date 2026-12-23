@@ -1,11 +1,11 @@
-# 0019. Feature audit rulings
+# 0021. Feature audit rulings
 
-- Status: proposed
+- Status: accepted by the owner on 23 December 2026. Numbered 0021 because the slice 8 work uses 0019 and 0020.
 - Date: 2026-12-23
 
 ## Context
 
-The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 47 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented, measured or binding until the owner accepts this record.
+The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 47 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented or measured.
 
 ## Decision
 

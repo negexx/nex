@@ -7,7 +7,7 @@
 ## What exists today
 
 - `Ordered` covers integers only, and a type cannot declare it.
-- There are no closures or tuples. A condition loop, `for condition {}`, is decided (ADR 0019) and not implemented.
+- There are no closures or tuples. A condition loop, `for condition {}`, is decided (ADR 0021) and not implemented.
 
 A separate integer priority works within all of these.
 
@@ -67,7 +67,7 @@ q.push(due + 10, job)?           // accepted
 
 q.values[0].tries += 1           // accepted: cannot disturb the order
 q.priorities[0] = 5              // rejected: use set_priority
-let v = q.values[0]              // borrows an owning V (ADR 0019, ruling 21)
+let v = q.values[0]              // borrows an owning V (ADR 0021, ruling 21)
 let v = q.remove_at(0)           // accepted
 
 let bytes: View<u8> = q.values[0].body
@@ -97,7 +97,7 @@ fn shortest(starts: View<usize>, edges: View<Edge>, source: usize,
     dist[source] = 0
     var queue: PriorityQueue<u64, usize> = PriorityQueue.new()
     queue.push(0, source)?
-    for queue.len > 0 {                      // ADR 0019: not implemented
+    for queue.len > 0 {                      // ADR 0021: not implemented
         let d = queue.priorities[0]
         match queue.pop() {
             .none => return,

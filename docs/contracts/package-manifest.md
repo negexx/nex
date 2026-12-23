@@ -39,7 +39,7 @@ comment = "#" { any character }
 - `name` is required, once. It is an ASCII identifier that is not a keyword or a reserved word, and not `_`. This version checks it and does not use it.
 - `source` is optional, once. It is the source root, relative to the package directory, with `/`. It is not empty, has no empty, `.` or `..` segment (so it neither starts nor ends with `/`), and holds no `\` or `:`. The default is `src`.
 
-**Decided, not implemented (ADR 0019).** The `source` key is removed, so sources live in `src/`. The rules of this contract that name `source` or `<source>` then mean `src`. Today `nex check` still accepts the key as above.
+**Decided, not implemented (ADR 0021).** The `source` key is removed, so sources live in `src/`. The rules of this contract that name `source` or `<source>` then mean `src`. Today `nex check` still accepts the key as above.
 
 ## NX0003: a bad manifest or package
 
@@ -85,7 +85,7 @@ Every file under the source root whose name ends in `.nex` (lower case) is a sou
 
 A folder under the source root that cannot be listed is NX0001 at the source root. A link that cannot be queried is NX0001 too: at the folder in the source path, at the source root under it. A link to a file as a part of the source path is left to the checks of the source root (not a directory).
 
-**Decided, not implemented (ADR 0019).** A skipped linked directory is warned about. Today it is skipped silently, and no code is assigned to the warning. Files in `tests/` and `benches/` will import the package as an outside user does; this contract does not cover those folders yet.
+**Decided, not implemented (ADR 0021).** A skipped linked directory is warned about. Today it is skipped silently, and no code is assigned to the warning. Files in `tests/` and `benches/` will import the package as an outside user does; this contract does not cover those folders yet.
 
 **This is not confinement.** The rules look at the tree as it is when each path is queried. A link made between the query and the read is followed, and a regular-file link may point anywhere. Do not rely on them to keep a build from reading outside the package.
 

@@ -2,7 +2,7 @@
 
 **Proposal for discussion. Nothing here is accepted or implemented.** `Map<K, V>` is the hash map. It follows [buffers](buffers.md) and [views](views.md).
 
-**Recommendation.** A *dense* map: keys in one array, values in another, and a hash index of positions. It hands out positions and views, never a borrow of one entry, so it needs no entry type and no new borrowing rule. It iterates far faster than Rust's `HashMap`, and [looks up more slowly](#benchmarks) once it is large than Rust does with the same hash. Two [redesigns of the layout](#two-redesigns) were measured since, and the owner chose the still-split one ([ADR 0019](../decisions/0019-feature-audit-rulings.md), proposed, ruling 44). [Layout](#layout-order-and-growth) describes it.
+**Recommendation.** A *dense* map: keys in one array, values in another, and a hash index of positions. It hands out positions and views, never a borrow of one entry, so it needs no entry type and no new borrowing rule. It iterates far faster than Rust's `HashMap`, and [looks up more slowly](#benchmarks) once it is large than Rust does with the same hash. Two [redesigns of the layout](#two-redesigns) were measured since, and the owner chose the still-split one ([ADR 0021](../decisions/0021-feature-audit-rulings.md), proposed, ruling 44). [Layout](#layout-order-and-growth) describes it.
 
 ## What exists today
 
@@ -88,7 +88,7 @@ m.values[0] = 1                  // rejected: ks is used below, and the owner is
 inspect(ks)
 
 m.keys[0] = other                // rejected: a key is never writable
-let v = files.values[0]          // borrows the value (ADR 0019, ruling 21)
+let v = files.values[0]          // borrows the value (ADR 0021, ruling 21)
 let v = files.remove_at(0)       // accepted
 m.values[m.find_or_add(k, 0)?] += 1   // rejected: the index edits its own base
 ```
@@ -190,7 +190,7 @@ Source and raw rows are in [bench/map](../../bench/map/). **No Nex compiler take
 
 ### Two redesigns
 
-Source and raw rows are in [bench/map/v2](../../bench/map/v2/) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0019, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
+Source and raw rows are in [bench/map/v2](../../bench/map/v2/) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0021, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
 
 | Variant | What it is |
 |---|---|

@@ -6,7 +6,7 @@
 - [Library design priorities](library-priorities.md) outlines the API contracts for decoding, ownership, file replay and future workloads.
 - API and design proposals: [views](views.md), [buffers](buffers.md), [deques](deques.md), [maps](maps.md), [sorted maps](sorted-maps.md), [priority queues](priority-queues.md), [pools](pools.md) and [text](text.md).
 - System and language proposals: [files and byte streams](file-io.md), [threads](threads.md), [operators and conversions](operator-reference.md) and [resource management](resource-management-and-destructors.md).
-- [Feature audit](../reviews/feature-audit.md#owner-decisions) records the 44 owner decisions of 23 December 2026, and [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed) records them as rulings.
+- [Feature audit](../reviews/feature-audit.md#owner-decisions) records the 47 owner decisions of 23 December 2026, and [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records them as rulings.
 - [Overview](../../Nex.md) explains the goals of Nex.
 - [Decision records](../decisions/0003-language-surface.md) preserve the rationale for accepted choices.
 - [Master plan](../specs/2026-12-12-nex-master-plan.md) tracks implementation and acceptance tests.

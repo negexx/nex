@@ -1,6 +1,6 @@
 # Resource management and destructors in Nex
 
-**Design reference for Claude · Proposal for discussion · Based on `origin/main` at `7b0ecf5`.** This note describes the existing contract and recommends answers to open design questions. On 23 December 2026 the owner adopted the `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)); [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed) records it, a reference change and checker work are still needed, and nothing is implemented. It has since ruled that `drop` always runs, exactly once for every value ([decision 40](../reviews/feature-audit.md#owner-decisions)). The other recommendations remain proposals.
+**Design reference for Claude · Proposal for discussion · Based on `origin/main` at `7b0ecf5`.** This note describes the existing contract and recommends answers to open design questions. On 23 December 2026 the owner adopted the `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)); [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records it, a reference change and checker work are still needed, and nothing is implemented. It has since ruled that `drop` always runs, exactly once for every value ([decision 40](../reviews/feature-audit.md#owner-decisions)). The other recommendations remain proposals.
 
 ## The decision in one example
 

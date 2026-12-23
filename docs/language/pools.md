@@ -99,7 +99,7 @@ match edit conns.find(id) {
 
 `match conns.find(id)` lends the entry to read; `match edit` lends it for changes, as for any `match` ([decision 12](../reviews/feature-audit.md#owner-decisions)). The pool is borrowed until the last use of `conn`, as for a view. One check replaces one per `p[id]`, and the code must say what a stale ID does instead of trapping.
 
-`let conn = p[id]` and `let edit conn = p[id]` also borrow one entry ([decision 21](../reviews/feature-audit.md#owner-decisions)), and trap when the ID is stale. Neither is implemented yet ([ADR 0019](../decisions/0019-feature-audit-rulings.md), proposed). `find` remains a **language addition**: it is a call that lends one entry only inside a `match`, and an `Option` cannot hold a borrow. It should also serve `Map` and `Buffer`.
+`let conn = p[id]` and `let edit conn = p[id]` also borrow one entry ([decision 21](../reviews/feature-audit.md#owner-decisions)), and trap when the ID is stale. Neither is implemented yet ([ADR 0021](../decisions/0021-feature-audit-rulings.md), accepted). `find` remains a **language addition**: it is a call that lends one entry only inside a `match`, and an `Option` cannot hold a borrow. It should also serve `Map` and `Buffer`.
 
 ## Iteration
 

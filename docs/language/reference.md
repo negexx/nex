@@ -4,7 +4,7 @@ Draft 0.2 · 13 December 2026 · Language design
 
 Nex compiles typed, ownership-checked programs to native code. Begin with [a small program](#the-main-function) or look up a rule below. **Core** describes chosen semantics. **Draft** details are proposed for the first grammar and conformance tests. **Later** marks future work. No working Nex compiler is assumed.
 
-A paragraph that starts **Decided, not implemented (ADR 0019).** states a ruling of the [feature audit rulings](../decisions/0019-feature-audit-rulings.md), which are proposed. The text around it still gives what `nex check` does and what the conformance corpus expects. Where the two differ, the note is the future rule.
+A paragraph that starts **Decided, not implemented (ADR 0021).** states a ruling of the [feature audit rulings](../decisions/0021-feature-audit-rulings.md), which the owner accepted. The text around it still gives what `nex check` does and what the conformance corpus expects. Where the two differ, the note is the future rule.
 
 [Overview](../../Nex.md) · [Feature decisions](features.md) · [ADR 0003](../decisions/0003-language-surface.md)
 
@@ -50,7 +50,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Libraries and executables](#libraries-and-executables) · [Duplicate declarations](#duplicate-declarations) |
 | Contracts, syntax and reporting | [Compile-time assertions](#compile-time-assertions) · [Lexical and syntax errors](#lexical-and-syntax-errors) · [Statements](#statements) · [Attributes](#attributes) · [One diagnostic per program](#one-diagnostic-per-program) |
 | Traps and stubs | [Traps and runtime failure](#traps-and-runtime-failure) · [Names usable without an import](#names-usable-without-an-import) · [Described signatures](#described-signatures) |
-| Decided, not implemented ([ADR 0019](../decisions/0019-feature-audit-rulings.md)) | [Loop forms](#loop-forms) · [Match binding modes](#match-binding-modes) · [Array repeat](#array-repeat) · [Self and ordered user types](#self-and-ordered-user-types) · [The drop block](#the-drop-block) · [Unsafe code and the C boundary](#unsafe-code-and-the-c-boundary) |
+| Decided, not implemented ([ADR 0021](../decisions/0021-feature-audit-rulings.md)) | [Loop forms](#loop-forms) · [Match binding modes](#match-binding-modes) · [Array repeat](#array-repeat) · [Self and ordered user types](#self-and-ordered-user-types) · [The drop block](#the-drop-block) · [Unsafe code and the C boundary](#unsafe-code-and-the-c-boundary) |
 
 Also see [typed errors](#typed-errors), [tests and diagnostics](#tests-and-diagnostics), [one diagnostic per program](#one-diagnostic-per-program), [ownership and access modes](#ownership-and-access-modes), [views and origins](#views-and-origins), [errors, results and discarded values](#errors-results-and-discarded-values), [types and matching rules the corpus relies on](#types-and-matching-rules-the-corpus-relies-on), [traps and runtime failure](#traps-and-runtime-failure), the [grammar](#grammar) and the [stub declarations the corpus assumes](#appendix-stub-declarations-the-corpus-assumes).
 
@@ -114,7 +114,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 
 In `input[1..]` the missing upper bound is the length. With the proposed end-relative syntax, `input[^1]` requires a nonempty input and `^0` is the end boundary. A spread such as `[..a, ..b]` constructs storage and copies elements. **Draft.** A spread takes a fixed array and adds its length; a spread of anything else is rejected (NX0401), and so is one whose elements are not `Copy` (see [evaluation order](#evaluation-order)). See [collections](features.md#collections-and-views).
 
-**Decided, not implemented (ADR 0019).** `&`, `|`, `^`, `~`, `<<`, `>>` and their assignments become bitwise and shift operators, as in the [operator reference](operator-reference.md). `^n` still counts from the end at the start of a bound. A shift or bitwise operator needs parentheses when mixed with arithmetic or a different one.
+**Decided, not implemented (ADR 0021).** `&`, `|`, `^`, `~`, `<<`, `>>` and their assignments become bitwise and shift operators, as in the [operator reference](operator-reference.md). `^n` still counts from the end at the start of a bound. A shift or bitwise operator needs parentheses when mixed with arithmetic or a different one.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -212,7 +212,7 @@ struct Counter {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A bare name that could be both a field and something outside the method, such as a module function or constant, is rejected. Write `self.name` or rename.
+**Decided, not implemented (ADR 0021).** A bare name that could be both a field and something outside the method, such as a module function or constant, is rejected. Write `self.name` or rename.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -240,7 +240,7 @@ print(size)
 
 Assume `packet` grants exclusive access. Moving `print(bytes.len)` after `clear()` instead of saving the size is rejected. A borrowed result inherits one eligible source. With multiple candidates, write `-> View<u8> from input throws(DecodeError)`. Track this dependency through results, options, matches and subslices. A literal backing a view must survive every use of that view. Reject escapes from temporary or local storage that cannot meet that obligation.
 
-**Decided, not implemented (ADR 0019).** A single field may be moved out of a struct the function owns, except from a type with a `drop` block (see [partial moves](#partial-moves) and [the drop block](#the-drop-block)).
+**Decided, not implemented (ADR 0021).** A single field may be moved out of a struct the function owns, except from a type with a `drop` block (see [partial moves](#partial-moves) and [the drop block](#the-drop-block)).
 
 ## Definitions and uniqueness
 
@@ -328,7 +328,7 @@ Resolve the left side of `.` first. A type selects associated members such as `F
 
 Search the nearest lexical bindings first, then the implicit receiver in a method, then the generic parameters in scope, then module declarations and explicit imports, then the small prelude. The implicit receiver offers its **fields** only. A method is not found by a bare name: write `self.name()`. A `static fn` has no receiver. A name in a type position is searched in the generic parameters, then module declarations and imports, then the prelude, and locals and fields do not hide it. Conflicting imports are rejected (NX0303) and reported at the second import (see [duplicate declarations](#duplicate-declarations)). A parameter named `count` wins over the field, so use `self.count` when both are needed. A contextual case like `.get` needs a known enum.
 
-**Decided, not implemented (ADR 0019).** In a method, a name that is both a field and something outside the method (a module declaration, an import or a prelude name) is rejected. A parameter or local still wins over the field.
+**Decided, not implemented (ADR 0021).** In a method, a name that is both a field and something outside the method (a module declaration, an import or a prelude name) is rejected. A parameter or local still wins over the field.
 
 ### Argument-dependent lookup
 
@@ -443,7 +443,7 @@ let bytes = text.bytes()
 
 A string literal denotes borrowed static UTF-8 text. The final precomposed character occupies two bytes, giving five bytes total. `str` slices must start and end on character boundaries. Bytes are arbitrary, so validating `str.from_utf8(bytes)?` may scan the input. `String` owns the storage. The draft escape set includes `\n`, `\r`, `\t`, `\0`, `\\` and `\"`. Raw multiline strings are a later convenience.
 
-**Decided, not implemented (ADR 0019).** One-line raw strings `r"..."` and raw multiline strings `"""` are added, as [literals](#literals) says.
+**Decided, not implemented (ADR 0021).** One-line raw strings `r"..."` and raw multiline strings `"""` are added, as [literals](#literals) says.
 
 ## Phases of translation
 
@@ -480,7 +480,7 @@ fn main() throws(IoError) {
 
 **Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point, and a package with neither `main` nor `lib.nex` is accepted as a library (see [libraries and executables](#libraries-and-executables)). Freestanding startup is target-specific.
 
-**Decided, not implemented (ADR 0019).** A freestanding mode waits. Every program is hosted for now, and adding the mode later breaks nothing.
+**Decided, not implemented (ADR 0021).** A freestanding mode waits. Every program is hosted for now, and adding the mode later breaks nothing.
 
 ## Modules
 
@@ -515,7 +515,7 @@ fn main() {
 - Diagnose ambiguous roots (NX0305), name collisions (NX0303), missing members (NX0301) and import cycles (NX0304), as the sections below say. Resolve a package conflict through a manifest alias. Importing code performs no arbitrary runtime initialization.
 - A Nex export does not guarantee a native symbol or foreign layout. Use the proposed `@export(C)` and `@repr(C)` contracts separately.
 
-**Decided, not implemented (ADR 0019).** The manifest `source` key is removed, so sources live in `src/`. A linked directory that is skipped is warned about. Files in `tests/` and `benches/` import the package as an outside user does.
+**Decided, not implemented (ADR 0021).** The manifest `source` key is removed, so sources live in `src/`. A linked directory that is skipped is warned about. Files in `tests/` and `benches/` import the package as an outside user does.
 
 ### Imports and re-exports
 
@@ -635,7 +635,7 @@ Modules that are tied together by several cycles get one diagnostic, in the one 
 
 An *ambiguous root* is an import whose first path name could refer to two things, such as a module `src/records.nex` of this package and a dependency package named `records`. It is rejected (NX0305), reported at the `import` line. A manifest alias for the dependency settles it. A package with a module `std` or `std.*` that imports a path starting with `std` is ambiguous in the same way, because `std` is also the standard library.
 
-**Decided, not implemented (ADR 0019).** The NX0305 message advises renaming the module. The manifest cannot express an alias today, so the alias named above and under [modules](#modules) is not a fix: manifest aliases wait for the dependency design.
+**Decided, not implemented (ADR 0021).** The NX0305 message advises renaming the module. The manifest cannot express an alias today, so the alias named above and under [modules](#modules) is not a fix: manifest aliases wait for the dependency design.
 
 ```text
 // src/a.nex
@@ -690,7 +690,7 @@ const block_size: usize = 4_096
 comptime assert(block_size == 0)        // rejected (NX0703): the condition is false
 ```
 
-**Decided, not implemented (ADR 0019).** `assert` and `comptime assert` take an optional string literal message, with no interpolation. An `f"..."` is not accepted there.
+**Decided, not implemented (ADR 0021).** `assert` and `comptime assert` take an optional string literal message, with no interpolation. An `f"..."` is not accepted there.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -711,7 +711,7 @@ comptime for field in meta.fields(T) {
 
 Read-only inspection could expose public metadata. Expansion would type-check each generated operation, preserve privacy and record dependencies on the inspected definitions. Limit generated work and identify the originating declaration in diagnostics. Prefer a narrow `@derive(Eq)` before general code generation.
 
-**Decided, not implemented (ADR 0019).** Splicing and `comptime fn` are cut from the catalogue, with compile-time predicates, `nameof` and `typeof`.
+**Decided, not implemented (ADR 0021).** Splicing and `comptime fn` are cut from the catalogue, with compile-time predicates, `nameof` and `typeof`.
 
 ## Typed errors
 
@@ -755,7 +755,7 @@ _ = save_statistics()
 
 `_ = expr` evaluates once and drops the result, including owned payloads. Omitting `_ =` for an ignored result is an error. `_ = save()?` propagates failure and ignores only success. The draft `load() catch fallback` evaluates its fallback only on error. A `catch |err|` block has no value, so it must leave the enclosing control flow unless the success type is `void` (see [catch with a fallback value](#catch-with-a-fallback-value)).
 
-**Decided, not implemented (ADR 0019).** `-> Result<T, E>` in a signature is rejected. Only `throws(E)` declares a failing function. `Result` stays a type for bindings, fields and generic arguments.
+**Decided, not implemented (ADR 0021).** `-> Result<T, E>` in a signature is rejected. Only `throws(E)` declares a failing function. `Result` stays a type for bindings, fields and generic arguments.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -919,7 +919,7 @@ fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** The call site writes `edit` for an argument the callee can change. Nothing is written for reading, for a method receiver or for `take`.
+**Decided, not implemented (ADR 0021).** The call site writes `edit` for an argument the callee can change. Nothing is written for reading, for a method receiver or for `take`.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -929,7 +929,7 @@ inspect(scratch)
 scratch.clear()                       // a receiver takes no marker
 ```
 
-**Decided, not implemented (ADR 0019).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode. A `ViewMut` parameter without `edit` is rejected at its signature, so `relay` and `write_in_read_mode` above are rejected there.
+**Decided, not implemented (ADR 0021).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode. A `ViewMut` parameter without `edit` is rejected at its signature, so `relay` and `write_in_read_mode` above are rejected there.
 
 ### Copy types
 
@@ -963,7 +963,7 @@ fn dup(take packet: Buffer<u8>) {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A struct is `Copy` only with `@derive(Copy)`, and only when every field is `Copy`. A type with a `drop` block cannot be `Copy`.
+**Decided, not implemented (ADR 0021).** A struct is `Copy` only with `@derive(Copy)`, and only when every field is `Copy`. A type with a `drop` block cannot be `Copy`.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -971,7 +971,7 @@ fn dup(take packet: Buffer<u8>) {
 struct UserId { value: u64 }
 ```
 
-**Decided, not implemented (ADR 0019).** `try_clone` stays on `Buffer`, `String` and `Map` when their elements can be cloned. It is not in the compiler. `@derive(Key)` makes a type a map key, in place of separate `Eq` and `Hash`.
+**Decided, not implemented (ADR 0021).** `try_clone` stays on `Buffer`, `String` and `Map` when their elements can be cloned. It is not in the compiler. `@derive(Key)` makes a type a map key, in place of separate `Eq` and `Hash`.
 
 ### Implicit transfer sites
 
@@ -1080,7 +1080,7 @@ fn reborrow(edit packet: Buffer<u8>) {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A pattern may bind a payload that is not `Copy`, under the [match binding modes](#match-binding-modes). `let p = items[i]` [borrows the element](#bounds-checked-indexing-and-get), and a field may be [moved out of an owned struct](#partial-moves).
+**Decided, not implemented (ADR 0021).** A pattern may bind a payload that is not `Copy`, under the [match binding modes](#match-binding-modes). `let p = items[i]` [borrows the element](#bounds-checked-indexing-and-get), and a field may be [moved out of an owned struct](#partial-moves).
 
 ### Use after move
 
@@ -1198,7 +1198,7 @@ fn drain(take packet: Buffer<u8>, n: usize) {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** With [`break` and `continue`](#loop-forms), a `continue` reaches the next pass and a `break` leaves the loop normally, so both rules apply to their paths.
+**Decided, not implemented (ADR 0021).** With [`break` and `continue`](#loop-forms), a `continue` reaches the next pass and a `break` leaves the loop normally, so both rules apply to their paths.
 
 ### Edit exclusivity
 
@@ -1286,7 +1286,7 @@ fn fill_then_read(edit packet: Buffer<u8>) {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** Different named fields do not conflict within a function. The same field, array elements, and `self` with one of its fields still conflict. A method call still borrows what its signature says.
+**Decided, not implemented (ADR 0021).** Different named fields do not conflict within a function. The same field, array elements, and `self` with one of its fields still conflict. A method call still borrows what its signature says.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1314,7 +1314,7 @@ fn run() throws(IoError) {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A function that writes to a `File` it owns and lets it go on a successful path without `close()` is an error. Read-only use, early exits by `?` or `throw`, and a file that is returned, passed on or stored are not reported. `_ = file.close()` ignores the failure on purpose.
+**Decided, not implemented (ADR 0021).** A function that writes to a `File` it owns and lets it go on a successful path without `close()` is an error. Read-only use, early exits by `?` or `throw`, and a file that is returned, passed on or stored are not reported. `_ = file.close()` ignores the failure on purpose.
 
 ### Take arguments of failing calls
 
@@ -1363,11 +1363,11 @@ fn run() throws(IoError) {
 
 If the second `open` fails, `first` is cleaned up before the error is returned. If `second.close()?` fails, `first` is cleaned up and `second` is not, because `close` consumed it.
 
-**Decided, not implemented (ADR 0019).** A struct with a `drop` block runs it before its fields are cleaned. See [the drop block](#the-drop-block).
+**Decided, not implemented (ADR 0021).** A struct with a `drop` block runs it before its fields are cleaned. See [the drop block](#the-drop-block).
 
 ### The drop block
 
-**Decided, not implemented (ADR 0019).** A `drop { }` block in a struct is its cleanup hook, as [designed](resource-management-and-destructors.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. `drop` always runs, exactly once for every value: a `take fn close()` that releases the resource itself marks it released, for example by zeroing the handle, and `drop` checks that. No word switches `drop` off.
+**Decided, not implemented (ADR 0021).** A `drop { }` block in a struct is its cleanup hook, as [designed](resource-management-and-destructors.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. `drop` always runs, exactly once for every value: a `take fn close()` that releases the resource itself marks it released, for example by zeroing the handle, and `drop` checks that. No word switches `drop` off.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1414,7 +1414,7 @@ fn split(take pair: Pair) -> Buffer<u8> {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A single field may be moved out of a struct the function owns. The field is unusable, and the struct cannot be used as a whole, until the field is assigned again, which needs a `var`. Other fields stay usable. Borrowed structs, array and buffer elements and types with `drop` do not allow it. A field moved on one continuing branch is moved after the merge.
+**Decided, not implemented (ADR 0021).** A single field may be moved out of a struct the function owns. The field is unusable, and the struct cannot be used as a whole, until the field is assigned again, which needs a `var`. Other fields stay usable. Borrowed structs, array and buffer elements and types with `drop` do not allow it. A field moved on one continuing branch is moved after the merge.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1464,7 +1464,7 @@ fn demo(input: View<u8>, edit packet: Buffer<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A `ViewMut<T>` can be lent as a `View<T>`. The `ViewMut` cannot be written while that read-only window, or anything from it, is in use.
+**Decided, not implemented (ADR 0021).** A `ViewMut<T>` can be lent as a `View<T>`. The `ViewMut` cannot be written while that read-only window, or anything from it, is in use.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1475,7 +1475,7 @@ fn show(edit out: ViewMut<u8>) {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A `take` parameter of a view type is cut.
+**Decided, not implemented (ADR 0021).** A `take` parameter of a view type is cut.
 
 ### Forming a ViewMut
 
@@ -1636,7 +1636,7 @@ fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
 
 If `payload` fails, `?` returns before the `clear`. The caller keeps `packet` in both cases.
 
-**Decided, not implemented (ADR 0019).** A view of one named field no longer blocks an `edit` of another named field of the same owner. The same field, array elements, and `self` with one of its fields still conflict.
+**Decided, not implemented (ADR 0021).** A view of one named field no longer blocks an `edit` of another named field of the same owner. The same field, array elements, and `self` with one of its fields still conflict.
 
 ### A view must not outlive its owner
 
@@ -1701,7 +1701,7 @@ fn temp_assigned(take b: Buffer<u8>) -> usize {
 
 For a result that is an `Option` or a `Result`, see [views through results, options and match](#views-through-results-options-and-match).
 
-**Decided, not implemented (ADR 0019).** An origin is inferred only from parameters that visibly hold data: views, arrays, `Buffer`, `String` and the receiver. Borrowing from any other struct parameter needs `from`, so a private field cannot change what a signature means.
+**Decided, not implemented (ADR 0021).** An origin is inferred only from parameters that visibly hold data: views, arrays, `Buffer`, `String` and the receiver. Borrowing from any other struct parameter needs `from`, so a private field cannot change what a signature means.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1918,7 +1918,7 @@ fn temp(n: u8) -> View<u8> {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** Named constant arrays are static data, so a view of one can be returned like a view of a literal.
+**Decided, not implemented (ADR 0021).** Named constant arrays are static data, so a view of one can be returned like a view of a literal.
 
 ### Views through results, options and match
 
@@ -1949,7 +1949,7 @@ fn size_or_zero(edit packet: Buffer<u8>) -> usize {
 
 ### Views stored in structs
 
-**Decided, not implemented (ADR 0019).** Structs that hold views but stay local are cut, so this extension and [view holders stay local](#view-holders-stay-local) go away. Returnable view structs need their own design.
+**Decided, not implemented (ADR 0021).** Structs that hold views but stay local are cut, so this extension and [view holders stay local](#view-holders-stay-local) go away. Returnable view structs need their own design.
 
 **Prototype.** `Nex.md` leaves arbitrary stored borrows outside the first safe subset. This section is an **extension beyond `Nex.md`**: the narrowest form of a stored view that a checker could verify, kept as a hypothesis to test. A type *contains a view* when it is a view type (`View<T>`, `ViewMut<T>` or `str`), a view holder, or an `Option`, a `Result` or a fixed array whose type argument or element type contains a view. A struct is a *view holder* when the type of any of its fields contains a view, directly or through `Option`, `Result`, an array or another view holder, to any depth. The field may be a view type, as in `head: View<u8>`, or wrap one, as in `first: Option<View<u8>>` or `found: Result<View<u8>, E>`. Wrapping a view does not exempt the struct. The holder rules apply to it whether or not it is `pub`. A view holder may exist only as a local binding that a struct literal creates in the same function. Its fields may be read, and it is dropped at the end of its scope. It keeps the origin of every view in it borrowed until the last use of the holder or of a view read from it. A `pub` struct that has a field whose type contains a view is rejected (NX0208), reported at the field. A field that reaches a view only through an array or through another view holder is rejected at that field by the element and nested-holder rules of [view holders stay local](#view-holders-stay-local). The `E` of a `Result` field holds no view (see [error types hold no views](#error-types-hold-no-views)). Every other place a holder or a stored view can appear is covered by [view holders stay local](#view-holders-stay-local).
 
@@ -2175,7 +2175,7 @@ fn falls_off(input: View<u8>) -> u8 throws(DecodeError) {
 }                                       // rejected (NX0504): a path reaches this } with no value
 ```
 
-**Decided, not implemented (ADR 0019).** The explicit `-> Result<T, E>` row of the table above goes away, and `?` no longer accepts a function that declares one. A `Result` value in a binding or field is used as before.
+**Decided, not implemented (ADR 0021).** The explicit `-> Result<T, E>` row of the table above goes away, and `?` no longer accepts a function that declares one. A `Result` value in a binding or field is used as before.
 
 ### Discarded results
 
@@ -2259,7 +2259,7 @@ fn keep(input: View<u8>, take packet: Buffer<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** `catch` next to an operator needs parentheses.
+**Decided, not implemented (ADR 0021).** `catch` next to an operator needs parentheses.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2358,7 +2358,7 @@ fn main() {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A field default is a constant expression and cannot call a function, so building a struct does no hidden work.
+**Decided, not implemented (ADR 0021).** A field default is a constant expression and cannot call a function, so building a struct does no hidden work.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2461,7 +2461,7 @@ fn display_code(take result: Lookup) -> u8 {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** Only `_` catches everything. A bare name as a whole arm is an error, an arm that can never run is an error, and a binding inside a case may not be spelled like a case of that payload's enum.
+**Decided, not implemented (ADR 0021).** Only `_` catches everything. A bare name as a whole arm is an error, an arm that can never run is an error, and a binding inside a case may not be spelled like a case of that payload's enum.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2502,7 +2502,7 @@ fn wrong_count(take result: Lookup) -> u8 {
 
 ### Match binding modes
 
-**Decided, not implemented (ADR 0019).** `match x` lends each payload, `match edit x` lends it for changes, and `match take x` moves it out and consumes `x`. A temporary scrutinee gives the values themselves. `Copy` payloads are copied.
+**Decided, not implemented (ADR 0021).** `match x` lends each payload, `match edit x` lends it for changes, and `match take x` moves it out and consumes `x`. A temporary scrutinee gives the values themselves. `Copy` payloads are copied.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2541,7 +2541,7 @@ fn widen(input: View<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** `T(x)` stays lossless. `T.checked(x)` returns `Option<T>`, `T.truncating(x)` keeps the low bits and `F.nearest(x)` rounds an integer to the float type `F`. Integers gain `checked_`, `wrapping_` and `saturating_` methods; there is no `overflowing_`. Floats convert to integers by name: `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN, and `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows an `f64`.
+**Decided, not implemented (ADR 0021).** `T(x)` stays lossless. `T.checked(x)` returns `Option<T>`, `T.truncating(x)` keeps the low bits and `F.nearest(x)` rounds an integer to the float type `F`. Integers gain `checked_`, `wrapping_` and `saturating_` methods; there is no `overflowing_`. Floats convert to integers by name: `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN, and `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows an `f64`.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2598,7 +2598,7 @@ fn no_context() -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A literal with nothing else to type it is an `i64`, and a float literal an `f64`, so `let x = 5` is accepted. The type never depends on the size of the value.
+**Decided, not implemented (ADR 0021).** A literal with nothing else to type it is an `i64`, and a float literal an `f64`, so `let x = 5` is accepted. The type never depends on the size of the value.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2640,7 +2640,7 @@ const too_big: u8 = 200 + 100           // rejected (NX0702): the const initiali
 const from_call = read_size()           // rejected (NX0701): a const initializer must be a compile-time expression
 ```
 
-**Decided, not implemented (ADR 0019).** Where literals and constants alone show that an operation must overflow, divide by zero or index out of bounds, it is rejected, in `let` as in `const`. A `let` initialized by a constant expression counts as that value for this check only. `var`, parameters and function results never count. A field default must be a constant expression.
+**Decided, not implemented (ADR 0021).** Where literals and constants alone show that an operation must overflow, divide by zero or index out of bounds, it is rejected, in `let` as in `const`. A `let` initialized by a constant expression counts as that value for this check only. `var`, parameters and function results never count. A field default must be a constant expression.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2670,7 +2670,7 @@ fn too_large() -> f32 {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A `let` or `var` with a float literal and no annotation is an `f64`.
+**Decided, not implemented (ADR 0021).** A `let` or `var` with a float literal and no annotation is an `f64`.
 
 ### Bounds-checked indexing and get
 
@@ -2716,7 +2716,7 @@ fn range() -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A constant failure also covers indexing, so `bytes[1 + 1]` on a `[u8; 2]` is rejected. `let p = items[i]` borrows an element that is not `Copy`, and `let edit p = items[i]` borrows it for changes. The container cannot change while the borrow is in use. A `Copy` element is still copied by a plain `let`. Returning a borrowed element is not covered.
+**Decided, not implemented (ADR 0021).** A constant failure also covers indexing, so `bytes[1 + 1]` on a `[u8; 2]` is rejected. `let p = items[i]` borrows an element that is not `Copy`, and `let edit p = items[i]` borrows it for changes. The container cannot change while the borrow is in use. A `Copy` element is still copied by a plain `let`. Returning a borrowed element is not covered.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2751,7 +2751,7 @@ fn narrow(input: View<u8>, n: u8) {
 
 ### Loop forms
 
-**Decided, not implemented (ADR 0019).** `for` is the only loop, in four forms, with `break` and `continue`. There is no `while` or `loop`, no labelled `break` and no `break` with a value. The forms are not yet checked against the grammar.
+**Decided, not implemented (ADR 0021).** `for` is the only loop, in four forms, with `break` and `continue`. There is no `while` or `loop`, no labelled `break` and no `break` with a value. The forms are not yet checked against the grammar.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2767,7 +2767,7 @@ for {
 
 ### Array repeat
 
-**Decided, not implemented (ADR 0019).** `[value; count]` repeats a `Copy` value that is evaluated once. The count is known while compiling, and very large arrays are rejected. Number suffixes are not added.
+**Decided, not implemented (ADR 0021).** `[value; count]` repeats a `Copy` value that is evaluated once. The count is known while compiling, and very large arrays are rejected. Number suffixes are not added.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2788,7 +2788,7 @@ let scratch: [u8; 4096] = [0; 4096]
 
 **Declaring them.** `Ordered` and `Copy` cannot be declared for a type: `struct Version: Ordered`, `enum E: Copy` and `impl Ordered for Version` are rejected (NX0604), at the constraint name. That holds until `Ordered` has a compare method and `@derive(Copy)` exists. `Ordered` gives `<`, `<=`, `>` and `>=`, and not `==` or `!=`. Comparing two `f32` values with `<` in non-generic code is allowed.
 
-**Decided, not implemented (ADR 0019).** `Copy`, `Ordered` and [`Discard`](#results-through-type-parameters) cannot be redeclared: a declaration with one of these names is an error. Today a user `interface Ordered` or `interface Copy` replaces the built-in name in its module, with no diagnostic.
+**Decided, not implemented (ADR 0021).** `Copy`, `Ordered` and [`Discard`](#results-through-type-parameters) cannot be redeclared: a declaration with one of these names is an error. Today a user `interface Ordered` or `interface Copy` replaces the built-in name in its module, with no diagnostic.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2896,7 +2896,7 @@ fn boxed(b: Box<View<u8>>) { }          // rejected (NX0602): Box is a user-decl
 
 ### Self and ordered user types
 
-**Decided, not implemented (ADR 0019).** An interface may name `Self`. A user type can be `Ordered`, by `@derive(Ordered)`, which compares fields in order, or by a written `compare(other)` that returns `Order`. `<`, `<=`, `>` and `>=` then work on it, also in generic code. `f32` and `f64` stay unordered.
+**Decided, not implemented (ADR 0021).** An interface may name `Self`. A user type can be `Ordered`, by `@derive(Ordered)`, which compares fields in order, or by a written `compare(other)` that returns `Order`. `<`, `<=`, `>` and `>=` then work on it, also in generic code. `f32` and `f64` stay unordered.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2908,7 +2908,7 @@ interface Comparable {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** An `impl` for one exact generic instance is cut, so the bullet above on impls for a type with arguments goes away. Whether a generic call type-checks does not depend on the order of its arguments, which closes the order gap above.
+**Decided, not implemented (ADR 0021).** An `impl` for one exact generic instance is cut, so the bullet above on impls for a type with arguments goes away. Whether a generic call type-checks does not depend on the order of its arguments, which closes the order gap above.
 
 ### Conformance
 
@@ -2943,7 +2943,7 @@ struct Log { n: u32 }
 impl Closable for Log { }               // rejected (NX0603): Log has no close
 ```
 
-**Decided, not implemented (ADR 0019).** A struct may declare several interfaces, as in `struct S: A + B`. `impl I for S` is only for a type that is declared elsewhere. `@derive(Key)` replaces separate `Eq` and `Hash` for map keys.
+**Decided, not implemented (ADR 0021).** A struct may declare several interfaces, as in `struct S: A + B`. `impl I for S` is only for a type that is declared elsewhere. `@derive(Key)` replaces separate `Eq` and `Hash` for map keys.
 
 ### Results through type parameters
 
@@ -2972,7 +2972,7 @@ fn example(take file: File) {
 - A call through a constraint to a generic method cannot take a `Result` as a type argument (NX0501), because the implementation is not known. That report has no related location, and it is not made where the signature already refuses the use (NX0601 or NX0602).
 - Known gaps: a body that finishes a value through an interface that an `impl` gave a `Result` (`x.finish()`) is still NX0501. The message "does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call.
 
-**Decided, not implemented (ADR 0019).** A generic that throws a value away declares `T: Discard`, which means that the argument is not a `Result`. Without it, dropping a `T` is an error in the body, so a caller is checked from the signature alone. This replaces the conditions that the bullets above solve over the call graph.
+**Decided, not implemented (ADR 0021).** A generic that throws a value away declares `T: Discard`, which means that the argument is not a `Result`. Without it, dropping a `T` is an error in the body, so a caller is checked from the signature alone. This replaces the conditions that the bullets above solve over the call graph.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -3067,7 +3067,7 @@ fn main() {
 
 ## Unsafe code and the C boundary
 
-**Decided, not implemented (ADR 0019).** An `@export(C)` function may take `View<T>` and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. A trap inside a C host [ends the process](#traps-and-runtime-failure). C callbacks have a function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` is passed without a marker, extra data goes through `PtrMut<u8>`, `Option<CFn(..)>` is the nullable form, and calling a received `CFn` needs `unsafe`. The checks on views built from C input are open and need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
+**Decided, not implemented (ADR 0021).** An `@export(C)` function may take `View<T>` and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. A trap inside a C host [ends the process](#traps-and-runtime-failure). C callbacks have a function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` is passed without a marker, extra data goes through `PtrMut<u8>`, `Option<CFn(..)>` is the nullable form, and calling a received `CFn` needs `unsafe`. The checks on views built from C input are open and need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -3118,7 +3118,7 @@ fn at_fixed() -> u8 {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** A trap ends the process, inside a C host too, after a hook that the host may set for logging. Nothing unwinds across the C boundary.
+**Decided, not implemented (ADR 0021).** A trap ends the process, inside a C host too, after a hook that the host may set for logging. Nothing unwinds across the C boundary.
 
 ## Grammar
 
@@ -3226,7 +3226,7 @@ let fn = 3              // rejected (NX0102): keyword
 let async = 4           // rejected (NX0102): reserved for later
 ```
 
-**Decided, not implemented (ADR 0019).** `break` and `continue` become reserved. `unsafe` gets a meaning, and `drop` and `Self` are needed by [the drop block](#the-drop-block) and [ordered types](#self-and-ordered-user-types).
+**Decided, not implemented (ADR 0021).** `break` and `continue` become reserved. `unsafe` gets a meaning, and `drop` and `Self` are needed by [the drop block](#the-drop-block) and [ordered types](#self-and-ordered-user-types).
 
 #### Literals
 
@@ -3272,7 +3272,7 @@ let y = .5              // rejected (NX0102): . then 5
 'a'                     // rejected (NX0101): character literals are not in the grammar
 ```
 
-**Decided, not implemented (ADR 0019).** Raw strings are added. `r"..."` is a one-line string with no escapes. `"""` opens a raw multiline string:
+**Decided, not implemented (ADR 0021).** Raw strings are added. `r"..."` is a one-line string with no escapes. `"""` opens a raw multiline string:
 
 - The text starts on the line after the opening `"""`.
 - The closing `"""` sits on its own line.
@@ -3468,7 +3468,7 @@ test "a" { } test "b" { }         // error: one item per line
 comptime assert(true, "ok")       // rejected (NX0102): the message form is a Draft cut, so the , cannot continue the parse
 ```
 
-**Decided, not implemented (ADR 0019).** `comptime_assert` takes an optional `STRING_LIT` message after a `,`. A run-time `assert` takes the same optional message as its second argument. See [compile-time assertions](#compile-time-assertions).
+**Decided, not implemented (ADR 0021).** `comptime_assert` takes an optional `STRING_LIT` message after a `,`. A run-time `assert` takes the same optional message as its second argument. See [compile-time assertions](#compile-time-assertions).
 
 #### Structs, enums, interfaces and implementations
 
@@ -3542,7 +3542,7 @@ edit fn reset() { }              // error at module level: receiver modifiers ne
 interface I { fn f() { } }       // error: an interface member has no body
 ```
 
-**Decided, not implemented (ADR 0019).** A struct may hold one `drop { }` block, and an interface signature may name `Self`.
+**Decided, not implemented (ADR 0021).** A struct may hold one `drop { }` block, and an interface signature may name `Self`.
 
 #### Functions and methods
 
@@ -3661,7 +3661,7 @@ Option<View<u8>,
 (u8, u8)                         // error: tuples are not in the first grammar
 ```
 
-**Decided, not implemented (ADR 0019).** `read` leaves `access_mode` and `receiver_mode`, the `=>` form leaves `fn_body`, `conformance` takes several interfaces (`: A + B`), and `CFn(A, B) -> R` is a new type form.
+**Decided, not implemented (ADR 0021).** `read` leaves `access_mode` and `receiver_mode`, the `=>` form leaves `fn_body`, `conformance` takes several interfaces (`: A + B`), and `CFn(A, B) -> R` is a new type form.
 
 #### Statements
 
@@ -3742,7 +3742,7 @@ count                            // rejected (NX0103): a name is not a call
 input.len                        // rejected (NX0103): a member read is not a call
 ```
 
-**Decided, not implemented (ADR 0019).** `for` takes the [four loop forms](#loop-forms), `break` and `continue` are statements, `let edit` borrows an element and `match` may be followed by `edit` or `take`.
+**Decided, not implemented (ADR 0021).** `for` takes the [four loop forms](#loop-forms), `break` and `continue` are statements, `let edit` borrows an element and `match` may be followed by `edit` or `take`.
 
 #### Expressions
 
@@ -3821,7 +3821,7 @@ x[1..2..3]                       // error: one .. per subscript
 x catch { fallback() } + 1        // error: catch sits above +, so its result is not an operand of +. Write (x catch { fallback() }) + 1
 ```
 
-**Decided, not implemented (ADR 0019).** A call argument may start with `edit`. `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](operator-reference.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
+**Decided, not implemented (ADR 0021).** A call argument may start with `edit`. `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](operator-reference.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
 
 #### Patterns
 
@@ -3850,7 +3850,7 @@ _
 [first, ..rest]                  // error: the catalogue spells this list pattern (Prototype), and the first grammar leaves it out
 ```
 
-**Decided, not implemented (ADR 0019).** A bare name is not a whole arm pattern. It stays a binding inside a case, unless it is spelled like a case of that payload's enum. `match` also accepts literal patterns.
+**Decided, not implemented (ADR 0021).** A bare name is not a whole arm pattern. It stays a binding inside a case, unless it is spelled like a case of that payload's enum. `match` also accepts literal patterns.
 
 #### Attributes
 
@@ -3879,7 +3879,7 @@ repr(C)                          // error: missing @
 struct Header { length: u8 }
 ```
 
-**Decided, not implemented (ADR 0019).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat.
+**Decided, not implemented (ADR 0021).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat.
 
 | Attribute | Goes on |
 |---|---|
@@ -3907,11 +3907,11 @@ struct Header { length: u8 }
 - Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe`, `comptime for` and `comptime fn`. These are Later and have no production. `async`, `dyn`, reflection (`meta`) and `unsafe` have reserved words. Closures and lazy iterators need no new word, and `comptime for` and `comptime fn` use the keyword `comptime`. `comptime if` is Prototype in the catalogue, and the first grammar leaves it out because the first slices need only `comptime assert`.
 - Named call arguments, declared `init`, default parameters and the `struct Point(x: f32, y: f32)` shorthand.
 
-**Decided, not implemented (ADR 0019).** Optional parameters with constant defaults are added and are passed by name (ruling 46). `init` and the shorthand stay out.
+**Decided, not implemented (ADR 0021).** Optional parameters with constant defaults are added and are passed by name (ruling 46). `init` and the shorthand stay out.
 - Loops other than `for` over a range, and bitwise or shift operators.
 - String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
 
-**Decided, not implemented (ADR 0019).** Loops over items and conditions, `break`, `continue`, `unsafe` and the bitwise and shift operators leave this list. So do raw multiline strings. The `r"..."` form, the [assertion message](#compile-time-assertions) and literal patterns are added. Named arguments, declared `init`, the struct shorthand, `=>` bodies, computed properties and `comptime fn` are cut rather than delayed, as are extension methods, uniform calls, `...values`, `option.take()` and looping over an `Option`. `len` stays a field-like read. The delayed features wait, and closures are the first to design once borrowing works.
+**Decided, not implemented (ADR 0021).** Loops over items and conditions, `break`, `continue`, `unsafe` and the bitwise and shift operators leave this list. So do raw multiline strings. The `r"..."` form, the [assertion message](#compile-time-assertions) and literal patterns are added. Named arguments, declared `init`, the struct shorthand, `=>` bodies, computed properties and `comptime fn` are cut rather than delayed, as are extension methods, uniform calls, `...values`, `option.take()` and looping over an `Option`. `len` stays a field-like read. The delayed features wait, and closures are the first to design once borrowing works.
 
 ### Lexical and syntax errors
 
@@ -4001,7 +4001,7 @@ No production is left-recursive. The binary levels are loops, `lower { op lower 
 - **Cases.** `.some`, `.none`, `.ok` and `.err`, where the expected type is known.
 - **`expect`.** Inside a `test` block only. The test runner supplies it.
 
-**Decided, not implemented (ADR 0019).** `Discard` joins `Copy` and `Ordered` as a constraint, none of the three can be redeclared, and `assert` takes an optional message.
+**Decided, not implemented (ADR 0021).** `Discard` joins `Copy` and `Ordered` as a constraint, none of the three can be redeclared, and `assert` takes an optional message.
 
 `File` and `IoError` are not in the prelude. A program writes `import std.fs.{File, IoError}` first, as the [main function](#the-main-function) example does. The other files of the program are modules and need an import too. `std` is the standard library, which every program can import. `Buffer` and `AllocError` belong to the `alloc` layer and are visible to a hosted program. `print` belongs to `std` and is in the prelude because the reference examples call it with no import. No other name is available. In particular `Box`, `HashMap`, `Rc` and any formatting function are outside the corpus. `DecodeError` and `payload`, which the examples use, are not library names. Each program that uses them declares them, as the [typed errors](#typed-errors) section does.
 
