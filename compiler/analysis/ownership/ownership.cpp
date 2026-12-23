@@ -66,10 +66,11 @@ constexpr std::size_t kMovesPastLimit = 256;
 // The findings of every checker on one graph, in source order, one for each access that more than
 // one of them refuses: a use that is refused for itself (NX0210, NX0211, NX0208), then what is not
 // mutable (NX0207), then an edit or a move under a live view (NX0201), then a move of what is lent
-// (NX0203), then a use of what was moved, then a view that outlives its owner (NX0202), then a read
-// under a live ViewMut (NX0209), then any other access to what is lent (NX0204). An NX0202 is
-// dropped too where the value that is handed over has a use of the same owner after its move. The
-// limit counts what is left, and a live view is explained only for what it keeps.
+// (NX0203), then a use of what was moved, then a view that outlives its owner (NX0202), then a
+// returned view of another origin (NX0205), then a read under a live ViewMut (NX0209), then any
+// other access to what is lent (NX0204). An NX0202 is dropped too where the value that is handed
+// over has a use of the same owner after its move. The limit counts what is left, and a live view
+// is explained only for what it keeps.
 [[nodiscard]] detail::Findings findings_of(const flow::Graph& graph,
                                            const names::Resolution& resolution,
                                            const Analysis& analysis, detail::ViewTypes views,
@@ -125,6 +126,7 @@ constexpr std::size_t kMovesPastLimit = 256;
 struct Checked {
     std::vector<Diagnostic> diagnostics;
     std::size_t disjoint_fields{};
+    std::size_t several_origins{};
 };
 
 [[nodiscard]] std::expected<Checked, std::string>
@@ -137,6 +139,7 @@ check_graphs(const SourceMap& map, const names::Package& package,
                                   : max_diagnostics;
     std::vector<Diagnostic> diagnostics;
     std::size_t disjoint_fields = 0;
+    std::size_t several_origins = 0;
     std::size_t left_out = 0;
     std::optional<Span> first_left_out;
     std::optional<std::string> fault;
@@ -158,7 +161,9 @@ check_graphs(const SourceMap& map, const names::Package& package,
                                    .primary = violation.at,
                                    .related = std::move(violation.related),
                                    .help = std::nullopt});
-            disjoint_fields += violation.conservative ? 1U : 0U;
+            std::size_t& cause = violation.code == analysis::detail::kOtherOrigin ? several_origins
+                                                                                  : disjoint_fields;
+            cause += violation.conservative ? 1U : 0U;
         }
         left_out += found.left_out;
         if (!first_left_out) {
@@ -171,7 +176,9 @@ check_graphs(const SourceMap& map, const names::Package& package,
     if (first_left_out) {
         diagnostics.push_back(analysis::detail::not_reported_note(left_out, *first_left_out));
     }
-    return Checked{.diagnostics = std::move(diagnostics), .disjoint_fields = disjoint_fields};
+    return Checked{.diagnostics = std::move(diagnostics),
+                   .disjoint_fields = disjoint_fields,
+                   .several_origins = several_origins};
 }
 
 }  // namespace
@@ -192,7 +199,7 @@ std::expected<Rejections, std::string> count_rejections(const SourceMap& map,
         .transform([](Checked checked) {
             return Rejections{.diagnostics = std::move(checked.diagnostics),
                               .disjoint_fields = checked.disjoint_fields,
-                              .several_origins = 0};
+                              .several_origins = checked.several_origins};
         });
 }
 

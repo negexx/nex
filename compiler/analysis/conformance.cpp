@@ -245,6 +245,22 @@ struct Lookup {
     return true;
 }
 
+// What a returned view of the method is borrowed from. A built-in method that gives a view gives
+// one of its receiver.
+[[nodiscard]] std::optional<Origin> origin_of(Context& context, const Method& method) {
+    if (!method.symbol) {
+        if (!view_bearing(context, method.types.result)) {
+            return std::nullopt;
+        }
+        return Origin{.parameter = 0, .self = true};
+    }
+    const auto found = context.result.origins.find(*method.symbol);
+    if (found == context.result.origins.end()) {
+        return std::nullopt;
+    }
+    return found->second;
+}
+
 // Why the method does not stand for the interface method, or nullopt where it does. Parameter names
 // and attributes do not matter.
 [[nodiscard]] std::optional<std::string> differs(Context& context, const Method& wanted,
@@ -281,6 +297,11 @@ struct Lookup {
         if (x.copy != y.copy || x.ordered != y.ordered || x.interfaces != y.interfaces) {
             return std::string{"its generic parameters differ in their constraints"};
         }
+    }
+    // A method that borrows from nothing returns static data only, which every origin allows.
+    if (const auto origin = origin_of(context, given);
+        origin && origin != origin_of(context, wanted)) {
+        return std::string{"its origin differs"};
     }
     return std::nullopt;
 }
@@ -500,7 +521,10 @@ std::optional<Target> implementation(Context& context, TypeRef type, SymbolId in
 bool same_signature(Context& context, SymbolId first, SymbolId second) {
     const std::optional<Method> a = wanted_method(context, first);
     const std::optional<Method> b = wanted_method(context, second);
-    return !a || !b || !differs(context, *a, *b).has_value();
+    // Neither interface method stands for the other, so their origins must be equal.
+    return !a || !b ||
+           (!differs(context, *a, *b).has_value() &&
+            origin_of(context, *a) == origin_of(context, *b));
 }
 
 void check_conformances(Context& context) {

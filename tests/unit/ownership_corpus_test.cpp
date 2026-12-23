@@ -1,6 +1,7 @@
 // The counter of conservative rejections: the errors that only the whole-owner rule causes, as the
-// loan and the access are of different fields (reference, Whole-owner conflicts; ADR 0017). Over
-// the corpus, and over source texts. Each expected count is worked out by hand.
+// loan and the access are of different fields (reference, Whole-owner conflicts), and those that
+// only the rule of one origin causes (reference, Origin of a returned view; ADR 0017). Over the
+// corpus, and over source texts. Each expected count is worked out by hand.
 #include "accepted_programs.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -68,6 +69,7 @@ struct Counted {
     std::string_view text;
     std::size_t errors{};
     std::size_t disjoint_fields{};
+    std::size_t several_origins{};
 };
 
 void expect_counted(const std::initializer_list<Counted> programs) {
@@ -80,6 +82,7 @@ void expect_counted(const std::initializer_list<Counted> programs) {
         const ownership::Rejections found = counted(typed);
         EXPECT_EQ(found.diagnostics.size(), program.errors) << program.text;
         EXPECT_EQ(found.disjoint_fields, program.disjoint_fields) << program.text;
+        EXPECT_EQ(found.several_origins, program.several_origins) << program.text;
     }
 }
 
@@ -171,8 +174,29 @@ TEST(OwnershipCorpus, EachErrorIsCountedByItself) {
     });
 }
 
+TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
+    expect_counted({
+        {.text = "fn f(a: View<u8>, edit p: Pair) -> View<u8> from a { return p.first[..] }\n",
+         .errors = 1,
+         .several_origins = 1},
+        {.text = "fn f(p: Pair) -> View<u8> { return p.first[..] }\n",
+         .errors = 1,
+         .several_origins = 1},
+        // What outlives its owner is wrong under every rule.
+        {.text = "fn f(a: View<u8>, take p: Pair) -> View<u8> from a { return p.first[..] }\n",
+         .errors = 1,
+         .several_origins = 0},
+        // Each cause by itself.
+        {.text = "fn f(a: View<u8>, edit p: Pair) -> View<u8> from a {\n"
+                 " exchange(p.first, p.second)\n return p.first[..]\n}\n",
+         .errors = 2,
+         .disjoint_fields = 1,
+         .several_origins = 1},
+    });
+}
+
 // A program counts when all its errors are conservative.
-TEST(OwnershipCorpus, TheCorpusHasOneConservativeRejection) {
+TEST(OwnershipCorpus, TheCorpusHasFourConservativeRejections) {
     std::set<std::string> conservative;
     ownership::Rejections total;
     for (const accepted_programs::Program& program : accepted_programs::corpus()) {
@@ -190,9 +214,12 @@ TEST(OwnershipCorpus, TheCorpusHasOneConservativeRejection) {
     std::println("conservative rejections: {} program(s); by cause: disjoint fields {}, more than "
                  "one origin {}",
                  conservative.size(), total.disjoint_fields, total.several_origins);
-    EXPECT_EQ(conservative, std::set<std::string>{"fail/exchange_disjoint_fields.nex"});
+    EXPECT_EQ(conservative, (std::set<std::string>{"fail/exchange_disjoint_fields.nex",
+                                                   "fail/return_binding_with_other_origin.nex",
+                                                   "fail/select_field_returns_scratch.nex",
+                                                   "fail/struct_parameter_not_named.nex"}));
     EXPECT_EQ(total.disjoint_fields, 1U);
-    EXPECT_EQ(total.several_origins, 0U);
+    EXPECT_EQ(total.several_origins, 3U);
 }
 
 }  // namespace

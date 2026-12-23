@@ -78,12 +78,20 @@ struct Evidence {
 struct Handover {
     flow::TempId value;
     std::optional<flow::LocalId> into = std::nullopt;  // the binding
+    bool returned{};                                   // it is the result of the function
 };
 
 // A handover, by its place, and an owner of which its value holds a view and that ends first.
 struct Outlived {
     std::size_t handover{};
     RootId owner;
+};
+
+// A handover, by its place, and the first of the parameters asked about whose data its value has a
+// view of.
+struct Borrowed {
+    std::size_t handover{};
+    flow::LocalId parameter;
 };
 
 // The holders of one graph, which verifies. Made in one walk down the dominator tree, with the
@@ -113,6 +121,12 @@ public:
     // given to keep. A binding does not hold a temporary that is refused there.
     [[nodiscard]] std::vector<Outlived> outlived(std::span<const Handover> handovers) const;
 
+    // The handovers to the result with a view of what one of the parameters lends or views. A view
+    // that is stored through a ViewMut is from then on what that one views, and no other
+    // parameter's. Linear in the holders, whatever the number of the parameters.
+    [[nodiscard]] std::vector<Borrowed> borrowed_from(std::span<const flow::LocalId> parameters,
+                                                      std::span<const Handover> handovers) const;
+
     // For one that live_at gives. Linear in the graph, so only for what is reported.
     [[nodiscard]] Evidence evidence(const Access& access, std::uint32_t holder) const;
 
@@ -134,6 +148,8 @@ private:
     std::vector<Holder> holders_;
     std::vector<std::optional<std::uint32_t>> of_temp_;  // by TempId: its holder
     std::vector<Track> tracks_;                          // by LocalId
+    // By LocalId: the version that a parameter starts with, if it may hold views.
+    std::vector<std::optional<std::uint32_t>> given_;
 };
 
 }  // namespace nex::analysis::ownership::detail

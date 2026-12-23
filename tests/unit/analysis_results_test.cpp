@@ -389,7 +389,7 @@ TEST(AnalysisResults, AReturnedMatchOfTheWrongTypeIsReportedAtTheReturn) {
          // The arms have no one type, which is the mistake of the arm.
          {.function = "fn f(x: C) -> u8 { return match x { .a => 1, .b => false } }",
           .code = "NX0401"},
-         {.function = "fn f(x: C, a: [u8; 2], b: [u8; 3]) -> View<u8> {\n"
+         {.function = "fn f(x: C, a: [u8; 2], b: [u8; 3]) -> View<u8> from a {\n"
                       "return match x { .a => a, .b => b } }",
           .code = ""},
          {.function = "fn f() -> u8 { return [true] }", .code = "NX0504"},
@@ -452,18 +452,19 @@ TEST(AnalysisResults, AFallbackFormsItsView) {
     const std::string_view decls{"enum E { bad }\n"
                                  "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"
                                  "fn take(a: View<u8>) {}\n"};
-    const Typed typed = checked_main(std::format("{}fn f(a: View<u8>, o: [u8; 2]) -> View<u8> {{\n"
-                                                 "let none = pick(a) catch []\n"
-                                                 "let some = pick(a) catch [1]\n"
-                                                 "let owned: View<u8> = pick(a) catch o\n"
-                                                 "take(pick(a) catch o)\n"
-                                                 "return pick(a) catch o\n"
-                                                 "}}\n",
-                                                 decls));
+    const Typed typed =
+        checked_main(std::format("{}fn f(a: View<u8>, o: [u8; 2]) -> View<u8> from o {{\n"
+                                 "let none = pick(a) catch []\n"
+                                 "let some = pick(a) catch [1]\n"
+                                 "let owned: View<u8> = pick(a) catch o\n"
+                                 "take(pick(a) catch o)\n"
+                                 "return pick(o) catch o\n"
+                                 "}}\n",
+                                 decls));
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
     EXPECT_EQ(converted(typed),
               (std::vector<std::string>{"[]: View<u8>", "[1]: View<u8>", "o: View<u8>",
-                                        "o: View<u8>", "o: View<u8>"}));
+                                        "o: View<u8>", "o: View<u8>", "o: View<u8>"}));
 }
 
 // An unannotated let or var initializer is a site of a view like an annotated one, and a match arm

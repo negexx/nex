@@ -37,7 +37,7 @@ The [move checker](0018-move-checking.md) follows values, not what is borrowed o
 - Stores through a `ViewMut` on many branches make V and B grow together, so the time is quadratic in the number of branches.
 - The counter runs the holders once more for each distinct field path that is refused, so it is quadratic in the number of those. The compiler's check does not pay for this.
 - The kept reports are explained one at a time, so an unlimited run of a program with many loan errors takes time that grows with errors times graph size.
-- The counter counts too few: views of two fields that are united keep only the path that both are part of. Its second cause, a view with more than one origin, is always 0 until call results carry loans.
+- The counter counts too few: views of two fields that are united keep only the path that both are part of. Its second cause, a view with more than one origin, is always 0 until call results carry loans. [ADR 0023](0023-call-loans.md) records that it counts since NX0205 is checked.
 - A program whose only error needs the loan of a call result is accepted. Three corpus cases wait for part 3.
 - Part 3 must also cover a call that stores an argument, as `put(w, p[..])` where the body does `w[0] = v`: today the caller's `w` gets no loan of `p`.
 - A view that is refused at a store as too short can still give a second report where it was taken through a local `ViewMut`: the root of that binding is kept.

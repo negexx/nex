@@ -25,11 +25,12 @@ struct Violation {
     std::vector<RelatedLocation> related;
     // The edit, move or read itself, where that is reported at the operand around it.
     std::optional<Span> access = std::nullopt;
-    // Whether only the rule that a loan is of the whole owner refuses it: the loan and the access
-    // split at different fields.
+    // Whether only the rule that a loan is of the whole owner refuses it, as the loan and the
+    // access split at different fields, or, for an NX0205, only the rule that a result has one
+    // origin.
     bool conservative{};
-    // Which conflict with a live view it is, or of an NX0202 which view that outlives its owner, by
-    // its place among them, until it is explained.
+    // Which conflict with a live view it is, or of an NX0202 or an NX0205 which returned or late
+    // view, by its place among them, until it is explained.
     std::optional<std::size_t> live_view = std::nullopt;
 };
 

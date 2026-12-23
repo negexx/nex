@@ -16,6 +16,8 @@ inline constexpr DiagnosticCode kOutlivedOwner = DiagnosticCode::code<202>();
 inline constexpr DiagnosticCode kUseAfterMove = DiagnosticCode::code<203>();
 // An edit of what the same statement lends, or two arguments of one root with an edit among them.
 inline constexpr DiagnosticCode kConflictingAccess = DiagnosticCode::code<204>();
+// A returned view of a parameter or a receiver that is not the origin of the result.
+inline constexpr DiagnosticCode kOtherOrigin = DiagnosticCode::code<205>();
 // A ViewMut result whose origin cannot be edited, an edit of a place that is not mutable, and a
 // view where none may be, or a parameter that is a view in a mode that it cannot have.
 inline constexpr DiagnosticCode kReturnedOrigin = DiagnosticCode::code<206>();

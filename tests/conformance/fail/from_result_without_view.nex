@@ -1,0 +1,7 @@
+//! expect: NX0206 line 5
+//! covers: rule.origin-from-needs-view
+// Reference: The from clause names one eligible parameter (a usize result borrows nothing).
+
+fn size(input: View<u8>) -> usize from input {
+    return input.len
+}

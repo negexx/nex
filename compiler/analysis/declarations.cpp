@@ -575,6 +575,16 @@ public:
         return held_.contains(Parameter{declaration, index});
     }
 
+    // Those that are held, by the symbols of the declarations that were given.
+    [[nodiscard]] std::set<std::pair<SymbolId, std::size_t>>
+    by_symbol(std::span<const Nominal> nominals) const {
+        std::set<std::pair<SymbolId, std::size_t>> found;
+        for (const auto& [declaration, index] : held_) {
+            found.emplace(nominals[declaration].symbol, index);
+        }
+        return found;
+    }
+
 private:
     // A declaration and the position of one of its generic parameters.
     using Parameter = std::pair<std::uint32_t, std::size_t>;
@@ -802,6 +812,10 @@ void report_containment(Context& context, const HeldParameters& held_parameters,
     }
 }
 
+[[nodiscard]] constexpr bool is_view(TypeKind kind) noexcept {
+    return kind == TypeKind::view || kind == TypeKind::view_mut || kind == TypeKind::str;
+}
+
 // Which nodes hold what is sought: the ones that are it, and all that lead to one of them.
 [[nodiscard]] std::vector<bool>
 spread_to_holders(std::span<const std::vector<std::uint32_t>> holders,
@@ -829,14 +843,13 @@ spread_to_holders(std::span<const std::vector<std::uint32_t>> holders,
     return holds;
 }
 
-// The structs and enums that hold borrowable storage in a field or a payload, or a type that holds
-// it or names a struct or enum that does. The nodes of the graph are the declarations, numbered as
-// held_parameters numbers them, and the types that they hold, and a node holds what the nodes that
-// it leads to hold, so a type is looked at once however many declarations hold it. Of a struct or
-// enum, only the type arguments that it holds by value are looked at.
-std::set<SymbolId> borrowable_holders_of(const Context& context,
-                                         const HeldParameters& held_parameters,
-                                         std::span<const Nominal> nominals) {
+// The structs and enums that hold a type of a kind that is sought in a field or a payload, or a
+// type that holds one or names a struct or enum that does. The nodes of the graph are the
+// declarations, numbered as held_parameters numbers them, and the types that they hold, and a node
+// holds what the nodes that it leads to hold, so a type is looked at once however many declarations
+// hold it. Of a struct or enum, only the type arguments that it holds by value are looked at.
+std::set<SymbolId> holders_of(const Context& context, const HeldParameters& held_parameters,
+                              std::span<const Nominal> nominals, bool (*sought)(TypeKind)) {
     const TypeTable& types = context.result.types;
     std::map<SymbolId, std::uint32_t> declaration_nodes;
     std::vector<std::vector<std::uint32_t>> holders;  // by node: the nodes that hold it
@@ -868,7 +881,7 @@ std::set<SymbolId> borrowable_holders_of(const Context& context,
         const auto [type, node] = pending.back();
         pending.pop_back();
         const TypeData& data = types.get(type);
-        direct[node] = is_borrowable(data.kind);
+        direct[node] = sought(data.kind);
         const std::optional<std::uint32_t> named =
             data.symbol ? held_parameters.declaration(*data.symbol) : std::nullopt;
         if (named) {
@@ -1030,16 +1043,15 @@ void declare_types(Context& context) {
     });
     const HeldParameters held{context.result.types, nominals};
     report_containment(context, held, nominals);
-    context.declared.borrowable_holders = borrowable_holders_of(context, held, nominals);
+    context.result.storage =
+        StorageHolders{.borrowable = holders_of(context, held, nominals, is_borrowable),
+                       .parameters = held.by_symbol(nominals)};
+    context.declared.view_holders = holders_of(context, held, nominals, is_view);
     // What a written type needs is known now: the conformances are declared, and the types of the
     // declarations are typed. A signature that misses a constraint rejects the signatures.
     check_pending_written(context);
     // After it, so that a view in a type argument is NX0602 and nothing else.
-    const auto held_by_value = [&held](SymbolId type, std::size_t parameter) {
-        const std::optional<std::uint32_t> declaration = held.declaration(type);
-        return declaration && held.holds(*declaration, parameter);
-    };
-    check_view_headers(context, held_by_value);
+    check_view_headers(context);
 }
 
 std::optional<SymbolId> type_owner(const Context& context, TypeRef type) {

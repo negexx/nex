@@ -36,6 +36,7 @@ rule.catch-fallback-type A catch fallback that does not have the success type is
 rule.comptime-assert A comptime assert is checked at compile time, a false condition is rejected
 rule.comptime-assert-message A second argument to comptime assert is a syntax error
 rule.conditions A condition must be bool, no integer truthiness
+rule.conformance-origin A method that implements an interface method borrows its result from the same parameter
 rule.const-compile-time A const initializer must be a compile-time expression
 rule.const-overflow Overflow while evaluating a const initializer is rejected at compile time
 rule.constant-index A constant index past the end of a fixed array is rejected
@@ -92,11 +93,15 @@ rule.nested-move-in-call A nested call in a later argument that moves a root len
 rule.nested-read-call A nested call that only reads the root conflicts with nothing
 rule.nominal-identity Two structs with equal fields are distinct types
 rule.number-runs-into-letter A number directly followed by a letter is a malformed token
+rule.origin-from-eligible from cannot name a take parameter
+rule.origin-from-needs-view from on a result that holds no view is rejected
 rule.origin-from-one-name from names exactly one parameter, so from a, b is a syntax error
 rule.origin-from-self A method result with from self
 rule.origin-mismatch A returned view must have the declared origin
 rule.origin-mixed-declared A returned binding with an origin that is not the declared one, and no local origin, is rejected
 rule.origin-mixed-local A returned binding that may borrow a local is rejected as a local view
+rule.origin-needs-from Two parameters that hold data need from
+rule.origin-struct-needs-from No origin is inferred from a struct parameter, so borrowing from one needs from
 rule.partial-moves Moving a non-Copy field or payload out of its value is rejected
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used

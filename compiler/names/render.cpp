@@ -67,6 +67,7 @@ struct ModuleView {
     std::reference_wrapper<const Package> package;
     std::reference_wrapper<const SourceMap> map;
     ModuleId module;
+    std::reference_wrapper<const OriginOf> origin_of;
 };
 
 [[nodiscard]] const SyntaxTree& tree_of(const ModuleView& view) noexcept {
@@ -202,8 +203,26 @@ void append_generics(std::string& out, const ModuleView& view, GenericListId gen
     out += '>';
 }
 
+// The name after `from`: the origin that the caller of the printer gives for the site, or else the
+// one written.
+[[nodiscard]] std::optional<std::string_view>
+origin_name(const ModuleView& view, const FnSignature& signature, SymbolSite site) {
+    if (!view.origin_of.get()) {
+        return signature.from ? std::optional{text_of(view, signature.from->name)} : std::nullopt;
+    }
+    const std::optional<PrintedOrigin> origin = view.origin_of.get()(view.module, site);
+    if (!origin) {
+        return std::nullopt;
+    }
+    if (origin->self) {
+        return "self";
+    }
+    return text_of(view, tree_of(view).list(signature.params)[origin->parameter].name);
+}
+
 // The rest of a header line after "fn ": name, generics, parameters, result, from and throws.
-void append_signature(std::string& out, const ModuleView& view, const FnSignature& signature) {
+void append_signature(std::string& out, const ModuleView& view, const FnSignature& signature,
+                      SymbolSite site) {
     out += text_of(view, signature.name);
     append_generics(out, view, signature.generics);
     out += '(';
@@ -220,8 +239,8 @@ void append_signature(std::string& out, const ModuleView& view, const FnSignatur
     } else {
         out += "void";
     }
-    if (signature.from) {
-        std::format_to(std::back_inserter(out), " from {}", text_of(view, signature.from->name));
+    if (const auto origin = origin_name(view, signature, site)) {
+        std::format_to(std::back_inserter(out), " from {}", *origin);
     }
     if (signature.throws) {
         out += " throws(";
@@ -238,7 +257,7 @@ void append_method(std::string& out, const ModuleView& view, const MethodDecl& m
     }
     std::format_to(std::back_inserter(out), "{}pub {}fn ", kMemberIndent,
                    receiver_word(method.receiver));
-    append_signature(out, view, function.signature);
+    append_signature(out, view, function.signature, method.fn);
     out += '\n';
 }
 
@@ -312,7 +331,7 @@ void append_interface(std::string& out, const ModuleView& view, const InterfaceD
         const MethodSig& method = syntax.sig(sig).data;
         std::format_to(std::back_inserter(out), "{}{}fn ", kMemberIndent,
                        receiver_word(method.receiver));
-        append_signature(out, view, method.signature);
+        append_signature(out, view, method.signature, sig);
         out += '\n';
     }
 }
@@ -448,12 +467,13 @@ void append_constant(std::string& out, const ModuleView& view, const ConstDecl& 
     out += '\n';
 }
 
-void append_function(std::string& out, const ModuleView& view, const FnDecl& function) {
+void append_function(std::string& out, const ModuleView& view, FnId id) {
+    const FnDecl& function = tree_of(view).fn(id);
     if (!function.pub) {
         return;
     }
     std::format_to(std::back_inserter(out), "{}pub fn ", kItemIndent);
-    append_signature(out, view, function.signature);
+    append_signature(out, view, function.signature, id);
     out += '\n';
 }
 
@@ -468,7 +488,7 @@ void append_item(std::string& out, const ModuleView& view, DeclId id, PublicType
     } else if (const auto* constant = std::get_if<ConstDecl>(&data)) {
         append_constant(out, view, *constant);
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
-        append_function(out, view, syntax.fn(*fn));
+        append_function(out, view, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         append_struct(out, view, syntax.struct_decl(*structure));
     } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
@@ -483,7 +503,7 @@ void append_item(std::string& out, const ModuleView& view, DeclId id, PublicType
 }  // namespace
 
 std::string render_interface(const SourceMap& map, const Package& package,
-                             const Resolution& resolution) {
+                             const Resolution& resolution, const OriginOf& origin_of) {
     std::string out;
     PublicTypes known;
     const auto count = static_cast<std::uint32_t>(package.modules.size());
@@ -491,7 +511,8 @@ std::string render_interface(const SourceMap& map, const Package& package,
         const ModuleView view{.resolution = resolution,
                               .package = package,
                               .map = map,
-                              .module = ModuleId{.index = index}};
+                              .module = ModuleId{.index = index},
+                              .origin_of = origin_of};
         std::format_to(std::back_inserter(out), "module {}\n", package.modules[index].path);
         const SyntaxTree& syntax = tree_of(view);
         for (const DeclId item : syntax.items()) {

@@ -41,7 +41,7 @@
 #
 # Run as: cmake -DNEX=... -DVALIDATOR=... -DDUMP=... -DSCHEMA=... -DCASE=... -DWORK_DIR=...
 #                -P run_corpus_case.cmake
-#     or: cmake -DCORPUS=... -DEXPECT_CASES=145 -DEXPECT_FILES=160 -P run_corpus_case.cmake
+#     or: cmake -DCORPUS=... -DEXPECT_CASES=151 -DEXPECT_FILES=166 -P run_corpus_case.cmake
 # Any mismatch stops with FATAL_ERROR. CMakeLists.txt registers one test per case.
 cmake_minimum_required(VERSION 3.28)
 

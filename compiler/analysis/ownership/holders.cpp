@@ -200,7 +200,8 @@ public:
           caller_{.index = static_cast<std::uint32_t>(graph.locals.size())},
           followed_(graph.locals.size() + 1), tracks_(graph.locals.size() + 1),
           changed_(graph.locals.size() + 1), of_temp_(graph.temps.size()),
-          current_(graph.locals.size() + 1), meeting_(graph.blocks.size()) {
+          current_(graph.locals.size() + 1), given_(graph.locals.size()),
+          meeting_(graph.blocks.size()) {
         for (std::size_t at = 0; at < graph.locals.size(); ++at) {
             const flow::Local& local = graph.locals[at];
             followed_[at] = local.kind != LocalKind::counter && local.kind != LocalKind::result &&
@@ -224,6 +225,10 @@ public:
     }
 
     [[nodiscard]] std::vector<Track> take_tracks() { return std::move(tracks_); }
+
+    [[nodiscard]] std::vector<std::optional<std::uint32_t>> take_given() {
+        return std::move(given_);
+    }
 
 private:
     // A version that goes into another one at a point, which is no use of it by itself.
@@ -416,6 +421,7 @@ private:
                 const std::uint32_t version = add(parameter);
                 holders_[version].track.defs.push_back({.block = 0, .at = 0});
                 current_[parameter.index] = version;
+                given_[parameter.index] = version;
             }
         }
 
@@ -622,6 +628,7 @@ private:
     std::vector<std::vector<Passed>> passed_;            // by holder: what goes into it
     std::vector<std::optional<std::uint32_t>> of_temp_;  // by TempId
     std::vector<std::optional<std::uint32_t>> current_;  // by LocalId: its holder at the walk
+    std::vector<std::optional<std::uint32_t>> given_;    // by LocalId: that of a parameter first
     std::vector<std::pair<LocalId, std::optional<std::uint32_t>>> undo_;
     std::vector<std::vector<std::uint32_t>> meeting_;  // by BlockId: the versions that start it
 };
@@ -1321,6 +1328,7 @@ Holders::Holders(const flow::Graph& graph, const Roots& roots, const Edges& edge
     holders_ = maker.take_holders();
     of_temp_ = maker.take_temps();
     tracks_ = maker.take_tracks();
+    given_ = maker.take_given();
 }
 
 std::vector<LiveView> Holders::live_at(std::span<const Access> accesses,
@@ -1359,6 +1367,54 @@ std::vector<Outlived> Holders::outlived(std::span<const Handover> handovers) con
         return {};
     }
     return Spreading{holders_, of_temp_, roots_, handovers}.run();
+}
+
+// Each holder is given the first of the parameters that reaches it, so it is passed once.
+std::vector<Borrowed> Holders::borrowed_from(std::span<const LocalId> parameters,
+                                             std::span<const Handover> handovers) const {
+    if (parameters.empty() || std::ranges::none_of(handovers, &Handover::returned)) {
+        return {};
+    }
+    std::vector<std::vector<std::uint32_t>> into(holders_.size());
+    std::vector<std::vector<std::uint32_t>> formed(graph_.get().locals.size());
+    for (std::uint32_t at = 0; at < holders_.size(); ++at) {
+        for (const std::uint32_t from : holders_[at].from) {
+            into[from].push_back(at);
+        }
+        for (const Hold& hold : roots_.get().holds(holders_[at].formed)) {
+            if (roots_.get().is_lent(hold.root)) {
+                formed[roots_.get().root(hold.root).index].push_back(at);
+            }
+        }
+    }
+    std::vector<std::optional<LocalId>> first(holders_.size());
+    std::vector<std::uint32_t> waiting;
+    for (const LocalId parameter : parameters) {
+        const auto arrive = [&](std::uint32_t holder) {
+            if (!first[holder]) {
+                first[holder] = parameter;
+                waiting.push_back(holder);
+            }
+        };
+        std::ranges::for_each(formed[parameter.index], arrive);
+        if (const std::optional<std::uint32_t> given = given_[parameter.index]) {
+            arrive(*given);
+        }
+        while (!waiting.empty()) {
+            const std::uint32_t holder = waiting.back();
+            waiting.pop_back();
+            std::ranges::for_each(into[holder], arrive);
+        }
+    }
+    std::vector<Borrowed> borrowed;
+    for (std::size_t at = 0; at < handovers.size(); ++at) {
+        const std::optional<std::uint32_t> holder =
+            handovers[at].returned ? of_temp_[handovers[at].value.index] : std::nullopt;
+        if (const std::optional<LocalId> from = holder ? first[*holder] : std::nullopt) {
+            borrowed.push_back({.handover = at, .parameter = *from});
+        }
+    }
+    return borrowed;
 }
 
 std::optional<Span> Holders::formed_at(TempId value, RootId owner) const {

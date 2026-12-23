@@ -360,6 +360,26 @@ struct Instance {
 // The most instances that the step lists; the use that would add the next one is NX0605.
 inline constexpr std::size_t kMaxInstances = 10'000;
 
+// The parameter that a returned view is borrowed from: the receiver where self is set.
+struct Origin {
+    std::uint32_t parameter{};  // in the order written
+    bool self{};
+
+    friend bool operator==(const Origin&, const Origin&) = default;
+};
+
+// What the declarations say of what a struct or an enum holds, for StorageFacts (storage.hpp).
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::set allocates when moved
+struct StorageHolders {
+    // The structs and enums that contain borrowable storage (reference, Borrowable storage): a
+    // view, a str, an array, a Buffer or a String in a field or payload, directly or through
+    // Option, Result, a struct or enum, or a type argument that is held by value. A bare T holds
+    // none.
+    std::set<names::SymbolId> borrowable;
+    // The generic parameters that a struct or enum holds by value, by their position in it.
+    std::set<std::pair<names::SymbolId, std::size_t>> parameters;
+};
+
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct Analysis {
     TypeTable types;
@@ -375,6 +395,11 @@ struct Analysis {
     // By the SymbolId of a function or method with a body: the type of the value it returns, its
     // result or, for throws(E), Result<result, E>.
     std::map<names::SymbolId, TypeRef> returned;
+    // By the symbol of a function, a method or a method of an interface: what the view in its
+    // result is borrowed from, named by `from` or inferred. A signature with a view in its result
+    // and no entry gives static data to every caller. One that is rejected has no entry either.
+    std::map<names::SymbolId, Origin> origins;
+    StorageHolders storage;
     bool signatures_rejected{};
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
     // reported before the step, or the package has no generic use.

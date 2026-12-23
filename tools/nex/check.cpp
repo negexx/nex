@@ -4,9 +4,11 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/ownership.hpp"
+#include "frontend/detail/syntax_ids.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
 #include "names/package.hpp"
+#include "names/queries.hpp"
 #include "names/render.hpp"
 #include "names/resolution.hpp"
 #include "names/resolve.hpp"
@@ -34,6 +36,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace nex {
@@ -270,13 +273,38 @@ struct ParsedPackage {
     return printed(std::move(*text));
 }
 
+// The declared interface, where each signature says the origin that was checked, written or not.
+[[nodiscard]] CheckRun emit_interface(const SourceMap& map, const names::Package& package,
+                                      const names::Resolution& resolution,
+                                      const analysis::Analysis& analysis) {
+    const names::Queries queries{map, package, resolution};
+    const auto origin_of = [&](names::ModuleId module,
+                               names::SymbolSite site) -> std::optional<names::PrintedOrigin> {
+        std::optional<names::SymbolId> symbol;
+        if (const auto* fn = std::get_if<FnId>(&site)) {
+            if (const auto signature = queries.function(module, *fn)) {
+                symbol = signature->symbol;
+            }
+        } else {
+            symbol = queries.declared(module, names::SymbolKind::method, site);
+        }
+        const auto found = symbol ? analysis.origins.find(*symbol) : analysis.origins.end();
+        if (found == analysis.origins.end()) {
+            return std::nullopt;
+        }
+        return names::PrintedOrigin{.parameter = found->second.parameter,
+                                    .self = found->second.self};
+    };
+    return printed(names::render_interface(map, package, resolution, origin_of));
+}
+
 // The printed form that --emit asks for, of a package with no error.
 [[nodiscard]] CheckRun emit_form(Emit form, const SourceMap& map, const names::Package& package,
                                  const names::Resolution& resolution,
                                  const analysis::Analysis& analysis) {
     switch (form) {
         case Emit::interface:
-            return printed(names::render_interface(map, package, resolution));
+            return emit_interface(map, package, resolution, analysis);
         case Emit::deps:
             return printed(names::render_dependencies(package, resolution));
         case Emit::cfg:

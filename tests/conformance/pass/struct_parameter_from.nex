@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.origin-struct-needs-from
+
+struct Packet { bytes: Buffer<u8> }
+
+fn head(packet: Packet) -> View<u8> from packet {
+    return packet.bytes[..1]
+}
+
+// Only input visibly holds data, so it is the origin and packet needs no clause.
+fn tail(packet: Packet, input: View<u8>) -> View<u8> {
+    return input[packet.bytes.len..]
+}

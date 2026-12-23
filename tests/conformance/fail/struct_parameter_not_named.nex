@@ -1,0 +1,9 @@
+//! expect: NX0205 line 8
+//! covers: rule.origin-struct-needs-from
+// Reference: Inferred origin (no origin is inferred from a struct, so from packet is missing).
+
+struct Packet { bytes: Buffer<u8> }
+
+fn head(packet: Packet) -> View<u8> {
+    return packet.bytes[..1]
+}
