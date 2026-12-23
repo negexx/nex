@@ -9,7 +9,7 @@
 - `write` writes all of its input. `write_some` may write less and returns the count.
 - `File` has no hidden buffer. `BufReader` and `BufWriter` are visible wrappers.
 - `close` consumes the file even when it fails, and is never retried. It does not mean the data is on disk. `sync` does.
-- Dropping a `File` closes it and ignores the error, through its `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)). A `BufWriter` must be finished on every normal path, because it holds unwritten bytes.
+- Dropping a `File` closes it and ignores the error, through its `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)). A `BufWriter` must be finished on every normal path, because it holds unwritten bytes. A written `File` that is dropped unclosed on a successful path is an error ([decision 34](../reviews/feature-audit.md#owner-decisions)); read-only use, early exits and a file that is returned, passed on or stored are not reported, and `_ = file.close()` ignores the failure on purpose.
 - Functions that work on a name, not on an open file, live in `fs`.
 
 ```text
@@ -27,6 +27,8 @@ fs.rename(temp, path, replace: true)?
 
 fs.replace(path, data)?           // the same atomic replacement, in one call
 ```
+
+**Conflict to resolve.** The owner cut named arguments ([decision 30](../reviews/feature-audit.md#owner-decisions)), and this API uses them (`mode: .append`, `replace: true`). The spelling needs a new ruling; the code below is unchanged.
 
 ## API of the first release
 
@@ -77,7 +79,7 @@ interface Writer { edit fn write(src: View<u8>) throws(IoError) }
 
 ## Needed first
 
-Optional named arguments, moving the file out so `finish` can return it (decision 13 allows that only if the wrapper has no `drop` block), the must-finish rule, `for` loops (decision 3), a private boundary to the operating system, and a copyable enum with a payload if `IoError` is to keep the platform code.
+Optional named arguments (cut by decision 30, see above), moving the file out so `finish` can return it (decision 13 allows that only if the wrapper has no `drop` block), the must-finish rule, `for` loops (decision 3), a private boundary to the operating system, and a copyable enum with a payload if `IoError` is to keep the platform code.
 
 ## Testing
 
@@ -87,5 +89,5 @@ Inject short reads, interrupted calls, partial writes, zero progress and failed 
 
 - Whether `IoError` keeps the platform's error code.
 - How a failed `finish` hands back what was not written.
-- How a consuming `close` stops `drop` from closing again (open in decision 17).
+- How `File` marks itself released in `close`, so that `drop` does not close it again (decision 40 gives zeroing the handle as an example).
 - Whether a thread stop can interrupt a blocked pipe or terminal read.

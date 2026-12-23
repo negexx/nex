@@ -183,14 +183,14 @@ If decoding fails, `?` propagates the error before the clear. On success, the bo
 
 | Form | Caller grants | Obligation |
 |---|---|---|
-| `data: T` or `read data: T` | Temporary shared access | No conflicting mutation or destruction while borrowed |
+| `data: T` | Temporary shared access | No conflicting mutation or destruction while borrowed |
 | `edit data: T` | Temporary exclusive access | No overlapping access through another path until the borrow ends |
 | `take data: T` | Ownership of a value | Callee returns it, transfers it or cleans it up |
 | `take n: u32` | A copy of a `Copy` value | Original remains available |
 | `View<T>` | Read-only access to a contiguous range | Storage and contents remain valid for the view |
 | `ViewMut<T>` | Exclusive access to a range | Cannot be copied into a second active mutable view |
 
-Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `try_clone(alloc)` remains explicit. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
+Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `try_clone(alloc)` remains explicit. A `ViewMut` parameter without `edit` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
 
 A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. Construct same-type fresh results directly in their destination. Treat eliminating relocation of a named local as a separate optimization.
 
@@ -213,7 +213,7 @@ If a function genuinely chooses between unrelated owners, the first version requ
 
 Start with conservative whole-owner borrowing. While a view into a growable buffer is live, an operation taking exclusive access to that buffer conflicts with the view. This catches reallocation, removal and logical invalidation. Within a function, different named fields do not conflict; the same field, array elements and `self` with one of its fields do. Signatures are unchanged, so a method call borrows what its signature says. A checked `split_at_mut` library primitive can grant two disjoint ranges after a single split-point check.
 
-Resources are cleaned up in reverse initialization order on normal scope exit, early return and propagated errors. A partially built collection cleans up only initialized elements. Moving a resource cancels cleanup at the old location. A single field may be moved out of a struct the function owns, and the struct cannot be used as a whole until the field is assigned again. A type's custom cleanup is a `drop { }` block, which cannot be called, returns nothing and cannot fail; such a type allows no field move and is not `Copy`.
+Resources are cleaned up in reverse initialization order on normal scope exit, early return and propagated errors. A partially built collection cleans up only initialized elements. Moving a resource cancels cleanup at the old location. A single field may be moved out of a struct the function owns, and the struct cannot be used as a whole until the field is assigned again. A type's custom cleanup is a `drop { }` block, which cannot be called, returns nothing and cannot fail; such a type allows no field move and is not `Copy`. `drop` always runs, exactly once for every value, and `close()` marks what it released so that `drop` can check. Letting a written `File` go on a successful path without `close()` is an error.
 
 A destructor can run arbitrary work. Programs that must handle a failed file flush should call a fallible `finish` or `close` explicitly. Cleanup provides a fallback for releasing resources. A fatal trap aborts execution and carries no promise of running destructors.
 
@@ -221,7 +221,7 @@ A destructor can run arbitrary work. Programs that must handle a failed file flu
 
 Safe Nex should prevent use after free, double destruction, reads of uninitialized values and unchecked out-of-bounds memory access. These goals assume correct compiler behavior and correct implementations of trusted primitives and foreign contracts. Resource leaks, excessive memory use, logic bugs and deadlocks remain possible.
 
-Arbitrary stored borrows, self-referential values, mutable global state and references captured by escaping closures are outside the first safe subset. Requiring an explicit workaround is preferable to accepting a program whose lifetime the checker cannot establish.
+Arbitrary stored borrows (including local structs that hold views), self-referential values, mutable global state and references captured by escaping closures are outside the first safe subset. Requiring an explicit workaround is preferable to accepting a program whose lifetime the checker cannot establish.
 
 ## Types, control flow and errors
 
@@ -287,7 +287,7 @@ Prefer structs, enums, functions and composition. Defer class inheritance, impli
 |---|---|---|
 | Integers | Fixed-width signed and unsigned types, plus target-sized `usize` and `isize` | Serialization code must choose widths and byte order explicitly |
 | Ordinary integer arithmetic | Trap on overflow in every build mode. Offer checked, wrapping and saturating operations by name. An operation that constants alone show must fail is a compile error | Some operations need extra checks. Programmers can choose different semantics explicitly |
-| Literals and conversions | An untyped integer literal is `i64`, a float literal `f64`. `T(x)` converts without loss; narrowing is named. Bit operators and shifts need parentheses where they mix | `let x = 5` is accepted. Conversions that can change a value are visible |
+| Literals and conversions | An untyped integer literal is `i64`, a float literal `f64`. `T(x)` converts without loss; narrowing and float-to-integer conversion are named. Bit operators and shifts need parentheses where they mix | `let x = 5` is accepted. Conversions that can change a value are visible |
 | Floating point | Begin with `f32` and `f64`. Preserve documented evaluation rules by default | Reassociation and relaxed approximations need explicit permission. Cross-platform bit identity requires separate validation |
 | Arrays | `[T; n]` stores a fixed number of elements inline | No allocator is required. `[value; count]` repeats a `Copy` value. A large local array can exhaust the stack |
 | Indexing | Indexing checks bounds. A fallible `get` returns `Option` | Use fallible access for uncertain input. Keep unchecked access inside audited primitives |
@@ -362,7 +362,7 @@ fn min<T: Ordered + Copy>(a: T, b: T) -> T {
 }
 ```
 
-A constraint tells the checker which operations are available. An ordinary call with two `u32` values can become a direct comparison. The compiler should reject a type that cannot provide the requested ordering. A user type is ordered by `@derive(Ordered)` or a written `compare(other)`. `f32` and `f64` stay unordered.
+A constraint tells the checker which operations are available. An ordinary call with two `u32` values can become a direct comparison. The compiler should reject a type that cannot provide the requested ordering. A user type is ordered by `@derive(Ordered)` or a written `compare(other)`. `f32` and `f64` stay unordered. Map keys use `@derive(Key)`.
 
 ### When sharing code makes sense
 
@@ -389,7 +389,7 @@ General compile-time execution, type construction and reflection can wait. If in
 3. Add scoped parallel work over proven disjoint slices. All workers must finish before the parent storage can be reused or destroyed, including on failure.
 4. Introduce locks, atomics and explicit sharing only after specifying visibility, ordering, cancellation and cleanup. An internal lock must protect every access to its associated mutable state.
 
-Region-based isolation is a candidate for programs where the compiler needs to reason about groups of related values moving together. It requires separate analysis from storage lifetimes. Add it only if the simpler transfer rules reject important workloads. An actor runtime, green threads and async syntax each need an independent case.
+Region isolation, actors and green threads are cut. Async syntax needs an independent case. Closures are the first delayed feature to design once borrowing works.
 
 ### C interoperability
 
@@ -412,9 +412,9 @@ The wrapper returns 0 on success, 1 for a missing length, 2 for truncation and 3
 
 This API returns a scalar and writes through a caller-owned pointer. It avoids exporting a Nex enum, string or slice layout. It cannot verify every foreign pointer. The trusted adapter validates what it can, constructs a short-lived view and calls the safe implementation.
 
-Test the C boundary in both directions. Check sizes, alignment, field offsets, calling conventions and return values with a native C compiler. An `@export(C)` function may also take `View<T>` and `ViewMut<T>`, which the compiler writes as pointer and length in a C header; types C cannot express are rejected. `Ptr<T>` and `PtrMut<T>` cover other cases, and C functions are declared by hand with `@import(C)`. Traps inside a C host, callbacks and the checks on views built from C input are still open.
+Test the C boundary in both directions. Check sizes, alignment, field offsets, calling conventions and return values with a native C compiler. An `@export(C)` function may also take `View<T>` and `ViewMut<T>`, which the compiler writes as pointer and length in a C header; types C cannot express are rejected. `Ptr<T>` and `PtrMut<T>` cover other cases, and C functions are declared by hand with `@extern(C)`. A trap ends the process, inside a C host too, after a hook the host may set for logging; nothing unwinds across the boundary. Callbacks use a C function pointer type, written `CFn(A, B) -> R` for the moment, and take only top-level functions. The checks on views built from C input are still open.
 
-Treat callbacks that outlive a call, variadic functions, cross-language unwinding and direct C++ class interoperability as separate projects.
+Treat variadic functions, cross-language unwinding and direct C++ class interoperability as separate projects.
 
 ### Unsafe operations
 
@@ -486,11 +486,13 @@ nex build --release
 | [`nex explain`](docs/plans/safety-and-effects.md#explaining-a-function) | Show why checks remain or can be removed and whether a function can allocate or trap | Developer release prototype |
 | `nex build`, `nex run` | Build or execute the selected target | First native output |
 | `nex test` | Run unit tests, examples and expected compilation failures | First native output |
-| `nex new`, `nex fmt` | Create a conventional project and format code consistently | Initial developer release |
+| `nex new` | Create a conventional project | Initial developer release |
+| `nex fmt` | Format code consistently | Earlier than the developer release; stage not yet set |
 | `nex build --timings` | Show analysis, code generation, linking and cache reuse | Before compiler optimization |
 | `nex build --emit=ir`, `--emit=asm` | Inspect lowered operations and generated instructions | Performance work |
 | `nex bench`, `nex size` | Run a repeatable workload and attribute code size by module and generic instance | Performance work |
-| `nex doc`, `nex lsp` | Generate API documentation and provide editor navigation, hover and diagnostics | After interfaces stabilize |
+| `nex lsp` | Provide editor navigation, hover and diagnostics | Earlier than the first plan; stage not yet set |
+| `nex doc` | Generate API documentation | After interfaces stabilize |
 | `nex add`, `nex update` | Select dependency versions and update the lockfile explicitly | After local packages |
 
 For automated tools, diagnostic identifiers and a versioned JSON schema matter more than English message stability. A suggested edit should carry the source revision it applies to. A formatter should be deterministic and preserve comments. A second formatting pass should make no changes.
@@ -511,7 +513,7 @@ records/
   build/            # generated output and local caches
 ```
 
-Start with local packages, explicit imports and one manifest format. A later registry needs version selection, integrity checks, offline builds and a documented update policy. Avoid automatic execution of arbitrary dependency build scripts in the first package manager. Generate C headers for supported exported types before attempting to import arbitrary system headers.
+Start with local packages, explicit imports and one manifest format. Sources live in `src/`; files in `tests/` and `benches/` import the package as an outside user does. A later registry needs version selection, integrity checks, offline builds and a documented update policy. Avoid automatic execution of arbitrary dependency build scripts in the first package manager. Generate C headers for supported exported types before attempting to import arbitrary system headers.
 
 ## Feature costs and trade-offs
 

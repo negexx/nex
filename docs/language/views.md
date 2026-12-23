@@ -1,6 +1,6 @@
 # Views: API and borrowing rules
 
-**Proposal for discussion. Nothing here is implemented.** The owner has decided two points, recorded in [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed): a `ViewMut` can be lent as a `View`, and `let p = items[i]` borrows a non-`Copy` element ([decisions 20 and 21](../reviews/feature-audit.md#owner-decisions)). The rest is not accepted. A view borrows a contiguous range of elements that something else owns. Forming one copies no element and allocates nothing. The existing rules are in [views and origins](reference.md#views-and-origins).
+**Proposal for discussion. Nothing here is implemented.** The owner has decided two points, recorded in [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed): a `ViewMut` can be lent as a `View`, and `let p = items[i]` borrows a non-`Copy` element ([decisions 20 and 21](../reviews/feature-audit.md#owner-decisions)). It also cut `take` on a view and structs that hold views but stay local (decision 32), made named constant arrays static data and rejected a `ViewMut` parameter without `edit` at the signature (decision 36). The rest is not accepted. A view borrows a contiguous range of elements that something else owns. Forming one copies no element and allocates nothing. The existing rules are in [views and origins](reference.md#views-and-origins).
 
 | Type | Access | Copyable | Typical owner |
 |---|---|---|---|
@@ -8,7 +8,7 @@
 | `ViewMut<T>` | Read and write, exclusive | No | A mutable array or `Buffer<T>` |
 | `str` | Read, UTF-8 text | Yes | `String`, literals |
 
-The parameter mode decides how a call borrows. `fn inspect(v: View<u8>)` reads and `fn modify(edit v: ViewMut<u8>)` writes, and the call shows it: `inspect(w)`, `modify(edit w)`. A method receiver takes no marker. A `View` or `str` never grants writing. Ordinary assignment keeps its meaning: `let next = w` moves a `ViewMut` and copies a `View`.
+The parameter mode decides how a call borrows. `fn inspect(v: View<u8>)` reads and `fn modify(edit v: ViewMut<u8>)` writes, and the call shows it: `inspect(w)`, `modify(edit w)`. A method receiver takes no marker. A `ViewMut` parameter without `edit` is rejected at the signature (decision 36). A `View` or `str` never grants writing. Ordinary assignment keeps its meaning: `let next = w` moves a `ViewMut` and copies a `View`.
 
 ## API
 
@@ -119,7 +119,7 @@ copy(edit w, w[..])     // rejected: one argument writes what the other reads
 
 ## Structs that hold views
 
-A struct that holds a view cannot be passed, returned or stored, so a parser object with methods cannot be written. Lifting this needs origins on types and waits for a second real workload.
+Structs that hold views but stay local are cut (decision 32). A parser object with methods cannot be written. Returnable view structs need their own design, with origins on types, and wait for a second real workload.
 
 ```text
 struct Parser { input: View<u8>, pos: usize }

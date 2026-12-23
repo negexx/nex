@@ -5,11 +5,11 @@
 
 ## Context
 
-The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 29 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented, measured or binding until the owner accepts this record.
+The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 44 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented, measured or binding until the owner accepts this record.
 
 ## Decision
 
-Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md) and [text](../language/text.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
+Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md), [text](../language/text.md) and [maps](../language/maps.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
 
 ### Calls, names and control flow
 
@@ -65,6 +65,36 @@ Numbers in the first column are those of the audit. The supporting designs are t
 | 28 | `assert` and `comptime assert` take an optional string literal message, with no interpolation. `r"..."` is a one-line string with no escapes. `"""` opens a raw multiline string: the text starts on the next line, the closing `"""` sits on its own line, its indentation is removed from every line, a less indented line is an error, and the first and last line breaks are not part of the text. Neither raw form combines with `f"..."` yet | [ADR 0007](0007-grammar-judgment-calls.md), row "`comptime assert` message form". The reference's one-argument form, and its omission of raw multiline strings |
 | 29 | The NX0305 message advises renaming the module. Manifest aliases wait for the dependency design | The reference's "A manifest alias for the dependency settles it", which the manifest cannot express |
 
+### Cuts and delays
+
+| # | Ruling | Supersedes |
+|---|---|---|
+| 30 | Cut: written `read`, `init` constructors, named arguments, the `struct Point(x: f32)` form, `=>` function bodies and computed properties. `len` stays a field-like read, `packet.len`, because it is a stored value | The reference's written `read` mode and expression body (Prototype). ADR 0007, row "Other forms left out", as far as it only delays named arguments. The catalogue's rows for these |
+| 31 | Cut: extension methods and uniform calls, `...values`, `option.take()` and looping over an `Option` | The catalogue's later and prototype rows for these |
+| 32 | Cut: `take` on a view, structs that hold views but stay local, and `impl` for one exact generic instance. Returnable view structs need their own design | The reference's [views stored in structs](../language/reference.md#views-stored-in-structs) and view holders (Prototype), its `take` view parameters, and [ADR 0014](0014-generics.md), "S6. Methods of an impl for an exact type" |
+| 33 | Cut from the catalogue: actors and green threads, hazard pointers and RCU, region isolation, `NativeVec`, splicing, `comptime fn`, compile-time predicates, `nameof` and `typeof`, `PartialOrder`, duration suffixes, and calendar and timezones. `with_lock`, channels and `@requires` stay, as their designs have them | The catalogue's rows for these. ADR 0007, row "`comptime if`, `comptime for` and `comptime fn`", for `comptime fn` |
+| 38 | The delayed features wait, and each can be added without breaking code. Closures are the first thing to design once borrowing works, since `with_lock` needs them | Nothing |
+
+### Checks, traits and library behaviour
+
+| # | Ruling | Supersedes |
+|---|---|---|
+| 34 | A written `File` that is dropped unclosed on success is an error. It applies when a function writes to a `File` it owns and lets it go on a successful path without `close()`. Read-only use, early exits by `?` or `throw`, and a file that is returned, passed on or stored are not reported. `_ = file.close()` ignores the failure on purpose | The reference's "no diagnostic is required for a missing `close`" |
+| 35 | A struct may declare several interfaces (`struct S: A + B`), `match` accepts literal patterns, and module-level values are `const` only | The grammar's single-path `conformance`. ADR 0007, row "Other forms left out", for literal patterns |
+| 36 | A `ViewMut` parameter without `edit` is rejected at the signature. Named constant arrays are static data. Whether a generic call type-checks does not depend on the order of its arguments | The reference's read-only `ViewMut` parameter (NX0207) and its definition of static data. [ADR 0014](0014-generics.md), "Order of arguments (known gap)" |
+| 37 | `@derive(Key)` replaces separate `Eq` and `Hash` for map keys. `impl I for S` is only for a type declared elsewhere. `try_clone` stays on `Buffer`, `String` and `Map` when their elements can be cloned. `Key` joins the `@derive` list of ruling 27 | The reference's `impl` for any type. The catalogue's `@derive(Eq, Hash)` |
+| 39 | A skipped linked directory is warned about. Files in `tests/` and `benches/` import the package as an outside user does. `nex fmt` and `nex lsp` move earlier. The manifest `source` key is removed, so sources live in `src/` | The [package manifest](../contracts/package-manifest.md)'s `source` key and silent skip. [ADR 0011](0011-names-and-modules.md), as far as it has either |
+
+### Cleanup, numbers, the C boundary and the map
+
+| # | Ruling | Supersedes |
+|---|---|---|
+| 40 | `drop` always runs, exactly once for every value. A `take fn close()` that releases a resource itself marks it released, for example by zeroing the handle, and `drop` checks that. There is no word that switches `drop` off | Nothing. It closes the point ruling 17 left open |
+| 41 | Floats convert to integers by name. `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN. `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows `f64` | Ruling 14's "Float to integer stays rejected", and the same line of the operator reference |
+| 42 | A trap ends the process, inside a C host too, after a hook that the host may set for logging. Nothing unwinds across the C boundary | Nothing |
+| 43 | C callbacks are added now, as a C function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` can be passed without a marker; extra data goes through `PtrMut<u8>`; `Option<CFn(..)>` is the nullable form; calling a received `CFn` needs `unsafe` | The audit's deferral of callbacks |
+| 44 | `Map` is the still-split design: dense `keys` and `values` with insertion order, a position index, a 64-bit AES-based keyed hash with SipHash where AES is missing, no stored hash for integer keys, and growth in place for large maps. Where `String` keys keep a hash it has 64 bits | The earlier layout and the SipHash-1-3 default of the [map proposal](../language/maps.md) |
+
 ### Readings taken here
 
 The owner can veto these.
@@ -75,9 +105,18 @@ The owner can veto these.
 
 ## Open points
 
-- Float to integer conversion (rounding, NaN, range), and `f64` to `f32`.
-- How a consuming `close()` stops `drop` from running again.
-- The C boundary: traps inside a C host, callbacks, and the checks on views built from C input.
+- Ruling 41: the float rounding methods, such as `round`, are not designed.
+- The C boundary: the checks on views built from C input, and its own design and ADR.
+- Ruling 42: how a host sets the trap hook.
+- Ruling 43: the spelling of `CFn` and its calling rules, such as where a `CFn` may be stored.
+- Ruling 30: the file, thread and map proposals use named arguments (`mode: .append`), which are now cut and have no replacement.
+- Ruling 32: whether `impl` for an array or built-in type with arguments, such as `[u8; 3]`, is cut too.
+- Ruling 33: whether `nameof` and `typeof` stay reserved words, and whether constants may still call functions, as `Nex.md` proposes.
+- Ruling 34: which operations count as writing.
+- Ruling 35: which literals are patterns and how exhaustiveness treats them.
+- Ruling 37: whether "declared elsewhere" means another module or another package, what makes an element cloneable, and whether `Key` is protected from redeclaration like the constraints of ruling 25.
+- Ruling 39: the code of the warning, and whether the contract has warnings at all.
+- Ruling 40: how it reads with a trap, which runs no cleanup, and with a value that is only partly constructed.
 - The single `for` is not yet checked against the grammar, in particular the head restriction with `for condition {` and `for {`, and whether `x` in `for x in items` borrows or copies and takes `edit`.
 - `catch` with an operator on its right, as in `load() catch 0 + 1` (today `0 + 1` is the fallback) or `load() catch 0 == 1`.
 - Ruling 9: whether `Option` or `Result` of a view as a parameter counts as visibly holding data.
@@ -85,14 +124,16 @@ The owner can veto these.
 - No diagnostic code is assigned for any new rejection, and none for a write under the window of ruling 20.
 - Ruling 24: where `Discard` is declared when a method of a generic type drops the type's own `T`, whether `Ordered` implies it, and what a call through a constraint to a generic method does.
 - Ruling 25: whether a generic parameter or an import alias counts as a declaration.
-- Ruling 27: how one type derives both `Copy` and `Ordered`. `@derive(Copy, Ordered)` is not stated, and a second `@derive` may count as a repeat. Also whether `@export(C)` may go on a method.
+- Ruling 27: how one type derives both `Copy` and `Ordered`. `@derive(Copy, Ordered)` is not stated, and a second `@derive` may count as a repeat. Also whether `@export(C)` may go on a method. Ruling 37 adds `Key` to the same question.
 
 ## Consequences
 
 Each ruling changes the [reference](../language/reference.md), the [diagnostic registry](../contracts/diagnostic-codes.md), the corpus and its coverage manifest together with the change that implements it. Until then the reference keeps today's rule and marks the decision beside it.
 
-- **Front end.** New grammar for raw strings, the assertion message, call-site `edit`, the four `for` forms, `break`, `continue`, `match edit` and `match take`, `let edit`, `drop`, `Self`, `unsafe`, `[value; count]` and the bit operators. The head restriction and the grammar-example test move with it.
-- **Checker.** Name lookup (2), arm reachability and case-like names (4), signatures (5), constant folding over `let` (8), literal defaults (23), `Ordered` and `Copy` derivation (15, 16). The ownership checker needs move state per field (13), field-precise loans (19), payload and element loans (12, 21), a shared loan of a `ViewMut` (20), narrower inference (9) and `drop` in the cleanup lowering (17). Generics need the `Discard` constraint in place of the call-graph conditions (24) and reserved constraint names (25). Attribute places and arguments are checked (27), and the NX0305 message changes (29).
-- **Corpus.** Every case that passes a mutable argument needs `edit` at the call. Cases that rely on `-> Result` signatures, untyped `let` as NX0405, bare-name arms, field or payload moves as NX0210, element moves as NX0211, whole-owner conflicts between fields, folding-free arithmetic, or `ViewMut` to `View` as NX0401 change their expectation or are replaced, as do cases that rely on a generic dropping its `T` or on a shadowed constraint name.
+- **Front end.** New grammar for raw strings, the assertion message, call-site `edit`, the four `for` forms, `break`, `continue`, `match edit` and `match take`, `let edit`, `drop`, `Self`, `unsafe`, `[value; count]`, the bit operators, `CFn`, several interfaces and literal patterns. Written `read` and `=>` bodies leave the grammar. The head restriction and the grammar-example test move with it.
+- **Checker.** Name lookup (2), arm reachability and case-like names (4), signatures (5), constant folding over `let` (8), literal defaults (23), `Ordered` and `Copy` derivation (15, 16). The ownership checker needs move state per field (13), field-precise loans (19), payload and element loans (12, 21), a shared loan of a `ViewMut` (20), narrower inference (9) and `drop` in the cleanup lowering (17). Generics need the `Discard` constraint in place of the call-graph conditions (24) and reserved constraint names (25). Attribute places and arguments are checked (27), and the NX0305 message changes (29). It also needs the unclosed-file check (34), the signature and static-array rules and order-independent inference (36), `Key` derivation and the `impl` restriction (37), and float conversions (41). View holders and exact-instance `impl`s are removed (32).
+- **Package and tools.** The manifest loses `source`, linked directories warn, `tests/` and `benches/` get their import rule, and `fmt` and `lsp` move earlier (39).
+- **Library and runtime.** `Map` follows the layout of ruling 44; the trap hook (42) and the callback type (43) belong to the C boundary design.
+- **Corpus.** Every case that passes a mutable argument needs `edit` at the call. Cases that rely on `-> Result` signatures, untyped `let` as NX0405, bare-name arms, field or payload moves as NX0210, element moves as NX0211, whole-owner conflicts between fields, folding-free arithmetic, or `ViewMut` to `View` as NX0401 change their expectation or are replaced, as do cases that rely on a generic dropping its `T` or on a shadowed constraint name, on view holders, on read-mode `ViewMut` parameters or on `impl`s for exact instances.
 - **Harder.** Loan and move tracking per field costs checker time and memory, which has to be measured against slice 8's bounds.
-- **Revisit.** A package visibility level (10), per-binding match modes (12), returning a borrowed element (21) and number suffixes (22).
+- **Revisit.** A package visibility level (10), per-binding match modes (12), returning a borrowed element (21) number suffixes (22), returnable view structs (32) and closures (38).

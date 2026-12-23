@@ -1,6 +1,6 @@
 # Resource management and destructors in Nex
 
-**Design reference for Claude · Proposal for discussion · Based on `origin/main` at `7b0ecf5`.** This note describes the existing contract and recommends answers to open design questions. On 23 December 2026 the owner adopted the `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)); [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed) records it, a reference change and checker work are still needed, and nothing is implemented. The other recommendations remain proposals.
+**Design reference for Claude · Proposal for discussion · Based on `origin/main` at `7b0ecf5`.** This note describes the existing contract and recommends answers to open design questions. On 23 December 2026 the owner adopted the `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)); [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed) records it, a reference change and checker work are still needed, and nothing is implemented. It has since ruled that `drop` always runs, exactly once for every value ([decision 40](../reviews/feature-audit.md#owner-decisions)). The other recommendations remain proposals.
 
 ## The decision in one example
 
@@ -98,7 +98,7 @@ The example assumes the service consumes the registration token even on error. I
 | Can the hook fail or suspend? | It cannot propagate typed failure or suspend. Keep potentially fallible completion explicit. A non-throwing signature alone does not prove that the hook cannot trap, allocate or block. |
 | Can a hook be inherited or attached externally? | Start with the defining type only. Keep the cleanup contract visible to other modules, including for generic instances. |
 
-**Exactly once applies to the obligation to release.** How a consuming `close()` stops `drop` from running again is still open (decision 17); the sketch shows one way. Calling `take fn close()` moves the owner into the method. The callee still owns `self` on return or propagation unless it transferred it again. The hook may therefore run inside the callee. The sketch disarms the fallback before calling the consuming primitive. Both success and failure leave the hook with nothing to release. Suppressing all cleanup because a method happens to be named `close` would leak unrelated owned fields.
+**`drop` always runs, exactly once for every value (decision 40).** A consuming `close()` that releases the resource itself marks it released, as the sketch does, and `drop` checks that. No word switches `drop` off. Calling `take fn close()` moves the owner into the method. The callee still owns `self` on return or propagation unless it transferred it again. The hook may therefore run inside the callee. The sketch marks the resource released before calling the consuming primitive. Both success and failure leave the hook with nothing to release. Suppressing all cleanup because a method happens to be named `close` would leak unrelated owned fields.
 
 For a real file wrapper, prefer a private resource token or another representation that cannot duplicate ownership. The hook can leave ordinary fields to compiler cleanup. It should never close a child and also leave the same live child for automatic release.
 

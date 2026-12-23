@@ -58,7 +58,6 @@ Indexing, ranges, `get` and every view operation come from the conversion to `Vi
 | `swap_remove(i)` | `b.swap(i, b.len - 1)`, then `b.remove(b.len - 1)` |
 | `with_capacity`, `reserve_exact` | `new`, then `reserve` |
 | `truncate`, `is_empty`, `first`, `last` | `remove_range`, `len`, `get` |
-| `try_clone`, `try_clone_in` | `new` or `new_in`, then `append` |
 | `shrink_to_fit` | Assign a new buffer. Partial shrinking waits for a use |
 | `retain`, `drain` | Wait for closures or iterators |
 
@@ -67,6 +66,8 @@ Indexing, ranges, `get` and every view operation come from the conversion to `Vi
 `push` and `push_reserved` are not two spellings of one job. `push` may allocate and fail. `push_reserved` cannot, which is what code that must not allocate calls.
 
 `try_reserve` and `try_push` become `reserve` and `push`: `throws` already says they can fail. The names are two strings in `compiler/names/builtins.cpp`, and about 40 files mention them, some historical.
+
+`try_clone` stays on `Buffer` when the elements can be cloned ([decision 37](../reviews/feature-audit.md#owner-decisions)). Its signature, and any `try_clone_in`, are not designed; for `Copy` elements, `new` then `append` works meanwhile.
 
 ## Failure and ownership
 

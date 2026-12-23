@@ -69,7 +69,7 @@ let mean = f64.nearest(total) / f64.nearest(length)
 - `W`, `usize` and `isize` follow the target width, as for arithmetic.
 - There is no `as` and no implicit conversion.
 - The `NX0403` message for a rejected `T(x)` should name these forms.
-- Float-to-integer and `f64`-to-`f32` conversions stay rejected until their rounding, NaN and range rules are decided.
+- Float-to-integer conversion is by name ([decision 41](../reviews/feature-audit.md#owner-decisions)): `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN; `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows `f64`.
 - The constant evaluator accepts only `T(x)` calls today, so these need support in required constants.
 
 ## Division and remainder
@@ -193,6 +193,6 @@ read_flags() catch (a | b) // grouping shown; see the open point on operators af
 2. Is discarding outgoing bits the right default for left shifts? Compare packet packing with checked size computation. If both workloads need loss detection, evaluate a separately named exact operation.
 3. Should a trailing `>>` continue an expression outside brackets? Any alternative must keep a nested type declaration and the following statement separate.
 4. Is a `match` on `T.checked(x)` too heavy when the caller knows the value fits? Compare real `usize`-to-`u32` uses before adding a trapping form.
-5. Does a conversion need a saturating form, and how should float-to-integer conversion round?
+5. Which rounding methods exist on floats? Decision 41 uses `f.round()` and settles the saturating form.
 
 The examples above are intended as review cases. For the proposed [checked guarantees](../plans/safety-and-effects.md#checked-guarantees), distinguish a potentially trapping operation from its operands. Wrapping addition itself cannot trap, but `buffer[i].wrapping_add(1)` still depends on a valid index. A proof that a shift count is below the word width removes only that count check.

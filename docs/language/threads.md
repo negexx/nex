@@ -48,7 +48,7 @@ Thread.start(work, name: "decoder")?
 Thread.start(work, stack_bytes: 65536)?
 ```
 
-This needs a new language feature, with three rules:
+**The owner cut named arguments** ([decision 30](../reviews/feature-audit.md#owner-decisions)), so the rules below and the calls above need a new ruling. They are left as proposed. The rules were:
 
 1. A default is a constant, so leaving an argument out does no hidden work.
 2. An optional argument is passed by name.
@@ -58,7 +58,7 @@ Renaming a parameter breaks its callers. There is no builder and no options stru
 
 ## Constraints on other features
 
-- Closures, a way to write their types and optional named arguments are prerequisites.
+- Closures, a way to write their types and a replacement for optional named arguments are prerequisites. Closures are the first thing to design once borrowing works (decision 38).
 - A closure that runs once drops its captures when it returns, not at `join`. Otherwise a failed consumer keeps a channel open and its producer hangs.
 - A capture by `edit` or `take` must be listed, so a move is never invisible.
 

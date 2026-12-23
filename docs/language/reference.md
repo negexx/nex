@@ -515,6 +515,8 @@ fn main() {
 - Diagnose ambiguous roots (NX0305), name collisions (NX0303), missing members (NX0301) and import cycles (NX0304), as the sections below say. Resolve a package conflict through a manifest alias. Importing code performs no arbitrary runtime initialization.
 - A Nex export does not guarantee a native symbol or foreign layout. Use the proposed `@export(C)` and `@repr(C)` contracts separately.
 
+**Decided, not implemented (ADR 0019).** The manifest `source` key is removed, so sources live in `src/`. A linked directory that is skipped is warned about. Files in `tests/` and `benches/` import the package as an outside user does.
+
 ### Imports and re-exports
 
 **Draft.** An import binds names in the importing file only. `import version.{version}` binds the item `version` of the module `version`. The braces select the item, so a module and one of its items may share a name. After it, `version` means the function, and the module name `version` is not bound. `import version` binds the module name, and `version.version()` reaches the item.
@@ -708,6 +710,8 @@ comptime for field in meta.fields(T) {
 ```
 
 Read-only inspection could expose public metadata. Expansion would type-check each generated operation, preserve privacy and record dependencies on the inspected definitions. Limit generated work and identify the originating declaration in diagnostics. Prefer a narrow `@derive(Eq)` before general code generation.
+
+**Decided, not implemented (ADR 0019).** Splicing and `comptime fn` are cut from the catalogue, with compile-time predicates, `nameof` and `typeof`.
 
 ## Typed errors
 
@@ -925,6 +929,8 @@ inspect(scratch)
 scratch.clear()                       // a receiver takes no marker
 ```
 
+**Decided, not implemented (ADR 0019).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode. A `ViewMut` parameter without `edit` is rejected at its signature, so `relay` and `write_in_read_mode` above are rejected there.
+
 ### Copy types
 
 **Core.** A `Copy` value is duplicated at every site where a non-`Copy` value would move, and the original stays usable. These are the types the first version treats as `Copy`.
@@ -964,6 +970,8 @@ fn dup(take packet: Buffer<u8>) {
 @derive(Copy)
 struct UserId { value: u64 }
 ```
+
+**Decided, not implemented (ADR 0019).** `try_clone` stays on `Buffer`, `String` and `Map` when their elements can be cloned. It is not in the compiler. `@derive(Key)` makes a type a map key, in place of separate `Eq` and `Hash`.
 
 ### Implicit transfer sites
 
@@ -1306,6 +1314,8 @@ fn run() throws(IoError) {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** A function that writes to a `File` it owns and lets it go on a successful path without `close()` is an error. Read-only use, early exits by `?` or `throw`, and a file that is returned, passed on or stored are not reported. `_ = file.close()` ignores the failure on purpose.
+
 ### Take arguments of failing calls
 
 **Draft.** A `take` parameter is consumed even when the call fails, as `close` shows. `try_push(take value: T)` and `push_reserved(take value: T)` follow the same rule. After `files.try_push(file)?` a non-`Copy` `file` is moved, whether the call succeeded or failed. On success the buffer owns the element. On failure the callee cleans the value up exactly once, and the caller does not clean it up again. A `Copy` value is copied, and the original stays usable. A trap in `push_reserved` promises no cleanup. A `take` argument in the scrutinee of a `match` moves when the scrutinee is evaluated, before any arm runs. So in `match files.try_push(file) { ... }` the binding `file` is already moved in every arm, the `.err` arm included, and a use of it there is NX0203, reported at that use.
@@ -1357,7 +1367,7 @@ If the second `open` fails, `first` is cleaned up before the error is returned. 
 
 ### The drop block
 
-**Decided, not implemented (ADR 0019).** A `drop { }` block in a struct is its cleanup hook, as [designed](resource-management-and-destructors.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. How a consuming `close()` stops `drop` from running again is open.
+**Decided, not implemented (ADR 0019).** A `drop { }` block in a struct is its cleanup hook, as [designed](resource-management-and-destructors.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. `drop` always runs, exactly once for every value: a `take fn close()` that releases the resource itself marks it released, for example by zeroing the handle, and `drop` checks that. No word switches `drop` off.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1464,6 +1474,8 @@ fn show(edit out: ViewMut<u8>) {
     out[0] = 2                        // accepted: the window is dead
 }
 ```
+
+**Decided, not implemented (ADR 0019).** A `take` parameter of a view type is cut.
 
 ### Forming a ViewMut
 
@@ -1906,6 +1918,8 @@ fn temp(n: u8) -> View<u8> {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** Named constant arrays are static data, so a view of one can be returned like a view of a literal.
+
 ### Views through results, options and match
 
 **Prototype.** The origin passes through wrapping. A raw `Result<View<u8>, E>` or `Option<View<u8>>` holds a view, so the value is live as long as it or anything derived from it is used. `r?` yields the view with the same origin. In `match`, the payload bound by `.ok(data)` or `.some(data)` is a copy of the view with the same origin, and the `.err` arm holds no view, because the `E` of a `Result` never holds one (see [error types hold no views](#error-types-hold-no-views)). In `x catch fallback`, the value is the view from `x` or the view of the fallback, so it borrows the origins of both `x` and the fallback (see [catch with a fallback value](#catch-with-a-fallback-value)). Static data adds no origin. A binding that is assigned views of different owners on different paths borrows all of them until its last use. Returning it follows [every return must match the origin](#every-return-must-match-the-origin): NX0202 if any of its origins is a local or a temporary, otherwise NX0205 if any of them is not the declared origin.
@@ -1934,6 +1948,8 @@ fn size_or_zero(edit packet: Buffer<u8>) -> usize {
 ```
 
 ### Views stored in structs
+
+**Decided, not implemented (ADR 0019).** Structs that hold views but stay local are cut, so this extension and [view holders stay local](#view-holders-stay-local) go away. Returnable view structs need their own design.
 
 **Prototype.** `Nex.md` leaves arbitrary stored borrows outside the first safe subset. This section is an **extension beyond `Nex.md`**: the narrowest form of a stored view that a checker could verify, kept as a hypothesis to test. A type *contains a view* when it is a view type (`View<T>`, `ViewMut<T>` or `str`), a view holder, or an `Option`, a `Result` or a fixed array whose type argument or element type contains a view. A struct is a *view holder* when the type of any of its fields contains a view, directly or through `Option`, `Result`, an array or another view holder, to any depth. The field may be a view type, as in `head: View<u8>`, or wrap one, as in `first: Option<View<u8>>` or `found: Result<View<u8>, E>`. Wrapping a view does not exempt the struct. The holder rules apply to it whether or not it is `pub`. A view holder may exist only as a local binding that a struct literal creates in the same function. Its fields may be read, and it is dropped at the end of its scope. It keeps the origin of every view in it borrowed until the last use of the holder or of a view read from it. A `pub` struct that has a field whose type contains a view is rejected (NX0208), reported at the field. A field that reaches a view only through an array or through another view holder is rejected at that field by the element and nested-holder rules of [view holders stay local](#view-holders-stay-local). The `E` of a `Result` field holds no view (see [error types hold no views](#error-types-hold-no-views)). Every other place a holder or a stored view can appear is covered by [view holders stay local](#view-holders-stay-local).
 
@@ -2525,7 +2541,7 @@ fn widen(input: View<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0019).** `T(x)` stays lossless. `T.checked(x)` returns `Option<T>`, `T.truncating(x)` keeps the low bits and `F.nearest(x)` rounds an integer to the float type `F`. Integers gain `checked_`, `wrapping_` and `saturating_` methods; there is no `overflowing_`. Float to integer stays rejected.
+**Decided, not implemented (ADR 0019).** `T(x)` stays lossless. `T.checked(x)` returns `Option<T>`, `T.truncating(x)` keeps the low bits and `F.nearest(x)` rounds an integer to the float type `F`. Integers gain `checked_`, `wrapping_` and `saturating_` methods; there is no `overflowing_`. Floats convert to integers by name: `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN, and `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows an `f64`.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2892,6 +2908,8 @@ interface Comparable {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** An `impl` for one exact generic instance is cut, so the bullet above on impls for a type with arguments goes away. Whether a generic call type-checks does not depend on the order of its arguments, which closes the order gap above.
+
 ### Conformance
 
 **Prototype.** A type conforms to an interface only by declaring it, with `struct S: I` or `impl I for S`. A type that has methods that match the signatures does not conform: `size_of(c)` with `T: Sized` is rejected (NX0601) for a `Chunk` that never declared `Sized`. The same rules hold for built-in and user-declared types.
@@ -2924,6 +2942,8 @@ struct Log { n: u32 }
 
 impl Closable for Log { }               // rejected (NX0603): Log has no close
 ```
+
+**Decided, not implemented (ADR 0019).** A struct may declare several interfaces, as in `struct S: A + B`. `impl I for S` is only for a type that is declared elsewhere. `@derive(Key)` replaces separate `Eq` and `Hash` for map keys.
 
 ### Results through type parameters
 
@@ -3047,7 +3067,7 @@ fn main() {
 
 ## Unsafe code and the C boundary
 
-**Decided, not implemented (ADR 0019).** An `@export(C)` function may take `View<T>` and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. Traps inside a C host, callbacks and the checks on views built from C input are open and need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
+**Decided, not implemented (ADR 0019).** An `@export(C)` function may take `View<T>` and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. A trap inside a C host [ends the process](#traps-and-runtime-failure). C callbacks have a function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` is passed without a marker, extra data goes through `PtrMut<u8>`, `Option<CFn(..)>` is the nullable form, and calling a received `CFn` needs `unsafe`. The checks on views built from C input are open and need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -3097,6 +3117,8 @@ fn at_fixed() -> u8 {
     return bytes[2]                     // rejected (NX0406): a constant index outside the array
 }
 ```
+
+**Decided, not implemented (ADR 0019).** A trap ends the process, inside a C host too, after a hook that the host may set for logging. Nothing unwinds across the C boundary.
 
 ## Grammar
 
@@ -3639,6 +3661,8 @@ Option<View<u8>,
 (u8, u8)                         // error: tuples are not in the first grammar
 ```
 
+**Decided, not implemented (ADR 0019).** `read` leaves `access_mode` and `receiver_mode`, the `=>` form leaves `fn_body`, `conformance` takes several interfaces (`: A + B`), and `CFn(A, B) -> R` is a new type form.
+
 #### Statements
 
 ```ebnf
@@ -3826,7 +3850,7 @@ _
 [first, ..rest]                  // error: the catalogue spells this list pattern (Prototype), and the first grammar leaves it out
 ```
 
-**Decided, not implemented (ADR 0019).** A bare name is not a whole arm pattern. It stays a binding inside a case, unless it is spelled like a case of that payload's enum.
+**Decided, not implemented (ADR 0019).** A bare name is not a whole arm pattern. It stays a binding inside a case, unless it is spelled like a case of that payload's enum. `match` also accepts literal patterns.
 
 #### Attributes
 
@@ -3855,12 +3879,12 @@ repr(C)                          // error: missing @
 struct Header { length: u8 }
 ```
 
-**Decided, not implemented (ADR 0019).** `@derive(Copy)`, `@derive(Ordered)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat.
+**Decided, not implemented (ADR 0019).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat.
 
 | Attribute | Goes on |
 |---|---|
 | `@repr(C)` | A struct or enum |
-| `@derive(Copy)`, `@derive(Ordered)` | A struct or enum |
+| `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` | A struct or enum |
 | `@export(C)` | A non-generic `pub fn` with a body and C types only |
 | `@extern(C)` | A top-level `fn` without a body |
 
@@ -3885,7 +3909,7 @@ struct Header { length: u8 }
 - Loops other than `for` over a range, and bitwise or shift operators.
 - String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
 
-**Decided, not implemented (ADR 0019).** Loops over items and conditions, `break`, `continue`, `unsafe` and the bitwise and shift operators leave this list. So do raw multiline strings. The `r"..."` form and the [assertion message](#compile-time-assertions) are added.
+**Decided, not implemented (ADR 0019).** Loops over items and conditions, `break`, `continue`, `unsafe` and the bitwise and shift operators leave this list. So do raw multiline strings. The `r"..."` form, the [assertion message](#compile-time-assertions) and literal patterns are added. Named arguments, declared `init`, the struct shorthand, `=>` bodies, computed properties and `comptime fn` are cut rather than delayed, as are extension methods, uniform calls, `...values`, `option.take()` and looping over an `Option`. `len` stays a field-like read. The delayed features wait, and closures are the first to design once borrowing works.
 
 ### Lexical and syntax errors
 

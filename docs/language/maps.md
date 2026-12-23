@@ -2,7 +2,7 @@
 
 **Proposal for discussion. Nothing here is accepted or implemented.** `Map<K, V>` is the hash map. It follows [buffers](buffers.md) and [views](views.md).
 
-**Recommendation.** A *dense* map: keys in one array, values in another, and a hash index of positions. It hands out positions and views, never a borrow of one entry, so it needs no entry type and no new borrowing rule. It iterates far faster than Rust's `HashMap`, and [looks up more slowly](#benchmarks) once it is large than Rust does with the same hash. Two [redesigns of the layout](#two-redesigns) were measured since; neither is chosen.
+**Recommendation.** A *dense* map: keys in one array, values in another, and a hash index of positions. It hands out positions and views, never a borrow of one entry, so it needs no entry type and no new borrowing rule. It iterates far faster than Rust's `HashMap`, and [looks up more slowly](#benchmarks) once it is large than Rust does with the same hash. Two [redesigns of the layout](#two-redesigns) were measured since, and the owner chose the still-split one ([ADR 0019](../decisions/0019-feature-audit-rulings.md), proposed, ruling 44). [Layout](#layout-order-and-growth) describes it.
 
 ## What exists today
 
@@ -99,20 +99,25 @@ m.values[m.find_or_add(k, 0)?] += 1   // rejected: the index edits its own base
 
 - **`Key` means `==` plus hashing**, built in, so the two cannot disagree. First version: integers, `bool`, payload-free enums and `String`. Floats are excluded. Structs come later with `@derive(Key)`.
 - **`String` keys take a `str`.** `find`, `get` and `remove` accept it. `set` and `find_or_add` copy it into a `String` only when they add an entry. In generic code only a `K` is accepted.
-- **The default hash is seeded SipHash-1-3**, so chosen keys cannot make a map slow. The seed is read once per process, which limits `Map` to hosted programs for now.
+- **The default hash is a seeded, AES-based 64-bit hash**, with SipHash where AES is missing. Three AES rounds have no formal proof against chosen keys, so this is a weaker promise than SipHash alone. The seed is read once per process, which limits `Map` to hosted programs for now.
 - Nex cannot key a map by borrowed text, as `HashMap<&str, _>` can: it allocates one `String` per distinct word.
 
 ## Layout, order and growth
 
-- A header of 24 bytes. One block holds keys, values and index, so growth succeeds or changes nothing.
-- The index is an array of 64-byte groups: 12 one-byte tags, 12 32-bit positions and 4 bytes of overflow counters. One SIMD compare tests a whole group. A map holds fewer than 2^32 entries.
-- Each entry's 32-bit hash is stored, so neither growth nor removal hashes a key again.
-- **Bug: 32 bits are too few.** The stand-in takes the group from the low bits of the stored hash, the overflow counter from bits 21 to 23 and the tag from bits 24 to 31. Above about 21 million entries (2^21 groups of 10) the group number reaches into the others, so keys of one group share those bits and the filtering weakens. Lookups stay correct, since keys are compared. The stored hash must be 64 bits.
-- A group holds at most 10 entries. There are no tombstones.
+The chosen design is the "still split" variant in [bench/map/v2](../../bench/map/v2/) (`dense.rs`, a Rust stand-in). Nothing is implemented in Nex.
+
+- Entries stay dense: `keys` and `values` are separate arrays in insertion order, and a position index finds them.
+- The index is an array of 64-byte groups: 12 one-byte tags, 12 32-bit positions and 4 bytes of overflow counters. One SIMD compare tests a whole group. A group takes 10 entries on average before the index grows, and a map holds fewer than 2^32 entries.
+- The hash is 64 bits, keyed and AES-based, with SipHash where AES is missing. The number of groups need not be a power of two.
+- No hash is stored for integer keys, so growth and removal hash those keys again. Where `String` keys keep a hash it has 64 bits.
+- There are no tombstones.
 - Up to 8 entries there is no index and no hashing, only a scan of the keys.
 - Order is insertion order until the first removal, and the same on every run.
 - Removal moves the last entry into the gap and repairs its index slot.
+- A small map lives in one block that is copied to grow. In the stand-in, past 256 KiB it reserves address space, so entries do not move when it grows: it commits more and rebuilds the index in place.
 - SIMD and unchecked indexing make this trusted library code. A fallback without SIMD is not designed.
+
+The layout measured as "as proposed" below is the earlier one: it stored a 32-bit hash per entry, used SipHash and copied one block to grow.
 
 ## Example: count words
 
@@ -159,7 +164,7 @@ From memory, not checked against current documentation.
 
 ## Benchmarks
 
-Source and raw rows are in [bench/map](../../bench/map/). **No Nex compiler takes part.** "Recommended" is a Rust stand-in for the layout above; "first design" is safe Rust with a one-slot-at-a-time index. All use `u64` keys and values and SipHash. Medians of three launches, nanoseconds per operation, lower is better. AMD Ryzen 5 5600, Windows, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Source and raw rows are in [bench/map](../../bench/map/). **No Nex compiler takes part.** "Recommended" is a Rust stand-in for the earlier layout; "first design" is safe Rust with a one-slot-at-a-time index. All use `u64` keys and values and SipHash. Medians of three launches, nanoseconds per operation, lower is better. AMD Ryzen 5 5600, Windows, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case | Entries | Rust `HashMap` | First design | Recommended |
 |---|---:|---:|---:|---:|
@@ -179,17 +184,17 @@ Source and raw rows are in [bench/map](../../bench/map/). **No Nex compiler take
 - **Small maps** are fastest up to 8 entries. From 9 to 1,024 a lookup costs about 1 ns more than in the first design.
 - **Iteration is 10 to 20 times faster** than Rust's.
 - **Removal is still about twice as slow as Rust's.**
-- **Memory is worse than first reported.** An earlier row (34 bytes for Rust, 33 for this layout) was one size, 65,536, and misleading. Averaged over six sizes per doubling, the recommended layout uses about 39 bytes per `u64` entry and Rust about 29, with peaks of 59 and 43 while growing. After sustained removal and insertion Rust grows to 40 to 57 bytes while this layout stays at 39.
+- **Memory is worse than first reported.** An earlier row (34 bytes for Rust, 33 for this layout) was one size, 65,536, and misleading. Averaged over six sizes per doubling, the earlier layout (not the redesigns below) uses about 39 bytes per `u64` entry and Rust about 29, with peaks of 59 and 43 while growing. After sustained removal and insertion Rust grows to 40 to 57 bytes while this layout stays at 39.
 - **Keys and values in one array** were at most 10% faster to find and 2.4 to 4.5 times slower to iterate, so they stay separate.
 - **Not measured:** `String` keys, hardware cache counters, peak memory during growth, and a second CPU. Above a million entries, differences under 20% are unproven. Small cases repeat the same lookups, which the processor may learn.
 
 ### Two redesigns
 
-Source and raw rows are in [bench/map/v2](../../bench/map/v2/) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Neither redesign is chosen.** The API and layout above are unchanged until the owner decides.
+Source and raw rows are in [bench/map/v2](../../bench/map/v2/) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0019, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
 
 | Variant | What it is |
 |---|---|
-| As proposed | The layout above, with SipHash |
+| As proposed | The earlier layout, with SipHash |
 | Still split | Still dense: `keys`, `values`, positions and insertion order stay. 64-bit AES hash. No stored hash for integer keys (`String` keys keep it). Past 256 KiB entries never move when the map grows: it commits more reserved address space and rebuilds the index in place |
 | Flat 1.25x | Entries inline in groups of 15 with 16 bytes of metadata. Past 256 KiB it grows by a quarter, in place. No `keys` and `values` views and no positions, so the API would change |
 
@@ -216,16 +221,16 @@ Source and raw rows are in [bench/map/v2](../../bench/map/v2/) (`main.rs`, `dens
 | Peak bytes per entry | 1,024 | 42.9 | 42.9 | 58.9 | 46.8 | 40.4 |
 | | 2,097,152 | 42.9 | 42.9 | 58.9 | 25.3 | 22.2 |
 
-- **Recommended: still split.** It keeps the API, iteration and order, and needs less memory than Rust from 32,768 entries. This is the owner's open decision.
+- **Chosen: still split.** It keeps the API, iteration and order, and needs less memory than Rust from 32,768 entries.
 - **Its cost:** against Rust with the same hash, finding a present key takes 1.6 to 1.95 times as long in the rows above, and removing all 2 million takes 2.85 times as long. Against Rust's default it is faster to find, only because of the hash.
 - **Flat 1.25x** is closer to Rust on large finds and removal, but sums `u64` values 11 to 25 times more slowly than still split (1.7 to 4 times for 64-byte values).
 - **64-byte values:** both use less memory than Rust (still split 82 to 98 bytes, flat 91 to 115, Rust 123). At 2 million, still split finds in 60 ns, flat in 38 and Rust with AES in 26.
 - **`String` keys:** the three are within about 15% of each other and of Rust on present keys at 1,024, 32,768 and 262,144 entries.
 - **Noise:** one table measured twice in a run differed by up to 29% at 2 million `u64` entries (13% or less at 1,024 and 32,768). Treat small gaps as ties. One CPU only, an AMD Ryzen 5 5600.
 
-Before either could be adopted:
+Still to settle for the chosen design, and for flat had it been chosen:
 
-- **AES needs hardware support,** and no fallback is designed.
+- **AES needs hardware support.** SipHash is the chosen fallback; it is not in the stand-in.
 - **Three AES rounds have no formal proof** against chosen keys. SipHash is a studied keyed hash, so this changes the promise in [keys and hashing](#keys-and-hashing).
 - **In-place growth is Windows-only** in the stand-in (`VirtualAlloc`), and it reserves far more address space than it uses.
 - **Per-map seeding cost is not measured:** the stand-in takes each seed from a counter.
@@ -242,7 +247,5 @@ Test random operations against a model map. Fail each allocation in turn. Check 
 
 ## Open decisions
 
-1. Dense layout, or Rust's inline table with faster large lookups and removal, and no `keys` and `values` views.
-2. Whether a program may choose a faster, unprotected hash.
-3. Whether to adopt a [redesign](#two-redesigns): still split (recommended), flat, or neither. Either brings an AES hash in place of SipHash.
-4. `==` on `str` and `String` in ordinary code. Recommended.
+1. Whether a program may choose a faster, unprotected hash.
+2. `==` on `str` and `String` in ordinary code. Recommended.
