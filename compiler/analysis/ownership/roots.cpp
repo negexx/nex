@@ -1,0 +1,354 @@
+#include "analysis/ownership/roots.hpp"
+
+#include "analysis/analysis.hpp"
+#include "analysis/flow/graph.hpp"
+#include "analysis/ownership/walk.hpp"
+#include "frontend/syntax.hpp"
+#include "support/source_map.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace nex::analysis::ownership::detail {
+namespace {
+
+using flow::Access;
+using flow::LocalId;
+using flow::Place;
+using flow::ProjectionKind;
+using flow::TempId;
+
+[[nodiscard]] constexpr bool is_view(TypeKind kind) noexcept {
+    return is_shared_view(kind) || kind == TypeKind::view_mut;
+}
+
+[[nodiscard]] bool through_element(const Place& place) noexcept {
+    return !place.projections.empty() && place.projections.front().kind == ProjectionKind::element;
+}
+
+}  // namespace
+
+// ----- The field paths -----
+
+PathId Paths::of(std::span<const flow::Projection> projections) {
+    PathId path{};
+    for (const flow::Projection& step : projections) {
+        if (step.kind != ProjectionKind::field && step.kind != ProjectionKind::open_field) {
+            break;
+        }
+        const auto next = PathId{.index = static_cast<std::uint32_t>(nodes_.size())};
+        const auto [child, added] = children_.try_emplace({path, step.name}, next);
+        if (added) {
+            nodes_.push_back({.parent = path, .depth = nodes_[path.index].depth + 1});
+        }
+        path = child->second;
+    }
+    return path;
+}
+
+PathId Paths::cut(PathId id, std::uint32_t depth) const {
+    while (nodes_[id.index].depth > depth) {
+        id = parent(id);
+    }
+    return id;
+}
+
+PathId Paths::common(PathId a, PathId b) const {
+    const std::uint32_t depth = std::min(nodes_[a.index].depth, nodes_[b.index].depth);
+    a = cut(a, depth);
+    b = cut(b, depth);
+    while (a != b) {
+        a = parent(a);
+        b = parent(b);
+    }
+    return a;
+}
+
+bool Paths::disjoint(PathId a, PathId b) const {
+    const std::uint32_t depth = std::min(nodes_[a.index].depth, nodes_[b.index].depth);
+    return cut(a, depth) != cut(b, depth);
+}
+
+bool is_view_holder(const Analysis& analysis, TypeRef type) {
+    const TypeData& data = analysis.types.get(type);
+    return data.kind == TypeKind::structure && data.symbol &&
+           analysis.view_holders.contains(*data.symbol);
+}
+
+Roots::Roots(const flow::Graph& graph, const Analysis& analysis, const Edges& edges,
+             Classify classify)
+    : graph_{graph}, analysis_{analysis}, sets_(1), held_(graph.temps.size()),
+      sources_(graph.temps.size()), joined_(graph.locals.size()), given_(graph.locals.size()),
+      begins_(count()), classify_{classify} {
+    for (const LocalId parameter : graph.parameters) {
+        const flow::Local& local = graph.locals[parameter.index];
+        if (local.mode == AccessMode::take && has_view(local.type)) {
+            given_[parameter.index] =
+                add({.root = viewed(parameter), .named = true, .formed = local.span});
+        }
+    }
+    // Of two begins on one way, the first comes first in this order too.
+    std::uint32_t at = 0;
+    for (const flow::BlockId block : edges.blocks) {
+        for (const flow::Instruction& instruction : graph.blocks[block.index].instructions) {
+            note(instruction);
+            note_begin(instruction, ++at);
+        }
+    }
+}
+
+// The storage of the locals, then that of the temporaries, then what the locals view.
+Root Roots::root(RootId id) const noexcept {
+    const std::size_t locals = graph_.get().locals.size();
+    const std::size_t temps = graph_.get().temps.size();
+    if (id.index < locals) {
+        return {.kind = RootKind::local, .index = id.index};
+    }
+    if (id.index < locals + temps) {
+        return {.kind = RootKind::temporary,
+                .index = static_cast<std::uint32_t>(id.index - locals)};
+    }
+    return {.kind = RootKind::opaque,
+            .index = static_cast<std::uint32_t>(id.index - locals - temps)};
+}
+
+RootId Roots::storage(LocalId local) noexcept { return {.index = local.index}; }
+
+RootId Roots::storage(TempId temp) const noexcept {
+    return {.index = static_cast<std::uint32_t>(graph_.get().locals.size() + temp.index)};
+}
+
+RootId Roots::viewed(LocalId local) const noexcept {
+    return {.index = static_cast<std::uint32_t>(graph_.get().locals.size() +
+                                                graph_.get().temps.size() + local.index)};
+}
+
+std::size_t Roots::count() const noexcept {
+    return (2 * graph_.get().locals.size()) + graph_.get().temps.size();
+}
+
+bool Roots::is_temporary(RootId id) const {
+    const Root of = root(id);
+    return of.kind == RootKind::temporary ||
+           (of.kind == RootKind::local && is_passing(graph_.get().locals[of.index].kind));
+}
+
+bool Roots::is_lent(RootId id) const {
+    const Root of = root(id);
+    if (of.kind != RootKind::local) {
+        return false;
+    }
+    const flow::Local& local = graph_.get().locals[of.index];
+    return (local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
+           local.mode != AccessMode::take;
+}
+
+// ----- What the types say -----
+
+TypeKind Roots::kind_of(TypeRef type) const { return analysis_.get().types.get(type).kind; }
+
+std::optional<TypeKind> Roots::kind_at(const Place& place) const {
+    const flow::Graph& graph = graph_.get();
+    const TypeTable& types = analysis_.get().types;
+    const auto* temp = std::get_if<TempId>(&place.root);
+    if (place.projections.empty()) {
+        return kind_of(temp != nullptr ? graph.temps[temp->index].type
+                                       : graph.locals[std::get<LocalId>(place.root).index].type);
+    }
+    const flow::Projection& last = place.projections.back();
+    if (last.kind == ProjectionKind::element && temp != nullptr) {
+        const TypeRef base = graph.temps[temp->index].type;
+        // The bytes of a `str` have no type of their own.
+        return types.arity(base) == 0 ? std::nullopt
+                                      : std::optional{kind_of(types.argument(base, 0))};
+    }
+    if (last.kind == ProjectionKind::field && last.symbol) {
+        const std::optional<TypeRef> declared = analysis_.get().declared[last.symbol->index];
+        return declared ? std::optional{kind_of(*declared)} : std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::optional<TempId> Roots::viewed_by(const Place& place) const {
+    const auto* temp = std::get_if<TempId>(&place.root);
+    return temp != nullptr && through_element(place) &&
+                   is_view(kind_of(graph_.get().temps[temp->index].type))
+               ? std::optional{*temp}
+               : std::nullopt;
+}
+
+// An error, an array, a Buffer, a user enum and a type argument hold none (NX0208, NX0602).
+bool Roots::has_view(TypeRef type) const {
+    const TypeTable& types = analysis_.get().types;
+    while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
+        type = types.argument(type, 0);
+    }
+    return is_view(kind_of(type)) || is_view_holder(analysis_.get(), type);
+}
+
+// ----- What each instruction makes -----
+
+void Roots::note(const flow::Instruction& instruction) {
+    if (const auto* made = std::get_if<flow::Read>(&instruction.data)) {
+        held_[made->result.index] = read(*made, instruction.span);
+    } else if (const auto* part = std::get_if<flow::Subview>(&instruction.data)) {
+        held_[part->result.index] = range(*part, instruction.span);
+    } else if (const auto* whole = std::get_if<flow::Aggregate>(&instruction.data)) {
+        const HoldSet views = unite(whole->parts | std::views::transform([this](const auto& of) {
+                                        return held_[of.value.index].views;
+                                    }) |
+                                    std::ranges::to<std::vector>());
+        held_[whole->result.index] = {.views = views, .lends = {}};
+    } else if (const auto* init = std::get_if<flow::Init>(&instruction.data);
+               init != nullptr && init->value &&
+               is_passing(graph_.get().locals[init->local.index].kind)) {
+        joined_[init->local.index].push_back(held_[init->value->index].views);
+    }
+}
+
+void Roots::note_begin(const flow::Instruction& instruction, std::uint32_t at) {
+    if (const auto* begin = std::get_if<flow::Begin>(&instruction.data)) {
+        const auto* temp = std::get_if<TempId>(&begin->item);
+        const RootId begun =
+            temp != nullptr ? storage(*temp) : storage(std::get<LocalId>(begin->item));
+        begins_[begun.index] = at;
+    }
+}
+
+Held Roots::read(const flow::Read& read, Span at) {
+    const TypeRef type = graph_.get().temps[read.result.index].type;
+    const bool to_edit = kind_of(type) == TypeKind::view_mut;
+    Source& source = sources_[read.result.index];
+    source.carried = true;
+    if (const auto* temp = std::get_if<TempId>(&read.place.root)) {
+        const std::optional<TempId> through = viewed_by(read.place);
+        source.through = through ? through : sources_[temp->index].through;
+    }
+    switch (read.access) {
+        case Access::copy:
+        case Access::move:
+        case Access::transfer_open:
+            return {.views = has_view(type) ? views_at(read.place, to_edit, at) : HoldSet{},
+                    .lends = {}};
+        case Access::view_read:
+        case Access::view_edit: {
+            const std::optional<TypeKind> viewed = kind_at(read.place);
+            if (!viewed || !is_view(*viewed)) {
+                const HoldSet views = storage_at(read.place, to_edit, at);
+                const std::optional<TempId> through = viewed_by(read.place);
+                source.formed = through ? held_[through->index].lends : views;
+                source.carried = through.has_value();
+                return {.views = views, .lends = {}};
+            }
+            break;
+        }
+        case Access::borrow_read:
+        case Access::borrow_edit:
+        case Access::access_open:
+            break;
+    }
+    // A View is what it views. A ViewMut is exclusive, so its binding is lent too, and a view of
+    // what it views is formed through it.
+    const TypeKind from = kind_at(read.place).value_or(kind_of(type));
+    const bool edits = read.access == Access::borrow_edit || read.access == Access::view_edit;
+    return {.views = has_view(type) ? views_at(read.place, to_edit, at) : HoldSet{},
+            .lends = is_shared_view(from) ? HoldSet{} : storage_at(read.place, edits, at)};
+}
+
+Held Roots::range(const flow::Subview& range, Span at) {
+    const flow::Temp& base = graph_.get().temps[range.base.index];
+    Source& source = sources_[range.result.index];
+    if (is_view(kind_of(base.type))) {
+        source.carried = true;
+        return held_[range.base.index];
+    }
+    const bool to_edit = kind_of(graph_.get().temps[range.result.index].type) == TypeKind::view_mut;
+    source.formed = storage_at({.root = range.base, .projections = {}}, to_edit, at);
+    source.through = sources_[range.base.index].through;
+    return {.views = source.formed, .lends = {}};
+}
+
+HoldSet Roots::storage_at(const Place& place, bool exclusive, Span at) {
+    const flow::Graph& graph = graph_.get();
+    const bool reborrowed = kind_at(place) == TypeKind::view_mut;
+    if (const auto* local = std::get_if<LocalId>(&place.root)) {
+        return add({.root = storage(*local),
+                    .path = path_of(place),
+                    .exclusive = exclusive,
+                    .reborrowed = reborrowed,
+                    .formed = at});
+    }
+    const TempId id = std::get<TempId>(place.root);
+    const flow::Temp& temp = graph.temps[id.index];
+    const Held held = held_[id.index];
+    if (viewed_by(place)) {
+        return unite({held.views, held.lends});
+    }
+    if (temp.kind != flow::TempKind::value) {
+        return held.lends;
+    }
+    return add(
+        {.root = storage(id), .exclusive = exclusive, .reborrowed = reborrowed, .formed = at});
+}
+
+HoldSet Roots::views_at(const Place& place, bool exclusive, Span at) {
+    const flow::Graph& graph = graph_.get();
+    if (const auto* temp = std::get_if<TempId>(&place.root)) {
+        return held_[temp->index].views;
+    }
+    const LocalId local = std::get<LocalId>(place.root);
+    if (is_passing(graph.locals[local.index].kind)) {
+        std::vector<HoldSet>& sets = joined_[local.index];
+        const HoldSet all = unite(std::exchange(sets, {}));
+        sets.push_back(all);
+        return all;
+    }
+    return add({.root = viewed(local), .exclusive = exclusive, .named = true, .formed = at});
+}
+
+// ----- The sets -----
+
+HoldSet Roots::add(Hold hold) {
+    sets_.push_back({hold});
+    return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
+}
+
+HoldSet Roots::unite(std::vector<HoldSet> sets) {
+    std::ranges::sort(sets);
+    const auto repeated = std::ranges::unique(sets);
+    sets.erase(repeated.begin(), repeated.end());
+    std::erase(sets, HoldSet{});
+    if (sets.empty()) {
+        return {};
+    }
+    if (sets.size() == 1) {
+        return sets.front();
+    }
+    std::vector<Hold> all;
+    for (const HoldSet set : sets) {
+        std::ranges::copy(sets_[set.index], std::back_inserter(all));
+    }
+    std::ranges::stable_sort(all, {}, &Hold::root);
+    std::vector<Hold> united;
+    for (const Hold& hold : all) {
+        if (united.empty() || united.back().root != hold.root) {
+            united.push_back(hold);
+        } else {
+            united.back().path = paths_.common(united.back().path, hold.path);
+            united.back().exclusive = united.back().exclusive || hold.exclusive;
+            united.back().reborrowed = united.back().reborrowed && hold.reborrowed;
+        }
+    }
+    sets_.push_back(std::move(united));
+    return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
+}
+
+}  // namespace nex::analysis::ownership::detail

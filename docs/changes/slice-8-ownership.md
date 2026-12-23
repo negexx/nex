@@ -27,6 +27,8 @@ Invariants: a package that breaks no ownership rule stays clean; a caller's NX02
 - A spread is allowed only of `Copy` elements (owner, 22 December 2026).
 - The scaling test of nested loops uses `kMaxDepth - 3`, the deepest nest that parses, not the plan's `kMaxDepth - 2`.
 
+- Pull request 2b reports NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209 inside one function, and counts the rejections that only the whole-owner rule causes. A call result carries no loan until part 3, so three corpus cases stay pending. The design is in [ADR 0020](../decisions/0020-loan-checking.md) (proposed).
+
 ## Removed
 
 None.
@@ -52,4 +54,17 @@ Last run, on the final tree:
 - `clang-tidy` over the whole tree (`--target tidy -- -k 0`): passed. The first run had findings in the new and changed files; they were fixed with no new `NOLINT`.
 - While those findings were being fixed, part of `ownership/mutability.cpp` (not yet tracked) was deleted by mistake and rebuilt from the earlier edits. The final review read the file whole.
 - The final review found that a `ViewMut` could be formed from a shared view held as an element of a `ViewMut`. It was fixed with a test before the last run.
+- Not run: `msvc-*`, `gcc-*` and the Debug presets.
+
+## Results, pull request 2b
+
+Branch `claude/slice-8-part-2b`, `clang-cl-release` only, over `be4adf8`.
+
+Last run, on the final tree:
+
+- `cmake --build --target all format-check`: passed.
+- `ctest -j 6`, slow tests included: 2626 tests, none failed, with `NexFrontendMeasure.WrapperPassesAPathWithSpaces` left out as in pull requests 1 and 2a. 8 tests that need symbolic links or non-regular files were skipped.
+- `clang-tidy` over the whole tree (`--target tidy -- -k 0`): passed. The findings in the new and changed files were fixed with no new `NOLINT`.
+- The final review found programs that were wrongly accepted: an element borrowed through a named view, a view stored through a `ViewMut`, and a read through a range of a `ViewMut`. All were fixed with tests, under the owner's rulings in ADR 0019, and rechecked.
+- Known limits are listed in ADR 0020.
 - Not run: `msvc-*`, `gcc-*` and the Debug presets.

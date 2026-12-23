@@ -35,10 +35,14 @@ add_library(nex_analysis STATIC
     literals.cpp
     needs.cpp
     operators.cpp
+    ownership/holders.cpp
+    ownership/loans.cpp
     ownership/moves.cpp
     ownership/mutability.cpp
     ownership/ownership.cpp
     ownership/places.cpp
+    ownership/roots.cpp
+    ownership/walk.cpp
     patterns.cpp
     persistent_arrays.cpp
     requirements.cpp

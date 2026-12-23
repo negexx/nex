@@ -341,11 +341,11 @@ The order of an assignment depends on its target.
 - A target with no index, as in `x = v` or `s.a = v`: the right side, then the target. In `make().a = next()`, `next` runs before `make`.
 - A compound assignment, `+=`, `-=`, `*=`, `/=` or `%=`: the target with its checks, then its current value, then the right side, then the operation and the write.
 
-A read of an element or a range lends its base from before the first index or bound until the element or view exists. A write to an element lends its base to edit from before the index is evaluated until the element is written. The base may still be read in that span, as in `p[0] = p[1]`. An index or a right side that edits the base is rejected (NX0204), and one that moves it is rejected (NX0203). `nex check` checks neither rule yet, because it tracks no loans. In a loop, a later pass that uses a base moved in this way is still NX0203.
+A read of an element or a range lends its base from before the first index or bound until the element or view exists. A write to an element lends its base to edit from before the index is evaluated until the element is written. The base may still be read in that span, as in `p[0] = p[1]`. An index or a right side that edits the base is rejected (NX0204), and one that moves it is rejected (NX0203). Where a named view lends the base, as in `v[empty_out(packet)]`, the conflict is NX0201, reported at the edit or the move itself. In a loop, a later pass that uses a base moved in this way is still NX0203.
 
 A spread copies the elements of its source, so it is allowed only when they are `Copy` ([ADR 0017](../decisions/0017-slice-8-rulings.md), clarification 10). A spread of other elements is rejected (NX0401), as in `fn f(a: [Buffer<u8>; 1]) -> [Buffer<u8>; 1] { return [..a] }`, whether the source is a parameter, a local, a temporary, a literal or a constant. Arrays, and enums with a payload case, are not `Copy`, so neither can be spread as an element, in a constant too. A type parameter is `Copy` only where it declares `Copy`.
 
-**Ruled, not yet checked.** A spread lends its source to the literal until the elements are copied, so in `[..a, change(a)]` the edit between is rejected. An index or a bound that edits or moves the base of a read, as in `a[grow(a)]` where `grow` edits `a`, is rejected: NX0204 for an edit, NX0203 for a move ([ADR 0017](../decisions/0017-slice-8-rulings.md)). `nex check` does not report either yet, since both need loans.
+**Draft.** A spread lends its source to the literal until the elements are copied, so in `[..a, change(a)]` the edit between is rejected (NX0204). An index or a bound that edits or moves the base of a read, as in `a[grow(a)]` where `grow` edits `a`, is rejected: NX0204 for an edit, NX0203 for a move ([ADR 0017](../decisions/0017-slice-8-rulings.md)). Each is reported at the element, index or bound that contains the edit or move.
 
 ```nex
 fn bump(edit x: u8) -> u8 {
@@ -740,7 +740,7 @@ test "valid input" {
 
 - A lexical or syntax error in any file of a package stops semantic checking of every file of the package. See [lexical and syntax errors](#lexical-and-syntax-errors).
 - A program with a rejected signature is not checked further. The checker reports the signature and checks no body and no call of the program. A signature error is a diagnostic reported at a function header (a parameter, the `->` line, a `from` clause or a `throws` clause), at a field or payload of a type declaration or, **Draft**, at an alias target or for a [containment or alias cycle](#fundamental-types). Examples are NX0206, NX0208 and an unresolved type name (NX0301) in a header.
-- When two ownership rules apply to one call, the precedence in [edit exclusivity](#edit-exclusivity) picks one, with NX0201 before NX0203 and NX0204.
+- When two ownership rules apply to one call, the precedence in [edit exclusivity](#edit-exclusivity) picks one, with NX0201 before NX0203 and NX0204. When two of them apply to one access, the first of these is reported: NX0210 or NX0211, NX0208, NX0207, NX0201, NX0203, NX0202, NX0209, NX0204 ([ADR 0019](../decisions/0019-loan-rulings.md)).
 
 ```text
 fn set(edit slot: View<u8>, source: View<u8>) {   // rejected (NX0208): the one diagnostic
@@ -755,7 +755,7 @@ fn use_set(source: View<u8>) {
 
 ## Ownership and access modes
 
-**Core.** This section says who owns a value after each operation, what a call may do to its arguments and which uses are rejected. Each rule from here to [traps and runtime failure](#traps-and-runtime-failure) has its own heading and an example. The rules about files, scope, contracts and the lexical and syntax forms have their own headings in the earlier sections and in the grammar, and the lookup table above lists them. Accepted examples are `nex` blocks. Rejected ones are `text` blocks, and a comment names the rejected line and its diagnostic code. A rule that says *reported at* names the physical line on which the conformance corpus records the diagnostic. The codes are defined in the [diagnostic registry](../contracts/diagnostic-codes.md). No compiler has checked any example here. `nex check` enforces part of these rules: moves and use after move (NX0203, NX0210 and NX0211), mutable places (NX0207), views where none may be (NX0208), and NX0206 for a `ViewMut` result only. It tracks no loans yet, so a conflict or a move that depends on a value being lent is not reported. NX0201, NX0202, NX0204, NX0205, NX0209 and the rest of NX0206 are not reported.
+**Core.** This section says who owns a value after each operation, what a call may do to its arguments and which uses are rejected. Each rule from here to [traps and runtime failure](#traps-and-runtime-failure) has its own heading and an example. The rules about files, scope, contracts and the lexical and syntax forms have their own headings in the earlier sections and in the grammar, and the lookup table above lists them. Accepted examples are `nex` blocks. Rejected ones are `text` blocks, and a comment names the rejected line and its diagnostic code. A rule that says *reported at* names the physical line on which the conformance corpus records the diagnostic. The codes are defined in the [diagnostic registry](../contracts/diagnostic-codes.md). No compiler has checked any example here. `nex check` enforces part of these rules: moves and use after move (NX0203, NX0210 and NX0211), mutable places (NX0207), views where none may be (NX0208), conflicts with a loan or a live view inside one function (NX0201, NX0203, NX0204 and NX0209), views that outlive their owner inside one function (NX0202), and NX0206 for a `ViewMut` result only. It follows no loan through the result of a call yet, so an error that depends on one is not reported. NX0205 and the rest of NX0206 are not reported.
 
 Two kinds of binding matter. An *owning binding* is a binding of a non-view type, such as a `Buffer<T>`, a `File`, an array, a struct or an integer. A *view binding* is a binding of a view type or of a type that holds a view: `View<T>`, `ViewMut<T>`, `str`, `Option<View<T>>` or a view holder (see [views stored in structs](#views-stored-in-structs)). The *root binding* of a place is the name before its first `.` or `[`. The root binding of `pair.first[2]` is `pair`.
 
@@ -1125,7 +1125,7 @@ fn drain(take packet: Buffer<u8>, n: usize) {
 
 ### Edit exclusivity
 
-**Core.** `edit` access is exclusive. **Draft.** Within one call, counting the receiver as the first argument, arguments are evaluated left to right. A `take` argument moves its binding when it is evaluated. The exclusive access of an `edit` argument or of an `edit fn` receiver begins after every argument has been evaluated and lasts until the call returns. A `read` argument that is an owning binding, and any view argument, holds a read borrow until the call returns. A `Copy` value that holds no view, such as `packet.len` or the scalar `n`, is copied when it is evaluated. It moves nothing and holds no borrow, so the rows below about `take` apply only to a non-`Copy` root: `pair(n, n)` with `take a: u32` is accepted. The conflict between two arguments is decided by their root binding. A view of one field and an edit of another field have the same root binding, and conflict. **Not checked yet:** `nex check` reports none of the conflicts in the table below or in the two paragraphs after it except a use after a move (NX0203), such as a `take` argument followed by a later mention of its root. NX0201, NX0204 and NX0209 are not reported.
+**Core.** `edit` access is exclusive. **Draft.** Within one call, counting the receiver as the first argument, arguments are evaluated left to right. A `take` argument moves its binding when it is evaluated. The exclusive access of an `edit` argument or of an `edit fn` receiver begins after every argument has been evaluated and lasts until the call returns. A `read` argument that is an owning binding, and any view argument, holds a read borrow until the call returns. A `Copy` value that holds no view, such as `packet.len` or the scalar `n`, is copied when it is evaluated. It moves nothing and holds no borrow, so the rows below about `take` apply only to a non-`Copy` root: `pair(n, n)` with `take a: u32` is accepted. The conflict between two arguments is decided by their root binding. A view of one field and an edit of another field have the same root binding, and conflict. **Not checked yet:** `nex check` reports the conflicts of this section, but follows no loan through the result of a call, so a view that a call returns blocks nothing yet.
 
 | Arguments of one call with one root binding | Outcome |
 |---|---|
@@ -1141,7 +1141,7 @@ NX0201 wins over NX0203 and NX0204 when a view binding is involved. When an argu
 
 **Draft.** A `read` argument, an `edit` place that an earlier argument names (`p`, `p[0]` or `p.field`) and any view that an earlier argument evaluates are loans on their root binding. The loan is held while the later arguments are evaluated, including inside nested calls. A later argument whose evaluation edits, clears, reserves or moves that root conflicts with it. A nested edit use of the root is NX0204, the edit case of the table. A nested move of the root is NX0203. Both are reported at the later argument. A nested call that only reads the root, and a read of a `Copy` value such as `p.len`, conflict with nothing, so `resize(p, p.len)` stays accepted. The nested call is not itself an argument of this call, which is why a nested move is NX0203 and not the NX0204 of the table for a direct `take` argument.
 
-**Draft.** A live `ViewMut` is exclusive. A `ViewMut` is live from its creation up to its last use, as any view is (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)). A `read` use of its binding anywhere in that span is rejected (NX0209), reported at that read. A read after the last use is accepted. An `edit` or `take` use is NX0201, as for any view. A `ViewMut` binding that is passed on for an `edit` parameter is an `edit` argument whose root is that binding, so the table above applies to it. A `read` parameter of type `ViewMut<T>` is read-only and is never passed on (see [access modes and call sites](#access-modes-and-call-sites)). A view whose type is not `ViewMut` must not be the type of an `edit` parameter. See [edit parameters that hold views](#edit-parameters-that-hold-views).
+**Draft.** A live `ViewMut` is exclusive. A `ViewMut` is live from its creation up to its last use, as any view is (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)). A `read` use of its binding anywhere in that span is rejected (NX0209), reported at that read. A read after the last use is accepted. An `edit` or `take` use is NX0201, as for any view. One read has one code. A read of an owner that was already moved is NX0203, and not NX0209. A read that also conflicts with an `edit` argument of the same call is NX0209, and not NX0204 ([ADR 0019](../decisions/0019-loan-rulings.md)). So with `w` live, `append(packet, packet)` is NX0201 at the first argument and NX0209 at the second. A `ViewMut` binding that is passed on for an `edit` parameter is an `edit` argument whose root is that binding, so the table above applies to it. A `read` parameter of type `ViewMut<T>` is read-only and is never passed on (see [access modes and call sites](#access-modes-and-call-sites)). A view whose type is not `ViewMut` must not be the type of an `edit` parameter. See [edit parameters that hold views](#edit-parameters-that-hold-views).
 
 ```nex
 fn append(edit dst: Buffer<u8>, src: Buffer<u8>) { }
@@ -1311,7 +1311,7 @@ fn split(take pair: Pair) -> Buffer<u8> {
 
 **Core** for the rules that a view never outlives its owner and that a live view blocks changes to its whole owner. **Prototype** for origin inference, the `from` clause and views held in structs, which `Nex.md` marks as hypotheses to measure. A *view type* is `View<T>`, `ViewMut<T>` or `str`. A view owns no elements and records a start and a length. The *owner* of a view is the owning binding whose storage it reads. [ADR 0006](../decisions/0006-origin-clause.md) holds the decisions about the `from` clause. The registry entry for `NX0201` points here.
 
-**Not checked yet.** `nex check` does not enforce the loan rules of this part yet: NX0201, NX0202, NX0204 and NX0209, and NX0203 for a move under a loan. It does not enforce NX0205, and it enforces NX0206 only for a `ViewMut` result without an edit origin (rule 4). Rules 2, 3, 6 and 7 below are stated as the rules, and are not reported yet. NX0207 (mutable places) and NX0208 (views where none may be) are enforced.
+**Checked in part.** `nex check` enforces NX0201, NX0202, NX0203 for a move under a loan, NX0204 and NX0209 inside one function, but follows no loan through the result of a call. So the examples below in which `payload` returns the view, such as `let bytes = payload(packet)?` and then `packet.clear()`, are not rejected yet, and neither is `return payload(local[..])?`. It does not enforce NX0205, and it enforces NX0206 only for a `ViewMut` result without an edit origin (rule 4). Rules 2 and 3 below, and the NX0205 of rule 6, are stated as the rules, and are not reported yet. NX0207 (mutable places) and NX0208 (views where none may be) are enforced.
 
 ### Borrowable storage
 
@@ -1427,6 +1427,8 @@ struct Frame {
 
 Declaring a view and never using it, shadowing it, and the end of its scope are not uses.
 
+**Draft.** A view that is stored through a `ViewMut` of views, as in `w[0] = p[..]` with `edit w: ViewMut<View<u8>>`, is held by `w` from then on, beside what `w` held before. No local can own storage whose elements are views, so that storage is the caller's, and the exit of the function counts as a use of what was stored there, through a parameter or through a local that such a parameter was moved to: a `p.clear()` after the store is NX0201 even if `w` is not read again ([ADR 0019](../decisions/0019-loan-rulings.md)).
+
 ```nex
 fn first_and_size(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?     // creates a view of packet
@@ -1511,6 +1513,8 @@ If `payload` fails, `?` returns before the `clear`. The caller keeps `packet` in
 
 **Core.** A view may be used only while its origin is alive in the current function. A use of a view whose origin has ended, including returning it from the function, is rejected. This is the `NX0202` condition. These origins end when the function returns: a local `let` or `var` array or `Buffer<T>`, and a `take` parameter. A `take` parameter is local even when its type is a view, so returning it, or a view derived from it, is NX0202. A local also ends when the block that declares it ends. A temporary ends earlier, with its statement (see [temporary owners](#temporary-owners)). These origins outlive the call: a `read` or `edit` parameter, and static data. The diagnostic is reported at the use of the dead view, and for a return it is the `return` line. It shows where the owner is declared and where the view was formed.
 
+**Draft.** An owner that ends with its block gives one NX0202, at the next use of a view of it, or at the `return` that has that use. What a `catch` binds ends with its handler, so in `let v = make(b) catch |e| e[..1]` the value of the `catch` is that next use. A view of a local or of a `take` parameter that is stored through a `ViewMut` of views, as in `w[0] = local[..]` with `edit w: ViewMut<View<u8>>`, outlives the function too and is NX0202 at the store. A view in the default of a struct field must be of static data, else it is NX0202 at the default expression ([ADR 0017](../decisions/0017-slice-8-rulings.md)). A returned value that uses an owner after its move is NX0203 at that use, and not NX0202 ([ADR 0019](../decisions/0019-loan-rulings.md)).
+
 ```text
 fn local_view() -> View<u8> {
     let local: [u8; 3] = [1, 2, 3]
@@ -1533,7 +1537,7 @@ fn keep(take v: View<u8>) -> View<u8> {
 
 ### Temporary owners
 
-**Draft.** A *temporary owner* is a non-`Copy` owning value that no binding holds. The result of `pass(b)` in `pass(b)[..1]` is one, and so is an array literal with a non-literal element. A temporary owner lives until the end of the statement that creates it and is cleaned up there (see [cleanup order](#cleanup-order)). A view whose origin is a temporary owner may be used inside that statement. It may not be bound with `let` or `var`, assigned or returned, because it would be used after its owner is gone. That is NX0202, reported at the `let`, the assignment or the `return` line. [Static data](#static-data) is not a temporary owner and is exempt.
+**Draft.** A *temporary owner* is a non-`Copy` owning value that no binding holds. The result of `pass(b)` in `pass(b)[..1]` is one, and so is an array literal with a non-literal element. A temporary owner lives until the end of the statement that creates it and is cleaned up there (see [cleanup order](#cleanup-order)). A view whose origin is a temporary owner may be used inside that statement. It may not be bound with `let` or `var`, assigned or returned, because it would be used after its owner is gone. That is NX0202, reported at the `let`, the assignment or the `return` line, and once: what is done with a binding after it is refused is not reported again. A binding that begins after the temporary, such as one of a `match` arm, may hold the view, as it ends first ([ADR 0019](../decisions/0019-loan-rulings.md)). A view of a named constant array is a view of a temporary ([ADR 0017](../decisions/0017-slice-8-rulings.md)). [Static data](#static-data) is not a temporary owner and is exempt.
 
 ```nex
 fn temp_len(take b: Buffer<u8>) -> usize {
@@ -1707,7 +1711,7 @@ struct Holder {
 
 #### Every return must match the origin
 
-**Prototype.** Rule 6. **Not checked yet** (NX0205, and NX0202 for a view of a local). Every `return` of a view, including early returns, must return a view whose origin is the declared or inferred origin, or static data. A view of another parameter is an origin mismatch (NX0205). A view of a local, of a `take` parameter or of a temporary is NX0202. Both are reported at that `return`. A returned binding may hold views of several origins, because it was assigned on different paths. If any of its origins is a local or a temporary, the `return` is NX0202. Otherwise, if any origin is not the declared or inferred origin, it is NX0205. Static data adds no origin.
+**Prototype.** Rule 6. **Not checked yet** (NX0205, and any origin that comes through the result of a call). Every `return` of a view, including early returns, must return a view whose origin is the declared or inferred origin, or static data. A view of another parameter is an origin mismatch (NX0205). A view of a local, of a `take` parameter or of a temporary is NX0202. Both are reported at that `return`. A returned binding may hold views of several origins, because it was assigned on different paths. If any of its origins is a local or a temporary, the `return` is NX0202. Otherwise, if any origin is not the declared or inferred origin, it is NX0205. Static data adds no origin.
 
 ```text
 fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
@@ -1741,7 +1745,7 @@ fn pick_scratch(input: View<u8>, edit scratch: Buffer<u8>, flag: bool)
 
 #### No eligible parameter
 
-**Prototype.** Rule 7. **Not checked yet** (NX0202). Rule 4 is checked first, so this rule is for a result that is not a `ViewMut`. A function with such a view-bearing result and no eligible parameter has a valid signature, and rule 7 never reports a diagnostic of its own at the `->` line. Each `return` of a view that is not [static data](#static-data) is rejected (NX0202) at that `return`, whatever the view derives from: a local, a `take` parameter or a temporary. A function with no eligible parameter may return static data on every path.
+**Prototype.** Rule 7. **Not checked yet** for a view that comes through the result of a call. Rule 4 is checked first, so this rule is for a result that is not a `ViewMut`. A function with such a view-bearing result and no eligible parameter has a valid signature, and rule 7 never reports a diagnostic of its own at the `->` line. Each `return` of a view that is not [static data](#static-data) is rejected (NX0202) at that `return`, whatever the view derives from: a local, a `take` parameter or a temporary. A function with no eligible parameter may return static data on every path.
 
 ```nex
 fn name(e: DecodeError) -> str {
@@ -1832,6 +1836,22 @@ fn window_len(input: View<u8>) -> usize {
         .some(v) => v.len,
         .none    => 0,
     }
+}
+```
+
+**Draft.** A struct literal holds the views of its fields until it is made, as a call holds those of its arguments ([ADR 0019](../decisions/0019-loan-rulings.md)). A later field that edits the owner of such a view is rejected (NX0204), and so is one whose value is the owner itself. A later field that moves the owner inside its value is rejected (NX0203). Each is reported at the later field's value. A later field may read the owner.
+
+```text
+struct Sized {
+    head: View<u8>,
+    n: usize,
+}
+
+fn sized_len(take p: Buffer<u8>) -> usize {
+    let a = Sized { head: p[..], n: p.len }              // accepted: the second field only reads p
+    let b = Sized { head: p[..], n: empty_out(p) }       // rejected (NX0204): p is edited while head views it
+    let c = Sized { head: p[..], n: consume_len(p) }     // rejected (NX0203): p is moved while head views it
+    return c.n
 }
 ```
 
@@ -2656,7 +2676,7 @@ Parameter names and attributes do not matter. A missing or different method is r
 
 **Privacy.** The method must be visible from the module that declares the conformance: it is `pub`, built in, or declared in that module. A private method of another module is rejected (NX0302) at the interface name. So a module can conform its own private methods, which are then callable through the interface, and no other module can expose them.
 
-**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. A method that needs a `Copy` element (`get`) counts only where the element is `Copy`. A field such as `len` never satisfies a method. Conformance compares these modes. The ownership checker enforces them where NX0207 applies, so `clear` on a temporary is rejected. It tracks no loans yet.
+**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. A method that needs a `Copy` element (`get`) counts only where the element is `Copy`. A field such as `len` never satisfies a method. Conformance compares these modes. The ownership checker enforces them where NX0207 applies, so `clear` on a temporary is rejected. It follows no loan through the result of a call yet.
 
 ```nex
 import std.fs.{File, IoError}

@@ -1,0 +1,12 @@
+//! expect: NX0204 line 11
+//! covers: rule.spread-source-edited
+// Reference: Evaluation order (a spread lends its source until the elements are copied).
+
+fn change(edit a: [u8; 2]) -> u8 {
+    a[0] = 1
+    return a[1]
+}
+
+fn extend(edit a: [u8; 2]) -> [u8; 3] {
+    return [..a, change(a)]
+}

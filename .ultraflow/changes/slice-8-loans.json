@@ -7,27 +7,62 @@
     {
       "id": "conflicts",
       "text": "Conflicts inside a statement (NX0204, NX0203) and under live views (NX0201, NX0209)",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:28.465Z",
+        "run": "d6b9794f-b0f2-44bc-a13f-ca5933008654",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "lifetime",
       "text": "Local NX0202",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipLoans\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:29.252Z",
+        "run": "b58185c3-b330-4ac6-9702-469c70c41db0",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "count",
       "text": "Conservative rejections counted by cause",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipCorpus\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipCorpus\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:29.837Z",
+        "run": "b4ecd428-f08c-4035-95ff-924104d651fc",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "scaling",
       "text": "Solver stays within the planned bounds",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:41.573Z",
+        "run": "0c3f1344-7797-4b99-9f2a-f2ffe78a42c8",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     },
     {
       "id": "corpus",
       "text": "Only the three part 3 cases stay pending, pass cases clean",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^nex_\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T10:48:47.605Z",
+        "run": "efdb9862-932b-4bb8-a1d9-f1c4d89b42a7",
+        "commit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -48,11 +83,15 @@
         "compiler/analysis/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "low"
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4e44fdaf-c219-40cc-89b5-6ee6dcaacd2e",
+      "evidence": "uncommitted over be4adf8; build+format-check clean, ctest ^Ownership 78/78; ultraflow:reviewer pass, pure move."
     },
     {
       "id": "s7",
@@ -78,14 +117,20 @@
         "compiler/analysis/CMakeLists.txt",
         "tests/unit/ownership_loans_test.cpp",
         "tests/unit/CMakeLists.txt",
-        "tests/e2e/corpus_pending.cmake"
+        "tests/e2e/corpus_pending.cmake",
+        "docs/language/reference.md",
+        "docs/decisions/0019-loan-rulings.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "extreme",
-      "failureCost": "high"
+      "failureCost": "high",
+      "failures": 0,
+      "lastCheck": "passed",
+      "revision": "73b7021a-e166-451c-8394-2e329db8ed5e",
+      "evidence": "uncommitted over be4adf8; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 230/230; ultraflow:reviewer: struct-literal gap and stale reference fixed, recheck pass."
     },
     {
       "id": "s8",
@@ -109,14 +154,23 @@
         "compiler/analysis/codes.hpp",
         "compiler/analysis/CMakeLists.txt",
         "tests/unit/ownership_loans_test.cpp",
-        "tests/e2e/corpus_pending.cmake"
+        "tests/e2e/corpus_pending.cmake",
+        "compiler/analysis/ownership/roots.hpp",
+        "compiler/analysis/ownership/roots.cpp",
+        "compiler/analysis/ownership/moves.hpp",
+        "docs/language/reference.md",
+        "docs/decisions/0019-loan-rulings.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "extreme",
-      "failureCost": "high"
+      "failureCost": "high",
+      "failures": 0,
+      "lastCheck": "passed",
+      "revision": "12cf6fda-185f-497a-ac44-0c06422ab8e9",
+      "evidence": "uncommitted over be4adf8; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 243/243; ultraflow:reviewer pass, its duplicate-report and test-gap minors fixed, owner ruled NX0209 over NX0204."
     },
     {
       "id": "s9",
@@ -137,14 +191,24 @@
         "compiler/analysis/ownership/holders.cpp",
         "compiler/analysis/codes.hpp",
         "tests/unit/ownership_loans_test.cpp",
-        "tests/e2e/corpus_pending.cmake"
+        "tests/e2e/corpus_pending.cmake",
+        "compiler/analysis/ownership/loans.hpp",
+        "compiler/analysis/ownership/roots.hpp",
+        "compiler/analysis/ownership/roots.cpp",
+        "compiler/analysis/ownership/ownership.cpp",
+        "docs/language/reference.md",
+        "docs/decisions/0019-loan-rulings.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "455bd48c-8f55-43a2-a339-526739a5a1c7",
+      "evidence": "uncommitted over be4adf8; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 254/254; ultraflow:reviewer: catch-capture blocker and match report fixed, recheck pass; three owner rulings in ADR 0019."
     },
     {
       "id": "s10",
@@ -171,19 +235,30 @@
         "tests/e2e/run_corpus_case.cmake",
         "tests/conformance/coverage.txt",
         "tests/conformance/README.md",
-        "docs/contracts/conformance-corpus.md"
+        "docs/contracts/conformance-corpus.md",
+        "compiler/analysis/ownership/loans.hpp",
+        "compiler/analysis/ownership/roots.hpp",
+        "compiler/analysis/ownership/roots.cpp",
+        "compiler/analysis/ownership/holders.hpp",
+        "compiler/analysis/ownership/holders.cpp",
+        "compiler/analysis/ownership/moves.hpp",
+        "tests/unit/lexer_recovery_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "low"
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0d02284e-d25b-40c7-9e79-24ea9bdd7d2c",
+      "evidence": "uncommitted over be4adf8; build+format-check clean, ctest S10 set 209/209; ultraflow:reviewer: counter cost and bound fixed, recheck pass."
     },
     {
       "id": "s11",
       "title": "2b corpus, documents and ADR 0020",
-      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -LE slow && ctest --preset clang-cl-release -j 6 -R \"^RecoveryFuzzInputs\"",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -LE slow -E WrapperPassesAPathWithSpaces && ctest --preset clang-cl-release -j 6 -R \"^RecoveryFuzzInputs\"",
       "after": [
         "s10"
       ],
@@ -213,19 +288,28 @@
         "docs/backlog.md",
         "docs/changes/slice-8-ownership.md",
         "docs/plans/memory-safety.md",
-        "docs/roadmap.md"
+        "docs/roadmap.md",
+        "tests/unit/lexer_recovery_test.cpp",
+        "tests/e2e/run_corpus_case.cmake",
+        "docs/contracts/cpp-style.md",
+        "tests/e2e/fixtures/corpus_pending/fail/pending.nex",
+        "docs/contracts/diagnostics-json.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "low"
+      "failureCost": "low",
+      "failures": 0,
+      "lastCheck": "passed",
+      "revision": "07311c69-a374-4ccd-a78b-6e49e76bfc4e",
+      "evidence": "uncommitted over be4adf8; recorded check passed; ultraflow:reviewer: three stale-document majors fixed."
     },
     {
       "id": "s12",
       "title": "Scaling tests and 2b gate",
-      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -E WrapperPassesAPathWithSpaces",
       "after": [
         "s11"
       ],
@@ -239,11 +323,15 @@
         "docs/changes/slice-8-ownership.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "65291ca7-6e69-4002-889f-073e1602dbb9",
+      "evidence": "uncommitted over be4adf8; recorded check passed (full suite with the known PowerShell test left out), clang-tidy clean."
     }
   ],
   "events": [
@@ -337,11 +425,372 @@
       "at": "2026-12-22T19:10:51.666Z",
       "action": "approve",
       "note": "Project owner, 22 December 2026, in chat: 'Approve and start 2a' - approved docs/plans/slice-8-loans.md with its readings."
+    },
+    {
+      "at": "2026-12-22T23:22:31.782Z",
+      "action": "scope",
+      "key": "s11",
+      "note": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -LE slow -E WrapperPassesAPathWithSpaces && ctest --preset clang-cl-release -j 6 -R \"^RecoveryFuzzInputs\""
+    },
+    {
+      "at": "2026-12-22T23:22:31.874Z",
+      "action": "scope",
+      "key": "s12",
+      "note": "cmake --build --preset clang-cl-release -j 6 --target all format-check && ctest --preset clang-cl-release -j 6 -E WrapperPassesAPathWithSpaces"
+    },
+    {
+      "at": "2026-12-22T23:22:31.965Z",
+      "action": "approve",
+      "note": "Owner, 22 December 2026: 'Approve and start 2a' approved docs/plans/slice-8-loans.md. 23 December 2026: 'merge #21 and start part 2b', and chose 'Yes, leave it out' for the wrapper test in the s11 and s12 checks."
+    },
+    {
+      "at": "2026-12-22T23:22:32.183Z",
+      "action": "start",
+      "key": "s6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T23:24:41.796Z",
+      "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T23:25:14.590Z",
+      "action": "done",
+      "key": "s6",
+      "note": "uncommitted over be4adf8; build+format-check clean, ctest ^Ownership 78/78; ultraflow:reviewer pass, pure move."
+    },
+    {
+      "at": "2026-12-22T23:25:14.715Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T23:41:28.124Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T23:48:18.311Z",
+      "action": "block",
+      "key": "s7",
+      "note": "Owner ruled struct-literal conflicts (NX0204/NX0203); reference and ADR 0019 join the file list"
+    },
+    {
+      "at": "2026-12-22T23:48:18.478Z",
+      "action": "scope",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-22T23:48:18.580Z",
+      "action": "approve",
+      "note": "Owner, 23 December 2026: struct-literal conflicts get 'NX0204 and NX0203 (Recommended)', added to S7 and recorded in ADR 0019; file list adds reference.md and ADR 0019."
+    },
+    {
+      "at": "2026-12-22T23:48:18.800Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-22T23:51:54.823Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-22T23:52:49.158Z",
+      "action": "done",
+      "key": "s7",
+      "note": "uncommitted over be4adf8; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 230/230; ultraflow:reviewer: struct-literal gap and stale reference fixed, recheck pass."
+    },
+    {
+      "at": "2026-12-22T23:52:49.312Z",
+      "action": "scope",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-22T23:52:49.401Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing 'fix lists freely': s8 also writes roots.{hpp,cpp}, moves.hpp and reference.md; no design, check or step change."
+    },
+    {
+      "at": "2026-12-22T23:52:49.625Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T00:13:39.970Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T00:28:06.812Z",
+      "action": "block",
+      "key": "s8",
+      "note": "Record the NX0209 precedence ruling in ADR 0019"
+    },
+    {
+      "at": "2026-12-23T00:28:06.971Z",
+      "action": "scope",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-23T00:28:07.066Z",
+      "action": "approve",
+      "note": "Owner, 23 December 2026: a read argument that is both NX0209 and NX0204 reports 'NX0209 (Recommended)'; ADR 0019 joins s8's file list."
+    },
+    {
+      "at": "2026-12-23T00:28:07.291Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T00:30:37.573Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T00:30:37.697Z",
+      "action": "done",
+      "key": "s8",
+      "note": "uncommitted over be4adf8; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 243/243; ultraflow:reviewer pass, its duplicate-report and test-gap minors fixed, owner ruled NX0209 over NX0204."
+    },
+    {
+      "at": "2026-12-23T00:30:37.850Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-23T00:30:48.708Z",
+      "action": "block",
+      "key": "s9",
+      "note": "Extend file list before starting"
+    },
+    {
+      "at": "2026-12-23T00:30:48.886Z",
+      "action": "scope",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-23T00:30:48.995Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing 'fix lists freely': s9 also writes loans.hpp, roots.{hpp,cpp}, ownership.cpp and reference.md; no design, check or step change."
+    },
+    {
+      "at": "2026-12-23T00:30:49.269Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-23T00:51:23.974Z",
+      "action": "block",
+      "key": "s9",
+      "note": "Record the three NX0202 rulings in ADR 0019"
+    },
+    {
+      "at": "2026-12-23T00:51:24.121Z",
+      "action": "scope",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-23T00:51:24.210Z",
+      "action": "approve",
+      "note": "Owner, 23 December 2026: NX0202 ranks 'Below NX0203', a store of a local's view into a ViewMut of views is 'NX0202 at the store', and a refused binding reports 'One, at the let'; ADR 0019 joins s9's file list."
+    },
+    {
+      "at": "2026-12-23T00:51:24.418Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T01:03:27.195Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T01:09:52.640Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T01:10:56.002Z",
+      "action": "done",
+      "key": "s9",
+      "note": "uncommitted over be4adf8; build+format-check clean, ctest ^(Ownership|nex_corpus) -LE slow 254/254; ultraflow:reviewer: catch-capture blocker and match report fixed, recheck pass; three owner rulings in ADR 0019."
+    },
+    {
+      "at": "2026-12-23T01:10:56.280Z",
+      "action": "scope",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-23T01:10:56.392Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing 'fix lists freely': s10 also writes the loan checker's sources and lexer_recovery_test.cpp; no design, check or step change."
+    },
+    {
+      "at": "2026-12-23T01:10:56.657Z",
+      "action": "start",
+      "key": "s10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T01:18:02.697Z",
+      "key": "s10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T01:21:11.691Z",
+      "key": "s10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T01:21:22.376Z",
+      "action": "done",
+      "key": "s10",
+      "note": "uncommitted over be4adf8; build+format-check clean, ctest S10 set 209/209; ultraflow:reviewer: counter cost and bound fixed, recheck pass."
+    },
+    {
+      "at": "2026-12-23T01:21:22.534Z",
+      "action": "scope",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-23T01:21:22.628Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing 'fix lists freely': s11 also writes lexer_recovery_test.cpp, run_corpus_case.cmake and cpp-style.md; no design, check or step change."
+    },
+    {
+      "at": "2026-12-23T01:21:22.846Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-23T01:26:34.784Z",
+      "action": "block",
+      "key": "s11",
+      "note": "The runner's pending fixture is now reported; add it to the file list"
+    },
+    {
+      "at": "2026-12-23T01:26:34.935Z",
+      "action": "scope",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-23T01:26:35.028Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing 'fix lists freely': s11 also writes the runner's pending fixture; no design, check or step change."
+    },
+    {
+      "at": "2026-12-23T01:26:35.250Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T01:27:12.416Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T01:29:33.841Z",
+      "action": "block",
+      "key": "s11",
+      "note": "diagnostics-json.md is stale; add it"
+    },
+    {
+      "at": "2026-12-23T01:29:33.996Z",
+      "action": "scope",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-23T01:29:34.091Z",
+      "action": "approve",
+      "note": "Re-recorded under the owner's standing 'fix lists freely': s11 also writes diagnostics-json.md; no design, check or step change."
+    },
+    {
+      "at": "2026-12-23T01:29:34.332Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T01:30:05.136Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T01:30:05.297Z",
+      "action": "done",
+      "key": "s11",
+      "note": "uncommitted over be4adf8; recorded check passed; ultraflow:reviewer: three stale-document majors fixed."
+    },
+    {
+      "at": "2026-12-23T01:30:05.524Z",
+      "action": "start",
+      "key": "s12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T03:02:58.145Z",
+      "key": "s12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T03:03:00.773Z",
+      "action": "done",
+      "key": "s12",
+      "note": "uncommitted over be4adf8; recorded check passed (full suite with the known PowerShell test left out), clang-tidy clean."
+    },
+    {
+      "action": "verify",
+      "key": "conflicts",
+      "at": "2026-12-23T10:48:28.465Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "lifetime",
+      "at": "2026-12-23T10:48:29.252Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "count",
+      "at": "2026-12-23T10:48:29.837Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "scaling",
+      "at": "2026-12-23T10:48:41.573Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "corpus",
+      "at": "2026-12-23T10:48:47.605Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-23T10:48:52.636Z",
+      "action": "review",
+      "note": "Fresh branch-reviewer (opus) on the full 2b diff: REVISE (B1, M1, M2, then N1), all fixed with tests, last recheck PASS. Gate on the final tree: format-check, 2626 tests (PowerShell wrapper test left out, 8 link tests skipped), clang-tidy. msvc, gcc and Debug not run. Risks: ADR 0020 limits. Rollback: the plan's back-out."
     }
   ],
   "challengeRequired": true,
   "requires": [
     "slice-8-places"
   ],
-  "approved": "Project owner, 22 December 2026, in chat: 'Approve and start 2a' - approved docs/plans/slice-8-loans.md with its readings."
+  "approved": "Re-recorded under the owner's standing 'fix lists freely': s11 also writes diagnostics-json.md; no design, check or step change.",
+  "branchReview": "PASS",
+  "counterexamples": "Borrow through a named view as a pending operand; view stored through a ViewMut parameter, moved local and struct; read through a range of a ViewMut; refused store followed by a use; loops, joins, rebinding, match and catch, holders, block ends, returns. Failures found were fixed and pinned by tests; two reports through a local ViewMut remain (ADR 0020).",
+  "reviewedCommit": "3f208cb7e0b288c2c476cbbd453027d0617b73b4",
+  "review": "Fresh branch-reviewer (opus) on the full 2b diff: REVISE (B1, M1, M2, then N1), all fixed with tests, last recheck PASS. Gate on the final tree: format-check, 2626 tests (PowerShell wrapper test left out, 8 link tests skipped), clang-tidy. msvc, gcc and Debug not run. Risks: ADR 0020 limits. Rollback: the plan's back-out."
 }

@@ -1,0 +1,10 @@
+//! expect: ok
+//! covers: rule.view-rebound
+// Reference: Borrow lifetime and last use (a view binding that is given another view releases the first owner).
+
+fn rebound(edit p: Buffer<u8>, q: Buffer<u8>) -> usize {
+    var v: View<u8> = p[..]
+    v = q[..]
+    p.clear()
+    return v.len
+}

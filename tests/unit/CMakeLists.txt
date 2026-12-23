@@ -126,6 +126,11 @@ nex_add_analysis_test(ownership_moves_test ownership_moves_test.cpp)
 nex_add_analysis_test(ownership_places_test ownership_places_test.cpp)
 # What may be assigned, edited or viewed by a ViewMut (slice 8, part 2, step 3).
 nex_add_analysis_test(ownership_mutability_test ownership_mutability_test.cpp)
+# What is edited or moved while the same statement lends it (slice 8, part 2, step 7).
+nex_add_analysis_test(ownership_loans_test ownership_loans_test.cpp)
+# The counter of conservative rejections, over the corpus too (slice 8, part 2, step 10).
+nex_add_analysis_test(ownership_corpus_test ownership_corpus_test.cpp)
+target_link_libraries(ownership_corpus_test PRIVATE nex_cli nex_syntax_test_support)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for

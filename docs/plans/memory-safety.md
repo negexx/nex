@@ -22,7 +22,7 @@ Use the existing `read`, `edit`, `take` and `from` vocabulary. Keep whole-owner 
 
 ### Start with two regressions
 
-Save these as separate [conformance cases](../../tests/conformance/) when implementing the checks. The first graph borrowed `data`, called `replace` with edit access, then read the length and element through the first borrow.
+Both are now rejected and are [conformance cases](../../tests/conformance/): [the first](../../tests/conformance/fail/index_replaces_base.nex) with NX0204, and [a form of the second](../../tests/conformance/fail/fill_part_of_str.nex) with NX0207. The first graph borrowed `data`, called `replace` with edit access, then read the length and element through the first borrow.
 
 ```nex
 fn replace(edit data: Buffer<u8>, take other: Buffer<u8>) -> usize {
@@ -47,7 +47,7 @@ fn example(s: str) {
 }
 ```
 
-**Decision needed before implementation.** Extend the indexed-write conflict rules to reads and ranges. Propose NX0204 at the conflicting argument in `replace(data, other)` and NX0203 for a nested move. Settle spread lifetime at the same time. Record the ruling in an ADR and update the reference, [diagnostic registry](../contracts/diagnostic-codes.md), cases and coverage manifest together.
+**Decided.** The indexed-write conflict rules extend to reads and ranges, with NX0204 for an edit and NX0203 for a nested move, and a spread lends its source until the elements are copied ([ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md), [evaluation order](../language/reference.md#evaluation-order)). The checks work inside one function. A loan through the result of a call waits for part 3 of slice 8.
 
 ### Check the full expression
 

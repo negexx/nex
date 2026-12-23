@@ -1,0 +1,11 @@
+//! expect: NX0204 line 10
+//! covers: rule.edit-exclusivity
+// Reference: Whole-owner conflicts (a loan is of the whole owner, even where its fields differ).
+
+struct Message { head: Buffer<u8>, body: Buffer<u8> }
+
+fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }
+
+fn swap_parts(edit message: Message) {
+    exchange(message.head, message.body)
+}
