@@ -7,17 +7,38 @@
     {
       "id": "params",
       "text": "take on a view and ViewMut without edit are NX0208",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Analysis|Ownership)\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Analysis|Ownership)\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T14:20:31.425Z",
+        "run": "78485eab-91eb-42fa-bc98-10400ec782fe",
+        "commit": "c369e66da1f37a36e383801185e8544058482103",
+        "exit": 0
+      }
     },
     {
       "id": "fields",
       "text": "No struct field holds a view",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Analysis|Flow|Ownership|Corpus)\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Analysis|Flow|Ownership|Corpus)\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T14:21:18.302Z",
+        "run": "ae9e302e-97e8-459a-92d9-fda213f27fdf",
+        "commit": "c369e66da1f37a36e383801185e8544058482103",
+        "exit": 0
+      }
     },
     {
       "id": "constants",
       "text": "Storage of a named constant is static",
-      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\""
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-23T14:21:53.524Z",
+        "run": "44458411-a5e4-4162-b688-1699de8a72b1",
+        "commit": "c369e66da1f37a36e383801185e8544058482103",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -469,8 +490,35 @@
       "action": "done",
       "key": "c6",
       "note": "uncommitted over bbf1917; recorded check passed; clang-tidy clean in the gate before the last document and comment edits; branch review: document fixes only."
+    },
+    {
+      "action": "verify",
+      "key": "params",
+      "at": "2026-12-23T14:20:31.425Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "fields",
+      "at": "2026-12-23T14:21:18.302Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "constants",
+      "at": "2026-12-23T14:21:53.524Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-23T14:21:53.956Z",
+      "action": "review",
+      "note": "Fresh branch-reviewer (opus): no code blocker or major; five stale document lines, fixed. Full gate passed on the tree (2628 tests with the PowerShell wrapper test left out, 8 link tests skipped, clang-tidy). msvc, gcc and Debug not run. Rollback: the plan's back-out."
     }
   ],
   "challengeRequired": true,
-  "approved": "Owner, 23 December 2026: 'Yes, all of it' to leaving the known PowerShell wrapper test out of C6's check, then commit, push and draft PR."
+  "approved": "Owner, 23 December 2026: 'Yes, all of it' to leaving the known PowerShell wrapper test out of C6's check, then commit, push and draft PR.",
+  "branchReview": "PASS",
+  "counterexamples": "Views into fields by alias, generics, Option, Result, arrays; static constants through copies, match, catch and mutation; take and ViewMut parameters wrapped and in impls; removed code paths. No unsound program found; a constant through catch or match stays conservative (documented).",
+  "reviewedCommit": "c369e66da1f37a36e383801185e8544058482103",
+  "review": "Fresh branch-reviewer (opus): no code blocker or major; five stale document lines, fixed. Full gate passed on the tree (2628 tests with the PowerShell wrapper test left out, 8 link tests skipped, clang-tidy). msvc, gcc and Debug not run. Rollback: the plan's back-out."
 }
