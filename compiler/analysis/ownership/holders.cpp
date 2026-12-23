@@ -190,8 +190,7 @@ frontiers_of(const Edges& edges, const flow::detail::Dominators& dominators) {
 struct Change {
     LocalId local;
     std::optional<TempId> value;
-    bool whole{};    // it replaces the value, and not only a field
-    bool through{};  // it stores the value through a ViewMut that the local holds
+    bool through{};  // it stores the value through a ViewMut that the local holds, and keeps that
 };
 
 class Maker {
@@ -259,7 +258,7 @@ private:
     [[nodiscard]] std::optional<Change> change_of(const Instruction& instruction) const {
         if (const auto* init = std::get_if<flow::Init>(&instruction.data);
             init != nullptr && followed(init->local)) {
-            return Change{.local = init->local, .value = init->value, .whole = true};
+            return Change{.local = init->local, .value = init->value};
         }
         const auto* store = std::get_if<flow::Store>(&instruction.data);
         if (store == nullptr) {
@@ -268,12 +267,10 @@ private:
         if (const auto* through = std::get_if<TempId>(&store->place.root)) {
             return holds_views(store->value) ? store_through(*through, store->value) : std::nullopt;
         }
+        // A local that may hold views has no field, so this replaces its value.
         const std::optional<LocalId> stored = followed(store->place.root);
-        if (stored && (store->place.projections.empty() || holds_views(store->value))) {
-            return Change{
-                .local = *stored, .value = store->value, .whole = store->place.projections.empty()};
-        }
-        return std::nullopt;
+        return stored ? std::optional{Change{.local = *stored, .value = store->value}}
+                      : std::nullopt;
     }
 
     // The binding that a ViewMut is reached by is the one that supplies what it views. There is one
@@ -323,11 +320,10 @@ private:
             }
             if (const std::optional<Change> change = change_of(instruction)) {
                 changed_[change->local.index].push_back({.index = block});
-                if (change->whole) {
-                    tracks_[change->local.index].defs.push_back(point);
-                }
                 if (change->through) {
                     changed_[caller_.index].push_back({.index = block});
+                } else {
+                    tracks_[change->local.index].defs.push_back(point);
                 }
             }
             ++point.at;
@@ -418,7 +414,6 @@ private:
         for (const LocalId parameter : graph_.get().parameters) {
             if (followed_[parameter.index]) {
                 const std::uint32_t version = add(parameter);
-                holders_[version].formed = roots_.get().given(parameter);
                 holders_[version].track.defs.push_back({.block = 0, .at = 0});
                 current_[parameter.index] = version;
             }
@@ -570,7 +565,7 @@ private:
             return;
         }
         holders_[into].track.defs.push_back(point);
-        if (!change.whole) {
+        if (change.through) {
             pass(before, into, point);
         }
         set_current(change.local, into);
@@ -1213,9 +1208,8 @@ private:
         std::vector<Formed> formed;
         for (std::uint32_t at = 0; at < holders_.size(); ++at) {
             for (const Hold& hold : roots_.get().holds(holders_[at].formed)) {
-                // What a binding views comes along the edges, and only that of a parameter starts.
-                const bool carried = roots_.get().root(hold.root).kind == RootKind::opaque &&
-                                     std::holds_alternative<TempId>(holders_[at].of);
+                // What a parameter or a binding views comes along the edges.
+                const bool carried = roots_.get().root(hold.root).kind == RootKind::opaque;
                 const bool ends = roots_.get().is_temporary(hold.root) ||
                                   (lasting && !roots_.get().is_lent(hold.root));
                 if (ends && !carried && !hold.reborrowed) {

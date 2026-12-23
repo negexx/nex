@@ -53,9 +53,6 @@ struct DeclaredTypes {
     // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
     // are not in functions: a call of one is not a call of an implementation.
     std::map<names::SymbolId, FnTypes> interface_methods;
-    // The structs and enums that hold a view in a field or payload, or hold a type that does, with
-    // what their type arguments hold left out (slice 6 spec, Type constraints).
-    std::set<names::SymbolId> view_holders;
     // The structs and enums that contain borrowable storage (reference, Borrowable storage): a
     // view, a str, an array, a Buffer or a String in a field or payload, directly or through
     // Option, Result, a struct or enum, or a type argument that is held by value. A bare T holds

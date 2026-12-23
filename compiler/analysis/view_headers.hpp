@@ -1,5 +1,5 @@
-// Views in declarations and written types (slice 8, ADR 0017 and ADR 0019): NX0208 for a view or a
-// view holder where none may be, and NX0206 for a ViewMut result with no edit origin. Internal to
+// Views in declarations and written types (slice 8, ADR 0017 and ADR 0019): NX0208 for a view
+// where none may be, and NX0206 for a ViewMut result with no edit origin. Internal to
 // nex_analysis.
 #pragma once
 
@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
-#include <set>
 #include <vector>
 
 namespace nex::analysis::detail {
@@ -41,11 +40,8 @@ using HeldByValue = std::function<bool(names::SymbolId, std::size_t)>;
 
 // Judges the signatures, the fields, the payloads and the targets of aliases and impls, whose types
 // are declared and whose type arguments are checked: what is reported there already is not reported
-// again. A report rejects the signatures. view_holders are the structs that hold a view other than
-// through an enum payload or a type argument: one there is reported there, and not again where a
-// struct that has it is named.
-void check_view_headers(Context& context, const std::set<names::SymbolId>& view_holders,
-                        const HeldByValue& held_by_value);
+// again. A report rejects the signatures.
+void check_view_headers(Context& context, const HeldByValue& held_by_value);
 
 // Judges the types that are written in bodies and on constants, and those that constants without an
 // annotation have, once the bodies are typed. The signatures have been accepted.

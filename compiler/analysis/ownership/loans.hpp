@@ -1,8 +1,8 @@
-// What is edited, moved or read while something lends or views it: a call, a write, an index, a
-// spread or a struct literal of the same statement, or a view that a binding holds and that is used
-// later (reference, Evaluation order, Edit exclusivity, Whole-owner conflicts, and Views stored in
-// structs; ADR 0017; ADR 0019), on one graph. And views that outlive what they view (reference, A
-// view must not outlive its owner, and Temporary owners). Internal to nex_analysis.
+// What is edited, moved or read while something lends or views it: a call, a write, an index or a
+// spread of the same statement, or a view that a binding holds and that is used later (reference,
+// Evaluation order, Edit exclusivity, and Whole-owner conflicts; ADR 0017; ADR 0019), on one graph.
+// And views that outlive what they view (reference, A view must not outlive its owner, and
+// Temporary owners). Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -74,7 +74,6 @@ private:
     void explain_late(Violation& violation, const Late& late) const;
 
     std::reference_wrapper<const flow::Graph> graph_;
-    std::reference_wrapper<const Analysis> analysis_;
     std::reference_wrapper<const names::Resolution> resolution_;
     std::vector<bool> reached_;  // by BlockId
     Edges edges_;

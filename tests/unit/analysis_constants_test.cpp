@@ -545,7 +545,7 @@ TEST(AnalysisConstants, ACycleThroughALengthIsNX0701) {
         {.source = "const k: usize = f([])\nfn f(a: [u8; k]) -> usize { return 1 }\n",
          .code = "NX0701"},
         // No cycle: a type that a constant names need not hold the length that uses it.
-        {.source = "struct S { a: [u8; n], next: Option<View<S>> }\n"
+        {.source = "struct S { a: [u8; n], next: Option<Buffer<S>> }\n"
                    "const n: usize = 2\n"
                    "const s = S { a: [0, 0], next: .none }\n",
          .code = ""},

@@ -1,10 +1,9 @@
 // What may not be moved (NX0210 and NX0211): a part of a value, and what the function does not own
 // (reference, Implicit transfer sites, Partial moves, and Bounds-checked indexing and get; ADR
-// 0017). And what may not hold a view or a view holder in a body (NX0208; reference, View holders
-// stay local; ADR 0019). Each expected code, place and text is written from them by hand.
+// 0017). And the arrays of a body that may not hold a view (NX0208; ADR 0019 and ADR 0022). Each
+// expected code, place and text is written from them by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/flow/modes.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -50,7 +49,6 @@ constexpr std::string_view kHelpers{
     "fn search() -> Search => search()\n"
     "fn two() -> Two => two()\n"
     "fn attempt() -> Buffer<u8> throws(Failure) { return attempt()? }\n"
-    "struct Parts { head: View<u8> }\n"
     "fn see(views: View<View<u8>>) { }\n"};
 
 constexpr std::string_view kElement{"an element cannot be moved out of its array or buffer"};
@@ -59,8 +57,6 @@ constexpr std::string_view kPattern{"a pattern cannot move out a payload that is
 constexpr std::string_view kPayload{
     "a payload cannot be moved out of a value that is only borrowed here"};
 constexpr std::string_view kViewArray{"an array cannot hold views unless it is static data"};
-constexpr std::string_view kHolder{
-    "a view holder is bound only from its struct literal, and is not moved, passed or stored"};
 constexpr std::string_view kBorrowed{"a borrowed value cannot be moved out of its place"};
 
 [[nodiscard]] std::string lent(std::string_view name) {
@@ -429,8 +425,8 @@ TEST(OwnershipPlaces, AnArrayOfViewsThatIsNotStaticDataIsRefused) {
         {.text = "fn f(v: View<u8>) {\n    see([v])\n}\n", .found = held(2, "[v]", kViewArray)},
         {.text = "fn f(v: View<u8>) -> usize {\n    return [v][0].len\n}\n",
          .found = held(2, "[v]", kViewArray)},
-        {.text = "fn f(v: View<u8>) {\n    let p = Parts { head: v }\n    _ = [p]\n}\n",
-         .found = held(3, "[p]", kViewArray)},
+        {.text = "fn f(v: View<u8>) {\n    let o: Option<View<u8>> = .some(v)\n    _ = [o]\n}\n",
+         .found = held(3, "[o]", kViewArray)},
     });
 }
 
@@ -441,144 +437,44 @@ TEST(OwnershipPlaces, AnArrayOfViewsThatIsStaticDataOrOfNoViewIsAccepted) {
     });
 }
 
-// ----- View holders -----
-
-TEST(OwnershipPlaces, AViewHolderIsNotStoredInAnotherValue) {
-    expect_rejected({
-        {.text = "fn f(v: View<u8>) {\n    _ = Option.some(Parts { head: v })\n}\n",
-         .found = held(2, "Parts { head: v }", kHolder)},
-        {.text = "fn f(v: View<u8>) {\n    let o: Option<Parts> = .some(Parts { head: v })\n}\n",
-         .found = held(2, "Parts { head: v }", kHolder)},
-        {.text = "fn f(v: View<u8>) {\n    let list = [Parts { head: v }]\n}\n",
-         .found = held(2, "[Parts { head: v }]", kViewArray)},
-    });
-    // An Option of a holder with no holder in it.
-    expect_clean({"fn f() {\n    let o: Option<Parts> = .none\n}\n"});
+TEST(OwnershipPlaces, AnArrayOfViewsInCodeThatIsNotReachedIsSilent) {
+    expect_clean({"fn f(v: View<u8>) {\n    return\n    let list = [v]\n}\n"});
 }
 
-TEST(OwnershipPlaces, AViewHolderIsNotAssignedMovedOrPassed) {
-    expect_rejected({
-        {.text = "fn f(v: View<u8>) {\n    var p = Parts { head: v }\n"
-                 "    p = Parts { head: v }\n}\n",
-         .found = held(3, "p = Parts { head: v }", kHolder)},
-        {.text = "fn f(v: View<u8>) {\n    let p = Parts { head: v }\n"
-                 "    var r = Parts { head: v }\n    r = p\n}\n",
-         .found = held(4, "r = p", kHolder)},
-        {.text = "fn f(v: View<u8>) {\n    let p = Parts { head: v }\n    let q = p\n}\n",
-         .found = held(3, "p", kHolder)},
-    });
-}
-
-// A graph that passes a made struct of the type to a call is refused for it.
-void expect_argument_refused(const analysis_fixture::Typed& typed, flow::detail::Modes& modes,
-                             nex::analysis::TypeRef type, flow::ArgumentMode mode) {
-    Draft draft;
-    const flow::TempId made = draft.add_temp(type, true);
-    const flow::BlockId entry = draft.add_block();
-    draft.emit(entry, flow::Aggregate{.result = made,
-                                      .kind = flow::AggregateKind::structure,
-                                      .name = {},
-                                      .parts = {}});
-    draft.emit(entry, flow::CallInstr{.callee = {.kind = flow::CalleeKind::builtin_function,
-                                                 .owner = {},
-                                                 .name = "keep"},
-                                      .arguments = {{.value = made, .mode = mode}}});
-    draft.end(entry, flow::ReturnTerminator{});
-    const ownership::detail::Findings findings = ownership::detail::check_moves(
-        draft.graph(), typed.checked.resolution, nex::kDefaultMaxDiagnostics,
-        ownership::detail::ViewTypes{typed.analysis.types, modes});
-    ASSERT_EQ(findings.kept.size(), 1U);
-    EXPECT_EQ(findings.kept.front().code.text(), "NX0208");
-    EXPECT_EQ(findings.kept.front().message, kHolder);
-}
-
-// No source reaches this: a parameter that holds a view is refused at its header, `print` takes no
-// struct and no type argument holds a view.
-TEST(OwnershipPlaces, AViewHolderIsNotAnArgument) {
-    const analysis_fixture::Typed typed = analysis_fixture::type_check(
-        {{.path = "main", .text = "struct Parts { head: View<u8> }\n"}});
-    ASSERT_EQ(typed.analysis.view_holders.size(), 1U);
-    const std::optional<nex::analysis::TypeRef> parts =
-        typed.analysis.declared[typed.analysis.view_holders.begin()->index];
-    ASSERT_TRUE(parts.has_value());
-    flow::detail::Modes modes{typed.checked.map, typed.checked.package, typed.checked.resolution,
-                              typed.analysis};
-    for (const flow::ArgumentMode mode : {flow::ArgumentMode::read, flow::ArgumentMode::take}) {
-        expect_argument_refused(typed, modes, *parts, mode);
-    }
-}
-
-TEST(OwnershipPlaces, AViewHolderIsBoundOnlyFromItsStructLiteral) {
-    expect_rejected({
-        {.text = "fn f(v: View<u8>, s: Search) {\n    let p = match s {\n"
-                 "        .none => Parts { head: v }\n        _ => Parts { head: v }\n"
-                 "    }\n}\n",
-         .found = held(2,
-                       "match s {\n        .none => Parts { head: v }\n"
-                       "        _ => Parts { head: v }\n    }",
-                       kHolder)},
-        {.text = "fn f(v: View<u8>) {\n"
-                 "    let r: Result<Parts, Failure> = .err(.unknown)\n"
-                 "    let p = r catch Parts { head: v }\n}\n",
-         .found = held(3, "r catch Parts { head: v }", kHolder)},
-        {.text = "fn f(v: View<u8>, s: Search) -> usize {\n    let p = Parts { head: v }\n"
-                 "    return (match s {\n        .none => p\n"
-                 "        _ => Parts { head: v }\n    }).head.len\n}\n",
-         .found = held(4, "p", kHolder)},
-    });
-    // A pattern reaches a holder only as a payload, which it does not move out: that comes first.
-    expect_rejected({
-        {.text = "fn f() {\n    let o: Option<Parts> = .none\n    match o {\n"
-                 "        .some(q) => { }\n        .none => { }\n    }\n}\n",
-         .found = partial(4, "q", kPattern)},
-    });
-}
-
-TEST(OwnershipPlaces, AViewHolderIsReadAndDiscardedInPlace) {
-    expect_clean({
-        "fn f(v: View<u8>) -> usize {\n    let p = Parts { head: v }\n    _ = p\n"
-        "    return p.head.len\n}\n",
-        "fn f(v: View<u8>) -> usize {\n    return Parts { head: v }.head.len\n}\n",
-        "fn f(v: View<u8>) -> usize {\n    let head = Parts { head: v }.head\n"
-        "    _ = Parts { head: v }\n    return head.len\n}\n",
-        "fn f(v: View<u8>, s: Search) -> usize {\n    return (match s {\n"
-        "        .none => Parts { head: v }\n        _ => Parts { head: v }\n"
-        "    }).head.len\n}\n",
-    });
-}
-
-TEST(OwnershipPlaces, ARefusedUseOfAViewHolderMovesNothing) {
-    EXPECT_EQ(found_in(R"(fn f(v: View<u8>) -> usize {
-    let p = Parts { head: v }
-    let q = p
-    let r = p
-    return p.head.len
-})"),
-              (Founds{held(3, "p", kHolder), held(4, "p", kHolder)}));
-}
-
-TEST(OwnershipPlaces, AViewHolderInCodeThatIsNotReachedIsSilent) {
-    expect_clean({"fn f(v: View<u8>) {\n    return\n    let p = Parts { head: v }\n"
-                  "    let q = p\n    let list = [v]\n}\n"});
-}
-
-// An assignment to a `let` is also refused as no mutable place, which this comes before. The limit
-// is reached before the assignment, which counts once all the same.
-TEST(OwnershipPlaces, AHeldViewComesBeforeWhatIsNotMutableAndCountsOnce) {
+TEST(OwnershipPlaces, AnArrayOfViewsCountsPastTheLimit) {
     constexpr std::string_view kProgram{R"(fn f(v: View<u8>, pair: Pair) {
-    let p = Parts { head: v }
     keep(pair.first)
     keep(pair.second)
-    p = Parts { head: v }
+    _ = [v]
 })"};
-    const Founds all{partial(3, "pair.first", kField), partial(4, "pair.second", kField),
-                     held(5, "p = Parts { head: v }", kHolder)};
+    const Founds all{partial(2, "pair.first", kField), partial(3, "pair.second", kField),
+                     held(4, "[v]", kViewArray)};
     EXPECT_EQ(found_in(kProgram), all);
     EXPECT_EQ(found_in(kProgram, 1), (Founds{all[0],
-                                             {.line = 4,
+                                             {.line = 3,
                                               .at = "pair.second",
                                               .code = "NX0105",
                                               .message = "2 further errors were not reported"}}));
+}
+
+// A view, and an Option or a Result of one, is a value like any other: it is bound, assigned,
+// stored, chosen by a match or a catch, read and discarded.
+TEST(OwnershipPlaces, AViewIsBoundStoredAndChosenFreely) {
+    expect_clean({
+        std::string_view{
+            "fn f(v: View<u8>) -> usize {\n    let p = v\n    var q = p\n    let r = p\n    q = r\n"
+            "    _ = p\n    return p.len + q.len\n}\n"},
+        std::string_view{
+            "fn f(v: View<u8>) {\n    _ = Option.some(v)\n    var o: Option<View<u8>> = .some(v)\n"
+            "    o = .none\n    let p = o\n    _ = o\n}\n"},
+        std::string_view{"fn f(v: View<u8>, s: Search) -> usize {\n    let p = match s {\n"
+                         "        .none => v\n        _ => v[1..]\n    }\n    return p.len\n}\n"},
+        std::string_view{"fn f(v: View<u8>) -> usize {\n"
+                         "    let r: Result<View<u8>, Failure> = .err(.unknown)\n"
+                         "    let p = r catch v\n    return p.len\n}\n"},
+        std::string_view{"fn f() {\n    let o: Option<View<u8>> = .none\n    match o {\n"
+                         "        .some(q) => { }\n        .none => { }\n    }\n}\n"},
+    });
 }
 
 // ----- With what is used after it was moved -----

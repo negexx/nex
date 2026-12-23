@@ -41,15 +41,15 @@ struct Track {
 // What may hold views: a temporary, a local that passes the value of an expression on, or one
 // version of a binding. A temporary is one too where it is no view and only borrows what a view
 // leads to, as an element of the view: it has the views that lead there. A binding has a new
-// version where it is given a value, where versions of it meet, and where a field of it, or an
-// element that a ViewMut in it leads to, is given a view: that one has what the version before it
-// holds too. What the caller has of the views that were stored so has versions as a binding does.
+// version where it is given a value, where versions of it meet, and where an element that a ViewMut
+// in it leads to is given a view: that one has what the version before it holds too. What the
+// caller has of the views that were stored so has versions as a binding does.
 struct Holder {
     flow::Root of;     // for what the caller has, the local after the last
     bool binding{};    // it has a name in the source, and is a parameter or a binding
     bool shared{};     // it is a View, a str or a borrow to read, so it holds nothing exclusively
     bool exclusive{};  // what is formed there is a ViewMut
-    HoldSet formed;    // the storage that a view is formed of there, or what a parameter is given
+    HoldSet formed;    // the storage that a view is formed of there
     std::vector<std::uint32_t> from;  // the holders whose views it has too
     // One more of these, whose value is stored through a ViewMut in the binding. What ends before
     // the place that it is stored in is refused at the store, and a view of it is not held here.
@@ -116,8 +116,8 @@ public:
     // For one that live_at gives. Linear in the graph, so only for what is reported.
     [[nodiscard]] Evidence evidence(const Access& access, std::uint32_t holder) const;
 
-    // Where the view of the owner that the value holds is formed; none for what a parameter is
-    // given. Linear in the graph too.
+    // Where the view of the owner that the value holds is formed, if a temporary on the way to the
+    // value forms one. Linear in the graph too.
     [[nodiscard]] std::optional<Span> formed_at(flow::TempId value, RootId owner) const;
 
 private:

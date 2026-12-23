@@ -17,7 +17,7 @@ inline constexpr DiagnosticCode kUseAfterMove = DiagnosticCode::code<203>();
 // An edit of what the same statement lends, or two arguments of one root with an edit among them.
 inline constexpr DiagnosticCode kConflictingAccess = DiagnosticCode::code<204>();
 // A ViewMut result whose origin cannot be edited, an edit of a place that is not mutable, and a
-// view or a view holder where none may be.
+// view where none may be, or a parameter that is a view in a mode that it cannot have.
 inline constexpr DiagnosticCode kReturnedOrigin = DiagnosticCode::code<206>();
 inline constexpr DiagnosticCode kImmutablePlace = DiagnosticCode::code<207>();
 inline constexpr DiagnosticCode kHeldView = DiagnosticCode::code<208>();

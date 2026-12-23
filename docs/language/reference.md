@@ -42,7 +42,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Exclusive access, `close`, cleanup | [Edit exclusivity](#edit-exclusivity) · [Consuming methods and close](#consuming-methods-and-close) · [Take arguments of failing calls](#take-arguments-of-failing-calls) · [Cleanup order](#cleanup-order) · [Unused values](#unused-values) · [Partial moves](#partial-moves) |
 | Views, last use and conflicts | [Forming a view](#forming-a-view) · [Forming a ViewMut](#forming-a-viewmut) · [Returning a ViewMut](#returning-a-viewmut) · [Uses of a view](#uses-of-a-view) · [Borrow lifetime and last use](#borrow-lifetime-and-last-use) · [Whole-owner conflicts](#whole-owner-conflicts) (`NX0201`) · [A view must not outlive its owner](#a-view-must-not-outlive-its-owner) (`NX0202`) · [Temporary owners](#temporary-owners) |
 | Returned views and static data | [Inferred origin](#inferred-origin) · [Two eligible parameters need from](#two-eligible-parameters-need-from) · [The from clause names one eligible parameter](#the-from-clause-names-one-eligible-parameter) · [ViewMut results need an edit origin](#viewmut-results-need-an-edit-origin) · [Error types hold no views](#error-types-hold-no-views) · [Every return must match the origin](#every-return-must-match-the-origin) · [No eligible parameter](#no-eligible-parameter) · [Static data](#static-data) · [Views through results, options and match](#views-through-results-options-and-match) |
-| Stored views | [Views stored in structs](#views-stored-in-structs) · [View holders stay local](#view-holders-stay-local) · [Edit parameters that hold views](#edit-parameters-that-hold-views) |
+| Stored views | [Views stored in structs](#views-stored-in-structs) · [Edit parameters that hold views](#edit-parameters-that-hold-views) |
 | Errors and results | [The propagation operator](#the-propagation-operator) · [throw and return forms](#throw-and-return-forms) · [Discarded results](#discarded-results) · [Handling a result with match](#handling-a-result-with-match) · [catch with a fallback value](#catch-with-a-fallback-value) |
 | Names, types and matching | [Unresolved names](#unresolved-names) · [Nominal type identity](#nominal-type-identity) · [Struct literals](#struct-literals) · [Exhaustive match](#exhaustive-match) · [Arms must name cases of the scrutinee type](#arms-must-name-cases-of-the-scrutinee-type) · [Private items across modules](#private-items-across-modules) |
 | Numbers and indexing | [Integer types and conversions](#integer-types-and-conversions) · [Mixed integer operand types](#mixed-integer-operand-types) · [Narrowing and sign-changing conversions](#narrowing-and-sign-changing-conversions) · [Integer literals](#integer-literals) · [The width of usize](#the-width-of-usize) · [Overflow and constants](#overflow-and-constants) · [Float literals](#float-literals) · [Bounds-checked indexing and get](#bounds-checked-indexing-and-get) · [For ranges](#for-ranges) · [Conditions and operand types](#conditions-and-operand-types) |
@@ -813,7 +813,7 @@ fn use_set(source: View<u8>) {
 
 **Core.** This section says who owns a value after each operation, what a call may do to its arguments and which uses are rejected. Each rule from here to [traps and runtime failure](#traps-and-runtime-failure) has its own heading and an example. The rules about files, scope, contracts and the lexical and syntax forms have their own headings in the earlier sections and in the grammar, and the lookup table above lists them. Accepted examples are `nex` blocks. Rejected ones are `text` blocks, and a comment names the rejected line and its diagnostic code. A rule that says *reported at* names the physical line on which the conformance corpus records the diagnostic. The codes are defined in the [diagnostic registry](../contracts/diagnostic-codes.md). No compiler has checked any example here. `nex check` enforces part of these rules: moves and use after move (NX0203, NX0210 and NX0211), mutable places (NX0207), views where none may be (NX0208), conflicts with a loan or a live view inside one function (NX0201, NX0203, NX0204 and NX0209), views that outlive their owner inside one function (NX0202), and NX0206 for a `ViewMut` result only. It follows no loan through the result of a call yet, so an error that depends on one is not reported. NX0205 and the rest of NX0206 are not reported.
 
-Two kinds of binding matter. An *owning binding* is a binding of a non-view type, such as a `Buffer<T>`, a `File`, an array, a struct or an integer. A *view binding* is a binding of a view type or of a type that holds a view: `View<T>`, `ViewMut<T>`, `str`, `Option<View<T>>` or a view holder (see [views stored in structs](#views-stored-in-structs)). The *root binding* of a place is the name before its first `.` or `[`. The root binding of `pair.first[2]` is `pair`.
+Two kinds of binding matter. An *owning binding* is a binding of a non-view type, such as a `Buffer<T>`, a `File`, an array, a struct or an integer. A *view binding* is a binding of a view type or of a type that holds a view: `View<T>`, `ViewMut<T>`, `str` or `Option<View<T>>`. No struct is one (see [views stored in structs](#views-stored-in-structs)). The *root binding* of a place is the name before its first `.` or `[`. The root binding of `pair.first[2]` is `pair`.
 
 The examples use the [stub declarations](#appendix-stub-declarations-the-corpus-assumes), `DecodeError` and `payload` from the [typed errors](#typed-errors) section, `import std.fs.{File, IoError}` and these helpers.
 
@@ -863,7 +863,7 @@ fn pass(take buffer: Buffer<u8>) -> Buffer<u8> {
 
 A method receiver follows the same table. A plain method reads it, `edit fn` edits it and `take fn` takes it. A `static fn` has no receiver.
 
-**Draft.** An `edit` argument, an `edit fn` receiver and the left side of an assignment must be a *mutable place*. A mutable place is a `var` binding, an `edit` or `take` parameter, `self` inside an `edit fn` or `take fn`, or a field or element of a mutable place. An element reached through a `View<T>` or a `str` is never a mutable place, even when the view is held by a `var` binding, because a view is a shared borrow and a mutable binding never grants permission to mutate it. A `var` view binding may be reassigned, which rebinds it to another view, but its elements cannot be written, and no `ViewMut<T>` can be formed from a `View<T>` or `str` binding itself, nor from an element or subview of one. Writing such an element, or forming a `ViewMut<T>` from the binding or from one of those, is rejected (NX0207), reported at the assignment or at the argument, `return` or initializer that forms it. An element reached through a `ViewMut<T>` is mutable when the `ViewMut` is a binding that holds its own exclusive view: an `edit` or `take` parameter, or a local `let` or `var` binding of type `ViewMut<T>`. A `ViewMut<T>` parameter in the default `read` mode is read-only. Writing through it, as in `a[0] = 1`, and passing it, or an element or subview of it, for an `edit` parameter are rejected (NX0207). Only an `edit` or `take` parameter or a local `let` or `var` binding of type `ViewMut<T>` may be passed on for an `edit` parameter of type `ViewMut<T>`, which reborrows it for the call. The edit exclusivity table then applies to the root of that argument, which is that parameter or local binding (see [edit exclusivity](#edit-exclusivity)). A `let` or `const` binding that is not a `ViewMut`, a `read` parameter, the `self` of a plain method and a call result are not mutable places. A `ViewMut` that a call returns is a call result, so it is not one either, although a subview of it may be passed for `edit`. An `edit dst: ViewMut<T>` parameter lets the callee write elements, as in `dst[i] = x`, but the parameter itself cannot be assigned. Passing a place that is not mutable for an `edit` parameter, or assigning to one, is rejected (NX0207), reported at that argument or assignment. A `let` binding can still be consumed by a `take` use.
+**Draft.** An `edit` argument, an `edit fn` receiver and the left side of an assignment must be a *mutable place*. A mutable place is a `var` binding, an `edit` or `take` parameter (a `take` parameter is never a view), `self` inside an `edit fn` or `take fn`, or a field or element of a mutable place. An element reached through a `View<T>` or a `str` is never a mutable place, even when the view is held by a `var` binding, because a view is a shared borrow and a mutable binding never grants permission to mutate it. A `var` view binding may be reassigned, which rebinds it to another view, but its elements cannot be written, and no `ViewMut<T>` can be formed from a `View<T>` or `str` binding itself, nor from an element or subview of one. Writing such an element, or forming a `ViewMut<T>` from the binding or from one of those, is rejected (NX0207), reported at the assignment or at the argument, `return` or initializer that forms it. An element reached through a `ViewMut<T>` is mutable when the `ViewMut` is a binding that holds its own exclusive view: an `edit` parameter, or a local `let` or `var` binding of type `ViewMut<T>`. A `ViewMut<T>` parameter without `edit` is rejected at its signature (see [edit parameters that hold views](#edit-parameters-that-hold-views)). Only an `edit` parameter or a local `let` or `var` binding of type `ViewMut<T>` may be passed on for an `edit` parameter of type `ViewMut<T>`, which reborrows it for the call. The edit exclusivity table then applies to the root of that argument, which is that parameter or local binding (see [edit exclusivity](#edit-exclusivity)). A `let` or `const` binding that is not a `ViewMut`, a `read` parameter, the `self` of a plain method and a call result are not mutable places. A `ViewMut` that a call returns is a call result, so it is not one either, although a subview of it may be passed for `edit`. An `edit dst: ViewMut<T>` parameter lets the callee write elements, as in `dst[i] = x`, but the parameter itself cannot be assigned. Passing a place that is not mutable for an `edit` parameter, or assigning to one, is rejected (NX0207), reported at that argument or assignment. A `let` binding can still be consumed by a `take` use.
 
 ```nex
 fn tidy(edit scratch: Buffer<u8>, take spare: Buffer<u8>) {
@@ -885,14 +885,6 @@ fn count_up() {
 fn rebind(edit dst: ViewMut<u8>, edit other: ViewMut<u8>) {
     dst[0] = 1                    // accepted: writes an element
     dst = other                   // rejected (NX0207): the ViewMut parameter itself is not assignable
-}
-
-fn relay(a: ViewMut<u8>, b: ViewMut<u8>) {
-    write_both(a, b)              // rejected (NX0207): a and b are read parameters, so neither can be passed on for edit
-}
-
-fn write_in_read_mode(a: ViewMut<u8>) {
-    a[0] = 1                      // rejected (NX0207): a ViewMut parameter in read mode is read-only
 }
 
 fn through_a_call(edit p: Buffer<u8>) {
@@ -934,7 +926,7 @@ inspect(scratch)
 scratch.clear()                       // a receiver takes no marker
 ```
 
-**Decided, not implemented (ADR 0021).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode. A `ViewMut` parameter without `edit` is rejected at its signature, so `relay` and `write_in_read_mode` above are rejected there.
+**Decided, not implemented (ADR 0021).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode.
 
 ### Copy types
 
@@ -1223,7 +1215,7 @@ NX0201 wins over NX0203 and NX0204 when a view binding is involved. When an argu
 
 **Draft.** A `read` argument, an `edit` place that an earlier argument names (`p`, `p[0]` or `p.field`) and any view that an earlier argument evaluates are loans on their root binding. The loan is held while the later arguments are evaluated, including inside nested calls. A later argument whose evaluation edits, clears, reserves or moves that root conflicts with it. A nested edit use of the root is NX0204, the edit case of the table. A nested move of the root is NX0203. Both are reported at the later argument. A nested call that only reads the root, and a read of a `Copy` value such as `p.len`, conflict with nothing, so `resize(p, p.len)` stays accepted. The nested call is not itself an argument of this call, which is why a nested move is NX0203 and not the NX0204 of the table for a direct `take` argument.
 
-**Draft.** A live `ViewMut` is exclusive. A `ViewMut` is live from its creation up to its last use, as any view is (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)). A `read` use of its binding anywhere in that span is rejected (NX0209), reported at that read. A read after the last use is accepted. An `edit` or `take` use is NX0201, as for any view. One read has one code. A read of an owner that was already moved is NX0203, and not NX0209. A read that also conflicts with an `edit` argument of the same call is NX0209, and not NX0204 ([ADR 0019](../decisions/0019-loan-rulings.md)). So with `w` live, `append(packet, packet)` is NX0201 at the first argument and NX0209 at the second. A `ViewMut` binding that is passed on for an `edit` parameter is an `edit` argument whose root is that binding, so the table above applies to it. A `read` parameter of type `ViewMut<T>` is read-only and is never passed on (see [access modes and call sites](#access-modes-and-call-sites)). A view whose type is not `ViewMut` must not be the type of an `edit` parameter. See [edit parameters that hold views](#edit-parameters-that-hold-views).
+**Draft.** A live `ViewMut` is exclusive. A `ViewMut` is live from its creation up to its last use, as any view is (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)). A `read` use of its binding anywhere in that span is rejected (NX0209), reported at that read. A read after the last use is accepted. An `edit` or `take` use is NX0201, as for any view. One read has one code. A read of an owner that was already moved is NX0203, and not NX0209. A read that also conflicts with an `edit` argument of the same call is NX0209, and not NX0204 ([ADR 0019](../decisions/0019-loan-rulings.md)). So with `w` live, `append(packet, packet)` is NX0201 at the first argument and NX0209 at the second. A `ViewMut` binding that is passed on for an `edit` parameter is an `edit` argument whose root is that binding, so the table above applies to it. A `ViewMut` parameter is always an `edit` parameter. A view whose type is not `ViewMut` must not be the type of an `edit` parameter. See [edit parameters that hold views](#edit-parameters-that-hold-views).
 
 ```nex
 fn append(edit dst: Buffer<u8>, src: Buffer<u8>) { }
@@ -1351,7 +1343,7 @@ fn store_match(edit files: Buffer<File>, take file: File) {
 
 - A binding that holds a value with cleanup (a `Buffer`, a `String`, a `File` or a type that contains one) is cleaned up when its scope ends, in the reverse of the order in which the bindings were initialized. A function's `take` parameters were initialized before its locals, so they are cleaned up last, in reverse parameter order.
 - On `return`, `throw` and a failing `?`, every such binding initialized so far in every enclosing scope is cleaned up, innermost scope first and in reverse initialization order, before the function returns. A binding not yet initialized is not cleaned up.
-- A moved value is not cleaned up at its old place. A value moved on only some paths is cleaned up only on the paths where it is still held. **Draft.** `?`, `catch` and `_ =` move a bare operand binding, so the `r` of `r?` is not cleaned up at its old place either. A view holder (see [views stored in structs](#views-stored-in-structs)) is the exception for `_ =`: `_ = holder` is a use of the views that it holds and moves nothing, so the holder is still usable after it.
+- A moved value is not cleaned up at its old place. A value moved on only some paths is cleaned up only on the paths where it is still held. **Draft.** `?`, `catch` and `_ =` move a bare operand binding, so the `r` of `r?` is not cleaned up at its old place either.
 - **Draft.** A temporary owner (see [temporary owners](#temporary-owners)) is cleaned up at the end of the statement that creates it, in the reverse of the order in which the temporaries were created. If `return`, `throw` or a failing `?` leaves the statement early, the temporaries created so far are cleaned up before the bindings.
 - Arguments and field initializers are evaluated left to right. If a later one fails, the earlier results are cleaned up before the error propagates. A struct or array under construction cleans up only the parts already built.
 - **Draft.** Assigning to a `var` that still holds a value evaluates the new value, cleans up the old value and then stores the new one.
@@ -1432,7 +1424,7 @@ fn split(take pair: Pair) -> Buffer<u8> {
 
 ## Views and origins
 
-**Core** for the rules that a view never outlives its owner and that a live view blocks changes to its whole owner. **Prototype** for origin inference, the `from` clause and views held in structs, which `Nex.md` marks as hypotheses to measure. A *view type* is `View<T>`, `ViewMut<T>` or `str`. A view owns no elements and records a start and a length. The *owner* of a view is the owning binding whose storage it reads. [ADR 0006](../decisions/0006-origin-clause.md) holds the decisions about the `from` clause. The registry entry for `NX0201` points here.
+**Core** for the rules that a view never outlives its owner and that a live view blocks changes to its whole owner. **Prototype** for origin inference, the `from` clause, which `Nex.md` marks as hypotheses to measure. A *view type* is `View<T>`, `ViewMut<T>` or `str`. A view owns no elements and records a start and a length. The *owner* of a view is the owning binding whose storage it reads. [ADR 0006](../decisions/0006-origin-clause.md) holds the decisions about the `from` clause. The registry entry for `NX0201` points here.
 
 **Checked in part.** `nex check` enforces NX0201, NX0202, NX0203 for a move under a loan, NX0204 and NX0209 inside one function, but follows no loan through the result of a call. So the examples below in which `payload` returns the view, such as `let bytes = payload(packet)?` and then `packet.clear()`, are not rejected yet, and neither is `return payload(local[..])?`. It does not enforce NX0205, and it enforces NX0206 only for a `ViewMut` result without an edit origin (rule 4). Rules 2 and 3 below, and the NX0205 of rule 6, are stated as the rules, and are not reported yet. NX0207 (mutable places) and NX0208 (views where none may be) are enforced.
 
@@ -1456,9 +1448,9 @@ fn split(take pair: Pair) -> Buffer<u8> {
 | `let w = view`, or passing a view along | Another view | The origin of `view` |
 | An owning mutable place passed for an `edit` parameter of type `ViewMut<T>`, returned where the result type is `ViewMut<T>`, or bound with `let w: ViewMut<T> = owner`. An owning mutable place is an owner such as a `var` binding, an `edit` or `take` parameter that is not itself of a view type (`ViewMut<T>`, `View<T>` or `str`), or a field or element of one | An exclusive `ViewMut<T>` | The owner, exclusively. See [forming a ViewMut](#forming-a-viewmut) |
 | A call whose result is view-bearing | The view the callee returns | See [origin of a returned view](#origin-of-a-returned-view) |
-| A string literal, or an array literal whose elements are all literals | A view of [static data](#static-data) | None |
+| A string literal, an array literal whose elements are all literals, or storage of a named constant | A view of [static data](#static-data) | None |
 
-These conversions are the only implicit conversions between an owning type and a view type. **Draft.** A `ViewMut<T>` does not convert to `View<T>`, and a `take` parameter of a view type gets no conversion. Both are rejected (NX0401). A binding of type `ViewMut<T>` is not an owner here. Passing it for an `edit` parameter of type `ViewMut<T>` is the reborrow described in [implicit transfer sites](#implicit-transfer-sites), and returning an `edit` parameter of type `ViewMut<T>` is NX0211 (see [returning a ViewMut](#returning-a-viewmut)). Bounds are `usize`. A subview of a subview has the origin of the first view, not the intermediate view, so a subview keeps the owner borrowed after the view it was cut from is dead. The range forms check `a <= b <= len` when they run (see [traps](#traps-and-runtime-failure)). A view formed through a field or element path, as in `pair.first[..2]` or `let v: View<u8> = pair.first`, has the root binding `pair` as its owner. **Draft.** A range of a `ViewMut<T>` has type `ViewMut<T>`. It is a part of that view, and what may be done with a part is in [returning a ViewMut](#returning-a-viewmut).
+These conversions are the only implicit conversions between an owning type and a view type. **Draft.** A `ViewMut<T>` does not convert to `View<T>` and is rejected (NX0401). A binding of type `ViewMut<T>` is not an owner here. Passing it for an `edit` parameter of type `ViewMut<T>` is the reborrow described in [implicit transfer sites](#implicit-transfer-sites), and returning an `edit` parameter of type `ViewMut<T>` is NX0211 (see [returning a ViewMut](#returning-a-viewmut)). Bounds are `usize`. A subview of a subview has the origin of the first view, not the intermediate view, so a subview keeps the owner borrowed after the view it was cut from is dead. The range forms check `a <= b <= len` when they run (see [traps](#traps-and-runtime-failure)). A view formed through a field or element path, as in `pair.first[..2]` or `let v: View<u8> = pair.first`, has the root binding `pair` as its owner. **Draft.** A range of a `ViewMut<T>` has type `ViewMut<T>`. It is a part of that view, and what may be done with a part is in [returning a ViewMut](#returning-a-viewmut).
 
 **Draft.** The table shows the annotated forms. The implicit conversion of an owner or a static array literal to a view happens only for an argument of a `read` `View<T>` or `edit` `ViewMut<T>` parameter, at a returned value, and at the initializer of a `let` or `var`, annotated or not. Parentheses are transparent (see [implicit transfer sites](#implicit-transfer-sites)), and `match` arms and `catch` fallbacks pass the place through. Without an annotation the success value of a `catch` gives the type of the binding, and in a `match` the first arm with a type of its own gives it. A numeric literal, `[]`, an array of numeric literals, a `.case` shorthand, `Option.none`, `Result.ok` and `Result.err` have none. The fallback and the other arms can then form a view, from an owner or from [static data](#static-data), as in `let v = parse(input) catch owner`. An assignment, `_ =`, a `take` parameter, a field, a payload, an array element and a `const` do not convert: an owner or an array literal there keeps its own type, and is rejected (NX0401) where a view is expected. The range forms and the calls that return a view give one in any expression, though not in a `const` initializer, where they are not constant (NX0701).
 
@@ -1481,8 +1473,6 @@ fn show(edit out: ViewMut<u8>) {
     out[0] = 2                        // accepted: the window is dead
 }
 ```
-
-**Decided, not implemented (ADR 0021).** A `take` parameter of a view type is cut.
 
 ### Forming a ViewMut
 
@@ -1511,7 +1501,7 @@ fn demo(packet: Buffer<u8>) {
 - A local `let` or `var` binding of type `ViewMut<T>` that was formed from an owner, such as `let w: ViewMut<u8> = packet`, holds its own exclusive view. Returning it moves that view, and it is accepted where rule 4 allows the result type.
 - A bare binding that is an `edit` parameter of type `ViewMut<T>` holds the view that the caller lent. Returning it is NX0211, reported at the transfer site, which for this form is the `return` (see [implicit transfer sites](#implicit-transfer-sites)). The other transfer sites of that table reject it by the same move rule: `=> w`, `.some(w)`, a `let` and an assignment. So `let w2: ViewMut<u8> = w` from an `edit` `ViewMut` parameter `w` is NX0211 at the `let`, which closes the route round the `return` rule.
 
-A `take` parameter of type `ViewMut<T>` is not an edit origin, so returning it as the result is NX0206 at the header when no `edit` parameter is eligible (rule 4 and [ADR 0006](../decisions/0006-origin-clause.md)). When another `edit` parameter is eligible, the header passes with that origin, and `return w` is NX0202 at the `return`, because the origin of `w` is a local. A returned reborrow of a `ViewMut` parameter is not defined in this version. So a caller never holds two usable exclusive views of one owner. A subview of a `ViewMut`, as in `return w[1..]`, is rejected (NX0207). A part of a `ViewMut` is allowed only as an `edit` argument, such as `fill(w[1..])`, or as the base of an immediate element read, element write or `len`, and every other use of it, a `let` binding or a `return` included, is NX0207 ([ADR 0017](../decisions/0017-slice-8-rulings.md)).
+A returned reborrow of a `ViewMut` parameter is not defined in this version. So a caller never holds two usable exclusive views of one owner. A subview of a `ViewMut`, as in `return w[1..]`, is rejected (NX0207). A part of a `ViewMut` is allowed only as an `edit` argument, such as `fill(w[1..])`, or as the base of an immediate element read, element write or `len`, and every other use of it, a `let` binding or a `return` included, is NX0207 ([ADR 0017](../decisions/0017-slice-8-rulings.md)).
 
 ```nex
 fn leading(edit packet: Buffer<u8>) -> ViewMut<u8> {
@@ -1557,7 +1547,7 @@ struct Frame {
 - Reading it: `bytes.len`, `bytes[i]`, `bytes.get(i)`, or using it as the scrutinee of a `match`.
 - Passing it as an argument, in any mode.
 - Returning it.
-- Storing it: binding it, assigning it, putting it in a struct literal, an array literal or a case such as `.some(view)`.
+- Storing it: binding it, assigning it, or putting it in a case such as `.some(view)`.
 - Deriving a subview from it. The new view is live from there until its own last use.
 - Using a value derived from it that still holds a view, such as the `Result<View<u8>, E>` that a raw call returned, or the `data` bound in a `match` arm. A value derived from a view that holds no view, such as the `u8` from `bytes[0]`, the `usize` from `bytes.len` or the `Option<u8>` from `bytes.get(0)`, is a plain value and does not keep the view live.
 
@@ -1649,9 +1639,9 @@ If `payload` fails, `?` returns before the `clear`. The caller keeps `packet` in
 
 ### A view must not outlive its owner
 
-**Core.** A view may be used only while its origin is alive in the current function. A use of a view whose origin has ended, including returning it from the function, is rejected. This is the `NX0202` condition. These origins end when the function returns: a local `let` or `var` array or `Buffer<T>`, and a `take` parameter. A `take` parameter is local even when its type is a view, so returning it, or a view derived from it, is NX0202. A local also ends when the block that declares it ends. A temporary ends earlier, with its statement (see [temporary owners](#temporary-owners)). These origins outlive the call: a `read` or `edit` parameter, and static data. The diagnostic is reported at the use of the dead view, and for a return it is the `return` line. It shows where the owner is declared and where the view was formed.
+**Core.** A view may be used only while its origin is alive in the current function. A use of a view whose origin has ended, including returning it from the function, is rejected. This is the `NX0202` condition. These origins end when the function returns: a local `let` or `var` array or `Buffer<T>`, and a `take` parameter. A local also ends when the block that declares it ends. A temporary ends earlier, with its statement (see [temporary owners](#temporary-owners)). These origins outlive the call: a `read` or `edit` parameter, and [static data](#static-data), which includes the storage of a named constant. The diagnostic is reported at the use of the dead view, and for a return it is the `return` line. It shows where the owner is declared and where the view was formed.
 
-**Draft.** An owner that ends with its block gives one NX0202, at the next use of a view of it, or at the `return` that has that use. What a `catch` binds ends with its handler, so in `let v = make(b) catch |e| e[..1]` the value of the `catch` is that next use. A view of a local or of a `take` parameter that is stored through a `ViewMut` of views, as in `w[0] = local[..]` with `edit w: ViewMut<View<u8>>`, outlives the function too and is NX0202 at the store. A view in the default of a struct field must be of static data, else it is NX0202 at the default expression ([ADR 0017](../decisions/0017-slice-8-rulings.md)). A returned value that uses an owner after its move is NX0203 at that use, and not NX0202 ([ADR 0019](../decisions/0019-loan-rulings.md)).
+**Draft.** An owner that ends with its block gives one NX0202, at the next use of a view of it, or at the `return` that has that use. What a `catch` binds ends with its handler, so in `let v = make(b) catch |e| e[..1]` the value of the `catch` is that next use. A view of a local or of a `take` parameter's storage that is stored through a `ViewMut` of views, as in `w[0] = local[..]` with `edit w: ViewMut<View<u8>>`, outlives the function too and is NX0202 at the store. A returned value that uses an owner after its move is NX0203 at that use, and not NX0202 ([ADR 0019](../decisions/0019-loan-rulings.md)).
 
 ```text
 fn local_view() -> View<u8> {
@@ -1668,14 +1658,14 @@ fn block_scope(edit packet: Buffer<u8>) -> usize {
     return v.len                     // rejected (NX0202): tmp ended with its block
 }
 
-fn keep(take v: View<u8>) -> View<u8> {
-    return v                         // rejected (NX0202): a take parameter is local to the function
+fn keep(take b: Buffer<u8>) -> View<u8> {
+    return b                         // rejected (NX0202): a take parameter is local to the function
 }
 ```
 
 ### Temporary owners
 
-**Draft.** A *temporary owner* is a non-`Copy` owning value that no binding holds. The result of `pass(b)` in `pass(b)[..1]` is one, and so is an array literal with a non-literal element. A temporary owner lives until the end of the statement that creates it and is cleaned up there (see [cleanup order](#cleanup-order)). A view whose origin is a temporary owner may be used inside that statement. It may not be bound with `let` or `var`, assigned or returned, because it would be used after its owner is gone. That is NX0202, reported at the `let`, the assignment or the `return` line, and once: what is done with a binding after it is refused is not reported again. A binding that begins after the temporary, such as one of a `match` arm, may hold the view, as it ends first ([ADR 0019](../decisions/0019-loan-rulings.md)). A view of a named constant array is a view of a temporary ([ADR 0017](../decisions/0017-slice-8-rulings.md)). [Static data](#static-data) is not a temporary owner and is exempt.
+**Draft.** A *temporary owner* is a non-`Copy` owning value that no binding holds. The result of `pass(b)` in `pass(b)[..1]` is one, and so is an array literal with a non-literal element. A temporary owner lives until the end of the statement that creates it and is cleaned up there (see [cleanup order](#cleanup-order)). A view whose origin is a temporary owner may be used inside that statement. It may not be bound with `let` or `var`, assigned or returned, because it would be used after its owner is gone. That is NX0202, reported at the `let`, the assignment or the `return` line, and once: what is done with a binding after it is refused is not reported again. A binding that begins after the temporary, such as one of a `match` arm, may hold the view, as it ends first ([ADR 0019](../decisions/0019-loan-rulings.md)). [Static data](#static-data), the storage of a named constant included, is not a temporary owner and is exempt.
 
 ```nex
 fn temp_len(take b: Buffer<u8>) -> usize {
@@ -1828,22 +1818,14 @@ fn make() -> ViewMut<u8> {                               // rejected (NX0206): n
 
 #### Error types hold no views
 
-**Prototype.** Rule 5. The type `E` in `throws(E)`, and every type inside it, holds no view, so an origin never has to name a view on the error side. The same holds for the `E` of every explicit `Result<T, E>`, wherever the type is written: in a signature, a local annotation, a field, a payload or an element. `E` and the payloads inside `E` hold no view, recursively. A struct that [contains a view](#views-stored-in-structs), even through an `Option` or `Result` field, is a view holder and so holds one. A violation is rejected (NX0208), reported at the type: at the line that holds `throws` for a `throws` clause, and at the line that writes the `Result` type in any other place. So the origin rules track only the success side of a `Result`, and the `.err` arm never holds a view. This is the return-type case of [view holders stay local](#view-holders-stay-local).
+**Prototype.** Rule 5. The type `E` in `throws(E)`, and every type inside it, holds no view, so an origin never has to name a view on the error side. The same holds for the `E` of every explicit `Result<T, E>`, wherever the type is written: in a signature, a local annotation, a field, a payload or an element. `E` and the payloads inside `E` hold no view, recursively. A struct or enum with a view in it is already rejected at its field or payload (see [views stored in structs](#views-stored-in-structs)). A violation is rejected (NX0208), reported at the type: at the line that holds `throws` for a `throws` clause, and at the line that writes the `Result` type in any other place. So the origin rules track only the success side of a `Result`, and the `.err` arm never holds a view.
 
 ```text
-struct Rest {
-    tail: View<u8>,
-}
-
-fn rest_of(input: View<u8>) -> usize throws(Rest) {      // rejected (NX0208): an error type cannot hold a view
+fn rest_of(input: View<u8>) -> usize throws(str) {       // rejected (NX0208): an error type cannot hold a view
     return input.len
 }
 
 fn leak() -> Result<u8, View<u8>> {                      // rejected (NX0208): the E of a Result holds no view
-    return .ok(0)
-}
-
-fn nested_err() -> Result<u8, Rest> {                    // rejected (NX0208): Rest holds a view, and E holds no view, recursively
     return .ok(0)
 }
 
@@ -1912,7 +1894,7 @@ fn make(n: u8) -> View<u8> {
 
 ### Static data
 
-**Draft.** *Static data* is a string literal, or an array literal whose elements are all literals, including `[]`. It exists for the whole run. A view of it has no owner, never conflicts with anything and can be returned from any function on any path, including from a function that also has an eligible origin, because static data outlives every origin. A call whose result origin is static data gives a static view. An array literal is static data only where it is converted to a `View<T>`, as an argument for a `read` `View<T>` parameter, in a `return` or in the initializer of a `let` or `var` whose type is a `View<T>` (see [forming a view](#forming-a-view)). A string literal is a `str`, which is a view of static data already, and an array literal is converted only to a `View<T>`. A `ViewMut<T>` formed from a literal is not formed from a mutable place, and is rejected (NX0207), as one formed from a `View<T>` or `str` is (see [forming a ViewMut](#forming-a-viewmut)). Bound to an array type, as in `let local: [u8; 3] = [1, 2, 3]`, it initializes a local array. An array literal with a non-literal element is a temporary owner, and a view of it may not be bound or returned (NX0202, see [temporary owners](#temporary-owners)). [ADR 0006](../decisions/0006-origin-clause.md) defines static data the same way. The constant array literals are included because the `payload([0])` tests in `Nex.md` need them.
+**Draft.** *Static data* is a string literal, an array literal whose elements are all literals, including `[]`, or the storage of a named constant, an array inside another constant included ([ADR 0022](../decisions/0022-view-cuts.md)). So `return k[1..]` with `const k: [u8; 2] = [1, 2]` is accepted. `let a = k` copies the constant into a local, so returning a view of `a` is NX0202, and a constant is never a mutable place (NX0207). A constant that passes through a `match` or `catch` value into a local is treated the same way, so `(make() catch k)[..]` cannot be returned. Static data exists for the whole run. A view of it has no owner, never conflicts with anything and can be returned from any function on any path, including from a function that also has an eligible origin, because static data outlives every origin. A call whose result origin is static data gives a static view. An array literal is static data only where it is converted to a `View<T>`, as an argument for a `read` `View<T>` parameter, in a `return` or in the initializer of a `let` or `var` whose type is a `View<T>` (see [forming a view](#forming-a-view)). A string literal is a `str`, which is a view of static data already, and an array literal is converted only to a `View<T>`. A `ViewMut<T>` formed from a literal is not formed from a mutable place, and is rejected (NX0207), as one formed from a `View<T>` or `str` is (see [forming a ViewMut](#forming-a-viewmut)). Bound to an array type, as in `let local: [u8; 3] = [1, 2, 3]`, it initializes a local array. An array literal with a non-literal element is a temporary owner, and a view of it may not be bound or returned (NX0202, see [temporary owners](#temporary-owners)). [ADR 0006](../decisions/0006-origin-clause.md) defines static data the same way. The constant array literals are included because the `payload([0])` tests in `Nex.md` need them.
 
 ```nex
 fn first_or_empty(input: View<u8>) -> View<u8> {
@@ -1928,8 +1910,6 @@ fn temp(n: u8) -> View<u8> {
     return [n]                       // rejected (NX0202): an array literal with a non-literal element is a temporary
 }
 ```
-
-**Decided, not implemented (ADR 0021).** Named constant arrays are static data, so a view of one can be returned like a view of a literal.
 
 ### Views through results, options and match
 
@@ -1960,102 +1940,17 @@ fn size_or_zero(edit packet: Buffer<u8>) -> usize {
 
 ### Views stored in structs
 
-**Decided, not implemented (ADR 0021).** Structs that hold views but stay local are cut, so this extension and [view holders stay local](#view-holders-stay-local) go away. Returnable view structs need their own design.
+**Draft.** No struct holds a view ([ADR 0022](../decisions/0022-view-cuts.md)). A type *contains a view* when it is a view type (`View<T>`, `ViewMut<T>` or `str`), or an `Option`, a `Result` or a fixed array whose type argument or element type contains a view. A field whose type contains a view is rejected (NX0208), reported at the field, whether the struct is `pub` or not and whether it is used or not. A `str` field is rejected even if it would only hold literals. A field of type `[View<u8>; 2]`, `Buffer<View<u8>>` or `Result<u8, View<u8>>` is NX0208 too, reported at the type, and `Box<View<u8>>` is NX0602 (see [generics over views](#generics-over-views)). Pass the view as a parameter, or store the owner. `Option<View<T>>` and `Result<View<T>, E>` stay legal as bindings and results. Returnable view structs need their own design.
 
-**Prototype.** `Nex.md` leaves arbitrary stored borrows outside the first safe subset. This section is an **extension beyond `Nex.md`**: the narrowest form of a stored view that a checker could verify, kept as a hypothesis to test. A type *contains a view* when it is a view type (`View<T>`, `ViewMut<T>` or `str`), a view holder, or an `Option`, a `Result` or a fixed array whose type argument or element type contains a view. A struct is a *view holder* when the type of any of its fields contains a view, directly or through `Option`, `Result`, an array or another view holder, to any depth. The field may be a view type, as in `head: View<u8>`, or wrap one, as in `first: Option<View<u8>>` or `found: Result<View<u8>, E>`. Wrapping a view does not exempt the struct. The holder rules apply to it whether or not it is `pub`. A view holder may exist only as a local binding that a struct literal creates in the same function. Its fields may be read, and it is dropped at the end of its scope. It keeps the origin of every view in it borrowed until the last use of the holder or of a view read from it. A `pub` struct that has a field whose type contains a view is rejected (NX0208), reported at the field. A field that reaches a view only through an array or through another view holder is rejected at that field by the element and nested-holder rules of [view holders stay local](#view-holders-stay-local). The `E` of a `Result` field holds no view (see [error types hold no views](#error-types-hold-no-views)). Every other place a holder or a stored view can appear is covered by [view holders stay local](#view-holders-stay-local).
-
-```nex
-struct Parts {
-    head: View<u8>,
-    rest: View<u8>,
-}
-
-fn split_len(input: View<u8>) -> usize {
-    let parts = Parts { head: input[..1], rest: input[1..] }
-    return parts.head.len + parts.rest.len
-}
-```
-
-```nex
-struct Window {
-    first: Option<View<u8>>,
-}
-
-fn window_len(input: View<u8>) -> usize {
-    let w = Window { first: .some(input[..1]) }    // accepted: Window is a view holder, and this local binding is its only form
-    return match w.first {
-        .some(v) => v.len,
-        .none    => 0,
-    }
-}
-```
-
-**Draft.** A struct literal holds the views of its fields until it is made, as a call holds those of its arguments ([ADR 0019](../decisions/0019-loan-rulings.md)). A later field that edits the owner of such a view is rejected (NX0204), and so is one whose value is the owner itself. A later field that moves the owner inside its value is rejected (NX0203). Each is reported at the later field's value. A later field may read the owner.
-
-```text
-struct Sized {
-    head: View<u8>,
-    n: usize,
-}
-
-fn sized_len(take p: Buffer<u8>) -> usize {
-    let a = Sized { head: p[..], n: p.len }              // accepted: the second field only reads p
-    let b = Sized { head: p[..], n: empty_out(p) }       // rejected (NX0204): p is edited while head views it
-    let c = Sized { head: p[..], n: consume_len(p) }     // rejected (NX0203): p is moved while head views it
-    return c.n
-}
-```
-
-```text
-pub struct Open {
-    head: View<u8>,                  // rejected (NX0208): a pub struct cannot hold a view
-}
-
-pub struct OpenMaybe {
-    first: Option<View<u8>>,         // rejected (NX0208): a pub struct cannot hold a view, wrapped in Option or not
-}
-```
-
-### View holders stay local
-
-**Prototype.** A view holder cannot leave the function that creates it. Each of these is rejected (NX0208), reported at the offending parameter, return type, field, payload, element or use line.
-
-- A parameter whose type is or contains a view holder, including the receiver of a method of a holder. A holder is any struct that [contains a view](#views-stored-in-structs), directly or through `Option`, `Result`, an array or another holder.
-- A return type that is, or contains, a view holder, including the error type of `throws`.
-- An enum payload, an array element or a `Buffer` element of a view type or of a view holder type. The one exception is `Option` and `Result`, whose success side is tracked structurally. The `E` of a `Result` holds no view (see [error types hold no views](#error-types-hold-no-views)).
-- A field of another struct whose type is or contains a view holder. A struct field whose type contains a view is the view-holder extension itself: it is allowed in a struct that is not `pub` and rejected in a `pub` struct, whether the view is written directly or inside `Option` or `Result` (see [views stored in structs](#views-stored-in-structs)).
-- A value that is moved to another binding, assigned to a place, or passed as an argument in any mode.
-
-**Accepted (ADR 0019).** A view of views, such as `View<str>`, `View<View<u8>>` or `ViewMut<str>`, is accepted as a parameter, a result or a binding, judged as any other view. The rules above still reject a view in an array or a `Buffer` element, in an enum payload, and in a `const` of such an array type.
+An enum payload, an array element and a `Buffer` element hold no view either (NX0208). **Accepted (ADR 0019).** A view of views, such as `View<str>`, `View<View<u8>>` or `ViewMut<str>`, is accepted as a parameter, a result or a binding, judged as any other view. A `const` of an array type whose elements hold views is rejected.
 
 ```text
 struct Parts {
-    head: View<u8>,
-    rest: View<u8>,
-}
-
-fn take_parts(p: Parts) { }                       // rejected (NX0208): a holder cannot be a parameter
-
-fn make_parts(input: View<u8>) -> Parts {         // rejected (NX0208): a holder cannot be returned
-    return Parts { head: input[..1], rest: input[1..] }
+    head: View<u8>,                               // rejected (NX0208): a struct cannot hold a view
 }
 
 struct Window {
-    first: Option<View<u8>>,                      // accepted: this makes Window a view holder, so the rules below apply to it
-}
-
-fn take_window(w: Window) { }                     // rejected (NX0208): a holder through an Option field cannot be a parameter
-
-fn make_window(input: View<u8>) -> Window {       // rejected (NX0208): a holder through an Option field cannot be returned
-    return Window { first: .some(input[..1]) }
-}
-
-fn maybe_window(input: View<u8>) -> Option<Window> {   // rejected (NX0208): a return type that contains a holder
-    return .none
-}
-
-struct Outer {
-    inner: Parts,                                 // rejected (NX0208): a holder cannot be a field of another struct
+    first: Option<View<u8>>,                      // rejected (NX0208): wrapped or not
 }
 
 enum Cut {
@@ -2065,16 +1960,17 @@ enum Cut {
 fn elements(input: View<u8>) {
     let list: [View<u8>; 1] = [input]             // rejected (NX0208): a view cannot be an array element
 }
-
-fn moved(input: View<u8>) {
-    let p = Parts { head: input[..1], rest: input[1..] }
-    let q = p                                     // rejected (NX0208): a holder cannot move to another binding
-}
 ```
 
 ### Edit parameters that hold views
 
-**Draft.** An `edit` parameter whose type is a view type other than `ViewMut<T>`, or holds a view, is rejected (NX0208), reported at the parameter. A type holds a view when it [contains a view](#views-stored-in-structs). That covers `View<T>`, `str`, `Option<View<T>>`, a `Result` of one, an array of one and a view holder. **Prototype.** A view holder includes a struct that holds its view through an `Option` or `Result` field, so passing one for an `edit` parameter is NX0208 too. An assignment through such a parameter, such as `slot = other[1..]`, would change which storage the caller's view reads, behind the caller's back. `edit dst: ViewMut<T>` stays legal. The callee may write elements through it, and the parameter itself cannot be assigned (see [access modes and call sites](#access-modes-and-call-sites)). Pass a view for a `read` parameter, return a new view, or use a `ViewMut`.
+**Draft.** These rules cover a parameter or receiver that is a view, or an `Option` or `Result` of one, in a function, a method, an `impl` or an interface signature. Each broken parameter is reported once (NX0208), at its name.
+
+- `take` is rejected: a view is not owned.
+- A `ViewMut<T>` without `edit` is rejected.
+- `edit` is rejected on a `View<T>`, a `str`, or an `Option` or `Result` of a view. An assignment through such a parameter, such as `slot = other[1..]`, would change which storage the caller's view reads, behind the caller's back.
+
+So an `Option` or `Result` of a `ViewMut` cannot be a parameter in any mode. `edit dst: ViewMut<T>` stays legal. The callee may write elements through it, and the parameter itself cannot be assigned (see [access modes and call sites](#access-modes-and-call-sites)). `v: View<ViewMut<u8>>`, a `ViewMut` result and `take` of an owner or of a bare `T` are unaffected. Pass a view for a `read` parameter, return a new view, or use a `ViewMut`.
 
 ```nex
 fn zero_first(edit dst: ViewMut<u8>) {
@@ -2087,17 +1983,9 @@ fn set(edit slot: View<u8>, source: View<u8>) {          // rejected (NX0208): a
     slot = source[1..]
 }
 
-fn use_set(source: View<u8>) {
-    let tmp: [u8; 2] = [1, 2]
-    var s: View<u8> = source
-    set(s, tmp[..])
-}
-
-struct Window {
-    first: Option<View<u8>>,
-}
-
-fn reset_window(edit w: Window) { }                      // rejected (NX0208): Window holds a view through an Option field
+fn keep(take v: View<u8>) { }                            // rejected (NX0208): a view is not owned
+fn relay(w: ViewMut<u8>) { }                             // rejected (NX0208): write edit w, or take a View
+fn maybe(o: Option<ViewMut<u8>>) { }                     // rejected (NX0208): a wrapped ViewMut cannot be passed
 ```
 
 ## Errors, results and discarded values
@@ -2894,7 +2782,7 @@ fn keep<T>(a: T) -> T {
 
 #### Generics over views
 
-**Draft.** In the first version, a type parameter of a user-declared generic function, struct or enum cannot be instantiated with a view-bearing type: `View<T>`, `ViewMut<T>`, `str`, a view holder, or an `Option` or `Result` of one. The use is rejected (NX0602), reported at the call, the literal or the written type, and this check comes before the constraint check, so a view argument is NX0602 and not NX0601. The origin of a view would have to flow through a type parameter, and the first version has no rule for that. `Option` and `Result` themselves are the built-in exception: their view content is tracked structurally, as in [views through results, options and match](#views-through-results-options-and-match).
+**Draft.** In the first version, a type parameter of a user-declared generic function, struct or enum cannot be instantiated with a view-bearing type: `View<T>`, `ViewMut<T>`, `str`, or an `Option` or `Result` of one. The use is rejected (NX0602), reported at the call, the literal or the written type, and this check comes before the constraint check, so a view argument is NX0602 and not NX0601. The origin of a view would have to flow through a type parameter, and the first version has no rule for that. `Option` and `Result` themselves are the built-in exception: their view content is tracked structurally, as in [views through results, options and match](#views-through-results-options-and-match).
 
 | Written type | Outcome |
 |---|---|
@@ -3652,7 +3540,7 @@ fn f(take p: Buffer<u8>) -> View<u8> from p                    // origin error: 
 fn g(n: usize) -> View<u8> from n                              // origin error: a scalar has no borrowable storage
 fn h(input: View<u8>) -> usize from input                      // origin error: the result borrows nothing
 fn w(read src: View<u8>) -> ViewMut<u8> from src               // origin error: a ViewMut result needs an edit origin
-fn p(input: View<u8>) -> usize throws(Rest)                    // rejected (NX0208) if Rest holds a View: error types hold no views
+fn p(input: View<u8>) -> usize throws(str)                     // rejected (NX0208): error types hold no views
 fn k(a: View<u8>, b: View<u8>) -> View<u8> from a, b           // syntax error: one name only
 fn m(input: View<u8>) -> View<u8> from other                   // origin error: other is not a parameter
 fn s() -> View<u8> from self                                   // origin error: a free function has no self

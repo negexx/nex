@@ -34,6 +34,8 @@ Whole-owner conflicts stay: no field-precise borrowing.
 
 Slice 8 is delivered in three pull requests: moves and use after move, then loans and conflicts in one function, then returned origins across modules. `nex check` checks ownership only in part until the third merges. [ADR 0019](0019-loan-rulings.md) splits the second into two, so there are four.
 
+[ADR 0022](0022-view-cuts.md) (proposed) supersedes the rows above on views of named constant arrays (and the second half of the row on constant values), on view field defaults, on `take` parameters of a view type and on assigning a view field of a holder.
+
 ## Clarifications
 
 Approved with the slice 8 spec on 22 December 2026. Where one differs from a row above, it wins.

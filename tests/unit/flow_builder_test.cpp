@@ -115,7 +115,7 @@ constexpr std::string_view kTypes{
     "    fn keep(crated: T) {}\n"
     "}\n"
     "fn scalars(a: u8, ok: bool, wide: f64, s: str, io: IoError, alloc: AllocError) {}\n"
-    "fn owners(v: View<u8>, m: ViewMut<u8>, arr: [u8; 2], buf: Buffer<u8>,\n"
+    "fn owners(v: View<u8>, edit m: ViewMut<u8>, arr: [u8; 2], buf: Buffer<u8>,\n"
     "          text: String, file: File, p: P, flat: Flat, full: Full) {}\n"
     "fn wrapped(o: Option<u8>, ob: Option<Buffer<u8>>, ov: Option<View<u8>>,\n"
     "           rf: Result<File, IoError>, ru: Result<u8, IoError>,\n"
@@ -125,8 +125,8 @@ constexpr std::string_view kTypes{
     "fn generic<T: Ordered, U, S: Shape>(o: T, u: U, ou: Option<U>, s: S,\n"
     "                                    mixed: Result<U, Buffer<u8>>) {}\n"};
 
-// Types that hold a view where none may be: each line but those of Crate and Holder is NX0208, once
-// for each parameter of its own, and their types are found all the same.
+// Types that hold a view where none may be: the field of Holder, the payload of Carried, `words`
+// and `bv` are NX0208, and the types of all the parameters are found all the same.
 constexpr std::string_view kHolding{"struct Crate<T> { n: u8 }\n"
                                     "struct Holder { head: View<u8> }\n"
                                     "struct Nested { inner: Option<Holder> }\n"
@@ -167,7 +167,7 @@ constexpr std::string_view kHolding{"struct Crate<T> { n: u8 }\n"
         EXPECT_EQ(reported.code, "NX0208");
         lines.push_back(reported.line);
     }
-    EXPECT_EQ(lines, (std::vector<std::uint64_t>{3, 4, 5, 5, 5, 6, 6, 7}));
+    EXPECT_EQ(lines, (std::vector<std::uint64_t>{2, 4, 6, 7}));
     return typed;
 }
 
@@ -259,14 +259,9 @@ TEST(FlowBuilder, HoldsView) {
         Row{.function = "owners", .name = "full", .expected = false},
     };
     expect_holds_view(typed_bindings(), kRows);
-    // A view holder, what holds one, and a view in an array, a payload or a type argument.
+    // A view in an array or a type argument.
     constexpr std::array kHoldingRows{
         Row{.function = "elements", .name = "words", .expected = true},
-        Row{.function = "holders", .name = "h", .expected = true},
-        Row{.function = "holders", .name = "n", .expected = true},
-        Row{.function = "others", .name = "e", .expected = true},
-        Row{.function = "holders", .name = "oh", .expected = true},
-        Row{.function = "elements", .name = "many", .expected = true},
         Row{.function = "elements", .name = "bv", .expected = true},
         Row{.function = "others", .name = "boxed", .expected = false},
     };

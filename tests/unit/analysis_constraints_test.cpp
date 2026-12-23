@@ -293,38 +293,33 @@ TEST(AnalysisConstraints, TheViewTableOfTheSpec) {
 }
 
 TEST(AnalysisConstraints, WhatHoldsAViewIsFoundThroughDeclarations) {
-    // Deep and Pick are wrong themselves (NX0208), and hold a view all the same.
+    // The field of Holder and that of Slice are wrong themselves (NX0208). Each is the one report,
+    // whatever the struct is an argument of (ADR 0022).
     const std::string declarations{"struct Box<T> { v: T }\n"
                                    "struct Holder { v: View<u8> }\n"
                                    "struct Deep { h: Buffer<Holder> }\n"
                                    "struct Slice<T> { v: View<T> }\n"
                                    "enum Pick { a(Holder), b }\n"};
-    // Each of these holds a view, so each is NX0602 as an argument.
     EXPECT_EQ(type_errors(declarations + "fn a(x: Box<Holder>) {}\n"
                                          "fn b(x: Box<Deep>) {}\n"
                                          "fn c(x: Box<Slice<u8>>) {}\n"
                                          "fn d(x: Box<Pick>) {}\n"
+                                         "struct S { x: Box<Holder> }\n"
+                                         // An argument that holds a view is NX0602 as before.
                                          "fn e(x: Box<str>) {}\n"
                                          "fn f(x: Box<[View<u8>; 2]>) {}\n"
                                          "fn g(x: Box<ViewMut<u8>>) {}\n"),
-              (std::vector<Reported>{{"NX0208", "main", 3},
-                                     {"NX0208", "main", 5},
-                                     {"NX0602", "main", 6},
-                                     {"NX0602", "main", 7},
-                                     {"NX0602", "main", 8},
-                                     {"NX0602", "main", 9},
-                                     {"NX0602", "main", 10},
+              (std::vector<Reported>{{"NX0208", "main", 2},
+                                     {"NX0208", "main", 4},
                                      {"NX0602", "main", 11},
-                                     {"NX0602", "main", 12}}));
-    // What holds none is accepted, and so is a view held by a struct that no argument names.
+                                     {"NX0602", "main", 12},
+                                     {"NX0602", "main", 13}}));
+    // What holds none is accepted, and so is a view that no argument names.
     EXPECT_EQ(type_errors("struct Box<T> { v: T }\n"
-                          "struct Holder { v: View<u8> }\n"
-                          "struct Slice<T> { v: View<T> }\n"
                           "fn a(x: Box<u8>) {}\n"
                           "fn b(x: Box<Option<u8>>) {}\n"
                           "fn c(v: View<u8>, w: str) {\n"
-                          "    let x: Slice<u8> = Slice { v: v }\n"
-                          "    let y: Holder = Holder { v: v }\n"
+                          "    let x: Option<View<u8>> = .some(v)\n"
                           "}\n"),
               std::vector<Reported>{});
 }
@@ -612,7 +607,7 @@ TEST(AnalysisConstraints, AGenericWithNoConstraintAcceptsWhatItIsGiven) {
               std::vector<Reported>{});
 }
 
-// Types made over a program with a struct that holds a view (Holder), one that holds a number
+// Types made over a program with a struct whose field is a view (Holder), one that holds a number
 // (Plain) and a generic one (Box).
 class ViewShapes {
 public:
@@ -682,7 +677,8 @@ TEST(AnalysisConstraints, ViewBearingIsFoundForScalarsViewsAndOptions) {
 TEST(AnalysisConstraints, ViewBearingIsFoundOncePerTypeForStructs) {
     ViewShapes shapes;
     ASSERT_EQ(names_fixture::reported(shapes.checked()), std::vector<Reported>{});
-    EXPECT_TRUE(shapes.bearing(shapes.struct_at(0, {})));
+    // The view is reported at the field of Holder, and not where Holder is named.
+    EXPECT_FALSE(shapes.bearing(shapes.struct_at(0, {})));
     EXPECT_FALSE(shapes.bearing(shapes.struct_at(1, {})));
     EXPECT_FALSE(shapes.bearing(shapes.struct_at(2, std::array{shapes.u8()})));
     const nex::analysis::TypeRef boxed = shapes.struct_at(2, std::array{shapes.view()});

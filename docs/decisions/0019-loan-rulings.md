@@ -24,6 +24,8 @@ Planning part 2 of the [slice 8 spec](../specs/2026-12-22-slice-8-ownership.md) 
 | An owner that ends with its block while several views of it are used later | One NX0202 for the owner, at the next use of one of them |
 | A `ViewMut` of views that a view was stored through, as in `w[0] = p[..]` with `edit w: ViewMut<View<u8>>` or `take w: ViewMut<View<u8>>`, or `x[0] = p[..]` after `let x = w`, and that is not used later (ruled by the owner on 23 December 2026, after the final review of part 2b) | It counts as used at the function's exit, whether it is a parameter or a local: no local can own storage whose elements are views, so the storage is the caller's. So `p.clear()` after the store is NX0201 even with no later read of `w` |
 
+[ADR 0022](0022-view-cuts.md) (proposed) supersedes the rows on a view holder not bound from a literal and on a struct literal with a view in a field, the half of the row on stores of a short view that names a `take` parameter of view type, and the `take w` half of the last row. No struct holds a view and a view is never a `take` parameter.
+
 ## Consequences
 
 One inconsistency is kept on purpose: a part of a returned `ViewMut` may be passed for editing and the whole may not. Accepting the whole later breaks no program. The reference, the diagnostic registry, the corpus and its coverage manifest change in the pull request that enforces each ruling.

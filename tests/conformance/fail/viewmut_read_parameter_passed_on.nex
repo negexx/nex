@@ -1,9 +1,0 @@
-//! expect: NX0207 line 8
-//! covers: rule.viewmut-read-parameter-passed-on
-// Reference: Access modes and call sites (a read ViewMut parameter cannot be passed on for an edit parameter).
-
-fn write_both(edit a: ViewMut<u8>, edit b: ViewMut<u8>) { }
-
-fn relay(a: ViewMut<u8>, edit b: ViewMut<u8>) {
-    write_both(a, b)
-}

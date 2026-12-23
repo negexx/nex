@@ -79,7 +79,8 @@ struct UseChecks {
 // where they do not, the use is NX0602 or NX0601 already.
 [[nodiscard]] bool takes_own_arguments(Context& context, const GenericUse& use);
 
-// View, ViewMut, str, a struct or enum that holds one, or an Option or Result of one. Found once
+// View, ViewMut, str, an enum with a view payload, a struct or enum given a view as a type
+// argument, or an Option or Result of one. Found once
 // per type and per list node, iteratively.
 [[nodiscard]] bool view_bearing(Context& context, TypeRef type);
 [[nodiscard]] bool view_bearing(Context& context, ListRef list);

@@ -1,7 +1,6 @@
 // What may not be moved: a part of a value, and what the function does not own (reference,
 // Implicit transfer sites, Partial moves, and Bounds-checked indexing and get; ADR 0017). And what
-// may not hold a view in a body (reference, View holders stay local; ADR 0019). Internal to
-// nex_analysis.
+// may not hold a view in a body (ADR 0019). Internal to nex_analysis.
 #pragma once
 
 #include "analysis/flow/graph.hpp"
@@ -35,10 +34,8 @@ private:
     std::vector<std::optional<std::reference_wrapper<const flow::Place>>> borrowed_;
 };
 
-// What the blocks that are reached do with views that they may not (NX0208): an array of views that
-// is not static data, and a view holder that is bound other than from its struct literal, assigned,
-// stored in another value or passed. Each is reported once, where the value that is used was made,
-// and an assignment where it stands. Made in one pass.
+// The arrays of views that are not static data, in the blocks that are reached (NX0208), each where
+// it is made. Made in one pass.
 [[nodiscard]] std::vector<Violation> held_views(const flow::Graph& graph, ViewTypes views,
                                                 const std::vector<bool>& reached);
 

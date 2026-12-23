@@ -168,8 +168,9 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
     (item.list ? context.uses.view_lists : context.uses.view_types)[item.index] = holds ? 2 : 1;
 }
 
-// Puts the parts of the type or the list whose state is needed into `parts`. A type that is a view,
-// a `str` or a holder is a view by itself, which is the answer, and then has no parts to look at.
+// Puts the parts of the type or the list whose state is needed into `parts`. A type that is a view
+// or a `str` is a view by itself, which is the answer, and then has no parts to look at. A struct
+// or an enum with a view in a field or a payload is reported there (NX0208), and is none here.
 [[nodiscard]] bool view_parts(const Context& context, ViewItem item, std::vector<ViewItem>& parts) {
     const TypeTable& types = context.result.types;
     if (item.list) {
@@ -182,10 +183,8 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
         return false;
     }
     const TypeData& data = types.get(TypeRef{.index = item.index});
-    const bool aggregate = data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
     if (data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
-        data.kind == TypeKind::str ||
-        (aggregate && data.symbol && context.declared.view_holders.contains(*data.symbol))) {
+        data.kind == TypeKind::str) {
         return true;
     }
     if (data.arguments != ListRef{}) {

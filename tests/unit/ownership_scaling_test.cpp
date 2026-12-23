@@ -157,8 +157,7 @@ TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
 // Before each program of its families, after the lines of kHelpers.
 constexpr std::string_view kViews{"fn look(v: View<u8>) { }\n"
                                   "fn fresh() -> Buffer<u8> => fresh()\n"
-                                  "fn empty_out(edit packet: Buffer<u8>) -> usize { return 0 }\n"
-                                  "struct Two { a: View<u8>, b: View<u8> }\n"};
+                                  "fn empty_out(edit packet: Buffer<u8>) -> usize { return 0 }\n"};
 
 // How much longer twice the size may take: 2 for linear work and 4 for quadratic work, each with
 // room for a logarithm, the cache and a busy machine. Cubic work takes 8.
@@ -366,15 +365,15 @@ TEST(OwnershipScaling, ViewsInLoopsNestedToTheDepthLimit) {
 // by walking back along the chain: quadratic by design.
 [[nodiscard]] Program chain_of_views(std::size_t links) {
     Program program;
-    program.add("fn g(flag: bool");
+    program.add("fn g(o: Option<u8>");
     add_parameters(program, links, "take ");
-    program.add(") {{\n    let h0 = Two {{ a: p0[..], b: p0[..] }}\n");
+    program.add(") {{\n    let h0 = p0[..]\n");
     for (std::size_t at = 1; at < links; ++at) {
-        program.add("    let h{0} = Two {{ a: h{1}.a, b: p{0}[..] }}\n    if flag {{\n    }}\n", at,
+        program.add("    let h{0} = match o {{ .some(_) => h{1}, .none => p{0}[..] }}\n", at,
                     at - 1);
     }
     program.refuse("NX0201");
-    program.add("    p0.clear()\n    look(h{}.a)\n", links - 1);
+    program.add("    p0.clear()\n    look(h{})\n", links - 1);
     for (std::size_t at = 0; at < links; ++at) {
         program.add("    p{}.clear()\n", at);
     }
@@ -409,21 +408,24 @@ TEST(OwnershipScaling, OneViewGivenEachOwnerOnABranchThenEachCleared) {
 }
 
 // Each store makes a version, and each branch another where they meet, all of which hold what the
-// ones before hold: quadratic by design.
-[[nodiscard]] Program field_stores_on_branches(std::size_t stores) {
+// ones before hold, as a store through a ViewMut releases nothing: quadratic by design. The caller
+// is left with both views, so each clear is refused.
+[[nodiscard]] Program stores_on_branches(std::size_t stores) {
     Program program;
-    program.add("fn g(flag: bool, take p: Buffer<u8>, take q: Buffer<u8>) {{\n"
-                "    var h = Two {{ a: p[..], b: p[..] }}\n");
+    program.add("fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Buffer<u8>,"
+                " edit q: Buffer<u8>) {{\n    h[0] = p[..]\n");
     for (std::size_t at = 0; at < stores; ++at) {
-        program.add("    if flag {{\n        h.a = q[..]\n    }}\n");
+        program.add("    if flag {{\n        h[0] = q[..]\n    }}\n");
     }
     program.refuse("NX0201");
-    program.add("    q.clear()\n    look(h.a)\n    p.clear()\n}}\n");
+    program.add("    q.clear()\n    look(h[0])\n");
+    program.refuse("NX0201");
+    program.add("    p.clear()\n}}\n");
     return program;
 }
 
-TEST(OwnershipScaling, ManyFieldStoresIntoOneHolderOnBranches) {
-    expect_growth(field_stores_on_branches, 4'000, kQuadratic);
+TEST(OwnershipScaling, ManyStoresThroughOneViewMutOnBranches) {
+    expect_growth(stores_on_branches, 4'000, kQuadratic);
 }
 
 // Each local is an owner that ends with the function, so it is spread towards what is returned.

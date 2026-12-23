@@ -157,8 +157,7 @@ std::string_view builtin_type_name(TypeKind kind) noexcept {
 
 Modes::Modes(const SourceMap& /*map*/, const names::Package& package,
              const names::Resolution& resolution, const Analysis& analysis)
-    : package_{package}, resolution_{resolution}, types_{analysis.types},
-      view_holders_{analysis.view_holders} {}
+    : package_{package}, resolution_{resolution}, types_{analysis.types} {}
 
 Copyness Modes::copyness(TypeRef type) {
     const auto leaf = [this](const TypeData& data) -> std::optional<Copyness> {
@@ -189,19 +188,13 @@ Copyness Modes::copyness(TypeRef type) {
 }
 
 bool Modes::holds_view(TypeRef type) {
-    const auto leaf = [this](const TypeData& data) -> std::optional<bool> {
+    const auto leaf = [](const TypeData& data) -> std::optional<bool> {
         using enum TypeKind;
         switch (data.kind) {
             case view:
             case view_mut:
             case str:
                 return true;
-            case structure:
-            case enumeration:
-                if (data.symbol && view_holders_.get().contains(*data.symbol)) {
-                    return true;
-                }
-                return std::nullopt;
             default:
                 return std::nullopt;  // its arguments decide, and one with none holds no view
         }

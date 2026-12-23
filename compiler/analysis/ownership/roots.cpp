@@ -77,24 +77,11 @@ bool Paths::disjoint(PathId a, PathId b) const {
     return cut(a, depth) != cut(b, depth);
 }
 
-bool is_view_holder(const Analysis& analysis, TypeRef type) {
-    const TypeData& data = analysis.types.get(type);
-    return data.kind == TypeKind::structure && data.symbol &&
-           analysis.view_holders.contains(*data.symbol);
-}
-
 Roots::Roots(const flow::Graph& graph, const Analysis& analysis, const Edges& edges,
              Classify classify)
     : graph_{graph}, analysis_{analysis}, sets_(1), held_(graph.temps.size()),
-      sources_(graph.temps.size()), joined_(graph.locals.size()), given_(graph.locals.size()),
+      sources_(graph.temps.size()), static_(graph.temps.size()), joined_(graph.locals.size()),
       begins_(count()), classify_{classify} {
-    for (const LocalId parameter : graph.parameters) {
-        const flow::Local& local = graph.locals[parameter.index];
-        if (local.mode == AccessMode::take && has_view(local.type)) {
-            given_[parameter.index] =
-                add({.root = viewed(parameter), .named = true, .formed = local.span});
-        }
-    }
     // Of two begins on one way, the first comes first in this order too.
     std::uint32_t at = 0;
     for (const flow::BlockId block : edges.blocks) {
@@ -185,13 +172,14 @@ std::optional<TempId> Roots::viewed_by(const Place& place) const {
                : std::nullopt;
 }
 
-// An error, an array, a Buffer, a user enum and a type argument hold none (NX0208, NX0602).
+// An error, an array, a Buffer, a user struct or enum and a type argument hold none (NX0208,
+// NX0602).
 bool Roots::has_view(TypeRef type) const {
     const TypeTable& types = analysis_.get().types;
     while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
         type = types.argument(type, 0);
     }
-    return is_view(kind_of(type)) || is_view_holder(analysis_.get(), type);
+    return is_view(kind_of(type));
 }
 
 // ----- What each instruction makes -----
@@ -207,6 +195,8 @@ void Roots::note(const flow::Instruction& instruction) {
                                     }) |
                                     std::ranges::to<std::vector>());
         held_[whole->result.index] = {.views = views, .lends = {}};
+    } else if (const auto* named = std::get_if<flow::Const>(&instruction.data)) {
+        static_[named->result.index] = std::holds_alternative<names::SymbolId>(named->value);
     } else if (const auto* init = std::get_if<flow::Init>(&instruction.data);
                init != nullptr && init->value &&
                is_passing(graph_.get().locals[init->local.index].kind)) {
@@ -294,6 +284,9 @@ HoldSet Roots::storage_at(const Place& place, bool exclusive, Span at) {
     }
     if (temp.kind != flow::TempKind::value) {
         return held.lends;
+    }
+    if (static_[id.index]) {
+        return {};
     }
     return add(
         {.root = storage(id), .exclusive = exclusive, .reborrowed = reborrowed, .formed = at});

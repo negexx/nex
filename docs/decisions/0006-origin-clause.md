@@ -45,6 +45,8 @@ In slice 8, check that `payload` is accepted without a clause and that `select_f
 
 The branch review found that the reference's "Views stored in structs" section lets a struct that is not `pub` declare a view field, while the decision above treats a struct that stores a view as an arbitrary stored borrow outside the first safe subset. The two are reconciled as follows. The decision stands for the first safe subset and for `pub` types. The reference keeps the narrow *view holder* form (a non-`pub` struct, a local binding created in the same function by a struct literal, which cannot be returned, passed, moved or stored) as a **Prototype** extension beyond `Nex.md`, labelled as such in the reference, with no corpus program. A later slice decides whether to keep it, once a checker can prove the narrow form, or to remove it. Nothing in the first safe subset depends on it.
 
+The view holder amendments here are superseded by [ADR 0022](0022-view-cuts.md) (proposed): no struct holds a view. Under it, the storage of a named constant is static data too.
+
 ## Amendment 15 December 2026
 
 The [ADR 0009 amendment of 15 December 2026](0009-ownership-rulings.md#amendment-15-december-2026) widens the holder: a struct is a view holder when any field's type contains a view, including through `Option`, `Result`, an array or another holder, and the holder rules apply to it whether or not it is `pub`.

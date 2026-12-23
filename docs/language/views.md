@@ -1,6 +1,6 @@
 # Views: API and borrowing rules
 
-**Proposal for discussion. Nothing here is implemented.** The owner has decided two points, recorded in [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted): a `ViewMut` can be lent as a `View`, and `let p = items[i]` borrows a non-`Copy` element ([decisions 20 and 21](../reviews/feature-audit.md#owner-decisions)). It also cut `take` on a view and structs that hold views but stay local (decision 32), made named constant arrays static data and rejected a `ViewMut` parameter without `edit` at the signature (decision 36). The rest is not accepted. A view borrows a contiguous range of elements that something else owns. Forming one copies no element and allocates nothing. The existing rules are in [views and origins](reference.md#views-and-origins).
+**Proposal for discussion. Nothing here is implemented, except the cuts of decisions 32 and 36 named below ([ADR 0022](../decisions/0022-view-cuts.md)).** The owner has decided two points, recorded in [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted): a `ViewMut` can be lent as a `View`, and `let p = items[i]` borrows a non-`Copy` element ([decisions 20 and 21](../reviews/feature-audit.md#owner-decisions)). It also cut `take` on a view and structs that hold views but stay local (decision 32), made named constant arrays static data and rejected a `ViewMut` parameter without `edit` at the signature (decision 36). The rest is not accepted. A view borrows a contiguous range of elements that something else owns. Forming one copies no element and allocates nothing. The existing rules are in [views and origins](reference.md#views-and-origins).
 
 | Type | Access | Copyable | Typical owner |
 |---|---|---|---|
@@ -119,11 +119,10 @@ copy(edit w, w[..])     // rejected: one argument writes what the other reads
 
 ## Structs that hold views
 
-Structs that hold views but stay local are cut (decision 32). A parser object with methods cannot be written. Returnable view structs need their own design, with origins on types, and wait for a second real workload.
+No struct holds a view (decision 32, NX0208). A parser object with methods cannot be written. Returnable view structs need their own design, with origins on types, and wait for a second real workload.
 
 ```text
-struct Parser { input: View<u8>, pos: usize }
-fn next(edit p: Parser) { ... }                  // rejected (NX0208)
+struct Parser { input: View<u8>, pos: usize }    // rejected (NX0208) at the field
 
 fn next(input: View<u8>, edit pos: usize) { ... }   // works today
 ```

@@ -118,9 +118,6 @@ struct Source {
     return kind == TypeKind::view || kind == TypeKind::str;
 }
 
-// Whether it is a struct with a view in it.
-[[nodiscard]] bool is_view_holder(const Analysis& analysis, TypeRef type);
-
 // The roots of one graph, which verifies. Made in one pass over the blocks that are reached, in the
 // order of the edges, so that what goes into the value of a match or a catch comes before its use.
 // The temporaries of a chain of ranges share their sets. The result of a call holds nothing yet.
@@ -154,9 +151,6 @@ public:
     [[nodiscard]] static RootId storage(flow::LocalId local) noexcept;
     // Every root is below it.
     [[nodiscard]] std::size_t count() const noexcept;
-
-    // What the views in a take parameter view, which cannot be returned. Empty for another local.
-    [[nodiscard]] HoldSet given(flow::LocalId local) const { return given_[local.index]; }
 
     // Whether it is storage that ends with its statement.
     [[nodiscard]] bool is_temporary(RootId id) const;
@@ -193,8 +187,8 @@ private:
     std::vector<std::vector<Hold>> sets_;       // by HoldSet
     std::vector<Held> held_;                    // by TempId
     std::vector<Source> sources_;               // by TempId
+    std::vector<bool> static_;                  // by TempId: the value of a named constant
     std::vector<std::vector<HoldSet>> joined_;  // by LocalId of a join or scrutinee: what goes in
-    std::vector<HoldSet> given_;                // by LocalId
     std::vector<std::uint32_t> begins_;         // by RootId
     Classify classify_;
     Paths paths_;

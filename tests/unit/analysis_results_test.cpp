@@ -491,17 +491,13 @@ TEST(AnalysisResults, AnUnannotatedInitializerIsASiteOfAView) {
         decls);
 }
 
-// What is no site: a discard, an assignment, a take parameter, a field and a payload.
+// What is no site: a discard, an assignment and a payload.
 TEST(AnalysisResults, AFallbackFormsNoViewAwayFromASite) {
     const std::string_view decls{"enum E { bad }\n"
-                                 "struct P { v: View<u8> }\n"
-                                 "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"
-                                 "fn keep(take a: View<u8>) {}\n"};
+                                 "fn pick(a: View<u8>) -> View<u8> throws(E) { return a }\n"};
     expect_rows(
         {{.function = "fn f(a: View<u8>) { _ = pick(a) catch [] }", .code = "NX0401"},
          {.function = "fn f(a: View<u8>) { var v = a\nv = pick(a) catch [] }", .code = "NX0401"},
-         {.function = "fn f(a: View<u8>) { keep(pick(a) catch [1, 2]) }", .code = "NX0401"},
-         {.function = "fn f(a: View<u8>) { let p = P { v: pick(a) catch [] } }", .code = "NX0401"},
          {.function = "fn f(a: View<u8>) { let o: Option<View<u8>> = .some(pick(a) catch []) }",
           .code = "NX0401"},
          {.function = "fn f(a: View<u8>, o: [u8; 2]) { _ = pick(a) catch o }", .code = "NX0401"}},

@@ -62,11 +62,6 @@ public:
     ViewTypes(const TypeTable& types, flow::detail::Modes& modes) noexcept
         : types_{types}, modes_{modes} {}
 
-    // Whether it is a struct that holds a view.
-    [[nodiscard]] bool holder(TypeRef type) const {
-        return types_.get().get(type).kind == TypeKind::structure && modes_.get().holds_view(type);
-    }
-
     [[nodiscard]] bool array_of_views(TypeRef type) const {
         return types_.get().get(type).kind == TypeKind::array &&
                modes_.get().holds_view(types_.get().argument(type, 0));
