@@ -34,25 +34,21 @@ namespace ownership = nex::analysis::ownership;
 constexpr std::string_view kHelpers{
     "enum E { bad }\n"
     "struct Pair { first: Buffer<u8>, second: Buffer<u8> }\n"
-    "struct Held { w: ViewMut<u8>, n: usize }\n"
-    "struct Shown { v: View<u8>, n: usize }\n"
-    "struct Late { n: usize, v: View<u8> }\n"
-    "struct Kept { v: View<u8>, b: Buffer<u8> }\n"
-    "struct Maybe { v: Option<View<u8>>, n: usize }\n"
-    "struct Two { a: View<u8>, b: View<u8> }\n"
     "struct Counts { n: usize, m: usize }\n"
-    "fn seize(v: View<u8>, take w: ViewMut<u8>) { }\n"
-    "fn sink(take w: ViewMut<u8>) -> u8 { return 0 }\n"
-    "fn take_view(take v: View<u8>, n: usize) { }\n"
+    // A ViewMut of views that a local can hold, and move.
+    "fn again(edit w: ViewMut<View<u8>>) -> ViewMut<View<u8>> { return again(w) }\n"
     "fn append(edit dst: Buffer<u8>, src: Buffer<u8>) { }\n"
     "fn append_view(edit dst: Buffer<u8>, src: View<u8>) { }\n"
     "fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }\n"
     "fn write_both(edit a: ViewMut<u8>, edit b: ViewMut<u8>) { }\n"
     "fn fill_n(edit w: ViewMut<u8>, n: usize) { }\n"
-    "fn own(edit a: ViewMut<u8>, take b: ViewMut<u8>) { }\n"
     "fn give(edit a: Buffer<u8>, take b: Buffer<u8>) { }\n"
     "fn read_n(a: Buffer<u8>, n: usize) { }\n"
     "fn view_n(v: View<u8>, n: usize) { }\n"
+    "fn n_view(n: usize, v: View<u8>) { }\n"
+    "fn maybe_n(v: Option<View<u8>>, n: usize) { }\n"
+    "fn view_give(v: View<u8>, take b: Buffer<u8>) { }\n"
+    "fn two_views(a: View<u8>, b: View<u8>) { }\n"
     "fn put(edit cell: u8, n: usize) { }\n"
     "fn resize(edit packet: Buffer<u8>, n: usize) { }\n"
     "fn empty_out(edit packet: Buffer<u8>) -> usize { return 0 }\n"
@@ -192,11 +188,11 @@ TEST(OwnershipLoans, AViewMutBindingIsTheRootOfWhatItIsPassedFor) {
          .found = {{.line = 2, .at = "w[..1]", .code = "NX0204"}}},
         {.text = "fn f(edit w: ViewMut<u8>) {\n    w[empty_view(w)] = 1\n}\n",
          .found = {{.line = 2, .at = "empty_view(w)", .code = "NX0204"}}},
-        {.text = "fn f(take w: ViewMut<u8>) {\n    own(w, w)\n}\n",
+        {.text = "fn f(edit w: ViewMut<u8>) {\n    write_both(w, w)\n}\n",
          .found = {{.line = 2, .at = "w", .code = "NX0204"}}},
-        {.text = "fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n"
-                 "    let h = Held { w: w, n: 1 }\n    write_both(h.w, h.w)\n}\n",
-         .found = {{.line = 4, .at = "h.w", .code = "NX0204"}}},
+        // Whatever part of the binding each argument names.
+        {.text = "fn f(edit w: ViewMut<ViewMut<u8>>) {\n    write_both(w[0], w[1])\n}\n",
+         .found = {{.line = 2, .at = "w[1]", .code = "NX0204"}}},
     });
     expect_clean({"fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n"
                   "    let x: ViewMut<u8> = q\n    write_both(w, x)\n    fill_n(w, w.len)\n"
@@ -265,45 +261,42 @@ TEST(OwnershipLoans, ANestedMoveConflictsAtTheOperandThatHasIt) {
                   "    resize(q, consume_len(p))\n}\n"});
 }
 
-// A view in a field is held for the fields after it, as an argument is for those after it.
-TEST(OwnershipLoans, AStructLiteralHoldsTheViewsOfItsFieldsUntilItIsMade) {
+// A view that an argument forms is held for the arguments after it, also inside another value.
+TEST(OwnershipLoans, ACallHoldsTheViewsOfItsArgumentsUntilItIsMade) {
     expect_rejected({
-        {.text = "fn f(edit p: Buffer<u8>) {\n    _ = Shown { v: p[..], n: empty_out(p) }.n\n}\n",
+        {.text = "fn f(edit p: Buffer<u8>) {\n    view_n(p[..], empty_out(p))\n}\n",
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
-        {.text = "fn f(take p: Buffer<u8>) {\n    _ = Shown { v: p[..], n: consume_len(p) }.n\n}\n",
+        {.text = "fn f(take p: Buffer<u8>) {\n    view_n(p[..], consume_len(p))\n}\n",
          .found = {{.line = 2, .at = "consume_len(p)", .code = "NX0203"}}},
-        // The whole field value is the move, as a take argument is.
-        {.text = "fn f(take p: Buffer<u8>) {\n    _ = Kept { v: p[..], b: p }.v.len\n}\n",
+        // A take argument is the move itself.
+        {.text = "fn f(take p: Buffer<u8>) {\n    view_give(p[..], p)\n}\n",
          .found = {{.line = 2, .at = "p", .code = "NX0204"}}},
-        // The view may be inside the value of the field.
-        {.text = "fn f(edit p: Buffer<u8>) {\n"
-                 "    _ = Maybe { v: .some(p[..1]), n: empty_out(p) }.n\n}\n",
+        {.text = "fn f(edit p: Buffer<u8>) {\n    maybe_n(.some(p[..1]), empty_out(p))\n}\n",
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
         {.text = "fn f(edit p: Buffer<u8>, o: Option<usize>) {\n"
-                 "    _ = Shown { v: match o { .some(_) => p[..], .none => p[1..] },"
-                 " n: empty_out(p) }.n\n}\n",
+                 "    view_n(match o { .some(_) => p[..], .none => p[1..] }, empty_out(p))\n}\n",
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
     });
     expect_clean({
-        "fn f(edit p: Buffer<u8>) {\n    _ = Shown { v: p[..], n: p.len }.n\n}\n",
-        "fn f(p: Buffer<u8>) {\n    _ = Two { a: p[..1], b: p[1..] }.a.len\n}\n",
+        "fn f(edit p: Buffer<u8>) {\n    view_n(p[..], p.len)\n}\n",
+        "fn f(p: Buffer<u8>) {\n    two_views(p[..1], p[1..])\n}\n",
         // What is only read holds nothing, and what is done before the view is formed is over.
         Text{"fn f(edit p: Buffer<u8>) {\n    _ = Counts { n: p.len, m: empty_out(p) }.n\n"
-             "    _ = Late { n: empty_out(p), v: p[..] }.n\n}\n"},
+             "    n_view(empty_out(p), p[..])\n}\n"},
         Text{"fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) {\n"
-             "    _ = Shown { v: p[..], n: empty_out(q) }.n\n}\n"},
-        Text{"fn f(edit p: Buffer<u8>) {\n    _ = Shown { v: p[..], n: g() catch |e| {\n"
-             "        p.clear()\n        return\n    } }.n\n}\n"},
+             "    view_n(p[..], empty_out(q))\n}\n"},
+        Text{"fn f(edit p: Buffer<u8>) {\n    view_n(p[..], g() catch |e| {\n"
+             "        p.clear()\n        return\n    })\n}\n"},
     });
 }
 
-// A ViewMut is formed only for an edit parameter, a return and an initializer, so no take argument
-// and no field forms one. The rules of loans count on it: only an edit argument edits what it
+// A ViewMut is formed only for an edit parameter, a return and an initializer, so neither a payload
+// nor an assignment forms one. The rules of loans count on it: only an edit argument edits what it
 // views.
-TEST(OwnershipLoans, NoViewMutIsFormedForATakeParameterOrAField) {
+TEST(OwnershipLoans, NoViewMutIsFormedForAPayloadOrAnAssignment) {
     for (const std::string_view statement :
-         {"seize(p, p)", "seize(p, p[1..])", "p[0] = sink(p)", "p[0] = sink(p[1..])",
-          "_ = Held { w: p, n: 1 }.n", "_ = Held { w: p[1..], n: empty_out(p) }.n"}) {
+         {"let o: Option<ViewMut<u8>> = .some(p)", "let o: Option<ViewMut<u8>> = .some(p[1..])",
+          "var w: ViewMut<u8> = p\n    w = p"}) {
         const analysis_fixture::Typed typed = analysis_fixture::type_check(
             {{.path = "main",
               .text = std::format("{}fn f(edit p: Buffer<u8>) {{\n    {}\n}}\n", kHelpers,
@@ -311,9 +304,9 @@ TEST(OwnershipLoans, NoViewMutIsFormedForATakeParameterOrAField) {
         ASSERT_EQ(typed.analysis.diagnostics.size(), 1U) << statement;
         EXPECT_EQ(typed.analysis.diagnostics.front().code.text(), "NX0401") << statement;
     }
-    expect_clean({"fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n    _ = sink(w)\n"
-                  "    let x: ViewMut<u8> = p\n    _ = sink(x)\n    take_view(p[..], p.len)\n"
-                  "    take_view(p[1..], peek_len(p))\n}\n"});
+    expect_clean({"fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n    let y = w\n"
+                  "    let x: ViewMut<u8> = p\n    let z = x\n    view_n(p[..], p.len)\n"
+                  "    view_n(p[1..], peek_len(p))\n}\n"});
 }
 
 // One access under two loans is one report, at the innermost; the call around it is another access.
@@ -518,7 +511,7 @@ TEST(OwnershipLoans, AViewUsedOnTheNextPassHasOneReport) {
 TEST(OwnershipLoans, ANamedViewThatWaitsInAnOperandIsLive) {
     expect_rejected({
         {.text = "fn f(edit p: Buffer<u8>) {\n    let v: View<u8> = p\n"
-                 "    let h = Shown { v: v, n: empty_out(p) }\n}\n",
+                 "    maybe_n(.some(v), empty_out(p))\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0201"}}},
         {.text = "fn f(edit p: Buffer<u8>) {\n    let v: View<u8> = p\n"
                  "    view_n(v, empty_out(p))\n}\n",
@@ -527,7 +520,7 @@ TEST(OwnershipLoans, ANamedViewThatWaitsInAnOperandIsLive) {
                  "    view_n(v[1..], empty_out(p))\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0201"}}},
         {.text = "fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n"
-                 "    let h = Held { w: w, n: empty_out(p) }\n}\n",
+                 "    fill_n(w, empty_out(p))\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0201"}}},
         {.text = "fn f(take p: Buffer<u8>) {\n    let v: View<u8> = p\n"
                  "    view_n(v, consume_len(p))\n}\n",
@@ -544,7 +537,7 @@ TEST(OwnershipLoans, ANamedViewThatWaitsInAnOperandIsLive) {
     });
     expect_clean({
         "fn f(edit p: Buffer<u8>) {\n    let v: View<u8> = p\n"
-        "    let h = Late { n: v.len + empty_out(p), v: p[..] }\n}\n",
+        "    n_view(v.len + empty_out(p), p[..])\n}\n",
         "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) {\n    let v: View<u8> = p\n"
         "    view_n(v, empty_out(q))\n}\n",
     });
@@ -600,9 +593,9 @@ TEST(OwnershipLoans, AnElementBorrowedThroughANamedViewWaitsAsAViewDoes) {
     });
     expect_clean({
         "fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n    put(w[0], 1)\n}\n",
-        // The buffer in the struct is not what its view is of.
-        "fn f(edit p: Buffer<u8>, take b: Buffer<u8>) {\n    let kept = Kept { v: p[..], b: b }\n"
-        "    read_n(kept.b, empty_out(p))\n}\n",
+        // The element of another owner is not what the view is of.
+        "fn f(edit p: Buffer<u8>, b: Buffer<Buffer<u8>>) {\n    let v: View<u8> = p\n"
+        "    _ = v.len\n    read_n(b[0], empty_out(p))\n}\n",
     });
 }
 
@@ -619,28 +612,28 @@ TEST(OwnershipLoans, AViewStoredThroughAViewMutIsHeldByItsBinding) {
         {.text = "fn f(edit w: ViewMut<ViewMut<u8>>, edit p: Buffer<u8>) {\n"
                  "    let x: ViewMut<u8> = p\n    w[0] = x\n    _ = p.len\n    w[0][0] = 1\n}\n",
          .found = {{.line = 4, .at = "p.len", .code = "NX0209"}}},
-        // Through a range, an element of an element, and a field.
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) -> usize {\n"
+        // Through a range, an element of an element, and what a match chooses.
+        {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) -> usize {\n"
                  "    w[1..][0] = p[..]\n    p.clear()\n    return w[0].len\n}\n",
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"}}},
-        {.text = "fn f(take w: ViewMut<ViewMut<View<u8>>>, edit p: Buffer<u8>) -> usize {\n"
+        {.text = "fn f(edit w: ViewMut<ViewMut<View<u8>>>, edit p: Buffer<u8>) -> usize {\n"
                  "    w[1][0] = p[..]\n    p.clear()\n    return w[0][0].len\n}\n",
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"}}},
-        {.text = "struct Slots { w: ViewMut<View<u8>> }\n"
-                 "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) -> usize {\n"
-                 "    let slots = Slots { w: w }\n    slots.w[0] = p[..]\n    p.clear()\n"
-                 "    return slots.w[0].len\n}\n",
-         .found = {{.line = 5, .at = "p.clear", .code = "NX0201"}}},
+        {.text = "fn f(edit a: ViewMut<View<u8>>, edit b: ViewMut<View<u8>>, edit p: Buffer<u8>,"
+                 " o: Option<usize>) -> usize {\n    let c = again(a)\n    let d = again(b)\n"
+                 "    let w = match o { .some(_) => c, .none => d }\n    w[0] = p[..]\n"
+                 "    p.clear()\n    return w[0].len\n}\n",
+         .found = {{.line = 6, .at = "p.clear", .code = "NX0201"}}},
         // Another element is stored to, which releases nothing.
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, q: Buffer<u8>) -> usize {\n"
+        {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>, q: Buffer<u8>) -> usize {\n"
                  "    w[0] = p[..]\n    w[1] = q[..]\n    p.clear()\n    return w[0].len\n}\n",
          .found = {{.line = 4, .at = "p.clear", .code = "NX0201"}}},
         // On one of two ways, and by an earlier pass.
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, flag: bool) -> usize {\n"
+        {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>, flag: bool) -> usize {\n"
                  "    if flag {\n        w[0] = p[..]\n    }\n    p.clear()\n"
                  "    return w[0].len\n}\n",
          .found = {{.line = 5, .at = "p.clear", .code = "NX0201"}}},
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, n: usize) -> usize {\n"
+        {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>, n: usize) -> usize {\n"
                  "    for _ in 0..n {\n        p.clear()\n        w[0] = p[..]\n    }\n"
                  "    return w[0].len\n}\n",
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"}}},
@@ -657,38 +650,39 @@ TEST(OwnershipLoans, AViewStoredThroughAViewMutIsHeldByItsBinding) {
 // caller's, and the end of the function uses what was stored there (ADR 0019).
 TEST(OwnershipLoans, WhatIsStoredThroughAViewMutIsUsedAtTheExit) {
     expect_rejected({
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    let x = w\n"
-                 "    x[0] = p[..]\n    p.clear()\n}\n",
-         .found = {{.line = 4, .at = "p.clear", .code = "NX0201"}}},
-        {.text = "struct Slots { w: ViewMut<View<u8>> }\n"
-                 "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n"
-                 "    let slots = Slots { w: w }\n    slots.w[0] = p[..]\n    p.clear()\n}\n",
+        {.text = "fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    let w = again(o)\n"
+                 "    let x = w\n    x[0] = p[..]\n    p.clear()\n}\n",
          .found = {{.line = 5, .at = "p.clear", .code = "NX0201"}}},
-        // The scope of the local ends before the edit, and an earlier pass stores.
-        {.text =
-             "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, flag: bool) {\n"
-             "    if flag {\n        let x = w\n        x[0] = p[..]\n    }\n    p.clear()\n}\n",
+        {.text = "fn f(edit a: ViewMut<View<u8>>, edit b: ViewMut<View<u8>>, edit p: Buffer<u8>,"
+                 " o: Option<usize>) {\n    let c = again(a)\n    let d = again(b)\n"
+                 "    let w = match o { .some(_) => c, .none => d }\n    w[0] = p[..]\n"
+                 "    p.clear()\n}\n",
          .found = {{.line = 6, .at = "p.clear", .code = "NX0201"}}},
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, n: usize) {\n"
-                 "    let x = w\n    for _ in 0..n {\n        p.clear()\n        x[0] = p[..]\n"
-                 "    }\n}\n",
-         .found = {{.line = 4, .at = "p.clear", .code = "NX0201"}}},
+        // The scope of the local ends before the edit, and an earlier pass stores.
+        {.text = "fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>, flag: bool) {\n"
+                 "    let w = again(o)\n    if flag {\n        let x = w\n        x[0] = p[..]\n"
+                 "    }\n    p.clear()\n}\n",
+         .found = {{.line = 7, .at = "p.clear", .code = "NX0201"}}},
+        {.text = "fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>, n: usize) {\n"
+                 "    let w = again(o)\n    let x = w\n    for _ in 0..n {\n        p.clear()\n"
+                 "        x[0] = p[..]\n    }\n}\n",
+         .found = {{.line = 5, .at = "p.clear", .code = "NX0201"}}},
         // The view is of what a local ViewMut leads to, which the caller has.
         {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<Buffer<u8>>) {\n"
                  "    let all: ViewMut<Buffer<u8>> = p\n    w[0] = all[0][..]\n"
                  "    all[0].clear()\n}\n",
          .found = {{.line = 4, .at = "all[0]", .code = "NX0201"}}},
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    w[0] = p[..]\n"
+        {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    w[0] = p[..]\n"
                  "    p.clear()\n}\n",
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"}}},
-        // The view stays there when the parameter is moved, or is given another ViewMut.
-        {.text = "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    w[0] = p[..]\n"
-                 "    let x = w\n    p.clear()\n}\n",
-         .found = {{.line = 4, .at = "p.clear", .code = "NX0201"}}},
-        {.text = "fn f(take w: ViewMut<View<u8>>, take x: ViewMut<View<u8>>, edit p: Buffer<u8>,"
-                 " flag: bool) {\n    if flag {\n        w[0] = p[..]\n    }\n    w = x\n"
-                 "    p.clear()\n}\n",
-         .found = {{.line = 6, .at = "p.clear", .code = "NX0201"}}},
+        // The view stays there when the binding is moved, or is given another ViewMut.
+        {.text = "fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    let w = again(o)\n"
+                 "    w[0] = p[..]\n    let x = w\n    p.clear()\n}\n",
+         .found = {{.line = 5, .at = "p.clear", .code = "NX0201"}}},
+        {.text = "fn f(edit o: ViewMut<View<u8>>, edit u: ViewMut<View<u8>>, edit p: Buffer<u8>,"
+                 " flag: bool) {\n    var w = again(o)\n    let x = again(u)\n    if flag {\n"
+                 "        w[0] = p[..]\n    }\n    w = x\n    p.clear()\n}\n",
+         .found = {{.line = 8, .at = "p.clear", .code = "NX0201"}}},
         {.text = "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    w[0] = p[..]\n"
                  "    p.clear()\n}\n",
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"}}},
@@ -712,19 +706,19 @@ TEST(OwnershipLoans, WhatIsStoredThroughAViewMutIsUsedAtTheExit) {
     });
     expect_clean({
         // Nothing is done to the owner after the store, or only on a way that has no store.
-        Text{"fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    let x = w\n    p.clear()\n"
-             "    x[0] = p[..]\n    _ = p.len\n}\n"},
-        Text{
-            "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, flag: bool) {\n    if flag {\n"
-            "        let x = w\n        x[0] = p[..]\n    } else {\n        p.clear()\n    }\n}\n"},
-        // The caller has what is stored, and not the other views of the struct.
-        Text{
-            "struct Slots { w: ViewMut<View<u8>>, v: View<u8> }\n"
-            "fn f(take w: ViewMut<View<u8>>, edit p: Buffer<u8>, q: Buffer<u8>) {\n"
-            "    let slots = Slots { w: w, v: p[..] }\n    slots.w[0] = q[..]\n    p.clear()\n}\n"},
+        Text{"fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    let w = again(o)\n"
+             "    let x = w\n    p.clear()\n    x[0] = p[..]\n    _ = p.len\n}\n"},
+        Text{"fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>, flag: bool) {\n"
+             "    let w = again(o)\n    if flag {\n        let x = w\n        x[0] = p[..]\n"
+             "    } else {\n        p.clear()\n    }\n}\n"},
+        // The caller has what is stored, and not the other views of the function.
+        Text{"fn f(edit o: ViewMut<View<u8>>, edit p: Buffer<u8>, q: Buffer<u8>) {\n"
+             "    let w = again(o)\n    var v = p[..]\n    v = q[..v.len]\n"
+             "    w[0] = v\n    p.clear()\n}\n"},
         // It was given none before it is given another ViewMut.
-        Text{"fn f(take w: ViewMut<View<u8>>, take x: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n"
-             "    w = x\n    p.clear()\n    w[0] = p[..]\n}\n"},
+        Text{"fn f(edit o: ViewMut<View<u8>>, edit u: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n"
+             "    var w = again(o)\n    let x = again(u)\n    w = x\n    p.clear()\n"
+             "    w[0] = p[..]\n}\n"},
         Text{"fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n    p.clear()\n"
              "    w[0] = p[..]\n}\n"},
     });
@@ -760,47 +754,51 @@ TEST(OwnershipLoans, AStoreThroughAViewMutOfWhatEndsHasOneReport) {
     });
 }
 
-TEST(OwnershipLoans, AHolderKeepsTheOwnersOfAllItsViews) {
+TEST(OwnershipLoans, AViewOfSeveralOwnersKeepsAllOfThem) {
     expect_rejected({
-        {.text = "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) -> usize {\n"
-                 "    let two = Two { a: p[..], b: q[..] }\n    p.clear()\n    q.clear()\n"
-                 "    return two.a.len\n}\n",
-         .found = {{.line = 3, .at = "p.clear", .code = "NX0201"},
-                   {.line = 4, .at = "q.clear", .code = "NX0201"}}},
-        // A view read from it outlives it.
-        {.text = "fn f(edit p: Buffer<u8>) -> usize {\n    let two = Two { a: p[..], b: p[1..] }\n"
-                 "    let a = two.a\n    p.clear()\n    return a.len\n}\n",
-         .found = {{.line = 4, .at = "p.clear", .code = "NX0201"}}},
+        // What is made of the view, or holds it, has them too, and outlives it.
+        {.text = "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, o: Option<usize>) -> usize {\n"
+                 "    let both = match o { .some(_) => p[..], .none => q[..] }\n"
+                 "    let a = both[1..]\n    p.clear()\n    q.clear()\n    return a.len\n}\n",
+         .found = {{.line = 4, .at = "p.clear", .code = "NX0201"},
+                   {.line = 5, .at = "q.clear", .code = "NX0201"}}},
+        {.text = "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, flag: bool) {\n"
+                 "    var both = p[..]\n    if flag {\n        both = q[..]\n    }\n"
+                 "    let held: Option<View<u8>> = .some(both)\n    p.clear()\n    q.clear()\n"
+                 "    _ = held\n}\n",
+         .found = {{.line = 7, .at = "p.clear", .code = "NX0201"},
+                   {.line = 8, .at = "q.clear", .code = "NX0201"}}},
         // _ = is a use of what it holds.
-        {.text = "fn f(edit p: Buffer<u8>) {\n    let two = Two { a: p[..], b: p[1..] }\n"
-                 "    p.clear()\n    _ = two\n}\n",
+        {.text = "fn f(edit p: Buffer<u8>, q: Buffer<u8>, o: Option<usize>) {\n"
+                 "    let both = match o { .some(_) => p[..], .none => q[..] }\n"
+                 "    p.clear()\n    _ = both\n}\n",
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"}}},
-        // A store to a field adds an owner and releases none.
-        {.text = "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) -> usize {\n"
-                 "    var two = Two { a: p[..], b: p[..] }\n    q.clear()\n    two.a = q[..]\n"
-                 "    p.clear()\n    q.clear()\n    return two.a.len\n}\n",
-         .found = {{.line = 5, .at = "p.clear", .code = "NX0201"},
-                   {.line = 6, .at = "q.clear", .code = "NX0201"}}},
-        // So does a store on one of two ways, and one that an earlier pass made.
+        // An assignment on one of two ways adds an owner and releases none.
+        {.text = "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, flag: bool) -> usize {\n"
+                 "    var both = p[..]\n    q.clear()\n    if flag {\n        both = q[..]\n    }\n"
+                 "    p.clear()\n    q.clear()\n    return both.len\n}\n",
+         .found = {{.line = 7, .at = "p.clear", .code = "NX0201"},
+                   {.line = 8, .at = "q.clear", .code = "NX0201"}}},
         {.text = "fn f(p: Buffer<u8>, edit q: Buffer<u8>, flag: bool) -> usize {\n"
-                 "    var two = Two { a: p[..], b: p[..] }\n    if flag {\n        two.a = q[..]\n"
-                 "    }\n    q.clear()\n    return two.a.len\n}\n",
+                 "    var both = p[..]\n    if flag {\n        both = q[..]\n    }\n"
+                 "    q.clear()\n    return both.len\n}\n",
          .found = {{.line = 6, .at = "q.clear", .code = "NX0201"}}},
-        {.text = "fn f(p: Buffer<u8>, edit q: Buffer<u8>, n: usize) -> usize {\n"
-                 "    var two = Two { a: p[..], b: p[..] }\n    for _ in 0..n {\n"
-                 "        q.clear()\n        two.a = q[..]\n    }\n    return two.a.len\n}\n",
+        // So does one that an earlier pass made.
+        {.text = "fn f(p: Buffer<u8>, edit q: Buffer<u8>, n: usize, flag: bool) -> usize {\n"
+                 "    var both = p[..]\n    for _ in 0..n {\n        q.clear()\n        if flag {\n"
+                 "            both = q[..]\n        }\n    }\n    return both.len\n}\n",
          .found = {{.line = 4, .at = "q.clear", .code = "NX0201"}}},
     });
     expect_clean({
         "fn f(p: Buffer<u8>, edit q: Buffer<u8>, flag: bool) -> usize {\n"
-        "    var two = Two { a: p[..], b: p[..] }\n    if flag {\n        q.clear()\n"
-        "        two.a = q[..]\n    }\n    return two.a.len\n}\n",
-        "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>) -> usize {\n"
-        "    let two = Two { a: p[..], b: q[..] }\n    let n = two.a.len\n    p.clear()\n"
-        "    q.clear()\n    return n\n}\n",
-        // A store is no use of the holder.
-        "fn f(edit p: Buffer<u8>, q: Buffer<u8>) {\n    var two = Two { a: p[..], b: p[..] }\n"
-        "    p.clear()\n    two.a = q[..]\n}\n",
+        "    var both = p[..]\n    if flag {\n        q.clear()\n        both = q[..]\n    }\n"
+        "    return both.len\n}\n",
+        "fn f(edit p: Buffer<u8>, edit q: Buffer<u8>, o: Option<usize>) -> usize {\n"
+        "    let both = match o { .some(_) => p[..], .none => q[..] }\n    let n = both.len\n"
+        "    p.clear()\n    q.clear()\n    return n\n}\n",
+        // An assignment is no use of the view.
+        "fn f(edit p: Buffer<u8>, q: Buffer<u8>) {\n    var both = p[..]\n    p.clear()\n"
+        "    both = q[..]\n}\n",
     });
 }
 
@@ -815,11 +813,11 @@ TEST(OwnershipLoans, AReadOfAnOwnerWhileAViewMutIsLive) {
         {.text = "fn f(edit p: Buffer<u8>) -> usize {\n    let w: ViewMut<u8> = p[1..]\n"
                  "    let v: View<u8> = p\n    w[0] = 1\n    return v.len\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0209"}}},
-        // It is held by a struct, or waits in an operand.
+        // It waits in an operand, or is held by the binding that it was moved to.
         {.text = "fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n"
-                 "    let h = Held { w: w, n: peek_len(p) }\n    _ = p[0]\n    h.w[0] = 1\n}\n",
+                 "    fill_n(w, peek_len(p))\n    let x = w\n    _ = p[0]\n    x[0] = 1\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0209"},
-                   {.line = 4, .at = "p", .code = "NX0209"}}},
+                   {.line = 5, .at = "p", .code = "NX0209"}}},
         // An edit is that of any view.
         {.text = "fn f(edit p: Buffer<u8>) {\n    let w: ViewMut<u8> = p\n    p.clear()\n"
                  "    w[0] = 1\n}\n",
@@ -930,12 +928,6 @@ TEST(OwnershipLoans, AReturnedViewOutlivesWhatTheFunctionOwns) {
          .found = {{.line = 2, .at = "return p", .code = "NX0202"}}},
         {.text = "fn f(take p: Buffer<u8>) -> View<u8> => p[1..]\n",
          .found = {{.line = 1, .at = "p[1..]", .code = "NX0202"}}},
-        // What a take parameter views cannot be returned either.
-        {.text = "fn f(take v: View<u8>) -> View<u8> {\n    let u = v[1..]\n    return u\n}\n",
-         .found = {{.line = 3, .at = "return u", .code = "NX0202"}}},
-        {.text =
-             "fn f(take w: ViewMut<u8>, edit q: Buffer<u8>) -> ViewMut<u8> {\n    return w\n}\n",
-         .found = {{.line = 2, .at = "return w", .code = "NX0202"}}},
         {.text = "struct Frame {\n    bytes: Buffer<u8>,\n    take fn tail() -> View<u8> {\n"
                  "        return bytes[1..]\n    }\n}\n",
          .found = {{.line = 4, .at = "return bytes[1..]", .code = "NX0202"}}},
@@ -974,8 +966,9 @@ TEST(OwnershipLoans, AReturnedViewOutlivesWhatTheFunctionOwns) {
         Text{"fn f(input: View<u8>) -> View<u8> throws(E) {\n    let body = input[1..]\n"
              "    return payload(body)?\n}\n"},
         // It has another view when it is returned.
-        Text{"fn f(take v: View<u8>, input: Buffer<u8>) -> View<u8> {\n    let n = v.len\n"
-             "    v = input[..n]\n    return v\n}\n"},
+        Text{"fn f(input: Buffer<u8>) -> View<u8> {\n    let local: [u8; 1] = [0]\n"
+             "    var v: View<u8> = local[..]\n    let n = v.len\n    v = input[..n]\n"
+             "    return v\n}\n"},
         // The binding of a ViewMut is no owner.
         Text{"fn f(edit p: Buffer<Buffer<u8>>) -> View<u8> {\n    let w: ViewMut<Buffer<u8>> = p\n"
              "    let v: View<u8> = w[0]\n    return v\n}\n"},
@@ -986,11 +979,45 @@ TEST(OwnershipLoans, AReturnedViewOutlivesWhatTheFunctionOwns) {
     });
 }
 
-TEST(OwnershipLoans, ADefaultOfAFieldIsStaticData) {
-    expect_rejected(
-        {{.text = "const k: [u8; 2] = [1, 2]\nstruct S {\n    v: View<u8> = k[..1]\n}\n",
-          .found = {{.line = 3, .at = "k[..1]", .code = "NX0202"}}}});
-    expect_clean({"struct S {\n    s: str = \"a\"\n    o: Option<View<u8>> = .none\n}\n"});
+TEST(OwnershipLoans, AViewOfANamedConstantOutlivesEveryLocal) {
+    expect_clean({
+        "const k: [u8; 2] = [1, 2]\nfn f() -> View<u8> {\n    return k[1..]\n}\n",
+        "const k: [u8; 2] = [1, 2]\nfn f() -> View<u8> {\n    return k\n}\n",
+        "const k: [u8; 2] = [1, 2]\nfn f() -> usize {\n    let v = k[..1]\n    return v.len\n}\n",
+        Text{"const k: [u8; 2] = [1, 2]\nfn f() -> View<u8> {\n    let v: View<u8> = k\n"
+             "    return v\n}\n"},
+        // A local constant, also after its block.
+        "fn f() -> View<u8> {\n    const k: [u8; 2] = [1, 2]\n    return k[1..]\n}\n",
+        Text{"fn f(input: View<u8>) -> View<u8> {\n    var v = input\n    {\n"
+             "        const k: [u8; 2] = [1, 2]\n        v = k[..]\n    }\n    return v\n}\n"},
+        // An array inside another constant.
+        Text{"const k: [[u8; 2]; 2] = [[1, 2], [3, 4]]\nfn f() -> View<u8> {\n"
+             "    return k[1]\n}\n"},
+        Text{"const k: [[u8; 2]; 2] = [[1, 2], [3, 4]]\nfn f() -> View<u8> {\n"
+             "    return k[1][1..]\n}\n"},
+        Text{"const k: [[[u8; 2]; 2]; 2] = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\n"
+             "fn f() -> View<u8> {\n    return k[1][0][1..]\n}\n"},
+        // A field of a constant.
+        Text{"struct Table { bytes: [u8; 2] }\nconst t = Table { bytes: [1, 2] }\n"
+             "fn f() -> View<u8> {\n    return t.bytes\n}\n"},
+        Text{"struct Table { bytes: [u8; 2] }\nconst t = Table { bytes: [1, 2] }\n"
+             "fn f() -> View<u8> {\n    return t.bytes[1..]\n}\n"},
+        Text{"struct Table { rows: [[u8; 2]; 2] }\nconst t = Table { rows: [[1, 2], [3, 4]] }\n"
+             "fn f() -> View<u8> {\n    return t.rows[1][1..]\n}\n"},
+        // A fallback.
+        Text{"const k: [u8; 2] = [1, 2]\nfn f(input: View<u8>) -> View<u8> {\n"
+             "    return payload(input) catch k[..]\n}\n"},
+        Text{"const k: [u8; 2] = [1, 2]\nfn f(input: View<u8>) -> View<u8> {\n"
+             "    let v = payload(input) catch |_e| k\n    return v\n}\n"},
+        Text{"const k: [u8; 2] = [1, 2]\nfn f(o: Option<usize>, input: View<u8>) -> View<u8> {\n"
+             "    return match o { .some(_) => k[..], .none => input }\n}\n"},
+    });
+    // A copy of a constant is a local of its own.
+    expect_rejected({
+        {.text = "const k: [u8; 2] = [1, 2]\nfn f() -> View<u8> {\n    let a = k\n"
+                 "    return a[..]\n}\n",
+         .found = {{.line = 4, .at = "return a[..]", .code = "NX0202"}}},
+    });
 }
 
 TEST(OwnershipLoans, AViewOfATemporaryIsNotBoundOrAssigned) {
@@ -1016,17 +1043,15 @@ TEST(OwnershipLoans, AViewOfATemporaryIsNotBoundOrAssigned) {
                    {.line = 4, .at = "return v", .code = "NX0202"}}},
         {.text = "fn f(n: u8) -> usize {\n    let v: View<u8> = [n]\n    return v.len\n}\n",
          .found = {{.line = 2, .at = "let v: View<u8> = [n]", .code = "NX0202"}}},
-        {.text = "const k: [u8; 2] = [1, 2]\nfn f() -> usize {\n    let v = k[..1]\n"
-                 "    return v.len\n}\n",
-         .found = {{.line = 3, .at = "let v = k[..1]", .code = "NX0202"}}},
-        // A field, and a struct with it.
-        {.text = "fn f(take b: Buffer<u8>, p: Buffer<u8>) -> usize {\n"
-                 "    var two = Two { a: p[..], b: p[..] }\n    two.a = pass(b)[..]\n"
-                 "    return two.b.len\n}\n",
-         .found = {{.line = 3, .at = "two.a = pass(b)[..]", .code = "NX0202"}}},
-        {.text = "fn f(take b: Buffer<u8>) -> usize {\n    let h = Shown { v: pass(b)[..], n: 1 }\n"
-                 "    return h.n\n}\n",
-         .found = {{.line = 2, .at = "let h = Shown { v: pass(b)[..], n: 1 }", .code = "NX0202"}}},
+        // Inside an Option.
+        {.text = "fn f(take b: Buffer<u8>, p: Buffer<u8>) {\n"
+                 "    var o: Option<View<u8>> = .some(p[..])\n    o = .some(pass(b)[..])\n"
+                 "    _ = o\n}\n",
+         .found = {{.line = 3, .at = "o = .some(pass(b)[..])", .code = "NX0202"}}},
+        {.text = "fn f(take b: Buffer<u8>) {\n    let o: Option<View<u8>> = .some(pass(b)[..])\n"
+                 "    _ = o\n}\n",
+         .found =
+             {{.line = 2, .at = "let o: Option<View<u8>> = .some(pass(b)[..])", .code = "NX0202"}}},
         // The arm may bind it, as that ends before the temporary does; what the match is for not.
         {.text = "fn f(take b: Buffer<u8>, p: View<u8>) -> usize {\n"
                  "    let u = match Option.some(pass(b)[..1]) { .some(v) => v, .none => p }\n"
@@ -1121,8 +1146,8 @@ TEST(OwnershipLoans, TheValueOfACatchOutlivesWhatItBinds) {
                           "    return input\n",
                   .line = 6,
                   .at = kBuffer},
-             Body{.text = "    var two = Two { a: input, b: input }\n"
-                          "    two.a = mk(b) catch |e| e[..1]\n    _ = two.a.len\n"
+             Body{.text = "    var o: Option<View<u8>> = .some(input)\n"
+                          "    o = .some(mk(b) catch |e| e[..1])\n    _ = o\n"
                           "    return input\n",
                   .line = 6,
                   .at = kBuffer},
@@ -1203,8 +1228,6 @@ TEST(OwnershipLoans, AViewStoredInWhatTheCallerLendsOutlivesTheFunction) {
         {.text = "fn f(edit w: ViewMut<View<u8>>, n: u8) {\n    let local: [u8; 1] = [n]\n"
                  "    w[0] = local[..]\n}\n",
          .found = {{.line = 3, .at = "w[0] = local[..]", .code = "NX0202"}}},
-        {.text = "fn f(edit w: ViewMut<View<u8>>, take v: View<u8>) {\n    w[0] = v\n}\n",
-         .found = {{.line = 2, .at = "w[0] = v", .code = "NX0202"}}},
         {.text = "fn f(edit w: ViewMut<View<u8>>, take b: Buffer<u8>) {\n"
                  "    w[0] = pass(b)[..]\n}\n",
          .found = {{.line = 2, .at = "w[0] = pass(b)[..]", .code = "NX0202"}}},
@@ -1241,9 +1264,9 @@ TEST(OwnershipLoans, ManyOwnersThatEndAreToldApart) {
 // use of what was moved, and before a read under a ViewMut (ADR 0019).
 TEST(OwnershipLoans, AnAccessOfAViewThatOutlivesItsOwnerHasOneReport) {
     expect_rejected({
-        {.text = "fn f(take w: ViewMut<u8>, edit q: Buffer<u8>) -> ViewMut<u8> {\n    _ = sink(w)\n"
-                 "    return w\n}\n",
-         .found = {{.line = 3, .at = "w", .code = "NX0203"}}},
+        {.text = "fn f(edit o: Buffer<u8>) -> ViewMut<u8> {\n    var q: [u8; 1] = [0]\n"
+                 "    let w: ViewMut<u8> = q\n    let x = w\n    return w\n}\n",
+         .found = {{.line = 5, .at = "w", .code = "NX0203"}}},
         {.text =
              "fn f(take p: Buffer<u8>) -> View<u8> {\n    _ = consume_len(p)\n    return p\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0203"}}},
@@ -1257,11 +1280,11 @@ TEST(OwnershipLoans, AnAccessOfAViewThatOutlivesItsOwnerHasOneReport) {
                    {.line = 3, .at = "p.len", .code = "NX0203"}}},
         {.text = "fn f(edit q: Buffer<u8>) {\n    var w: ViewMut<u8> = q\n    {\n"
                  "        var tmp: [u8; 2] = [1, 2]\n        let x: ViewMut<u8> = tmp\n"
-                 "        w = x\n        _ = sink(w)\n    }\n    _ = sink(w)\n}\n",
+                 "        w = x\n        let y = w\n    }\n    let z = w\n}\n",
          .found = {{.line = 9, .at = "w", .code = "NX0203"}}},
-        {.text = "fn f(take w: ViewMut<u8>, edit q: Buffer<u8>) -> ViewMut<u8> {\n"
-                 "    return w[1..]\n}\n",
-         .found = {{.line = 2, .at = "w[1..]", .code = "NX0207"}}},
+        {.text = "fn f(edit o: Buffer<u8>) -> ViewMut<u8> {\n    var tmp: [u8; 2] = [1, 2]\n"
+                 "    let w: ViewMut<u8> = tmp\n    return w[1..]\n}\n",
+         .found = {{.line = 4, .at = "w[1..]", .code = "NX0207"}}},
         {.text = "fn f(take b: Buffer<u8>) {\n    let w: ViewMut<u8> = pass(b)\n    w[0] = 1\n}\n",
          .found = {{.line = 2, .at = "pass(b)", .code = "NX0207"}}},
         {.text = "fn f(take b: Buffer<u8>) {\n    let v: View<u8> = [1]\n    v = pass(b)[..]\n}\n",
@@ -1561,9 +1584,9 @@ TEST(OwnershipLoans, AViewThatTheCallerIsLeftWithIsShownAtTheParameter) {
                {.at = "w", .message = "the caller still has what `w` views after the return"}}));
     // The one that the view was stored through, and not the last one that is stored through.
     EXPECT_EQ(
-        said_of("fn f(take w: ViewMut<View<u8>>, edit u: ViewMut<View<u8>>, edit p: Buffer<u8>,"
-                " q: Buffer<u8>) {\n    let x = w\n    x[0] = p[..]\n    u[0] = q[..]\n"
-                "    p.clear()\n}\n"),
+        said_of("fn f(edit o: ViewMut<View<u8>>, edit u: ViewMut<View<u8>>, edit p: Buffer<u8>,"
+                " q: Buffer<u8>) {\n    let w = again(o)\n    let x = w\n    x[0] = p[..]\n"
+                "    u[0] = q[..]\n    p.clear()\n}\n"),
         (Saids{{.at = "p.clear", .message = "`p` is edited while `x` holds a view of it"},
                {.at = "p[..]", .message = "the view starts here"},
                {.at = "x", .message = "the caller still has what `x` views after the return"}}));
@@ -1581,10 +1604,6 @@ TEST(OwnershipLoans, AViewThatOutlivesItsOwnerIsShownWithTheOwnerAndItsStart) {
               (Saids{{.at = "return v", .message = "a view of `local` outlives the function"},
                      {.at = "local", .message = "`local` is declared here"},
                      {.at = "local[..]", .message = "the view starts here"}}));
-    EXPECT_EQ(said_of("fn f(take v: View<u8>) -> View<u8> {\n    return v\n}\n"),
-              (Saids{{.at = "return v",
-                      .message = "what the `take` parameter `v` views outlives the function"},
-                     {.at = "v", .message = "`v` is declared here"}}));
     EXPECT_EQ(
         said_of("fn f(take b: Buffer<u8>) {\n    let v = pass(b)[..1]\n}\n"),
         (Saids{{.at = "let v = pass(b)[..1]",

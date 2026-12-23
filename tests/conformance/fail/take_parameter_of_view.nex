@@ -1,0 +1,5 @@
+//! expect: NX0208 line 5
+//! covers: rule.take-parameter-of-view
+// Reference: Access modes and call sites (a view is not owned, so a parameter cannot take it).
+
+fn consume(take bytes: View<u8>) { }

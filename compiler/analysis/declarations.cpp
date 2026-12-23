@@ -809,21 +809,16 @@ void report_containment(Context& context, const HeldParameters& held_parameters,
     }
 }
 
-// What holders_of looks for: a view or a str, any borrowable storage, or a view that a struct may
-// hold: not one in an enum payload or in a type argument, which is reported there.
-enum class Sought : std::uint8_t { view, borrowable, sound_view };
-
-[[nodiscard]] constexpr bool is_sought(TypeKind kind, Sought sought) noexcept {
+[[nodiscard]] constexpr bool is_borrowable(TypeKind kind) noexcept {
     using enum TypeKind;
     switch (kind) {
         case view:
         case view_mut:
         case str:
-            return true;
         case array:
         case buffer:
         case string:
-            return sought == Sought::borrowable;
+            return true;
         default:
             return false;
     }
@@ -856,14 +851,14 @@ spread_to_holders(std::span<const std::vector<std::uint32_t>> holders,
     return holds;
 }
 
-// The structs and enums that hold what is sought in a field or a payload, or a type that holds it
-// or names a struct or enum that does. The nodes of the graph are the declarations, numbered as
+// The structs and enums that hold borrowable storage in a field or a payload, or a type that holds
+// it or names a struct or enum that does. The nodes of the graph are the declarations, numbered as
 // held_parameters numbers them, and the types that they hold, and a node holds what the nodes that
-// it leads to hold, so a type is looked at once however many declarations hold it. A view is looked
-// for in every type argument; borrowable storage, of a struct or enum, only in the arguments that
-// it holds by value; a view that a struct may hold, in none of a struct or enum.
-std::set<SymbolId> holders_of(const Context& context, const HeldParameters& held_parameters,
-                              std::span<const Nominal> nominals, Sought sought) {
+// it leads to hold, so a type is looked at once however many declarations hold it. Of a struct or
+// enum, only the type arguments that it holds by value are looked at.
+std::set<SymbolId> borrowable_holders_of(const Context& context,
+                                         const HeldParameters& held_parameters,
+                                         std::span<const Nominal> nominals) {
     const TypeTable& types = context.result.types;
     std::map<SymbolId, std::uint32_t> declaration_nodes;
     std::vector<std::vector<std::uint32_t>> holders;  // by node: the nodes that hold it
@@ -887,9 +882,6 @@ std::set<SymbolId> holders_of(const Context& context, const HeldParameters& held
         return at->second;
     };
     for (const Nominal& nominal : nominals) {
-        if (sought == Sought::sound_view && types.get(nominal.self).kind == TypeKind::enumeration) {
-            continue;
-        }
         for (const Held& member : nominal.members) {
             holders[node_of(member.type)].push_back(declaration_nodes.at(nominal.symbol));
         }
@@ -898,7 +890,7 @@ std::set<SymbolId> holders_of(const Context& context, const HeldParameters& held
         const auto [type, node] = pending.back();
         pending.pop_back();
         const TypeData& data = types.get(type);
-        direct[node] = is_sought(data.kind, sought);
+        direct[node] = is_borrowable(data.kind);
         const std::optional<std::uint32_t> named =
             data.symbol ? held_parameters.declaration(*data.symbol) : std::nullopt;
         if (named) {
@@ -906,8 +898,7 @@ std::set<SymbolId> holders_of(const Context& context, const HeldParameters& held
         }
         const std::vector<TypeRef> arguments = types.arguments(type);
         for (std::size_t index = 0; index < arguments.size(); ++index) {
-            if (sought == Sought::view || !named ||
-                (sought == Sought::borrowable && held_parameters.holds(*named, index))) {
+            if (!named || held_parameters.holds(*named, index)) {
                 holders[node_of(arguments[index])].push_back(node);
             }
         }
@@ -1063,8 +1054,7 @@ void declare_types(Context& context) {
     });
     const HeldParameters held{context.result.types, nominals};
     report_containment(context, held, nominals);
-    context.declared.view_holders = holders_of(context, held, nominals, Sought::view);
-    context.declared.borrowable_holders = holders_of(context, held, nominals, Sought::borrowable);
+    context.declared.borrowable_holders = borrowable_holders_of(context, held, nominals);
     // What a written type needs is known now: the conformances are declared, and the types of the
     // declarations are typed. A signature that misses a constraint rejects the signatures.
     check_pending_written(context);
@@ -1073,8 +1063,7 @@ void declare_types(Context& context) {
         const std::optional<std::uint32_t> declaration = held.declaration(type);
         return declaration && held.holds(*declaration, parameter);
     };
-    check_view_headers(context, holders_of(context, held, nominals, Sought::sound_view),
-                       held_by_value);
+    check_view_headers(context, held_by_value);
 }
 
 std::optional<SymbolId> type_owner(const Context& context, TypeRef type) {

@@ -1,0 +1,8 @@
+//! expect: NX0208 line 6
+//! covers: rule.struct-holds-view
+// Reference: Views stored in structs (no field of a struct can hold a view, used or not).
+
+struct Parts {
+    head: View<u8>
+    count: usize
+}

@@ -112,8 +112,7 @@ void note_passed(Passed& passed, const Paths& paths, PathId path) {
 }
 
 // The operands that the instruction keeps lent while its other operands are evaluated: every
-// argument of a call, every field of a struct literal, the base of an index, a range or a write,
-// and the source of a spread.
+// argument of a call, the base of an index, a range or a write, and the source of a spread.
 [[nodiscard]] std::vector<TempId> lent_to(const Instruction& instruction) {
     const auto root_of = [](const flow::Place& place) {
         const auto* temp = std::get_if<TempId>(&place.root);
@@ -133,12 +132,10 @@ void note_passed(Passed& passed, const Paths& paths, PathId path) {
         return {range->base};
     }
     if (const auto* made = std::get_if<flow::Aggregate>(&instruction.data)) {
-        // No other literal has a view beside another operand: the payload of an enum and the
-        // elements of an array hold none (NX0208), and a case of Option or Result has one payload.
-        const bool fields = made->kind == flow::AggregateKind::structure;
-        return made->parts | std::views::filter([fields](const flow::Part& part) {
-                   return fields || part.spread;
-               }) |
+        // No literal has a view beside another operand: the fields of a struct, the payload of an
+        // enum and the elements of an array hold none (NX0208), and a case of Option or Result has
+        // one payload.
+        return made->parts | std::views::filter(&flow::Part::spread) |
                std::views::transform(&flow::Part::value) | std::ranges::to<std::vector>();
     }
     return {};
@@ -148,10 +145,9 @@ void note_passed(Passed& passed, const Paths& paths, PathId path) {
 
 class Scan {
 public:
-    Scan(const Graph& graph, const Analysis& analysis, Roots& roots,
-         const std::vector<bool>& reached)
-        : graph_{graph}, analysis_{analysis}, roots_{roots}, rules_{graph},
-          first_(graph.blocks.size() + 1), made_(graph.temps.size()) {
+    Scan(const Graph& graph, Roots& roots, const std::vector<bool>& reached)
+        : graph_{graph}, roots_{roots}, rules_{graph}, first_(graph.blocks.size() + 1),
+          made_(graph.temps.size()) {
         // What an operand is made by may stand in a later block than what takes it.
         for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
             note_made(block);
@@ -338,10 +334,8 @@ private:
                                   .path = roots_.get().path_of(read.place)});
                 break;
             case flow::Access::move:
-                // What is refused where it stands moves nothing, and neither does a view holder.
-                if (read.place.projections.empty() &&
-                    !is_view_holder(analysis_, graph_.get().temps[read.result.index].type) &&
-                    !rules_.rejected(read, span)) {
+                // What is refused where it stands moves nothing.
+                if (read.place.projections.empty() && !rules_.rejected(read, span)) {
                     accesses_.push_back({.point = point,
                                          .root = Roots::storage(*local),
                                          .kind = AccessKind::take,
@@ -465,7 +459,6 @@ private:
     [[nodiscard]] Span span_of(TempId temp) const { return graph_.get().temps[temp.index].span; }
 
     std::reference_wrapper<const Graph> graph_;
-    std::reference_wrapper<const Analysis> analysis_;
     std::reference_wrapper<Roots> roots_;
     MoveRules rules_;
     std::vector<Access> accesses_;
@@ -999,12 +992,12 @@ void keep_one_for_each_owner(const Graph& graph, const Scan& scan, std::vector<O
 
 Loans::Loans(const Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
              Classify classify)
-    : graph_{graph}, analysis_{analysis}, resolution_{resolution}, reached_{flow::reachable(graph)},
+    : graph_{graph}, resolution_{resolution}, reached_{flow::reachable(graph)},
       edges_{edges_of(graph, reached_)}, roots_{graph, analysis, edges_, classify},
       holders_{graph, roots_, edges_} {}
 
 std::vector<Violation> Loans::conflicts() {
-    const Scan scan{graph_, analysis_, roots_, reached_};
+    const Scan scan{graph_, roots_, reached_};
     Reports reports{graph_, resolution_, roots_};
     blocked_.clear();
     late_.clear();
@@ -1120,13 +1113,8 @@ void Loans::explain_late(Violation& violation, const Late& late) const {
             violation.message =
                 std::format("`{}` is given a view of a temporary, which ends with its statement",
                             graph_.get().locals[into->index].name);
-        } else if (graph_.get().kind == flow::GraphKind::field_default) {
-            violation.message = "a default can only be a view of static data";
         } else if (!owner) {
             violation.message = "a view of a temporary outlives the function";
-        } else if (roots_.root(late.owner).kind == RootKind::opaque) {
-            violation.message =
-                std::format("what the `take` parameter `{}` views outlives the function", name);
         } else {
             violation.message = std::format("a view of `{}` outlives the function", name);
         }

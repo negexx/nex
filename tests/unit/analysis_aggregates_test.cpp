@@ -206,7 +206,7 @@ TEST(AnalysisAggregates, AFieldDefaultIsCheckedAgainstItsField) {
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));
     EXPECT_EQ(type_errors("enum E { bad }\n"
                           "const limit = 3\n"
-                          "struct D {\n    a: u8 = limit,\n    e: E = .bad,\n    s: str = \"a\"\n}"
+                          "struct D {\n    a: u8 = limit,\n    e: E = .bad,\n    b: bool = true\n}"
                           "\n"),
               std::vector<Reported>{});
 }
@@ -276,7 +276,7 @@ TEST(AnalysisAggregates, MembersOfAValueThatNamesDoNotKnow) {
 }
 
 TEST(AnalysisAggregates, BuiltinMembersHaveTheirTypes) {
-    EXPECT_EQ(type_errors("fn f(v: View<u16>, edit b: Buffer<u8>, take w: ViewMut<u8>) {\n"
+    EXPECT_EQ(type_errors("fn f(v: View<u16>, edit b: Buffer<u8>, edit w: ViewMut<u8>) {\n"
                           "    let n: usize = v.len + b.len + w.len\n"
                           "    let o: Option<u16> = v.get(0)\n"
                           "    let p: Option<u8> = b.get(n)\n"

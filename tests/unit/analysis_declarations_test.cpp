@@ -130,7 +130,7 @@ TEST(AnalysisDeclarations, TheWrittenTypesAreSpelledAsTheReferenceWritesThem) {
         {{.path = "main",
           .text = "import std.fs.{File, IoError}\n"
                   "struct Pair<T> { a: T }\n"
-                  "fn f<T>(a: T, b: Pair<Buffer<String>>, c: ViewMut<f32>,\n"
+                  "fn f<T>(a: T, b: Pair<Buffer<String>>, edit c: ViewMut<f32>,\n"
                   "        d: Result<void, AllocError>, e: Option<[[str; 2]; 3]>, g: File,\n"
                   "        h: IoError, i: isize) {}\n"}});
     EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 8)),
@@ -225,13 +225,18 @@ TEST(AnalysisDeclarations, AStructThatContainsItselfIsReportedOnce) {
     });
     expect_clean({
         "struct D { xs: Buffer<D> }",
-        "struct G { xs: View<G> }",
-        "struct H { xs: ViewMut<H> }",
         "struct Pair<T> { a: u8 }\nstruct A { p: Pair<A> }",
         "struct Box<T> { v: T }\nstruct A { b: Box<Buffer<A>> }",
         "struct Second<T, U> { u: U }\nstruct A { p: Second<A, u8> }",
         "struct Ref<T> { v: Buffer<T> }\nstruct Box<T> { v: T }\nstruct A { b: Box<Ref<A>> }",
     });
+    // Nor does one hold itself through a view, which no field holds (ADR 0022).
+    for (const std::string_view source :
+         {"struct G { xs: View<G> }\n", "struct H { xs: ViewMut<H> }\n"}) {
+        EXPECT_EQ(type_errors(std::string{source}),
+                  (std::vector<Reported>{{.code = "NX0208", .module = "main", .line = 1}}))
+            << source;
+    }
 }
 
 TEST(AnalysisDeclarations, AnAliasCycleIsReportedOnce) {
@@ -348,7 +353,7 @@ TEST(AnalysisDeclarations, AReturnedTypeHasItsEvaluatedLength) {
     return names;
 }
 
-TEST(AnalysisDeclarations, TheHoldersOfViewsAndOfBorrowableStorage) {
+TEST(AnalysisDeclarations, TheHoldersOfBorrowableStorage) {
     const names_fixture::Checked checked = names_fixture::check_one(
         "import std.fs.{File}\n"
         // Each kind of borrowable storage in a field or a payload.
@@ -383,10 +388,6 @@ TEST(AnalysisDeclarations, TheHoldersOfViewsAndOfBorrowableStorage) {
               (std::vector<std::string_view>{"OfArgument", "OfArguments", "OfArray", "OfBuffer",
                                              "OfEnum", "OfOption", "OfPayload", "OfResult", "OfStr",
                                              "OfString", "OfStruct", "OfView", "OfViewMut"}));
-    // An array or a buffer is no view. OfArguments holds one through two type arguments.
-    EXPECT_EQ(named_in(checked, context.declared.view_holders),
-              (std::vector<std::string_view>{"OfArguments", "OfOption", "OfStr", "OfStruct",
-                                             "OfView", "OfViewMut"}));
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

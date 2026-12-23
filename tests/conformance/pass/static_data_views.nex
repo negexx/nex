@@ -3,6 +3,25 @@
 
 enum DecodeError { missing_length, truncated }
 
+struct Table { rows: [[u8; 2]; 2] }
+
+const header: [u8; 2] = [78, 88]
+const table = Table { rows: [[1, 2], [3, 4]] }
+
+fn magic() -> View<u8> {
+    return header[..]
+}
+
+fn second_row() -> View<u8> {
+    return table.rows[1]
+}
+
+fn local_constant() -> View<u8> {
+    const footer: [u8; 2] = [88, 78]
+    let view = footer[1..]
+    return view
+}
+
 fn first_or_empty(input: View<u8>) -> View<u8> {
     if input.len == 0 {
         return []

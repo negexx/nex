@@ -81,7 +81,7 @@ pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
 
 Only `get(0)` already has a [documented signature](reference.md#described-signatures) among these three helpers. Add `Option<T>.ok_or(error)` to turn absence into a typed failure. Add `View<T>.prefix(n)` to return an optional subview from the receiver. It succeeds for zero and the exact length and returns `.none` for an oversized request. The first successful read makes `input[1..]` safe. No unchecked addition is needed.
 
-Rust combines the first read and suffix with [`split_first`](https://doc.rust-lang.org/std/primitive.slice.html#method.split_first) and converts absence with [`ok_or`](https://doc.rust-lang.org/std/option/enum.Option.html#method.ok_or). Copying that spelling requires a way to return and destructure a pair containing a borrow. Nex currently lacks tuple destructuring and restricts [returning structs that hold views](reference.md#view-holders-stay-local). The two proposed methods avoid both dependencies.
+Rust combines the first read and suffix with [`split_first`](https://doc.rust-lang.org/std/primitive.slice.html#method.split_first) and converts absence with [`ok_or`](https://doc.rust-lang.org/std/option/enum.Option.html#method.ok_or). Copying that spelling requires a way to return and destructure a pair containing a borrow. Nex currently lacks tuple destructuring and restricts [returning structs that hold views](reference.md#views-stored-in-structs). The two proposed methods avoid both dependencies.
 
 ### Record the maximum
 

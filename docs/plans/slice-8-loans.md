@@ -2,6 +2,8 @@
 
 **Approved by the owner** on 22 December 2026. Mode: critical. Spec: [slice 8](../specs/2026-12-22-slice-8-ownership.md). Rulings: [ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md). Nothing here has been built or run: the corpus assignments, fixture hits and bounds are predictions from reading the code.
 
+**Later change.** The [view cuts](slice-8-cuts.md) remove the view holders, `take` view parameters and view field defaults that steps below describe. This plan is kept as it was carried out.
+
 Two pull requests, in order:
 
 - **2a** (change `slice-8-places`, steps S1 to S5): declarations and mutable places. No loan solver.

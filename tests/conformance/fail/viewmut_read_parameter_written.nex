@@ -1,7 +1,0 @@
-//! expect: NX0207 line 6
-//! covers: rule.viewmut-read-parameter-write
-// Reference: Access modes and call sites (a ViewMut parameter in read mode is read-only).
-
-fn write_in_read_mode(a: ViewMut<u8>) {
-    a[0] = 1
-}

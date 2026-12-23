@@ -562,7 +562,6 @@ TEST(AnalysisMatch, AGenericEnumIsCheckedForItsCases) {
 // ----- Views -----
 
 constexpr std::string_view kViews{"enum C { a, b, c(u8) }\n"
-                                  "struct Holder { data: View<u8> }\n"
                                   "fn take_view(v: View<u8>) {}\n"
                                   "fn edit_view(edit v: ViewMut<u8>) {}\n"
                                   "fn first<T>(v: View<T>) -> Option<T> { return .none }\n"
@@ -590,7 +589,7 @@ TEST(AnalysisMatch, AnArmFormsTheViewOfItsSite) {
 }
 
 TEST(AnalysisMatch, AReturnedArmFormsAView) {
-    const Typed typed = checked_main("fn f(x: Option<u8>, take p: View<u8>) -> View<u8> {\n"
+    const Typed typed = checked_main("fn f(x: Option<u8>, p: View<u8>) -> View<u8> {\n"
                                      "    let q: [u8; 2] = [1, 2]\n"
                                      "    return match x { .some(v) => q, .none => p }\n"
                                      "}\n");
@@ -603,8 +602,8 @@ TEST(AnalysisMatch, AnArmOfNoSiteFormsNoView) {
                   .analysis.diagnostics.size(),
               0U);
     for (const std::string_view statements :
-         {"_ = Holder { data: match x { .a => p, _ => p } }", "let v = match x { .a => p, _ => q }",
-          "same(p, match x { .a => p, _ => q })"}) {
+         {"let o: Option<View<u8>> = .some(match x { .a => p, _ => p })",
+          "let v = match x { .a => p, _ => q }", "same(p, match x { .a => p, _ => q })"}) {
         SCOPED_TRACE(statements);
         const Typed typed = viewed(statements);
         ASSERT_FALSE(typed.analysis.diagnostics.empty());

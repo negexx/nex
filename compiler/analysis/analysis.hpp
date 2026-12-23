@@ -375,9 +375,6 @@ struct Analysis {
     // By the SymbolId of a function or method with a body: the type of the value it returns, its
     // result or, for throws(E), Result<result, E>.
     std::map<names::SymbolId, TypeRef> returned;
-    // The structs and enums that hold a view in a field or payload, or hold a type that does, with
-    // what their type arguments hold left out.
-    std::set<names::SymbolId> view_holders;
     bool signatures_rejected{};
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
     // reported before the step, or the package has no generic use.

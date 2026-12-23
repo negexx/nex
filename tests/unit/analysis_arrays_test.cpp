@@ -92,8 +92,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
 constexpr std::string_view kViews{"struct Point { x: u8, y: u8 }\n"
                                   "enum E { bad, worse }\n"
                                   "fn take_view(v: View<u8>) {}\n"
-                                  "fn edit_view(edit v: ViewMut<u8>) {}\n"
-                                  "fn owned(take v: View<u8>) {}\n"};
+                                  "fn edit_view(edit v: ViewMut<u8>) {}\n"};
 
 TEST(AnalysisArrays, TheTableOfTheBrief) {
     expect_rows(
@@ -104,7 +103,6 @@ TEST(AnalysisArrays, TheTableOfTheBrief) {
             {.statements = "var a: [u8; 3] = [1, 2, 3]\nedit_view(a)", .code = ""},
             {.statements = "let xs = []", .code = "NX0405"},
             {.statements = "let a: [u8; 2] = [1, 2, 3]", .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\nowned(a)", .code = "NX0401"},
             {.statements = "var a: [u8; 1] = [1]\nlet w: ViewMut<u8> = a\ntake_view(w)",
              .code = "NX0401"},
             {.statements = "let a: [u8; 3] = [1, 2, 3]\n_ = a[3]", .code = "NX0406"},
@@ -311,21 +309,15 @@ TEST(AnalysisArrays, AViewFromAViewMutBindingIsNotReportedHere) {
 }
 
 TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
-    constexpr std::string_view kDeclarations{"struct Holder { v: View<u8> }\n"
-                                             "fn take_view(v: View<u8>) {}\n"
-                                             "fn read_mut(v: ViewMut<u8>) {}\n"
-                                             "fn take_mut(take v: ViewMut<u8>) {}\n"
+    constexpr std::string_view kDeclarations{"fn take_view(v: View<u8>) {}\n"
                                              "fn take_other(v: View<u16>) {}\n"};
     expect_rows(
         {
             {.statements = "let a: [u8; 1] = [1]\nvar v: View<u8> = a\nv = a", .code = "NX0401"},
             {.statements = "var v: View<u8> = \"\".bytes()\nv = [1]", .code = "NX0401"},
             {.statements = "const v: View<u8> = [1]", .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\n_ = Holder { v: a }", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\nlet o: Option<View<u8>> = .some(a)",
              .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\nread_mut(a)", .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\ntake_mut(a)", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\ntake_other(a)", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\nlet v: View<u16> = a", .code = "NX0401"},
             {.statements = "var a: [u8; 1] = [1]\nlet w: ViewMut<u8> = a\nlet v: View<u8> = w",
@@ -359,18 +351,12 @@ TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot)
               (std::vector<Reported>{{"NX0208", "main", 2}, {"NX0401", "main", 4}}));
 }
 
-TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwnerOnlyAtAReadOrEditParameter) {
+TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwner) {
     constexpr std::string_view kDeclarations{"fn read_it<T>(v: View<T>) {}\n"
-                                             "fn edit_it<T>(edit v: ViewMut<T>) {}\n"
-                                             "fn take_it<T>(take v: View<T>) {}\n"
-                                             "fn read_mut<T>(v: ViewMut<T>) {}\n"
-                                             "fn mixed<T>(a: View<T>, take b: View<T>) {}\n"};
+                                             "fn edit_it<T>(edit v: ViewMut<T>) {}\n"};
     expect_rows(
         {
             {.statements = "var a: [u8; 1] = [1]\nread_it(a)\nedit_it(a)", .code = ""},
-            {.statements = "let a: [u8; 1] = [1]\ntake_it(a)", .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\nread_mut(a)", .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\nmixed(a, a)", .code = "NX0401"},
         },
         kDeclarations);
 }
@@ -628,7 +614,6 @@ TEST(AnalysisArrays, EveryPartHasItsType) {
 }
 
 constexpr std::string_view kHints{"fn take_view(v: View<u8>) {}\n"
-                                  "fn owned(take v: View<u8>) {}\n"
                                   "fn id<T>(take x: T) -> T { return x }\n"
                                   "fn first<T>(v: View<T>) -> T { return first(v) }\n"
                                   "fn pair<T>(take x: T, y: T) -> T { return x }\n"
@@ -660,7 +645,6 @@ TEST(AnalysisArrays, WhatAnIndexOrASpreadAsksForReachesNestedLiterals) {
             {.statements = "let x: u8 = pair([[1]], [[2, 3]])[0][0]", .code = "NX0401"},
             {.statements = "let x: u8 = [[1], [2, 3]][0][0]", .code = "NX0401"},
             {.statements = "let z: [u8; 3] = [..[[1, 2]][0], 3, 4]", .code = "NX0401"},
-            {.statements = "owned([[1, 2]][0])", .code = "NX0401"},
             {.statements = "let a: u16 = 1\nlet x: u8 = [[a]][0][0]", .code = "NX0401"},
             {.statements = "let x: u8 = [[1, 300]][0][0]", .code = "NX0403"},
             {.statements = "let x: u8 = [1, 2][0][0]", .code = "NX0404"},

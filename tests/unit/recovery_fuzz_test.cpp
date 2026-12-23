@@ -120,8 +120,9 @@ constexpr std::size_t kLeastWithTwoRegions = 250;
 // least the second percentage for the families made of tokens.
 constexpr std::size_t kLeastDiagnosticsPercent = 20;
 constexpr std::size_t kLeastErrorNodesPercent = 50;
-// The codes that some input must give (NX0104 needs 257 levels, which no soup has).
-constexpr std::array<std::uint16_t, 3> kCodesReached{101, 102, 103};
+// The codes that some input of each part must give. NX0104 needs 257 levels, which no soup has, and
+// a part gives NX0103 once or not at all, by what the corpus files are: it has its own input below.
+constexpr std::array<std::uint16_t, 2> kCodesReached{101, 102};
 
 // ----- The pieces of a soup -----
 
@@ -715,6 +716,12 @@ TEST(RecoveryFuzz, TheFourthFiveThousandInputsKeepEveryPropertyOfTheParser) {
     expect_part_keeps_every_property(3);
 }
 
+TEST(RecoveryFuzz, AStatementThatIsNotACallIsRecoveredFrom) {
+    const Analysis analysis = analyse("fn f() {\n    1 + 2\n}\n", nex_test::ScanBound::any_bytes);
+    EXPECT_TRUE(analysis.problems.empty());
+    EXPECT_TRUE(std::ranges::contains(analysis.codes, std::uint16_t{103}));
+}
+
 // ----- The inputs themselves -----
 
 TEST(RecoveryFuzzInputs, TheSameSeedGivesTheSameInputs) {
@@ -748,7 +755,7 @@ TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
     for (std::size_t index = 0; index < 20; ++index) {
         hash = nex_test::fnv1a_of(input_at(index, rng).text, hash);
     }
-    EXPECT_EQ(hash, 0xb6d02086648e53b1ULL) << std::format("{:#x}", hash);
+    EXPECT_EQ(hash, 0x505fce341522bf2aULL) << std::format("{:#x}", hash);
 }
 
 // The pieces cover every kind of token of the lexer (the line break and the end of the file are

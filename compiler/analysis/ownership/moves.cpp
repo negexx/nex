@@ -82,8 +82,7 @@ using Events = std::vector<Event>;  // of one value, in block order
 class EventLog {
 public:
     EventLog(const Graph& graph, const std::vector<bool>& reached, std::optional<ViewTypes> views)
-        : graph_{graph}, views_{views}, rules_{graph},
-          events_(graph.locals.size() + graph.temps.size()) {
+        : graph_{graph}, rules_{graph}, events_(graph.locals.size() + graph.temps.size()) {
         for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
             if (reached[block]) {
                 read(block);
@@ -97,8 +96,8 @@ public:
     [[nodiscard]] std::span<const Events> all() const noexcept { return events_; }
 
     // What is refused where it stands, in source order. A ? takes the success and the error in one
-    // place, which counts once, and a move that may not be made (NX0210, NX0211) comes before what
-    // is done with a view holder there.
+    // place, which counts once, and a move that may not be made (NX0210, NX0211) comes before a
+    // view that is held there.
     [[nodiscard]] std::vector<Violation> rejected() const {
         const auto held = [](const Violation& violation) {
             return violation.code == analysis::detail::kHeldView;
@@ -169,7 +168,7 @@ private:
                               std::holds_alternative<LocalId>(read->place.root);
             if (std::optional<Violation> broken = rules_.rejected(*read, instruction.span)) {
                 rejected_.push_back(std::move(*broken));
-            } else if ((bare && !stays(read->result)) || is_payload_move(*read)) {
+            } else if (bare || is_payload_move(*read)) {
                 mark_item(read->place.root, point, &Event::moves);
             }
         }
@@ -184,12 +183,6 @@ private:
         }
     }
 
-    // A view holder is not moved: `_ =` only uses it, and everything else that takes it is
-    // refused.
-    [[nodiscard]] bool stays(TempId read) const {
-        return views_ && views_->holder(graph_.get().temps[read.index].type);
-    }
-
     void mark_all(const auto& values, Point point, bool Event::* what) {
         for (const auto value : values) {
             mark(value, point, what);
@@ -201,7 +194,6 @@ private:
     }
 
     std::reference_wrapper<const Graph> graph_;
-    std::optional<ViewTypes> views_;
     MoveRules rules_;
     std::vector<Events> events_;
     std::vector<Violation> rejected_;

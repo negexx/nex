@@ -115,9 +115,11 @@ rule.shared-view-not-mutable Nothing is changed through a str or a View, so a pa
 rule.spread-copy-elements A spread takes only elements that are Copy
 rule.spread-source-edited A later element that edits the source of an earlier spread is rejected
 rule.static-data A view of static data can be returned on any path
+rule.struct-holds-view A struct field that holds a view is rejected, whether or not the struct is used
 rule.struct-literals A struct literal must name every field that has no default
 rule.subview-through-question A subview passed to a call and taken out with ? is accepted
 rule.take-failing-call A take argument of a call that fails is consumed
+rule.take-parameter-of-view A take parameter that is a view is rejected
 rule.take-then-use-in-call A take argument moves before a later argument of the same call
 rule.temporary-owners A view of a temporary owner may be used inside its statement and static data is exempt
 rule.temporary-view-bound A view of a temporary owner cannot be bound with let
@@ -137,7 +139,6 @@ rule.viewmut-exclusive A live ViewMut blocks a read use of its owner
 rule.viewmut-no-eligible-parameter A ViewMut result with no eligible parameter is rejected at the header
 rule.viewmut-part-as-edit-argument A part of a ViewMut may be passed for an edit parameter
 rule.viewmut-part-bound A part of a ViewMut cannot be bound to a name
-rule.viewmut-read-parameter-passed-on A read ViewMut parameter cannot be passed on for an edit parameter
-rule.viewmut-read-parameter-write A read ViewMut parameter cannot be written through
+rule.viewmut-parameter-without-edit A ViewMut parameter without edit is rejected
 rule.viewmut-reborrow A ViewMut passed for an edit parameter is a reborrow
 rule.views-through-option The origin passes through Option and match

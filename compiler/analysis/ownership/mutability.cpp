@@ -217,7 +217,7 @@ private:
     }
 
     // Whether the ViewMut at the place is one that holds its own exclusive view, which may be
-    // written through and passed on: that of an edit or take parameter, of a binding or of a field.
+    // written through and passed on: that of an edit or take parameter, or of a binding.
     [[nodiscard]] Refusal held(Place place) const {
         for (;;) {
             if (through_element(place)) {
@@ -227,10 +227,6 @@ private:
                 }
                 place = {.root = base, .projections = {}};
                 continue;
-            }
-            // A ViewMut in a field of a holder is held by the holder.
-            if (!place.projections.empty()) {
-                return std::nullopt;
             }
             if (const auto* root = std::get_if<LocalId>(&place.root)) {
                 const bool binding = local(*root).kind == LocalKind::binding;

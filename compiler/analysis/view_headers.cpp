@@ -20,7 +20,6 @@
 #include <iterator>
 #include <map>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,20 +35,43 @@ using names::ModuleId;
 using names::SymbolId;
 using names::SymbolKind;
 
-// What a type holds. An enum holds no view here: one with a view in a payload is reported there,
-// and not again where it is named.
+// What a type holds. A struct or an enum holds no view here: one with a view in a field or a
+// payload is reported there, and not again where it is named.
 struct ViewFacts {
     bool view{};        // contains a view (reference, Views stored in structs)
-    bool holder{};      // is or contains a view holder
     bool borrowable{};  // contains borrowable storage (reference, Borrowable storage)
     bool misplaced{};   // has a view in an array, a Buffer or the error of a Result, at any depth
     bool refused{};     // has a type argument that is NX0602
 };
 
+// A view that a parameter or a receiver is, or that it holds in an Option or a Result.
+struct PassedView {
+    bool mut{};      // a ViewMut
+    bool wrapped{};  // in an Option or a Result
+};
+
+// What is wrong with the mode of a view that is passed, or nullopt. `take` is never right, and a
+// ViewMut needs `edit`, written as `edit_form`. A wrapped ViewMut has no mode that is accepted, so
+// `edit` is not offered for one.
+[[nodiscard]] std::optional<std::string> mode_error(PassedView passed, bool taken, bool edited,
+                                                    std::string_view edit_form) {
+    if (passed.mut && passed.wrapped) {
+        return "holds a `ViewMut` in an `Option` or a `Result`, which cannot be passed: use a "
+               "`View`";
+    }
+    if (passed.mut && !edited) {
+        return std::format("is a `ViewMut` without `edit`: write `{}`, or use a `View`", edit_form);
+    }
+    if (taken) {
+        return "holds a view: a view is not owned, so read it";
+    }
+    return std::nullopt;
+}
+
 class ViewRules {
 public:
-    ViewRules(Context& context, const std::set<SymbolId>& view_holders, HeldByValue held_by_value)
-        : context_{context}, view_holders_{view_holders}, held_by_value_{std::move(held_by_value)} {
+    ViewRules(Context& context, HeldByValue held_by_value)
+        : context_{context}, held_by_value_{std::move(held_by_value)} {
         for (const Report& reported : context.reports) {
             reported_.emplace_back(reported.module.index, reported.at.begin);
         }
@@ -89,6 +111,8 @@ private:
     void check_enum(ModuleId module, EnumId id);
     void check_impl(ModuleId module, ImplId id);
     void check_signature(ModuleId module, const Header& header);
+    // What the view, or the Option or Result of one, is; nullopt for any other type.
+    [[nodiscard]] std::optional<PassedView> passed_view(TypeRef type) const;
     // False where the receiver, or the parameter, is wrong.
     [[nodiscard]] bool check_receiver(ModuleId module, const Header& header);
     [[nodiscard]] bool check_param(ModuleId module, const Param& param);
@@ -97,7 +121,6 @@ private:
     [[nodiscard]] EligibleOrigins eligible_origins(ModuleId module, const Header& header);
 
     std::reference_wrapper<Context> context_;
-    std::reference_wrapper<const std::set<SymbolId>> view_holders_;
     HeldByValue held_by_value_;
     std::map<TypeRef, ViewFacts> facts_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> reported_;  // module and begin, sorted
@@ -136,7 +159,6 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type, std::span<const TypeRef> par
         found.misplaced = found.misplaced || held.misplaced;
         found.refused = found.refused || held.refused;
         all.view = all.view || held.view;
-        all.holder = all.holder || held.holder;
         all.borrowable = all.borrowable || held.borrowable;
     }
     switch (data.kind) {
@@ -152,14 +174,12 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type, std::span<const TypeRef> par
         case TypeKind::array:
         case TypeKind::buffer:
             found.view = all.view;
-            found.holder = all.holder;
             found.borrowable = true;
             found.misplaced = found.misplaced || all.view;
             break;
         case TypeKind::option:
         case TypeKind::result:
             found.view = all.view;
-            found.holder = all.holder;
             found.borrowable = all.borrowable;
             found.misplaced =
                 found.misplaced || (data.kind == TypeKind::result && facts_.at(parts.back()).view);
@@ -171,8 +191,6 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type, std::span<const TypeRef> par
             }
             const SymbolId symbol = *data.symbol;
             found.refused = found.refused || view_bearing(context, data.arguments);
-            found.holder = data.kind == TypeKind::structure && view_holders_.get().contains(symbol);
-            found.view = found.holder;
             found.borrowable = context.declared.borrowable_holders.contains(symbol);
             for (std::size_t at = 0; at < parts.size() && !found.borrowable; ++at) {
                 found.borrowable = facts_.at(parts[at]).borrowable && held_by_value_(symbol, at);
@@ -325,18 +343,14 @@ void ViewRules::check_struct(ModuleId module, StructId id) {
         if (!found) {
             continue;
         }
-        const Span at = syntax.span(field->name);
-        if (found->holder) {
-            report(context, module, kHeldView, at,
-                   std::format("the type of the field `{}` holds a struct that holds a view, "
-                               "which stays local to the function that makes it",
-                               spelling(context, at)),
-                   Placement::signature);
-        } else if (declaration.pub && found->view) {
-            report(context, module, kHeldView, at,
-                   std::format("the field `{}` holds a view, which a `pub` struct cannot",
-                               spelling(context, at)),
-                   Placement::signature);
+        if (found->view) {
+            const Span at = syntax.span(field->name);
+            report(
+                context, module, kHeldView, at,
+                std::format("the field `{}` holds a view, which a struct cannot: pass the view, or "
+                            "store the owner",
+                            spelling(context, at)),
+                Placement::signature);
         }
     }
 }
@@ -386,13 +400,7 @@ void ViewRules::check_signature(ModuleId module, const Header& header) {
     if (signature.result) {
         const std::optional<ViewFacts> found =
             judge(module, *signature.result, Placement::signature);
-        sound = sound && found && !found->holder;
-        if (found && found->holder) {
-            report(context, module, kHeldView, span_of(module, *signature.result),
-                   "the result holds a struct that holds a view, which stays local to the "
-                   "function that makes it",
-                   Placement::signature);
-        }
+        sound = sound && found;
     }
     if (signature.throws) {
         const std::optional<ViewFacts> found =
@@ -408,6 +416,22 @@ void ViewRules::check_signature(ModuleId module, const Header& header) {
     }
 }
 
+std::optional<PassedView> ViewRules::passed_view(TypeRef type) const {
+    const TypeTable& types = context_.get().result.types;
+    PassedView passed;
+    TypeKind kind = types.get(type).kind;
+    while (kind == TypeKind::option || kind == TypeKind::result) {
+        passed.wrapped = true;
+        type = types.argument(type, 0);
+        kind = types.get(type).kind;
+    }
+    if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::str) {
+        return std::nullopt;
+    }
+    passed.mut = kind == TypeKind::view_mut;
+    return passed;
+}
+
 bool ViewRules::check_receiver(ModuleId module, const Header& header) {
     if (!header.receiver || !header.self || *header.receiver == Receiver::static_fn) {
         return true;
@@ -415,13 +439,17 @@ bool ViewRules::check_receiver(ModuleId module, const Header& header) {
     Context& context = context_;
     const Span name = tree(context, module).span(header.signature->name);
     const ViewFacts found = facts(*header.self);
-    if (found.holder) {
-        report(context, module, kHeldView, name,
-               std::format("the receiver of `{}` holds a view, so it stays local to the function "
-                           "that makes it",
-                           spelling(context, name)),
-               Placement::signature);
-        return false;
+    // Before the rule of `edit`, so that a wrapped ViewMut has one message in every mode.
+    if (const std::optional<PassedView> passed = passed_view(*header.self)) {
+        const std::string_view method = spelling(context, name);
+        const std::optional<std::string> wrong =
+            mode_error(*passed, *header.receiver == Receiver::take,
+                       *header.receiver == Receiver::edit, std::format("edit fn {}", method));
+        if (wrong) {
+            report(context, module, kHeldView, name,
+                   std::format("the receiver of `{}` {}", method, *wrong), Placement::signature);
+            return false;
+        }
     }
     if (*header.receiver == Receiver::edit && found.view &&
         context.result.types.get(*header.self).kind != TypeKind::view_mut) {
@@ -439,19 +467,23 @@ bool ViewRules::check_param(ModuleId module, const Param& param) {
     if (!found) {
         return false;
     }
-    if (found->holder) {
-        report(context, module, kHeldView, param.name,
-               std::format("the parameter `{}` holds a struct that holds a view, which stays "
-                           "local to the function that makes it",
-                           spelling(context, param.name)),
-               Placement::signature);
-        return false;
-    }
     const std::optional<TypeRef> type = known_type(module, param.type);
+    // Before the rule of `edit`, so that a wrapped ViewMut has one message in every mode.
+    if (const std::optional<PassedView> passed = type ? passed_view(*type) : std::nullopt) {
+        const std::string_view name = spelling(context, param.name);
+        const std::optional<std::string> wrong =
+            mode_error(*passed, param.mode == AccessMode::take, param.mode == AccessMode::edit,
+                       std::format("edit {}", name));
+        if (wrong) {
+            report(context, module, kHeldView, param.name,
+                   std::format("the parameter `{}` {}", name, *wrong), Placement::signature);
+            return false;
+        }
+    }
     if (param.mode == AccessMode::edit && found->view && type &&
         context.result.types.get(*type).kind != TypeKind::view_mut) {
         report(context, module, kHeldView, param.name,
-               std::format("the `edit` parameter `{}` holds a view: read it, or take a `ViewMut`",
+               std::format("the `edit` parameter `{}` holds a view: read it, or use a `ViewMut`",
                            spelling(context, param.name)),
                Placement::signature);
         return false;
@@ -595,9 +627,8 @@ std::optional<Origin> effective_origin(const Context& context, ModuleId module,
                   .self = false};
 }
 
-void check_view_headers(Context& context, const std::set<SymbolId>& view_holders,
-                        const HeldByValue& held_by_value) {
-    ViewRules rules{context, view_holders, held_by_value};
+void check_view_headers(Context& context, const HeldByValue& held_by_value) {
+    ViewRules rules{context, held_by_value};
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
         rules.check_declarations(ModuleId{.index = index});
@@ -605,10 +636,8 @@ void check_view_headers(Context& context, const std::set<SymbolId>& view_holders
 }
 
 void check_written_views(Context& context) {
-    // No rule of a body asks what is borrowable. The signatures are accepted, so no enum payload
-    // and no type argument of a field holds a view, and the declared holders are the ones to ask.
-    ViewRules rules{context, context.declared.view_holders,
-                    [](SymbolId, std::size_t) { return false; }};
+    // No rule of a body asks what is borrowable, so no type argument is followed.
+    ViewRules rules{context, [](SymbolId, std::size_t) { return false; }};
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
         rules.check_written_types(ModuleId{.index = index});
