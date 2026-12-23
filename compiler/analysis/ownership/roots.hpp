@@ -6,6 +6,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "analysis/storage.hpp"
 #include "support/source_map.hpp"
 
 #include <compare>
@@ -84,6 +85,7 @@ struct Hold {
     bool exclusive{};   // it is borrowed to edit, or viewed by a ViewMut
     bool named{};       // a view that a parameter or a binding holds supplies it
     bool reborrowed{};  // the root is only what holds a ViewMut, and does not own what is viewed
+    bool edited{};      // a call that was given it to edit gave the ViewMut, and is its edit
     Span formed{};      // where it was first borrowed
 };
 
@@ -101,12 +103,24 @@ struct Held {
     HoldSet lends;
 };
 
-// Where the views of a read or a range come from.
+// Where the views of a read, a range or the result of a call come from.
 struct Source {
     HoldSet formed;  // the storage that a view is formed of there
-    bool carried{};  // whether they are also those of what it reads, or is a range of
+    // Whether they are also those of what it reads or is a range of, or of the origin argument.
+    bool carried{};
     // The view that leads to the place, where that is inside an element of one.
     std::optional<flow::TempId> through = std::nullopt;
+};
+
+// What a call may store of one of its arguments, or in it: after the call, each edit argument that
+// is a ViewMut of views may hold what every other read or edit argument holds or lends. That
+// follows from the signature alone.
+struct Storing {
+    bool target{};     // another argument may be stored in it
+    bool exclusive{};  // of a target: its elements hold a ViewMut, so one may be stored
+    bool source{};     // it may be stored in another argument
+    bool edits{};      // of a source: the call is given it to edit, so may store a ViewMut of it
+    HoldSet formed;    // of a source: the storage that a view of it is formed of there
 };
 
 // Whether the local holds the value of an expression for its statement, and has no name.
@@ -120,7 +134,10 @@ struct Source {
 
 // The roots of one graph, which verifies. Made in one pass over the blocks that are reached, in the
 // order of the edges, so that what goes into the value of a match or a catch comes before its use.
-// The temporaries of a chain of ranges share their sets. The result of a call holds nothing yet.
+// The temporaries of a chain of ranges, or of calls, share their sets. One chain does not: where
+// calls that nothing names each take the ViewMut of the one before and give another, each result
+// holds the temporary that its argument is in too. So these sets are quadratic in the depth of the
+// nesting, which the parser limits to 256.
 class Roots {
 public:
     // The graph and the analysis must outlive it.
@@ -129,8 +146,14 @@ public:
 
     [[nodiscard]] Held held(flow::TempId temp) const { return held_[temp.index]; }
 
-    // Of a temporary that a read or a range makes.
+    // Of a temporary that a read, a range or a call makes.
     [[nodiscard]] Source source(flow::TempId temp) const { return sources_[temp.index]; }
+
+    // Of an argument of a call.
+    [[nodiscard]] Storing storing(flow::TempId argument) const {
+        const auto found = storing_.find(argument);
+        return found == storing_.end() ? Storing{} : found->second;
+    }
 
     [[nodiscard]] std::span<const Hold> holds(HoldSet set) const { return sets_[set.index]; }
 
@@ -144,6 +167,8 @@ public:
     }
 
     [[nodiscard]] TypeKind kind_of(TypeRef type) const;
+    // That of what an Option or a Result holds, at any depth, or of any other type itself.
+    [[nodiscard]] TypeKind unwrapped_kind_of(TypeRef type) const;
     // Whether a value of the type may hold a view.
     [[nodiscard]] bool has_view(TypeRef type) const;
 
@@ -174,22 +199,37 @@ private:
     void note_begin(const flow::Instruction& instruction, std::uint32_t at);
     [[nodiscard]] Held read(const flow::Read& read, Span at);
     [[nodiscard]] Held range(const flow::Subview& range, Span at);
+    // The storage that a view is formed of which a callee borrows from the argument. None where the
+    // type of the argument has no storage, so that no view can be of it.
+    [[nodiscard]] std::optional<HoldSet> lent_by(flow::TempId argument);
+    // Whether it is a ViewMut of views.
+    [[nodiscard]] bool takes_views(const flow::Argument& argument) const;
+    // Whether an element of the ViewMut is a ViewMut, or an Option, a Result or a view of one.
+    [[nodiscard]] bool has_view_mut_elements(TypeRef type) const;
+    // Notes what the call may store.
+    void note_stores(const flow::CallInstr& call);
+    // What the result of the call holds, from the argument that the signature borrows it from.
+    [[nodiscard]] Held call(const flow::CallInstr& call, flow::TempId result);
     // The storage that the place is in.
     [[nodiscard]] HoldSet storage_at(const flow::Place& place, bool exclusive, Span at);
     // What the views at the place view.
     [[nodiscard]] HoldSet views_at(const flow::Place& place, bool exclusive, Span at);
 
     [[nodiscard]] HoldSet add(Hold hold);
+    // The same, as a call that edits them gives them back.
+    [[nodiscard]] HoldSet edited(HoldSet set);
     [[nodiscard]] HoldSet unite(std::vector<HoldSet> sets);
 
     std::reference_wrapper<const flow::Graph> graph_;
     std::reference_wrapper<const Analysis> analysis_;
+    analysis::detail::StorageFacts facts_;
     std::vector<std::vector<Hold>> sets_;       // by HoldSet
     std::vector<Held> held_;                    // by TempId
     std::vector<Source> sources_;               // by TempId
     std::vector<bool> static_;                  // by TempId: the value of a named constant
     std::vector<std::vector<HoldSet>> joined_;  // by LocalId of a join or scrutinee: what goes in
     std::vector<std::uint32_t> begins_;         // by RootId
+    std::map<flow::TempId, Storing> storing_;   // by argument, of the calls that may store
     Classify classify_;
     Paths paths_;
 };

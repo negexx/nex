@@ -11,7 +11,7 @@
 | In the compiler | No map and no hashing. The constraints are `Copy` and `Ordered` |
 | Blocks keys | No constraint gives `==`, and `==` works on scalars only, not on `str` |
 | Blocks `String` keys | `String` has no members yet and does not lend itself as `str` |
-| Not yet checked | Loans through call results, so no `Map` program is safe on the checker's word yet |
+| Checked | Loans through the results of calls, which a view into a `Map` needs. There is no `Map` to check them on |
 
 ## API
 

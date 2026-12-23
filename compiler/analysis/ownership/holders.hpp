@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -43,19 +44,32 @@ struct Track {
 // leads to, as an element of the view: it has the views that lead there. A binding has a new
 // version where it is given a value, where versions of it meet, and where an element that a ViewMut
 // in it leads to is given a view: that one has what the version before it holds too. What the
-// caller has of the views that were stored so has versions as a binding does.
+// caller has of the views that were stored so has versions as a binding does. Where a ViewMut
+// binding is replaced by what is made of its old value, the temporaries on the way have holders of
+// their own for the new version, which release the binding.
 struct Holder {
-    flow::Root of;     // for what the caller has, the local after the last
-    bool binding{};    // it has a name in the source, and is a parameter or a binding
-    bool shared{};     // it is a View, a str or a borrow to read, so it holds nothing exclusively
-    bool exclusive{};  // what is formed there is a ViewMut
+    flow::Root of;   // for what the caller has, the local after the last
+    bool binding{};  // it has a name in the source, and is a parameter or a binding
+    // It is a View, a str, an Option or a Result of one, or a borrow to read, so it holds nothing
+    // exclusively.
+    bool shared{};
+    bool exclusive{};  // what is formed there is a ViewMut, or an Option or a Result of one
     HoldSet formed;    // the storage that a view is formed of there
     std::vector<std::uint32_t> from;  // the holders whose views it has too
-    // One more of these, whose value is stored through a ViewMut in the binding. What ends before
-    // the place that it is stored in is refused at the store, and a view of it is not held here.
+    // One more of these, whose value is stored through a ViewMut in the binding, or by a call. What
+    // ends before the place that it is stored in is refused at the store, and a view of it is not
+    // held here.
     std::optional<std::uint32_t> stored = std::nullopt;
     Track track;
+    // The binding of a ViewMut that is given a value made through the one it held. That one is gone
+    // then, so the new version does not hold this root where it is formed here.
+    std::optional<RootId> released = std::nullopt;
 };
+
+// Whether the holder has the root of the hold, which is one of what is formed there.
+[[nodiscard]] inline bool keeps(const Holder& holder, const Hold& hold) noexcept {
+    return hold.root != holder.released;
+}
 
 // An access, and a holder that is live there and has a view of its root, by their places.
 struct LiveView {
@@ -79,6 +93,7 @@ struct Handover {
     flow::TempId value;
     std::optional<flow::LocalId> into = std::nullopt;  // the binding
     bool returned{};                                   // it is the result of the function
+    bool stored{};  // it is an argument that the call may store, with what it lends too
 };
 
 // A handover, by its place, and an owner of which its value holds a view and that ends first.
@@ -130,11 +145,13 @@ public:
     // For one that live_at gives. Linear in the graph, so only for what is reported.
     [[nodiscard]] Evidence evidence(const Access& access, std::uint32_t holder) const;
 
-    // Where the view of the owner that the value holds is formed, if a temporary on the way to the
-    // value forms one. Linear in the graph too.
-    [[nodiscard]] std::optional<Span> formed_at(flow::TempId value, RootId owner) const;
+    // Where the view of the owner that is handed over is formed, if a temporary on the way to the
+    // value, or the value itself, forms one. Linear in the graph too.
+    [[nodiscard]] std::optional<Span> formed_at(const Handover& handover, RootId owner) const;
 
 private:
+    // The holder of what is handed over, if that has views.
+    [[nodiscard]] std::optional<std::uint32_t> holder_of(const Handover& handover) const;
     // Where the holder is used and made; of a binding, all its versions.
     [[nodiscard]] const Track& track_of(const Holder& holder) const;
     // Whether what the holder forms has a view that blocks the access. A read is blocked only where
@@ -147,7 +164,9 @@ private:
     std::reference_wrapper<const Edges> edges_;
     std::vector<Holder> holders_;
     std::vector<std::optional<std::uint32_t>> of_temp_;  // by TempId: its holder
-    std::vector<Track> tracks_;                          // by LocalId
+    // Of an argument that its call may store: the holder of what is stored.
+    std::map<flow::TempId, std::uint32_t> of_stored_;
+    std::vector<Track> tracks_;  // by LocalId
     // By LocalId: the version that a parameter starts with, if it may hold views.
     std::vector<std::optional<std::uint32_t>> given_;
 };

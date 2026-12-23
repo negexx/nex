@@ -89,7 +89,7 @@ private:
 }
 
 // Rule 1: there is an entry, each block has a terminator, each ID points into its table and each
-// element of a place has an index.
+// element of a place has an index, and the origin of a result is an argument.
 class Structure {
 public:
     Structure(const Graph& graph, const TypeTable& types, Findings& findings)
@@ -146,6 +146,9 @@ private:
                 check_place(read->place, where);
             } else if (const auto* store = std::get_if<Store>(&data)) {
                 check_place(store->place, where);
+            } else if (const auto* call = std::get_if<CallInstr>(&data);
+                       call != nullptr && call->origin && *call->origin >= call->arguments.size()) {
+                findings_.get().add(Rule::structure, where, "the origin is not an argument");
             }
             check_named(names[at], where);
         }

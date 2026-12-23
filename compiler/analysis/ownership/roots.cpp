@@ -79,7 +79,7 @@ bool Paths::disjoint(PathId a, PathId b) const {
 
 Roots::Roots(const flow::Graph& graph, const Analysis& analysis, const Edges& edges,
              Classify classify)
-    : graph_{graph}, analysis_{analysis}, sets_(1), held_(graph.temps.size()),
+    : graph_{graph}, analysis_{analysis}, facts_{analysis}, sets_(1), held_(graph.temps.size()),
       sources_(graph.temps.size()), static_(graph.temps.size()), joined_(graph.locals.size()),
       begins_(count()), classify_{classify} {
     // Of two begins on one way, the first comes first in this order too.
@@ -142,6 +142,13 @@ bool Roots::is_lent(RootId id) const {
 
 TypeKind Roots::kind_of(TypeRef type) const { return analysis_.get().types.get(type).kind; }
 
+TypeKind Roots::unwrapped_kind_of(TypeRef type) const {
+    while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
+        type = analysis_.get().types.argument(type, 0);
+    }
+    return kind_of(type);
+}
+
 std::optional<TypeKind> Roots::kind_at(const Place& place) const {
     const flow::Graph& graph = graph_.get();
     const TypeTable& types = analysis_.get().types;
@@ -174,13 +181,7 @@ std::optional<TempId> Roots::viewed_by(const Place& place) const {
 
 // An error, an array, a Buffer, a user struct or enum and a type argument hold none (NX0208,
 // NX0602).
-bool Roots::has_view(TypeRef type) const {
-    const TypeTable& types = analysis_.get().types;
-    while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
-        type = types.argument(type, 0);
-    }
-    return is_view(kind_of(type));
-}
+bool Roots::has_view(TypeRef type) const { return is_view(unwrapped_kind_of(type)); }
 
 // ----- What each instruction makes -----
 
@@ -189,6 +190,11 @@ void Roots::note(const flow::Instruction& instruction) {
         held_[made->result.index] = read(*made, instruction.span);
     } else if (const auto* part = std::get_if<flow::Subview>(&instruction.data)) {
         held_[part->result.index] = range(*part, instruction.span);
+    } else if (const auto* called = std::get_if<flow::CallInstr>(&instruction.data)) {
+        note_stores(*called);
+        if (called->result) {
+            held_[called->result->index] = call(*called, *called->result);
+        }
     } else if (const auto* whole = std::get_if<flow::Aggregate>(&instruction.data)) {
         const HoldSet views = unite(whole->parts | std::views::transform([this](const auto& of) {
                                         return held_[of.value.index].views;
@@ -266,6 +272,85 @@ Held Roots::range(const flow::Subview& range, Span at) {
     return {.views = source.formed, .lends = {}};
 }
 
+// The argument is read already, so what it lends says whether it is an owner where it stands, a
+// temporary, or a copy, which lends nothing. Where its type at this call has no storage, no view
+// can be of it, whatever T the callee has for it.
+std::optional<HoldSet> Roots::lent_by(TempId argument) {
+    const TypeRef type = graph_.get().temps[argument.index].type;
+    if (!facts_.may_lend(type)) {
+        return std::nullopt;
+    }
+    // An Option or a Result of a view passes on what that views, and not the storage that it is in:
+    // no pattern borrows a payload. The elements of a ViewMut can be owners, so its binding goes
+    // on.
+    const bool wraps_view = has_view(type) && !is_view(kind_of(type));
+    return wraps_view ? HoldSet{} : held_[argument.index].lends;
+}
+
+bool Roots::takes_views(const flow::Argument& argument) const {
+    const TypeRef type = graph_.get().temps[argument.value.index].type;
+    return argument.mode == flow::ArgumentMode::edit && kind_of(type) == TypeKind::view_mut &&
+           has_view(analysis_.get().types.argument(type, 0));
+}
+
+bool Roots::has_view_mut_elements(TypeRef type) const {
+    type = analysis_.get().types.argument(type, 0);
+    while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result ||
+           kind_of(type) == TypeKind::view) {
+        type = analysis_.get().types.argument(type, 0);
+    }
+    return kind_of(type) == TypeKind::view_mut;
+}
+
+void Roots::note_stores(const flow::CallInstr& call) {
+    const auto targets = std::ranges::count_if(
+        call.arguments, [this](const flow::Argument& argument) { return takes_views(argument); });
+    if (targets == 0) {
+        return;
+    }
+    std::size_t sources = 0;
+    for (const flow::Argument& argument : call.arguments) {
+        Storing& storing = storing_[argument.value];
+        storing.target = takes_views(argument);
+        storing.exclusive =
+            storing.target && has_view_mut_elements(graph_.get().temps[argument.value.index].type);
+        storing.edits = argument.mode == flow::ArgumentMode::edit;
+        if (!storing.edits && argument.mode != flow::ArgumentMode::read) {
+            continue;
+        }
+        const std::optional<HoldSet> formed = lent_by(argument.value);
+        storing.formed = formed.value_or(HoldSet{});
+        storing.source = formed && (storing.formed != HoldSet{} ||
+                                    held_[argument.value.index].views != HoldSet{});
+        sources += storing.source ? 1 : 0;
+    }
+    // An argument is not stored in itself.
+    for (const flow::Argument& argument : call.arguments) {
+        Storing& storing = storing_[argument.value];
+        const bool source = storing.source;
+        storing.source = source && targets > (storing.target ? 1 : 0);
+        storing.target = storing.target && sources > (source ? 1U : 0U);
+    }
+}
+
+Held Roots::call(const flow::CallInstr& call, TempId result) {
+    const std::vector<flow::Temp>& temps = graph_.get().temps;
+    if (!call.origin || !has_view(temps[result.index].type)) {
+        return {};
+    }
+    const TempId origin = call.arguments[*call.origin].value;
+    const std::optional<HoldSet> formed = lent_by(origin);
+    if (!formed) {
+        return {};
+    }
+    Source& source = sources_[result.index];
+    source.carried = true;
+    source.formed = *formed;
+    const HoldSet views = unite({held_[origin.index].views, source.formed});
+    const bool edits = call.arguments[*call.origin].mode == flow::ArgumentMode::edit;
+    return {.views = edits ? edited(views) : views, .lends = {}};
+}
+
 HoldSet Roots::storage_at(const Place& place, bool exclusive, Span at) {
     const flow::Graph& graph = graph_.get();
     const bool reborrowed = kind_at(place) == TypeKind::view_mut;
@@ -314,6 +399,18 @@ HoldSet Roots::add(Hold hold) {
     return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
 }
 
+HoldSet Roots::edited(HoldSet set) {
+    if (std::ranges::all_of(sets_[set.index], &Hold::edited)) {
+        return set;
+    }
+    std::vector<Hold> holds = sets_[set.index];
+    for (Hold& hold : holds) {
+        hold.edited = true;
+    }
+    sets_.push_back(std::move(holds));
+    return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
+}
+
 HoldSet Roots::unite(std::vector<HoldSet> sets) {
     std::ranges::sort(sets);
     const auto repeated = std::ranges::unique(sets);
@@ -338,6 +435,7 @@ HoldSet Roots::unite(std::vector<HoldSet> sets) {
             united.back().path = paths_.common(united.back().path, hold.path);
             united.back().exclusive = united.back().exclusive || hold.exclusive;
             united.back().reborrowed = united.back().reborrowed && hold.reborrowed;
+            united.back().edited = united.back().edited && hold.edited;
         }
     }
     sets_.push_back(std::move(united));

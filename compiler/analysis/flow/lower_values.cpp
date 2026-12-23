@@ -62,6 +62,11 @@ namespace {
     return modes ? modes->receiver : std::nullopt;
 }
 
+// Whether the origin is the parameter at that place.
+[[nodiscard]] bool is_origin(const std::optional<Origin>& origin, std::size_t parameter) noexcept {
+    return origin && !origin->self && origin->parameter == parameter;
+}
+
 [[nodiscard]] Value value_of(std::optional<TempId> temp) noexcept {
     return temp ? Value{*temp} : Value{};
 }
@@ -520,20 +525,29 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
     CallInstr instruction{.callee = callee_of(target, callee, from), .arguments = {}};
     const std::optional<CallModes> modes =
         target ? modes_.call_modes(*target, instruction.callee.owner) : std::nullopt;
+    const Span span = span_of(frame.expr);
+    const TypeRef type = info(frame.expr).type;
+    // Only a built-in method has one with no view in the result, as get of a Buffer does.
+    const std::optional<Origin> origin =
+        modes && modes_.holds_view(type) ? modes->origin : std::nullopt;
     if (from.base || from.segments != 0) {
+        if (origin && origin->self) {
+            instruction.origin = 0;
+        }
         instruction.arguments.push_back({.value = needed(pop_temp(), from.base.value_or(callee)),
                                          .mode = argument_mode(receiver_of(modes))});
         instruction.receiver = true;
     }
     for (std::size_t index = 0; index < taken.size(); ++index) {
         if (const std::optional<TempId> argument = taken[index]) {
+            if (is_origin(origin, index)) {
+                instruction.origin = static_cast<std::uint32_t>(instruction.arguments.size());
+            }
             instruction.arguments.push_back(
                 {.value = *argument, .mode = argument_mode(param_at(modes, index))});
         }
     }
 
-    const Span span = span_of(frame.expr);
-    const TypeRef type = info(frame.expr).type;
     if (analysis_.get().types.get(type).kind != TypeKind::void_type) {
         instruction.result = temporary(type, span);
     }

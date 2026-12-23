@@ -182,6 +182,15 @@ TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
         {.text = "fn f(p: Pair) -> View<u8> { return p.first[..] }\n",
          .errors = 1,
          .several_origins = 1},
+        // `from` may name what holds a type parameter by value, and so what a call borrows of it.
+        {.text = "interface Bytes { fn all() -> View<u8> }\n"
+                 "fn f<T: Bytes>(t: T) -> View<u8> { return t.all() }\n",
+         .errors = 1,
+         .several_origins = 1},
+        {.text = "interface Bytes { fn all() -> View<u8> }\n"
+                 "fn f<T: Bytes>(take t: T) -> View<u8> { return t.all() }\n",
+         .errors = 1,
+         .several_origins = 0},
         // What outlives its owner is wrong under every rule.
         {.text = "fn f(a: View<u8>, take p: Pair) -> View<u8> from a { return p.first[..] }\n",
          .errors = 1,
@@ -195,8 +204,29 @@ TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
     });
 }
 
+// That a call may store a view is no cause of its own: a store of the same view has the same
+// counts.
+TEST(OwnershipCorpus, ACallThatMayStoreAViewAddsNoCause) {
+    constexpr std::string_view kPut{
+        "fn put(edit w: ViewMut<View<u8>>, v: View<u8>) { }\n"
+        "fn put_all(edit w: ViewMut<View<u8>>, b: Buffer<u8>) { }\n"
+        "fn f(edit w: ViewMut<View<u8>>, edit p: Pair, take q: Buffer<u8>) {\n "};
+    for (const std::string_view store :
+         {"w[0] = p.first[..]", "put(w, p.first[..])", "put(w, p.first)", "put_all(w, p.first)"}) {
+        const std::string same = std::format("{}{}\n p.first.clear()\n}}\n", kPut, store);
+        // Only the whole-owner rule is in the way of the other field.
+        const std::string other = std::format("{}{}\n p.second.clear()\n}}\n", kPut, store);
+        expect_counted({{.text = same, .errors = 1, .disjoint_fields = 0},
+                        {.text = other, .errors = 1, .disjoint_fields = 1}});
+    }
+    for (const std::string_view store : {"w[0] = q[..]", "put(w, q)", "put_all(w, q)"}) {
+        const std::string ends = std::format("{}{}\n}}\n", kPut, store);
+        expect_counted({{.text = ends, .errors = 1}});
+    }
+}
+
 // A program counts when all its errors are conservative.
-TEST(OwnershipCorpus, TheCorpusHasFourConservativeRejections) {
+TEST(OwnershipCorpus, TheCorpusHasFiveConservativeRejections) {
     std::set<std::string> conservative;
     ownership::Rejections total;
     for (const accepted_programs::Program& program : accepted_programs::corpus()) {
@@ -217,9 +247,10 @@ TEST(OwnershipCorpus, TheCorpusHasFourConservativeRejections) {
     EXPECT_EQ(conservative, (std::set<std::string>{"fail/exchange_disjoint_fields.nex",
                                                    "fail/return_binding_with_other_origin.nex",
                                                    "fail/select_field_returns_scratch.nex",
-                                                   "fail/struct_parameter_not_named.nex"}));
+                                                   "fail/struct_parameter_not_named.nex",
+                                                   "fail/type_parameter_not_named.nex"}));
     EXPECT_EQ(total.disjoint_fields, 1U);
-    EXPECT_EQ(total.several_origins, 3U);
+    EXPECT_EQ(total.several_origins, 4U);
 }
 
 }  // namespace

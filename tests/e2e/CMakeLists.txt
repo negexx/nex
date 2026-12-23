@@ -136,7 +136,7 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
 # Four more tests, with names of the same prefix, make sure that those tests are all there and all
 # ran (check_corpus_gate.cmake), so that a case that is not registered, or a test that did not run
 # to its end, fails the full run:
-#   nex_corpus_count       the corpus has 151 cases in 166 .nex files
+#   nex_corpus_count       the corpus has 158 cases in 174 .nex files
 #   nex_corpus_registered  ctest lists exactly one test for each case on the disk, running that
 #                          case, none disabled or expected to fail
 #   nex_corpus_setup       a fixture setup: removes the stamps that earlier runs left
@@ -147,26 +147,16 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
 # An empty selection fails by itself, through the noTestsAction of the test presets. The names start
 # with nex_corpus, so ctest -R nex_corpus runs them all.
 include("${CMAKE_CURRENT_SOURCE_DIR}/corpus_cases.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/corpus_pending.cmake")
-set(nex_corpus_expect_cases 151)
-set(nex_corpus_expect_files 166)
+set(nex_corpus_expect_cases 158)
+set(nex_corpus_expect_files 174)
 set(nex_corpus_root "${PROJECT_SOURCE_DIR}/tests/conformance")
 set(nex_corpus_script "${CMAKE_CURRENT_SOURCE_DIR}/run_corpus_case.cmake")
 set(nex_corpus_gate "${CMAKE_CURRENT_SOURCE_DIR}/check_corpus_gate.cmake")
 file(GLOB_RECURSE nex_corpus_files CONFIGURE_DEPENDS
     "${nex_corpus_root}/pass/*.nex" "${nex_corpus_root}/fail/*.nex")
 nex_corpus_cases_of("${nex_corpus_root}" "${nex_corpus_files}" nex_corpus_cases)
-foreach(nex_corpus_case IN LISTS nex_corpus_pending)
-    if(NOT nex_corpus_case IN_LIST nex_corpus_cases)
-        message(FATAL_ERROR "corpus_pending.cmake: '${nex_corpus_case}' is not a case of the corpus")
-    endif()
-endforeach()
 foreach(nex_corpus_case IN LISTS nex_corpus_cases)
     nex_corpus_test_name("${nex_corpus_case}" nex_corpus_name)
-    set(nex_corpus_options "")
-    if(nex_corpus_case IN_LIST nex_corpus_pending)
-        set(nex_corpus_options -DPENDING=ok)
-    endif()
     add_test(NAME ${nex_corpus_name} COMMAND ${CMAKE_COMMAND}
         "-DNEX=$<TARGET_FILE:nex>"
         "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>"
@@ -174,7 +164,6 @@ foreach(nex_corpus_case IN LISTS nex_corpus_cases)
         "-DSCHEMA=${nex_e2e_schema}"
         "-DCASE=${nex_corpus_root}/${nex_corpus_case}"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${nex_corpus_name}"
-        ${nex_corpus_options}
         -P "${nex_corpus_script}")
     set_tests_properties(${nex_corpus_name} PROPERTIES FIXTURES_REQUIRED nex_corpus)
 endforeach()
@@ -378,34 +367,23 @@ add_test(NAME nex_runner_rejects_missing_type_diagnostic COMMAND ${CMAKE_COMMAND
     "-DCMD=${nex_type_error_command}"
     "-DEXPECT_MESSAGE=nex check --json exits 0, expected 1" -P "${nex_failure_script}")
 
-# ... for an ownership code that is not given, unless the case is pending (corpus_pending.cmake). A
-# pending case must be clean, so one that is reported now fails until it leaves the list ...
-set(nex_fixture_pending "${nex_e2e_fixtures}/corpus_pending/fail/pending.nex")
-add_test(NAME nex_runner_accepts_pending_case COMMAND ${CMAKE_COMMAND}
+# ... for an ownership code that is not given, as for a type code ...
+set(nex_fixture_ownership_error
+    "${nex_e2e_fixtures}/corpus_ownership/fail/ownership_error.nex")
+add_test(NAME nex_runner_accepts_real_ownership_error COMMAND ${CMAKE_COMMAND}
     "-DNEX=$<TARGET_FILE:nex>" "-DDUMP=$<TARGET_FILE:nex_syntax_dump>"
     "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
-    "-DCASE=${nex_fixture_pending}" -DPENDING=ok
-    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_runner_accepts_pending_case"
+    "-DCASE=${nex_fixture_ownership_error}"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_runner_accepts_real_ownership_error"
     -P "${nex_corpus_script}")
-string(JOIN "|" nex_pending_command
+string(JOIN "|" nex_ownership_error_command
     "${CMAKE_COMMAND}" "-DNEX=${nex_double}" "-DDUMP=${nex_double}"
     "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
-    "-DCASE=${nex_fixture_pending}" "-DPENDING=ok"
-    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_runner_rejects_pending_case_with_a_diagnostic"
-    -P "${nex_corpus_script}")
-add_test(NAME nex_runner_rejects_pending_case_with_a_diagnostic COMMAND ${CMAKE_COMMAND}
-    "-DCMD=${nex_pending_command}"
-    "-DEXPECT_MESSAGE=nex check --json exits 1, expected 0" -P "${nex_failure_script}")
-set_tests_properties(nex_runner_rejects_pending_case_with_a_diagnostic PROPERTIES ENVIRONMENT
-    "NEX_DOUBLE_REPORT=,,NX0205,6")
-string(JOIN "|" nex_missing_ownership_command
-    "${CMAKE_COMMAND}" "-DNEX=${nex_double}" "-DDUMP=${nex_double}"
-    "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"
-    "-DCASE=${nex_fixture_pending}"
+    "-DCASE=${nex_fixture_ownership_error}"
     "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nex_runner_rejects_missing_ownership_diagnostic"
     -P "${nex_corpus_script}")
 add_test(NAME nex_runner_rejects_missing_ownership_diagnostic COMMAND ${CMAKE_COMMAND}
-    "-DCMD=${nex_missing_ownership_command}"
+    "-DCMD=${nex_ownership_error_command}"
     "-DEXPECT_MESSAGE=nex check --json exits 0, expected 1" -P "${nex_failure_script}")
 
 # ... in a case of a directory, whose diagnostic is in a file of it ...

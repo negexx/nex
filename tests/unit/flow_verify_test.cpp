@@ -268,6 +268,27 @@ TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
     }
 }
 
+// The origin of a result is one of the arguments of its call.
+TEST(FlowVerify, AnOriginOutsideTheArgumentsIsReported) {
+    TypeTable types;
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    for (const auto& [origin, expected] :
+         {std::pair{0U, Found{}}, std::pair{1U, Found{}}, std::pair{2U, Found{"structure b0"}}}) {
+        Draft draft;
+        const TempId value = draft.add_temp(boolean, false);
+        const TempId made = draft.add_temp(boolean, false);
+        const BlockId b0 = draft.add_block();
+        draft.emit(b0, Const{.result = value, .value = true});
+        draft.emit(b0, CallInstr{.result = made,
+                                 .callee = {.kind = CalleeKind::function, .owner = {}, .name = {}},
+                                 .arguments = {{.value = value, .mode = ArgumentMode::read},
+                                               {.value = value, .mode = ArgumentMode::read}},
+                                 .origin = origin});
+        draft.end(b0, ReturnTerminator{});
+        EXPECT_EQ(problems(draft.take(), types), expected) << origin;
+    }
+}
+
 // An element needs the temporary that holds its index, wherever a place stands.
 TEST(FlowVerify, AnElementWithoutAnIndexIsMalformed) {
     TypeTable types;

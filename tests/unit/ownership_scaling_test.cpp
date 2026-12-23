@@ -511,4 +511,140 @@ TEST(OwnershipScaling, ManyBlockEndsUnderOneView) {
     expect_growth(many_block_ends_under_one_view, 4'000, kQuadratic);
 }
 
+// Each new value of the var is made of the one before, in a row and in a loop after that. Each
+// holds what the first one views, through all between: quadratic by design, as any chain is.
+[[nodiscard]] Program many_values_of_one_view_mut(std::size_t values) {
+    Program program;
+    program.add("fn rows(edit w: ViewMut<Buffer<u8>>) -> ViewMut<Buffer<u8>> {{ return rows(w) }}\n"
+                "fn g(edit w: ViewMut<Buffer<u8>>, n: usize) {{\n    var x = rows(w)\n");
+    for (std::size_t at = 0; at < values; ++at) {
+        program.add("    x = rows(x)\n    x[0].clear()\n");
+    }
+    program.add("    for _ in 0..n {{\n");
+    for (std::size_t at = 0; at < values; ++at) {
+        program.add("    x[0].clear()\n    x = rows(x)\n");
+    }
+    program.add("    }}\n    x[0].clear()\n}}\n");
+    return program;
+}
+
+// The steps grow by 4 at every size, but a larger graph leaves the cache at twice the size, and
+// each step then takes longer. So this size is small.
+TEST(OwnershipScaling, ManyValuesOfOneViewMut) {
+    expect_growth(many_values_of_one_view_mut, 1'000, kQuadratic);
+}
+
+// The calls of the families below.
+constexpr std::string_view kSame{"fn same(v: View<u8>) -> View<u8> { return v }\n"};
+
+// Every result is live across a branch for each of those after it: quadratic by design, as views
+// are.
+[[nodiscard]] Program many_call_results_of_one_owner(std::size_t results) {
+    Program program;
+    program.add("{}fn g(flag: bool, take p: Buffer<u8>) {{\n", kSame);
+    for (std::size_t at = 0; at < results; ++at) {
+        program.add("    let v{} = same(p[..])\n    if flag {{\n    }}\n", at);
+    }
+    program.refuse("NX0201");
+    program.add("    p.clear()\n");
+    for (std::size_t at = 0; at < results; ++at) {
+        program.add("    look(v{})\n", at);
+    }
+    program.add("    p.clear()\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyCallResultsOfOneOwner) {
+    expect_growth(many_call_results_of_one_owner, 8'000, kQuadratic);
+}
+
+// Each result is of the one before or of one owner more: quadratic by design, as any chain is.
+[[nodiscard]] Program chain_of_calls(std::size_t links) {
+    Program program;
+    program.add("{}fn g(o: Option<u8>", kSame);
+    add_parameters(program, links, "take ");
+    program.add(") {{\n    let h0 = same(p0[..])\n");
+    for (std::size_t at = 1; at < links; ++at) {
+        program.add("    let h{0} = same(match o {{ .some(_) => h{1}, .none => p{0}[..] }})\n", at,
+                    at - 1);
+    }
+    program.refuse("NX0201");
+    program.add("    p0.clear()\n    look(h{})\n", links - 1);
+    for (std::size_t at = 0; at < links; ++at) {
+        program.add("    p{}.clear()\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, AChainOfCalls) { expect_growth(chain_of_calls, 8'000, kQuadratic); }
+
+// As ManyStoresThroughOneViewMutOnBranches, with a call that may store in place of each store.
+[[nodiscard]] Program storing_calls_on_branches(std::size_t calls) {
+    Program program;
+    program.add("fn store(edit w: ViewMut<View<u8>>, v: View<u8>) {{ w[0] = v }}\n"
+                "fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Buffer<u8>,"
+                " edit q: Buffer<u8>) {{\n    store(h, p[..])\n");
+    for (std::size_t at = 0; at < calls; ++at) {
+        program.add("    if flag {{\n        store(h, q[..])\n    }}\n");
+    }
+    program.refuse("NX0201");
+    program.add("    q.clear()\n    look(h[0])\n");
+    program.refuse("NX0201");
+    program.add("    p.clear()\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyStoringCallsOnBranches) {
+    expect_growth(storing_calls_on_branches, 4'000, kQuadratic);
+}
+
+// Any of the sources may be stored in any of the targets.
+[[nodiscard]] Program one_call_of_many_targets_and_sources(std::size_t count) {
+    Program program;
+    program.add("fn fill(");
+    for (std::size_t at = 0; at < count; ++at) {
+        program.add("{0}edit t{1}: ViewMut<View<u8>>, s{1}: View<u8>", at == 0 ? "" : ", ", at);
+    }
+    program.add(") {{ }}\nfn g(flag: bool");
+    for (std::size_t at = 0; at < count; ++at) {
+        program.add(", edit h{0}: ViewMut<View<u8>>, edit p{0}: Buffer<u8>", at);
+    }
+    program.add(") {{\n    fill(");
+    for (std::size_t at = 0; at < count; ++at) {
+        program.add("{0}h{1}, p{1}[..]", at == 0 ? "" : ", ", at);
+    }
+    program.add(")\n");
+    program.refuse("NX0201");
+    program.add("    p{}.clear()\n}}\n", count / 2);
+    return program;
+}
+
+TEST(OwnershipScaling, OneCallWithManyTargetsAndSources) {
+    expect_growth(one_call_of_many_targets_and_sources, 10'000, kLinear);
+}
+
+// A ViewMut that no binding names goes through calls nested as deep as the parser takes: quadratic
+// in that depth, which is bounded. The size is the number of such statements.
+[[nodiscard]] Program unnamed_chains_of_view_mut_calls(std::size_t chains) {
+    constexpr std::size_t kDeep = (nex::kMaxDepth - 6) / 2;
+    std::string chain = "w";
+    for (std::size_t at = 0; at < kDeep; ++at) {
+        chain = std::format("rows({})[..]", chain);
+    }
+    Program program;
+    program.add("fn rows(edit w: ViewMut<Buffer<u8>>) -> ViewMut<Buffer<u8>> {{ return rows(w) }}\n"
+                "fn row(edit w: ViewMut<Buffer<u8>>) -> View<u8> {{ return row(w) }}\n"
+                "fn g(edit w: ViewMut<Buffer<u8>>) {{\n");
+    for (std::size_t at = 0; at < chains; ++at) {
+        program.add("    look(row({}))\n", chain);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, UnnamedViewMutCallChainsToTheDepthLimit) {
+    expect_growth(unnamed_chains_of_view_mut_calls, 100, kLinear);
+}
+
 }  // namespace

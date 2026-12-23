@@ -62,6 +62,9 @@ enum class ParamMode : std::uint8_t { read, edit, take };
 struct CallModes {
     std::optional<ParamMode> receiver;  // none: a static call or a function
     std::vector<ParamMode> params;
+    // What a view in the result is borrowed from. A result with none, or a none here, is of static
+    // data only.
+    std::optional<Origin> origin = std::nullopt;
 };
 
 // The parameter modes of a method of a built-in type, both by name, whose table row lists these.
@@ -85,12 +88,14 @@ public:
     [[nodiscard]] bool holds_view(TypeRef type);
     // Of a function, a method or a signature of an interface, from its declaration, and of a
     // built-in method from the built-in table, where owner is the name that the table has for its
-    // type; print and assert read their argument. None for a field, for what the table does not
-    // name and for what is no call.
+    // type; print and assert read their argument. A built-in method borrows from its receiver. None
+    // for a field, for what the table does not name and for what is no call.
     [[nodiscard]] std::optional<CallModes> call_modes(const Target& target,
                                                       std::string_view owner) const;
 
 private:
+    // Of a function, a method or a signature of an interface.
+    [[nodiscard]] std::optional<Origin> origin_of(names::SymbolId callee) const;
     // Of an enum: whether no case has a payload.
     [[nodiscard]] bool payload_free(names::SymbolId enumeration);
     // Of a generic parameter: whether a constraint of it is the built-in Copy.
@@ -99,6 +104,7 @@ private:
     std::reference_wrapper<const names::Package> package_;
     std::reference_wrapper<const names::Resolution> resolution_;
     std::reference_wrapper<const TypeTable> types_;
+    std::reference_wrapper<const std::map<names::SymbolId, Origin>> origins_;
     std::map<TypeRef, Copyness> copy_;
     std::map<TypeRef, bool> view_;
     std::map<names::SymbolId, bool> payload_free_;

@@ -1,0 +1,24 @@
+//! expect: ok
+//! covers: rule.call-result-origin
+
+enum DecodeError { missing_length, truncated }
+
+fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+    -> View<u8> from input throws(DecodeError) {
+    if input.len == 0 {
+        throw .missing_length
+    }
+    return input[1..]
+}
+
+// The result is a view of input alone, so scratch is free after each call, and packet after the
+// last use of the results.
+fn two_fields(edit packet: Buffer<u8>, edit scratch: Buffer<u8>) -> usize throws(DecodeError) {
+    let first = select_field(packet, scratch)?
+    scratch.clear()
+    let second = select_field(first, scratch)?
+    scratch.clear()
+    let size = first.len + second.len
+    packet.clear()
+    return size
+}

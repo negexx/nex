@@ -47,7 +47,7 @@ fn example(s: str) {
 }
 ```
 
-**Decided.** The indexed-write conflict rules extend to reads and ranges, with NX0204 for an edit and NX0203 for a nested move, and a spread lends its source until the elements are copied ([ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md), [evaluation order](../language/reference.md#evaluation-order)). The checks work inside one function. A loan through the result of a call waits for part 3 of slice 8.
+**Decided.** The indexed-write conflict rules extend to reads and ranges, with NX0204 for an edit and NX0203 for a nested move, and a spread lends its source until the elements are copied ([ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md), [evaluation order](../language/reference.md#evaluation-order)). The checks take one function at a time and follow a loan through the result of a call, and a view that a call may store, from the signature of the callee ([ADR 0023](../decisions/0023-call-loans.md), proposed).
 
 ### Check the full expression
 

@@ -141,7 +141,7 @@ The check runs in stages, and one run gives one document or one text, whatever t
 4. With no name error it checks types: signatures, then constants and bodies, patterns and result handling (NX0401 to NX0408, NX0501 to NX0504, NX0601 to NX0604 and NX0701 to NX0703). A rejected signature stops before any body. Constraints, conformances and generic bodies are checked in this stage. Afterwards the instances that the package reaches are listed (NX0605), only when no diagnostic exists.
 5. With no type error it checks ownership, one function, test block or field default at a time (NX0201 to NX0205 and NX0207 to NX0211); headers give NX0206 and NX0208.
 
-A check that gives `0` has no syntax, name, type, constraint, conformance or ownership error that this version can find, and nothing more. Ownership is checked only in part: no loan through the result of a call, so no NX0205 for such a result either, and no view that a call stores ([ADR 0020](../decisions/0020-loan-checking.md) and [ADR 0023](../decisions/0023-call-loans.md), both proposed).
+A check that gives `0` has no syntax, name, type, constraint, conformance or ownership error that this version can find, and nothing more. A loan through the result of a call, and a view that a call may store, are followed from the signature of the callee ([ADR 0020](../decisions/0020-loan-checking.md) and [ADR 0023](../decisions/0023-call-loans.md), both proposed).
 
 ## Diagnostic limit
 

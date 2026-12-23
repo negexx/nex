@@ -1,7 +1,0 @@
-//! expect: NX0205 line 6
-//! covers: fixture
-fn whole(v: View<u8>) -> View<u8> => v
-fn other(input: View<u8>, edit scratch: Buffer<u8>)
-    -> View<u8> from input {
-    return whole(scratch)
-}
