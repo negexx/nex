@@ -145,7 +145,7 @@ Loans; default type parameters; built-in `Id<T>`; indexing by it; two-name `for`
 
 ## Benchmarks
 
-Source and raw rows are in [bench/pool](../../bench/pool/). **No Nex compiler takes part:** every variant is a Rust stand-in, and `slotmap_like` and `slab_like` are imitations written from the designs, not the crates. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. The decision rules are at the top of `pool_bench.rs` and were written before timing; their output is in `decisions.txt`.
+Source is in [bench/pool](../../bench/pool/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `slotmap_like` and `slab_like` are imitations written from the designs, not the crates. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. The decision rules are at the top of `pool_bench.rs` and were written before timing; their output is in `decisions.txt`.
 
 Nanoseconds per live entry or per operation, 1,024 slots, 16-byte values:
 
@@ -180,7 +180,7 @@ The rules say a loss against the baseline blocks approval until it is explained 
 
 ## The churn gap, investigated
 
-Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources and raw rows are in [bench/pool/churn](../../bench/pool/churn/).
+Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources are in [bench/pool/churn](../../bench/pool/churn/).
 
 | Value bytes, entries, % holes | As before | Fixed | `slotmap` imitation |
 |---|---:|---:|---:|

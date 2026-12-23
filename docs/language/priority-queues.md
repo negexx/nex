@@ -140,7 +140,7 @@ Loans; default type parameters; index-only places; `for x in c`. Popping owning 
 
 ## Benchmarks
 
-Source and raw rows are in [bench/priority-queue](../../bench/priority-queue/). **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
+Source is in [bench/priority-queue](../../bench/priority-queue/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
 
 ### Layout
 

@@ -114,7 +114,7 @@ From memory, not checked against current documentation.
 
 ## Benchmarks
 
-Source and raw rows are in [bench/deque](../../bench/deque/). **No Nex compiler takes part:** the ring is a C++ stand-in. Medians of three launches, nanoseconds per element, lower is better. AMD Ryzen 5 5600, Windows, clang 23.1.7 with the MSVC STL, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Source is in [bench/deque](../../bench/deque/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** the ring is a C++ stand-in. Medians of three launches, nanoseconds per element, lower is better. AMD Ryzen 5 5600, Windows, clang 23.1.7 with the MSVC STL, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case, 4-byte elements | Entries | Ring | Ring with mask | Rust `VecDeque` | MSVC `std::deque` |
 |---|---:|---:|---:|---:|---:|

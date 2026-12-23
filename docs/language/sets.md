@@ -111,7 +111,7 @@ Lazy `union` and `difference` wait for iterators. A set of small integers is bet
 
 **Decided by the owner:** `Set` keeps `items`, positions and insertion order, using the `Map` layout with no values. The flat table is not adopted.
 
-Rust stand-ins only, on one Ryzen 5 5600; no Nex compiler took part. Sources, the decision rules written before timing, and raw rows are in [bench/set](../../bench/set/). Scores cover `u64` and `u32` over hit, miss, mixed, dedup, build, churn and drain, relative to the `Map` index without values. Lower is better.
+Rust stand-ins only, on one Ryzen 5 5600; no Nex compiler took part. Sources and the decision rules written before timing are in [bench/set](../../bench/set/). The raw rows are not committed; the programs write them again. Scores cover `u64` and `u32` over hit, miss, mixed, dedup, build, churn and drain, relative to the `Map` index without values. Lower is better.
 
 | Layout | Time | Live memory |
 |---|---:|---:|

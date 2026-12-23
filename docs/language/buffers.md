@@ -192,7 +192,7 @@ The `?` on `append` is noise: the type does not know that room was reserved.
 
 ## Benchmarks
 
-Sources and raw rows are in [bench/buffer](../../bench/buffer/). **No Nex compiler takes part.** "Prototype" is a small C++ class with the proposed layout, a failure result and `realloc` growth. Medians of five launches, nanoseconds per element (per byte for the last two rows), lower is better. AMD Ryzen 5 5600, Windows, Clang 23.1.7 with the MSVC library, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Sources are in [bench/buffer](../../bench/buffer/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Prototype" is a small C++ class with the proposed layout, a failure result and `realloc` growth. Medians of five launches, nanoseconds per element (per byte for the last two rows), lower is better. AMD Ryzen 5 5600, Windows, Clang 23.1.7 with the MSVC library, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case, `u32` unless stated | `std::vector` | Rust `Vec` | Prototype 2x | Prototype 1.5x |
 |---|---:|---:|---:|---:|
@@ -217,7 +217,7 @@ Small differences here are noise. Reserved-push cells vary between launches by m
 
 ## Further speed
 
-No API change is needed for any of these. They were measured with stand-ins, through `bench/buffer/run_speed.ps1`, with raw rows in [speed.csv](../../bench/buffer/speed.csv). Medians of five launches on the machine above, lower is better.
+No API change is needed for any of these. They were measured with stand-ins, through `bench/buffer/run_speed.ps1`. Medians of five launches on the machine above, lower is better.
 
 | Idea | Case | Without | With | Verdict |
 |---|---|---:|---:|---|
