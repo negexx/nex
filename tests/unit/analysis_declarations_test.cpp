@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
+#include "analysis/storage.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
@@ -12,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -32,6 +34,7 @@ using nex::analysis::TypeRef;
 using nex::analysis::detail::Context;
 using nex::analysis::detail::declare_types;
 using nex::analysis::detail::make_context;
+using nex::analysis::detail::StorageFacts;
 using nex::names::SymbolId;
 using nex::names::SymbolKind;
 
@@ -384,10 +387,76 @@ TEST(AnalysisDeclarations, TheHoldersOfBorrowableStorage) {
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
     declare_types(context);
 
-    EXPECT_EQ(named_in(checked, context.declared.borrowable_holders),
+    EXPECT_EQ(named_in(checked, context.result.storage.borrowable),
               (std::vector<std::string_view>{"OfArgument", "OfArguments", "OfArray", "OfBuffer",
                                              "OfEnum", "OfOption", "OfPayload", "OfResult", "OfStr",
                                              "OfString", "OfStruct", "OfView", "OfViewMut"}));
+}
+
+// The positions of the types that hold in the sense asked.
+[[nodiscard]] std::vector<std::size_t> positions(const std::vector<TypeRef>& types,
+                                                 const auto& holds) {
+    std::vector<std::size_t> found;
+    for (std::size_t at = 0; at < types.size(); ++at) {
+        if (holds(types[at])) {
+            found.push_back(at);
+        }
+    }
+    return found;
+}
+
+TEST(AnalysisDeclarations, WhatATypeHoldsThatCanBeBorrowed) {
+    const names_fixture::Checked checked = names_fixture::check_one(
+        "import std.fs.{File}\n"
+        "struct Owner { v: Buffer<u8> }\n"
+        "struct Box<T> { v: Option<T> }\n"
+        "struct Tag<T> { n: u8 }\n"
+        "struct Row<T> { v: Buffer<T> }\n"
+        "struct Second<A, B> { t: Tag<A>, b: Box<B> }\n"
+        "enum Either<T> { none, some(u8, T) }\n"
+        "type Bytes = Option<Buffer<u8>>\n"
+        "fn f<T, U>(a0: u8, a1: File, a2: T, a3: View<T>, a4: str, a5: [T; 2], a6: Buffer<T>,\n"
+        "    a7: String, a8: Owner, a9: Option<T>, a10: Option<Owner>, a11: Bytes,\n"
+        "    a12: Result<u8, Buffer<u8>>, a13: Result<Buffer<u8>, u8>, a14: Result<u8, T>,\n"
+        "    a15: Box<T>, a16: Box<u8>, a17: Box<Buffer<u8>>, a18: Tag<T>, a19: Tag<Buffer<u8>>,\n"
+        "    a20: Row<T>, a21: Second<Buffer<T>, u8>, a22: Second<u8, Box<T>>, a23: Either<T>,\n"
+        "    a24: Either<[u8; 2]>, a25: Box<Owner>) {}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    ASSERT_TRUE(context.reports.empty());
+
+    ASSERT_EQ(context.declared.functions.size(), 1U);
+    StorageFacts facts{context.result};
+    const std::vector<TypeRef>& types = context.declared.functions.begin()->second.params;
+    const auto storage =
+        positions(types, [&facts](const TypeRef& type) { return facts.holds_storage(type); });
+    const auto parameter =
+        positions(types, [&facts](const TypeRef& type) { return facts.holds_parameter(type); });
+    const auto visible =
+        positions(types, [&facts](const TypeRef& type) { return facts.visibly_holds(type); });
+    EXPECT_EQ(storage,
+              (std::vector<std::size_t>{3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 17, 20, 24, 25}));
+    EXPECT_EQ(parameter, (std::vector<std::size_t>{2, 5, 9, 14, 15, 22, 23}));
+    EXPECT_EQ(visible, (std::vector<std::size_t>{3, 4, 5, 6, 7, 11, 13}));
+}
+
+// Each alias names the one before it twice, so the type has 2^60 parts and 61 that differ.
+TEST(AnalysisDeclarations, ATypeThatSharesItsPartsIsAskedOnce) {
+    std::string text{"type A0 = Buffer<u8>\n"};
+    for (int level = 1; level <= 60; ++level) {
+        text += std::format("type A{0} = Result<A{1}, A{1}>\n", level, level - 1);
+    }
+    const names_fixture::Checked checked = names_fixture::check_one(text + "fn f(a: A60) {}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    ASSERT_EQ(context.declared.functions.size(), 1U);
+    StorageFacts facts{context.result};
+    const TypeRef type = context.declared.functions.begin()->second.params.front();
+    EXPECT_TRUE(facts.holds_storage(type));
+    EXPECT_TRUE(facts.visibly_holds(type));
+    EXPECT_FALSE(facts.holds_parameter(type));
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

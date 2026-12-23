@@ -307,6 +307,108 @@ TEST(AnalysisConformance, PrivacyIsJudgedFromTheDeclaringModule) {
               std::vector<Reported>{in_main("NX0603", 3)});
 }
 
+// The origin of a returned view is part of the signature (part 3 spec, Interfaces): the same
+// parameter by position, or the receiver.
+TEST(AnalysisConformance, AnotherOriginIsNX0603) {
+    constexpr std::string_view kPick{"interface Pick {\n"
+                                     "    fn pick(a: View<u8>, b: View<u8>) -> View<u8> from a\n"
+                                     "}\n"
+                                     "struct P: Pick {\n"};
+    // The names of the parameters do not matter.
+    EXPECT_EQ(type_errors(std::format(
+                  "{}    fn pick(x: View<u8>, y: View<u8>) -> View<u8> from x {{ return x }}\n}}\n",
+                  kPick)),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(std::format(
+                  "{}    fn pick(a: View<u8>, b: View<u8>) -> View<u8> from b {{ return b }}\n}}\n",
+                  kPick)),
+              std::vector<Reported>{in_main("NX0603", 4)});
+    EXPECT_EQ(type_errors("struct Frame { bytes: [u8; 4] }\n"
+                          "interface Body { fn body(a: View<u8>) -> View<u8> from self }\n"
+                          "struct Q: Body {\n"
+                          "    bytes: [u8; 4],\n"
+                          "    fn body(a: View<u8>) -> View<u8> from a { return a }\n"
+                          "}\n"),
+              std::vector<Reported>{in_main("NX0603", 3)});
+}
+
+// A method that borrows from nothing returns static data only, which any interface allows. An
+// interface with no origin promises static data to its callers, so no method may borrow.
+TEST(AnalysisConformance, NoOriginConformsAndAnAddedOriginDoesNot) {
+    EXPECT_EQ(type_errors("struct Config { name: [u8; 1] }\n"
+                          "interface L { fn label(c: Config) -> View<u8> from c }\n"
+                          "struct P: L {\n"
+                          "    fn label(c: Config) -> View<u8> { return [1] }\n"
+                          "}\n"),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors("struct Config { name: [u8; 1] }\n"
+                          "interface L { fn label(c: Config) -> View<u8> }\n"
+                          "struct P {}\n"
+                          "impl L for P {\n"
+                          "    fn label(c: Config) -> View<u8> from c { return c.name }\n"
+                          "}\n"),
+              std::vector<Reported>{in_main("NX0603", 4)});
+}
+
+// A built-in method that gives a view borrows its receiver.
+TEST(AnalysisConformance, ABuiltInMethodBorrowsItsReceiver) {
+    EXPECT_EQ(type_errors("interface Bytes { fn bytes() -> View<u8> }\n"
+                          "impl Bytes for str { }\n"),
+              std::vector<Reported>{});
+}
+
+// Two constraints that give one method must agree on its origin, either way round.
+TEST(AnalysisConformance, TwoConstraintsWithDifferentOriginsConflict) {
+    constexpr std::string_view kTwo{
+        "interface A { fn pick(a: View<u8>, b: View<u8>) -> View<u8> from a }\n"
+        "interface B { fn pick(a: View<u8>, b: View<u8>) -> View<u8> from b }\n"};
+    EXPECT_EQ(
+        type_errors(std::format(
+            "{}fn f<T: A + B>(x: T, v: View<u8>) -> usize {{ return x.pick(v, v).len }}\n", kTwo)),
+        std::vector<Reported>{in_main("NX0401", 3)});
+}
+
+// Two constraints that give one method must agree even where only one of them borrows.
+TEST(AnalysisConformance, TwoConstraintsWhereOnlyOneBorrowsConflict) {
+    constexpr std::string_view kBorrows{
+        "struct Config { name: [u8; 1] }\n"
+        "interface A { static fn label(c: Config) -> View<u8> from c }\n"
+        "interface B { static fn label(c: Config) -> View<u8> }\n"};
+    for (const std::string_view order : {"A + B", "B + A"}) {
+        EXPECT_EQ(type_errors(
+                      std::format("{}fn f<T: {}>(c: Config) -> usize {{ return T.label(c).len }}\n",
+                                  kBorrows, order)),
+                  std::vector<Reported>{in_main("NX0401", 4)})
+            << order;
+    }
+}
+
+// An interface with no origin promises static data, so no method that borrows implements it.
+TEST(AnalysisConformance, AnOriginWhereTheInterfaceHasNoneIsNX0603) {
+    EXPECT_EQ(type_errors("struct Config { name: [u8; 1] }\n"
+                          "interface L { static fn label(c: Config) -> View<u8> }\n"
+                          "struct P {}\n"
+                          "impl L for P {\n"
+                          "    static fn label(c: Config) -> View<u8> from c { return c.name }\n"
+                          "}\n"),
+              std::vector<Reported>{in_main("NX0603", 4)});
+}
+
+TEST(AnalysisConformance, AnotherOriginAcrossModulesIsNX0603) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "import other.{Pick}\n"
+                  "struct P: Pick {\n"
+                  "    fn pick(a: View<u8>, b: View<u8>) -> View<u8> from b { return b }\n"
+                  "}\n"},
+         {.path = "other",
+          .text = "pub interface Pick {\n"
+                  "    fn pick(a: View<u8>, b: View<u8>) -> View<u8> from a\n"
+                  "}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              std::vector<Reported>{in_main("NX0603", 2)});
+}
+
 // What conforms() and implementation() answer, on the declarations of a package.
 class ConformanceQueries : public ::testing::Test {
 protected:

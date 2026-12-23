@@ -1,12 +1,14 @@
 // Views in declarations and written types (slice 8, ADR 0017, ADR 0019 and ADR 0022): NX0208 where
-// a view may not be, and NX0206 for a ViewMut result without an edit origin. Each rejection stands
-// beside the nearest form that is accepted.
+// a view may not be, NX0206 for an origin that is missing or wrong, and the origins. Each rejection
+// stands beside the nearest form that is accepted.
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
+#include "names/resolution.hpp"
 #include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -353,19 +355,16 @@ TEST(AnalysisViewHeaders, FromOrTheOneEligibleParameterIsTheOrigin) {
          .expected = origin},
         {.text = "fn f(edit a: Buffer<u8>, edit n: u8) -> ViewMut<u8> from n { return a }",
          .expected = origin},
-        // Neither a scalar, a take parameter, a File nor a bare T is eligible beside the origin.
+        // Neither a scalar, a take parameter, a File nor a bare T is inferred beside the origin.
         {.text =
-             "import std.fs.{File}\nfn f<T>(edit a: Owner, n: u8, take b: String, c: File, t: T)\n"
-             "    -> ViewMut<u8> { return a.data }",
+             "import std.fs.{File}\nfn f<T>(edit a: Buffer<u8>, n: u8, take b: String, c: File, t: T)\n"
+             "    -> ViewMut<u8> { return a }",
          .expected = {}},
-        // A type argument counts where it is held by value.
-        {.text = "fn f(edit a: Pair<u8, Buffer<u8>>) -> ViewMut<u8> { return a.b }",
+        // Nor is a struct, whatever it holds: alone it leaves no origin, and `from` has to name it.
+        {.text = "fn f(edit a: Buffer<u8>, b: Pair<u8, String>) -> ViewMut<u8> { return a }",
          .expected = {}},
-        {.text = "fn f(edit a: Buffer<u8>, b: Tag<Buffer<u8>>) -> ViewMut<u8> { return a }",
-         .expected = {}},
-        {.text =
-             "fn f(edit a: Buffer<u8>, b: Pair<u8, Option<String>>) -> ViewMut<u8> { return a }",
-         .expected = origin},
+        {.text = "fn f(edit o: Owner) -> ViewMut<u8> { return o.data }", .expected = origin},
+        {.text = "fn f(edit o: Owner) -> ViewMut<u8> from o { return o.data }", .expected = {}},
     });
 }
 
@@ -520,6 +519,270 @@ TEST(AnalysisViewHeaders, AStructThatHoldsWhatIsReportedIsNotReportedForIt) {
         {.text = "struct Slice<T> { v: View<T> }\nfn f(s: Slice<u8>) {}",
          .expected = one("NX0208")},
     });
+}
+
+// ----- The origin of a signature (slice 8, part 3) -----
+
+// The origins that the analysis records, in the order of the symbols: "f: 1" for a parameter by its
+// position, "f: self" for the receiver. Every signature that is missing has none.
+[[nodiscard]] std::vector<std::string> origins_of(const Typed& typed) {
+    std::vector<std::string> all;
+    for (const auto& [symbol, origin] : typed.analysis.origins) {
+        const std::string_view name = nex::names::symbol(typed.checked.resolution, symbol).name;
+        all.push_back(origin.self ? std::format("{}: self", name)
+                                  : std::format("{}: {}", name, origin.parameter));
+    }
+    return all;
+}
+
+// A text after kTypes that has no error, and its origins.
+struct Origins {
+    std::string_view text;
+    std::vector<std::string> expected;
+};
+
+void expect_origins(const std::vector<Origins>& cases) {
+    for (const auto& [text, expected] : cases) {
+        SCOPED_TRACE(text);
+        const Typed typed =
+            type_check({{.path = "main", .text = std::format("{}{}", kTypes, text)}});
+        EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+                  std::vector<Reported>{});
+        EXPECT_EQ(origins_of(typed), expected);
+    }
+}
+
+TEST(AnalysisViewHeaders, TheOneParameterThatVisiblyHoldsDataIsTheOrigin) {
+    expect_origins({
+        {.text = "fn f(v: View<u8>) -> View<u8> { return v }", .expected = {"f: 0"}},
+        {.text = "fn f(n: u8, s: str) -> str { return s }", .expected = {"f: 1"}},
+        {.text = "fn f(edit w: ViewMut<u8>) -> ViewMut<u8> { return w }", .expected = {"f: 0"}},
+        {.text = "fn f(a: [u8; 2]) -> View<u8> { return a }", .expected = {"f: 0"}},
+        {.text = "fn f(edit b: Buffer<u8>) -> View<u8> { return b }", .expected = {"f: 0"}},
+        {.text = "fn f(s: String) -> str { return \"\" }", .expected = {"f: 0"}},
+        {.text = "fn f(o: Option<Buffer<u8>>) -> View<u8> { return [] }", .expected = {"f: 0"}},
+        {.text = "fn f(o: Option<Option<str>>) -> str { return \"\" }", .expected = {"f: 0"}},
+        {.text = "fn f(r: Result<View<u8>, Flat>) -> View<u8> { return [] }", .expected = {"f: 0"}},
+        {.text = "type V = Option<View<u8>>\nfn f(v: V) -> View<u8> { return [] }",
+         .expected = {"f: 0"}},
+        // Every shape of a result with a view in it.
+        {.text = "type S = str\nfn f(v: str) -> S { return v }", .expected = {"f: 0"}},
+        {.text = "fn f(v: View<u8>) -> Option<View<u8>> { return .some(v) }", .expected = {"f: 0"}},
+        {.text = "fn f(v: View<u8>) -> Result<View<u8>, Flat> { return .ok(v) }",
+         .expected = {"f: 0"}},
+        {.text = "fn f(v: View<u8>) -> View<u8> throws(Flat) { return v }", .expected = {"f: 0"}},
+        // The type says nothing about views, so nothing is borrowed.
+        {.text = "fn f(v: View<u8>) -> usize { return v.len }", .expected = {}},
+        {.text = "fn f(v: View<u8>) {}", .expected = {}},
+    });
+}
+
+// What a struct holds is not visible, so a private field cannot change what a signature means.
+TEST(AnalysisViewHeaders, WhatDoesNotVisiblyHoldDataIsNotInferred) {
+    expect_origins({
+        {.text = "fn f(o: Owner) -> View<u8> { return [] }", .expected = {}},
+        {.text = "fn f(p: Pair<u8, Buffer<u8>>) -> View<u8> { return [] }", .expected = {}},
+        {.text = "fn f(o: Option<Owner>) -> View<u8> { return [] }", .expected = {}},
+        {.text = "fn f(o: Owner, v: View<u8>) -> View<u8> { return v }", .expected = {"f: 1"}},
+        {.text = "fn f(v: View<u8>, edit o: Owner) -> View<u8> { return v }", .expected = {"f: 0"}},
+        // The error of a Result does not count.
+        {.text = "fn f(r: Result<u8, Buffer<u8>>, v: View<u8>) -> View<u8> { return v }",
+         .expected = {"f: 1"}},
+        {.text = "fn f<T>(t: T, o: Option<T>, v: View<u8>) -> View<u8> { return v }",
+         .expected = {"f: 2"}},
+        {.text = "fn f<T>(t: T) -> str { return \"\" }", .expected = {}},
+        {.text = "fn f(take b: Buffer<u8>) -> View<u8> { return [] }", .expected = {}},
+        {.text = "fn f(n: u8, e: Flat) -> str { return \"\" }", .expected = {}},
+        {.text = "fn f() -> str { return \"\" }", .expected = {}},
+    });
+}
+
+TEST(AnalysisViewHeaders, TwoParametersThatVisiblyHoldDataNeedFrom) {
+    const std::vector<Reported> origin = one("NX0206");
+    expect_cases({
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> { return a }", .expected = origin},
+        {.text = "fn f(a: str, b: [u8; 2]) -> Option<str> { return .some(a) }", .expected = origin},
+        {.text = "fn f(a: String, n: u8, b: Buffer<u8>) -> str throws(Flat) { return \"\" }",
+         .expected = origin},
+        {.text = "fn f(a: Option<str>, b: Result<Buffer<u8>, Flat>) -> str { return \"\" }",
+         .expected = origin},
+        // A result without a view has no origin to choose.
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> usize { return a.len }", .expected = {}},
+        // The line that holds the arrow, and no body.
+        {.text = "fn f(\n    a: str,\n    b: str,\n) ->\n    str { return 1 }",
+         .expected = one("NX0206", 4)},
+    });
+    expect_origins({
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> from a { return a }",
+         .expected = {"f: 0"}},
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> from b { return b }",
+         .expected = {"f: 1"}},
+    });
+}
+
+TEST(AnalysisViewHeaders, FromNamesAnyReadOrEditParameterWithStorage) {
+    const std::vector<Reported> origin = one("NX0206");
+    expect_origins({
+        {.text = "fn f(o: Owner) -> View<u8> from o { return o.data }", .expected = {"f: 0"}},
+        {.text = "fn f(edit o: Owner) -> ViewMut<u8> from o { return o.data }",
+         .expected = {"f: 0"}},
+        {.text = "fn f(v: View<u8>, o: Owner) -> View<u8> from o { return o.data }",
+         .expected = {"f: 1"}},
+        {.text = "fn f(p: Pair<u8, Buffer<u8>>) -> View<u8> from p { return p.b }",
+         .expected = {"f: 0"}},
+        {.text = "fn f(o: Option<Owner>) -> View<u8> from o { return [] }", .expected = {"f: 0"}},
+        {.text = "fn f(r: Result<u8, Owner>) -> View<u8> from r { return [] }",
+         .expected = {"f: 0"}},
+    });
+    expect_cases({
+        {.text = "fn f(take b: Buffer<u8>) -> View<u8> from b { return [] }", .expected = origin},
+        {.text = "fn f(take o: Owner, v: View<u8>) -> View<u8> from o { return v }",
+         .expected = origin},
+        {.text = "fn f(n: usize) -> View<u8> from n { return [] }", .expected = origin},
+        {.text = "fn f(n: usize, v: View<u8>) -> View<u8> from n { return v }", .expected = origin},
+        {.text = "fn f(e: Flat) -> str from e { return \"\" }", .expected = origin},
+        {.text = "fn f(t: Tag<Buffer<u8>>) -> View<u8> from t { return [] }", .expected = origin},
+        {.text = "fn f<T>(t: T) -> View<u8> from t { return [] }", .expected = origin},
+        {.text = "fn f(v: View<u8>) -> View<u8> from other { return v }", .expected = origin},
+        {.text = "fn f(v: View<u8>) -> View<u8> from self { return v }", .expected = origin},
+        {.text = "fn f() -> str from self { return \"\" }", .expected = origin},
+    });
+}
+
+TEST(AnalysisViewHeaders, FromNeedsAViewInTheResult) {
+    const std::vector<Reported> origin = one("NX0206");
+    expect_cases({
+        {.text = "fn f(v: View<u8>) -> usize from v { return v.len }", .expected = origin},
+        {.text = "fn f(edit b: Buffer<u8>) -> Buffer<u8> from b { return b }", .expected = origin},
+        {.text = "fn f(v: View<u8>) -> Option<u8> from v throws(Flat) { return .none }",
+         .expected = origin},
+        {.text = "fn f(v: View<u8>) -> usize from other { return v.len }", .expected = origin},
+        {.text = "fn f<T>(b: Buffer<T>, take t: T) -> T from b { return t }", .expected = origin},
+        {.text = "interface I { fn n() -> u8 from self }", .expected = origin},
+    });
+}
+
+// The struct or enum is what is wrong, not the `from` of a result that it is in.
+TEST(AnalysisViewHeaders, FromOnAResultThatHoldsAReportedViewIsNotReported) {
+    for (const std::string_view declared :
+         {"struct H { v: str }", "struct H { v: Option<View<u8>> }", "enum H { a(View<u8>) }",
+          "struct H { v: Buffer<str> }",
+          "struct Slice<T> { v: View<T> }\nstruct H { v: Slice<u8> }",
+          "enum E { a(str) }\nstruct H { e: Option<E> }"}) {
+        for (const std::string_view result :
+             {"H", "Option<H>", "Result<H, Flat>", "Pair<H, u8>", "Buffer<H>", "[H; 2]"}) {
+            const std::string text =
+                std::format("{}\nfn f(s: str) -> {} from s {{ return f(s) }}", declared, result);
+            expect_cases({{.text = text, .expected = one("NX0208")}});
+        }
+    }
+    // One that is right says nothing for `from`, beside a wrong one or not.
+    expect_cases({
+        {.text = "struct H { v: str }\nfn f(s: str) -> Owner from s { return f(s) }",
+         .expected = {{.code = "NX0208", .module = "main", .line = 1},
+                      {.code = "NX0206", .module = "main", .line = 2}}},
+        {.text = "fn f(s: str) -> Option<Owner> from s { return .none }",
+         .expected = one("NX0206")},
+    });
+}
+
+TEST(AnalysisViewHeaders, AReceiverWithStorageIsInferredAndNamed) {
+    const auto method = [](std::string_view field, std::string_view text) {
+        return std::format("struct S {{\n    a: {}\n    {}\n}}", field, text);
+    };
+    const std::string only = method("Buffer<u8>", "fn m() -> View<u8> { return a }");
+    const std::string named = method("Buffer<u8>", "fn m() -> View<u8> from self { return a }");
+    const std::string edited = method("Buffer<u8>", "edit fn m() -> View<u8> { return a }");
+    const std::string beside_struct =
+        method("Buffer<u8>", "fn m(o: Owner) -> View<u8> { return a }");
+    const std::string other = method("Buffer<u8>", "fn m(x: str) -> str from x { return x }");
+    const std::string empty = method("u8", "fn m() -> str { return \"\" }");
+    const std::string empty_beside = method("u8", "fn m(x: str) -> str { return x }");
+    const std::string fixed = method("Buffer<u8>", "static fn m(x: str) -> str { return x }");
+    const std::string taken = method("Buffer<u8>", "take fn m(x: str) -> str { return x }");
+    expect_origins({
+        {.text = only, .expected = {"m: self"}},
+        {.text = named, .expected = {"m: self"}},
+        {.text = edited, .expected = {"m: self"}},
+        {.text = beside_struct, .expected = {"m: self"}},
+        {.text = other, .expected = {"m: 0"}},
+        // A receiver with nothing to view, none, and one that is taken.
+        {.text = empty, .expected = {}},
+        {.text = empty_beside, .expected = {"m: 0"}},
+        {.text = fixed, .expected = {"m: 0"}},
+        {.text = taken, .expected = {"m: 0"}},
+    });
+
+    const std::string both = method("Buffer<u8>", "fn m(x: str) -> str { return x }");
+    const std::string no_storage = method("u8", "fn m() -> str from self { return \"\" }");
+    const std::string no_receiver =
+        method("Buffer<u8>", "static fn m() -> str from self { return \"\" }");
+    const std::string take_self =
+        method("Buffer<u8>", "take fn m() -> str from self { return \"\" }");
+    for (const std::string& wrong : {both, no_storage, no_receiver, take_self}) {
+        expect_cases({{.text = wrong, .expected = one("NX0206", 3)}});
+    }
+}
+
+// The receiver of an interface always counts: the types that implement it are not known (ADR 0017).
+TEST(AnalysisViewHeaders, TheReceiverOfAnInterfaceAlwaysCounts) {
+    expect_origins({
+        {.text = "interface I { fn n() -> str }", .expected = {"n: self"}},
+        {.text = "interface I { fn n() -> str from self }", .expected = {"n: self"}},
+        {.text = "interface I { fn n(o: Owner) -> str }", .expected = {"n: self"}},
+        {.text = "interface I { fn n(o: Owner) -> str from o }", .expected = {"n: 0"}},
+        {.text = "interface I { static fn n(u: u8, s: str) -> str }", .expected = {"n: 1"}},
+        {.text = "interface I { take fn n() -> str }", .expected = {}},
+        // The implementation has its own answer, from the type of its target.
+        {.text = "interface I { fn n() -> str }\nimpl I for Owner {\n"
+                 "    fn n() -> str { return \"\" }\n}",
+         .expected = {"n: self", "n: self"}},
+        {.text = "interface I { fn n() -> str }\nimpl I for Flat {\n"
+                 "    fn n() -> str { return \"\" }\n}",
+         .expected = {"n: self"}},
+    });
+    expect_cases({
+        {.text = "interface I { fn n(s: str) -> str }", .expected = one("NX0206")},
+        {.text = "interface I { take fn n() -> str from self }", .expected = one("NX0206")},
+        {.text = "interface I { static fn n() -> str from self }", .expected = one("NX0206")},
+    });
+}
+
+// A view in the error of a Result or of throws is NX0208, and nothing more is said of the origin.
+TEST(AnalysisViewHeaders, AViewInTheErrorTypeIsReportedInsteadOfTheOrigin) {
+    expect_cases({
+        {.text = "fn f(a: str, b: str) -> Result<str, str> { return .ok(a) }",
+         .expected = one("NX0208")},
+        {.text = "fn f(a: str, b: str) -> str throws(str) { return a }", .expected = one("NX0208")},
+        {.text = "fn f(a: str) -> u8 from a throws(str) { return 0 }", .expected = one("NX0208")},
+    });
+}
+
+// Each header has its own answer, also where another one is rejected, and in every module.
+TEST(AnalysisViewHeaders, OriginsAreRecordedForEachSoundHeaderOfEveryModule) {
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = "import other.{Held}\nfn wrong(a: str, b: str) -> str { return a }\n"
+                  "fn right(h: Held, s: str) -> str { return s }\n"
+                  "fn named(h: Held) -> View<u8> from h { return h.bytes }\n"},
+         {.path = "other",
+          .text =
+              "pub struct Held { pub bytes: Buffer<u8> }\nfn far(s: str) -> str { return s }\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0206", .module = "main", .line = 2}}));
+    std::vector<std::string> found = origins_of(typed);
+    std::ranges::sort(found);
+    EXPECT_EQ(found, (std::vector<std::string>{"far: 0", "named: 0", "right: 1"}));
+}
+
+// What is said is what to change.
+TEST(AnalysisViewHeaders, TheMessageOfAnOriginNamesTheChoice) {
+    const std::string two = said("fn f(first: str, n: u8, second: str) -> str { return first }");
+    EXPECT_TRUE(two.contains("`first`") && two.contains("`second`") && two.contains("`from`"))
+        << two;
+    EXPECT_FALSE(two.contains("`n`")) << two;
+    const std::string taken = said("fn f(take b: Buffer<u8>) -> str from b { return \"\" }");
+    EXPECT_TRUE(taken.contains("`b`")) << taken;
 }
 
 }  // namespace

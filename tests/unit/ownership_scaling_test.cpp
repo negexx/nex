@@ -461,6 +461,26 @@ TEST(OwnershipScaling, ManyReturnsOfViewsOfLocals) {
     expect_growth(many_returns_of_local_views, 8'000, kLinear, kReports);
 }
 
+// Every return gives views of parameters that are not the origin, more of them at each.
+[[nodiscard]] Program many_returns_of_another_origin(std::size_t returns) {
+    Program program;
+    program.add("fn g(flag: bool, v: View<u8>");
+    add_parameters(program, returns, "");
+    program.add(") -> View<u8> from v {{\n    var w = v\n");
+    for (std::size_t at = 0; at < returns; ++at) {
+        program.add("    if flag {{\n        w = p{}[..]\n    }}\n    if flag {{\n"
+                    "        return w\n    }}\n",
+                    at);
+    }
+    program.add("    return v\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyReturnsOfAnotherOrigin) {
+    constexpr std::size_t kReports = 10;
+    expect_growth(many_returns_of_another_origin, 8'000, kLinear, kReports);
+}
+
 [[nodiscard]] Program many_block_ends(std::size_t blocks) {
     Program program;
     program.add("fn g(flag: bool) {{\n");

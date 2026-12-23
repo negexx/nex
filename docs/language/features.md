@@ -6,7 +6,7 @@ Draft 0.2 · 13 December 2026 · Language and library options
 
 **Core** is a design commitment. **Prototype** identifies a candidate to validate in the compiler or library. **Later** requires a separate proposal and evidence. **Defer** keeps a competing design out of the initial language. None of these labels indicates a shipped feature. API spellings outside the core are illustrative.
 
-The [owner decisions of 23 December 2026](../reviews/feature-audit.md#owner-decisions) are included below, cited by number. **Cut** marks an option that a decision removed; it is kept so that the choice stays visible. [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records them; each needs a reference change and checker work, and only the cuts of decisions 32 and 36 (the views and the exact-instance `impl`, not argument-order independence) have them ([ADR 0022](../decisions/0022-view-cuts.md)).
+The [owner decisions of 23 December 2026](../reviews/feature-audit.md#owner-decisions) are included below, cited by number. **Cut** marks an option that a decision removed; it is kept so that the choice stays visible. [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records them; each needs a reference change and checker work, and only decision 9 ([ADR 0023](../decisions/0023-call-loans.md)) and the cuts of decisions 32 and 36 (the views and the exact-instance `impl`, not argument-order independence; [ADR 0022](../decisions/0022-view-cuts.md)) have them.
 
 ## Sources and scope
 
@@ -86,7 +86,7 @@ let last = tail[^1]
 
 ## Ownership and memory
 
-Of the rows below, `nex check` enforces moves (a use after a transfer, a partial move and a move of what the function does not own: NX0203, NX0210 and NX0211), mutable places (NX0207) and the view rules that need no loan (NX0206 for a `ViewMut` result with no edit origin, and NX0208). Inside one function it also enforces conflicts with a loan or a live view (NX0201, NX0203, NX0204 and NX0209) and views that outlive their owner (NX0202). It follows no loan through the result of a call yet, and NX0205 is not checked. Of the 23 December decisions it implements the view cuts: no `take` on a view, no struct that holds a view, `edit` on every `ViewMut` parameter and named constants as static data. It also implements the cut of `impl` for one exact generic instance (NX0606).
+Of the rows below, `nex check` enforces moves (a use after a transfer, a partial move and a move of what the function does not own: NX0203, NX0210 and NX0211), mutable places (NX0207) and the view headers (NX0206 and NX0208). Inside one function it also enforces conflicts with a loan or a live view (NX0201, NX0203, NX0204 and NX0209) and views that outlive their owner (NX0202), and at each `return` a view of another origin than the declared or inferred one (NX0205). It follows no loan through the result of a call yet, nor a view that a call stores. Of the 23 December decisions it implements the inference of origins (decision 9) and the view cuts: no `take` on a view, no struct that holds a view, `edit` on every `ViewMut` parameter and named constants as static data. It also implements the cut of `impl` for one exact generic instance (NX0606).
 
 | Stage | Choice and alternatives | Cost or validation |
 |---|---|---|

@@ -2,8 +2,9 @@
 // stores, indices and spreads. Views that live on: an edit or a move of their owner (NX0201), and a
 // read of it under a ViewMut (NX0209) (reference, Evaluation order, Edit exclusivity, Borrow
 // lifetime and last use, and Whole-owner conflicts; ADR 0017). Views that outlive what they view
-// (NX0202) (reference, A view must not outlive its owner, and Temporary owners; ADR 0019). Each
-// expected place and text is written from them by hand.
+// (NX0202) (reference, A view must not outlive its owner, and Temporary owners; ADR 0019). Returned
+// views of another origin than the signature gives (NX0205) (reference, Every return must match the
+// origin). Each expected place and text is written from them by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -979,6 +980,301 @@ TEST(OwnershipLoans, AReturnedViewOutlivesWhatTheFunctionOwns) {
     });
 }
 
+// ----- The origin of a returned view -----
+
+// Two views, of which the first is the origin, and each other way that data is lent.
+TEST(OwnershipLoans, AReturnedViewOfAnotherParameterIsRefused) {
+    expect_rejected({
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> from a {\n    return b\n}\n",
+         .found = {{.line = 2, .at = "return b", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> from b => a[1..]\n",
+         .found = {{.line = 1, .at = "a[1..]", .code = "NX0205"}}},
+        {.text = "fn f(a: str, b: str) -> str from a {\n    return b\n}\n",
+         .found = {{.line = 2, .at = "return b", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, edit b: Buffer<u8>) -> View<u8> from a {\n"
+                 "    return b[..1]\n}\n",
+         .found = {{.line = 2, .at = "return b[..1]", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, b: [u8; 2]) -> View<u8> from a {\n    return b\n}\n",
+         .found = {{.line = 2, .at = "return b", .code = "NX0205"}}},
+        // Exclusive views, whose elements may be views or owners.
+        {.text = "fn f(edit a: ViewMut<u8>, edit b: Buffer<u8>) -> ViewMut<u8> from a {\n"
+                 "    let w: ViewMut<u8> = b\n    return w\n}\n",
+         .found = {{.line = 3, .at = "return w", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, edit w: ViewMut<View<u8>>) -> View<u8> from a {\n"
+                 "    return w[0]\n}\n",
+         .found = {{.line = 2, .at = "return w[0]", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, edit w: ViewMut<Buffer<u8>>) -> View<u8> from a {\n"
+                 "    return w[0][1..]\n}\n",
+         .found = {{.line = 2, .at = "return w[0][1..]", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, b: View<Buffer<Buffer<u8>>>) -> View<u8> from a {\n"
+                 "    let v: View<u8> = b[0][0]\n    return v\n}\n",
+         .found = {{.line = 3, .at = "return v", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, b: View<Pair>) -> View<u8> from a {\n"
+                 "    return b[0].first[..1]\n}\n",
+         .found = {{.line = 2, .at = "return b[0].first[..1]", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, b: View<View<u8>>) -> View<View<u8>> from b {\n"
+                 "    return b[1..]\n}\n"
+                 "fn deep(a: View<View<u8>>, b: View<View<View<u8>>>) -> View<u8> from a {\n"
+                 "    return b[0][0]\n}\n",
+         .found = {{.line = 5, .at = "return b[0][0]", .code = "NX0205"}}},
+    });
+    expect_clean({
+        "fn f(a: View<u8>, b: View<u8>) -> View<u8> from a {\n    _ = b.len\n    return a\n}\n",
+        "fn f(a: View<u8>, b: View<u8>) -> View<u8> from b => b[1..]\n",
+        "fn f(a: View<u8>, edit b: Buffer<u8>) -> View<u8> from b {\n    return b[..1]\n}\n",
+        Text{"fn f(edit a: ViewMut<u8>, edit b: Buffer<u8>) -> ViewMut<u8> from b {\n"
+             "    let w: ViewMut<u8> = b\n    return w\n}\n"},
+        Text{"fn f(a: View<u8>, edit w: ViewMut<View<u8>>) -> View<u8> from w {\n"
+             "    return w[0]\n}\n"},
+        Text{"fn f(a: View<u8>, edit w: ViewMut<Buffer<u8>>) -> View<u8> from w {\n"
+             "    let v: View<u8> = w[0]\n    return v[1..]\n}\n"},
+        Text{"fn f(a: View<u8>, b: View<Buffer<Buffer<u8>>>) -> View<u8> from b {\n"
+             "    let v: View<u8> = b[0][0]\n    return v\n}\n"},
+    });
+}
+
+TEST(OwnershipLoans, AReturnedViewKeepsItsOriginOnEveryWay) {
+    struct Body {
+        std::string_view text;
+        std::int64_t line{};
+        std::string_view at;
+    };
+
+    // Each gives the view `X` to what it returns, on one of the ways at least.
+    const std::vector<Body> bodies{
+        {.text = "    let v = X\n    return v[1..]\n", .line = 2, .at = "return v[1..]"},
+        {.text = "    var v = a\n    if flag {\n        v = X\n    }\n    return v\n",
+         .line = 5,
+         .at = "return v"},
+        {.text = "    var v = X\n    if flag {\n        v = a\n    }\n    return v\n",
+         .line = 5,
+         .at = "return v"},
+        {.text = "    return match o { .some(_) => a, .none => X }\n",
+         .line = 1,
+         .at = "return match o { .some(_) => a, .none => X }"},
+        {.text = "    let v = match o { .some(_) => X, .none => a }\n    return v\n",
+         .line = 2,
+         .at = "return v"},
+        {.text = "    return payload(a) catch X\n", .line = 1, .at = "return payload(a) catch X"},
+        {.text = "    let h: Option<View<u8>> = .some(X)\n"
+                 "    return match h { .some(v) => v, .none => a }\n",
+         .line = 2,
+         .at = "return match h { .some(v) => v, .none => a }"},
+        {.text = "    var v = a\n    var next = a\n    for _ in 0..n {\n        v = next\n"
+                 "        next = X\n    }\n    return v\n",
+         .line = 7,
+         .at = "return v"},
+        // The first return of two.
+        {.text = "    if flag {\n        return X\n    }\n    return a\n",
+         .line = 2,
+         .at = "return X"},
+    };
+    for (const auto& [text, line, at] : bodies) {
+        for (const std::string_view view : {"b", "p[..]", "s.first[..]"}) {
+            const auto filled = [view](std::string_view with) {
+                std::string made{with};
+                for (std::size_t found = made.find('X'); found != std::string::npos;
+                     found = made.find('X')) {
+                    made.replace(found, 1, view);
+                }
+                return made;
+            };
+            const auto program = [&](std::string_view origin) {
+                return std::format("fn f(a: View<u8>, b: View<u8>, p: Buffer<u8>, s: Pair,"
+                                   " o: Option<u8>, flag: bool, n: usize) -> View<u8> from {} {{\n"
+                                   "{}}}\n",
+                                   origin, filled(text));
+            };
+            EXPECT_EQ(found_in(program("a")),
+                      (Founds{{.line = line + 1, .at = filled(at), .code = "NX0205"}}))
+                << program("a");
+        }
+        std::string same{text};
+        std::ranges::replace(same, 'X', 'a');
+        EXPECT_EQ(found_in(std::format("fn f(a: View<u8>, b: View<u8>, o: Option<u8>, flag: bool,"
+                                       " n: usize) -> View<u8> from a {{\n{}}}\n",
+                                       same)),
+                  Founds{})
+            << same;
+    }
+}
+
+TEST(OwnershipLoans, AViewThatWasReplacedIsNotReturned) {
+    expect_clean({
+        Text{"fn f(a: View<u8>, b: View<u8>) -> View<u8> from a {\n    var v = b\n"
+             "    let n = v.len\n    v = a[..n]\n    return v\n}\n"},
+        Text{"fn f(a: View<u8>, b: View<u8>) -> View<u8> from a throws(E) {\n"
+             "    if b.len == 0 {\n        throw .bad\n    }\n    let v = b\n"
+             "    if v.len == 1 {\n        return a[1..]\n    }\n    return a\n}\n"},
+    });
+}
+
+TEST(OwnershipLoans, AViewThatAValueHoldsIsReturnedWithIt) {
+    expect_rejected({
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> Option<View<u8>> from a {\n"
+                 "    if a.len == 0 {\n        return .none\n    }\n    return .some(b)\n}\n",
+         .found = {{.line = 5, .at = "return .some(b)", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, o: Option<View<u8>>) -> Option<View<u8>> from a {\n"
+                 "    return o\n}\n",
+         .found = {{.line = 2, .at = "return o", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, o: Option<View<u8>>) -> View<u8> from a {\n"
+                 "    return match o { .some(v) => v, .none => a }\n}\n",
+         .found =
+             {{.line = 2, .at = "return match o { .some(v) => v, .none => a }", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, o: View<Option<Option<View<u8>>>>) -> View<u8> from a {\n"
+                 "    return match o[0] { .some(.some(v)) => v, _ => a }\n}\n",
+         .found = {{.line = 2,
+                    .at = "return match o[0] { .some(.some(v)) => v, _ => a }",
+                    .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, r: Result<View<u8>, E>) -> View<u8> from a {\n"
+                 "    return r catch a\n}\n",
+         .found = {{.line = 2, .at = "return r catch a", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, r: Result<View<u8>, E>) -> View<u8> from a throws(E) {\n"
+                 "    let v = r?\n    return v\n}\n",
+         .found = {{.line = 3, .at = "return v", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> Result<View<u8>, E> from a {\n"
+                 "    return .ok(b)\n}\n",
+         .found = {{.line = 2, .at = "return .ok(b)", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>, vs: View<View<u8>>) -> View<u8> from a {\n    var last = a\n"
+                 "    for i in 0..vs.len {\n        last = vs[i]\n    }\n    return last\n}\n",
+         .found = {{.line = 6, .at = "return last", .code = "NX0205"}}},
+    });
+    expect_clean({
+        Text{"fn f(a: View<u8>, o: Option<View<u8>>) -> View<u8> from o {\n"
+             "    return match o { .some(v) => v, .none => [] }\n}\n"},
+        Text{"fn f(a: View<u8>, r: Result<View<u8>, E>) -> View<u8> from r throws(E) {\n"
+             "    let v = r?\n    return v\n}\n"},
+        Text{"fn f(a: View<u8>, vs: View<View<u8>>) -> View<u8> from vs {\n"
+             "    var last: View<u8> = []\n    for i in 0..vs.len {\n        last = vs[i]\n    }\n"
+             "    return last\n}\n"},
+    });
+}
+
+// A struct is no origin until `from` names it, also where nothing else can be one.
+TEST(OwnershipLoans, AStructIsAnOriginOnlyWhereItIsNamed) {
+    expect_rejected({
+        {.text = "fn f(s: Pair) -> View<u8> {\n    return s.first[..]\n}\n",
+         .found = {{.line = 2, .at = "return s.first[..]", .code = "NX0205"}}},
+        {.text = "fn f(v: View<u8>, s: Pair) -> View<u8> {\n    return s.first\n}\n",
+         .found = {{.line = 2, .at = "return s.first", .code = "NX0205"}}},
+        {.text = "struct Two { one: Pair, other: Pair }\n"
+                 "fn f(v: View<u8>, edit t: Two) -> ViewMut<u8> from t {\n"
+                 "    return t.other.first[1..]\n}\n"
+                 "fn one(v: View<u8>, edit t: Two) -> View<u8> {\n"
+                 "    let w: ViewMut<u8> = t.other.first\n    return t.one.first[1..]\n}\n",
+         .found = {{.line = 7, .at = "return t.one.first[1..]", .code = "NX0205"}}},
+    });
+    expect_clean({
+        "fn f(s: Pair) -> View<u8> from s {\n    return s.first[..]\n}\n",
+        "fn f(v: View<u8>, s: Pair) -> View<u8> from s {\n    return s.first\n}\n",
+    });
+}
+
+TEST(OwnershipLoans, TheReceiverIsAnOriginAsAParameterIs) {
+    const auto method = [](std::string_view rest) {
+        return std::format("struct Frame {{\n    bytes: Buffer<u8>,\n    {}\n}}\n", rest);
+    };
+    EXPECT_EQ(
+        found_in(method("fn f(v: View<u8>) -> View<u8> from self {\n        return v\n    }")),
+        (Founds{{.line = 4, .at = "return v", .code = "NX0205"}}));
+    EXPECT_EQ(found_in(method("fn f(v: View<u8>, w: View<u8>) -> View<u8> from w {\n"
+                              "        return bytes[1..]\n    }")),
+              (Founds{{.line = 4, .at = "return bytes[1..]", .code = "NX0205"}}));
+    EXPECT_EQ(found_in(method("edit fn f(v: View<u8>, w: View<u8>) -> View<u8> from w {\n"
+                              "        return v\n    }")),
+              (Founds{{.line = 4, .at = "return v", .code = "NX0205"}}));
+    // With no receiver the parameters are counted from the first.
+    EXPECT_EQ(found_in(method("static fn f(v: View<u8>, w: View<u8>) -> View<u8> from w {\n"
+                              "        return v\n    }")),
+              (Founds{{.line = 4, .at = "return v", .code = "NX0205"}}));
+    for (const std::string_view rest :
+         {"fn f() -> View<u8> => bytes[1..]", "edit fn f() -> ViewMut<u8> => bytes[1..]",
+          "fn f(v: View<u8>) -> View<u8> from self => bytes[1..]",
+          "fn f(v: View<u8>, w: View<u8>) -> View<u8> from v => v",
+          "fn f(v: View<u8>, w: View<u8>) -> View<u8> from w => w",
+          "static fn f(v: View<u8>, w: View<u8>) -> View<u8> from w => w"}) {
+        EXPECT_EQ(found_in(method(rest)), Founds{}) << rest;
+    }
+}
+
+TEST(OwnershipLoans, StaticDataIsReturnedUnderEverySignature) {
+    for (const std::string_view header :
+         {"fn f() -> View<u8>", "fn f(n: u8) -> View<u8>", "fn f(take p: Buffer<u8>) -> View<u8>",
+          "fn f(a: View<u8>) -> View<u8>", "fn f(s: Pair) -> View<u8>",
+          "fn f(a: View<u8>, s: Pair) -> View<u8> from s",
+          "fn f(edit a: ViewMut<u8>, b: View<u8>) -> View<u8> from a"}) {
+        for (const std::string_view data : {"[1, 2]", "[]", "k", "k[1..]"}) {
+            const std::string program =
+                std::format("const k: [u8; 2] = [1, 2]\n{} {{\n    return {}\n}}\n", header, data);
+            EXPECT_EQ(found_in(program), Founds{}) << program;
+        }
+    }
+}
+
+// What is stored through the origin is the origin's from then on, and nothing else is.
+TEST(OwnershipLoans, AViewStoredInTheOriginIsReturnedFromIt) {
+    expect_clean({
+        Text{"fn f(edit w: ViewMut<View<u8>>, v: View<u8>) -> View<u8> from w {\n    w[0] = v\n"
+             "    return w[0]\n}\n"},
+        Text{"fn f(edit w: ViewMut<View<u8>>, p: Buffer<u8>, flag: bool) -> View<u8> from w"
+             " {\n    if flag {\n        w[0] = p[..]\n    }\n    return w[1]\n}\n"},
+    });
+    expect_rejected({
+        {.text = "fn f(edit w: ViewMut<View<u8>>, v: View<u8>) -> View<u8> from w {\n"
+                 "    w[0] = v\n    return v\n}\n",
+         .found = {{.line = 3, .at = "return v", .code = "NX0205"}}},
+        {.text = "fn f(edit w: ViewMut<View<u8>>, v: View<u8>) -> View<u8> from v {\n"
+                 "    w[0] = v\n    return w[0]\n}\n",
+         .found = {{.line = 3, .at = "return w[0]", .code = "NX0205"}}},
+    });
+}
+
+// A return that may give what ends with the function is NX0202 alone, wherever that is reported.
+TEST(OwnershipLoans, WhatEndsWithTheFunctionComesBeforeAnotherOrigin) {
+    expect_rejected({
+        {.text = "fn f(a: View<u8>, b: View<u8>, flag: bool) -> View<u8> from a {\n"
+                 "    let local: [u8; 1] = [0]\n    var v = b\n    if flag {\n"
+                 "        v = local[..]\n    }\n    return v\n}\n",
+         .found = {{.line = 7, .at = "return v", .code = "NX0202"}}},
+        {.text = "fn f(a: View<u8>, b: View<u8>, take p: Buffer<u8>) -> View<u8> from a {\n"
+                 "    if a.len == 0 {\n        return p\n    }\n    return b\n}\n",
+         .found = {{.line = 3, .at = "return p", .code = "NX0202"},
+                   {.line = 5, .at = "return b", .code = "NX0205"}}},
+        // The owner ends with its block, and the view of it is used before the return.
+        {.text = "fn f(a: View<u8>, b: View<u8>, flag: bool) -> View<u8> from a {\n    var v = b\n"
+                 "    if flag {\n        let x: [u8; 1] = [0]\n        v = x[..]\n    }\n"
+                 "    _ = v.len\n    return v\n}\n",
+         .found = {{.line = 7, .at = "v.len", .code = "NX0202"}}},
+        // Nothing can lend here.
+        {.text = "fn f(n: u8, take p: Buffer<u8>) -> View<u8> {\n    return p[1..]\n}\n",
+         .found = {{.line = 2, .at = "return p[1..]", .code = "NX0202"}}},
+    });
+}
+
+// What is refused for itself, is not mutable, was moved or is in the way of an edit comes first
+// where the access is one, and another access of the return has its own report.
+TEST(OwnershipLoans, AnotherOriginHasItsPlaceAmongTheReportsOfOneAccess) {
+    expect_rejected({
+        {.text = "fn f(edit a: ViewMut<u8>, edit b: ViewMut<u8>) -> ViewMut<u8> from a {\n"
+                 "    return b\n}\n",
+         .found = {{.line = 2, .at = "b", .code = "NX0211"}}},
+        {.text = "fn f(edit a: ViewMut<u8>, b: Buffer<u8>) -> ViewMut<u8> from a {\n"
+                 "    return b\n}\n",
+         .found = {{.line = 2, .at = "b", .code = "NX0207"}}},
+        {.text = "fn f(edit a: Buffer<u8>, edit b: Buffer<u8>) -> ViewMut<u8> from a {\n"
+                 "    let w: ViewMut<u8> = b\n    let x = w\n    _ = x.len\n    return w\n}\n",
+         .found = {{.line = 5, .at = "w", .code = "NX0203"}}},
+        // The caller is left with a view of what is edited, and with one that lets it read.
+        {.text = "fn f(edit a: Buffer<u8>, edit b: Buffer<u8>, edit h: ViewMut<View<u8>>)"
+                 " -> ViewMut<u8> from a {\n    h[0] = b[..]\n    return b\n}\n",
+         .found = {{.line = 3, .at = "b", .code = "NX0201"}}},
+        {.text = "fn f(a: View<u8>, edit b: Buffer<u8>, edit h: ViewMut<ViewMut<u8>>)"
+                 " -> View<u8> from a {\n    let w: ViewMut<u8> = b\n    h[0] = w\n    return b\n"
+                 "}\n",
+         .found = {{.line = 4, .at = "return b", .code = "NX0205"}}},
+    });
+}
+
 TEST(OwnershipLoans, AViewOfANamedConstantOutlivesEveryLocal) {
     expect_clean({
         "const k: [u8; 2] = [1, 2]\nfn f() -> View<u8> {\n    return k[1..]\n}\n",
@@ -1638,6 +1934,29 @@ TEST(OwnershipLoans, AViewThatOutlivesItsOwnerIsShownWithTheOwnerAndItsStart) {
                 .message = "the temporary is made here"},
                {.at = "(match o { .some(_) => p, .none => q })[..1]",
                 .message = "the view starts here"}}));
+}
+
+TEST(OwnershipLoans, AViewOfAnotherOriginIsShownWithItsOwnerAndItsStart) {
+    using Saids = std::vector<Said>;
+    EXPECT_EQ(said_of("fn f(input: View<u8>, edit scratch: Buffer<u8>) -> View<u8> from input {\n"
+                      "    let v = scratch[..1]\n    return v\n}\n"),
+              (Saids{{.at = "return v",
+                      .message = "the result holds a view of `scratch`, but its origin is `input`"},
+                     {.at = "scratch", .message = "`scratch` is declared here"},
+                     {.at = "scratch[..1]", .message = "the view starts here"}}));
+    // What a view is of starts at the caller. The first of the parameters is named.
+    EXPECT_EQ(said_of("struct S {\n    b: Buffer<u8>,\n"
+                      "    fn f(c: View<u8>, a: View<u8>, o: Option<u8>) -> View<u8> from self {\n"
+                      "        return match o { .some(_) => a, .none => c }\n    }\n}\n"),
+              (Saids{{.at = "return match o { .some(_) => a, .none => c }",
+                      .message = "the result holds a view of `c`, but its origin is `self`"},
+                     {.at = "c", .message = "`c` is declared here"}}));
+    EXPECT_EQ(said_of("fn f(pair: Pair) -> View<u8> {\n    return pair.first\n}\n"),
+              (Saids{{.at = "return pair.first",
+                      .message = "the result holds a view of `pair`, but the signature gives it no "
+                                 "origin"},
+                     {.at = "pair", .message = "`pair` is declared here"},
+                     {.at = "pair.first", .message = "the view starts here"}}));
 }
 
 }  // namespace

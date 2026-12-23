@@ -1,0 +1,314 @@
+{
+  "schema": 1,
+  "id": "slice-8-origins",
+  "title": "Slice 8 part 3a: signature origins",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "tests",
+      "text": "Full tests pass with each 3a rule",
+      "check": "ctest --preset clang-cl-release -j 6"
+    },
+    {
+      "id": "format",
+      "text": "Format check passes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target format-check"
+    },
+    {
+      "id": "tidy",
+      "text": "clang-tidy passes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "o1",
+      "title": "Origin query, inference and NX0206",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Analysis|Flow|Ownership|nex_corpus)\" -LE slow",
+      "after": [],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "aa110574-548b-45d5-b269-628579180c4f",
+      "evidence": "uncommitted on 71e5bc9; check: 948/948 pass; format-check clean; ultraflow reviewer pass, 3 minors fixed and retested"
+    },
+    {
+      "id": "o2",
+      "title": "NX0603 for origins",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Analysis|nex_corpus)\" -LE slow",
+      "after": [
+        "o1"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/conformance.cpp",
+        "tests/unit/analysis_conformance_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3fa469de-970b-4931-ad52-385db2260b8b",
+      "evidence": "uncommitted on 71e5bc9; Analysis+corpus pass; format-check clean; reviewer found no code defect, 3 test gaps added"
+    },
+    {
+      "id": "o3",
+      "title": "Print origins in --emit=interface",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(NamesRender|PackageCommand|CheckCommand|nex_emit)\" -LE slow",
+      "after": [
+        "o2"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/names",
+        "tools/nex/check.cpp",
+        "tests"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "bf0d8f2d-0085-4b0e-87e1-647944f4c7f9",
+      "evidence": "uncommitted on 71e5bc9; NamesRender/PackageCommand/CheckCommand/nex_emit pass; format-check clean; reviewer pass"
+    },
+    {
+      "id": "o4",
+      "title": "NX0205, precedence and counter",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus|nex_runner)\"",
+      "after": [
+        "o3"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "c2f0f89b-56d0-4eb3-8f3c-b2829594ed06",
+      "evidence": "uncommitted on 71e5bc9; Ownership/corpus/runner tests pass incl. scaling; format-check clean; reviewer pass"
+    },
+    {
+      "id": "o5",
+      "title": "Corpus, documents and gate",
+      "check": "ctest --preset clang-cl-release -j 6",
+      "after": [
+        "o4"
+      ],
+      "covers": [
+        "tests",
+        "format",
+        "tidy"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests",
+        "docs"
+      ],
+      "resources": [],
+      "state": "active",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low",
+      "escalation": "documents must state exactly what is checked, and a pinned corpus digest changes",
+      "startedAt": "2026-12-23T16:50:35.562Z"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-23T16:14:14.309Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-23T16:14:14.310Z",
+      "action": "criterion",
+      "key": "tests"
+    },
+    {
+      "at": "2026-12-23T16:14:14.311Z",
+      "action": "criterion",
+      "key": "format"
+    },
+    {
+      "at": "2026-12-23T16:14:14.311Z",
+      "action": "criterion",
+      "key": "tidy"
+    },
+    {
+      "at": "2026-12-23T16:14:14.311Z",
+      "action": "task",
+      "key": "o1"
+    },
+    {
+      "at": "2026-12-23T16:14:14.312Z",
+      "action": "task",
+      "key": "o2"
+    },
+    {
+      "at": "2026-12-23T16:14:14.312Z",
+      "action": "task",
+      "key": "o3"
+    },
+    {
+      "at": "2026-12-23T16:14:14.312Z",
+      "action": "task",
+      "key": "o4"
+    },
+    {
+      "at": "2026-12-23T16:14:14.312Z",
+      "action": "task",
+      "key": "o5"
+    },
+    {
+      "at": "2026-12-23T16:14:46.944Z",
+      "action": "approve",
+      "note": "Project owner, 23 December 2026, in chat: 'Approve, start O1' for docs/plans/slice-8-origins.md"
+    },
+    {
+      "at": "2026-12-23T16:18:47.250Z",
+      "action": "start",
+      "key": "o1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T16:29:38.406Z",
+      "key": "o1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T16:33:50.557Z",
+      "key": "o1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T16:33:50.662Z",
+      "action": "done",
+      "key": "o1",
+      "note": "uncommitted on 71e5bc9; check: 948/948 pass; format-check clean; ultraflow reviewer pass, 3 minors fixed and retested"
+    },
+    {
+      "at": "2026-12-23T16:33:50.782Z",
+      "action": "start",
+      "key": "o2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T16:35:42.157Z",
+      "key": "o2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T16:37:50.547Z",
+      "key": "o2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T16:37:50.662Z",
+      "action": "done",
+      "key": "o2",
+      "note": "uncommitted on 71e5bc9; Analysis+corpus pass; format-check clean; reviewer found no code defect, 3 test gaps added"
+    },
+    {
+      "at": "2026-12-23T16:37:50.792Z",
+      "action": "start",
+      "key": "o3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T16:37:51.849Z",
+      "key": "o3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T16:38:31.941Z",
+      "action": "done",
+      "key": "o3",
+      "note": "uncommitted on 71e5bc9; NamesRender/PackageCommand/CheckCommand/nex_emit pass; format-check clean; reviewer pass"
+    },
+    {
+      "at": "2026-12-23T16:38:32.062Z",
+      "action": "start",
+      "key": "o4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-23T16:47:41.423Z",
+      "key": "o4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-23T16:50:28.159Z",
+      "action": "done",
+      "key": "o4",
+      "note": "uncommitted on 71e5bc9; Ownership/corpus/runner tests pass incl. scaling; format-check clean; reviewer pass"
+    },
+    {
+      "at": "2026-12-23T16:50:28.274Z",
+      "action": "start",
+      "key": "o5"
+    },
+    {
+      "at": "2026-12-23T16:50:35.251Z",
+      "action": "block",
+      "key": "o5",
+      "note": "no worker yet: raising the route first"
+    },
+    {
+      "at": "2026-12-23T16:50:35.350Z",
+      "action": "escalate",
+      "key": "o5",
+      "note": "documents must state exactly what is checked, and a pinned corpus digest changes"
+    },
+    {
+      "at": "2026-12-23T16:50:35.563Z",
+      "action": "start",
+      "key": "o5"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Project owner, 23 December 2026, in chat: 'Approve, start O1' for docs/plans/slice-8-origins.md"
+}

@@ -6,6 +6,7 @@
 #include "analysis/codes.hpp"
 #include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
+#include "analysis/storage.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/queries.hpp"
@@ -38,16 +39,23 @@ using names::SymbolKind;
 // What a type holds. A struct or an enum holds no view here: one with a view in a field or a
 // payload is reported there, and not again where it is named.
 struct ViewFacts {
-    bool view{};        // contains a view (reference, Views stored in structs)
-    bool borrowable{};  // contains borrowable storage (reference, Borrowable storage)
-    bool misplaced{};   // has a view in an array, a Buffer or the error of a Result, at any depth
-    bool refused{};     // has a type argument that is NX0602
+    bool view{};       // contains a view (reference, Views stored in structs)
+    bool misplaced{};  // has a view in an array, a Buffer or the error of a Result, at any depth
+    bool refused{};    // has a type argument that is NX0602
+    bool reported{};   // has a struct or an enum with a view in it, at any depth
 };
 
 // A view that a parameter or a receiver is, or that it holds in an Option or a Result.
 struct PassedView {
     bool mut{};      // a ViewMut
     bool wrapped{};  // in an Option or a Result
+};
+
+// The parameters of a signature, in the order written, that a returned view may be borrowed from,
+// and whether the receiver is one of them.
+struct Lenders {
+    std::vector<bool> parameters;
+    bool self{};
 };
 
 // What is wrong with the mode of a view that is passed, or nullopt. `take` is never right, and a
@@ -70,8 +78,7 @@ struct PassedView {
 
 class ViewRules {
 public:
-    ViewRules(Context& context, HeldByValue held_by_value)
-        : context_{context}, held_by_value_{std::move(held_by_value)} {
+    explicit ViewRules(Context& context) : context_{context}, storage_{context.result} {
         for (const Report& reported : context.reports) {
             reported_.emplace_back(reported.module.index, reported.at.begin);
         }
@@ -84,9 +91,10 @@ public:
     void check_inferred_constants(ModuleId module);
 
 private:
-    // A signature, and the receiver that it has: the word before the fn, or nullopt for a free
-    // function, and its type, or nullopt for that of an interface.
+    // A signature with its symbol, and the receiver that it has: the word before the fn, or nullopt
+    // for a free function, and its type, or nullopt for that of an interface.
     struct Header {
+        std::optional<SymbolId> symbol;
         const FnSignature* signature{};
         std::optional<Receiver> receiver;
         std::optional<TypeRef> self;
@@ -107,6 +115,8 @@ private:
     [[nodiscard]] std::optional<ViewFacts> judge(ModuleId module, TypeId type, Placement placement);
     void report_misplaced(ModuleId module, TypeId type, Placement placement);
 
+    // The symbol of a function or a method with a body.
+    [[nodiscard]] std::optional<SymbolId> symbol_of(ModuleId module, FnId fn) const;
     void check_struct(ModuleId module, StructId id);
     void check_enum(ModuleId module, EnumId id);
     void check_impl(ModuleId module, ImplId id);
@@ -116,12 +126,29 @@ private:
     // False where the receiver, or the parameter, is wrong.
     [[nodiscard]] bool check_receiver(ModuleId module, const Header& header);
     [[nodiscard]] bool check_param(ModuleId module, const Param& param);
-    // A result with a ViewMut: rule 4 of the origins.
+    // The rules of the origins (reference, Origin of a returned view), for a signature that is
+    // right but for them. Records the origin, where there is one.
+    void report_several_origins(ModuleId module, const Header& header, TypeId result,
+                                const std::vector<Origin>& origins);
     void check_origin(ModuleId module, const Header& header, TypeId result);
-    [[nodiscard]] EligibleOrigins eligible_origins(ModuleId module, const Header& header);
+    // What `from` may name: what is not taken and contains borrowable storage.
+    [[nodiscard]] Lenders nameable(ModuleId module, const Header& header);
+    // Every origin that the signature may have without `from`: the receiver, and the parameters
+    // that visibly hold data.
+    [[nodiscard]] std::vector<Origin> inferable(ModuleId module, const Header& header);
+    // The one that `from` names. nullopt where it may not name that.
+    // The origin that `from` names, or a report where it names none that can be borrowed from.
+    [[nodiscard]] std::optional<Origin> written_origin(ModuleId module, const Header& header,
+                                                       TypeId result, const FromClause& from);
+    [[nodiscard]] std::string_view name_of(ModuleId module, const Header& header,
+                                           Origin origin) const;
+    // What is wrong with the origin of a ViewMut, or nullopt.
+    [[nodiscard]] std::optional<std::string> view_mut_error(ModuleId module, const Header& header,
+                                                            std::optional<Origin> origin) const;
+    void report_origin(ModuleId module, const Header& header, TypeId result, std::string message);
 
     std::reference_wrapper<Context> context_;
-    HeldByValue held_by_value_;
+    StorageFacts storage_;
     std::map<TypeRef, ViewFacts> facts_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> reported_;  // module and begin, sorted
 };
@@ -153,50 +180,39 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type, std::span<const TypeRef> par
     Context& context = context_;
     const TypeData& data = context.result.types.get(type);
     ViewFacts found;
-    ViewFacts all;  // of the parts together
+    bool view = false;  // in one of the parts
     for (const TypeRef part : parts) {
         const ViewFacts& held = facts_.at(part);
         found.misplaced = found.misplaced || held.misplaced;
         found.refused = found.refused || held.refused;
-        all.view = all.view || held.view;
-        all.borrowable = all.borrowable || held.borrowable;
+        found.reported = found.reported || held.reported;
+        view = view || held.view;
     }
     switch (data.kind) {
         case TypeKind::view:
         case TypeKind::view_mut:
         case TypeKind::str:
             found.view = true;
-            found.borrowable = true;
-            break;
-        case TypeKind::string:
-            found.borrowable = true;
             break;
         case TypeKind::array:
         case TypeKind::buffer:
-            found.view = all.view;
-            found.borrowable = true;
-            found.misplaced = found.misplaced || all.view;
+            found.view = view;
+            found.misplaced = found.misplaced || view;
             break;
         case TypeKind::option:
         case TypeKind::result:
-            found.view = all.view;
-            found.borrowable = all.borrowable;
+            found.view = view;
             found.misplaced =
                 found.misplaced || (data.kind == TypeKind::result && facts_.at(parts.back()).view);
             break;
         case TypeKind::structure:
-        case TypeKind::enumeration: {
-            if (!data.symbol) {
-                break;
-            }
-            const SymbolId symbol = *data.symbol;
-            found.refused = found.refused || view_bearing(context, data.arguments);
-            found.borrowable = context.declared.borrowable_holders.contains(symbol);
-            for (std::size_t at = 0; at < parts.size() && !found.borrowable; ++at) {
-                found.borrowable = facts_.at(parts[at]).borrowable && held_by_value_(symbol, at);
+        case TypeKind::enumeration:
+            if (data.symbol) {
+                found.refused = found.refused || view_bearing(context, data.arguments);
+                found.reported =
+                    found.reported || context.declared.view_holders.contains(*data.symbol);
             }
             break;
-        }
         default:
             break;
     }
@@ -295,7 +311,8 @@ void ViewRules::check_declarations(ModuleId module) {
     for (const DeclId item : syntax.items()) {
         const auto& data = syntax.decl(syntax.declaration_of(item)).data;
         if (const auto* fn = std::get_if<FnId>(&data)) {
-            check_signature(module, Header{.signature = &syntax.fn(*fn).signature,
+            check_signature(module, Header{.symbol = symbol_of(module, *fn),
+                                           .signature = &syntax.fn(*fn).signature,
                                            .receiver = std::nullopt,
                                            .self = std::nullopt});
         } else if (const auto* structure = std::get_if<StructId>(&data)) {
@@ -305,7 +322,9 @@ void ViewRules::check_declarations(ModuleId module) {
         } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
             for (const SigId sig : syntax.list(syntax.interface_decl(*interface).sigs)) {
                 const MethodSig& method = syntax.sig(sig).data;
-                check_signature(module, Header{.signature = &method.signature,
+                check_signature(module, Header{.symbol = context_.get().queries.declared(
+                                                   module, SymbolKind::method, sig),
+                                               .signature = &method.signature,
                                                .receiver = method.receiver,
                                                .self = std::nullopt});
             }
@@ -315,6 +334,12 @@ void ViewRules::check_declarations(ModuleId module) {
             (void)judge(module, alias->type, Placement::signature);
         }
     }
+}
+
+std::optional<SymbolId> ViewRules::symbol_of(ModuleId module, FnId fn) const {
+    return context_.get().queries.function(module, fn).transform([](const names::Signature& found) {
+        return found.symbol;
+    });
 }
 
 void ViewRules::check_struct(ModuleId module, StructId id) {
@@ -329,7 +354,8 @@ void ViewRules::check_struct(ModuleId module, StructId id) {
         const MemberData& data = syntax.member(member).data;
         if (const auto* method = std::get_if<MethodDecl>(&data)) {
             if (self) {
-                check_signature(module, Header{.signature = &syntax.fn(method->fn).signature,
+                check_signature(module, Header{.symbol = symbol_of(module, method->fn),
+                                               .signature = &syntax.fn(method->fn).signature,
                                                .receiver = method->receiver,
                                                .self = self});
             }
@@ -379,7 +405,8 @@ void ViewRules::check_impl(ModuleId module, ImplId id) {
     const std::optional<TypeRef> self = known_type(module, declaration.type);
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-            check_signature(module, Header{.signature = &syntax.fn(method->fn).signature,
+            check_signature(module, Header{.symbol = symbol_of(module, method->fn),
+                                           .signature = &syntax.fn(method->fn).signature,
                                            .receiver = method->receiver,
                                            .self = self});
         }
@@ -483,53 +510,147 @@ bool ViewRules::check_param(ModuleId module, const Param& param) {
     return true;
 }
 
-EligibleOrigins ViewRules::eligible_origins(ModuleId module, const Header& header) {
-    EligibleOrigins eligible;
+Lenders ViewRules::nameable(ModuleId module, const Header& header) {
+    Lenders lenders;
     for (const Param param : tree(context_, module).list(header.signature->params)) {
         const std::optional<TypeRef> type = known_type(module, param.type);
-        eligible.parameters.push_back(param.mode != AccessMode::take && type &&
-                                      facts(*type).borrowable);
+        lenders.parameters.push_back(param.mode != AccessMode::take && type &&
+                                     storage_.holds_storage(*type));
     }
-    // The receiver of an interface method is always eligible (ADR 0017).
-    eligible.self = header.receiver && *header.receiver != Receiver::take &&
-                    *header.receiver != Receiver::static_fn &&
-                    (!header.self || facts(*header.self).borrowable);
-    return eligible;
+    // The receiver of an interface method always counts (ADR 0017).
+    lenders.self = header.receiver && *header.receiver != Receiver::take &&
+                   *header.receiver != Receiver::static_fn &&
+                   (!header.self || storage_.holds_storage(*header.self));
+    return lenders;
 }
 
-void ViewRules::check_origin(ModuleId module, const Header& header, TypeId result) {
-    Context& context = context_;
-    const TypeTable& types = context.result.types;
-    std::optional<TypeRef> success = known_type(module, result);
-    while (success && (types.get(*success).kind == TypeKind::option ||
-                       types.get(*success).kind == TypeKind::result)) {
-        success = types.argument(*success, 0);
+std::vector<Origin> ViewRules::inferable(ModuleId module, const Header& header) {
+    const Lenders lenders = nameable(module, header);
+    std::vector<Origin> origins;
+    if (lenders.self) {
+        origins.push_back(Origin{.parameter = 0, .self = true});
     }
-    if (!success || types.get(*success).kind != TypeKind::view_mut) {
-        return;
+    const auto params = tree(context_, module).list(header.signature->params);
+    for (std::uint32_t index = 0; index < params.size(); ++index) {
+        const std::optional<TypeRef> type = known_type(module, params[index].type);
+        if (lenders.parameters[index] && type && storage_.visibly_holds(*type)) {
+            origins.push_back(Origin{.parameter = index, .self = false});
+        }
     }
+    return origins;
+}
+
+std::optional<Origin> ViewRules::written_origin(ModuleId module, const Header& header,
+                                                TypeId result, const FromClause& from) {
+    const Context& context = context_;
     const SyntaxTree& syntax = tree(context, module);
+    const Lenders lenders = nameable(module, header);
+    if (from.self && lenders.self) {
+        return Origin{.parameter = 0, .self = true};
+    }
+    const std::string_view name = spelling(context, syntax.span(from.name));
+    if (!from.self) {
+        const auto params = syntax.list(header.signature->params);
+        for (std::uint32_t index = 0; index < params.size(); ++index) {
+            if (lenders.parameters[index] && spelling(context, params[index].name) == name) {
+                return Origin{.parameter = index, .self = false};
+            }
+        }
+    }
+    report_origin(module, header, result,
+                  std::format("`{}` cannot be an origin: `from` names a `read` or `edit` "
+                              "parameter, or `self`, that contains borrowable storage",
+                              name));
+    return std::nullopt;
+}
+
+std::string_view ViewRules::name_of(ModuleId module, const Header& header, Origin origin) const {
+    const auto params = tree(context_, module).list(header.signature->params);
+    return origin.self ? std::string_view{"self"}
+                       : spelling(context_, params[origin.parameter].name);
+}
+
+std::optional<std::string> ViewRules::view_mut_error(ModuleId module, const Header& header,
+                                                     std::optional<Origin> origin) const {
+    if (!origin) {
+        return "a `ViewMut` result needs an `edit` origin: borrow from an `edit` parameter or "
+               "receiver, and name a struct with `from`";
+    }
+    const auto params = tree(context_, module).list(header.signature->params);
+    if (origin->self ? header.receiver == Receiver::edit
+                     : params[origin->parameter].mode == AccessMode::edit) {
+        return std::nullopt;
+    }
+    return std::format("a `ViewMut` result needs an `edit` origin, and `{}` is read",
+                       name_of(module, header, *origin));
+}
+
+void ViewRules::report_origin(ModuleId module, const Header& header, TypeId result,
+                              std::string message) {
+    const SyntaxTree& syntax = tree(context_, module);
     const auto params = syntax.list(header.signature->params);
-    const std::optional<Origin> origin =
-        effective_origin(context, module, *header.signature, eligible_origins(module, header));
-    const bool edited =
-        origin && (origin->self ? header.receiver == Receiver::edit
-                                : params[origin->parameter].mode == AccessMode::edit);
-    if (edited) {
-        return;
-    }
-    std::string message{"a `ViewMut` result needs one `edit` parameter or receiver as its origin"};
-    if (origin) {
-        message =
-            std::format("a `ViewMut` result needs an `edit` origin, and `{}` is read",
-                        origin->self ? "self" : spelling(context, params[origin->parameter].name));
-    }
     const Span name = syntax.span(header.signature->name);
     const std::uint32_t before =
         params.empty() ? name.end : span_of(module, params.back().type).end;
     const Span gap{.file = name.file, .begin = before, .end = span_of(module, result).begin};
-    report(context, module, kReturnedOrigin, token_in(context, gap, TokenKind::arrow),
+    report(context_, module, kReturnedOrigin, token_in(context_, gap, TokenKind::arrow),
            std::move(message), Placement::signature);
+}
+
+void ViewRules::report_several_origins(ModuleId module, const Header& header, TypeId result,
+                                       const std::vector<Origin>& origins) {
+    std::string choices;
+    for (const Origin choice : origins) {
+        choices +=
+            std::format("{}`{}`", choices.empty() ? "" : ", ", name_of(module, header, choice));
+    }
+    report_origin(module, header, result,
+                  std::format("the result can borrow from more than one of {}: name one with "
+                              "`from`",
+                              choices));
+}
+
+void ViewRules::check_origin(ModuleId module, const Header& header, TypeId result) {
+    const std::optional<TypeRef> type = known_type(module, result);
+    const std::optional<FromClause>& from = header.signature->from;
+    if (!type) {
+        return;
+    }
+    const ViewFacts& held = facts(*type);
+    if (!held.view) {
+        // The view of a struct or an enum is what is wrong, and is reported there.
+        if (from && !held.reported) {
+            report_origin(module, header, result,
+                          "`from` names an origin, but the result holds no view");
+        }
+        return;
+    }
+    std::optional<Origin> origin;
+    if (from) {
+        origin = written_origin(module, header, result, *from);
+        if (!origin) {
+            return;
+        }
+    } else {
+        const std::vector<Origin> origins = inferable(module, header);
+        if (origins.size() > 1) {
+            report_several_origins(module, header, result, origins);
+            return;
+        }
+        if (!origins.empty()) {
+            origin = origins.front();
+        }
+    }
+    const std::optional<PassedView> returned = passed_view(*type);
+    if (returned && returned->mut) {
+        if (std::optional<std::string> wrong = view_mut_error(module, header, origin)) {
+            report_origin(module, header, result, *std::move(wrong));
+            return;
+        }
+    }
+    if (origin && header.symbol) {
+        context_.get().result.origins.insert_or_assign(*header.symbol, *origin);
+    }
 }
 
 // ----- Bodies and constants -----
@@ -589,38 +710,8 @@ void ViewRules::check_inferred_constants(ModuleId module) {
 
 }  // namespace
 
-std::optional<Origin> effective_origin(const Context& context, ModuleId module,
-                                       const FnSignature& signature,
-                                       const EligibleOrigins& eligible) {
-    const SyntaxTree& syntax = tree(context, module);
-    const auto params = syntax.list(signature.params);
-    const auto count = static_cast<std::uint32_t>(params.size());
-    if (signature.from) {
-        if (signature.from->self) {
-            return eligible.self ? std::optional{Origin{.parameter = 0, .self = true}}
-                                 : std::nullopt;
-        }
-        const std::string_view named = spelling(context, syntax.span(signature.from->name));
-        for (std::uint32_t index = 0; index < count; ++index) {
-            if (eligible.parameters[index] && spelling(context, params[index].name) == named) {
-                return Origin{.parameter = index, .self = false};
-            }
-        }
-        return std::nullopt;
-    }
-    if (std::ranges::count(eligible.parameters, true) + (eligible.self ? 1 : 0) != 1) {
-        return std::nullopt;
-    }
-    if (eligible.self) {
-        return Origin{.parameter = 0, .self = true};
-    }
-    const auto only = std::ranges::find(eligible.parameters, true);
-    return Origin{.parameter = static_cast<std::uint32_t>(only - eligible.parameters.begin()),
-                  .self = false};
-}
-
-void check_view_headers(Context& context, const HeldByValue& held_by_value) {
-    ViewRules rules{context, held_by_value};
+void check_view_headers(Context& context) {
+    ViewRules rules{context};
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
         rules.check_declarations(ModuleId{.index = index});
@@ -628,8 +719,7 @@ void check_view_headers(Context& context, const HeldByValue& held_by_value) {
 }
 
 void check_written_views(Context& context) {
-    // No rule of a body asks what is borrowable, so no type argument is followed.
-    ViewRules rules{context, [](SymbolId, std::size_t) { return false; }};
+    ViewRules rules{context};
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
         rules.check_written_types(ModuleId{.index = index});

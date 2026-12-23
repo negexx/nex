@@ -518,16 +518,51 @@ TEST(PackageCommand, EmitInterfaceAndDepsPrintToStandardOutput) {
 
     EXPECT_EQ(interface.status, 0);
     EXPECT_EQ(interface.err, "");
-    EXPECT_EQ(interface.out,
-              "module decode\n"
-              "module records\n"
-              "  pub enum DecodeError\n"
-              "    missing_length\n"
-              "    truncated\n"
-              "  pub fn payload(input: View<u8>) -> View<u8> throws(records.DecodeError)\n");
+    EXPECT_EQ(
+        interface.out,
+        "module decode\n"
+        "module records\n"
+        "  pub enum DecodeError\n"
+        "    missing_length\n"
+        "    truncated\n"
+        "  pub fn payload(input: View<u8>) -> View<u8> from input throws(records.DecodeError)\n");
     EXPECT_EQ(deps.status, 0);
     EXPECT_EQ(deps.err, "");
     EXPECT_EQ(deps.out, "decode -> records\nrecords\n");
+}
+
+// The origin of a returned view is printed whether it is written or inferred, for a function, a
+// method and an interface signature, and across modules. A signature with none prints no `from`.
+TEST(PackageCommand, EmitInterfacePrintsTheOriginOfEverySignature) {
+    const Package package;
+    package.put("src/a.nex",
+                "pub struct Frame {\n"
+                "    pub bytes: [u8; 4],\n"
+                "    pub fn head() -> View<u8> { return bytes[..1] }\n"
+                "    pub fn tag(other: View<u8>) -> View<u8> from other { return other }\n"
+                "}\n"
+                "pub interface Body {\n"
+                "    fn body() -> View<u8>\n"
+                "}\n"
+                "pub fn label(f: Frame) -> View<u8> { return [1] }\n"
+                "pub fn first(f: Frame, n: usize) -> View<u8> from f { return f.bytes[..n] }\n");
+    package.put("src/b.nex", "import a\n"
+                             "pub fn pass(v: View<a.Frame>) -> View<a.Frame> { return v }\n");
+
+    const nex::CheckRun result = check_with({"--emit=interface"}, package.root());
+
+    EXPECT_EQ(result.err, "");
+    EXPECT_EQ(result.out, "module a\n"
+                          "  pub struct Frame\n"
+                          "    pub bytes: [u8; 4]\n"
+                          "    pub fn head() -> View<u8> from self\n"
+                          "    pub fn tag(other: View<u8>) -> View<u8> from other\n"
+                          "  pub interface Body\n"
+                          "    fn body() -> View<u8> from self\n"
+                          "  pub fn label(f: a.Frame) -> View<u8>\n"
+                          "  pub fn first(f: a.Frame, n: usize) -> View<u8> from f\n"
+                          "module b\n"
+                          "  pub fn pass(v: View<a.Frame>) -> View<a.Frame> from v\n");
 }
 
 TEST(PackageCommand, EmitWithErrorsPrintsOnlyDiagnostics) {

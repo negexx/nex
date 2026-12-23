@@ -1,0 +1,15 @@
+//! expect: NX0603 line 9
+//! covers: rule.conformance-origin
+// Reference: Conformance (the interface borrows from left and the method from right).
+
+interface Pick {
+    fn pick(left: View<u8>, right: View<u8>) -> View<u8> from left
+}
+
+struct Last: Pick {
+    n: u32,
+
+    fn pick(left: View<u8>, right: View<u8>) -> View<u8> from right {
+        return right
+    }
+}

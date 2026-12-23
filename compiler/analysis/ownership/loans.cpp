@@ -16,6 +16,7 @@
 #include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "analysis/storage.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -283,13 +284,14 @@ private:
             form(*init->value, point);
             const bool returned =
                 graph_.get().locals[init->local.index].kind == flow::LocalKind::result;
-            hand_over(*init->value, returned ? std::nullopt : std::optional{init->local}, point);
+            hand_over(*init->value, returned ? std::nullopt : std::optional{init->local}, point,
+                      returned);
         }
     }
 
-    void hand_over(TempId value, std::optional<LocalId> into, Point point) {
+    void hand_over(TempId value, std::optional<LocalId> into, Point point, bool returned = false) {
         if (roots_.get().held(value).views != HoldSet{}) {
-            handovers_.push_back({.value = value, .into = into});
+            handovers_.push_back({.value = value, .into = into, .returned = returned});
             handed_at_.push_back(point);
         }
     }
@@ -746,10 +748,10 @@ struct Nested {
 
 // Of two reports of one access, the one with the lower rank stays (ADR 0019).
 [[nodiscard]] int rank_of(DiagnosticCode code) {
-    constexpr std::array kOrder{analysis::detail::kViewedOwner, analysis::detail::kUseAfterMove,
-                                analysis::detail::kOutlivedOwner,
-                                analysis::detail::kReadUnderViewMut,
-                                analysis::detail::kConflictingAccess};
+    constexpr std::array kOrder{
+        analysis::detail::kViewedOwner,      analysis::detail::kUseAfterMove,
+        analysis::detail::kOutlivedOwner,    analysis::detail::kOtherOrigin,
+        analysis::detail::kReadUnderViewMut, analysis::detail::kConflictingAccess};
     return static_cast<int>(std::ranges::find(kOrder, code) - kOrder.begin());
 }
 
@@ -778,6 +780,18 @@ public:
                                         .message = {},
                                         .related = {},
                                         .access = access,
+                                        .live_view = at},
+                          .root = owner});
+    }
+
+    // A returned view of another parameter than the origin, by its place among those.
+    void add_other(Span span, Span access, RootId owner, std::size_t at, bool conservative) {
+        found_.push_back({.violation = {.code = analysis::detail::kOtherOrigin,
+                                        .at = span,
+                                        .message = {},
+                                        .related = {},
+                                        .access = access,
+                                        .conservative = conservative,
                                         .live_view = at},
                           .root = owner});
     }
@@ -988,13 +1002,58 @@ void keep_one_for_each_owner(const Graph& graph, const Scan& scan, std::vector<O
     });
 }
 
+// The parameter that the result is borrowed from; none for a result that is static data only.
+[[nodiscard]] std::optional<LocalId> origin_of(const Graph& graph, const Analysis& analysis) {
+    if (!graph.symbol) {
+        return std::nullopt;
+    }
+    const auto found = analysis.origins.find(*graph.symbol);
+    if (found == analysis.origins.end()) {
+        return std::nullopt;
+    }
+    // self is the first of the parameters of a graph, and is not counted by an origin.
+    const auto& [parameter, self] = found->second;
+    const bool method = graph.locals[graph.parameters.front().index].kind == flow::LocalKind::self;
+    return graph.parameters[self ? 0 : parameter + (method ? 1 : 0)];
+}
+
 }  // namespace
 
 Loans::Loans(const Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
              Classify classify)
-    : graph_{graph}, resolution_{resolution}, reached_{flow::reachable(graph)},
+    : graph_{graph}, analysis_{analysis}, resolution_{resolution},
+      origin_{origin_of(graph, analysis)}, reached_{flow::reachable(graph)},
       edges_{edges_of(graph, reached_)}, roots_{graph, analysis, edges_, classify},
       holders_{graph, roots_, edges_} {}
+
+std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
+                                           std::span<const Outlived> outlived) const {
+    std::vector<LocalId> parameters;
+    std::ranges::copy_if(
+        graph_.get().parameters, std::back_inserter(parameters), [this](LocalId parameter) {
+            return parameter != origin_ && roots_.is_lent(Roots::storage(parameter));
+        });
+    std::vector<Other> others;
+    for (const Borrowed& borrowed : holders_.borrowed_from(parameters, handovers)) {
+        if (!std::ranges::binary_search(outlived, borrowed.handover, {}, &Outlived::handover)) {
+            others.push_back({.borrowed = borrowed, .conservative = false});
+        }
+    }
+    if (others.empty() || roots_.classify() == Classify::no) {
+        return others;
+    }
+    // What `from` could not name either is wrong whatever the signature says.
+    analysis::detail::StorageFacts storage{analysis_};
+    std::erase_if(parameters, [this, &storage](LocalId parameter) {
+        return storage.holds_storage(graph_.get().locals[parameter.index].type);
+    });
+    const std::vector<Borrowed> never = holders_.borrowed_from(parameters, handovers);
+    for (Other& other : others) {
+        other.conservative =
+            !std::ranges::binary_search(never, other.borrowed.handover, {}, &Borrowed::handover);
+    }
+    return others;
+}
 
 std::vector<Violation> Loans::conflicts() {
     const Scan scan{graph_, roots_, reached_};
@@ -1014,6 +1073,14 @@ std::vector<Violation> Loans::conflicts() {
     }
 
     std::vector<Outlived> handed = holders_.outlived(scan.handovers());
+    for (const Other& other : others_of(scan.handovers(), handed)) {
+        const Handover& handover = scan.handovers()[other.borrowed.handover];
+        const RootId owner = Roots::storage(other.borrowed.parameter);
+        reports.add_other(span_at(graph_, scan.handed_at(other.borrowed.handover)),
+                          graph_.get().temps[handover.value.index].span, owner, late_.size(),
+                          other.conservative);
+        late_.push_back({.owner = owner, .handover = handover});
+    }
     std::vector<Ended> ended;
     for (const auto [view, use] : std::views::zip(ends, holders_.next_uses(accesses, ends))) {
         const Access& end = accesses[view.access];
@@ -1135,12 +1202,37 @@ void Loans::explain_late(Violation& violation, const Late& late) const {
     violation.live_view.reset();
 }
 
+// Which parameter the view is of and which it may be of, and where the view is formed, unless the
+// caller formed it.
+void Loans::explain_other(Violation& violation, const Late& late) const {
+    const auto named = [this](LocalId local) { return graph_.get().locals[local.index].name; };
+    const LocalId lent{.index = roots_.root(late.owner).index};
+    violation.message =
+        origin_ ? std::format("the result holds a view of `{}`, but its origin is `{}`",
+                              named(lent), named(*origin_))
+                : std::format("the result holds a view of `{}`, but the signature gives it no "
+                              "origin",
+                              named(lent));
+    violation.related.push_back({.span = graph_.get().locals[lent.index].span,
+                                 .message = std::format("`{}` is declared here", named(lent))});
+    const std::optional<Span> formed =
+        late.handover ? holders_.formed_at(late.handover->value, late.owner) : std::nullopt;
+    if (formed) {
+        violation.related.push_back({.span = *formed, .message = "the view starts here"});
+    }
+    violation.live_view.reset();
+}
+
 void Loans::explain(Violation& violation) const {
     if (!violation.live_view) {
         return;
     }
     if (violation.code == analysis::detail::kOutlivedOwner) {
         explain_late(violation, late_[*violation.live_view]);
+        return;
+    }
+    if (violation.code == analysis::detail::kOtherOrigin) {
+        explain_other(violation, late_[*violation.live_view]);
         return;
     }
     const Blocked& blocked = blocked_[*violation.live_view];

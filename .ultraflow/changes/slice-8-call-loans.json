@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "id": "slice-8-call-loans",
+  "title": "Slice 8 part 3b: loans through calls",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "tests",
+      "text": "Full tests pass with each 3b rule",
+      "check": "ctest --preset clang-cl-release -j 6"
+    },
+    {
+      "id": "format",
+      "text": "Format check passes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target format-check"
+    },
+    {
+      "id": "tidy",
+      "text": "clang-tidy passes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "c1",
+      "title": "Call results hold loans",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Flow|Ownership|nex_corpus|nex_runner)\" -LE slow",
+      "after": [],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "c2",
+      "title": "Calls that can store a view",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Ownership|nex_corpus)\" -LE slow",
+      "after": [
+        "c1"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "tests/unit/ownership_loans_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "c3",
+      "title": "Modules, interfaces and precedence",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^(Ownership|Analysis|PackageCommand|CheckCommand|nex_corpus)\" -LE slow",
+      "after": [
+        "c2"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit",
+        "compiler/analysis/ownership"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "c4",
+      "title": "Scaling tests",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^OwnershipScaling\"",
+      "after": [
+        "c3"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_scaling_test.cpp",
+        "compiler/analysis/ownership"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "c5",
+      "title": "Corpus, documents and gate",
+      "check": "ctest --preset clang-cl-release -j 6",
+      "after": [
+        "c4"
+      ],
+      "covers": [
+        "tests",
+        "format",
+        "tidy"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests",
+        "docs"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-23T16:14:14.491Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-23T16:14:14.492Z",
+      "action": "criterion",
+      "key": "tests"
+    },
+    {
+      "at": "2026-12-23T16:14:14.492Z",
+      "action": "criterion",
+      "key": "format"
+    },
+    {
+      "at": "2026-12-23T16:14:14.492Z",
+      "action": "criterion",
+      "key": "tidy"
+    },
+    {
+      "at": "2026-12-23T16:14:14.493Z",
+      "action": "task",
+      "key": "c1"
+    },
+    {
+      "at": "2026-12-23T16:14:14.494Z",
+      "action": "task",
+      "key": "c2"
+    },
+    {
+      "at": "2026-12-23T16:14:14.494Z",
+      "action": "task",
+      "key": "c3"
+    },
+    {
+      "at": "2026-12-23T16:14:14.495Z",
+      "action": "task",
+      "key": "c4"
+    },
+    {
+      "at": "2026-12-23T16:14:14.495Z",
+      "action": "task",
+      "key": "c5"
+    },
+    {
+      "at": "2026-12-23T16:14:47.043Z",
+      "action": "approve",
+      "note": "Project owner, 23 December 2026, in chat: 'Approve, start O1' for docs/plans/slice-8-origins.md"
+    }
+  ],
+  "challengeRequired": true,
+  "requires": [
+    "slice-8-origins"
+  ],
+  "approved": "Project owner, 23 December 2026, in chat: 'Approve, start O1' for docs/plans/slice-8-origins.md"
+}

@@ -33,7 +33,8 @@ struct Rejections {
     // too few: views of two fields that are united have only the path that both are part of, so an
     // access to a third field is not seen to split from them.
     std::size_t disjoint_fields{};
-    // A view has more than one origin: none until the result of a call carries a loan.
+    // A returned view is of a parameter that is not the origin, though `from` could name each such
+    // parameter that it is of (NX0205).
     std::size_t several_origins{};
 };
 
