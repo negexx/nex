@@ -101,9 +101,9 @@ b.push(1)?                  // accepted: an integer borrows nothing
 b.append(b[..4])?           // rejected: source and destination are one buffer
 b.push(b[0])?               // accepted for Copy: read before the edit begins
 
-let f = files[0]            // rejected: moving out by index
+let f = files[0]            // borrows: files cannot change while f is in use
 let f = files.remove(0)     // accepted
-let old = replace(files[0], fresh)   // accepted
+let old = replace(edit files[0], fresh)   // accepted
 ```
 
 An index is a number, so it survives growth but not `insert` or `remove`, and nothing warns.
@@ -114,13 +114,13 @@ Spare capacity is never visible through length, index or view.
 
 ```text
 // 1. Through a chunk: one extra copy, and a failed read leaves b clean
-let n = file.read(chunk)?
+let n = file.read(edit chunk)?
 b.append(chunk[..n])?
 
 // 2. Directly: no extra copy, but zeroes first
 let old = b.len
 b.append_fill(0, 4096)?
-let n = file.read(b[old..]) catch ...     // remove the zeros before passing the error on
+let n = file.read(edit b[old..]) catch ...     // remove the zeros before passing the error on
 b.remove_range(old + n, b.len)
 ```
 
@@ -131,7 +131,7 @@ A later addition to the file API, `read_reserved(edit dst: Buffer<u8, A>)`, woul
 - Any element that is not a view or holds one is allowed.
 - `clear`, `remove_range` and cleanup destroy from the last element to the first, then release the storage.
 - `b[i] = x` evaluates `x`, cleans up the old element, then stores.
-- `pop` on non-`Copy` elements needs the allocation proposal's rule that a `match` on a temporary owns the payload. `remove` does not.
+- `pop` on non-`Copy` elements relies on the rule that matching a temporary gives the values themselves ([decision 12](../reviews/feature-audit.md#owner-decisions)). `remove` does not.
 
 ## Layout, growth and relocation
 

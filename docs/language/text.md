@@ -1,8 +1,8 @@
 # Text: API, ownership and borrowing rules
 
-**Proposal for discussion. Nothing here is accepted, implemented or measured.** It builds on [views](views.md), [buffers](buffers.md) and [maps](maps.md).
+**Proposal for discussion. Nothing here is accepted or implemented.** It builds on [views](views.md), [buffers](buffers.md) and [maps](maps.md). Stand-ins have been [measured](#benchmarks).
 
-**Recommendation.** Two types, `str` (borrowed) and `String` (owned), both always valid UTF-8. Offsets are bytes and there is no `char` type. Splitting is built into `for`, because Nex has no closures, tuples or `while`. Formatting is one checked literal, `f"..."`, written straight into its destination.
+**Recommendation.** Two types, `str` (borrowed) and `String` (owned), both always valid UTF-8. Offsets are bytes and there is no `char` type. Splitting is built into `for`, because Nex has no closures or tuples. Formatting is one checked literal, `f"..."`, written straight into its destination.
 
 ## What exists today
 
@@ -86,12 +86,16 @@ let s = f"{path}"                          // rejected: an f literal is not a va
 let s = format(f"{path}")?                 // a new String, also the way to copy a str
 ```
 
-Holes take integers, `bool`, `str`, `String`, payload-free enums and any type with a `show` method, with width, zero fill, `>`, `x` and `b`. One write method per type needs five calls and five `?` for one line; `format("{}", x)` needs varargs; interpolation yielding a `String` hides an allocation.
+Holes take integers, `bool`, `str`, `String`, payload-free enums and any type that declares `Show`, with width, zero fill, `>`, `x` and `b`. One write method per type needs five calls and five `?` for one line; `format("{}", x)` needs varargs; interpolation yielding a `String` hides an allocation.
 
 ### Your own types: `show`
 
 ```text
-struct Point {
+interface Show {                                  // built in
+    fn show(edit out: TextOut) throws(WriteError)
+}
+
+struct Point: Show {                              // or: impl Show for Point
     x: i32
     y: i32
 
@@ -104,7 +108,7 @@ out.append(f"at {p}")?          // "at (3, 4)"
 print(f"at {p}")                // no String is built
 ```
 
-`TextOut` is a built-in destination: a `String`, a fixed buffer or the console. It has `append` for a `str` or an `f"..."`. Writing to it, not to a `String`, keeps `print` free of allocation. Its exact surface, and what `print` does with a `WriteError`, are open.
+`Show` is a [declared interface](reference.md#conformance), like any other: a type with a matching `show` method that does not declare `Show` cannot fill a hole. `TextOut` is a built-in destination: a `String`, a fixed buffer or the console. It has `append` for a `str` or an `f"..."`. Writing to it, not to a `String`, keeps `print` free of allocation. Its exact surface, and what `print` does with a `WriteError`, are open.
 
 ## Reading text with patterns
 
@@ -225,7 +229,7 @@ From memory, not checked against current documentation.
 8. Patterns in `match`.
 9. Floats, which need exact rounding.
 
-`while` is not part of this proposal. Tokenizers will want it, and it needs its own.
+Tokenizers that loop on a condition will use `for condition { }`, the one loop keyword ([decision 3](../reviews/feature-audit.md#owner-decisions)), which this proposal does not define.
 
 ## Open decisions
 
@@ -239,6 +243,65 @@ From memory, not checked against current documentation.
 
 This design is not approved until it has been measured and optimized for speed and memory.
 
-## To measure
+## Benchmarks
 
-Patterns against hand-written cuts and against Rust; `show` through `TextOut` against direct appends; substring search; line splitting; UTF-8 validation; integer parsing; inline short strings as map keys; and the log example against Rust and C++.
+Source and raw rows are in [bench/text](../../bench/text/); `full.txt` summarizes three launches. **No Nex compiler takes part:** the "Nex" columns are Rust stand-ins that lower the code as a Nex compiler might. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. Lower is better. **Timings are noisy:** launches often differ by 30 to 60%. The substring search rows swing by 30% to 150% in many cases, so no conclusion is drawn from them here.
+
+**Lines,** nanoseconds per line:
+
+| Mean line length | Rust `lines` | C++ `find` | Search per line, AVX2 | Bitmask, AVX2 |
+|---:|---:|---:|---:|---:|
+| 8 | 19.7 | 5.5 | 4.5 | 2.6 |
+| 32 | 23.6 | 8.7 | 7.7 | 4.1 |
+| 100 | 28.2 | 12.4 | 10.8 | 8.1 |
+| 1,000 | 86.7 | 28.3 | 26.3 | 25.5 |
+
+**UTF-8 validation,** nanoseconds per whole input, Rust `from_utf8` against the proposed routine (SIMD lookups with a short ASCII case):
+
+| Text | 1 KiB: Rust | Proposed | 1 MiB: Rust | Proposed |
+|---|---:|---:|---:|---:|
+| ASCII | 67 | 47 | 29,800 | 16,600 |
+| Latin with accents | 780 | 110 | 631,000 | 65,000 |
+| Cyrillic | 1,207 | 139 | 1,183,000 | 114,000 |
+| Chinese | 1,075 | 136 | 717,000 | 98,000 |
+| Mixed | 2,698 | 147 | 2,620,000 | 111,000 |
+
+**Integer parsing,** nanoseconds per number, numbers of mixed length:
+
+| Digits | Rust `parse` | C++ `from_chars` | Eight at a time (SWAR) | SSE4.1 |
+|---|---:|---:|---:|---:|
+| 1 to 3 | 6.6 | 5.1 | 3.7 | 3.4 |
+| 1 to 5 | 7.8 | 5.9 | 5.5 | 3.4 |
+| 5 to 10 | 9.9 | 8.2 | 6.0 | 3.5 |
+| 1 to 20 | 13.1 | 17.2 | 8.4 | 4.5 |
+
+**Patterns,** nanoseconds per line. "Idiomatic" and "tuned" are hand-written Rust:
+
+| Case | Rust idiomatic | Rust tuned | C++ `string_view` | Nex, search call | Nex, inline AVX2 |
+|---|---:|---:|---:|---:|---:|
+| Four short arms | 22.6 | - | 16.3 | 12.4 | 10.5 |
+| Access log, seven holes | 173.0 | 103.6 | 81.9 | 45.7 | 49.9 |
+
+A search call and inline search are within the noise of each other on the access log.
+
+**The log example,** nanoseconds per line, by the number of distinct paths. "Plain" is the straightforward lowering, "tuned" uses the best routines; both use SipHash:
+
+| Paths | Nex plain | Nex tuned | Rust | C++ |
+|---:|---:|---:|---:|---:|
+| 1,000 | 43 | 36 | 67 | 41 |
+| 100,000 | 81 | 62 | 103 | 109 |
+| 1,000,000 | 105 | 97 | 186 | 231 |
+
+Peak memory in MiB:
+
+| Paths | Nex plain | Nex tuned | Rust | C++ |
+|---:|---:|---:|---:|---:|
+| 1,000 | 0.15 | 0.12 | 0.18 | 0.16 |
+| 100,000 | 12.7 | 12.2 | 12.2 | 12.8 |
+| 1,000,000 | 49.3 | 42.9 | 42.8 | 47.2 |
+
+- **The plain lowering uses more memory than Rust** at a million paths, by 15%. The map here is its own stand-in, not either [map redesign](maps.md#two-redesigns).
+- **The hash matters as much as the text.** With a fast unprotected hash, Nex tuned takes 23, 48 and 79 ns and Rust 44, 80 and 152. That hash is not the default.
+- **`show`:** writing a point into a text took about 12 ns through a window in the destination, 29 to 49 ns through dynamic calls, and 68 ns with Rust's `Display`. The dynamic forms are what to avoid.
+- **Appending a formatted line:** 16 ns with one bounds check for the line, against 75 for Rust's `write!`.
+- **Short strings inline** (22 bytes), as map keys: with 500,000 keys of 4 to 12 bytes, building took 54 ns per key against 126 for heap strings, with 46 bytes per entry against 54. For keys of 48 to 96 bytes it gains nothing.

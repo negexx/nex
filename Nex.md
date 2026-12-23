@@ -11,7 +11,7 @@ Nex aims to make three questions easy to answer when reading a function. **Who o
 The performance ambition is to compete with well-written C, C++ and Rust on native workloads. The usability ambition is to let people write ordinary code without routinely naming lifetimes, selecting a runtime or inspecting generated assembly to discover an allocation.
 
 > **Project status**  
-> This is a design proposal. All syntax, commands, diagnostics and measurements below describe intended behavior or experiments. No working compiler or benchmark result is claimed. “Core” identifies a proposed commitment, “prototype” identifies a hypothesis to test, and “later” identifies work outside the first implementation.
+> This is a design proposal. All syntax, commands, diagnostics and measurements below describe intended behavior or experiments. A partial checker, `nex check`, exists; it generates and runs no code, and of the ownership rules checks only moves. No benchmark result is claimed. “Core” identifies a proposed commitment, “prototype” identifies a hypothesis to test, and “later” identifies work outside the first implementation.
 
 ### Nex at a glance
 
@@ -190,13 +190,13 @@ If decoding fails, `?` propagates the error before the clear. On success, the bo
 | `View<T>` | Read-only access to a contiguous range | Storage and contents remain valid for the view |
 | `ViewMut<T>` | Exclusive access to a range | Cannot be copied into a second active mutable view |
 
-Parameter modes are declared. An ordinary call such as `inspect(packet)` grants the mode in the signature. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and approved `Copy` types duplicate in value contexts. A deep copy such as `try_clone(alloc)` remains explicit. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
+Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `try_clone(alloc)` remains explicit. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
 
 A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. Construct same-type fresh results directly in their destination. Treat eliminating relocation of a named local as a separate optimization.
 
 ### Where a returned view comes from
 
-**Prototype.** If a function takes one eligible borrowed input, a returned view inherits that source. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
+**Prototype.** If a function takes one borrowed input that visibly holds data (a view, array, `Buffer`, `String` or the receiver), a returned view inherits that source. Borrowing from any other struct parameter needs `from`. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
 
 ```text
 fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
@@ -211,9 +211,9 @@ If a function genuinely chooses between unrelated owners, the first version requ
 
 ### Mutation, cleanup and failure
 
-Start with conservative whole-owner borrowing. While a view into a growable buffer is live, an operation taking exclusive access to that buffer conflicts with the view. This catches reallocation, removal and logical invalidation. It can also reject valid operations on unrelated fields. A checked `split_at_mut` library primitive can grant two disjoint ranges after a single split-point check.
+Start with conservative whole-owner borrowing. While a view into a growable buffer is live, an operation taking exclusive access to that buffer conflicts with the view. This catches reallocation, removal and logical invalidation. Within a function, different named fields do not conflict; the same field, array elements and `self` with one of its fields do. Signatures are unchanged, so a method call borrows what its signature says. A checked `split_at_mut` library primitive can grant two disjoint ranges after a single split-point check.
 
-Resources are cleaned up in reverse initialization order on normal scope exit, early return and propagated errors. A partially built collection cleans up only initialized elements. Moving a resource cancels cleanup at the old location. Initially forbid partial moves out of types with custom cleanup.
+Resources are cleaned up in reverse initialization order on normal scope exit, early return and propagated errors. A partially built collection cleans up only initialized elements. Moving a resource cancels cleanup at the old location. A single field may be moved out of a struct the function owns, and the struct cannot be used as a whole until the field is assigned again. A type's custom cleanup is a `drop { }` block, which cannot be called, returns nothing and cannot fail; such a type allows no field move and is not `Copy`.
 
 A destructor can run arbitrary work. Programs that must handle a failed file flush should call a fallible `finish` or `close` explicitly. Cleanup provides a fallback for releasing resources. A fatal trap aborts execution and carries no promise of running destructors.
 
@@ -227,7 +227,7 @@ Arbitrary stored borrows, self-referential values, mutable global state and refe
 
 ### Everyday syntax
 
-**Core.** Use braces for blocks, `let` for immutable bindings initialized at runtime or earlier, `var` for mutable bindings, `const` for required compile-time values, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Public parameter types and non-void returns are explicit. An omitted return type means `void`. Modules follow files, imports bind names explicitly and only the library root publishes package exports.
+**Core.** Use braces for blocks, `let` for immutable bindings initialized at runtime or earlier, `var` for mutable bindings, `const` for required compile-time values, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Public parameter types and non-void returns are explicit. An omitted return type means `void`. A field default is a constant. A bare field name in a method that also names something outside it is an error. `for` is the only loop, with `break` and `continue`. Only `_` catches everything in `match`; `match edit x` lends payloads for changes and `match take x` moves them out. Modules follow files, imports bind names explicitly and only the library root publishes package exports.
 
 By [convention](docs/language/reference.md#names-and-identifiers), use `PascalCase` for types and `snake_case` for functions, variables, fields, modules, enum cases and constants. For example, `DecodeError.missing_length` names a case of `DecodeError`.
 
@@ -256,7 +256,7 @@ fn main() throws(IoError) {
 }
 ```
 
-Assume `File` and `IoError` are in scope. Methods have an implicit receiver. Use `self.count` to disambiguate a shadowed field. A plain method reads, `edit fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/language/reference.md#the-main-function).
+Assume `File` and `IoError` are in scope. Methods have an implicit receiver. A name that could be both a field and something outside the method is an error; write `self.count` or rename. A plain method reads, `edit fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/language/reference.md#the-main-function).
 
 ```text
 struct UserId { value: u64 }
@@ -286,9 +286,10 @@ Prefer structs, enums, functions and composition. Defer class inheritance, impli
 | Area | Proposed rule | Consequence |
 |---|---|---|
 | Integers | Fixed-width signed and unsigned types, plus target-sized `usize` and `isize` | Serialization code must choose widths and byte order explicitly |
-| Ordinary integer arithmetic | Trap on overflow in every build mode. Offer checked, wrapping and saturating operations by name | Some operations need extra checks. Programmers can choose different semantics explicitly |
+| Ordinary integer arithmetic | Trap on overflow in every build mode. Offer checked, wrapping and saturating operations by name. An operation that constants alone show must fail is a compile error | Some operations need extra checks. Programmers can choose different semantics explicitly |
+| Literals and conversions | An untyped integer literal is `i64`, a float literal `f64`. `T(x)` converts without loss; narrowing is named. Bit operators and shifts need parentheses where they mix | `let x = 5` is accepted. Conversions that can change a value are visible |
 | Floating point | Begin with `f32` and `f64`. Preserve documented evaluation rules by default | Reassociation and relaxed approximations need explicit permission. Cross-platform bit identity requires separate validation |
-| Arrays | `[T; n]` stores a fixed number of elements inline | No allocator is required. A large local array can exhaust the stack |
+| Arrays | `[T; n]` stores a fixed number of elements inline | No allocator is required. `[value; count]` repeats a `Copy` value. A large local array can exhaust the stack |
 | Indexing | Indexing checks bounds. A fallible `get` returns `Option` | Use fallible access for uncertain input. Keep unchecked access inside audited primitives |
 | Text | `str` is a borrowed, valid UTF-8 sequence. `String` owns its bytes | Byte offsets require valid character boundaries for text slicing. Use byte views for arbitrary data |
 | External data | Native layout is private unless explicitly specified | Define wire encodings independently from in-memory structs |
@@ -296,8 +297,8 @@ Prefer structs, enums, functions and composition. Defer class inheritance, impli
 ### Absence, errors and traps
 
 - `Option<T>` represents a value that may be absent. Safe references are non-null. A non-null pointer may use its unused null representation for `.none` where the target and layout contract permit it.
-- `-> T throws(E)` is sugar for `-> Result<T, E>`. Omitting `-> void` in `fn save() throws(IoError)` gives `Result<void, IoError>`. Success returns the payload or falls through for void. `throw .failed` returns the error variant. A raw call yields the result. No exception unwinding is required.
-- Use `?` per fallible step, handle the raw result with `match` or `catch`, or write `_ = save()` to explicitly ignore it. A bare unhandled result is an error. Conversion between error domains must be explicit.
+- A failing function is declared only with `throws(E)`; `-> Result<T, E>` in a signature is an error. `Result` stays a type for bindings, fields and generics. Omitting `-> void` in `fn save() throws(IoError)` gives `Result<void, IoError>`. Success returns the payload or falls through for void. `throw .failed` returns the error variant. A raw call yields the result. No exception unwinding is required.
+- Use `?` per fallible step, handle the raw result with `match` or `catch`, or write `_ = save()` to explicitly ignore it. `catch` next to an operator needs parentheses, as in `base + (load() catch 0)`. A bare unhandled result is an error. Conversion between error domains must be explicit.
 - A trap represents a violated program invariant. It terminates the first runtime with a diagnostic when possible. Malformed files, I/O failures and allocation exhaustion should have recoverable APIs.
 
 Use a single recoverable-error mechanism initially. An error enum containing an offset and a reason can be allocation-free. A large error payload can enlarge every returned result. Format human-readable messages at the outer boundary, where the application can choose an output buffer and a language.
@@ -361,7 +362,7 @@ fn min<T: Ordered + Copy>(a: T, b: T) -> T {
 }
 ```
 
-A constraint tells the checker which operations are available. An ordinary call with two `u32` values can become a direct comparison. The compiler should reject a type that cannot provide the requested ordering. Floating-point values with NaNs require a deliberate ordering policy.
+A constraint tells the checker which operations are available. An ordinary call with two `u32` values can become a direct comparison. The compiler should reject a type that cannot provide the requested ordering. A user type is ordered by `@derive(Ordered)` or a written `compare(other)`. `f32` and `f64` stay unordered.
 
 ### When sharing code makes sense
 
@@ -411,11 +412,13 @@ The wrapper returns 0 on success, 1 for a missing length, 2 for truncation and 3
 
 This API returns a scalar and writes through a caller-owned pointer. It avoids exporting a Nex enum, string or slice layout. It cannot verify every foreign pointer. The trusted adapter validates what it can, constructs a short-lived view and calls the safe implementation.
 
-Test the C boundary in both directions. Check sizes, alignment, field offsets, calling conventions and return values with a native C compiler. Treat callbacks that outlive a call, variadic functions, cross-language unwinding and direct C++ class interoperability as separate projects.
+Test the C boundary in both directions. Check sizes, alignment, field offsets, calling conventions and return values with a native C compiler. An `@export(C)` function may also take `View<T>` and `ViewMut<T>`, which the compiler writes as pointer and length in a C header; types C cannot express are rejected. `Ptr<T>` and `PtrMut<T>` cover other cases, and C functions are declared by hand with `@import(C)`. Traps inside a C host, callbacks and the checks on views built from C input are still open.
+
+Treat callbacks that outlive a call, variadic functions, cross-language unwinding and direct C++ class interoperability as separate projects.
 
 ### Unsafe operations
 
-Use a narrow `unsafe` expression or block for raw pointer dereferencing, unchecked memory operations and calls whose contracts cannot be expressed in safe types. Continue ordinary type checking inside that boundary. Document why each operation has valid storage, alignment, lifetime and access permissions.
+Use a narrow `unsafe { }` block or `unsafe fn` for raw pointer dereferencing, unchecked memory operations and calls whose contracts cannot be expressed in safe types. Continue ordinary type checking inside that boundary. Document why each operation has valid storage, alignment, lifetime and access permissions.
 
 A safe public wrapper must enforce the assumptions on behalf of every safe caller. If the caller must uphold an unchecked condition, keep the API unsafe. A package report should identify unsafe sites and foreign dependencies for review.
 
@@ -634,7 +637,7 @@ This sequence describes dependencies. It makes no commitment to release dates. T
 | Question | Working choice | Evidence that would change it |
 |---|---|---|
 | How much lifetime syntax should users see? | Infer one source, declare ambiguous dependencies | Real libraries routinely need values borrowed from several owners |
-| How precise should mutation checking be? | Protect the whole owner, provide checked splitting | Correct algorithms repeatedly need unsafe workarounds for independent fields |
+| How precise should mutation checking be? | Protect the whole owner, except different named fields within a function; provide checked splitting | Correct algorithms repeatedly need unsafe workarounds for independent fields |
 | How should containers remember allocation policy? | Store a stable allocator handle | Many small containers show excessive overhead or require scoped allocators |
 | Should generic implementations share code? | Specialize reachable instances | Timings and size reports identify repeated code generation as a dominant cost |
 | Should the compiler have another backend? | One native backend plus check-only mode | Native code generation dominates the edit cycle after caching and link improvements |

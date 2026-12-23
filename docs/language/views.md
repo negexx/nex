@@ -1,6 +1,6 @@
 # Views: API and borrowing rules
 
-**Proposal for discussion. Nothing here is accepted or implemented.** A view borrows a contiguous range of elements that something else owns. Forming one copies no element and allocates nothing. The existing rules are in [views and origins](reference.md#views-and-origins).
+**Proposal for discussion. Nothing here is implemented.** The owner has decided two points, recorded in [ADR 0019](../decisions/0019-feature-audit-rulings.md) (proposed): a `ViewMut` can be lent as a `View`, and `let p = items[i]` borrows a non-`Copy` element ([decisions 20 and 21](../reviews/feature-audit.md#owner-decisions)). The rest is not accepted. A view borrows a contiguous range of elements that something else owns. Forming one copies no element and allocates nothing. The existing rules are in [views and origins](reference.md#views-and-origins).
 
 | Type | Access | Copyable | Typical owner |
 |---|---|---|---|
@@ -8,7 +8,7 @@
 | `ViewMut<T>` | Read and write, exclusive | No | A mutable array or `Buffer<T>` |
 | `str` | Read, UTF-8 text | Yes | `String`, literals |
 
-The parameter mode decides how a call borrows. `fn inspect(v: View<u8>)` reads and `fn modify(edit v: ViewMut<u8>)` writes. A `View` or `str` never grants writing. Ordinary assignment keeps its meaning: `let next = w` moves a `ViewMut` and copies a `View`.
+The parameter mode decides how a call borrows. `fn inspect(v: View<u8>)` reads and `fn modify(edit v: ViewMut<u8>)` writes, and the call shows it: `inspect(w)`, `modify(edit w)`. A method receiver takes no marker. A `View` or `str` never grants writing. Ordinary assignment keeps its meaning: `let next = w` moves a `ViewMut` and copies a `View`.
 
 ## API
 
@@ -40,15 +40,15 @@ ViewMut<T>
 - The read operations of `View<T>` work on a `ViewMut<T>` through a [shared reborrow](#reading-through-a-viewmut).
 - Indexes and lengths are `usize`, and a part starts again at index 0.
 - `prefix(0)` and `slice(len, len)` succeed with an empty view. Neither ever shortens a request to fit.
-- To exchange an element that owns resources, use the `replace(place, value)` of the allocation proposal: `replace(w[i], value)`.
-- A non-`Copy` element is lent in place, as in `inspect(files[i])`. It cannot be moved out by index.
+- To exchange an element that owns resources, use the `replace(place, value)` of the allocation proposal: `replace(edit w[i], value)`.
+- A non-`Copy` element is lent in place, as in `inspect(files[i])`. It cannot be moved out by index. `let p = v[i]` borrows it, and `let edit p` borrows it for changes; a `Copy` element is copied.
 - The search operations need a constraint that permits `==`, which the collections design calls `Key`.
 
 **Left out on purpose.** `suffix`, `window`, `first`, `last` and `is_empty` repeat `v[a..]`, `slice`, `get` and `len`. `as_view` is an annotation, `let s: View<u8> = w`. `try_copy_from` is a length test before `copy_from`. There is no checked writable range: test the bounds, then write `w[a..b]`. `copy_within`, `reverse` and rotation wait for a use.
 
 ## Reading through a ViewMut
 
-Today this is rejected (NX0401).
+Decided, but today the checker rejects it (NX0401).
 
 ```text
 fn total(data: View<u32>) -> u32 { ... }
@@ -82,7 +82,7 @@ let text: View<u8> = w[a..b]        // proposed: a shared part
 
 On an array or a `Buffer`, `owner[a..b]` stays a `View` unless a `ViewMut` is expected. A later use never changes the type of an earlier binding.
 
-- While an exclusive part is live, its parent can be neither read nor written, `w.len` included. At first this covers the whole owner.
+- While an exclusive part is live, its parent can be neither read nor written, `w.len` included. At first this covers the whole owner. Different named fields of one struct do not conflict within a function (decision 19).
 - Protection is inherited. Losing an intermediate name releases nothing:
 
 ```text
@@ -110,7 +110,7 @@ A receiver and arguments are evaluated once, left to right. An `edit` place is r
 
 ```text
 w.swap(0, w.len - 1)    // accepted: len is read before the edit begins. Still traps on an empty view
-copy(w, w[..])          // rejected: one argument writes what the other reads
+copy(edit w, w[..])     // rejected: one argument writes what the other reads
 ```
 
 ## Splitting, later

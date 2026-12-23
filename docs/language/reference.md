@@ -4,6 +4,8 @@ Draft 0.2 · 13 December 2026 · Language design
 
 Nex compiles typed, ownership-checked programs to native code. Begin with [a small program](#the-main-function) or look up a rule below. **Core** describes chosen semantics. **Draft** details are proposed for the first grammar and conformance tests. **Later** marks future work. No working Nex compiler is assumed.
 
+A paragraph that starts **Decided, not implemented (ADR 0019).** states a ruling of the [feature audit rulings](../decisions/0019-feature-audit-rulings.md), which are proposed. The text around it still gives what `nex check` does and what the conformance corpus expects. Where the two differ, the note is the future rule.
+
 [Overview](../../Nex.md) · [Feature decisions](features.md) · [ADR 0003](../decisions/0003-language-surface.md)
 
 ## Basic concepts
@@ -48,6 +50,7 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 | Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Libraries and executables](#libraries-and-executables) · [Duplicate declarations](#duplicate-declarations) |
 | Contracts, syntax and reporting | [Compile-time assertions](#compile-time-assertions) · [Lexical and syntax errors](#lexical-and-syntax-errors) · [Statements](#statements) · [Attributes](#attributes) · [One diagnostic per program](#one-diagnostic-per-program) |
 | Traps and stubs | [Traps and runtime failure](#traps-and-runtime-failure) · [Names usable without an import](#names-usable-without-an-import) · [Described signatures](#described-signatures) |
+| Decided, not implemented ([ADR 0019](../decisions/0019-feature-audit-rulings.md)) | [Loop forms](#loop-forms) · [Match binding modes](#match-binding-modes) · [Array repeat](#array-repeat) · [Self and ordered user types](#self-and-ordered-user-types) · [The drop block](#the-drop-block) · [Unsafe code and the C boundary](#unsafe-code-and-the-c-boundary) |
 
 Also see [typed errors](#typed-errors), [tests and diagnostics](#tests-and-diagnostics), [one diagnostic per program](#one-diagnostic-per-program), [ownership and access modes](#ownership-and-access-modes), [views and origins](#views-and-origins), [errors, results and discarded values](#errors-results-and-discarded-values), [types and matching rules the corpus relies on](#types-and-matching-rules-the-corpus-relies-on), [traps and runtime failure](#traps-and-runtime-failure), the [grammar](#grammar) and the [stub declarations the corpus assumes](#appendix-stub-declarations-the-corpus-assumes).
 
@@ -110,6 +113,14 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 | `@` | Attribute introducer, as in `@repr(C)` |
 
 In `input[1..]` the missing upper bound is the length. With the proposed end-relative syntax, `input[^1]` requires a nonempty input and `^0` is the end boundary. A spread such as `[..a, ..b]` constructs storage and copies elements. **Draft.** A spread takes a fixed array and adds its length; a spread of anything else is rejected (NX0401), and so is one whose elements are not `Copy` (see [evaluation order](#evaluation-order)). See [collections](features.md#collections-and-views).
+
+**Decided, not implemented (ADR 0019).** `&`, `|`, `^`, `~`, `<<`, `>>` and their assignments become bitwise and shift operators, as in the [operator reference](operator-reference.md). `^n` still counts from the end at the start of a bound. A shift or bitwise operator needs parentheses when mixed with arithmetic or a different one.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let kind = (header >> 4) & 0x0F
+let last = data[^1]
+```
 
 ## Names and identifiers
 
@@ -201,6 +212,21 @@ struct Counter {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** A bare name that could be both a field and something outside the method, such as a module function or constant, is rejected. Write `self.name` or rename.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+const count: usize = 1
+
+struct Counter {
+    count: usize,
+
+    fn is_empty() -> bool {
+        return count == 0            // rejected: a field and a module constant
+    }
+}
+```
+
 ### Lifetime
 
 A borrow may end at its last use. Cleanup of an initialized owner occurs in reverse initialization order on scope exit, including early return and propagated failure. Ownership transfer cancels the previous owner's cleanup. Partial initialization cleans up only completed parts. Do not move fields out of a type with custom cleanup in the first subset.
@@ -213,6 +239,8 @@ print(size)
 ```
 
 Assume `packet` grants exclusive access. Moving `print(bytes.len)` after `clear()` instead of saving the size is rejected. A borrowed result inherits one eligible source. With multiple candidates, write `-> View<u8> from input throws(DecodeError)`. Track this dependency through results, options, matches and subslices. A literal backing a view must survive every use of that view. Reject escapes from temporary or local storage that cannot meet that obligation.
+
+**Decided, not implemented (ADR 0019).** A single field may be moved out of a struct the function owns, except from a type with a `drop` block (see [partial moves](#partial-moves) and [the drop block](#the-drop-block)).
 
 ## Definitions and uniqueness
 
@@ -299,6 +327,8 @@ Resolve the left side of `.` first. A type selects associated members such as `F
 ### Unqualified lookup
 
 Search the nearest lexical bindings first, then the implicit receiver in a method, then the generic parameters in scope, then module declarations and explicit imports, then the small prelude. The implicit receiver offers its **fields** only. A method is not found by a bare name: write `self.name()`. A `static fn` has no receiver. A name in a type position is searched in the generic parameters, then module declarations and imports, then the prelude, and locals and fields do not hide it. Conflicting imports are rejected (NX0303) and reported at the second import (see [duplicate declarations](#duplicate-declarations)). A parameter named `count` wins over the field, so use `self.count` when both are needed. A contextual case like `.get` needs a known enum.
+
+**Decided, not implemented (ADR 0019).** In a method, a name that is both a field and something outside the method (a module declaration, an import or a prelude name) is rejected. A parameter or local still wins over the field.
 
 ### Argument-dependent lookup
 
@@ -413,6 +443,8 @@ let bytes = text.bytes()
 
 A string literal denotes borrowed static UTF-8 text. The final precomposed character occupies two bytes, giving five bytes total. `str` slices must start and end on character boundaries. Bytes are arbitrary, so validating `str.from_utf8(bytes)?` may scan the input. `String` owns the storage. The draft escape set includes `\n`, `\r`, `\t`, `\0`, `\\` and `\"`. Raw multiline strings are a later convenience.
 
+**Decided, not implemented (ADR 0019).** One-line raw strings `r"..."` and raw multiline strings `"""` are added, as [literals](#literals) says.
+
 ## Phases of translation
 
 1. Read the selected entry point, package metadata and reachable UTF-8 source snapshots.
@@ -447,6 +479,8 @@ fn main() throws(IoError) {
 | `fn main() throws(E)` | Fall through for success and status 0. Propagated failure gives status 1 |
 
 **Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point, and a package with neither `main` nor `lib.nex` is accepted as a library (see [libraries and executables](#libraries-and-executables)). Freestanding startup is target-specific.
+
+**Decided, not implemented (ADR 0019).** A freestanding mode waits. Every program is hosted for now, and adding the mode later breaks nothing.
 
 ## Modules
 
@@ -599,6 +633,8 @@ Modules that are tied together by several cycles get one diagnostic, in the one 
 
 An *ambiguous root* is an import whose first path name could refer to two things, such as a module `src/records.nex` of this package and a dependency package named `records`. It is rejected (NX0305), reported at the `import` line. A manifest alias for the dependency settles it. A package with a module `std` or `std.*` that imports a path starting with `std` is ambiguous in the same way, because `std` is also the standard library.
 
+**Decided, not implemented (ADR 0019).** The NX0305 message advises renaming the module. The manifest cannot express an alias today, so the alias named above and under [modules](#modules) is not a fix: manifest aliases wait for the dependency design.
+
 ```text
 // src/a.nex
 import b
@@ -650,6 +686,14 @@ comptime assert(block_size > 0)         // accepted: the condition is true
 ```text
 const block_size: usize = 4_096
 comptime assert(block_size == 0)        // rejected (NX0703): the condition is false
+```
+
+**Decided, not implemented (ADR 0019).** `assert` and `comptime assert` take an optional string literal message, with no interpolation. An `f"..."` is not accepted there.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+assert(count <= limit, "too many records")
+comptime assert(block_size > 0, "block size must be positive")
 ```
 
 ## Splice specifiers
@@ -706,6 +750,14 @@ _ = save_statistics()
 ```
 
 `_ = expr` evaluates once and drops the result, including owned payloads. Omitting `_ =` for an ignored result is an error. `_ = save()?` propagates failure and ignores only success. The draft `load() catch fallback` evaluates its fallback only on error. A `catch |err|` block has no value, so it must leave the enclosing control flow unless the success type is `void` (see [catch with a fallback value](#catch-with-a-fallback-value)).
+
+**Decided, not implemented (ADR 0019).** `-> Result<T, E>` in a signature is rejected. Only `throws(E)` declares a failing function. `Result` stays a type for bindings, fields and generic arguments.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+fn load() -> Result<u8, IoError>     // rejected
+fn load() -> u8 throws(IoError)      // write this
+```
 
 ## Tests and diagnostics
 
@@ -863,6 +915,16 @@ fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** The call site writes `edit` for an argument the callee can change. Nothing is written for reading, for a method receiver or for `take`.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+reset(edit scratch)
+fill(edit window)
+inspect(scratch)
+scratch.clear()                       // a receiver takes no marker
+```
+
 ### Copy types
 
 **Core.** A `Copy` value is duplicated at every site where a non-`Copy` value would move, and the original stays usable. These are the types the first version treats as `Copy`.
@@ -893,6 +955,14 @@ fn dup(take packet: Buffer<u8>) {
     let copy = packet             // Buffer is not Copy, so this moves packet
     peek(packet)                  // rejected (NX0203): packet was moved on the previous line
 }
+```
+
+**Decided, not implemented (ADR 0019).** A struct is `Copy` only with `@derive(Copy)`, and only when every field is `Copy`. A type with a `drop` block cannot be `Copy`.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+@derive(Copy)
+struct UserId { value: u64 }
 ```
 
 ### Implicit transfer sites
@@ -1001,6 +1071,8 @@ fn reborrow(edit packet: Buffer<u8>) {
     fill(w)                       // rejected (NX0203): w was moved on the previous line
 }
 ```
+
+**Decided, not implemented (ADR 0019).** A pattern may bind a payload that is not `Copy`, under the [match binding modes](#match-binding-modes). `let p = items[i]` [borrows the element](#bounds-checked-indexing-and-get), and a field may be [moved out of an owned struct](#partial-moves).
 
 ### Use after move
 
@@ -1118,6 +1190,8 @@ fn drain(take packet: Buffer<u8>, n: usize) {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** With [`break` and `continue`](#loop-forms), a `continue` reaches the next pass and a `break` leaves the loop normally, so both rules apply to their paths.
+
 ### Edit exclusivity
 
 **Core.** `edit` access is exclusive. **Draft.** Within one call, counting the receiver as the first argument, arguments are evaluated left to right. A `take` argument moves its binding when it is evaluated. The exclusive access of an `edit` argument or of an `edit fn` receiver begins after every argument has been evaluated and lasts until the call returns. A `read` argument that is an owning binding, and any view argument, holds a read borrow until the call returns. A `Copy` value that holds no view, such as `packet.len` or the scalar `n`, is copied when it is evaluated. It moves nothing and holds no borrow, so the rows below about `take` apply only to a non-`Copy` root: `pair(n, n)` with `take a: u32` is accepted. The conflict between two arguments is decided by their root binding. A view of one field and an edit of another field have the same root binding, and conflict.
@@ -1204,6 +1278,14 @@ fn fill_then_read(edit packet: Buffer<u8>) {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** Different named fields do not conflict within a function. The same field, array elements, and `self` with one of its fields still conflict. A method call still borrows what its signature says.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+append(edit pair.first, pair.second)     // accepted
+exchange(edit pair.first, edit pair.first)   // rejected: the same field
+```
+
 ### Consuming methods and close
 
 **Core.** A `take fn` consumes its receiver on success and on failure. After `file.close()` the binding `file` is moved, whether `close` returned `.ok()` or `.err(...)`. When `close` fails, `?` returns the error and the file is not cleaned up a second time. If `File.open` fails, no file exists and nothing needs closing. Reusing the binding after `close`, including a second `close`, is a use after move (NX0203), reported at the later use. A `File` that is never closed is cleaned up when its scope ends. That fallback cannot report a flush failure, and no diagnostic is required for a missing `close`.
@@ -1271,6 +1353,26 @@ fn run() throws(IoError) {
 
 If the second `open` fails, `first` is cleaned up before the error is returned. If `second.close()?` fails, `first` is cleaned up and `second` is not, because `close` consumed it.
 
+**Decided, not implemented (ADR 0019).** A struct with a `drop` block runs it before its fields are cleaned. See [the drop block](#the-drop-block).
+
+### The drop block
+
+**Decided, not implemented (ADR 0019).** A `drop { }` block in a struct is its cleanup hook, as [designed](resource-management-and-destructors.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. How a consuming `close()` stops `drop` from running again is open.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+struct Registration {
+    id: u64,
+    active: bool,
+
+    drop {
+        if active {
+            unregister_best_effort(id)
+        }
+    }
+}
+```
+
 ### Unused values
 
 **Draft.** The first version has no unused-value diagnostics. A `take` parameter or a binding that is never used is accepted, and so are an unused `let`, `var` or `const`, an unused `read` or `edit` parameter and a view that is never used. A value that is never moved is cleaned up when its scope ends (see [cleanup order](#cleanup-order)). The one unused value that is rejected is a `Result`, because an unused binding does not handle it (NX0501, see [discarded results](#discarded-results)).
@@ -1299,6 +1401,17 @@ fn inspect_first(pair: Pair) {
 ```text
 fn split(take pair: Pair) -> Buffer<u8> {
     return pair.first             // rejected (NX0210): partial move out of a type with cleanup
+}
+```
+
+**Decided, not implemented (ADR 0019).** A single field may be moved out of a struct the function owns. The field is unusable, and the struct cannot be used as a whole, until the field is assigned again, which needs a `var`. Other fields stay usable. Borrowed structs, array and buffer elements and types with `drop` do not allow it. A field moved on one continuing branch is moved after the merge.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+fn split(take pair: Pair) -> Buffer<u8> {
+    let first = pair.first            // accepted: pair is owned
+    peek(pair.second)                 // accepted
+    return first                      // pair as a whole is unusable here
 }
 ```
 
@@ -1338,6 +1451,17 @@ fn demo(input: View<u8>, edit packet: Buffer<u8>) -> usize {
     let tail = input[1..]            // subview, origin is the origin of input
     let again = tail                 // copy of a view, same origin
     return whole.len + tail.len + again.len
+}
+```
+
+**Decided, not implemented (ADR 0019).** A `ViewMut<T>` can be lent as a `View<T>`. The `ViewMut` cannot be written while that read-only window, or anything from it, is in use.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+fn show(edit out: ViewMut<u8>) {
+    out[0] = 1
+    send(out)                         // send takes a View<u8>
+    out[0] = 2                        // accepted: the window is dead
 }
 ```
 
@@ -1500,6 +1624,8 @@ fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
 
 If `payload` fails, `?` returns before the `clear`. The caller keeps `packet` in both cases.
 
+**Decided, not implemented (ADR 0019).** A view of one named field no longer blocks an `edit` of another named field of the same owner. The same field, array elements, and `self` with one of its fields still conflict.
+
 ### A view must not outlive its owner
 
 **Core.** A view may be used only while its origin is alive in the current function. A use of a view whose origin has ended, including returning it from the function, is rejected. This is the `NX0202` condition. These origins end when the function returns: a local `let` or `var` array or `Buffer<T>`, and a `take` parameter. A `take` parameter is local even when its type is a view, so returning it, or a view derived from it, is NX0202. A local also ends when the block that declares it ends. A temporary ends earlier, with its statement (see [temporary owners](#temporary-owners)). These origins outlive the call: a `read` or `edit` parameter, and static data. The diagnostic is reported at the use of the dead view, and for a return it is the `return` line. It shows where the owner is declared and where the view was formed.
@@ -1562,6 +1688,15 @@ fn temp_assigned(take b: Buffer<u8>) -> usize {
 7. With no eligible parameter and a result that is not a `ViewMut`, the signature is accepted and every non-static view returned is NX0202. Rule 4 is checked before rule 7.
 
 For a result that is an `Option` or a `Result`, see [views through results, options and match](#views-through-results-options-and-match).
+
+**Decided, not implemented (ADR 0019).** An origin is inferred only from parameters that visibly hold data: views, arrays, `Buffer`, `String` and the receiver. Borrowing from any other struct parameter needs `from`, so a private field cannot change what a signature means.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+fn head(packet: Packet) -> View<u8> from packet {   // Packet is a struct: from is required
+    return packet.bytes[..1]
+}
+```
 
 #### Inferred origin
 
@@ -2024,6 +2159,8 @@ fn falls_off(input: View<u8>) -> u8 throws(DecodeError) {
 }                                       // rejected (NX0504): a path reaches this } with no value
 ```
 
+**Decided, not implemented (ADR 0019).** The explicit `-> Result<T, E>` row of the table above goes away, and `?` no longer accepts a function that declares one. A `Result` value in a binding or field is used as before.
+
 ### Discarded results
 
 **Core.** A value of type `Result<T, E>` must be handled (NX0501). A bare call whose result is a `Result` is rejected, reported at the statement. So is a `let` or `var` binding of type `Result` that reaches the end of its scope with no handling, reported at the binding. A parameter and a `var` that is assigned over are reported elsewhere, as below. An unused binding does not handle a result. A result is handled when it is propagated with `?`, matched with `match`, given a fallback with `catch`, discarded with `_ =`, returned, or passed as an argument. Write `_ = save()` to ignore a result on purpose. It evaluates once and drops the result, including an owned payload. With a bare non-`Copy` binding, as in `_ = r`, it moves the binding (see [implicit transfer sites](#implicit-transfer-sites)). `_ = save()?` propagates a failure and ignores only the success value. `_ = expr` is also accepted when `expr` is not a `Result`. A call whose value is not a `Result` may stand alone, and its value is a temporary owner that is cleaned up at the end of the statement (see [temporary owners](#temporary-owners)). The `@must_use` attribute is Prototype, and no corpus program uses it.
@@ -2104,6 +2241,14 @@ fn keep(input: View<u8>, take packet: Buffer<u8>) -> usize {
     consume(packet)                        // rejected (NX0201): v may be a view of packet, and v is used below
     return v.len
 }
+```
+
+**Decided, not implemented (ADR 0019).** `catch` next to an operator needs parentheses.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let total = base + load() catch 0       // rejected
+let total = base + (load() catch 0)     // accepted
 ```
 
 ## Types and matching rules the corpus relies on
@@ -2195,6 +2340,13 @@ import config.{Config}
 fn main() {
     let c = Config { port: 1, secret: 2 }   // rejected (NX0302): secret is private to config
 }
+```
+
+**Decided, not implemented (ADR 0019).** A field default is a constant expression and cannot call a function, so building a struct does no hidden work.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+struct Config { id: u64 = next_id() }   // rejected
 ```
 
 ### Generic types
@@ -2293,6 +2445,16 @@ fn display_code(take result: Lookup) -> u8 {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** Only `_` catches everything. A bare name as a whole arm is an error, an arm that can never run is an error, and a binding inside a case may not be spelled like a case of that payload's enum.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+match method {
+    .get  => 1,
+    other => 2,                       // rejected: a bare name is not a catch-all. Write _
+}
+```
+
 #### Arms must name cases of the scrutinee type
 
 **Core.** A case pattern must name a case of the enum that the `match` examines, with one payload pattern for each payload value. A case that does not exist is rejected (NX0301). A case of another enum, or a wrong number of payload patterns, is rejected (NX0401). Both are reported at the arm.
@@ -2322,6 +2484,22 @@ fn wrong_count(take result: Lookup) -> u8 {
 }
 ```
 
+### Match binding modes
+
+**Decided, not implemented (ADR 0019).** `match x` lends each payload, `match edit x` lends it for changes, and `match take x` moves it out and consumes `x`. A temporary scrutinee gives the values themselves. `Copy` payloads are copied.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+match edit slot {
+    .some(buffer) => buffer.clear(),  // changes the payload in slot
+    .none => {},
+}
+match take slot {
+    .some(buffer) => keep(buffer),    // slot is consumed
+    .none => {},
+}
+```
+
 ### Integer types and conversions
 
 **Core.** There is no implicit conversion between integer types. The operands of `+ - * / %` and of a comparison have one type, and a value of one integer type is not accepted where another is expected, in a call, a binding, an assignment or an index. An integer literal has no type of its own. It takes the type its context needs and must fit it. **Draft.** A `const` with an unannotated literal initializer takes the type of each use, which is how `const block_size = 4_096` can initialize a `usize` field. An integer literal where a float is expected, or a float literal where an integer is expected, is rejected (NX0401).
@@ -2345,6 +2523,14 @@ fn widen(input: View<u8>) -> usize {
     let count = usize(input[0])
     return count + input.len
 }
+```
+
+**Decided, not implemented (ADR 0019).** `T(x)` stays lossless. `T.checked(x)` returns `Option<T>`, `T.truncating(x)` keeps the low bits and `F.nearest(x)` rounds an integer to the float type `F`. Integers gain `checked_`, `wrapping_` and `saturating_` methods; there is no `overflowing_`. Float to integer stays rejected.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let high = u8.truncating(value >> 24)
+let next = state.wrapping_add(increment)
 ```
 
 #### Mixed integer operand types
@@ -2396,6 +2582,14 @@ fn no_context() -> usize {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** A literal with nothing else to type it is an `i64`, and a float literal an `f64`, so `let x = 5` is accepted. The type never depends on the size of the value.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let x = 5                             // accepted: i64
+let y = 0.5                           // accepted: f64
+```
+
 #### The width of usize
 
 **Draft.** `usize` and `isize` are 64 bits on the first targets. Conformance expectations assume a 64-bit target, so a literal beyond 32 bits is accepted as a `usize`. On a 32-bit target the same literal would be rejected (NX0403), and no first target is 32-bit.
@@ -2430,6 +2624,15 @@ const too_big: u8 = 200 + 100           // rejected (NX0702): the const initiali
 const from_call = read_size()           // rejected (NX0701): a const initializer must be a compile-time expression
 ```
 
+**Decided, not implemented (ADR 0019).** Where literals and constants alone show that an operation must overflow, divide by zero or index out of bounds, it is rejected, in `let` as in `const`. A `let` initialized by a constant expression counts as that value for this check only. `var`, parameters and function results never count. A field default must be a constant expression.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let x: u8 = 200 + 100                 // rejected
+let n = 0
+let q = total / n                     // rejected
+```
+
 ### Float literals
 
 **Draft.** A float literal takes `f32` or `f64` from its context. A `let` or `var` with a float literal initializer and no annotation has no context and is rejected (NX0405), reported at the initializer. The value is rounded to the nearest representable value of its type, and a loss of precision is accepted. The rounded value must be finite, so a literal that overflows to infinity is rejected (NX0403), reported at the literal.
@@ -2450,6 +2653,8 @@ fn too_large() -> f32 {
     return 1e39                         // rejected (NX0403): this rounds to infinity in f32
 }
 ```
+
+**Decided, not implemented (ADR 0019).** A `let` or `var` with a float literal and no annotation is an `f64`.
 
 ### Bounds-checked indexing and get
 
@@ -2495,6 +2700,14 @@ fn range() -> usize {
 }
 ```
 
+**Decided, not implemented (ADR 0019).** A constant failure also covers indexing, so `bytes[1 + 1]` on a `[u8; 2]` is rejected. `let p = items[i]` borrows an element that is not `Copy`, and `let edit p = items[i]` borrows it for changes. The container cannot change while the borrow is in use. A `Copy` element is still copied by a plain `let`. Returning a borrowed element is not covered.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let edit entry = entries[i]
+entry.count += 1                      // changes the element in place
+```
+
 ### For ranges
 
 **Draft.** In `for i in a..b` both bounds have the same integer type, and `i` has that type. An integer literal bound takes the type of the other bound. When both bounds are literals the type is `usize`. Bounds of two different integer types are rejected (NX0401), reported at the second bound. A bound that is not an integer is rejected (NX0401), reported at that bound. A literal bound that does not fit the type it takes is rejected as in [integer literals](#integer-literals). `for _ in a..b` follows the same rules.
@@ -2520,6 +2733,31 @@ fn narrow(input: View<u8>, n: u8) {
 }
 ```
 
+### Loop forms
+
+**Decided, not implemented (ADR 0019).** `for` is the only loop, in four forms, with `break` and `continue`. There is no `while` or `loop`, no labelled `break` and no `break` with a value. The forms are not yet checked against the grammar.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+for i in 0..n { }
+for x in items { }
+for pending > 0 { }
+for {
+    if done() {
+        break
+    }
+}
+```
+
+### Array repeat
+
+**Decided, not implemented (ADR 0019).** `[value; count]` repeats a `Copy` value that is evaluated once. The count is known while compiling, and very large arrays are rejected. Number suffixes are not added.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let scratch: [u8; 4096] = [0; 4096]
+```
+
 ### Ordered and Copy constraints
 
 **Prototype.** A constraint is `Copy`, `Ordered` or an interface. A name of anything else in a constraint, a conformance or an `impl` position is rejected (NX0401). A type parameter satisfies exactly the constraints that it declares, so a parameter with no constraint satisfies none. A call infers `T` from the arguments, so two arguments of different types for one `T` are rejected (NX0401). Every constraint must be satisfied by the inferred type, or the use is rejected (NX0601).
@@ -2533,6 +2771,14 @@ fn narrow(input: View<u8>, n: u8) {
 **Where it is checked.** The constraints are checked where a use binds its own type arguments: at a generic call (a call through a constraint included, against the constraints of the interface signature), a struct literal, a case and a static call of a generic type, and at a generic type written in a signature, a field, a payload or a `let` (where the argument list is written, not where an alias names it). One use gives one diagnostic: the view rule first (NX0602), else the first failing parameter and constraint (NX0601). A method called on a receiver checks only its own parameters, since the receiver's type was checked where it was written. A nested wrong type is reported at each level that is written wrong: `Box<Box<f64>>` over `struct Box<T: Ordered>` gives two reports. A type argument that is already in error gives no second report.
 
 **Declaring them.** `Ordered` and `Copy` cannot be declared for a type: `struct Version: Ordered`, `enum E: Copy` and `impl Ordered for Version` are rejected (NX0604), at the constraint name. That holds until `Ordered` has a compare method and `@derive(Copy)` exists. `Ordered` gives `<`, `<=`, `>` and `>=`, and not `==` or `!=`. Comparing two `f32` values with `<` in non-generic code is allowed.
+
+**Decided, not implemented (ADR 0019).** `Copy`, `Ordered` and [`Discard`](#results-through-type-parameters) cannot be redeclared: a declaration with one of these names is an error. Today a user `interface Ordered` or `interface Copy` replaces the built-in name in its module, with no diagnostic.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+interface Ordered { }                   // rejected: Ordered cannot be redeclared
+struct Discard { }                      // rejected: Discard cannot be redeclared
+```
 
 ```nex
 fn min<T: Ordered + Copy>(a: T, b: T) -> T {
@@ -2632,6 +2878,20 @@ fn view_id() -> usize {
 fn boxed(b: Box<View<u8>>) { }          // rejected (NX0602): Box is a user-declared generic struct
 ```
 
+### Self and ordered user types
+
+**Decided, not implemented (ADR 0019).** An interface may name `Self`. A user type can be `Ordered`, by `@derive(Ordered)`, which compares fields in order, or by a written `compare(other)` that returns `Order`. `<`, `<=`, `>` and `>=` then work on it, also in generic code. `f32` and `f64` stay unordered.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+@derive(Ordered)
+struct Version { major: u32, minor: u32 }
+
+interface Comparable {
+    fn compare(other: Self) -> Order
+}
+```
+
 ### Conformance
 
 **Prototype.** A type conforms to an interface only by declaring it, with `struct S: I` or `impl I for S`. A type that has methods that match the signatures does not conform: `size_of(c)` with `T: Sized` is rejected (NX0601) for a `Chunk` that never declared `Sized`. The same rules hold for built-in and user-declared types.
@@ -2691,6 +2951,15 @@ fn example(take file: File) {
 - A parameter that is `Copy` or declares an interface counts, because a `Result` can satisfy them (`Result<void, IoError>` is `Copy`, and an `impl` can make it conform). A parameter that is `Ordered` does not, since no `Result` is `Ordered`. Where the `Result` does not meet the constraint, the use is NX0601 only.
 - A call through a constraint to a generic method cannot take a `Result` as a type argument (NX0501), because the implementation is not known. That report has no related location, and it is not made where the signature already refuses the use (NX0601 or NX0602).
 - Known gaps: a body that finishes a value through an interface that an `impl` gave a `Result` (`x.finish()`) is still NX0501. The message "does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call.
+
+**Decided, not implemented (ADR 0019).** A generic that throws a value away declares `T: Discard`, which means that the argument is not a `Result`. Without it, dropping a `T` is an error in the body, so a caller is checked from the signature alone. This replaces the conditions that the bullets above solve over the call graph.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+fn drops<T: Discard>(take value: T) { } // accepted: a caller cannot make T a Result
+
+fn loses<T>(take value: T) { }          // rejected: the body drops a T that is not Discard
+```
 
 ### Instances
 
@@ -2773,6 +3042,22 @@ import records
 
 fn main() {
     print(records.helper())             // rejected (NX0302): helper is private to records
+}
+```
+
+## Unsafe code and the C boundary
+
+**Decided, not implemented (ADR 0019).** An `@export(C)` function may take `View<T>` and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. Traps inside a C host, callbacks and the checks on views built from C input are open and need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+@export(C)
+pub fn count_records(input: View<u8>) -> usize {
+    return input.len
+}
+
+unsafe fn first(p: Ptr<u8>) -> u8 {
+    // p must point to a live byte
 }
 ```
 
@@ -2919,6 +3204,8 @@ let fn = 3              // rejected (NX0102): keyword
 let async = 4           // rejected (NX0102): reserved for later
 ```
 
+**Decided, not implemented (ADR 0019).** `break` and `continue` become reserved. `unsafe` gets a meaning, and `drop` and `Self` are needed by [the drop block](#the-drop-block) and [ordered types](#self-and-ordered-user-types).
+
 #### Literals
 
 ```ebnf
@@ -2961,6 +3248,24 @@ let x = 1.              // rejected (NX0102): 1 then ., then nothing
 let y = .5              // rejected (NX0102): . then 5
 "a\qb"                  // rejected (NX0101): unknown escape, reported at the backslash
 'a'                     // rejected (NX0101): character literals are not in the grammar
+```
+
+**Decided, not implemented (ADR 0019).** Raw strings are added. `r"..."` is a one-line string with no escapes. `"""` opens a raw multiline string:
+
+- The text starts on the line after the opening `"""`.
+- The closing `"""` sits on its own line.
+- The indentation of the closing line is removed from every line, and a line that is indented less is an error.
+- The first and last line breaks are not part of the text.
+
+Neither form combines with `f"..."` yet. Character literals are still left out.
+
+```text
+// Decided, not implemented. nex check does not accept this behaviour today.
+let pattern = r"\d+\.\d+"               // backslashes are ordinary characters
+let usage = """
+    nex check <path>
+      --json
+    """                                  // the text is "nex check <path>", a line break, "  --json"
 ```
 
 #### Punctuation tokens
@@ -3141,6 +3446,8 @@ test "a" { } test "b" { }         // error: one item per line
 comptime assert(true, "ok")       // rejected (NX0102): the message form is a Draft cut, so the , cannot continue the parse
 ```
 
+**Decided, not implemented (ADR 0019).** `comptime_assert` takes an optional `STRING_LIT` message after a `,`. A run-time `assert` takes the same optional message as its second argument. See [compile-time assertions](#compile-time-assertions).
+
 #### Structs, enums, interfaces and implementations
 
 ```ebnf
@@ -3212,6 +3519,8 @@ enum E { a b }                   // error: cases need a separator
 edit fn reset() { }              // error at module level: receiver modifiers need a struct, interface or impl
 interface I { fn f() { } }       // error: an interface member has no body
 ```
+
+**Decided, not implemented (ADR 0019).** A struct may hold one `drop { }` block, and an interface signature may name `Self`.
 
 #### Functions and methods
 
@@ -3409,6 +3718,8 @@ count                            // rejected (NX0103): a name is not a call
 input.len                        // rejected (NX0103): a member read is not a call
 ```
 
+**Decided, not implemented (ADR 0019).** `for` takes the [four loop forms](#loop-forms), `break` and `continue` are statements, `let edit` borrows an element and `match` may be followed by `edit` or `take`.
+
 #### Expressions
 
 ```ebnf
@@ -3486,6 +3797,8 @@ x[1..2..3]                       // error: one .. per subscript
 x catch { fallback() } + 1        // error: catch sits above +, so its result is not an operand of +. Write (x catch { fallback() }) + 1
 ```
 
+**Decided, not implemented (ADR 0019).** A call argument may start with `edit`. `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](operator-reference.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
+
 #### Patterns
 
 ```ebnf
@@ -3512,6 +3825,8 @@ _
 .ok(x) if x > 0                  // error: no guards
 [first, ..rest]                  // error: the catalogue spells this list pattern (Prototype), and the first grammar leaves it out
 ```
+
+**Decided, not implemented (ADR 0019).** A bare name is not a whole arm pattern. It stays a binding inside a case, unless it is spelled like a case of that payload's enum.
 
 #### Attributes
 
@@ -3540,6 +3855,17 @@ repr(C)                          // error: missing @
 struct Header { length: u8 }
 ```
 
+**Decided, not implemented (ADR 0019).** `@derive(Copy)`, `@derive(Ordered)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat.
+
+| Attribute | Goes on |
+|---|---|
+| `@repr(C)` | A struct or enum |
+| `@derive(Copy)`, `@derive(Ordered)` | A struct or enum |
+| `@export(C)` | A non-generic `pub fn` with a body and C types only |
+| `@extern(C)` | A top-level `fn` without a body |
+
+`@extern(C)` replaces the spelling `@import(C)`, since `import` is a keyword.
+
 #### Rules the productions do not state
 
 1. **Head restriction.** Directly in an `if`, `for` or `match` head, `path {` is the head followed by its body. Inside any `(`, `[` or `{` nested in the head, and everywhere outside a head, `path {` is a struct literal (see Statements).
@@ -3558,6 +3884,8 @@ struct Header { length: u8 }
 - Named call arguments, declared `init`, default parameters and the `struct Point(x: f32, y: f32)` shorthand.
 - Loops other than `for` over a range, and bitwise or shift operators.
 - String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
+
+**Decided, not implemented (ADR 0019).** Loops over items and conditions, `break`, `continue`, `unsafe` and the bitwise and shift operators leave this list. So do raw multiline strings. The `r"..."` form and the [assertion message](#compile-time-assertions) are added.
 
 ### Lexical and syntax errors
 
@@ -3646,6 +3974,8 @@ No production is left-recursive. The binary levels are loops, `lower { op lower 
 - **Functions.** `print` and `assert`.
 - **Cases.** `.some`, `.none`, `.ok` and `.err`, where the expected type is known.
 - **`expect`.** Inside a `test` block only. The test runner supplies it.
+
+**Decided, not implemented (ADR 0019).** `Discard` joins `Copy` and `Ordered` as a constraint, none of the three can be redeclared, and `assert` takes an optional message.
 
 `File` and `IoError` are not in the prelude. A program writes `import std.fs.{File, IoError}` first, as the [main function](#the-main-function) example does. The other files of the program are modules and need an import too. `std` is the standard library, which every program can import. `Buffer` and `AllocError` belong to the `alloc` layer and are visible to a hosted program. `print` belongs to `std` and is in the prelude because the reference examples call it with no import. No other name is available. In particular `Box`, `HashMap`, `Rc` and any formatting function are outside the corpus. `DecodeError` and `payload`, which the examples use, are not library names. Each program that uses them declares them, as the [typed errors](#typed-errors) section does.
 

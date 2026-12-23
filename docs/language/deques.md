@@ -108,9 +108,9 @@ From memory, not checked against current documentation.
 
 ## Gaps and prerequisites
 
-- Nex has no `while` loop, so "until the queue is empty" cannot be written directly.
+- "Until the queue is empty" is `for out.len > 0 { }` ([decision 3](../reviews/feature-audit.md#owner-decisions)), which the checker does not accept yet.
 - No two writable runs at once.
-- Needs loans, default type parameters, `for x in c`, and the rule that a `match` on a temporary owns its payload, for popping owning elements.
+- Needs loans, default type parameters and `for x in c`. Popping owning elements relies on the rule that matching a temporary gives the values themselves (decision 12).
 
 ## Benchmarks
 

@@ -1,13 +1,13 @@
 # PriorityQueue: API, ownership and borrowing rules
 
-**Proposal for discussion. Nothing here is accepted, implemented or measured.** It follows [buffers](buffers.md), [maps](maps.md) and [deques](deques.md).
+**Proposal for discussion. Nothing here is accepted or implemented.** It follows [buffers](buffers.md), [maps](maps.md) and [deques](deques.md). Stand-ins have been [measured](#benchmarks).
 
 **Recommendation.** One type, `PriorityQueue<P: Ordered, V, A: Allocator = Heap>`: a 4-ary heap with priorities apart from values, smallest priority first. It hands out positions, never a borrow of the front. The name cannot be `Heap`, which is the default allocator.
 
 ## What exists today
 
 - `Ordered` covers integers only, and a type cannot declare it.
-- There are no closures, tuples or `while` loop.
+- There are no closures or tuples. A condition loop, `for condition {}`, is decided (ADR 0019) and not implemented.
 
 A separate integer priority works within all of these.
 
@@ -56,7 +56,7 @@ Position 0 is the front; the order of the rest is unspecified. `for p, v in q` v
 - **Smallest first.** For largest first, one wrapper: `Reverse<T: Ordered>`.
 - **Floats are rejected** until a wrapper with a total order exists. Use scaled integers.
 - **Equal priorities come out in any order,** the same on every run. For first-in first-out, add a sequence number to the priority.
-- **No stable handles.** Scan `values` for a rare cancellation. For frequent changes, push again and skip the stale entry.
+- **No stable handles,** [as measured](#benchmarks). Scan `values` for a rare cancellation. For frequent changes, push again and skip the stale entry. Where most entries are cancelled long before they are due, such as timeouts, also remove the stale ones with `remove_at` once they outnumber the live ones.
 - **No comparison function or comparator type.** Compound priorities wait for `@derive(Ordered)`.
 
 ## Borrowing
@@ -67,7 +67,7 @@ q.push(due + 10, job)?           // accepted
 
 q.values[0].tries += 1           // accepted: cannot disturb the order
 q.priorities[0] = 5              // rejected: use set_priority
-let v = q.values[0]              // rejected for owning V: moving out by index
+let v = q.values[0]              // borrows an owning V (ADR 0019, ruling 21)
 let v = q.remove_at(0)           // accepted
 
 let bytes: View<u8> = q.values[0].body
@@ -82,7 +82,7 @@ Any edit call may move any entry. Only position 0 has a lasting meaning.
 ## Layout and growth
 
 - 24-byte header with `Heap`. One block, so growth succeeds or changes nothing. Factor 2, first capacity 8.
-- Whether priorities and values are stored apart or as pairs, and how many children a node has, are left open until measured. Both are invisible to programs, because `priorities` and `values` can only be indexed.
+- Priorities apart from values, and 4 children per node, as [measured](#benchmarks). Both are invisible to programs, because `priorities` and `values` can only be indexed.
 
 ## Example: shortest paths
 
@@ -97,8 +97,7 @@ fn shortest(starts: View<usize>, edges: View<Edge>, source: usize,
     dist[source] = 0
     var queue: PriorityQueue<u64, usize> = PriorityQueue.new()
     queue.push(0, source)?
-    for _ in 0..edges.len + 1 {              // each edge is pushed at most once
-        if queue.len == 0 { return }
+    for queue.len > 0 {                      // ADR 0019: not implemented
         let d = queue.priorities[0]
         match queue.pop() {
             .none => return,
@@ -137,8 +136,34 @@ Loans; default type parameters; index-only places; `for x in c`. Popping owning 
 
 1. Smallest first, against the Rust and C++ habit. Recommended.
 2. `Reverse<T>` as the only way to get largest first. Recommended.
-3. Index-only `priorities` and `values`, unlike `Map`. Recommended until the layout is measured.
+3. Index-only `priorities` and `values`, unlike `Map`. Recommended: it leaves the layout free to change.
 
-## To measure
+## Benchmarks
 
-Arity 2, 4 and 8 against `BinaryHeap` and `std::priority_queue`; separate arrays against pairs, the main layout risk; sift-down strategies; `append` against repeated `push`; and Dijkstra with stale entries against an indexed queue.
+Source and raw rows are in [bench/priority-queue](../../bench/priority-queue/). **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
+
+### Layout
+
+Nanoseconds per operation, push one and pop one at a steady size, 8-byte values:
+
+| Entries | Apart, 2 | Apart, 4 | Apart, 8 | Pairs, 4 | Rust `BinaryHeap` |
+|---:|---:|---:|---:|---:|---:|
+| 4,096 | 24.6 | 18.6 | 19.4 | 20.7 | 31.0 |
+| 262,144 | 91.7 | 56.3 | 48.1 | 55.5 | 105.8 |
+| 2,097,152 | 340.1 | 217.7 | 215.6 | 203.3 | 380.2 |
+
+Over all 16 layout rows (two operations, four sizes, two value sizes), the geometric mean is 48.5 for 4 children apart, 53.5 for 4 children in pairs, 46.0 for 8 apart, 69.2 for 2 apart and 88.0 for `BinaryHeap`. Arity 4 and 8 are 5% apart, which is inside the noise.
+
+### Handles
+
+The rule was fixed before timing: add handles only if, over 18 cancel-heavy workloads, they are at least 1.5 times faster or peak at no more than 0.6 times the memory, against both plain lazy deletion (mark, skip when popped) and lazy deletion that also purges with `remove_at`.
+
+| Handles against | Speed | Peak memory | Memory without allocation rounding | Verdict |
+|---|---:|---:|---:|---|
+| Lazy deletion | 1.49 times | 0.92 times | 0.59 times | Fail |
+| Lazy with purge | 0.96 times | 1.16 times | 0.88 times | Fail |
+
+**So there are no handles.** The first row is close on both counts, and allocation rounding decides its memory half: every size is a power of two, where one entry more doubles a block. The third column is an estimate that averages this out, not a measurement, and would pass by 0.01. Against purge, handles fail by any measure.
+
+- **Purge is worth documenting.** With 90% cancelled early and 262,144 entries, 8-byte values: 271 ns per operation for plain lazy deletion, 49 with purge and 68 with handles. Peak memory was 51, 26 and 24 MB.
+- **Dijkstra was not part of the rule.** From 4,096 nodes handles were 2 to 3 times faster where many distances improve, and slower (up to 1.6 times) on sparse graphs of 262,144 nodes or more.

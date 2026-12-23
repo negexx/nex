@@ -10,6 +10,8 @@ The [language overview](../Nex.md), [reference](language/reference.md) and [arch
 - **Slice 4 refactor.** Merged in PR #18 with the adaptive source loader ([ADR 0016](decisions/0016-adaptive-source-loading.md)). Its measurements are in the [results](reviews/slice-4-refactor-results.md).
 - **Start slice 8.** It checks ownership, moves, borrows and returned origins on the slice 7 graphs, in critical mode. The known gaps of slice 6 (the per-type result condition, the instance listing of impl methods and the dead open-length code) stay recorded in [ADR 0014](decisions/0014-generics.md). Keep the 19 original type, result and constant failures as a regression set.
 
+- **Owner decisions.** The [23 decisions of 23 December 2026](reviews/feature-audit.md#owner-decisions) are recorded in [ADR 0019](decisions/0019-feature-audit-rulings.md) (proposed) and await reference changes and checker work. None is implemented, and they are not yet assigned to slices.
+
 A throwaway probe on 12 December 2026 built and ran a checked addition through LLVM 23.1.7's C++ API (see the [verified toolchain](architecture.md#verified-local-toolchain)). Slice 10 reproduces it inside the repository.
 
 The first end-to-end milestone is slice 11. A C application calls a checked Nex decoder. A separate rejected program explains why a live view prevents mutation. Measure copying and allocations independently.
@@ -74,7 +76,7 @@ The [35 individual gaps](backlog.md#migration-gap-register) share tests. The ten
 
 The [C# and C++ catalogue](language/features.md) tracks options, alternatives and cost checks. Keep experimental targets separate from required correctness tests.
 
-- **1–5.** Specify the call syntax, file modules, test blocks, default read access, contextual inference, constant bindings, typed errors and explicit discard. Keep source locations.
+- **1–5.** Specify the call syntax, file modules, test blocks, default read access with `edit` marked at call sites, contextual inference, constant bindings, typed errors and explicit discard. Keep source locations.
 - **6–11.** Check interface constraints and implicit transfers, preserve evaluation order, construct fresh results into destination storage, and test the hosted error adapter alongside the C demonstration.
 - **12–15.** Validate resource helpers, bounded containers, allocator failures, borrowed UTF-8, numeric conversion, compile-time evaluation, standalone files and expectation diagnostics. Benchmark direct construction, borrowed views and the cost of checks.
 - **16 and beyond.** Evaluate closures and lazy pipelines, borrowed dynamic calls, enhanced allocator lifetimes, SIMD, reflection, contracts and concurrency independently. Keep the compiler baseline at C++23.

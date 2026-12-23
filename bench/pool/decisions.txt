@@ -1,0 +1,253 @@
+
+Q1 layout: apart_simd vs beside
+  iter               target ratio 0.430, worst cell 2.07, 38 cells, 10 noisy  gain
+  mem_live           target ratio 0.893, worst cell 1.00, 171 cells, 0 noisy  gain
+  get                guard  ratio 0.923, worst cell 1.61, 11 cells, 5 noisy  TOO NOISY
+  chase              guard  ratio 0.924, worst cell 1.07, 10 cells, 2 noisy  gain
+  churn              guard  ratio 1.016, worst cell 1.23, 13 cells, 3 noisy
+  fill               guard  ratio 1.091, worst cell 1.52, 7 cells, 7 noisy  TOO NOISY
+  => NO DECISION (score 0.845)
+
+Q1 layout: group_simd vs beside
+  iter               target ratio 0.576, worst cell 3.40, 43 cells, 5 noisy  gain
+  mem_live           target ratio 0.911, worst cell 1.00, 207 cells, 0 noisy
+  get                guard  ratio 1.327, worst cell 1.60, 11 cells, 5 noisy  TOO NOISY
+  chase              guard  ratio 1.252, worst cell 1.63, 10 cells, 2 noisy  LOSS
+  churn              guard  ratio 1.266, worst cell 1.49, 14 cells, 2 noisy  LOSS
+  fill               guard  ratio 1.017, worst cell 1.32, 7 cells, 7 noisy  TOO NOISY
+  => NO DECISION (score 1.019)
+
+Q2 holes: beside_bitmap vs beside
+  iter               target ratio 0.327, worst cell 2.05, 43 cells, 5 noisy  gain
+  iter_ids           guard  ratio 0.894, worst cell 3.63, 10 cells, 2 noisy  gain
+  churn              guard  ratio 1.145, worst cell 1.37, 14 cells, 2 noisy  LOSS
+  fill               guard  ratio 1.162, worst cell 1.65, 8 cells, 6 noisy  TOO NOISY
+  => NO DECISION (score 0.790)
+
+Q2 holes: apart_bitmap vs apart
+  iter               target ratio 0.350, worst cell 1.88, 40 cells, 8 noisy  gain
+  iter_ids           guard  ratio 0.727, worst cell 4.14, 10 cells, 2 noisy  gain
+  => does not pass (score 0.504)
+
+Q2 holes: apart_simd vs apart
+  iter               target ratio 0.520, worst cell 2.25, 37 cells, 11 noisy  gain
+  iter_ids           guard  ratio 1.267, worst cell 8.29, 10 cells, 2 noisy  LOSS
+  => does not pass (score 0.812)
+
+Q2 holes: apart_bitmap vs apart_simd
+  iter               target ratio 0.659, worst cell 1.04, 37 cells, 11 noisy  gain
+  iter_ids           guard  ratio 0.553, worst cell 0.93, 12 cells, 0 noisy  gain
+  churn              guard  ratio 1.124, worst cell 1.31, 13 cells, 3 noisy  LOSS
+  fill               guard  ratio 1.247, worst cell 2.18, 9 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score 0.845)
+
+Q3 chunks: beside_chunk256 vs beside
+  mem_peak           target ratio 1.172, worst cell 16.08, 57 cells, 0 noisy
+  slowest_insert     target ratio 0.014, worst cell 0.01, 1 cells, 0 noisy  gain
+  get                guard  ratio 1.320, worst cell 1.53, 10 cells, 6 noisy  TOO NOISY
+  chase              guard  ratio 1.365, worst cell 1.79, 10 cells, 2 noisy  LOSS
+  iter               guard  ratio 1.142, worst cell 2.08, 40 cells, 8 noisy  LOSS
+  churn              guard  ratio 1.535, worst cell 1.83, 11 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score 0.614)
+
+Q3 chunks: beside_chunk4k vs beside
+  mem_peak           target ratio 3.144, worst cell 256.08, 57 cells, 0 noisy
+  slowest_insert     target ratio NaN, worst cell 0.00, 0 cells, 1 noisy  TOO NOISY
+  get                guard  ratio 1.278, worst cell 1.45, 13 cells, 3 noisy  LOSS
+  chase              guard  ratio 1.312, worst cell 1.79, 10 cells, 2 noisy  LOSS
+  iter               guard  ratio 1.152, worst cell 2.97, 41 cells, 7 noisy  LOSS
+  churn              guard  ratio 1.552, worst cell 1.81, 11 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score NaN)
+
+Q3 chunks: beside_double vs beside
+  mem_peak           target ratio 0.792, worst cell 1.58, 57 cells, 0 noisy  gain
+  slowest_insert     target ratio NaN, worst cell 0.00, 0 cells, 1 noisy  TOO NOISY
+  get                guard  ratio 1.789, worst cell 2.01, 11 cells, 5 noisy  TOO NOISY
+  chase              guard  ratio 1.461, worst cell 2.14, 10 cells, 2 noisy  LOSS
+  iter               guard  ratio 1.065, worst cell 1.31, 43 cells, 5 noisy  LOSS
+  churn              guard  ratio 1.636, worst cell 2.16, 10 cells, 6 noisy  TOO NOISY
+  => NO DECISION (score NaN)
+
+Q3 chunks: apart_double_simd vs apart_simd
+  mem_peak           target ratio 0.876, worst cell 1.60, 57 cells, 0 noisy  gain
+  get                guard  ratio 2.073, worst cell 2.39, 12 cells, 4 noisy  LOSS
+  chase              guard  ratio 1.664, worst cell 2.69, 11 cells, 1 noisy  LOSS
+  iter               guard  ratio 1.171, worst cell 2.14, 35 cells, 13 noisy  TOO NOISY
+  churn              guard  ratio 1.675, worst cell 2.07, 11 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score 1.427)
+
+Q3 chunks: group_double_simd vs group_simd
+  mem_peak           target ratio 0.777, worst cell 1.17, 57 cells, 0 noisy  gain
+  get                guard  ratio 1.701, worst cell 2.00, 11 cells, 5 noisy  TOO NOISY
+  chase              guard  ratio 1.210, worst cell 1.57, 11 cells, 1 noisy  LOSS
+  iter               guard  ratio 1.108, worst cell 2.10, 42 cells, 6 noisy  LOSS
+  churn              guard  ratio 1.458, worst cell 1.77, 10 cells, 6 noisy  TOO NOISY
+  => NO DECISION (score 1.209)
+
+Q4 reuse: beside_lowest vs beside
+  aged_iter          target ratio 0.746, worst cell 1.06, 2 cells, 2 noisy  TOO NOISY
+  aged_get           target ratio 0.703, worst cell 0.87, 3 cells, 1 noisy  gain
+  churn              guard  ratio 3.820, worst cell 6.54, 12 cells, 4 noisy  LOSS
+  get                guard  ratio 0.991, worst cell 1.05, 12 cells, 4 noisy
+  => NO DECISION (score 1.187)
+
+Q4 reuse: apart_lowest_simd vs apart_simd
+  aged_iter          target ratio 0.423, worst cell 0.46, 2 cells, 2 noisy  TOO NOISY
+  aged_get           target ratio 0.596, worst cell 0.61, 2 cells, 2 noisy  TOO NOISY
+  churn              guard  ratio 3.732, worst cell 5.50, 12 cells, 4 noisy  LOSS
+  get                guard  ratio 0.997, worst cell 1.04, 11 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score 0.984)
+
+Q5 4-byte IDs (optional type at most): beside_id4 vs beside
+  node_chase         target ratio 1.074, worst cell 1.19, 3 cells, 1 noisy
+  node_iter          target ratio NaN, worst cell 0.00, 0 cells, 4 noisy  TOO NOISY
+  => NO DECISION (score NaN)
+
+Q5 4-byte IDs (optional type at most): group_id4_simd vs group_simd
+  node_chase         target ratio 0.811, worst cell 0.94, 3 cells, 1 noisy  gain
+  node_iter          target ratio 0.704, worst cell 0.72, 2 cells, 2 noisy  TOO NOISY
+  => NO DECISION (score 0.756)
+
+Q6 dense: dense vs beside
+  iter               target ratio 0.145, worst cell 0.90, 38 cells, 10 noisy  gain
+  get                guard  ratio 1.276, worst cell 1.87, 10 cells, 6 noisy  TOO NOISY
+  chase              guard  ratio 1.528, worst cell 1.83, 10 cells, 2 noisy  LOSS
+  => NO DECISION (score 0.656)
+  break-even, iterated entries per random access (elem/n/holes of the iteration):
+    16/1024/0        0.6
+    16/1024/50       0.0
+    16/1024/95       0.0
+    16/2097152/0     12.6
+    16/2097152/50    1.2
+    16/2097152/95    0.3
+    16/32768/0       3.4
+    16/32768/50      0.1
+    16/32768/95      0.1
+    16/8/0           1.5
+    16/8/50          0.0
+    16/8/95          0.0
+    256/1024/0       0.3
+    256/1024/50      0.0
+    256/1024/95      0.0
+    256/2097152/0    2.1
+    256/2097152/50   0.4
+    256/2097152/95   0.0
+    256/32768/0      5.9
+    256/32768/50     0.1
+    256/32768/95     0.0
+    256/8/0          0.2
+    256/8/50         0.0
+    256/8/95         0.0
+    4/1024/0         0.4
+    4/1024/50        0.0
+    4/1024/95        0.0
+    4/2097152/0      22.4
+    4/2097152/50     1.0
+    4/2097152/95     0.6
+    4/32768/0        2.0
+    4/32768/50       0.1
+    4/32768/95       0.1
+    4/8/0            0.3
+    4/8/50           0.0
+    4/8/95           0.0
+    64/1024/0        0.0
+    64/1024/50       0.0
+    64/1024/95       0.0
+    64/2097152/0     8.4
+    64/2097152/50    0.3
+    64/2097152/95    0.0
+    64/32768/0       4.3
+    64/32768/50      0.1
+    64/32768/95      0.0
+    64/8/0           0.6
+    64/8/50          0.0
+    64/8/95          0.0
+
+Q7 match once
+  beside         rmw_once_opaque / rmw_repeat_opaque: 0.683, worst 0.72, 4 cells, 2 noisy
+  beside         rmw_once / rmw_repeat: 0.614, worst 0.83, 4 cells, 2 noisy
+  beside         rmw_once / rmw_unchecked: 1.403, worst 1.45, 5 cells, 1 noisy
+  apart_simd     rmw_once_opaque / rmw_repeat_opaque: 0.639, worst 0.68, 5 cells, 1 noisy
+  apart_simd     rmw_once / rmw_repeat: 0.518, worst 0.67, 5 cells, 1 noisy
+  apart_simd     rmw_once / rmw_unchecked: 1.591, worst 1.70, 5 cells, 1 noisy
+  group_simd     rmw_once_opaque / rmw_repeat_opaque: 0.663, worst 0.74, 5 cells, 1 noisy
+  group_simd     rmw_once / rmw_repeat: 0.497, worst 0.63, 4 cells, 2 noisy
+  group_simd     rmw_once / rmw_unchecked: 1.384, worst 1.44, 4 cells, 2 noisy
+  dense          rmw_once_opaque / rmw_repeat_opaque: 0.515, worst 0.56, 3 cells, 3 noisy
+  dense          rmw_once / rmw_repeat: 0.499, worst 0.54, 3 cells, 3 noisy
+  dense          rmw_once / rmw_unchecked: 1.220, worst 1.25, 3 cells, 3 noisy
+  slotmap_like   rmw_once_opaque / rmw_repeat_opaque: 0.695, worst 0.78, 4 cells, 2 noisy
+  slotmap_like   rmw_once / rmw_repeat: 0.593, worst 0.72, 5 cells, 1 noisy
+  slotmap_like   rmw_once / rmw_unchecked: 1.479, worst 1.83, 5 cells, 1 noisy
+
+Baseline (any LOSS blocks approval): beside vs slotmap_like
+  get                guard  ratio 1.021, worst cell 1.11, 13 cells, 3 noisy
+  chase              guard  ratio 1.032, worst cell 1.07, 9 cells, 3 noisy
+  iter               guard  ratio 1.024, worst cell 1.25, 44 cells, 4 noisy
+  churn              guard  ratio 1.088, worst cell 1.41, 14 cells, 2 noisy  LOSS
+  fill               guard  ratio 0.582, worst cell 1.88, 9 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score 0.927)
+
+Baseline (any LOSS blocks approval): beside_bitmap vs slotmap_like
+  get                no data
+  chase              no data
+  iter               guard  ratio 0.325, worst cell 2.15, 44 cells, 4 noisy  gain
+  churn              guard  ratio 1.246, worst cell 1.51, 14 cells, 2 noisy  LOSS
+  fill               guard  ratio 0.781, worst cell 2.37, 8 cells, 6 noisy  TOO NOISY
+  => NO DECISION (score 0.681)
+
+Baseline (any LOSS blocks approval): apart_simd vs slotmap_like
+  get                guard  ratio 0.924, worst cell 1.63, 12 cells, 4 noisy  gain
+  chase              guard  ratio 0.942, worst cell 1.07, 9 cells, 3 noisy  gain
+  iter               guard  ratio 0.441, worst cell 2.20, 38 cells, 10 noisy  gain
+  churn              guard  ratio 1.083, worst cell 1.60, 13 cells, 3 noisy  LOSS
+  fill               guard  ratio 0.719, worst cell 2.45, 7 cells, 7 noisy  TOO NOISY
+  => NO DECISION (score 0.785)
+
+Baseline (any LOSS blocks approval): group_simd vs slotmap_like
+  get                guard  ratio 1.322, worst cell 1.62, 12 cells, 4 noisy  LOSS
+  chase              guard  ratio 1.312, worst cell 1.74, 9 cells, 3 noisy  LOSS
+  iter               guard  ratio 0.590, worst cell 3.50, 43 cells, 5 noisy  gain
+  churn              guard  ratio 1.377, worst cell 1.60, 14 cells, 2 noisy  LOSS
+  fill               guard  ratio 0.485, worst cell 0.83, 8 cells, 6 noisy  TOO NOISY
+  => NO DECISION (score 0.926)
+
+Baseline (any LOSS blocks approval): beside_double vs slotmap_like
+  get                guard  ratio 1.800, worst cell 2.17, 12 cells, 4 noisy  LOSS
+  chase              guard  ratio 1.503, worst cell 2.23, 10 cells, 2 noisy  LOSS
+  iter               guard  ratio 1.089, worst cell 1.33, 44 cells, 4 noisy  LOSS
+  churn              guard  ratio 1.775, worst cell 2.37, 10 cells, 6 noisy  TOO NOISY
+  fill               guard  ratio 0.410, worst cell 0.84, 8 cells, 6 noisy  TOO NOISY
+  => NO DECISION (score 1.165)
+
+Baseline (any LOSS blocks approval): apart_double_simd vs slotmap_like
+  get                guard  ratio 1.932, worst cell 2.63, 14 cells, 2 noisy  LOSS
+  chase              guard  ratio 1.607, worst cell 2.35, 10 cells, 2 noisy  LOSS
+  iter               guard  ratio 0.537, worst cell 3.07, 41 cells, 7 noisy  gain
+  churn              guard  ratio 1.821, worst cell 2.58, 12 cells, 4 noisy  LOSS
+  fill               guard  ratio 0.439, worst cell 0.78, 7 cells, 7 noisy  TOO NOISY
+  => NO DECISION (score 1.059)
+
+Baseline (any LOSS blocks approval): group_double_simd vs slotmap_like
+  get                guard  ratio 2.252, worst cell 2.95, 13 cells, 3 noisy  LOSS
+  chase              guard  ratio 1.570, worst cell 2.33, 10 cells, 2 noisy  LOSS
+  iter               guard  ratio 0.665, worst cell 3.91, 44 cells, 4 noisy  gain
+  churn              guard  ratio 2.135, worst cell 2.62, 10 cells, 6 noisy  TOO NOISY
+  fill               guard  ratio 0.413, worst cell 0.98, 10 cells, 4 noisy  TOO NOISY
+  => NO DECISION (score 1.157)
+
+Baseline (any LOSS blocks approval): beside_lowest vs slotmap_like
+  get                guard  ratio 1.014, worst cell 1.10, 13 cells, 3 noisy
+  chase              guard  ratio 1.016, worst cell 1.12, 10 cells, 2 noisy
+  iter               guard  ratio 1.015, worst cell 1.20, 44 cells, 4 noisy
+  churn              guard  ratio 4.198, worst cell 7.08, 12 cells, 4 noisy  LOSS
+  fill               guard  ratio 0.552, worst cell 0.68, 6 cells, 8 noisy  TOO NOISY
+  => NO DECISION (score 1.194)
+
+Baseline (any LOSS blocks approval): apart_lowest_simd vs slotmap_like
+  get                guard  ratio 0.938, worst cell 1.60, 13 cells, 3 noisy  gain
+  chase              guard  ratio 0.952, worst cell 1.08, 10 cells, 2 noisy
+  iter               guard  ratio 0.418, worst cell 2.39, 40 cells, 8 noisy  gain
+  churn              guard  ratio 3.949, worst cell 7.21, 13 cells, 3 noisy  LOSS
+  fill               guard  ratio 0.601, worst cell 1.12, 9 cells, 5 noisy  TOO NOISY
+  => NO DECISION (score 0.976)
