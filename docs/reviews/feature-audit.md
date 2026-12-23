@@ -1,0 +1,148 @@
+# Feature audit
+
+23 December 2026. Every feature of the catalogue and reference, judged against thirteen questions. **Verdicts are recommendations; nothing here changes an accepted decision.**
+
+## The questions
+
+1. What real program is awkward or impossible without it?
+2. Is it needed daily or rarely?
+3. Can a library or an existing feature do it?
+4. Can you still see who owns the data, what can change and what work a call does?
+5. Does it create a second way to do something?
+6. Can a newcomer read it?
+7. Are mistakes caught at compile time?
+8. What does it add to the borrowing rules?
+9. What does it do to speed, memory, code size and compile time? Measured, not assumed.
+10. How does it interact with other features?
+11. Are its error messages understandable?
+12. Can it be added later without breaking code? If so, wait.
+13. If it is wrong, can it be removed?
+
+**Limits.** No code is generated yet, so question 9 is unmeasured for every language feature. "Keep" means no problem was found, not that it is proven. Four reviewers read the documents and checker source. Spot checks: `&` and `while` are syntax errors in a 19 December build of `nex check`; narrowing and `let x = 5` are rejected by the reference's own text (reference.md:2363, 2377). Other claims are unverified.
+
+## Decide first: cheap now, breaking later
+
+| Item | Problem | Proposal | Questions |
+|---|---|---|---|
+| Changes invisible at the call | `scan(packet, report)` does not show what changes | `scan(packet, edit report)`; run the planned reader study first | 4, 12 |
+| Bare fields in methods | Adding a field can silently change what a name means, and writes look local | Require `self.` (reverses ADR 0003) | 4, 10 |
+| `while`, `break`, `continue` | "Until empty" cannot be written; the words are not reserved | Add them, and reserve now | 1, 12 |
+| `match` typos | `missing =>` instead of `.missing` catches everything and compiles | Reject unreachable arms and bindings named like a case | 7, 12 |
+| `catch` precedence | `n + load() catch 0` reads as `(n + load()) catch 0`, always a type error | Bind `catch` tighter | 6, 11 |
+| Two failure signatures | `-> Result<T, E>` and `throws(E)` mean the same but change which bodies are legal | Keep `throws` in signatures | 5 |
+| Field defaults | A default may call a function: a hidden call | Constants only | 4 |
+| Constant failures | `let x: u8 = 200 + 100` compiles and then traps | Reject | 7, 12 |
+| Origin inference | A private field can make another package's signature fail | Infer from fewer types; require `from` otherwise | 12 |
+| Package visibility | No package-only fields or methods | Decide before packages ship | 4, 12 |
+| `^n` indexing | Repeats `len - n` and adds grammar | Cut | 5 |
+
+## Owner decisions
+
+Decided on 23 December 2026. Each still needs an ADR, a reference change and checker work.
+
+1. **`edit` is required at the call site** for an argument the callee can change. Nothing is written for reading, for a method receiver or for `take`.
+2. **Fields stay bare in methods, and a clash is an error.** A name that could be both a field and something outside the method is rejected, with `self.name` or a rename as the fix.
+3. **One loop keyword.** `for i in 0..n`, `for x in items`, `for condition { }` and `for { }`, with `break` and `continue`. There is no `while` or `loop`. Only `break` and `continue` need reserving. Still to check against the grammar; labelled `break` and `break` with a value are left out.
+4. **Only `_` catches everything in `match`.** A bare name as an arm is an error, an arm that can never run is an error, and a binding inside a case may not be spelled like one of that payload's cases.
+5. **Only `throws` declares a failing function.** `-> Result<T, E>` in a signature is an error. `Result` stays as a type for bindings, fields and generics.
+6. **`catch` next to an operator needs parentheses.** `base + load() catch 0` is an error; write `base + (load() catch 0)`. This amends ADR 0007.
+7. **Field defaults are constants.** A default cannot call a function, so building a struct does no hidden work.
+8. **Certain failures are compile errors.** Where literals and constants alone show that an operation must overflow, divide by zero or index out of bounds, it is rejected, in `let` as in `const`. For this check only, a `let` initialized by a constant expression counts as that value; it does not become a `const`. `var`, parameters and function results never count.
+9. **A borrowed result is inferred only from parameters that visibly hold data:** views, arrays, `Buffer`, `String` and the receiver. Borrowing from any other struct parameter needs `from`. This tightens ADR 0006, so a private field cannot change a signature's meaning.
+10. **Package-level visibility waits.** Fields and methods stay private to a file or `pub`. Adding a package level later breaks nothing, so it waits for a program that needs it. Functions and types already have this level through `lib.nex`, which the table above overlooked.
+11. **`^n` indexing stays.** A later binary exclusive-or `^` would not clash with the prefix form.
+
+Where these differ from the tables and verdict lists here, the decisions win.
+
+## Missing, and blocking real programs
+
+| Gap | Effect |
+|---|---|
+| Owned payloads cannot be taken out of an enum or `Option` | `pop`, recursive `Box` trees and owned state are write-only |
+| No taking a struct apart | An owned field can never be moved out |
+| No narrowing or float conversions | An encoder cannot write a length byte |
+| No bit operations | No flags, hashes or packed headers |
+| No `Self` in interfaces | `compare(other)` cannot be declared, so user types cannot be sorted |
+| No `@derive(Copy)` | Every struct moves, including a one-number ID |
+| No cleanup hook | A C handle or socket cannot be wrapped safely |
+| No raw pointers or `unsafe` syntax | The first goal, a decoder callable from C, cannot be written |
+| Two fields in one call conflict | `append(out, scratch)` inside a method is rejected |
+| A `ViewMut` cannot be read as a `View` | A filled output cannot be passed to a reader |
+| No borrow of one element | Repeated `items[i].x` |
+| No repeat array literal | A 4,096-byte scratch array must be written out |
+
+## Specification holes
+
+- Signed `minimum / -1` and `%` are unspecified.
+- Float division by zero is unclear.
+- `@export(C)` is accepted on a function with no C signature, such as one taking a `View`. Placement and arguments of attributes are unspecified.
+- A generic call can be rejected because of the callee's body, so editing a body can break callers.
+- The catalogue's `Closable` example consumes a field, which the rules reject.
+- A user interface named `Copy` silently replaces the built-in one.
+- `print` and `Buffer` are in the prelude, but `core` promises no heap or system.
+- NX0305 advises a manifest alias that the manifest cannot express.
+- The catalogue calls raw strings and assertion messages Core; the grammar has neither.
+- `README`-level text still says there is no working compiler.
+
+## Corrections to recent proposals
+
+- `show` in the text design must be a declared interface; matching by method name contradicts how conformance works.
+- Closure syntax in Nex is `x => ...`, not `|x|`.
+- `while` affects the Deque, PriorityQueue and text designs.
+- `PriorityQueue<…, A = Heap>` and the others need default type parameters, which the grammar lacks.
+
+## Verdict for every feature
+
+### Modules, packages, tools
+
+**Keep:** file as module; imports, lists and `as`; no wildcards or argument-dependent lookup; `pub import`; import cycles rejected (risky); ambiguous-root error; no import-time code; libraries without `main`; three `main` forms; `nex.toml` subset and `name`; standalone files; no dependency build scripts; `core`, `alloc`, `std`; borrowed and owned paths; `check`, `--json`, `--emit`; `build`, `run`, `test`, `new`; `--timings`, `--emit=ir/asm`; debug and release with equal meaning; `throws` as contract; `assert`; `comptime assert`; unsafe-site report; automatic vectorization.
+
+**Change:** file-private visibility (no package level); signatures naming unimportable types; `lib.nex` required for imported packages; linked directories skipped silently; `tests/` and `benches/` folders have no import rule; hosted prelude against `core`; freestanding selector and trap hook; ambient `File.open` against passed-in I/O; `unsafe` earlier, one block form; `@export(C)`, `@repr(C)`; importing C functions needs a declaration; `@no_trap` needs a fixed proof list; `fmt` and `lsp` earlier; adoption test 3 depends on lazy pipelines.
+
+**Cut:** manifest `source` key; `src/` without a manifest; join in a destructor; `with_lock`; barriers, latches and semaphores from `std`; region isolation; sender/receiver; actors and green threads; hazard pointers and RCU; `NativeVec`; `@requires`/`@ensures` as a language form; splicing; `nex size` as a command.
+
+**Defer:** manifest aliases; lock file; registry; scoped workers; stop tokens; mutex, reader/writer lock; thread-local storage; atomics; async and executors; parallel algorithms; C system-header import; callbacks, variadics, unwinding, C++ classes; `offsetof`; zero-sized types; inline assembly; fixed-lane SIMD; reflection; `comptime for`; `explain`, `bench`, `doc`, `add`, `update`; size mode, LTO, PGO.
+
+Owned worker transfer with a mandatory join, and the transferability check, are kept but not for now.
+
+### Calls, types, control flow, errors
+
+**Keep:** comments; newline statements; commas or newlines; naming; `let`, `var`, `const`; local inference; written parameter and result types; nested shadowing only; `_ =`; `bool` without truthiness; fixed-width integers; `f32`, `f64`; `void`; widening; integer and float literals; string literals; type aliases; nominal structs; no by-value recursion; field literals; staged builders; enums with payloads; `.case`; default `read`; `static fn`; no overloading; left-to-right evaluation; direct initialization; overflow traps; comparisons; boolean operators; compound assignment; checked indexing; assignment as statement; blocks; `if` without a value; `for` over ranges; `return`; exhaustive `match`; nested patterns; `Option`; `Result`; `throw`; `?` on `Result` (risky); `catch |err|`; must-handle; `edit` and `take` in signatures (risky until loans exist).
+
+**Change:** `let x = 5` rejected; conversions; wrapping and checked operations are undefined; constant failures; `==` on plain enums; bit operators; call-site `edit`; bare fields; field defaults; loops; bare-name catch-all; unreachable arms; owned payload binding; literal patterns, so `match` can give conditional values; `catch` precedence; `@derive(Copy)`.
+
+**Cut:** written `read`; `init` and named arguments; `struct Point(x: f32)`; `=>` function bodies; computed properties; custom operators, implicit conversions, conditional assignment; `-> Result` in signatures.
+
+**Defer:** assert messages; unused warnings; raw strings; character literals and suffixes; default parameters; `for item in items`; or-patterns and guards; `if let` and destructuring patterns; tuples; `?` on `Option`; `map_error`.
+
+### Ownership, borrowing, memory, collections
+
+**Keep:** single owner and cleanup; `read` default; `take`; receiver modes; mutable-place rule; implicit moves; move states; `Copy` rules; arrays never `Copy`; cleanup order and conditional cleanup; `take` consumed on failure; call and nested-call exclusivity; last-use borrow end; `View`, `ViewMut`, `str`; owner-to-view conversion; half-open slices; spreads; `from`; errors hold no views; static literals; origins through `Option` and `Result`; views as variadics; `Buffer`; borrowed map lookup; `replace`; counting allocators; `repr`, `sizeof`, `alignof`, `@align`; narrow `unsafe`. **Risky:** `edit` parameters; temporaries living to the statement's end; no views as elements or type arguments, which also blocks token lists and iterators.
+
+**Change:** read-mode `ViewMut`; `try_clone` (documents disagree); partial moves; owned payloads; silent missing `close` (warn); a cleanup hook rather than `defer`; whole-owner conflicts; `ViewMut` to `View`; origin inference; named constant arrays as temporaries; destructuring; `Box` spelling and reading; one allocator design.
+
+**Cut:** written `read`; `take` of a view; `^n`; local-only view holders; `...values`; `Option` as iterator; `option.take()`.
+
+**Defer:** unused-value diagnostics; writable parts and `split_at_mut`; `from a, b`; `if let`; list patterns; `FixedBuffer<T, n>`; iterators; multidimensional views; `get_or_insert_with`; pools and segmented storage; `swap`; arenas; `Rc`, `Arc`, `Weak`; `offsetof`; zero-sized sharing.
+
+**Conflicts with this session's proposals:** `FixedBuffer`, `Pool`, iterators and writable parts are judged "defer" here because value generics or new borrow rules do not exist yet.
+
+### Generics, interfaces, closures, text, numbers, compile time
+
+**Keep:** generic functions, structs and enums; checking bodies once; multiple constraints; `Copy` constraint; view ban on type arguments (risky); monomorphization, instance listing and limit; declared conformance; modes and `throws` in signatures; static methods; conformance privacy; one implementation per pair; `str`, `String`, bytes; validation at the boundary; `parse`; `format_into`; owned `format`; fixed-width integers and literals; no implicit conversion; contextual literals; overflow traps; named overflow operations; bit casts, endian and rotates; total `compare`; `const`; `comptime assert`; aliases; wrapper types; layout queries; `@derive(Copy)`, derived `Ordered`; unknown attributes rejected; `assert`; `test` blocks and `expect`.
+
+**Change:** type inference depending on argument order; `Ordered` closed to users; `Result` conditions through `T` (reject them flatly); `struct S: I` limited to one; `impl` only for external types; add `Self`; capture lists for `edit` and `take` only; `f"..."` with a declared `Show`; narrowing and bit operations; unannotated literals; constant failures; enum equality; static initialization meaning `const` only; attribute rules; `Eq` and `Hash` against `Key`.
+
+**Cut:** shadowing `Copy`/`Ordered`; compile-time predicates; `impl` for one exact instance; resolving conflicting defaults; extension methods; argument-dependent lookup; argument `impl I`; initialized captures; default or generic lambdas; `overflowing_add`; `PartialOrder`; duration suffixes; calendar and timezone; `comptime fn`; splicing; `nameof`, `typeof`; boolean expectation forms.
+
+**Defer:** explicit type arguments; value generics; shared generic code; `where`; generic interfaces; associated types and constants; default methods; opaque `impl`; `dyn` and `Box<dyn>`; closures and their permissions; raw strings; `parse_prefix`; `Duration`, clocks; math helpers; assertion messages; compile-time calls and blocks; `comptime if`; reflection; `@must_use`, deprecation and inline attributes; `Debug`, `Default`, serialization derives; contracts; `expect.approx`; `SourceLocation`.
+
+## Suggested order
+
+1. The breaking decisions in the first table.
+2. Owned payloads and destructuring, finished together with loans.
+3. Conversions, bit operations, `while`.
+4. `Self`, then `@derive(Copy)` and `Ordered`.
+5. The `unsafe` and C boundary, before the decoder milestone.
+6. Closures, as a proposal of their own.
+7. Concurrency, after borrowing is finished.
