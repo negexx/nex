@@ -516,43 +516,21 @@ bool is_exact_target(const TypeTable& types, TypeRef target) {
 
 namespace {
 
-// A method of an impl for an exact type (S6): it is found by that type and its name, unless it
-// takes the name of another member of the type, which is NX0303 at its name. Of two impls the later
-// is the one. A pass that is not the last reports nothing: it can be made before the lengths that
-// some targets need are known, and the last one starts with none held.
-void declare_exact_method(Context& context, ModuleId module, TypeRef target, FnId fn,
-                          bool last_pass) {
-    const std::optional<names::Signature> signature = context.queries.function(module, fn);
-    if (!signature) {
-        // Names resolves every method of an impl for an exact type, so a method with no signature
-        // is one that names rejected as a duplicate, and it has said so (NX0303) already.
-        return;
-    }
-    const Span at = tree(context, module).span(tree(context, module).fn(fn).signature.name);
-    const std::string_view name = spelling(context, at);
-    const std::optional<SymbolId> owner = type_owner(context, target);
-    const bool taken = (owner && context.queries.member_of(*owner, name)) ||
-                       context.declared.exact_methods.contains({target, name});
-    if (!taken) {
-        context.declared.exact_methods.emplace(std::pair{target, name}, signature->symbol);
-    } else if (last_pass) {
-        report(context, module, kDuplicateName, at,
-               std::format("`{}` is already a member of `{}`", name,
-                           context.result.types.spell(target, context.resolution)));
-    }
-}
-
 void declare_impl(Context& context, ModuleId module, ImplId id, bool last_pass) {
     const SyntaxTree& syntax = tree(context, module);
     const ImplDecl& declaration = syntax.impl_decl(id);
     const TypeRef target = type_of_written(context, module, declaration.type, Placement::other);
-    const bool exact = is_exact_target(context.result.types, target);
+    // Only the last pass reports: an earlier one may not have the lengths that a target needs.
+    if (last_pass && is_exact_target(context.result.types, target)) {
+        report(context, module, kExactImpl, syntax.span(syntax.type(declaration.type).span),
+               std::format("`impl` cannot be for `{}`: a target has no type arguments and is no "
+                           "array",
+                           context.result.types.spell(target, context.resolution)),
+               Placement::signature);
+    }
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
             declare_function(context, module, method->fn, target, std::nullopt, method->receiver);
-            if (exact) {
-                declare_exact_method(context, module, target, method->fn, last_pass);
-            }
         }
     }
 }
@@ -1042,8 +1020,6 @@ void declare_types(Context& context) {
         }
         context.pending.clear();
     }
-    // The methods of the impls for exact types are held again, in the order of the declarations.
-    context.declared.exact_methods.clear();
     std::vector<Nominal> nominals;
     declare_all(nominals, true);
     // The cycles of containment are reported in diagnostic order.

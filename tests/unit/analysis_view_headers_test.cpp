@@ -137,8 +137,7 @@ TEST(AnalysisViewHeaders, TheFixOfAViewMutParameterIsOneThatIsAccepted) {
 TEST(AnalysisViewHeaders, NoEditIsOfferedForAWrappedViewMutParameter) {
     for (const std::string_view wrapped :
          {"fn f(w: Option<ViewMut<u8>>) {}", "fn f(edit w: Option<ViewMut<u8>>) {}",
-          "fn f(edit w: Result<ViewMut<u8>, bool>) {}",
-          "interface I { edit fn n() }\nimpl I for Option<ViewMut<u8>> {\n    edit fn n() {}\n}"}) {
+          "fn f(edit w: Result<ViewMut<u8>, bool>) {}"}) {
         const std::string message = said(wrapped);
         EXPECT_TRUE(message.contains("cannot be passed: use a `View`"))
             << wrapped << ": " << message;
@@ -228,41 +227,28 @@ TEST(AnalysisViewHeaders, AStructWithAViewFieldIsReportedAtTheFieldAlone) {
 }
 
 TEST(AnalysisViewHeaders, AnEditMethodOfAnImplHoldsNoView) {
-    for (const std::string_view target :
-         {"View<u8>", "str", "Option<View<u8>>", "Result<str, Flat>"}) {
-        const std::string read =
-            std::format("interface I {{ fn n() }}\nimpl I for {} {{\n    fn n() {{}}\n}}", target);
-        const std::string take = std::format(
-            "interface I {{ take fn n() }}\nimpl I for {} {{\n    take fn n() {{}}\n}}", target);
-        const std::string edit = std::format(
-            "interface I {{ edit fn n() }}\nimpl I for {} {{\n    edit fn n() {{}}\n}}", target);
-        expect_cases({{.text = read, .expected = {}},
-                      {.text = take, .expected = one("NX0208", 3)},
-                      {.text = edit, .expected = one("NX0208", 3)}});
-    }
-    // A receiver that is a ViewMut, or holds one, has the rules of a parameter.
-    for (const std::string_view target : {"ViewMut<u8>", "Option<ViewMut<u8>>"}) {
-        for (const std::string_view mode : {"", "take "}) {
-            const std::string text = std::format(
-                "interface I {{ {0}fn n() }}\nimpl I for {1} {{\n    {0}fn n() {{}}\n}}", mode,
-                target);
-            expect_cases({{.text = text, .expected = one("NX0208", 3)}});
-        }
-    }
+    // A receiver that is a str has the rules of a parameter: it is the one view that an impl has.
     expect_cases({
-        {.text = "interface I { fn n() }\nimpl I for View<ViewMut<u8>> {\n    fn n() {}\n}",
+        {.text = "interface I { fn n() }\nimpl I for str {\n    fn n() {}\n}", .expected = {}},
+        {.text = "interface I { static fn n() }\nimpl I for str {\n    static fn n() {}\n}",
          .expected = {}},
-        {.text = "interface I { static fn n() }\nimpl I for ViewMut<u8> {\n    static fn n() {}\n}",
-         .expected = {}},
-        {.text = "interface I { take fn n() }\nimpl I for Buffer<u8> {\n    take fn n() {}\n}",
-         .expected = {}},
+        {.text = "interface I { take fn n() }\nimpl I for str {\n    take fn n() {}\n}",
+         .expected = one("NX0208", 3)},
+        {.text = "interface I { edit fn n() }\nimpl I for str {\n    edit fn n() {}\n}",
+         .expected = one("NX0208", 3)},
+        // A target that no impl has is what is wrong, once, and not each method of it.
+        {.text = "interface I { take fn n() }\nimpl I for View<u8> {\n    take fn n() {}\n}",
+         .expected = one("NX0606", 2)},
+        {.text =
+             "interface I { edit fn n() }\nimpl I for Result<str, Flat> {\n    edit fn n() {}\n}",
+         .expected = one("NX0606", 2)},
         {.text = "interface I { edit fn n() }\nimpl I for ViewMut<u8> {\n    edit fn n() {}\n}",
-         .expected = {}},
-        {.text = "interface I { edit fn n() }\nimpl I for Buffer<u8> {\n    edit fn n() {}\n}",
-         .expected = {}},
-        // The target is what is wrong, once, and not each method of it.
+         .expected = one("NX0606", 2)},
+        {.text = "interface I { take fn n() }\nimpl I for Option<ViewMut<u8>> {\n"
+                 "    take fn n() {}\n}",
+         .expected = one("NX0606", 2)},
         {.text = "interface I { edit fn n() }\nimpl I for [str; 2] {\n    edit fn n() {}\n}",
-         .expected = one("NX0208", 2)},
+         .expected = one("NX0606", 2)},
     });
 }
 
@@ -407,8 +393,8 @@ TEST(AnalysisViewHeaders, AReceiverIsAnOrigin) {
         {.text = "struct N {\n    n: u8\n    edit fn m() -> ViewMut<u8> { return x() }\n}\n"
                  "fn x(edit b: Buffer<u8>) -> ViewMut<u8> { return b }",
          .expected = one("NX0206", 3)},
-        {.text = "interface I { edit fn all() -> ViewMut<u8> }\nimpl I for Buffer<u8> {\n"
-                 "    edit fn all() -> ViewMut<u8> { return self }\n}",
+        {.text = "interface I { edit fn all() -> ViewMut<u8> }\nimpl I for String {\n"
+                 "    edit fn all() -> ViewMut<u8> { return self.all() }\n}",
          .expected = {}},
     });
 }

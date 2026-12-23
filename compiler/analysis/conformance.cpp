@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -161,14 +160,6 @@ struct Lookup {
 }
 
 [[nodiscard]] Lookup lookup(Context& context, TypeRef type, std::string_view name) {
-    if (const auto exact = context.declared.exact_methods.find({type, name});
-        exact != context.declared.exact_methods.end()) {
-        const auto types = fn_types(context, exact->second);
-        if (types) {
-            return {.method = user_method(context, exact->second, types->get()), .why = {}};
-        }
-        return {.method = std::nullopt, .why = "has no such method"};
-    }
     const std::optional<SymbolId> owner = type_owner(context, type);
     const std::optional<SymbolId> member =
         owner ? context.queries.member_of(*owner, name) : std::nullopt;
@@ -331,23 +322,14 @@ struct Lookup {
 
 // Notes one declaration. The declarations come in the order of the modules (sorted by path) and of
 // the source, and the later of two declarations of one interface for one type is the repeated one.
-// A declaration for all instances of a type repeats any earlier one for the type or for one of its
-// instances, and one for one instance repeats an earlier one for that instance or for all of them.
+// A cut impl (NX0606) stops the bodies, so what it repeats is never asked for.
 void note(Context& context, DeclaredConformance declaration) {
     Conformances& held = context.conformances;
     if (declaration.named && !declaration.built_in) {
-        const std::optional<SymbolId> owner = type_owner(context, declaration.type);
-        const auto at = static_cast<std::uint32_t>(held.declared.size());
         if (declaration.exact) {
-            declaration.repeated = held.exact.contains({*declaration.named, declaration.type}) ||
-                                   (owner && held.whole.contains({*declaration.named, *owner}));
-            held.exact.try_emplace({*declaration.named, declaration.type}, at);
-        } else if (owner) {
-            declaration.repeated = held.owners.contains({*declaration.named, *owner});
-            held.whole.try_emplace({*declaration.named, *owner}, at);
-        }
-        if (owner) {
-            held.owners.emplace(*declaration.named, *owner);
+            held.exact.emplace(*declaration.named, declaration.type);
+        } else if (const auto owner = type_owner(context, declaration.type)) {
+            declaration.repeated = !held.whole.emplace(*declaration.named, *owner).second;
         }
     }
     held.declared.push_back(declaration);
@@ -355,7 +337,7 @@ void note(Context& context, DeclaredConformance declaration) {
 
 // Notes the conformance that a path declares for a type.
 void declare_one(Context& context, ModuleId module, const Path& path, std::optional<TypeRef> type,
-                 bool exact, std::optional<ImplId> impl) {
+                 bool exact) {
     Span at{};
     const std::optional<SymbolId> named = named_by(context, module, path, at);
     if (!type) {
@@ -371,8 +353,7 @@ void declare_one(Context& context, ModuleId module, const Path& path, std::optio
                                       .built_in = built_in,
                                       .type = *type,
                                       .exact = exact,
-                                      .repeated = false,
-                                      .impl = impl});
+                                      .repeated = false});
 }
 
 // The conformance clause of a struct or an enum, which declares it for all the instances.
@@ -384,7 +365,7 @@ void declare_clause(Context& context, ModuleId module, SymbolKind kind, Id id,
     }
     const auto symbol = context.queries.declared(module, kind, id);
     declare_one(context, module, *conformance,
-                symbol ? declared_type(context, *symbol) : std::nullopt, false, std::nullopt);
+                symbol ? declared_type(context, *symbol) : std::nullopt, false);
 }
 
 // Finds the declarations of one module, in the order of the source.
@@ -403,7 +384,7 @@ void declare_in(Context& context, ModuleId module) {
             const TypeRef target =
                 type_of_written(context, module, declaration.type, Placement::other);
             declare_one(context, module, declaration.path, target,
-                        is_exact_target(context.result.types, target), *impl);
+                        is_exact_target(context.result.types, target));
         }
     }
 }
@@ -441,29 +422,6 @@ void build(Context& context) {
     return false;
 }
 
-// The methods that an impl writes, by name, for those it has rejected as a name that the type has
-// already (NX0303): the mistake is said, and what the impl then lacks is the same one.
-[[nodiscard]] std::map<std::string_view, SymbolId> written_methods(const Context& context,
-                                                                   const DeclaredConformance& d) {
-    std::map<std::string_view, SymbolId> found;
-    if (!d.impl) {
-        return found;
-    }
-    const SyntaxTree& syntax = tree(context, d.module);
-    for (const MemberId member : syntax.list(syntax.impl_decl(*d.impl).methods)) {
-        const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data);
-        const auto signature =
-            method != nullptr ? context.queries.function(d.module, method->fn) : std::nullopt;
-        if (signature) {
-            found.try_emplace(
-                spelling(context, tree(context, d.module)
-                                      .span(tree(context, d.module).fn(method->fn).signature.name)),
-                signature->symbol);
-        }
-    }
-    return found;
-}
-
 void check_one(Context& context, const DeclaredConformance& declaration) {
     if (!declaration.named || has_error(context, declaration.type)) {
         return;
@@ -471,21 +429,12 @@ void check_one(Context& context, const DeclaredConformance& declaration) {
     const SymbolId interface = *declaration.named;
     const std::string_view interface_name = names::symbol(context.resolution, interface).name;
     const std::string type = context.result.types.spell(declaration.type, context.resolution);
-    const std::map<std::string_view, SymbolId> written =
-        declaration.exact ? written_methods(context, declaration)
-                          : std::map<std::string_view, SymbolId>{};
     for (const SymbolId wanted_symbol : context.queries.interface_methods(interface)) {
         const std::optional<Method> wanted = wanted_method(context, wanted_symbol);
         if (!wanted) {
             continue;
         }
         const std::string_view name = names::symbol(context.resolution, wanted_symbol).name;
-        if (const auto own = written.find(name); own != written.end()) {
-            const auto held = context.declared.exact_methods.find({declaration.type, name});
-            if (held == context.declared.exact_methods.end() || held->second != own->second) {
-                continue;  // the impl names what the type has: NX0303 said so
-            }
-        }
         const Lookup found = lookup(context, declaration.type, name);
         std::optional<std::string> reason;
         if (!found.method) {

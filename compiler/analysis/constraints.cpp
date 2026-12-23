@@ -10,9 +10,11 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -384,12 +386,29 @@ void note_written(Context& context, names::ModuleId module, TypeId type, TypeRef
 }
 
 void check_pending_written(Context& context) {
+    // A cut target (NX0606) is all that is wrong with what it writes. Targets do not nest.
+    std::vector<std::pair<std::uint32_t, Span>> cut;
+    for (const Report& report : context.reports) {
+        if (report.code == kExactImpl) {
+            cut.emplace_back(report.module.index, report.at);
+        }
+    }
+    const auto key = [](const std::pair<std::uint32_t, Span>& target) {
+        return std::pair{target.first, target.second.begin};
+    };
+    std::ranges::sort(cut, {}, key);
     // Looking at a conformance may type a written type: it waits too, and is looked at in its turn.
     for (std::size_t next = 0; next < context.uses.pending.size(); ++next) {
         const PendingWritten waiting = context.uses.pending[next];
         const SyntaxTree& syntax = tree(context, waiting.module);
-        (void)check_use(context, waiting.module, syntax.span(syntax.type(waiting.type).span),
-                        waiting.use, false, waiting.placement);
+        const Span at = syntax.span(syntax.type(waiting.type).span);
+        const auto after =
+            std::ranges::upper_bound(cut, std::pair{waiting.module.index, at.begin}, {}, key);
+        if (after != cut.begin() && std::prev(after)->first == waiting.module.index &&
+            at.end <= std::prev(after)->second.end) {
+            continue;
+        }
+        (void)check_use(context, waiting.module, at, waiting.use, false, waiting.placement);
     }
     context.uses.pending.clear();
     context.uses.armed = true;

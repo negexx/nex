@@ -255,7 +255,7 @@ Importing or re-exporting an item creates another binding to the same declaratio
 - A module, for its functions, types, constants, aliases, interfaces and imports. An import and a declaration of the same name conflict, and so do two imports that bind the same name.
 - A block, for its `let`, `var` and `const` bindings. The outermost block of a function body also holds the function's parameters, so a body-level `let`, `var` or `const` that reuses a parameter's name is a conflict, reported at the later declaration, which is the binding. A nested block may shadow an outer name, a parameter included, and that is not a conflict.
 - One declaration, for the parameters of a function (two parameters with one name), the generic parameters of a function, a struct or an enum, and the bindings of one pattern.
-- One type, for its members: fields, enum cases, the methods of its body and the methods of every `impl` for it in the package, in one namespace. So a field and a method cannot share a name, and two files cannot both add `show` to one type. Across files the second is the later one by module path. An `impl` whose target has type arguments, such as `Box<u8>`, or is an array type, stays outside this namespace, because two instantiations may each have a `show`. The signatures of an interface form its own member namespace.
+- One type, for its members: fields, enum cases, the methods of its body and the methods of every `impl` for it in the package, in one namespace. So a field and a method cannot share a name, and two files cannot both add `show` to one type. Across files the second is the later one by module path. No `impl` has a target with type arguments or an array (NX0606, see [generic types](#generic-types)). The signatures of an interface form its own member namespace.
 
 Functions are not overloaded, so a second `parse` with other parameters is a duplicate. The same name in two modules is not.
 
@@ -1970,7 +1970,7 @@ fn elements(input: View<u8>) {
 - A `ViewMut<T>` without `edit` is rejected.
 - `edit` is rejected on a `View<T>`, a `str`, or an `Option` or `Result` of a view. An assignment through such a parameter, such as `slot = other[1..]`, would change which storage the caller's view reads, behind the caller's back.
 
-So an `Option` or `Result` of a `ViewMut` cannot be a parameter in any mode. `edit dst: ViewMut<T>` stays legal. The callee may write elements through it, and the parameter itself cannot be assigned (see [access modes and call sites](#access-modes-and-call-sites)). `v: View<ViewMut<u8>>`, a `ViewMut` result and `take` of an owner or of a bare `T` are unaffected. Pass a view for a `read` parameter, return a new view, or use a `ViewMut`.
+So an `Option` or `Result` of a `ViewMut` cannot be a parameter in any mode. `edit dst: ViewMut<T>` stays legal. The callee may write elements through it, and the parameter itself cannot be assigned (see [access modes and call sites](#access-modes-and-call-sites)). The only view that an `impl` can have as its target is `str` (NX0606). `v: View<ViewMut<u8>>`, a `ViewMut` result and `take` of an owner or of a bare `T` are unaffected. Pass a view for a `read` parameter, return a new view, or use a `ViewMut`.
 
 ```nex
 fn zero_first(edit dst: ViewMut<u8>) {
@@ -2290,7 +2290,7 @@ struct Config { id: u64 = next_id() }   // rejected
 - **Methods.** A method of a generic struct takes the receiver's arguments for the struct's parameters, and infers its own as a generic function does. A static method called through an alias takes them from the alias (`type Bytes = Box<u8>`, `Bytes.of(true)` is NX0401).
 - **Inference.** A struct literal, a case and a static call of a generic type infer the type's arguments as a generic call does, from the expected type or from the values, together with the method's own. `Box { v: 1 }` where `Box<u8>` is expected is a `Box<u8>`. The fields of a literal are inferred in the order written, not the order declared.
 - **A parameter that nothing fixes** is rejected (NX0405), once for each use, at the call, the literal or the case: `Pick.none` with no expected type, `Box { v: [] }`, and `first([])`. This holds even where the signature never mentions the parameter, as in a `static fn count() -> usize` of `Box<T>` called as `Box.count()`. The rest of the use is checked with that argument taken as an error, so nothing more is said of it. In this version the arguments are taken in the order written, so a later argument does not always fix what an earlier one leaves open: `boxes(Box { v: .some(x) }, Box { v: none_of() })` is rejected (NX0405), and the reverse order is accepted. This is a [known gap](../decisions/0014-generics.md#consequences).
-- **Impls for a type with arguments.** A method of `impl I for Box<u8>`, or for an array or built-in type such as `[u8; 3]` or `Buffer<u8>`, is found on that exact type only, and not on `Box<u16>`, on `Box<T>` inside a generic body, or on the bare name. Its name may not be that of another member of the type, a field, a case, a method of the body or of another `impl`, or a built-in member such as `len` (NX0303, reported at the method's name; the later of two is the one reported). A static method that only such an impl has is reached through a name that fixes the arguments, an alias: `Bytes.make()` is accepted and `Box.make()` is NX0301.
+- **No `impl` for a type with arguments** ([ADR 0022](../decisions/0022-view-cuts.md)). An `impl` whose target has type arguments, such as `Box<u8>`, `View<u8>` or `Option<u8>`, or is an array such as `[u8; 3]`, is rejected (NX0606, reported at the target), also through an alias. `impl I for File`, `str`, `String` and a plain struct or enum stay. A generic type declares an interface for all its instances with `struct Box<T>: I`. A rejected `impl` still counts when a constraint is checked, so one mistake is reported once.
 - **Lengths.** An array length or a `comptime assert` that reads a field of a generic struct is evaluated with the arguments in place, and a wrong length is NX0701 to NX0703 as anywhere else.
 
 ```nex
@@ -2303,29 +2303,8 @@ enum Pick<T> {
     one(T),
 }
 
-interface Make {
-    static fn make() -> Box<u8>
-    fn extra() -> u8
-}
-
-impl Make for Box<u8> {
-    static fn make() -> Box<u8> {
-        return Box { v: 0 }
-    }
-
-    fn extra() -> u8 {
-        return 1
-    }
-}
-
-type Bytes = Box<u8>
-
 fn first(b: Box<u8>) -> u8 {
     return b.v                              // accepted: the field of Box<u8> is u8
-}
-
-fn made() -> Box<u8> {
-    return Bytes.make()                     // accepted: the alias fixes the arguments
 }
 ```
 
@@ -2338,13 +2317,7 @@ fn none() {
     let p = Pick.none                       // rejected (NX0405): nothing fixes T
 }
 
-fn bare() -> Box<u8> {
-    return Box.make()                       // rejected (NX0301): make is found on Box<u8> only
-}
-
-fn any<T>(b: Box<T>) -> u8 {
-    return b.extra()                        // rejected (NX0301): an impl for Box<u8> is found on that type only
-}
+impl Make for Box<u8> { }                   // rejected (NX0606): the target has a type argument
 ```
 
 ### Exhaustive match
@@ -2825,7 +2798,7 @@ interface Comparable {
 }
 ```
 
-**Decided, not implemented (ADR 0021).** An `impl` for one exact generic instance is cut, so the bullet above on impls for a type with arguments goes away. Whether a generic call type-checks does not depend on the order of its arguments, which closes the order gap above.
+**Decided, not implemented (ADR 0021).** Whether a generic call type-checks does not depend on the order of its arguments, which closes the order gap above.
 
 ### Conformance
 
@@ -2838,11 +2811,11 @@ For each method signature of the interface, the type needs one method of that na
 - the same result type and the same `throws`, so a method that cannot fail does not satisfy a `throws` signature,
 - the same number of generic parameters, with the same constraints in order.
 
-Parameter names and attributes do not matter. A missing or different method is rejected (NX0603), once for each method, at the interface name of the declaration. A second declaration of one interface for one type, whichever of `: I` and `impl I for` come first, is NX0303 at the later interface name, and its methods are not checked. A conformance that is broken still counts when a constraint is checked, so one mistake is reported once. A conformance declared on a generic type, `struct Box<T>: I`, covers every instance. A method of a generic type is compared as declared, so only a method that does not mention the type's own parameters implements an interface through `struct Box<T>: I`. `impl I for Box<u8>` supplies the methods of that exact type. A `from` clause in an interface is not compared yet.
+Parameter names and attributes do not matter. A missing or different method is rejected (NX0603), once for each method, at the interface name of the declaration. A second declaration of one interface for one type, whichever of `: I` and `impl I for` come first, is NX0303 at the later interface name, and its methods are not checked. A conformance that is broken still counts when a constraint is checked, so one mistake is reported once. A conformance declared on a generic type, `struct Box<T>: I`, covers every instance. A method of a generic type is compared as declared, so only a method that does not mention the type's own parameters implements an interface through `struct Box<T>: I`. No `impl` has a target with type arguments or an array (NX0606), so a `Buffer` or an array conforms to no user interface. A `from` clause in an interface is not compared yet.
 
 **Privacy.** The method must be visible from the module that declares the conformance: it is `pub`, built in, or declared in that module. A private method of another module is rejected (NX0302) at the interface name. So a module can conform its own private methods, which are then callable through the interface, and no other module can expose them.
 
-**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. A method that needs a `Copy` element (`get`) counts only where the element is `Copy`. A field such as `len` never satisfies a method. Conformance compares these modes. The ownership checker enforces them where NX0207 applies, so `clear` on a temporary is rejected. It follows no loan through the result of a call yet.
+**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. A field such as `len` never satisfies a method. Conformance compares these modes. The ownership checker enforces them where NX0207 applies, so `clear` on a temporary is rejected. It follows no loan through the result of a call yet.
 
 ```nex
 import std.fs.{File, IoError}
@@ -2885,9 +2858,9 @@ fn example(take file: File) {
 - `_ = value`, `return`, passing the value on and storing it handle it, as for any `Result`.
 - For the parameters of a struct or enum the report is made once for each module and type instance, at its first use in the source, whichever way it is used. It is per type: any method of `Box<T>` that drops its `T` makes `Box<Result<void, IoError>>` rejected, even where that method is never called.
 - For the own parameter of a function or a method it is made at every use.
-- A parameter that is `Copy` or declares an interface counts, because a `Result` can satisfy them (`Result<void, IoError>` is `Copy`, and an `impl` can make it conform). A parameter that is `Ordered` does not, since no `Result` is `Ordered`. Where the `Result` does not meet the constraint, the use is NX0601 only.
+- A parameter that is `Copy` or declares an interface counts, because a `Result` can satisfy them (`Result<void, IoError>` is `Copy`). A parameter that is `Ordered` does not, since no `Result` is `Ordered`. Where the `Result` does not meet the constraint, the use is NX0601 only.
 - A call through a constraint to a generic method cannot take a `Result` as a type argument (NX0501), because the implementation is not known. That report has no related location, and it is not made where the signature already refuses the use (NX0601 or NX0602).
-- Known gaps: a body that finishes a value through an interface that an `impl` gave a `Result` (`x.finish()`) is still NX0501. The message "does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call.
+- Known gaps: no `Result` can declare an interface (NX0606), yet a parameter that declares one is still counted. The message "does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call.
 
 **Decided, not implemented (ADR 0021).** A generic that throws a value away declares `T: Discard`, which means that the argument is not a `Result`. Without it, dropping a `T` is an error in the body, so a caller is checked from the signature alone. This replaces the conditions that the bullets above solve over the call graph.
 
@@ -2920,7 +2893,7 @@ Instances are told apart by their declaration and arguments, never by their text
 
 **The limit.** The set need not end: a generic function may call itself with a larger type, and `struct L<T> { next: Buffer<L<Option<T>>> }` holds one. `nex check` computes the set even without `--emit`. Past 10,000 instances, the call, literal or field type that asked for the next one is rejected (NX0605), a limit of this compiler. The step runs only when no other diagnostic exists, so NX0605 stays hidden until the other errors are fixed, and `--emit=instances` prints nothing for a package with an error.
 
-Known gaps in the listing: a generic type that appears only in the signature of a method that nothing calls, on a reached instance, is not listed. The line of a method of an `impl` for an exact type, or for an array, does not spell the type that the impl is for (`impl M for W<u8>` and `impl M for W<u16>` give two lines `method lib.W.map<bool> #1` and `#2`), and a method line can pass 200 bytes because the owner's arguments and the method's own are cut separately.
+Known gaps in the listing: a generic type that appears only in the signature of a method that nothing calls, on a reached instance, is not listed. A method line can pass 200 bytes because the owner's arguments and the method's own are cut separately.
 
 ### Conditions and operand types
 

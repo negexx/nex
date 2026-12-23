@@ -365,32 +365,6 @@ TEST(AnalysisGenerics, AMemberOfAGenericParameterNoConstraintGivesIsNX0301) {
     }
 }
 
-// The static method of an impl for one instance is not a member of the bare generic type (S6): it
-// is NX0301 there.
-TEST(AnalysisGenerics, AStaticMemberOfAGenericImplIsNotOfTheBareType) {
-    const std::string declarations{"interface I { static fn extra() -> u8 }\n"
-                                   "struct S<T> {}\n"
-                                   "impl I for S<u8> {\n"
-                                   "    static fn extra() -> u8 { return 0 }\n"
-                                   "}\n"};
-    for (const std::string_view statement : {"let v: u8 = S.extra()", "_ = S.extra"}) {
-        SCOPED_TRACE(statement);
-        const Typed typed = type_check(
-            {{.path = "main",
-              .text = std::format("{}fn f() {{\n    {}\n}}\n", declarations, statement)}});
-        EXPECT_EQ(reported(typed), (std::vector<Reported>{{"NX0301", "main", 7}}));
-    }
-}
-
-TEST(AnalysisGenerics, AMemberFromAnArrayImplIsFoundOnThatArrayOnly) {
-    const std::string declarations{"interface I { fn m() }\n"
-                                   "impl I for [u8; 2] {\n    fn m() {}\n}\n"};
-    expect_clean(declarations + "fn f(a: [u8; 2]) {\n    a.m()\n}\n");
-    const Typed other =
-        type_check({{.path = "main", .text = declarations + "fn f(a: [u8; 3]) {\n    a.m()\n}\n"}});
-    EXPECT_EQ(reported(other), (std::vector<Reported>{{"NX0301", "main", 6}}));
-}
-
 TEST(AnalysisGenerics, AMemberAfterACaseIsAnUnknownMember) {
     const std::string declarations{"enum E { bad, worse(u8) }\n"
                                    "interface I { fn show() -> u8 }\n"

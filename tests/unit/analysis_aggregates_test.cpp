@@ -472,10 +472,10 @@ TEST(AnalysisAggregates, TheMembersOfAnInstanceHaveItsArguments) {
 
     const Typed impl = type_check({{.path = "main",
                                     .text = "interface I { fn extra() -> u8 }\n"
-                                            "impl I for View<u8> {\n"
+                                            "impl I for str {\n"
                                             "    fn extra() -> u8 { return 0 }\n"
                                             "}\n"
-                                            "fn f(v: View<u8>) {\n"
+                                            "fn f(v: str) {\n"
                                             "    _ = v.extra()\n"
                                             "}\n"}});
     EXPECT_EQ(reported(impl), std::vector<Reported>{});

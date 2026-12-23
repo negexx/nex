@@ -175,18 +175,15 @@ TEST(AnalysisInstances, AnErrorElsewhereMeansNoInstances) {
     EXPECT_EQ(listed(typed), "");
 }
 
-// A method of an impl for a built-in or an array type that is generic itself is listed where a
+// A method of an impl for a built-in type that is generic itself is listed where a
 // constraint call reaches it.
 TEST(AnalysisInstances, AGenericMethodOfAnImplForABuiltInIsReachedThroughAConstraint) {
     EXPECT_EQ(
         listed("interface M { fn map<U>(take u: U) -> U }\n"
                "impl M for u8 {\n    fn map<U>(take u: U) -> U {\n        return u\n    }\n}\n"
-               "impl M for [u8; 2] {\n"
-               "    fn map<U>(take u: U) -> U {\n        return u\n    }\n}\n"
                "fn call<T: M>(t: T) {\n    _ = t.map(true)\n}\n"
-               "fn f(a: u8, b: [u8; 2]) {\n    call(a)\n    call(b)\n}\n"),
-        "fn main.call<[u8; 2]>\nfn main.call<u8>\n"
-        "method [T; n].map<bool>\nmethod u8.map<bool>\n");
+               "fn f(a: u8) {\n    call(a)\n}\n"),
+        "fn main.call<u8>\nmethod u8.map<bool>\n");
 }
 
 TEST(AnalysisInstances, AnAliasAndWhatItStandsForAreOneInstance) {

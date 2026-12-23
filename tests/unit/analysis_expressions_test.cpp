@@ -316,18 +316,6 @@ TEST(AnalysisExpressions, MethodsAndTestsAreChecked) {
               one_in_main("NX0504", 4));
 }
 
-// A field of a generic struct has the type that the instance of the impl gives it.
-TEST(AnalysisExpressions, ABareFieldOfAnInstantiatedImplHasTheTypeOfTheInstance) {
-    const Typed typed = type_check({{.path = "main",
-                                     .text = "struct P<T> { a: T }\n"
-                                             "interface I { fn get() -> u8 }\n"
-                                             "impl I for P<u8> {\n"
-                                             "    fn get() -> u8 { return a }\n"
-                                             "}\n"}});
-    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
-              std::vector<Reported>{});
-}
-
 TEST(AnalysisExpressions, BlocksAreWalked) {
     expect_rows({
         {.statements = "if true {\n    let x = 5\n}", .code = "NX0405"},

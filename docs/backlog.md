@@ -14,7 +14,7 @@ Resolve open rules before implementing the affected behavior. When a rule change
 
 ## Owner decisions · 23 December 2026
 
-The [47 owner decisions](reviews/feature-audit.md#owner-decisions) change the language. [ADR 0021](decisions/0021-feature-audit-rulings.md) (accepted) records them. Each needs a reference change and checker work. Only the view cuts of decisions 32 and 36 are implemented ([change record](changes/slice-8-cuts.md), not yet merged); the exact-instance `impl` cut and argument-order independence are not. They supersede the notes below where they differ. Decision 39 moves `nex fmt` and `nex lsp` earlier, to a slice not yet chosen, and decision 38 makes closures the first design task once borrowing works.
+The [47 owner decisions](reviews/feature-audit.md#owner-decisions) change the language. [ADR 0021](decisions/0021-feature-audit-rulings.md) (accepted) records them. Each needs a reference change and checker work. Only the cuts of decisions 32 and 36 are implemented: the view cuts and the cut of `impl` for one exact instance ([change record](changes/slice-8-cuts.md), the second not yet merged). Argument-order independence is not. They supersede the notes below where they differ. Decision 39 moves `nex fmt` and `nex lsp` earlier, to a slice not yet chosen, and decision 38 makes closures the first design task once borrowing works.
 
 ## Slice tracker
 - [x] #1 Slice 0: Project docs (architecture and roadmap) [ultraflow:ready, mode:standard]

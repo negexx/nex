@@ -175,43 +175,23 @@ TEST(AnalysisConformance, EachPartOfTheSignatureIsCompared) {
     }
 }
 
-// A built-in field, and a method that gives out an element that is not Copy, satisfy no method
-// (G5).
-TEST(AnalysisConformance, AFieldOrANonCopyGetSatisfiesNoMethod) {
+// A built-in field satisfies no method (G5).
+TEST(AnalysisConformance, AFieldSatisfiesNoMethod) {
     EXPECT_EQ(type_errors("interface L { fn len() -> usize }\n"
-                          "impl L for Buffer<u8> {}\n"
-                          "interface G { fn get(i: usize) -> Option<String> }\n"
-                          "impl G for Buffer<String> {}\n"
-                          "interface G8 { fn get(i: usize) -> Option<u8> }\n"
-                          "impl G8 for Buffer<u8> {}\n"),
-              (std::vector<Reported>{in_main("NX0603", 2), in_main("NX0603", 4)}));
-    // The same of a view, an array and a Buffer of Copy elements.
-    EXPECT_EQ(type_errors("interface G { fn get(i: usize) -> Option<u8> }\n"
-                          "impl G for View<u8> {}\n"
-                          "impl G for [u8; 2] {}\n"
-                          "interface H { fn get(i: usize) -> Option<u16> }\n"
-                          "impl H for View<u8> {}\n"),
-              std::vector<Reported>{in_main("NX0603", 5)});
+                          "impl L for String {}\n"
+                          "impl L for str {}\n"),
+              (std::vector<Reported>{in_main("NX0603", 2), in_main("NX0603", 3)}));
 }
 
-// The modes of the built-in methods: clear and try_push are edit, and the value that try_push
-// stores is a take parameter.
+// The modes of the built-in methods: close is take.
 TEST(AnalysisConformance, TheBuiltInMethodsHaveTheModesOfTheReference) {
-    EXPECT_EQ(type_errors("interface C { edit fn clear() }\n"
-                          "impl C for Buffer<u8> {}\n"
-                          "interface P { edit fn try_push(take x: u8) throws(AllocError) }\n"
-                          "impl P for Buffer<u8> {}\n"
-                          "interface R { edit fn try_reserve(n: usize) throws(AllocError) }\n"
-                          "impl R for Buffer<u8> {}\n"),
+    constexpr std::string_view kImport{"import std.fs.{File, IoError}\n"};
+    EXPECT_EQ(type_errors(std::string{kImport} + "interface C { take fn close() throws(IoError) }\n"
+                                                 "impl C for File {}\n"),
               std::vector<Reported>{});
-    EXPECT_EQ(
-        type_errors("interface C { fn clear() }\n"
-                    "impl C for Buffer<u8> {}\n"
-                    "interface P { edit fn try_push(x: u8) throws(AllocError) }\n"
-                    "impl P for Buffer<u8> {}\n"
-                    "interface Q { edit fn try_push(take x: u16) throws(AllocError) }\n"
-                    "impl Q for Buffer<u8> {}\n"),
-        (std::vector<Reported>{in_main("NX0603", 2), in_main("NX0603", 4), in_main("NX0603", 6)}));
+    EXPECT_EQ(type_errors(std::string{kImport} + "interface C { fn close() throws(IoError) }\n"
+                                                 "impl C for File {}\n"),
+              std::vector<Reported>{in_main("NX0603", 3)});
 }
 
 TEST(AnalysisConformance, ASecondDeclarationIsNX0303) {
@@ -221,57 +201,33 @@ TEST(AnalysisConformance, ASecondDeclarationIsNX0303) {
                           "}\n"
                           "impl I for P {}\n"),
               std::vector<Reported>{in_main("NX0303", 5)});
-    // Two impls, whatever they hold, and for an instance.
+    // Two impls, whatever they hold.
     EXPECT_EQ(type_errors("interface I { fn a() -> u8 }\n"
                           "struct P {\n"
                           "    fn a() -> u8 { return 0 }\n"
                           "}\n"
                           "impl I for P {}\n"
-                          "impl I for P {}\n"
-                          "struct Box<T> { v: T }\n"
-                          "impl I for Box<u8> {\n"
-                          "    fn a() -> u8 { return 0 }\n"
-                          "}\n"
-                          "impl I for Box<u8> {}\n"
-                          "impl I for Box<u16> {\n"
-                          "    fn a() -> u8 { return 0 }\n"
-                          "}\n"),
-              (std::vector<Reported>{in_main("NX0303", 6), in_main("NX0303", 11)}));
+                          "impl I for P {}\n"),
+              std::vector<Reported>{in_main("NX0303", 6)});
 }
 
-// The later of two declarations is the repeated one, whichever kind it is: a clause for all the
-// instances of a type and an impl for one of them repeat each other, in either order.
+// The later of two declarations is the repeated one, whichever kind it is: a clause and an impl
+// repeat each other, in either order.
 TEST(AnalysisConformance, ARepeatDoesNotDependOnWhichKindComesFirst) {
     // The clause first, then the impl: the impl.
     EXPECT_EQ(type_errors("interface I {}\n"
-                          "struct Box<T>: I {\n"
-                          "    v: T\n"
+                          "struct Box: I {\n"
+                          "    v: u8\n"
                           "}\n"
-                          "impl I for Box<u8> {}\n"),
+                          "impl I for Box {}\n"),
               std::vector<Reported>{in_main("NX0303", 5)});
     // The impl first, then the clause: the clause.
     EXPECT_EQ(type_errors("interface I {}\n"
-                          "impl I for Box<u8> {}\n"
-                          "struct Box<T>: I {\n"
-                          "    v: T\n"
+                          "impl I for Box {}\n"
+                          "struct Box: I {\n"
+                          "    v: u8\n"
                           "}\n"),
               std::vector<Reported>{in_main("NX0303", 3)});
-    // Each declaration is reported once: the impls before the clause do not repeat each other.
-    EXPECT_EQ(type_errors("interface I {}\n"
-                          "impl I for Box<u8> {}\n"
-                          "impl I for Box<u16> {}\n"
-                          "struct Box<T>: I {\n"
-                          "    v: T\n"
-                          "}\n"),
-              std::vector<Reported>{in_main("NX0303", 4)});
-    // Impls for different instances are for different types.
-    EXPECT_EQ(type_errors("interface I {}\n"
-                          "struct Box<T> {\n"
-                          "    v: T\n"
-                          "}\n"
-                          "impl I for Box<u8> {}\n"
-                          "impl I for Box<u16> {}\n"),
-              std::vector<Reported>{});
 }
 
 // The same across modules, which are in the order of their paths whatever order they are given in:
@@ -281,13 +237,13 @@ TEST(AnalysisConformance, ARepeatAcrossModulesDoesNotDependOnTheOrderGiven) {
         {.path = "lib", .text = "pub interface I {}\n"},
         {.path = "records",
          .text = "import lib.{I}\n"
-                 "pub struct Box<T>: I {\n"
-                 "    v: T\n"
+                 "pub struct Box: I {\n"
+                 "    v: u8\n"
                  "}\n"},
         {.path = "main",
          .text = "import lib.{I}\n"
                  "import records.{Box}\n"
-                 "impl I for Box<u8> {}\n"}};
+                 "impl I for Box {}\n"}};
     const std::vector<Reported> expected{
         Reported{.code = "NX0303", .module = "records", .line = 2}};
     for (const std::array<std::size_t, 3>& order :
@@ -303,31 +259,14 @@ TEST(AnalysisConformance, ARepeatAcrossModulesDoesNotDependOnTheOrderGiven) {
     }
 }
 
-// A method of the body, an impl for an instance, and a body of a generic type.
-TEST(AnalysisConformance, AnInstanceHasWhatItsImplHas) {
-    EXPECT_EQ(type_errors("interface I { fn get() -> u8 }\n"
-                          "struct Box<T> { v: T }\n"
-                          "impl I for Box<u8> {\n"
-                          "    fn get() -> u8 { return 0 }\n"
-                          "}\n"),
-              std::vector<Reported>{});
-    EXPECT_EQ(type_errors("interface I { fn get() -> u8 }\n"
-                          "struct Box<T> { v: T }\n"
-                          "impl I for Box<u8> {}\n"),
-              std::vector<Reported>{in_main("NX0603", 3)});
+// A body of a generic type.
+TEST(AnalysisConformance, AnInstanceHasWhatItsBodyHas) {
     EXPECT_EQ(type_errors("interface I { fn get() -> u8 }\n"
                           "struct Box<T>: I {\n"
                           "    v: T\n"
                           "    fn get() -> u8 { return 0 }\n"
                           "}\n"),
               std::vector<Reported>{});
-    // An impl for an array type has its methods on that array.
-    EXPECT_EQ(type_errors("interface I { fn m() }\n"
-                          "impl I for [u8; 2] {\n"
-                          "    fn m() {}\n"
-                          "}\n"
-                          "impl I for [u8; 3] {}\n"),
-              std::vector<Reported>{in_main("NX0603", 5)});
 }
 
 // The module that declares the conformance judges whether the method can be seen (G4).
@@ -386,10 +325,6 @@ protected:
                                             "    fn a() -> u16 { return 0 }\n"
                                             "}\n"
                                             "struct R: I {}\n"
-                                            "struct Box<T> { v: T }\n"
-                                            "impl I for Box<u8> {\n"
-                                            "    fn a() -> u8 { return 1 }\n"
-                                            "}\n"
                                             "impl Closable for File {}\n"
                                             "fn f<U: I>(take x: U) {}\n")),
           context_(make_context(checked_.map, checked_.package, checked_.resolution, {})) {}
@@ -420,15 +355,6 @@ protected:
         return found ? declared_type(context(), *found).value_or(TypeRef{}) : TypeRef{};
     }
 
-    [[nodiscard]] TypeRef instance(std::string_view name, TypeKind argument) {
-        auto& types = context().result.types;
-        const std::array arguments{types.of(argument)};
-        return types.intern(TypeData{.kind = TypeKind::structure,
-                                     .arguments = types.list(arguments),
-                                     .length = {},
-                                     .symbol = named(name)});
-    }
-
 private:
     names_fixture::Checked checked_;
     Context context_;
@@ -442,10 +368,6 @@ TEST_F(ConformanceQueries, ADeclaredTypeConforms) {
     EXPECT_TRUE(conforms(context(), type_of("R"), interface));
     // A broken conformance would still count; a matching method alone is no declaration.
     EXPECT_FALSE(conforms(context(), context().result.types.of(TypeKind::u8), interface));
-    // An impl for one instance holds for that instance only.
-    EXPECT_TRUE(conforms(context(), instance("Box", TypeKind::u8), interface));
-    EXPECT_FALSE(conforms(context(), instance("Box", TypeKind::u16), interface));
-    EXPECT_FALSE(conforms(context(), type_of("Box"), interface));
     // A built-in type declares by an impl for that type.
     EXPECT_TRUE(conforms(context(), context().result.types.of(TypeKind::file),
                          named("Closable").value_or(SymbolId{})));
@@ -480,13 +402,6 @@ TEST_F(ConformanceQueries, TheImplementationIsTheMethodThatMatches) {
     EXPECT_FALSE(implementation(context(), type_of("Q"), methods[0]).has_value());
     EXPECT_FALSE(
         implementation(context(), context().result.types.of(TypeKind::u8), methods[0]).has_value());
-    // The one of an impl for an instance is found on that instance.
-    const std::optional<nex::analysis::Target> exact =
-        implementation(context(), instance("Box", TypeKind::u8), methods[0]);
-    ASSERT_TRUE(exact.has_value());
-    EXPECT_EQ(exact->kind, TargetKind::method);
-    EXPECT_NE(exact->symbol, own->symbol);
-    EXPECT_FALSE(implementation(context(), instance("Box", TypeKind::u16), methods[0]).has_value());
 }
 
 TEST_F(ConformanceQueries, ABuiltInMemberImplementsAMethod) {

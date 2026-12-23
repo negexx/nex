@@ -2,6 +2,7 @@
 
 - Status: accepted (by the owner on 22 December 2026)
 - Date: 2026-12-20
+- Since [ADR 0022](0022-view-cuts.md) (proposed) no `impl` has a target with type arguments or an array (NX0606). What this record says of such an `impl`, S6 included, is history.
 
 ## Context
 
@@ -47,6 +48,8 @@ The invariant is checked by the tests: in every checked program, no expression, 
 **The body-level gate** (the net and the retyping of leftover cases were off in a body that already had a handoff) is gone with the handoffs: they run in every body.
 
 ### S6. Methods of an impl for an exact type
+
+Superseded by [ADR 0022](0022-view-cuts.md) (proposed): such an `impl` is NX0606, and the lookup described here is deleted.
 
 A method of an impl whose target has type arguments or is an array lives in `DeclaredTypes::exact_methods`, keyed by the exact target type (the interned `TypeRef`) and the name. It is found on that type only. Names keeps these methods out of the members of the type.
 
@@ -123,6 +126,7 @@ Constraints half:
 - **Results and interfaces.** An `impl` that makes a `Result` conform to an interface, with a body that calls `x.finish()` through it, is still NX0501. The message "`g` does not handle its `T`" is also used for a parameter that is conditioned only through a constraint call, where "handle" is less exact. A report through a constraint call has no related location.
 - **The instance listing.** The line of a method of an `impl` for an exact type, or for an array, does not spell the type that the impl is for: `impl M for W<u8>` and `impl M for W<u16>`, each with a generic `map<U>`, both print `method lib.W.map<bool>`, numbered `#1` and `#2`, and an array impl prints `method [T; n].map<bool>` numbered by position. A method line can pass 200 bytes, because the owner's arguments and the method's own are cut at 200 each. A generic type that appears only in the signature of a method that nothing calls, on a reached instance, is not listed (the spec says "instance when called"; its wording is ambiguous here). The step is skipped when any other diagnostic exists, so NX0605 is hidden until they are fixed.
 - **Slice 7 flow code for open values.** `value?`, `case?`, `access?`, `transfer?` and `call?` and `handed_off_` in `compiler/analysis/flow/` are left in place. These, `transfer?` among them, are reachable only from invalid programs: since slice 8 a value of a type parameter without `Copy` moves. Removing them is a follow-up for the slice 7 owner (`nex check --emit=cfg` over the corpus prints none of them).
+- **Dead since NX0606** ([ADR 0022](0022-view-cuts.md)). No array, view or `Buffer` declares an interface, so these are unreachable and were left in place: the `Copy` element rule of a built-in `get` in `conformance.cpp`, the array lines of the instance listing, and the result conditions through an interface constraint.
 - **Dead code.** `TypeData::open_length` is never set since lengths that read an unresolved value became NX0405 or NX0701. About 20 sites still read it: `has_open_length` and the open-length branches in `analysis.hpp`, `types.cpp`, `arrays.cpp`, `calls.cpp`, `declarations.cpp`, `generics.cpp`, `substitution.cpp`, `statements.cpp`, `walker.cpp` and `flow/facts.cpp`. They are listed here, and not removed, to keep the change small.
 - **Built-in constraint names can be shadowed (final behaviour).** A user `interface Ordered` or `interface Copy` replaces the built-in name in its module, as any declaration does under name lookup, with no diagnostic. There `struct S: Ordered` is accepted (no NX0604), and `fn keep<T: Copy>` gives no copy: returning a read `T` is NX0404 and a `u8` argument is NX0601.
 - **Built-ins in instance lines.** A built-in type (`u8`, `Option`, `Result`, `File`, `IoError`) belongs to no module, so an instance line spells it without one, although other arguments are module-qualified.
