@@ -496,8 +496,8 @@ TEST(AnalysisConstants, ADeclarationIsTypedAfterWhatItsLengthsNeed) {
          .code = "NX0401",
          .line = 2},
         // Types that name each other need no more than the lengths of each.
-        {.source = "struct A { x: [u8; 1 + 1], next: Option<View<B>> }\n"
-                   "struct B { y: [u8; a.x.len], prev: Option<View<A>> }\n"
+        {.source = "struct A { x: [u8; 1 + 1], next: Option<Buffer<B>> }\n"
+                   "struct B { y: [u8; a.x.len], prev: Option<Buffer<A>> }\n"
                    "const a = A { x: [0, 0], next: .none }\n"
                    "fn f(b: B) { let x: [u8; 2] = b.y }\n",
          .code = ""},
@@ -586,10 +586,10 @@ void expect_in_every_order(
 // declarations name each other.
 TEST(AnalysisConstants, LengthsDoNotDependOnTheOrderOfDeclarations) {
     expect_in_every_order(
-        {"struct B { y: [u8; a.x.len], prev: Option<View<A>> }",
-         "struct A { x: [u8; c.n], next: Option<View<B>> }",
+        {"struct B { y: [u8; a.x.len], prev: Option<Buffer<A>> }",
+         "struct A { x: [u8; c.n], next: Option<Buffer<B>> }",
          "const a = A { x: [0, 0], next: .none }", "const c = C { n: 2, b: .none }",
-         "struct C { n: usize, b: Option<View<B>> }"},
+         "struct C { n: usize, b: Option<Buffer<B>> }"},
         "fn f(b: B) {\n    let z: [u8; 3] = b.y\n}\n",
         [](std::span<const std::string_view>) { return one_in_main("NX0401", 7); });
 }
@@ -645,10 +645,10 @@ TEST(AnalysisConstants, LengthsThroughAliasesElementsAndDefaults) {
 TEST(AnalysisConstants, ATypeThatIsOnlyMentionedIsNoCycle) {
     const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
     expect_in_every_order(
-        {"struct S { a: [u8; n.len] }", "const n: [Option<View<S>>; 2] = [.none, .none]"},
+        {"struct S { a: [u8; n.len] }", "const n: [Option<Buffer<S>>; 2] = [.none, .none]"},
         "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n", clean);
-    expect_in_every_order({"struct S { a: [u8; h.n], next: Option<View<H>> }",
-                           "struct H { n: usize, s: Option<View<S>> }",
+    expect_in_every_order({"struct S { a: [u8; h.n], next: Option<Buffer<H>> }",
+                           "struct H { n: usize, s: Option<Buffer<S>> }",
                            "const h = H { n: 2, s: .none }"},
                           "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n", clean);
     // A field that is given needs no default, whatever the default names.

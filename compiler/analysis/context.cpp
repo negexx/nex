@@ -163,6 +163,7 @@ Analysis finish(Context context) {
     order_diagnostics(context);
     context.result.unreached_arms = std::move(context.unreached_arms);
     context.result.declared = std::move(context.declared.symbols);
+    context.result.view_holders = std::move(context.declared.view_holders);
     return std::move(context.result);
 }
 

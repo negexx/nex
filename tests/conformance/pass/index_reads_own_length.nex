@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.index-reads-base
+// Reference: Evaluation order (the base may be read while it is lent to the access).
+
+fn last_index(data: Buffer<u8>) -> usize {
+    return data.len - 1
+}
+
+fn rotate(edit p: Buffer<u8>) -> u8 {
+    p[0] = p[1]
+    p[p.len - 1] = p[last_index(p)]
+    return p[p.len - 1]
+}

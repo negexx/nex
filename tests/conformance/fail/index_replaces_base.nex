@@ -1,0 +1,12 @@
+//! expect: NX0204 line 11
+//! covers: rule.index-edit-of-base
+// Reference: Evaluation order (data is lent to the read before the index replaces it).
+
+fn replace(edit data: Buffer<u8>, take other: Buffer<u8>) -> usize {
+    data = other
+    return 0
+}
+
+fn example(edit data: Buffer<u8>, take other: Buffer<u8>) -> u8 {
+    return data[replace(data, other)]
+}

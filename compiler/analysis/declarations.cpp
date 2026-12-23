@@ -11,6 +11,7 @@
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/needs.hpp"
+#include "analysis/view_headers.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
@@ -700,8 +701,9 @@ private:
 // and an array, an Option or a Result to its parts.
 class Containment {
 public:
-    Containment(const TypeTable& types, std::span<const Nominal> nominals)
-        : types_{types}, held_{types, nominals}, graph_(nominals.size()) {
+    Containment(const TypeTable& types, const HeldParameters& held_parameters,
+                std::span<const Nominal> nominals)
+        : types_{types}, held_{held_parameters}, graph_(nominals.size()) {
         for (std::uint32_t node = 0; node < nominals.size(); ++node) {
             for (const Held& held : nominals[node].members) {
                 const std::uint32_t to = node_of(held.type);
@@ -742,14 +744,14 @@ private:
             case TypeKind::structure:
             case TypeKind::enumeration: {
                 const std::optional<std::uint32_t> named =
-                    data.symbol ? held_.declaration(*data.symbol) : std::nullopt;
+                    data.symbol ? held_.get().declaration(*data.symbol) : std::nullopt;
                 if (!named) {
                     break;
                 }
                 graph_[node].push_back(*named);
                 const std::vector<TypeRef> arguments = types_.get().arguments(type);
                 for (std::size_t index = 0; index < arguments.size(); ++index) {
-                    if (held_.holds(*named, index)) {
+                    if (held_.get().holds(*named, index)) {
                         add_arc(node, arguments[index]);
                     }
                 }
@@ -768,7 +770,7 @@ private:
     }
 
     std::reference_wrapper<const TypeTable> types_;
-    HeldParameters held_;
+    std::reference_wrapper<const HeldParameters> held_;
     Graph graph_;
     std::map<TypeRef, std::uint32_t> nodes_;
     std::vector<std::pair<TypeRef, std::uint32_t>> pending_;
@@ -776,8 +778,9 @@ private:
 
 // One NX0401 for each cycle of containment, in its first declaration, at the first field or payload
 // type that leads on round it.
-void report_containment(Context& context, std::span<const Nominal> nominals) {
-    const Containment containment{context.result.types, nominals};
+void report_containment(Context& context, const HeldParameters& held_parameters,
+                        std::span<const Nominal> nominals) {
+    const Containment containment{context.result.types, held_parameters, nominals};
     const Components components = strongly_connected(containment.graph());
     std::vector<std::size_t> component_of(containment.graph().size());
     for (std::size_t index = 0; index < components.size(); ++index) {
@@ -806,11 +809,61 @@ void report_containment(Context& context, std::span<const Nominal> nominals) {
     }
 }
 
-// The structs and enums that hold a view in a field or a payload, or a type that holds one or
-// names a struct or enum that does. The nodes of the graph are the declarations and the types that
-// they hold, and a node holds what the nodes that it leads to hold, so a type is looked at once
-// however many declarations hold it.
-std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal> nominals) {
+// What holders_of looks for: a view or a str, any borrowable storage, or a view that a struct may
+// hold: not one in an enum payload or in a type argument, which is reported there.
+enum class Sought : std::uint8_t { view, borrowable, sound_view };
+
+[[nodiscard]] constexpr bool is_sought(TypeKind kind, Sought sought) noexcept {
+    using enum TypeKind;
+    switch (kind) {
+        case view:
+        case view_mut:
+        case str:
+            return true;
+        case array:
+        case buffer:
+        case string:
+            return sought == Sought::borrowable;
+        default:
+            return false;
+    }
+}
+
+// Which nodes hold what is sought: the ones that are it, and all that lead to one of them.
+[[nodiscard]] std::vector<bool>
+spread_to_holders(std::span<const std::vector<std::uint32_t>> holders,
+                  const std::vector<bool>& direct) {
+    std::vector<bool> holds(holders.size());
+    std::vector<std::uint32_t> reached;
+    const auto reach = [&holds, &reached](std::uint32_t node) {
+        if (!holds[node]) {
+            holds[node] = true;
+            reached.push_back(node);
+        }
+    };
+    for (std::uint32_t node = 0; node < holders.size(); ++node) {
+        if (direct[node]) {
+            reach(node);
+        }
+    }
+    while (!reached.empty()) {
+        const std::uint32_t node = reached.back();
+        reached.pop_back();
+        for (const std::uint32_t holder : holders[node]) {
+            reach(holder);
+        }
+    }
+    return holds;
+}
+
+// The structs and enums that hold what is sought in a field or a payload, or a type that holds it
+// or names a struct or enum that does. The nodes of the graph are the declarations, numbered as
+// held_parameters numbers them, and the types that they hold, and a node holds what the nodes that
+// it leads to hold, so a type is looked at once however many declarations hold it. A view is looked
+// for in every type argument; borrowable storage, of a struct or enum, only in the arguments that
+// it holds by value; a view that a struct may hold, in none of a struct or enum.
+std::set<SymbolId> holders_of(const Context& context, const HeldParameters& held_parameters,
+                              std::span<const Nominal> nominals, Sought sought) {
     const TypeTable& types = context.result.types;
     std::map<SymbolId, std::uint32_t> declaration_nodes;
     std::vector<std::vector<std::uint32_t>> holders;  // by node: the nodes that hold it
@@ -834,6 +887,9 @@ std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal>
         return at->second;
     };
     for (const Nominal& nominal : nominals) {
+        if (sought == Sought::sound_view && types.get(nominal.self).kind == TypeKind::enumeration) {
+            continue;
+        }
         for (const Held& member : nominal.members) {
             holders[node_of(member.type)].push_back(declaration_nodes.at(nominal.symbol));
         }
@@ -842,38 +898,21 @@ std::set<SymbolId> view_holders(const Context& context, std::span<const Nominal>
         const auto [type, node] = pending.back();
         pending.pop_back();
         const TypeData& data = types.get(type);
-        direct[node] = data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
-                       data.kind == TypeKind::str;
-        if (const auto named =
-                data.symbol ? declaration_nodes.find(*data.symbol) : declaration_nodes.end();
-            named != declaration_nodes.end()) {
-            holders[named->second].push_back(node);
+        direct[node] = is_sought(data.kind, sought);
+        const std::optional<std::uint32_t> named =
+            data.symbol ? held_parameters.declaration(*data.symbol) : std::nullopt;
+        if (named) {
+            holders[*named].push_back(node);
         }
-        for (const TypeRef part : types.arguments(type)) {
-            holders[node_of(part)].push_back(node);
-        }
-    }
-    // Everything that leads to a view holds one.
-    std::vector<bool> holds(holders.size());
-    std::vector<std::uint32_t> reached;
-    const auto reach = [&holds, &reached](std::uint32_t node) {
-        if (!holds[node]) {
-            holds[node] = true;
-            reached.push_back(node);
-        }
-    };
-    for (std::uint32_t node = 0; node < holders.size(); ++node) {
-        if (direct[node]) {
-            reach(node);
+        const std::vector<TypeRef> arguments = types.arguments(type);
+        for (std::size_t index = 0; index < arguments.size(); ++index) {
+            if (sought == Sought::view || !named ||
+                (sought == Sought::borrowable && held_parameters.holds(*named, index))) {
+                holders[node_of(arguments[index])].push_back(node);
+            }
         }
     }
-    while (!reached.empty()) {
-        const std::uint32_t node = reached.back();
-        reached.pop_back();
-        for (const std::uint32_t holder : holders[node]) {
-            reach(holder);
-        }
-    }
+    const std::vector<bool> holds = spread_to_holders(holders, direct);
     std::set<SymbolId> found;
     for (const auto& [symbol, node] : declaration_nodes) {
         if (holds[node]) {
@@ -1022,11 +1061,20 @@ void declare_types(Context& context) {
             nominal.module.index,
             names::symbol(context.resolution, nominal.symbol).name_span.value_or(Span{}).begin};
     });
-    report_containment(context, nominals);
-    context.declared.view_holders = view_holders(context, nominals);
+    const HeldParameters held{context.result.types, nominals};
+    report_containment(context, held, nominals);
+    context.declared.view_holders = holders_of(context, held, nominals, Sought::view);
+    context.declared.borrowable_holders = holders_of(context, held, nominals, Sought::borrowable);
     // What a written type needs is known now: the conformances are declared, and the types of the
     // declarations are typed. A signature that misses a constraint rejects the signatures.
     check_pending_written(context);
+    // After it, so that a view in a type argument is NX0602 and nothing else.
+    const auto held_by_value = [&held](SymbolId type, std::size_t parameter) {
+        const std::optional<std::uint32_t> declaration = held.declaration(type);
+        return declaration && held.holds(*declaration, parameter);
+    };
+    check_view_headers(context, holders_of(context, held, nominals, Sought::sound_view),
+                       held_by_value);
 }
 
 std::optional<SymbolId> type_owner(const Context& context, TypeRef type) {

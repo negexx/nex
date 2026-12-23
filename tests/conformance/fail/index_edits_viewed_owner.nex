@@ -1,0 +1,13 @@
+//! expect: NX0201 line 12
+//! covers: rule.index-edit-of-viewed-owner
+// Reference: Evaluation order (a named view lends the base, so the edit is NX0201).
+
+fn empty_out(edit packet: Buffer<u8>) -> usize {
+    packet.clear()
+    return 0
+}
+
+fn first(edit packet: Buffer<u8>) -> u8 {
+    let v: View<u8> = packet
+    return v[empty_out(packet)]
+}

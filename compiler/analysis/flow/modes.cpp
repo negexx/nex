@@ -23,9 +23,8 @@
 namespace nex::analysis::flow::detail {
 namespace {
 
-// The value of a type, found once for each type. leaf gives the value of a type that its kind
-// decides, and none where its arguments decide it: join over them, from empty. Only Option, Result
-// and arrays are left to their arguments, so a type has two at most. Iterative.
+// The value of a type, found once for each type. leaf gives the value of a type that is decided by
+// itself, and none where its arguments decide it: join over them, from empty. Iterative.
 template <class Value, class Leaf, class Join>
 [[nodiscard]] Value from_parts(const TypeTable& types, std::map<TypeRef, Value>& known,
                                TypeRef type, Value empty, Leaf leaf, Join join) {
@@ -158,7 +157,8 @@ std::string_view builtin_type_name(TypeKind kind) noexcept {
 
 Modes::Modes(const SourceMap& /*map*/, const names::Package& package,
              const names::Resolution& resolution, const Analysis& analysis)
-    : package_{package}, resolution_{resolution}, types_{analysis.types} {}
+    : package_{package}, resolution_{resolution}, types_{analysis.types},
+      view_holders_{analysis.view_holders} {}
 
 Copyness Modes::copyness(TypeRef type) {
     const auto leaf = [this](const TypeData& data) -> std::optional<Copyness> {
@@ -189,19 +189,21 @@ Copyness Modes::copyness(TypeRef type) {
 }
 
 bool Modes::holds_view(TypeRef type) {
-    const auto leaf = [](const TypeData& data) -> std::optional<bool> {
+    const auto leaf = [this](const TypeData& data) -> std::optional<bool> {
         using enum TypeKind;
         switch (data.kind) {
-            case option:
-            case result:
-            case array:
-                return std::nullopt;
             case view:
             case view_mut:
             case str:
                 return true;
+            case structure:
+            case enumeration:
+                if (data.symbol && view_holders_.get().contains(*data.symbol)) {
+                    return true;
+                }
+                return std::nullopt;
             default:
-                return false;
+                return std::nullopt;  // its arguments decide, and one with none holds no view
         }
     };
     return from_parts(types_.get(), view_, type, false, leaf,

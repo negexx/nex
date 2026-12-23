@@ -1,6 +1,8 @@
 // The types of declarations (slice 5 spec, R8, R14 and E4a): written types, signatures, fields and
 // payloads, the containment and alias cycles, and the order and limit of the diagnostics.
 #include "analysis/analysis.hpp"
+#include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
@@ -9,9 +11,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +29,9 @@ using names_fixture::Reported;
 using nex::analysis::BindingSite;
 using nex::analysis::ParameterSite;
 using nex::analysis::TypeRef;
+using nex::analysis::detail::Context;
+using nex::analysis::detail::declare_types;
+using nex::analysis::detail::make_context;
 using nex::names::SymbolId;
 using nex::names::SymbolKind;
 
@@ -327,6 +334,59 @@ TEST(AnalysisDeclarations, AReturnedTypeHasItsEvaluatedLength) {
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               std::vector<Reported>{});
     EXPECT_EQ(returned(typed, SymbolKind::function, "f"), "[u8; 2]");
+}
+
+// The names, sorted, of the structs and enums in one of the sets of the declarations.
+[[nodiscard]] std::vector<std::string_view> named_in(const names_fixture::Checked& checked,
+                                                     const std::set<SymbolId>& symbols) {
+    std::vector<std::string_view> names;
+    names.reserve(symbols.size());
+    for (const SymbolId symbol : symbols) {
+        names.push_back(nex::names::symbol(checked.resolution, symbol).name);
+    }
+    std::ranges::sort(names);
+    return names;
+}
+
+TEST(AnalysisDeclarations, TheHoldersOfViewsAndOfBorrowableStorage) {
+    const names_fixture::Checked checked = names_fixture::check_one(
+        "import std.fs.{File}\n"
+        // Each kind of borrowable storage in a field or a payload.
+        "struct OfView { v: View<u8> }\n"
+        "struct OfViewMut { v: ViewMut<u8> }\n"
+        "struct OfStr { v: str }\n"
+        "struct OfArray { v: [u8; 2] }\n"
+        "struct OfBuffer { v: Buffer<u8> }\n"
+        "struct OfString { v: String }\n"
+        "enum OfPayload { none, some(u8, Buffer<u8>) }\n"
+        // Through Option, Result, another struct or enum, and a type argument that is held.
+        "struct OfOption { v: Option<View<u8>> }\n"
+        "struct OfResult { v: Result<u8, String> }\n"
+        "struct OfStruct { n: u8, v: OfView }\n"
+        "struct OfEnum { v: OfPayload }\n"
+        "struct Box<T> { v: T }\n"
+        "struct OfArgument { v: Box<Buffer<u8>> }\n"
+        "struct OfArguments { v: Box<Box<Option<OfStr>>> }\n"
+        // None of these: scalars, a File, a bare T, and an argument that is not held.
+        "struct OfScalars { a: u8, b: bool, c: f32 }\n"
+        "struct OfFile { v: File }\n"
+        "enum Flat { a, b }\n"
+        "struct Maybe<T> { v: Option<T> }\n"
+        "struct OfScalarArgument { v: Box<Maybe<u8>> }\n"
+        "struct Tag<T> { n: u8 }\n"
+        "struct OfPhantom { v: Tag<Buffer<u8>> }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+
+    EXPECT_EQ(named_in(checked, context.declared.borrowable_holders),
+              (std::vector<std::string_view>{"OfArgument", "OfArguments", "OfArray", "OfBuffer",
+                                             "OfEnum", "OfOption", "OfPayload", "OfResult", "OfStr",
+                                             "OfString", "OfStruct", "OfView", "OfViewMut"}));
+    // An array or a buffer is no view. OfArguments holds one through two type arguments.
+    EXPECT_EQ(named_in(checked, context.declared.view_holders),
+              (std::vector<std::string_view>{"OfArguments", "OfOption", "OfStr", "OfStruct",
+                                             "OfView", "OfViewMut"}));
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

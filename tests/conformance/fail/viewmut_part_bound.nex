@@ -1,0 +1,7 @@
+//! expect: NX0207 line 6
+//! covers: rule.viewmut-part-bound
+// Reference: Forming a view (a subview of a ViewMut is an edit argument, or the base of an immediate read, write or len, and is not bound to a name).
+
+fn f(edit w: ViewMut<u8>) {
+    let t = w[1..]
+}

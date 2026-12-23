@@ -7,11 +7,11 @@
 
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
-#include "analysis/flow/dominators.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/places.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -45,14 +45,6 @@ using flow::LocalKind;
 using flow::TempId;
 
 // ----- What happens to each value -----
-
-// An instruction of a block, or its terminator, which comes after them all.
-struct Point {
-    std::uint32_t block{};
-    std::uint32_t at{};
-
-    friend bool operator==(const Point&, const Point&) = default;
-};
 
 // What one point does to one value: it uses it, then moves it, then writes the whole of it.
 struct Event {
@@ -89,26 +81,38 @@ using Events = std::vector<Event>;  // of one value, in block order
 // that is no owned temporary is Copy or a loan, and is never moved.
 class EventLog {
 public:
-    EventLog(const Graph& graph, const std::vector<bool>& reached)
-        : graph_{graph}, rules_{graph}, events_(graph.locals.size() + graph.temps.size()) {
+    EventLog(const Graph& graph, const std::vector<bool>& reached, std::optional<ViewTypes> views)
+        : graph_{graph}, views_{views}, rules_{graph},
+          events_(graph.locals.size() + graph.temps.size()) {
         for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
             if (reached[block]) {
                 read(block);
             }
         }
+        if (views) {
+            std::ranges::move(held_views(graph, *views, reached), std::back_inserter(rejected_));
+        }
     }
 
     [[nodiscard]] std::span<const Events> all() const noexcept { return events_; }
 
-    // The moves that are rejected, in source order. A ? takes the success and the error in one
-    // place, which counts once.
+    // What is refused where it stands, in source order. A ? takes the success and the error in one
+    // place, which counts once, and a move that may not be made (NX0210, NX0211) comes before what
+    // is done with a view holder there.
     [[nodiscard]] std::vector<Violation> rejected() const {
-        const auto place = [](const Violation& violation) {
-            return std::tuple{violation.at.begin, violation.at.end, violation.code};
+        const auto held = [](const Violation& violation) {
+            return violation.code == analysis::detail::kHeldView;
         };
         std::vector<Violation> moves = rejected_;
-        std::ranges::stable_sort(moves, {}, place);
-        const auto repeated = std::ranges::unique(moves, {}, place);
+        std::ranges::stable_sort(moves, {}, [&held](const Violation& violation) {
+            return std::tuple{violation.at.begin, violation.at.end, held(violation),
+                              violation.code};
+        });
+        const auto repeated =
+            std::ranges::unique(moves, [&held](const Violation& first, const Violation& next) {
+                return first.at.begin == next.at.begin && first.at.end == next.at.end &&
+                       (first.code == next.code || held(next));
+            });
         moves.erase(repeated.begin(), repeated.end());
         return moves;
     }
@@ -165,7 +169,7 @@ private:
                               std::holds_alternative<LocalId>(read->place.root);
             if (std::optional<Violation> broken = rules_.rejected(*read, instruction.span)) {
                 rejected_.push_back(std::move(*broken));
-            } else if (bare || is_payload_move(*read)) {
+            } else if ((bare && !stays(read->result)) || is_payload_move(*read)) {
                 mark_item(read->place.root, point, &Event::moves);
             }
         }
@@ -180,6 +184,12 @@ private:
         }
     }
 
+    // A view holder is not moved: `_ =` only uses it, and everything else that takes it is
+    // refused.
+    [[nodiscard]] bool stays(TempId read) const {
+        return views_ && views_->holder(graph_.get().temps[read.index].type);
+    }
+
     void mark_all(const auto& values, Point point, bool Event::* what) {
         for (const auto value : values) {
             mark(value, point, what);
@@ -191,6 +201,7 @@ private:
     }
 
     std::reference_wrapper<const Graph> graph_;
+    std::optional<ViewTypes> views_;
     MoveRules rules_;
     std::vector<Events> events_;
     std::vector<Violation> rejected_;
@@ -211,59 +222,6 @@ private:
 }
 
 // ----- Which uses a move may reach -----
-
-// The edges between the blocks that are reached, and a reverse postorder of them.
-struct Edges {
-    std::vector<std::vector<BlockId>> successors;
-    std::vector<std::vector<BlockId>> predecessors;
-    std::vector<std::uint32_t> order;  // by BlockId: its place in blocks
-    std::vector<BlockId> blocks;
-};
-
-[[nodiscard]] Edges edges_of(const Graph& graph, const std::vector<bool>& reached) {
-    const std::size_t count = graph.blocks.size();
-    Edges edges{.successors = std::vector<std::vector<BlockId>>(count),
-                .predecessors = std::vector<std::vector<BlockId>>(count),
-                .order = std::vector<std::uint32_t>(count),
-                .blocks = {}};
-    for (std::uint32_t block = 0; block < count; ++block) {
-        if (!reached[block]) {
-            continue;
-        }
-        edges.successors[block] = flow::detail::successors(graph.blocks[block].terminator);
-        for (const BlockId next : edges.successors[block]) {
-            edges.predecessors[next.index].push_back({.index = block});
-        }
-    }
-
-    struct Visit {
-        BlockId block;
-        std::size_t next{};
-    };
-
-    std::vector<bool> entered(count);
-    std::vector<Visit> open{{.block = {.index = 0}}};
-    entered[0] = true;
-    while (!open.empty()) {
-        Visit& visit = open.back();
-        const std::vector<BlockId>& next = edges.successors[visit.block.index];
-        if (visit.next == next.size()) {
-            edges.blocks.push_back(visit.block);
-            open.pop_back();
-            continue;
-        }
-        const BlockId to = next[visit.next++];
-        if (!entered[to.index]) {
-            entered[to.index] = true;
-            open.push_back({.block = to});
-        }
-    }
-    std::ranges::reverse(edges.blocks);
-    for (std::uint32_t at = 0; at < edges.blocks.size(); ++at) {
-        edges.order[edges.blocks[at].index] = at;
-    }
-    return edges;
-}
 
 // A value with a use that a move may reach.
 struct Misused {
@@ -378,18 +336,6 @@ private:
 };
 
 // ----- Where each move is reported -----
-
-[[nodiscard]] Span span_at(const Graph& graph, Point point) {
-    const flow::Block& block = graph.blocks[point.block];
-    return point.at < block.instructions.size() ? block.instructions[point.at].span
-                                                : block.terminator_span;
-}
-
-// The order of the source, and of the graph where two places start at the same one.
-[[nodiscard]] std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>
-source_order(const Graph& graph, Point point) {
-    return {span_at(graph, point).begin, point.block, point.at};
-}
 
 // What the use at a place in the events is the first of, by the place of each move there. A walk
 // back from each use, in source order, stops at the move or write before it on each path, passing
@@ -688,9 +634,10 @@ void leave_out(Findings& findings, Span at) {
 
 }  // namespace
 
-Findings check_moves(const Graph& graph, const names::Resolution& resolution, std::size_t limit) {
+Findings check_moves(const Graph& graph, const names::Resolution& resolution, std::size_t limit,
+                     std::optional<ViewTypes> views) {
     const std::vector<bool> reached = flow::reachable(graph);
-    const EventLog log{graph, reached};
+    const EventLog log{graph, reached, views};
     const std::vector<std::size_t> items = items_to_check(log.all());
     const std::vector<Violation> rejected = log.rejected();
     if (items.empty() && rejected.empty()) {
@@ -700,6 +647,7 @@ Findings check_moves(const Graph& graph, const names::Resolution& resolution, st
     const std::vector<Misused> misused = misused_values(graph, edges, log.all(), items);
 
     Findings findings;
+    std::ranges::transform(rejected, std::back_inserter(findings.refused), &Violation::at);
     // Both lists are in source order, and are taken together in it. At one place, a use of what was
     // moved comes first.
     std::optional<Reasons> reasons;

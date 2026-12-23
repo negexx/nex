@@ -1,0 +1,8 @@
+//! expect: NX0208 line 7
+//! covers: rule.edit-method-on-view
+// Reference: Edit parameters that hold views (the receiver of an edit fn holds a view, so it is rejected for a view type).
+
+interface I { edit fn n() }
+impl I for View<u8> {
+    edit fn n() { }
+}

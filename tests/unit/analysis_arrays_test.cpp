@@ -185,13 +185,20 @@ TEST(AnalysisArrays, GetOfATypeParameterNeedsItToBeCopy) {
 TEST(AnalysisArrays, ASpreadNeedsCopyElements) {
     constexpr std::string_view kDeclarations{"struct Point { x: u8 }\n"
                                              "enum E { bad, worse }\n"};
-    for (const std::string_view element :
-         {"u8", "bool", "str", "View<String>", "E", "Option<u8>"}) {
+    for (const std::string_view element : {"u8", "bool", "E", "Option<u8>"}) {
         SCOPED_TRACE(element);
         EXPECT_EQ(type_errors(std::format("{0}fn g(a: [{1}; 1]) -> [{1}; 1] {{\n"
                                           "    return [..a]\n}}\n",
                                           kDeclarations, element)),
                   std::vector<Reported>{});
+    }
+    // A view is Copy too, but no array has one (NX0208), as a parameter or as a result.
+    for (const std::string_view element : {"str", "View<String>"}) {
+        SCOPED_TRACE(element);
+        EXPECT_EQ(type_errors(std::format("{0}fn g(a: [{1}; 1]) -> [{1}; 1] {{\n"
+                                          "    return [..a]\n}}\n",
+                                          kDeclarations, element)),
+                  (std::vector<Reported>{{"NX0208", "main", 3}, {"NX0208", "main", 3}}));
     }
     for (const std::string_view element :
          {"Buffer<u8>", "[u8; 1]", "String", "Point", "Option<String>"}) {
@@ -307,7 +314,6 @@ TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
     constexpr std::string_view kDeclarations{"struct Holder { v: View<u8> }\n"
                                              "fn take_view(v: View<u8>) {}\n"
                                              "fn read_mut(v: ViewMut<u8>) {}\n"
-                                             "fn edit_shared(edit v: View<u8>) {}\n"
                                              "fn take_mut(take v: ViewMut<u8>) {}\n"
                                              "fn take_other(v: View<u16>) {}\n"};
     expect_rows(
@@ -318,9 +324,7 @@ TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
             {.statements = "let a: [u8; 1] = [1]\n_ = Holder { v: a }", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\nlet o: Option<View<u8>> = .some(a)",
              .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\nlet xs: [View<u8>; 1] = [a]", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\nread_mut(a)", .code = "NX0401"},
-            {.statements = "let a: [u8; 1] = [1]\nedit_shared(a)", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\ntake_mut(a)", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\ntake_other(a)", .code = "NX0401"},
             {.statements = "let a: [u8; 1] = [1]\nlet v: View<u16> = a", .code = "NX0401"},
@@ -330,20 +334,29 @@ TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
             {.statements = "let v: View<u8> = [1, 2]\ntake_view([])\ntake_view(((v)))", .code = ""},
         },
         kDeclarations);
+    // An element is no site, and the array of views is wrong too.
+    EXPECT_EQ(codes_in_body(kDeclarations, "let a: [u8; 1] = [1]\nlet xs: [View<u8>; 1] = [a]"),
+              (std::vector<std::string>{"NX0208", "NX0401"}));
 }
 
 TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot) {
-    EXPECT_EQ(type_errors("fn a(x: [u8; 2]) -> View<u8> { return x }\n"
-                          "fn b(edit x: Buffer<u8>) -> ViewMut<u8> => x\n"
-                          "fn c(x: View<u8>) -> ViewMut<u8> { return x }\n"
-                          "fn d() -> View<u8> { return [] }\n"),
-              std::vector<Reported>{});
+    EXPECT_EQ(
+        type_errors("fn a(x: [u8; 2]) -> View<u8> { return x }\n"
+                    "fn b(edit x: Buffer<u8>) -> ViewMut<u8> => x\n"
+                    "fn c(edit o: Buffer<u8>, x: View<u8>) -> ViewMut<u8> from o { return x }\n"
+                    "fn d() -> View<u8> { return [] }\n"),
+        std::vector<Reported>{});
     EXPECT_EQ(type_errors("fn a(x: [u8; 2]) -> View<u16> {\n    return x\n}\n"),
               one_in_main("NX0504", 2));
-    EXPECT_EQ(type_errors("fn g(edit b: Buffer<View<u8>>, a: [u8; 1]) {\n"
-                          "    b.push_reserved(a)\n"
+    // The buffer of views is wrong itself (NX0208), which leaves the body to be checked.
+    EXPECT_EQ(type_errors("fn g(a: [u8; 1]) {\n"
+                          "    let o: Option<Buffer<View<u8>>> = .none\n"
+                          "    match o {\n"
+                          "        .some(b) => b.push_reserved(a),\n"
+                          "        .none => {},\n"
+                          "    }\n"
                           "}\n"),
-              one_in_main("NX0401", 2));
+              (std::vector<Reported>{{"NX0208", "main", 2}, {"NX0401", "main", 4}}));
 }
 
 TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwnerOnlyAtAReadOrEditParameter) {

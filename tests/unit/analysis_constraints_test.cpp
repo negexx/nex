@@ -293,6 +293,7 @@ TEST(AnalysisConstraints, TheViewTableOfTheSpec) {
 }
 
 TEST(AnalysisConstraints, WhatHoldsAViewIsFoundThroughDeclarations) {
+    // Deep and Pick are wrong themselves (NX0208), and hold a view all the same.
     const std::string declarations{"struct Box<T> { v: T }\n"
                                    "struct Holder { v: View<u8> }\n"
                                    "struct Deep { h: Buffer<Holder> }\n"
@@ -306,7 +307,9 @@ TEST(AnalysisConstraints, WhatHoldsAViewIsFoundThroughDeclarations) {
                                          "fn e(x: Box<str>) {}\n"
                                          "fn f(x: Box<[View<u8>; 2]>) {}\n"
                                          "fn g(x: Box<ViewMut<u8>>) {}\n"),
-              (std::vector<Reported>{{"NX0602", "main", 6},
+              (std::vector<Reported>{{"NX0208", "main", 3},
+                                     {"NX0208", "main", 5},
+                                     {"NX0602", "main", 6},
                                      {"NX0602", "main", 7},
                                      {"NX0602", "main", 8},
                                      {"NX0602", "main", 9},
@@ -314,10 +317,15 @@ TEST(AnalysisConstraints, WhatHoldsAViewIsFoundThroughDeclarations) {
                                      {"NX0602", "main", 11},
                                      {"NX0602", "main", 12}}));
     // What holds none is accepted, and so is a view held by a struct that no argument names.
-    EXPECT_EQ(type_errors(declarations + "fn a(x: Box<u8>) {}\n"
-                                         "fn b(x: Box<Option<u8>>) {}\n"
-                                         "fn c(x: Slice<u8>) {}\n"
-                                         "fn d(x: Holder, y: Deep, z: View<u8>, w: str) {}\n"),
+    EXPECT_EQ(type_errors("struct Box<T> { v: T }\n"
+                          "struct Holder { v: View<u8> }\n"
+                          "struct Slice<T> { v: View<T> }\n"
+                          "fn a(x: Box<u8>) {}\n"
+                          "fn b(x: Box<Option<u8>>) {}\n"
+                          "fn c(v: View<u8>, w: str) {\n"
+                          "    let x: Slice<u8> = Slice { v: v }\n"
+                          "    let y: Holder = Holder { v: v }\n"
+                          "}\n"),
               std::vector<Reported>{});
 }
 
