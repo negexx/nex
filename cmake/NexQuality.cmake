@@ -7,9 +7,12 @@ set(NEX_CLANG_TOOLS_VERSION 23.1.7)
 # Every C++ file the project owns, except fixtures (they are test data, not C++).
 file(GLOB_RECURSE NEX_CXX_SOURCES CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/compiler/*.cpp"
-    "${PROJECT_SOURCE_DIR}/bench/*.cpp"
     "${PROJECT_SOURCE_DIR}/tools/*.cpp"
     "${PROJECT_SOURCE_DIR}/tests/*.cpp")
+# Only the measurement programs that the build knows. The folders under bench/ hold one-off
+# design benchmarks, which no target compiles.
+file(GLOB NEX_BENCH_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/bench/*.cpp")
+list(APPEND NEX_CXX_SOURCES ${NEX_BENCH_SOURCES})
 file(GLOB_RECURSE NEX_CXX_HEADERS CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/compiler/*.hpp"
     "${PROJECT_SOURCE_DIR}/tools/*.hpp"
