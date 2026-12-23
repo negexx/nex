@@ -3,6 +3,6 @@
 // Reference: Edit parameters that hold views (the receiver of an edit fn holds a view, so it is rejected for a view type).
 
 interface I { edit fn n() }
-impl I for View<u8> {
+impl I for str {
     edit fn n() { }
 }

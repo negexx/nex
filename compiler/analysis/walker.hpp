@@ -904,10 +904,6 @@ private:
     // A call of a path that begins at a value: a method, or something that is no function.
     void begin_value_path_call(const ExprWork& work, const Call& call, const SegmentList& segments,
                                std::size_t head);
-    // A call of a name that only an impl for an exact type supplies, through an alias; false where
-    // the name is none of those.
-    [[nodiscard]] bool begin_exact_call(const ExprWork& work, const Call& call,
-                                        const SegmentList& segments);
     // After the base of a member callee is typed.
     void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
     void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
@@ -1196,15 +1192,6 @@ private:
     // nullopt when it holds none. Its type has the type arguments of the receiver in place of the
     // parameters of the struct. Reports nothing.
     [[nodiscard]] std::optional<FoundMember> member(TypeRef receiver, std::string_view name);
-    // The instance method that an impl for exactly that type has (S6). Reports nothing.
-    [[nodiscard]] std::optional<FoundMember> exact_member(TypeRef receiver, std::string_view name);
-    // Whether an impl for a type that the receiver may be, where its handed-off parts say nothing,
-    // has a method of that name.
-    [[nodiscard]] bool exact_may_supply(TypeRef receiver, std::string_view name);
-    // The static method of that name that an impl has for exactly the type that the alias stands
-    // for; nullopt for any other type, the bare generic one included.
-    [[nodiscard]] std::optional<names::SymbolId> exact_static(names::SymbolId type,
-                                                              std::string_view name) const;
     // member(), with what a lookup that fails means: NX0301 or NX0302, or, on a type that a use has
     // not solved, no type yet (unsolved). The error is the type that the expression then has.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_member(TypeRef receiver, Span name);

@@ -1,0 +1,9 @@
+//! expect: NX0606 line 7
+//! covers: rule.impl-for-exact-instance
+// Reference: Generic types (no impl has a target with type arguments or an array).
+
+interface Sized { fn size() -> usize }
+struct Box<T> { v: T }
+impl Sized for Box<u8> {
+    fn size() -> usize { return 1 }
+}

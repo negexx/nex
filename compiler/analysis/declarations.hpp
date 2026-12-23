@@ -46,10 +46,6 @@ struct DeclaredTypes {
     std::vector<std::optional<TypeRef>> symbols;
     std::map<names::SymbolId, FnTypes> functions;              // by function or method
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;  // by enum case
-    // The methods of impls whose target has type arguments or is an array, by that exact type and
-    // the name (S6): names holds them apart from the members of the type. A method that takes the
-    // name of another member of the type is NX0303 and is not here.
-    std::map<std::pair<TypeRef, std::string_view>, names::SymbolId> exact_methods;
     // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
     // are not in functions: a call of one is not a call of an implementation.
     std::map<names::SymbolId, FnTypes> interface_methods;
@@ -67,9 +63,8 @@ struct DeclaredTypes {
 [[nodiscard]] TypeRef type_of_written(Context& context, names::ModuleId module, TypeId type,
                                       Placement placement);
 
-// Whether names holds the methods of an impl for this target apart from the members of its type:
-// it has type arguments or is an array, and is known. The target of an impl that names the
-// parameters of its type is not an exact one.
+// Whether an impl cannot have this target (NX0606): it has type arguments or is an array, and is
+// known. One that names a parameter of its type is not judged.
 [[nodiscard]] bool is_exact_target(const TypeTable& types, TypeRef target);
 
 // Types the aliases, then every signature, field, payload and impl target, and reports the cycles.

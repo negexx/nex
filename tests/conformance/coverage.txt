@@ -61,6 +61,7 @@ rule.generic-constraints A call must satisfy the Ordered and Copy constraints
 rule.generic-moves A value of a type parameter without Copy moves like any other
 rule.generics-over-views A generic parameter cannot be instantiated with a view type
 rule.head-restriction A struct literal directly in an if head is a syntax error
+rule.impl-for-exact-instance An impl for a type with arguments or an array is rejected
 rule.import-cycle An import cycle is reported at the import in the module that sorts last
 rule.index-edit-of-base An index that edits the base of the element being read is rejected
 rule.index-edit-of-viewed-owner An index that edits the owner of the named view it indexes is rejected

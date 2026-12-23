@@ -54,3 +54,23 @@ Limits:
 - The unit rows on view field defaults (a default that views a named constant was NX0202; `str` and `Option<View<u8>>` defaults were clean) have no replacement, as such a field is now rejected.
 
 Final gate on the uncommitted tree over `bbf1917`, `clang-cl-release` only: build and `format-check` passed; `ctest -j 6` with slow tests, 2628 tests, none failed, `NexFrontendMeasure.WrapperPassesAPathWithSpaces` left out and 8 tests that need links or non-regular files skipped; `clang-tidy` over the whole tree passed. `msvc-*`, `gcc-*` and Debug were not run. One fuzz assertion changed by the owner's choice: NX0103 has its own fixed input.
+
+## Pull request 2: the exact-instance `impl` cut
+
+### impl · no target with arguments or an array
+
+Given an `impl`, when its target has type arguments or is an array, also through an alias, then it is NX0606 at the target, one report.
+
+- Example: `impl I for Box<u8>` and `impl I for [u8; 2]` are each rejected.
+- Stays: `impl I for File`, `str`, `String` and a plain struct or enum; `struct Box<T>: I`.
+- Error case: with `struct S<T: I>`, a signature that uses `S<Box<u8>>` adds no NX0601 to the NX0606.
+
+Removed: the lookup of methods of an impl for an exact type, and the `ViewMut` and wrapped-view cases of the receiver rule. Rollback: revert the deletion with the rule.
+
+### Results, pull request 2
+
+Branch `claude/quizzical-curie-ca3c29` over `9982e47`, `clang-cl-release` only. The rule above is implemented. The branch review asked for changes: stale corpus counts, a second report beside NX0606 for a target that is wrong in itself (`impl I for Box<View<u8>>`) and outdated document text. All are fixed.
+
+Gate: build and `format-check` passed; `ctest -j 6` with slow tests, 2624 tests, none failed, `NexFrontendMeasure.WrapperPassesAPathWithSpaces` left out. `clang-tidy` over the whole tree found three missing includes in `constraints.cpp`; after adding them the build, `format-check`, `clang-tidy` on that file and the analysis and corpus tests (698) passed. `msvc-*`, `gcc-*` and Debug were not run.
+
+Left in place: code that NX0606 makes unreachable and that the plan did not list ([ADR 0014](../decisions/0014-generics.md#consequences)). The branch review also noted, without running it, that a target with a length that has no type may still get a second report; that predates this change.

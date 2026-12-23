@@ -69,9 +69,9 @@ Rejected: rejecting holders only at their use (keeps the machinery); keeping the
 
 ## Pull request 2: `exact-impl-cut` (its own change, after pull request 1)
 
-**G1. NX0606.** medium / medium. `kExactImpl = code<606>()`, reported in `declare_impl` on the last pass only, at the target type, `Placement::signature`, by `is_exact_target`; `conformance.cpp` skips the impl. Modify `codes.hpp`, `declarations.cpp`, `conformance.cpp`, `diagnostic-codes.md`, the analysis unit tests that use exact impls, `tests/unit/accepted_programs.hpp`, `fail/edit_method_on_view.nex` (target becomes `str`), count sites; create `fail/impl_for_exact_instance.nex`. The parser and name resolution keep the form.
+**G1. NX0606.** medium / medium. `kExactImpl = code<606>()`, reported in `declare_impl` on the last pass only, at the target type, `Placement::signature`, by `is_exact_target`; the impl still counts in `conformance.cpp` (owner, 23 December 2026: skipping it would add NX0601 to the NX0606). Modify `codes.hpp`, `declarations.cpp`, `conformance.cpp`, `diagnostic-codes.md`, the analysis unit tests that use exact impls, `tests/unit/accepted_programs.hpp`, `fail/edit_method_on_view.nex` (target becomes `str`), count sites; create `fail/impl_for_exact_instance.nex`. The parser and name resolution keep the form.
 
-**G2. Delete exact-method lookup.** medium / medium, no behaviour change: `exact_methods`, `declare_exact_method`, `exact_member`, `exact_may_supply`, `exact_static`, `begin_exact_call`, `Conformances::exact`, `DeclaredConformance::exact`, `written_methods`, and the `ViewMut` receiver rule of C1 that G1 makes unreachable, in `declarations`, `conformance`, `context.hpp`, `aggregates.cpp`, `calls.cpp`, `expressions.cpp`, `walker.hpp`.
+**G2. Delete exact-method lookup.** medium / medium, no behaviour change: `exact_methods`, `declare_exact_method`, `exact_member`, `exact_may_supply`, `exact_static`, `begin_exact_call`, `written_methods` (`Conformances::exact` stays, for the counting), and the `ViewMut` receiver rule of C1 that G1 makes unreachable, in `declarations`, `conformance`, `context.hpp`, `aggregates.cpp`, `calls.cpp`, `expressions.cpp`, `walker.hpp`.
 
 **G3. Documents and gate.** easy / low, as C6.
 

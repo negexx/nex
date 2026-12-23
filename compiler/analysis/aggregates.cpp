@@ -246,7 +246,7 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
     const std::optional<SymbolId> found =
         owner ? context.queries.member_of(*owner, name) : std::nullopt;
     if (!found) {
-        return exact_member(receiver, name);
+        return std::nullopt;
     }
     const names::Symbol& named = names::symbol(context.resolution, *found);
     if (named.kind == SymbolKind::enum_case || named.is_static) {
@@ -288,46 +288,6 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
                        .method = method};
 }
 
-std::optional<FoundMember> Walker::exact_member(TypeRef receiver, std::string_view name) {
-    const Context& context = context_;
-    const auto found = context.declared.exact_methods.find({receiver, name});
-    if (found == context.declared.exact_methods.end() ||
-        names::symbol(context.resolution, found->second).is_static) {
-        return std::nullopt;
-    }
-    const std::optional<Callee> callee = callee_of(found->second);
-    return FoundMember{.target = Target{.kind = TargetKind::method,
-                                        .symbol = found->second,
-                                        .builtin_member = {},
-                                        .type = {}},
-                       .type = callee ? callee->result : of(TypeKind::error),
-                       .method = true};
-}
-
-bool Walker::exact_may_supply(TypeRef receiver, std::string_view name) {
-    const Context& context = context_;
-    return std::ranges::any_of(context.declared.exact_methods, [&](const auto& entry) {
-        return entry.first.second == name && type_table().compatible(receiver, entry.first.first);
-    });
-}
-
-std::optional<SymbolId> Walker::exact_static(SymbolId type, std::string_view name) const {
-    const Context& context = context_;
-    if (names::symbol(context.resolution, type).kind != SymbolKind::type_alias) {
-        return std::nullopt;
-    }
-    const std::optional<TypeRef> aliased = declared_type(context, type);
-    if (!aliased) {
-        return std::nullopt;
-    }
-    const auto found = context.declared.exact_methods.find({*aliased, name});
-    if (found == context.declared.exact_methods.end() ||
-        !names::symbol(context.resolution, found->second).is_static) {
-        return std::nullopt;
-    }
-    return found->second;
-}
-
 std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span name) {
     const Context& context = context_;
     const TypeKind kind = kind_of(receiver);
@@ -351,10 +311,6 @@ std::expected<FoundMember, TypeRef> Walker::value_member(TypeRef receiver, Span 
     }
     const std::optional<FoundMember> found = member(receiver, text);
     if (!found) {
-        // What an unsolved part of the receiver is decides which impl it has.
-        if (type_table().has_handed_off(receiver) && exact_may_supply(receiver, text)) {
-            return std::unexpected{unsolved()};
-        }
         missing_member(receiver, name);
         return std::unexpected{of(TypeKind::error)};
     }

@@ -11,6 +11,7 @@ Rulings 32 and 36 of ADR 0021 (feature audit, accepted 23 December 2026, on `mai
 | Question | Ruling | By |
 |---|---|---|
 | `impl` for an array or a built-in type with arguments | Cut too: no impl target with type arguments and no array target. `impl I for File`, `str`, `String` and plain structs stay | owner |
+| A rejected `impl` and constraints | It still counts where a constraint is checked, so one mistake is one report | owner |
 | Wrapped views and receivers | The parameter rules also cover `Option` and `Result` of a view, and receivers. So `Option<ViewMut<..>>` cannot be a parameter | owner |
 | A `str` field | Banned like any view field, even if it only holds literals | owner |
 | What is static | All storage of a named constant, also an array inside another constant | owner |
@@ -20,6 +21,7 @@ Rulings 32 and 36 of ADR 0021 (feature audit, accepted 23 December 2026, on `mai
 ## Superseded
 
 - ADR 0006: the amendment on view holders.
+- ADR 0014: S6, the methods of an impl for an exact type.
 - ADR 0009: the rows that let a struct with a view field be a local holder.
 - ADR 0015: a view of a named constant array is a view of a temporary.
 - ADR 0017: the rows on named constant arrays, `take` view parameters, assigning a field of a holder, and view field defaults.

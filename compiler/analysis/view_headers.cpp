@@ -437,28 +437,20 @@ bool ViewRules::check_receiver(ModuleId module, const Header& header) {
         return true;
     }
     Context& context = context_;
+    // The one view that a receiver can be is a str: no impl is for a type with arguments (NX0606).
+    const Receiver receiver = *header.receiver;
+    if (context.result.types.get(*header.self).kind != TypeKind::str ||
+        (receiver != Receiver::take && receiver != Receiver::edit)) {
+        return true;
+    }
     const Span name = tree(context, module).span(header.signature->name);
-    const ViewFacts found = facts(*header.self);
-    // Before the rule of `edit`, so that a wrapped ViewMut has one message in every mode.
-    if (const std::optional<PassedView> passed = passed_view(*header.self)) {
-        const std::string_view method = spelling(context, name);
-        const std::optional<std::string> wrong =
-            mode_error(*passed, *header.receiver == Receiver::take,
-                       *header.receiver == Receiver::edit, std::format("edit fn {}", method));
-        if (wrong) {
-            report(context, module, kHeldView, name,
-                   std::format("the receiver of `{}` {}", method, *wrong), Placement::signature);
-            return false;
-        }
-    }
-    if (*header.receiver == Receiver::edit && found.view &&
-        context.result.types.get(*header.self).kind != TypeKind::view_mut) {
-        report(context, module, kHeldView, name,
-               std::format("the `edit` receiver of `{}` holds a view", spelling(context, name)),
-               Placement::signature);
-        return false;
-    }
-    return true;
+    report(context, module, kHeldView, name,
+           receiver == Receiver::take
+               ? std::format("the receiver of `{}` holds a view: a view is not owned, so read it",
+                             spelling(context, name))
+               : std::format("the `edit` receiver of `{}` holds a view", spelling(context, name)),
+           Placement::signature);
+    return false;
 }
 
 bool ViewRules::check_param(ModuleId module, const Param& param) {

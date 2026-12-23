@@ -317,11 +317,9 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
 }
 
 // A type parameter is a type, so it is no value by itself, and what follows it is looked up with
-// the type that it stands for. A static member that only an impl for an exact type supplies is of
-// that type alone, which an alias names (S6): through the bare generic type it is NX0301. The
-// appendix lists what a built-in type has, so another name after one is no member (R13). A case
-// with type parameters stands before a member only when nothing gives its type arguments. The
-// other reasons that reach here are of later checks.
+// the type that it stands for. The appendix lists what a built-in type has, so another name after
+// one is no member (R13). A case with type parameters stands before a member only when nothing
+// gives its type arguments. The other reasons that reach here are of later checks.
 TypeRef Walker::unresolved_path(const SegmentList& segments) {
     const Context& context = context_;
     if (deferred_reason(segments.front()) == names::DeferReason::generic_type) {
@@ -362,16 +360,9 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             report(kCannotInfer, before_at,
                    std::format("nothing here gives the type arguments of `{}`", named.name));
         } else if (deferred_reason(segment) == names::DeferReason::generic_type) {
-            // Only an impl for the exact type has the method, and a call of it is begun at once
-            // (begin_path_call): what reaches here names it without calling it, or names none.
-            const std::string_view text = spelling(context, segment);
-            if (exact_static(*before, text)) {
-                report(kTypeMismatch, segment,
-                       std::format("`{}` is a function, which can only be called", text));
-            } else {
-                report(kUnresolvedName, segment,
-                       std::format("`{}` has no static fn or case `{}`", named.name, text));
-            }
+            report(kUnresolvedName, segment,
+                   std::format("`{}` has no static fn or case `{}`", named.name,
+                               spelling(context, segment)));
         } else if (deferred_reason(segment) == names::DeferReason::library_member) {
             missing_library_member(*before, segment);
         } else if (named.kind == SymbolKind::function || named.kind == SymbolKind::method) {

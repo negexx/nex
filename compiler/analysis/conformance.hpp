@@ -25,9 +25,8 @@ struct DeclaredConformance {
     std::optional<names::SymbolId> named;  // what the name resolved to; nullopt where it is none
     bool built_in{};                       // Copy or Ordered, which no type declares (NX0604)
     TypeRef type;     // the struct or enum in its own declaration, or the target of the impl
-    bool exact{};     // an impl for one instance or one array type: it holds for that type only
+    bool exact{};     // a cut impl (NX0606): it holds for that type only
     bool repeated{};  // an earlier declaration of this interface holds for the same type (NX0303)
-    std::optional<ImplId> impl;  // the impl that declares it, which has methods of its own
 };
 
 // What is declared, found once when first asked, in the order of the declarations, and what has
@@ -37,18 +36,16 @@ struct Conformances {
     bool built{};
     std::vector<DeclaredConformance> declared;
     // The interface with the struct, the enum or the built-in type that declares it for all its
-    // instances, and with the one type that an exact impl declares it for.
-    std::map<std::pair<names::SymbolId, names::SymbolId>, std::uint32_t> whole;
-    std::map<std::pair<names::SymbolId, TypeRef>, std::uint32_t> exact;
-    // The interface with the type of every declaration, whole or exact, that has been noted.
-    std::set<std::pair<names::SymbolId, names::SymbolId>> owners;
+    // instances, and with the one type of an impl that is cut (NX0606), which still counts.
+    std::set<std::pair<names::SymbolId, names::SymbolId>> whole;
+    std::set<std::pair<names::SymbolId, TypeRef>> exact;
     // implementation(), by type and interface method.
     std::map<std::pair<TypeRef, names::SymbolId>, std::optional<Target>> implemented;
 };
 
 // Whether the type declares the interface: a generic parameter by its constraints, a struct or
-// enum by its conformance clause or an impl for its symbol, an instance, array or built-in type by
-// an impl for that exact type. A broken conformance still counts.
+// enum by its conformance clause or an impl for its symbol, a built-in type by an impl for it. A
+// broken conformance still counts, and so does a cut impl (NX0606).
 [[nodiscard]] bool conforms(Context& context, TypeRef type, names::SymbolId interface);
 // The method that implements the interface method for the type: of its body, of an impl, or a
 // built-in member (Target::builtin_member). nullopt where none matches.

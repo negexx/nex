@@ -255,47 +255,6 @@ TEST(AnalysisGenericResults, AReadParameterIsNotConditionedAndACopyParameterIs) 
               unhandled_at({5}));
 }
 
-// A parameter that names an interface is conditioned as any other: an impl can make a Result
-// conform to it, and then a body that drops its value must not take one.
-TEST(AnalysisGenericResults, AParameterThatNamesAnInterfaceAResultConformsToIsConditioned) {
-    constexpr std::string_view kNamed{"import std.fs.{File, IoError}\n"
-                                      "interface Named {\n"
-                                      "}\n"
-                                      "impl Named for Result<void, IoError> {\n"
-                                      "}\n"};
-    EXPECT_EQ(type_errors(std::string{kNamed} + "fn named<T: Named>(take v: T) {\n"
-                                                "}\n"
-                                                "fn example(take file: File) {\n"
-                                                "    named(file.close())\n"
-                                                "}\n"),
-              unhandled_at({9}));
-    EXPECT_EQ(type_errors(std::string{kNamed} + "fn named<T: Named>(take v: T) {\n"
-                                                "    _ = v\n"
-                                                "}\n"
-                                                "fn example(take file: File) {\n"
-                                                "    named(file.close())\n"
-                                                "}\n"),
-              std::vector<Reported>{});
-}
-
-// The condition goes on through a parameter that names an interface.
-TEST(AnalysisGenericResults, AConstrainedParameterPassedOnTakesTheCondition) {
-    EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
-                          "interface Named {\n"
-                          "}\n"
-                          "impl Named for Result<void, IoError> {\n"
-                          "}\n"
-                          "fn sink<U>(take u: U) {\n"
-                          "}\n"
-                          "fn pass<T: Named>(take v: T) {\n"
-                          "    sink(v)\n"
-                          "}\n"
-                          "fn example(take file: File) {\n"
-                          "    pass(file.close())\n"
-                          "}\n"),
-              unhandled_at({12}));
-}
-
 // Where the Result does not meet the constraint, the use is NX0601 and nothing more.
 TEST(AnalysisGenericResults, AResultThatDoesNotMeetTheConstraintIsOnlyNX0601) {
     EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"

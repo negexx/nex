@@ -50,6 +50,8 @@ inline constexpr DiagnosticCode kNotConforming = DiagnosticCode::code<603>();
 inline constexpr DiagnosticCode kBuiltinConformance = DiagnosticCode::code<604>();
 // A limit of this compiler, as NX0104 is: the instance step lists no more than kMaxInstances.
 inline constexpr DiagnosticCode kInstanceLimit = DiagnosticCode::code<605>();
+// No impl has a target with type arguments or an array (ADR 0022).
+inline constexpr DiagnosticCode kExactImpl = DiagnosticCode::code<606>();
 inline constexpr DiagnosticCode kNotConstant = DiagnosticCode::code<701>();
 inline constexpr DiagnosticCode kConstantOverflow = DiagnosticCode::code<702>();
 inline constexpr DiagnosticCode kAssertFalse = DiagnosticCode::code<703>();
