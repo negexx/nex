@@ -85,6 +85,8 @@ Decided on 23 December 2026. Each still needs an ADR, a reference change and che
 43. **C callbacks are added now,** as a C function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` can be passed without a marker; extra data goes through `PtrMut<u8>`; `Option<CFn(..)>` is the nullable form; calling a received `CFn` needs `unsafe`.
 44. **`Map` is the still-split design:** dense `keys` and `values` with insertion order, a position index, a 64-bit AES-based keyed hash with SipHash where AES is missing, no stored hash for integer keys, and growth in place for large maps. Where `String` keys keep a hash it has 64 bits.
 45. **The C function pointer type is spelled `CFn(A, B) -> R`.** `fn(..)` stays free for Nex function values.
+46. **Optional parameters are named, with constant defaults.** `fn open(path: str, mode: Mode = .read)`; a call leaves the argument out or writes `mode: .append`. Required arguments are never named. This reverses the named-argument part of ruling 30 and takes default parameters out of the delayed list of ruling 38.
+47. **`nex size` and waiting for a thread in its destructor are cut; `@no_trap` is delayed; `File.open` stays callable anywhere,** with no passed-in I/O capability.
 
 Where these differ from the tables and verdict lists here, the decisions win.
 

@@ -28,7 +28,7 @@ fs.rename(temp, path, replace: true)?
 fs.replace(path, data)?           // the same atomic replacement, in one call
 ```
 
-**Conflict to resolve.** The owner cut named arguments ([decision 30](../reviews/feature-audit.md#owner-decisions)), and this API uses them (`mode: .append`, `replace: true`). The spelling needs a new ruling; the code below is unchanged.
+Named optional arguments with constant defaults are decided (ruling 46) and not implemented.
 
 ## API of the first release
 
@@ -79,7 +79,7 @@ interface Writer { edit fn write(src: View<u8>) throws(IoError) }
 
 ## Needed first
 
-Optional named arguments (cut by decision 30, see above), moving the file out so `finish` can return it (decision 13 allows that only if the wrapper has no `drop` block), the must-finish rule, `for` loops (decision 3), a private boundary to the operating system, and a copyable enum with a payload if `IoError` is to keep the platform code.
+Optional named arguments (decision 46), moving the file out so `finish` can return it (decision 13 allows that only if the wrapper has no `drop` block), the must-finish rule, `for` loops (decision 3), a private boundary to the operating system, and a copyable enum with a payload if `IoError` is to keep the platform code.
 
 ## Testing
 

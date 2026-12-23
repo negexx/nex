@@ -177,3 +177,16 @@ The rules say a loss against the baseline blocks approval until it is explained 
 - **Memory** equals `slotmap_like` in live bytes. With no holes, a 16-byte value costs 27 to 38 bytes per entry as capacity is used fully or barely, and 41 to 58 at the peak of growth. For `u64`, generations apart would take 16 bytes per entry on average instead of 22.
 - **Slowest insert** at 2 million slots was 3.8 ms, against 8.0 ms for `slotmap_like`.
 - **Not measured:** elements that need cleanup, hole patterns other than random, raw pointers, and a second machine.
+
+## The churn gap, investigated
+
+Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources and raw rows are in [bench/pool/churn](../../bench/pool/churn/).
+
+| Value bytes, entries, % holes | As before | Fixed | `slotmap` imitation |
+|---|---:|---:|---:|
+| 4, 8, 50 | 3.39 | 2.83 | 2.48 |
+| 64, 8, 50 | 4.97 | 3.10 | 3.64 |
+| 4, 1,024, 0 | 2.07 | 1.99 | 1.87 |
+| 4, 32,768, 0 | 2.22 | 2.21 | 2.10 |
+
+With the fix no cell counts as a loss under the churn rule. The remaining 5 to 14% at 4 bytes matches the cost of retiring generations, which the imitation does not do; that is an inference from a variant that adds retirement to it. The full suite and the decision program were not run again, so the tables above are from before the fix. A real Nex `Pool` should make the free head known on the growth path and check the emitted code.

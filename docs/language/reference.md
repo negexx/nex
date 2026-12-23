@@ -3906,6 +3906,8 @@ struct Header { length: u8 }
 - Explicit generic arguments in calls, value parameters in generic declarations such as `FixedBuffer<T, n>`, and `where` clauses.
 - Closures, lazy iterators, `async`, `dyn`, reflection, `unsafe`, `comptime for` and `comptime fn`. These are Later and have no production. `async`, `dyn`, reflection (`meta`) and `unsafe` have reserved words. Closures and lazy iterators need no new word, and `comptime for` and `comptime fn` use the keyword `comptime`. `comptime if` is Prototype in the catalogue, and the first grammar leaves it out because the first slices need only `comptime assert`.
 - Named call arguments, declared `init`, default parameters and the `struct Point(x: f32, y: f32)` shorthand.
+
+**Decided, not implemented (ADR 0019).** Optional parameters with constant defaults are added and are passed by name (ruling 46). `init` and the shorthand stay out.
 - Loops other than `for` over a range, and bitwise or shift operators.
 - String interpolation, raw multiline strings and character literals. The catalogue calls raw multiline literals Core and the reference calls them a later convenience, and no document gives a spelling, so the first grammar has neither.
 

@@ -5,7 +5,7 @@
 
 ## Context
 
-The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 44 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented, measured or binding until the owner accepts this record.
+The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 47 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented, measured or binding until the owner accepts this record.
 
 ## Decision
 
@@ -102,6 +102,8 @@ The owner can veto these.
 - Ruling 2: parameters and locals keep shadowing a field, because they are inside the method. The clash is between a field and a module declaration, import or prelude name.
 - Ruling 9: a struct parameter that only holds data through its fields does not count for inference, so one view parameter beside it is still inferred. It may be named by `from`.
 - Ruling 12 and 4: "a temporary gives the values themselves" is about payloads; `match make() { s => ... }` is a bare arm and is an error.
+46. **Optional parameters are named, with constant defaults.** `fn open(path: str, mode: Mode = .read)`; a call leaves the argument out or writes `mode: .append`. Required arguments are never named. This reverses the named-argument part of ruling 30 and takes default parameters out of the delayed list of ruling 38.
+47. **`nex size` and waiting for a thread in its destructor are cut; `@no_trap` is delayed; `File.open` stays callable anywhere,** with no passed-in I/O capability.
 
 ## Open points
 
@@ -109,7 +111,7 @@ The owner can veto these.
 - The C boundary: the checks on views built from C input, and its own design and ADR.
 - Ruling 42: how a host sets the trap hook.
 - Ruling 43: the spelling of `CFn` and its calling rules, such as where a `CFn` may be stored.
-- Ruling 30: the file, thread and map proposals use named arguments (`mode: .append`), which are now cut and have no replacement.
+- Ruling 46: the diagnostic codes and the grammar for optional parameters are not designed.
 - Ruling 32: whether `impl` for an array or built-in type with arguments, such as `[u8; 3]`, is cut too.
 - Ruling 33: whether `nameof` and `typeof` stay reserved words, and whether constants may still call functions, as `Nex.md` proposes.
 - Ruling 34: which operations count as writing.

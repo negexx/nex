@@ -1,0 +1,14 @@
+mem u64 64 done at 0 s
+mem u64 1k done at 0 s
+mem u64 32k done at 0 s
+mem u64 256k done at 2 s
+mem u64 2m done at 15 s
+mem u32 64 done at 15 s
+mem u32 1k done at 15 s
+mem u32 32k done at 15 s
+mem u32 256k done at 16 s
+mem u32 2m done at 27 s
+mem str 64 done at 27 s
+mem str 1k done at 27 s
+mem str 32k done at 28 s
+mem str 256k done at 32 s
