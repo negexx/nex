@@ -1,0 +1,155 @@
+-- as timed
+ok hashbrown_sip
+ok hashbrown_aes
+ok map_bool
+ok split_12
+ok split_15
+ok split_20_15
+ok packed_15
+ok flat_tags
+ok hashbrown_aes#again
+ok direct
+ok split_20_15#again
+ok hashbrown_sip
+ok hashbrown_aes
+ok map_bool
+ok split_12
+ok split_15
+ok split_20_15
+ok packed_15
+ok flat_tags
+ok hashbrown_aes#again
+ok direct
+ok split_20_15#again
+ok hashbrown_sip
+ok hashbrown_aes
+ok map_bool
+ok split_12
+ok split_20_15
+ok split_20_15_bare
+ok flat_tags
+ok split_20_15#again
+ok hashbrown_aes
+ok map_bool
+ok scan_0
+ok scan_4
+ok scan_16
+ok scan_32
+ok flat_tags
+ok scan_0#again
+ok hashbrown_aes
+ok map_bool
+ok scan_0
+ok scan_16
+ok scan_32
+ok flat_tags
+ok scan_0#again
+ok hashbrown_aes
+ok map_bool
+ok scan_0
+ok scan_4
+ok scan_16
+ok flat_tags
+ok scan_0#again
+ok split_20_15, large
+ok split_20_15 u32, large
+ok split_20_15 str, large
+ok packed_15, large
+ok direct, large
+ok direct u32, large
+-- low limits
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok direct
+ok direct, load less
+ok direct
+ok direct, load less
+-- colliding hashes: 1, 3 and 40 values, and all ones
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok 12
+ok 12@11
+ok 15@14
+ok 20, 12
+ok 20, 15, 12
+ok 20@18, 15@14, 12@11
+ok packed
+ok 20, packed@14
+ok flat tags
+ok direct
+ok direct, load less
+ok direct
+ok direct, load less
+ok direct
+ok direct, load less
+ok direct
+ok direct, load less
+all checks passed

@@ -24,7 +24,7 @@ View<T>
     fn prefix(n: usize) -> Option<View<T>> from self
 
 Option<T> where T is Copy
-    fn ok_or<E>(take error: E) -> Result<T, E>
+    fn ok_or<E>(take error: E) -> T throws(E)
 
 Buffer<T> where T is Copy
     edit fn try_extend(values: View<T>) throws(AllocError)
@@ -39,7 +39,7 @@ Buffer<T> where T is Copy
 ### Separate language decisions
 
 - **Local type inference.** Let a later `View<u8>` parameter constrain the earlier array literal. Reject conflicting uses and values outside the inferred type.
-- **Direct iteration.** Evaluate the collection expression once. Start with shared reads of copyable elements from arrays, views and buffers. Preserve indexed ranges for paired output.
+- **Direct iteration.** `for x in items` is decided ([decision 3](../reviews/feature-audit.md#owner-decisions)). Evaluate the collection expression once. Start with shared reads of copyable elements from arrays, views and buffers. Preserve indexed ranges for paired output.
 - **Early exit from catch.** Permit a handler to throw a mapped error. A successful call must bypass that handler, including when it returns an owner.
 - **Ordering options.** The short peak update requires `.none < .some(0)`. This affects every ordered option. If that convention is rejected, retain an explicit match or provide a dedicated maximum over present readings.
 - **Destructuring.** A future `split_first()` must return the head and borrowed tail together. Decide tuple patterns and returned origins first. The checked-prefix decoder works without either.

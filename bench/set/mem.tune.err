@@ -1,0 +1,5 @@
+mem tune 64 done at 0 s
+mem tune 1k done at 0 s
+mem tune 32k done at 0 s
+mem tune 256k done at 2 s
+mem tune 2m done at 23 s

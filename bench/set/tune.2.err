@@ -1,0 +1,8 @@
+tune 1k 1024 done at 2 s
+tune 1k 1290 done at 3 s
+tune 1k 1625 done at 5 s
+tune 32k 32768 done at 6 s
+tune 32k 41285 done at 8 s
+tune 32k 52015 done at 9 s
+tune 2m 2097152 done at 21 s
+tune 2m 2965820 done at 40 s
