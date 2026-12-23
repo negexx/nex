@@ -62,6 +62,9 @@ rule.generic-moves A value of a type parameter without Copy moves like any other
 rule.generics-over-views A generic parameter cannot be instantiated with a view type
 rule.head-restriction A struct literal directly in an if head is a syntax error
 rule.import-cycle An import cycle is reported at the import in the module that sorts last
+rule.index-edit-of-base An index that edits the base of the element being read is rejected
+rule.index-edit-of-viewed-owner An index that edits the owner of the named view it indexes is rejected
+rule.index-reads-base The base of an element may be read while it is lent to the access
 rule.indexed-write-edit-in-index An index of a write that edits its base is rejected
 rule.indexed-write-edit-in-value A right side that edits the base of the indexed write is rejected
 rule.indexed-write-move-in-value A right side that moves the base of the indexed write is rejected
@@ -110,6 +113,7 @@ rule.self-containment A struct that holds itself by value is rejected
 rule.shadowing An inner block may shadow an outer name
 rule.shared-view-not-mutable Nothing is changed through a str or a View, so a part of one cannot be passed for edit
 rule.spread-copy-elements A spread takes only elements that are Copy
+rule.spread-source-edited A later element that edits the source of an earlier spread is rejected
 rule.static-data A view of static data can be returned on any path
 rule.struct-literals A struct literal must name every field that has no default
 rule.subview-through-question A subview passed to a call and taken out with ? is accepted
@@ -124,6 +128,7 @@ rule.unresolved-names Every name must resolve to a declaration
 rule.untyped-float-literal A let with a bare float literal and no annotation is rejected
 rule.untyped-integer-literal A let with a bare integer literal and no annotation is rejected
 rule.unused-values Unused parameters, bindings and views are accepted
+rule.view-rebound A view binding that is given another view releases the first owner
 rule.use-after-close A file consumed by close cannot be used again
 rule.usize-width A literal beyond 32 bits is accepted as a usize on a 64-bit target
 rule.viewmut-edit-origin A ViewMut result needs an edit origin

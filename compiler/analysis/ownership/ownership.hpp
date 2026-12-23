@@ -25,4 +25,21 @@ namespace nex::analysis::ownership {
 check(const SourceMap& map, const names::Package& package, const names::Resolution& resolution,
       const Analysis& analysis, std::size_t max_diagnostics);
 
+// The errors that check gives without a limit, and how many of them only a rule that is stricter
+// than the program needs causes, by cause.
+struct Rejections {
+    std::vector<Diagnostic> diagnostics;
+    // A loan is of the whole owner, and it and the access split at different fields. This counts
+    // too few: views of two fields that are united have only the path that both are part of, so an
+    // access to a third field is not seen to split from them.
+    std::size_t disjoint_fields{};
+    // A view has more than one origin: none until the result of a call carries a loan.
+    std::size_t several_origins{};
+};
+
+// As check, for the same arguments. Telling the causes apart takes work that check leaves out.
+[[nodiscard]] std::expected<Rejections, std::string>
+count_rejections(const SourceMap& map, const names::Package& package,
+                 const names::Resolution& resolution, const Analysis& analysis);
+
 }  // namespace nex::analysis::ownership

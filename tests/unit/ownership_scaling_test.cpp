@@ -1,21 +1,33 @@
 // The move checker costs what the graph costs, up to a logarithm and one bit for each moved value
 // and block. The assertion on time is the CTest TIMEOUT: at these sizes work that is quadratic in
 // the uses or the moves of one value takes minutes and linear work takes seconds.
+//
+// The loan checker looks at 64 holders, loans or owners at a time, and each batch may walk the
+// whole graph, so some of its families are quadratic by design, with a small constant. Each of them
+// is checked at a size and at twice that size, and the second time is held to a multiple of the
+// first.
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser_depth.hpp"
 #include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <functional>
 #include <iterator>
+#include <limits>
+#include <optional>
 #include <print>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -138,6 +150,343 @@ TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
     EXPECT_EQ(
         checked_in_time(text),
         (std::vector<Reported>{{.code = "NX0203", .module = "main", .line = (2 * kArms) + 5}}));
+}
+
+// ----- The loan checker -----
+
+// Before each program of its families, after the lines of kHelpers.
+constexpr std::string_view kViews{"fn look(v: View<u8>) { }\n"
+                                  "fn fresh() -> Buffer<u8> => fresh()\n"
+                                  "fn empty_out(edit packet: Buffer<u8>) -> usize { return 0 }\n"
+                                  "struct Two { a: View<u8>, b: View<u8> }\n"};
+
+// How much longer twice the size may take: 2 for linear work and 4 for quadratic work, each with
+// room for a logarithm, the cache and a busy machine. Cubic work takes 8.
+constexpr double kLinear = 3.2;
+constexpr double kQuadratic = 6.0;
+// A shorter time is mostly noise.
+constexpr double kShortest = 0.02;
+constexpr int kRuns = 5;
+
+// A program after the helpers, and what the checker says of it.
+class Program {
+public:
+    template <class... Args> void add(std::format_string<Args...> format, Args&&... args) {
+        std::format_to(std::back_inserter(text_), format, std::forward<Args>(args)...);
+    }
+
+    // The line that is added next is refused.
+    void refuse(std::string_view code) {
+        const auto before = std::ranges::count(kHelpers, '\n') + std::ranges::count(kViews, '\n') +
+                            std::ranges::count(text_, '\n');
+        expected_.push_back({.code = std::string{code},
+                             .module = "main",
+                             .line = static_cast<std::uint64_t>(before) + 1});
+    }
+
+    [[nodiscard]] const std::string& text() const noexcept { return text_; }
+
+    [[nodiscard]] const std::vector<Reported>& expected() const noexcept { return expected_; }
+
+private:
+    std::string text_;
+    std::vector<Reported> expected_;
+};
+
+// The program must be refused as it says. Where a limit is given, it is refused more often than
+// that, and only the number of diagnostics is compared: the limit and the note.
+void expect_found(const Typed& typed, const std::vector<nex::Diagnostic>& found,
+                  const Program& program, std::optional<std::size_t> limit) {
+    if (limit) {
+        EXPECT_EQ(found.size(), *limit + 1);
+    } else {
+        EXPECT_EQ(names_fixture::reported_of(typed.checked, found), program.expected());
+    }
+}
+
+// The shortest of a few checks of the program, as one may run on a slower core than another.
+[[nodiscard]] double seconds_to_check(const Program& program, std::optional<std::size_t> limit) {
+    const Typed typed = type_check(
+        {{.path = "main", .text = std::format("{}{}{}", kHelpers, kViews, program.text())}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              std::vector<Reported>{});
+    if (!typed.analysis.diagnostics.empty()) {
+        return 0;
+    }
+    double shortest = std::numeric_limits<double>::max();
+    for (int run = 0; run < kRuns; ++run) {
+        const auto before = std::chrono::steady_clock::now();
+        const auto found =
+            ownership::check(typed.checked.map, typed.checked.package, typed.checked.resolution,
+                             typed.analysis, limit.value_or(nex::kDefaultMaxDiagnostics));
+        const std::chrono::duration<double> taken = std::chrono::steady_clock::now() - before;
+        shortest = std::min(shortest, taken.count());
+        if (!found) {
+            ADD_FAILURE() << found.error();
+            return 0;
+        }
+        expect_found(typed, *found, program, limit);
+    }
+    return shortest;
+}
+
+// Checks a family at the size and at twice the size.
+void expect_growth(const std::function<Program(std::size_t)>& family, std::size_t size, double most,
+                   std::optional<std::size_t> limit = std::nullopt) {
+    const double once = seconds_to_check(family(size), limit);
+    const double twice = seconds_to_check(family(2 * size), limit);
+    const double ratio = twice / std::max(once, kShortest);
+    testing::Test::RecordProperty("check_seconds", std::format("{:.3f} {:.3f}", once, twice));
+    std::println("check: {:.3f} s at {}, {:.3f} s at {}, ratio {:.2f}", once, size, twice, 2 * size,
+                 ratio);
+    EXPECT_LE(ratio, most);
+}
+
+// `p0: Buffer<u8>` and on, each after a comma.
+void add_parameters(Program& program, std::size_t count, std::string_view mode) {
+    for (std::size_t at = 0; at < count; ++at) {
+        program.add(", {}p{}: Buffer<u8>", mode, at);
+    }
+}
+
+// Every view is live across a branch for each of those after it, so each batch of views walks the
+// blocks of all: quadratic by design.
+[[nodiscard]] Program many_views_of_one_owner(std::size_t views) {
+    Program program;
+    program.add("fn g(flag: bool, take p: Buffer<u8>) {{\n");
+    for (std::size_t at = 0; at < views; ++at) {
+        program.add("    let v{} = p[..]\n    if flag {{\n    }}\n", at);
+    }
+    program.refuse("NX0201");
+    program.add("    p.clear()\n");
+    for (std::size_t at = 0; at < views; ++at) {
+        program.add("    look(v{})\n", at);
+    }
+    program.add("    p.clear()\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyViewsOfOneOwner) {
+    expect_growth(many_views_of_one_owner, 8'000, kQuadratic);
+}
+
+[[nodiscard]] Program many_owners_joined_into_one_view(std::size_t owners) {
+    Program program;
+    program.add("enum K {{ c0");
+    for (std::size_t at = 1; at < owners; ++at) {
+        program.add(", c{}", at);
+    }
+    program.add(" }}\nfn g(k: K");
+    add_parameters(program, owners, "take ");
+    program.add(") {{\n    let v: View<u8> = match k {{\n");
+    for (std::size_t at = 0; at < owners; ++at) {
+        program.add("        .c{0} => p{0}[..],\n", at);
+    }
+    program.add("    }}\n");
+    program.refuse("NX0201");
+    program.add("    p{}.clear()\n    look(v)\n", owners / 2);
+    for (std::size_t at = 0; at < owners; ++at) {
+        program.add("    p{}.clear()\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyOwnersJoinedIntoOneView) {
+    expect_growth(many_owners_joined_into_one_view, 8'000, kQuadratic);
+}
+
+// The last argument has a branch, and edits what all the others are lent.
+[[nodiscard]] Program many_arguments_of_one_root(std::size_t arguments) {
+    Program program;
+    program.add("fn eat(");
+    for (std::size_t at = 0; at < arguments; ++at) {
+        program.add("p{}: Buffer<u8>, ", at);
+    }
+    program.add("n: usize) {{ }}\nfn g(o: Option<u8>, take p: Buffer<u8>) {{\n    eat(");
+    for (std::size_t at = 0; at < arguments; ++at) {
+        program.add("p, ");
+    }
+    program.refuse("NX0204");
+    program.add("match o {{ .some(_) => empty_out(p), .none => 0 }})\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyArgumentsOfOneRootWithABranchInTheLast) {
+    expect_growth(many_arguments_of_one_root, 80'000, kLinear);
+}
+
+[[nodiscard]] Program many_arguments_of_many_roots(std::size_t arguments) {
+    Program program;
+    program.add("fn eat(");
+    for (std::size_t at = 0; at < arguments; ++at) {
+        program.add("p{}: Buffer<u8>, ", at);
+    }
+    program.add("n: usize) {{ }}\nfn g(o: Option<u8>");
+    add_parameters(program, arguments, "take ");
+    program.add(") {{\n    eat(");
+    for (std::size_t at = 0; at < arguments; ++at) {
+        program.add("p{}, ", at);
+    }
+    program.refuse("NX0204");
+    program.add("match o {{ .some(_) => empty_out(p0), .none => 0 }})\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyArgumentsOfManyRootsWithABranchInTheLast) {
+    expect_growth(many_arguments_of_many_roots, 40'000, kLinear);
+}
+
+// Nests of loops to the depth that the parser takes. Each level views a var, and gives the view
+// again after the loops inside it, so that versions of it meet at the head of its loop. The size is
+// the number of nests, each of which is apart from the others.
+[[nodiscard]] Program loops_of_views(std::size_t nests) {
+    constexpr std::size_t kDeep = nex::kMaxDepth - 3;
+    Program program;
+    program.add("fn g(n: usize) {{\n");
+    for (std::size_t nest = 0; nest < nests; ++nest) {
+        for (std::size_t at = 0; at < kDeep; ++at) {
+            program.add("var x{0}_{1} = fresh()\nvar v{0}_{1} = x{0}_{1}[..]\n"
+                        "for _ in 0..n {{\nlook(v{0}_{1})\n",
+                        nest, at);
+        }
+        for (std::size_t at = kDeep; at-- > 0;) {
+            program.add("x{0}_{1}.clear()\nv{0}_{1} = x{0}_{1}[..]\n}}\n", nest, at);
+        }
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ViewsInLoopsNestedToTheDepthLimit) {
+    expect_growth(loops_of_views, 50, kLinear);
+}
+
+// Each view holds what the one before holds and one owner more. What a batch of them has is found
+// by walking back along the chain: quadratic by design.
+[[nodiscard]] Program chain_of_views(std::size_t links) {
+    Program program;
+    program.add("fn g(flag: bool");
+    add_parameters(program, links, "take ");
+    program.add(") {{\n    let h0 = Two {{ a: p0[..], b: p0[..] }}\n");
+    for (std::size_t at = 1; at < links; ++at) {
+        program.add("    let h{0} = Two {{ a: h{1}.a, b: p{0}[..] }}\n    if flag {{\n    }}\n", at,
+                    at - 1);
+    }
+    program.refuse("NX0201");
+    program.add("    p0.clear()\n    look(h{}.a)\n", links - 1);
+    for (std::size_t at = 0; at < links; ++at) {
+        program.add("    p{}.clear()\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, AChainWhereEachViewAddsAnOwner) {
+    expect_growth(chain_of_views, 8'000, kQuadratic);
+}
+
+// One binding with a view of each owner on a branch of its own, used, then each owner cleared.
+// Each version holds what the one before holds: quadratic by design.
+[[nodiscard]] Program one_binding_of_many_owners(std::size_t owners) {
+    Program program;
+    program.add("fn g(flag: bool");
+    add_parameters(program, owners, "take ");
+    program.add(") {{\n    var v = p0[..]\n");
+    for (std::size_t at = 1; at < owners; ++at) {
+        program.add("    if flag {{\n        v = p{}[..]\n    }}\n", at);
+    }
+    program.add("    look(v)\n");
+    for (std::size_t at = 0; at < owners; ++at) {
+        program.add("    p{}.clear()\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, OneViewGivenEachOwnerOnABranchThenEachCleared) {
+    expect_growth(one_binding_of_many_owners, 8'000, kQuadratic);
+}
+
+// Each store makes a version, and each branch another where they meet, all of which hold what the
+// ones before hold: quadratic by design.
+[[nodiscard]] Program field_stores_on_branches(std::size_t stores) {
+    Program program;
+    program.add("fn g(flag: bool, take p: Buffer<u8>, take q: Buffer<u8>) {{\n"
+                "    var h = Two {{ a: p[..], b: p[..] }}\n");
+    for (std::size_t at = 0; at < stores; ++at) {
+        program.add("    if flag {{\n        h.a = q[..]\n    }}\n");
+    }
+    program.refuse("NX0201");
+    program.add("    q.clear()\n    look(h.a)\n    p.clear()\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyFieldStoresIntoOneHolderOnBranches) {
+    expect_growth(field_stores_on_branches, 4'000, kQuadratic);
+}
+
+// Each local is an owner that ends with the function, so it is spread towards what is returned.
+[[nodiscard]] Program many_returns(std::size_t returns) {
+    Program program;
+    program.add("fn g(flag: bool, p: Buffer<u8>) -> View<u8> {{\n");
+    for (std::size_t at = 0; at < returns; ++at) {
+        program.add("    let x{0} = fresh()\n    look(x{0}[..])\n    let v{0} = p[..]\n"
+                    "    if flag {{\n        return v{0}\n    }}\n",
+                    at);
+    }
+    program.add("    return p[..]\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyReturns) { expect_growth(many_returns, 8'000, kLinear); }
+
+// Every return is refused, each for an owner of its own. Only those up to the limit are explained,
+// which is linear in the graph for each.
+[[nodiscard]] Program many_returns_of_local_views(std::size_t returns) {
+    Program program;
+    program.add("fn g(flag: bool, p: Buffer<u8>) -> View<u8> {{\n");
+    for (std::size_t at = 0; at < returns; ++at) {
+        program.add("    let x{0} = fresh()\n    if flag {{\n        return x{0}[..]\n    }}\n",
+                    at);
+    }
+    program.add("    return p[..]\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyReturnsOfViewsOfLocals) {
+    constexpr std::size_t kReports = 10;
+    expect_growth(many_returns_of_local_views, 8'000, kLinear, kReports);
+}
+
+[[nodiscard]] Program many_block_ends(std::size_t blocks) {
+    Program program;
+    program.add("fn g(flag: bool) {{\n");
+    for (std::size_t at = 0; at < blocks; ++at) {
+        program.add("    if flag {{\n        let x = fresh()\n        let v = x[..]\n"
+                    "        look(v)\n    }}\n");
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyBlockEnds) { expect_growth(many_block_ends, 8'000, kLinear); }
+
+// Each block ends an owner that the outer view may have, and the next use of that view is found
+// from each end, 64 at a time: quadratic by design. They share that use, so it is reported once.
+[[nodiscard]] Program many_block_ends_under_one_view(std::size_t blocks) {
+    Program program;
+    program.add("fn g(flag: bool, p: Buffer<u8>) {{\n    var v = p[..]\n");
+    for (std::size_t at = 0; at < blocks; ++at) {
+        program.add("    if flag {{\n        let x = fresh()\n        v = x[..]\n    }}\n");
+    }
+    program.refuse("NX0202");
+    program.add("    look(v)\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyBlockEndsUnderOneView) {
+    expect_growth(many_block_ends_under_one_view, 4'000, kQuadratic);
 }
 
 }  // namespace

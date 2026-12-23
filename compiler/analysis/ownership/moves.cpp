@@ -7,11 +7,11 @@
 
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
-#include "analysis/flow/dominators.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/places.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -45,14 +45,6 @@ using flow::LocalKind;
 using flow::TempId;
 
 // ----- What happens to each value -----
-
-// An instruction of a block, or its terminator, which comes after them all.
-struct Point {
-    std::uint32_t block{};
-    std::uint32_t at{};
-
-    friend bool operator==(const Point&, const Point&) = default;
-};
 
 // What one point does to one value: it uses it, then moves it, then writes the whole of it.
 struct Event {
@@ -231,59 +223,6 @@ private:
 
 // ----- Which uses a move may reach -----
 
-// The edges between the blocks that are reached, and a reverse postorder of them.
-struct Edges {
-    std::vector<std::vector<BlockId>> successors;
-    std::vector<std::vector<BlockId>> predecessors;
-    std::vector<std::uint32_t> order;  // by BlockId: its place in blocks
-    std::vector<BlockId> blocks;
-};
-
-[[nodiscard]] Edges edges_of(const Graph& graph, const std::vector<bool>& reached) {
-    const std::size_t count = graph.blocks.size();
-    Edges edges{.successors = std::vector<std::vector<BlockId>>(count),
-                .predecessors = std::vector<std::vector<BlockId>>(count),
-                .order = std::vector<std::uint32_t>(count),
-                .blocks = {}};
-    for (std::uint32_t block = 0; block < count; ++block) {
-        if (!reached[block]) {
-            continue;
-        }
-        edges.successors[block] = flow::detail::successors(graph.blocks[block].terminator);
-        for (const BlockId next : edges.successors[block]) {
-            edges.predecessors[next.index].push_back({.index = block});
-        }
-    }
-
-    struct Visit {
-        BlockId block;
-        std::size_t next{};
-    };
-
-    std::vector<bool> entered(count);
-    std::vector<Visit> open{{.block = {.index = 0}}};
-    entered[0] = true;
-    while (!open.empty()) {
-        Visit& visit = open.back();
-        const std::vector<BlockId>& next = edges.successors[visit.block.index];
-        if (visit.next == next.size()) {
-            edges.blocks.push_back(visit.block);
-            open.pop_back();
-            continue;
-        }
-        const BlockId to = next[visit.next++];
-        if (!entered[to.index]) {
-            entered[to.index] = true;
-            open.push_back({.block = to});
-        }
-    }
-    std::ranges::reverse(edges.blocks);
-    for (std::uint32_t at = 0; at < edges.blocks.size(); ++at) {
-        edges.order[edges.blocks[at].index] = at;
-    }
-    return edges;
-}
-
 // A value with a use that a move may reach.
 struct Misused {
     std::reference_wrapper<const Events> events;
@@ -397,18 +336,6 @@ private:
 };
 
 // ----- Where each move is reported -----
-
-[[nodiscard]] Span span_at(const Graph& graph, Point point) {
-    const flow::Block& block = graph.blocks[point.block];
-    return point.at < block.instructions.size() ? block.instructions[point.at].span
-                                                : block.terminator_span;
-}
-
-// The order of the source, and of the graph where two places start at the same one.
-[[nodiscard]] std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>
-source_order(const Graph& graph, Point point) {
-    return {span_at(graph, point).begin, point.block, point.at};
-}
 
 // What the use at a place in the events is the first of, by the place of each move there. A walk
 // back from each use, in source order, stops at the move or write before it on each path, passing

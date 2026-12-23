@@ -23,6 +23,14 @@ struct Violation {
     Span at{};
     std::string message;
     std::vector<RelatedLocation> related;
+    // The edit, move or read itself, where that is reported at the operand around it.
+    std::optional<Span> access = std::nullopt;
+    // Whether only the rule that a loan is of the whole owner refuses it: the loan and the access
+    // split at different fields.
+    bool conservative{};
+    // Which conflict with a live view it is, or of an NX0202 which view that outlives its owner, by
+    // its place among them, until it is explained.
+    std::optional<std::size_t> live_view = std::nullopt;
 };
 
 struct Findings {
@@ -33,6 +41,20 @@ struct Findings {
     // those that are left out included.
     std::vector<Span> refused;
 };
+
+// Leaves out what is kept past the limit, and counts it.
+inline void keep_first(Findings& findings, std::size_t limit) {
+    if (findings.kept.size() <= limit) {
+        return;
+    }
+    findings.left_out += findings.kept.size() - limit;
+    const Span cut = findings.kept[limit].at;
+    if (!findings.first_left_out || cut.begin < findings.first_left_out->begin) {
+        findings.first_left_out = cut;
+    }
+    findings.kept.erase(findings.kept.begin() + static_cast<std::ptrdiff_t>(limit),
+                        findings.kept.end());
+}
 
 // What the types say of views, for NX0208. The arguments must outlive it.
 class ViewTypes {

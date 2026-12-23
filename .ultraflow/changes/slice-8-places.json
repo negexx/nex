@@ -512,6 +512,11 @@
       "at": "2026-12-22T23:04:00.686Z",
       "action": "review",
       "note": "Commit 7c9a2d0. Task reviews per step (ultraflow:reviewer), then ultraflow:branch-reviewer over the whole change: one NX0207 miss and stale documents found, fixed, rechecked. format-check and clang-tidy clean, ctest 2557/2557 with the known PowerShell test left out (owner), 8 link tests skipped; MSVC, GCC and Debug not run. Risks: two match arms naming ViewMut bindings are refused; a module const of a holder type is accepted. Rollback: revert the two commits."
+    },
+    {
+      "at": "2026-12-22T23:22:31.682Z",
+      "action": "archive",
+      "note": "docs/specs/2026-12-22-slice-8-ownership.md; merged as negexx/nex#21 (be4adf8)"
     }
   ],
   "challengeRequired": true,
@@ -531,5 +536,6 @@
   "branchReview": "PASS",
   "counterexamples": "By reading: ViewMut from a View or str element (fixed with a test), chains through shared views, parts of a ViewMut, call results, match and catch arms, holders moved or stored, non-static view arrays, duplicates at the diagnostic limit, long chains.",
   "reviewedCommit": "7c9a2d08d717a28650e40e301c54919c4698c44d",
-  "review": "Commit 7c9a2d0. Task reviews per step (ultraflow:reviewer), then ultraflow:branch-reviewer over the whole change: one NX0207 miss and stale documents found, fixed, rechecked. format-check and clang-tidy clean, ctest 2557/2557 with the known PowerShell test left out (owner), 8 link tests skipped; MSVC, GCC and Debug not run. Risks: two match arms naming ViewMut bindings are refused; a module const of a holder type is accepted. Rollback: revert the two commits."
+  "review": "Commit 7c9a2d0. Task reviews per step (ultraflow:reviewer), then ultraflow:branch-reviewer over the whole change: one NX0207 miss and stale documents found, fixed, rechecked. format-check and clang-tidy clean, ctest 2557/2557 with the known PowerShell test left out (owner), 8 link tests skipped; MSVC, GCC and Debug not run. Risks: two match arms naming ViewMut bindings are refused; a module const of a holder type is accepted. Rollback: revert the two commits.",
+  "archived": "docs/specs/2026-12-22-slice-8-ownership.md; merged as negexx/nex#21 (be4adf8)"
 }

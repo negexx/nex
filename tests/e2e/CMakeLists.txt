@@ -136,7 +136,7 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
 # Four more tests, with names of the same prefix, make sure that those tests are all there and all
 # ran (check_corpus_gate.cmake), so that a case that is not registered, or a test that did not run
 # to its end, fails the full run:
-#   nex_corpus_count       the corpus has 137 cases in 152 .nex files
+#   nex_corpus_count       the corpus has 143 cases in 158 .nex files
 #   nex_corpus_registered  ctest lists exactly one test for each case on the disk, running that
 #                          case, none disabled or expected to fail
 #   nex_corpus_setup       a fixture setup: removes the stamps that earlier runs left
@@ -148,8 +148,8 @@ add_test(NAME nex_json_validate_rejects_missing_diagnostics COMMAND
 # with nex_corpus, so ctest -R nex_corpus runs them all.
 include("${CMAKE_CURRENT_SOURCE_DIR}/corpus_cases.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/corpus_pending.cmake")
-set(nex_corpus_expect_cases 137)
-set(nex_corpus_expect_files 152)
+set(nex_corpus_expect_cases 143)
+set(nex_corpus_expect_files 158)
 set(nex_corpus_root "${PROJECT_SOURCE_DIR}/tests/conformance")
 set(nex_corpus_script "${CMAKE_CURRENT_SOURCE_DIR}/run_corpus_case.cmake")
 set(nex_corpus_gate "${CMAKE_CURRENT_SOURCE_DIR}/check_corpus_gate.cmake")
@@ -397,7 +397,7 @@ add_test(NAME nex_runner_rejects_pending_case_with_a_diagnostic COMMAND ${CMAKE_
     "-DCMD=${nex_pending_command}"
     "-DEXPECT_MESSAGE=nex check --json exits 1, expected 0" -P "${nex_failure_script}")
 set_tests_properties(nex_runner_rejects_pending_case_with_a_diagnostic PROPERTIES ENVIRONMENT
-    "NEX_DOUBLE_REPORT=,,NX0201,6")
+    "NEX_DOUBLE_REPORT=,,NX0205,6")
 string(JOIN "|" nex_missing_ownership_command
     "${CMAKE_COMMAND}" "-DNEX=${nex_double}" "-DDUMP=${nex_double}"
     "-DVALIDATOR=$<TARGET_FILE:nex_json_validate>" "-DSCHEMA=${nex_e2e_schema}"

@@ -6,8 +6,16 @@
 
 namespace nex::analysis::detail {
 
-// Ownership (slice 8): a use of a value after it was moved.
+// Ownership (slice 8): an edit or a move of an owner while a binding that holds a view of it is
+// live, and a read of it while a ViewMut of it is.
+inline constexpr DiagnosticCode kViewedOwner = DiagnosticCode::code<201>();
+inline constexpr DiagnosticCode kReadUnderViewMut = DiagnosticCode::code<209>();
+// A view that outlives what it views.
+inline constexpr DiagnosticCode kOutlivedOwner = DiagnosticCode::code<202>();
+// A use of a value after it was moved, and a move of what the same statement lends.
 inline constexpr DiagnosticCode kUseAfterMove = DiagnosticCode::code<203>();
+// An edit of what the same statement lends, or two arguments of one root with an edit among them.
+inline constexpr DiagnosticCode kConflictingAccess = DiagnosticCode::code<204>();
 // A ViewMut result whose origin cannot be edited, an edit of a place that is not mutable, and a
 // view or a view holder where none may be.
 inline constexpr DiagnosticCode kReturnedOrigin = DiagnosticCode::code<206>();
