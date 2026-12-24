@@ -11,12 +11,13 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
 #include <optional>
+#include <span>
 #include <string_view>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -186,7 +187,7 @@ void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
                     SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
                 infos.back() = SegmentInfo{.target = tables().targets[work.expr.index],
                                            .type = type_of(work.expr)};
-                tables().paths.insert_or_assign(work.expr.index, std::move(infos));
+                keep_path(work.expr, infos);
             }
             return;
         }
@@ -312,8 +313,15 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
                                     .type = found->method ? of(TypeKind::error) : found->type};
         }
     }
-    tables().paths.insert_or_assign(expr.index, std::move(infos));
+    keep_path(expr, infos);
     return found;
+}
+
+void Walker::keep_path(ExprId expr, std::span<const SegmentInfo> segments) {
+    const std::span<SegmentInfo> kept =
+        tables().paths.claim(expr.index, segments.size(),
+                             SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
+    std::ranges::copy(segments, kept.begin());
 }
 
 // A type parameter is a type, so it is no value by itself, and what follows it is looked up with

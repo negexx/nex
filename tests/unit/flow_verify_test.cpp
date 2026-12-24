@@ -4,6 +4,7 @@
 #include "analysis/flow/dominators.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/flow/mentions.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
@@ -127,8 +128,9 @@ using Found = std::vector<std::string>;
 [[nodiscard]] DefaultValue define(TempId temp) { return {.result = temp, .field = {.index = 0}}; }
 
 // A test of a built-in case, which has no symbol.
-[[nodiscard]] CaseTest is_case(Place place, std::string_view name, BlockId match, BlockId other) {
-    return {.place = std::move(place), .name = name, .on_match = match, .on_other = other};
+[[nodiscard]] CaseTest is_case(Draft& draft, Place place, std::string_view name, BlockId match,
+                               BlockId other) {
+    return draft.case_test({.place = std::move(place), .name = name}, match, other);
 }
 
 [[nodiscard]] LocalId marked_local(Draft& draft, std::string_view name, TypeRef type = {}) {
@@ -171,12 +173,12 @@ TEST(FlowVerify, AValidGraphHasNoProblem) {
     draft.emit(b2, Begin{.item = moved});
     draft.emit(b2, Read{.result = moved, .access = Access::move, .place = bare(file)});
     draft.emit(
-        b2,
-        CallInstr{.result = closed,
-                  .callee = {.kind = CalleeKind::builtin_member, .owner = "File", .name = "close"},
-                  .arguments = {{.value = moved, .mode = ArgumentMode::take}},
-                  .receiver = true});
-    draft.end(b2, is_case(bare(closed), "ok", b3, b4));
+        b2, CallInstr{.result = closed,
+                      .callee = draft.callee(
+                          {.kind = CalleeKind::builtin_member, .owner = "File", .name = "close"}),
+                      .arguments = {{.value = moved, .mode = ArgumentMode::take}},
+                      .receiver = true});
+    draft.end(b2, is_case(draft, bare(closed), "ok", b3, b4));
     draft.emit(b3, EndScope{.item = moved});
     draft.emit(b3, Init{.local = ret, .value = std::nullopt, .wrap = Wrap::ok});
     draft.end(b3, Jump{.target = c2});
@@ -215,6 +217,21 @@ TEST(FlowVerify, AJumpToAMissingBlock) {
     EXPECT_EQ(problems(draft.take(), types), Found{"structure b0"});
 }
 
+// What a graph keeps beside its instructions and blocks is named by a place in a list.
+TEST(FlowVerify, APlaceOutsideASideTableIsReported) {
+    const TypeTable types = one_type();
+    Draft draft;
+    const TempId made = draft.add_temp({}, false);
+    const BlockId b0 = draft.add_block();
+    draft.emit(b0, CallInstr{.callee = {.index = 7}, .arguments = {}});
+    draft.emit(
+        b0,
+        Aggregate{.result = made, .kind = AggregateKind::open_case, .open_name = 7, .parts = {}});
+    draft.end(b0, CaseTest{.subject = 7, .on_match = b0, .on_other = b0});
+    EXPECT_EQ(problems(draft.take(), types),
+              (Found{"structure b0", "structure b0", "structure b0"}));
+}
+
 // Every ID that points outside its table is reported and never used as an index.
 TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
     const LocalId no_local{.index = 7};
@@ -247,7 +264,7 @@ TEST(FlowVerify, AnIdOutsideItsTableIsReported) {
         const BlockId b1 = draft.add_block();
         const BlockId b2 = draft.add_block();
         draft.end(b0, Branch{.condition = no_temp, .on_true = b1, .on_false = nowhere});
-        draft.end(b1, is_case(bare(no_temp), "ok", nowhere, b2));
+        draft.end(b1, is_case(draft, bare(no_temp), "ok", nowhere, b2));
         draft.end(b2, Jump{.target = b0});
         EXPECT_EQ(problems(draft.take(), types),
                   (Found{"structure b0", "structure b0", "structure b1", "structure b1"}));
@@ -280,7 +297,8 @@ TEST(FlowVerify, AnOriginOutsideTheArgumentsIsReported) {
         const BlockId b0 = draft.add_block();
         draft.emit(b0, Const{.result = value, .value = true});
         draft.emit(b0, CallInstr{.result = made,
-                                 .callee = {.kind = CalleeKind::function, .owner = {}, .name = {}},
+                                 .callee = draft.callee(
+                                     {.kind = CalleeKind::function, .owner = {}, .name = {}}),
                                  .arguments = {{.value = value, .mode = ArgumentMode::read},
                                                {.value = value, .mode = ArgumentMode::read}},
                                  .origin = origin});
@@ -324,7 +342,7 @@ TEST(FlowVerify, AnElementWithoutAnIndexIsMalformed) {
             const LocalId x = draft.add_local(LocalKind::binding, "x", boolean);
             const BlockId b0 = draft.add_block();
             const BlockId b1 = draft.add_block();
-            draft.end(b0, is_case(inside(x, {step("ok"), missing}), "ok", b1, b1));
+            draft.end(b0, is_case(draft, inside(x, {step("ok"), missing}), "ok", b1, b1));
             draft.end(b1, ReturnTerminator{});
             EXPECT_EQ(problems(draft.take(), types, mode), Found{"structure b0"});
         }
@@ -596,7 +614,6 @@ TEST(FlowVerify, AnOwnedTemporaryConsumedTwice) {
         draft.emit(b0,
                    Aggregate{.result = pair,
                              .kind = AggregateKind::array,
-                             .name = {},
                              .parts = {{.value = made, .name = {}}, {.value = made, .name = {}}}});
         draft.emit(b0, EndScope{.item = made});
         draft.end(b0, ReturnTerminator{});
@@ -609,7 +626,8 @@ TEST(FlowVerify, AnOwnedTemporaryConsumedTwice) {
         const BlockId b0 = draft.add_block();
         draft.emit(b0, Begin{.item = made});
         draft.emit(b0, define(made));
-        draft.emit(b0, CallInstr{.arguments = {{.value = made, .mode = ArgumentMode::take},
+        draft.emit(b0, CallInstr{.callee = draft.callee({}),
+                                 .arguments = {{.value = made, .mode = ArgumentMode::take},
                                                {.value = made, .mode = ArgumentMode::read}}});
         draft.emit(b0, EndScope{.item = made});
         draft.end(b0, ReturnTerminator{});
@@ -690,7 +708,8 @@ void move_out(Tested& tested, BlockId block, Place place) {
 [[nodiscard]] Graph moved_on_an_edge(TypeTable& types, std::string_view name,
                                      std::string_view taken, bool on_match) {
     Tested tested = result_in_three_blocks(types);
-    tested.draft.end(tested.b0, is_case(bare(tested.value), name, tested.b1, tested.b2));
+    tested.draft.end(tested.b0,
+                     is_case(tested.draft, bare(tested.value), name, tested.b1, tested.b2));
     move_out(tested, on_match ? tested.b1 : tested.b2, inside(tested.value, {step(taken)}));
     for (const BlockId block : {tested.b1, tested.b2}) {
         tested.draft.emit(block, EndScope{.item = tested.value});
@@ -724,8 +743,8 @@ TEST(FlowVerify, TheOtherCaseOfResultGuardsTheFailureEdge) {
     EXPECT_EQ(problems(moved_on_an_edge(types, "none", "some", false), types), Found{});
     // A user case, by any name, has a symbol, and its failure edge says nothing of the others.
     Tested tested = result_in_three_blocks(types);
-    CaseTest test = is_case(bare(tested.value), "err", tested.b1, tested.b2);
-    test.symbol = nex::names::SymbolId{.index = 0};
+    const CaseTest test = is_case(tested.draft, bare(tested.value), "err", tested.b1, tested.b2);
+    tested.draft.graph().case_subjects[test.subject].symbol = nex::names::SymbolId{.index = 0};
     tested.draft.end(tested.b0, test);
     move_out(tested, tested.b2, inside(tested.value, {step("ok")}));
     for (const BlockId block : {tested.b1, tested.b2}) {
@@ -743,7 +762,7 @@ TEST(FlowVerify, ATestHoldsOnlyWhereItsEdgeDominates) {
         Tested tested = result_in_three_blocks(types);
         Draft& draft = tested.draft;
         const BlockId b3 = draft.add_block();
-        draft.end(tested.b0, is_case(bare(tested.value), "ok", tested.b1, tested.b2));
+        draft.end(tested.b0, is_case(tested.draft, bare(tested.value), "ok", tested.b1, tested.b2));
         draft.end(tested.b1, Jump{.target = b3});
         if (other_edge_joins) {
             draft.end(tested.b2, Jump{.target = b3});
@@ -763,7 +782,8 @@ TEST(FlowVerify, ATestHoldsOnlyWhereItsEdgeDominates) {
 TEST(FlowVerify, TwoEdgesOfOneTestIntoABlockHoldNothing) {
     TypeTable types;
     Tested tested = result_in_three_blocks(types);
-    tested.draft.end(tested.b0, is_case(bare(tested.value), "ok", tested.b1, tested.b1));
+    tested.draft.end(tested.b0,
+                     is_case(tested.draft, bare(tested.value), "ok", tested.b1, tested.b1));
     move_out(tested, tested.b1, inside(tested.value, {step("ok")}));
     tested.draft.emit(tested.b1, EndScope{.item = tested.value});
     tested.draft.end(tested.b1, ReturnTerminator{});
@@ -776,9 +796,10 @@ TEST(FlowVerify, TwoEdgesOfOneTestIntoABlockHoldNothing) {
     Tested tested = result_in_three_blocks(types);
     Draft& draft = tested.draft;
     const BlockId b3 = draft.add_block();
-    draft.end(tested.b0, is_case(bare(tested.value), outer, tested.b1, tested.b2));
-    CaseTest inner = is_case(inside(tested.value, {step("some", position)}), "a", b3, tested.b2);
-    inner.symbol = nex::names::SymbolId{.index = 0};
+    draft.end(tested.b0, is_case(tested.draft, bare(tested.value), outer, tested.b1, tested.b2));
+    const CaseTest inner =
+        is_case(draft, inside(tested.value, {step("some", position)}), "a", b3, tested.b2);
+    draft.graph().case_subjects[inner.subject].symbol = nex::names::SymbolId{.index = 0};
     draft.end(tested.b1, inner);
     move_out(tested, b3, inside(tested.value, {step("some"), step("a")}));
     for (const BlockId block : {tested.b2, b3}) {
@@ -861,12 +882,14 @@ TEST(FlowVerify, OpenMarksPassBuiltAndFailResolved) {
     const BlockId b0 = draft.add_block();
     draft.emit(b0, Read{.result = transferred, .access = Access::transfer_open, .place = bare(x)});
     draft.emit(b0, Read{.result = accessed, .access = Access::access_open, .place = bare(x)});
-    draft.emit(b0, CallInstr{.result = called,
-                             .callee = {.kind = CalleeKind::open, .owner = {}, .name = "go"},
-                             .arguments = {{.value = accessed, .mode = ArgumentMode::open}}});
     draft.emit(
-        b0,
-        Aggregate{.result = made, .kind = AggregateKind::open_case, .name = "some", .parts = {}});
+        b0, CallInstr{.result = called,
+                      .callee = draft.callee({.kind = CalleeKind::open, .owner = {}, .name = "go"}),
+                      .arguments = {{.value = accessed, .mode = ArgumentMode::open}}});
+    draft.emit(b0, Aggregate{.result = made,
+                             .kind = AggregateKind::open_case,
+                             .open_name = draft.open_name("some"),
+                             .parts = {}});
     draft.emit(b0, Read{.result = field,
                         .access = Access::copy,
                         .place = inside(x, {{.kind = ProjectionKind::open_field, .name = "v"}})});
@@ -891,11 +914,11 @@ TEST(FlowVerify, OpenMarksInArgumentsStoresAndCaseTests) {
     const BlockId b1 = draft.add_block();
     draft.emit(b0, Const{.result = value, .value = true});
     draft.emit(
-        b0, CallInstr{
-                .callee = {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"},
-                .arguments = {{.value = value, .mode = ArgumentMode::open}}});
+        b0, CallInstr{.callee = draft.callee(
+                          {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"}),
+                      .arguments = {{.value = value, .mode = ArgumentMode::open}}});
     draft.emit(b0, Store{.place = field, .value = value});
-    draft.end(b0, is_case(field, "ok", b1, b1));
+    draft.end(b0, is_case(draft, field, "ok", b1, b1));
     draft.end(b1, ReturnTerminator{});
     EXPECT_EQ(problems(draft.take(), types, VerifyMode::resolved),
               (Found{"resolved b0", "resolved b0", "resolved b0"}));
@@ -986,9 +1009,11 @@ TEST(FlowVerify, UnreachedBlocksStillHaveSpansAndMarks) {
     TypeTable types;
     Graph graph = with_an_unreached_block(types);
     graph.blocks[2].span = kEmpty;
+    graph.callees.push_back({.kind = CalleeKind::open, .owner = {}, .name = "go"});
     graph.blocks[2].instructions.push_back(
-        {.data = CallInstr{.callee = {.kind = CalleeKind::open, .owner = {}, .name = "go"},
-                           .arguments = {}},
+        {.data =
+             CallInstr{.callee = {.index = static_cast<std::uint32_t>(graph.callees.size() - 1)},
+                       .arguments = {}},
          .span = flow_fixture::kSpan});
     EXPECT_EQ(problems(graph, types, VerifyMode::resolved), (Found{"spans b2", "resolved b2"}));
 }
@@ -1165,6 +1190,33 @@ TEST(FlowVerify, TheDominatorTreeAgreesWithTheDefinition) {
         }
         expect_preorder(tree, reached);
     }
+}
+
+}  // namespace
+
+namespace {
+
+// A list of mentions holds a few in itself; a longer one must keep them all, and a second use of
+// the same mentions must show nothing of the first.
+TEST(FlowMentions, ALongListKeepsItsOrderAndCanBeUsedAgain) {
+    CallInstr call;
+    for (std::uint32_t at = 0; at < 9; ++at) {
+        call.arguments.push_back({.value = {.index = at}, .mode = ArgumentMode::read});
+    }
+    nex::analysis::flow::detail::Mentions mentions =
+        nex::analysis::flow::detail::mentions_of({.data = call});
+    ASSERT_EQ(mentions.read.size(), 9U);
+    std::uint32_t expected = 0;
+    for (const TempId temp : mentions.read) {
+        EXPECT_EQ(temp.index, expected++);
+    }
+
+    nex::analysis::flow::detail::mentions_into(
+        {.data = UnaryInstr{.result = {.index = 3}, .op = UnaryOp{}, .operand = {.index = 7}}},
+        mentions);
+    ASSERT_EQ(mentions.read.size(), 1U);
+    EXPECT_EQ(mentions.read.begin()->index, 7U);
+    EXPECT_EQ(mentions.locals.size(), 0U);
 }
 
 }  // namespace

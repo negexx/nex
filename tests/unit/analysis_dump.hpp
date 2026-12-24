@@ -243,7 +243,8 @@ namespace analysis_fixture {
             out += std::format("pattern #{} {}\n", id, target(tables.patterns[id]));
         }
     }
-    for (const auto& [expr, segments] : tables.paths) {
+    for (std::uint32_t expr = 0; expr < tables.paths.keys(); ++expr) {
+        const auto segments = tables.paths.find(expr);
         for (std::size_t at = 0; at < segments.size(); ++at) {
             out += std::format("segment {} {} {} {}\n", expr_at(nex::ExprId{.index = expr}), at,
                                type(segments[at].type), target(segments[at].target));

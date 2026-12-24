@@ -52,6 +52,8 @@ struct Fact {
 // init, store, every non-spread part, take arguments, the value of a $ret write or fail-test, and a
 // move or transfer? of a bare temporary. A payload move and an open argument consume none here.
 [[nodiscard]] std::vector<TempId> consumed(const Instruction& instruction);
+// The same, added to the end of temps, for who asks of many instructions.
+void consumed_into(const Instruction& instruction, std::vector<TempId>& temps);
 // By block: whether it is reached from the entry. Iterative.
 [[nodiscard]] std::vector<bool> reachable(const Graph& graph);
 // Whether the type is not known and is written "?": it is an error, or it has a part that is

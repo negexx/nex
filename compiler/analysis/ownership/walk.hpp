@@ -5,8 +5,11 @@
 #include "analysis/flow/graph.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
@@ -19,10 +22,29 @@ struct Point {
     friend bool operator==(const Point&, const Point&) = default;
 };
 
+// A list of blocks for each block, all of them in one array, so that no block has one of its own.
+class BlockLists {
+public:
+    // Where the list of each block starts in the items, by BlockId, and one past the last.
+    BlockLists(std::vector<std::uint32_t> first, std::vector<flow::BlockId> items) noexcept
+        : first_{std::move(first)}, items_{std::move(items)} {}
+
+    // The blocks that have a list.
+    [[nodiscard]] std::size_t size() const noexcept { return first_.size() - 1; }
+
+    [[nodiscard]] std::span<const flow::BlockId> operator[](std::size_t block) const noexcept {
+        return std::span{items_}.subspan(first_[block], first_[block + 1] - first_[block]);
+    }
+
+private:
+    std::vector<std::uint32_t> first_;
+    std::vector<flow::BlockId> items_;
+};
+
 // The edges between the blocks that are reached, and a reverse postorder of them.
 struct Edges {
-    std::vector<std::vector<flow::BlockId>> successors;
-    std::vector<std::vector<flow::BlockId>> predecessors;
+    BlockLists successors;
+    BlockLists predecessors;           // of a block, in the order of the blocks that lead to it
     std::vector<std::uint32_t> order;  // by BlockId: its place in blocks
     std::vector<flow::BlockId> blocks;
 };

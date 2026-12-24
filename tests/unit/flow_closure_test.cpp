@@ -168,14 +168,17 @@ void check_builtin_calls(const flow::Graph& graph, BuiltinCalls& found) {
     for (const flow::Block& block : graph.blocks) {
         for (const flow::Instruction& instruction : block.instructions) {
             const auto* call = std::get_if<flow::CallInstr>(&instruction.data);
-            if (call == nullptr || call->callee.kind != flow::CalleeKind::builtin_member) {
+            if (call == nullptr) {
+                continue;
+            }
+            const flow::Callee& callee = graph.callees[call->callee.index];
+            if (callee.kind != flow::CalleeKind::builtin_member) {
                 continue;
             }
             ++found.seen;
             for (const flow::Argument& argument : call->arguments) {
                 if (argument.mode == flow::ArgumentMode::open || unknown[argument.value.index]) {
-                    found.open.push_back(
-                        std::format("{}.{}", call->callee.owner, call->callee.name));
+                    found.open.push_back(std::format("{}.{}", callee.owner, callee.name));
                 }
             }
         }

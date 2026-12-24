@@ -165,14 +165,16 @@ public:
     // The edits and the moves, by block, and in order in each.
     [[nodiscard]] std::span<const Access> accesses() const noexcept { return accesses_; }
 
-    // The same, with the reads of the locals and the ends of those that end with a block.
-    [[nodiscard]] std::vector<Access> all_accesses() const {
+    // The same, with the reads of the locals and the ends of those that end with a block. The
+    // reads and the ends are kept no longer, so it is asked for once.
+    [[nodiscard]] std::vector<Access> take_all_accesses() {
         const auto order = [](const Access& access) {
             return std::pair{access.point.block, access.point.at};
         };
         std::vector<Access> all;
         all.reserve(accesses_.size() + reads_.size());
         std::ranges::merge(accesses_, reads_, std::back_inserter(all), {}, order, order);
+        std::vector<Access>{}.swap(reads_);
         return all;
     }
 
@@ -904,7 +906,7 @@ private:
         if (call == nullptr) {
             return std::nullopt;
         }
-        const flow::Callee& callee = call->callee;
+        const flow::Callee& callee = graph_.get().callees[call->callee.index];
         return std::format(
             "`{}`", callee.symbol
                         ? std::string_view{names::symbol(resolution_.get(), *callee.symbol).name}
@@ -1061,11 +1063,11 @@ std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
 }
 
 std::vector<Violation> Loans::conflicts() {
-    const Scan scan{graph_, roots_, reached_};
+    Scan scan{graph_, roots_, reached_};
     Reports reports{graph_, resolution_, roots_};
     blocked_.clear();
     late_.clear();
-    const std::vector<Access> accesses = scan.all_accesses();
+    const std::vector<Access> accesses = scan.take_all_accesses();
     std::vector<LiveView> live = holders_.live_at(accesses);
     const auto ends = std::ranges::stable_partition(live, [&accesses](const LiveView& view) {
         return accesses[view.access].kind != AccessKind::end;

@@ -7,26 +7,46 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
+#include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
 
 Edges edges_of(const flow::Graph& graph, const std::vector<bool>& reached) {
     const std::size_t count = graph.blocks.size();
-    Edges edges{.successors = std::vector<std::vector<flow::BlockId>>(count),
-                .predecessors = std::vector<std::vector<flow::BlockId>>(count),
-                .order = std::vector<std::uint32_t>(count),
-                .blocks = {}};
+    // By BlockId, and one past the last: where the list of the block starts.
+    std::vector<std::uint32_t> first_successor(count + 1);
+    std::vector<std::uint32_t> first_predecessor(count + 1);
+    std::vector<flow::BlockId> targeted;
+    // No terminator has more than two targets.
+    targeted.reserve(2 * count);
     for (std::uint32_t block = 0; block < count; ++block) {
-        if (!reached[block]) {
-            continue;
+        if (reached[block]) {
+            const flow::detail::Targets next =
+                flow::detail::targets(graph.blocks[block].terminator);
+            for (const flow::BlockId to : next) {
+                targeted.push_back(to);
+                ++first_predecessor[to.index + 1];
+            }
         }
-        edges.successors[block] = flow::detail::successors(graph.blocks[block].terminator);
-        for (const flow::BlockId next : edges.successors[block]) {
-            edges.predecessors[next.index].push_back({.index = block});
+        first_successor[block + 1] = static_cast<std::uint32_t>(targeted.size());
+    }
+    std::partial_sum(first_predecessor.begin(), first_predecessor.end(), first_predecessor.begin());
+    std::vector<flow::BlockId> leading(targeted.size());
+    std::vector<std::uint32_t> filled(first_predecessor);
+    BlockLists successors{std::move(first_successor), std::move(targeted)};
+    for (std::uint32_t block = 0; block < count; ++block) {
+        for (const flow::BlockId to : successors[block]) {
+            leading[filled[to.index]++] = {.index = block};
         }
     }
+    Edges edges{.successors = std::move(successors),
+                .predecessors = {std::move(first_predecessor), std::move(leading)},
+                .order = std::vector<std::uint32_t>(count),
+                .blocks = {}};
 
     struct Visit {
         flow::BlockId block;
@@ -34,11 +54,15 @@ Edges edges_of(const flow::Graph& graph, const std::vector<bool>& reached) {
     };
 
     std::vector<bool> entered(count);
-    std::vector<Visit> open{{.block = {.index = 0}}};
+    std::vector<Visit> open;
+    // Neither is longer than the blocks are many, and growing step by step allocates each time.
+    open.reserve(count);
+    edges.blocks.reserve(count);
+    open.push_back({.block = {.index = 0}});
     entered[0] = true;
     while (!open.empty()) {
         Visit& visit = open.back();
-        const std::vector<flow::BlockId>& next = edges.successors[visit.block.index];
+        const std::span<const flow::BlockId> next = edges.successors[visit.block.index];
         if (visit.next == next.size()) {
             edges.blocks.push_back(visit.block);
             open.pop_back();

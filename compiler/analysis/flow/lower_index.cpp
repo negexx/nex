@@ -41,7 +41,10 @@ namespace {
 
 std::optional<TypeRef> Lowerer::converted_of(ExprId expr) const {
     const auto found = converted_.find(expr.index);
-    return found != converted_.end() ? std::optional{found->second} : info(expr).converted;
+    if (found != converted_.end()) {
+        return found->second;
+    }
+    return info(expr).converted;
 }
 
 std::optional<TypeRef> Lowerer::view_mut_of(const ExprFrame& frame) const {

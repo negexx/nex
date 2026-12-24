@@ -412,7 +412,7 @@ void Walker::take_back(ExprId after, ExprId last) {
     const std::uint32_t module = body_.module.index;
     for (std::uint32_t at = after.index + 1; at <= last.index; ++at) {
         tables().expressions[at].reset();
-        tables().targets[at].reset();
+        tables().targets.reset(at);
         tables().paths.erase(at);
         tables().generic_uses.erase(at);
         suspended_.erase(at);

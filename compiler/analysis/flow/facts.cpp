@@ -88,40 +88,44 @@ std::optional<Fact> fact_of(const Graph& graph, const TypeTable& types, BlockId 
     return std::nullopt;
 }
 
-std::vector<TempId> consumed(const Instruction& instruction) {
+void consumed_into(const Instruction& instruction, std::vector<TempId>& temps) {
     const InstructionData& data = instruction.data;
     if (const auto* init = std::get_if<Init>(&data)) {
-        return init->value ? std::vector{*init->value} : std::vector<TempId>{};
-    }
-    if (const auto* store = std::get_if<Store>(&data)) {
-        return {store->value};
-    }
-    if (const auto* test = std::get_if<FailTest>(&data)) {
-        return {test->error};
-    }
-    if (const auto* made = std::get_if<Aggregate>(&data)) {
-        return made->parts | std::views::filter([](const Part& part) { return !part.spread; }) |
-               std::views::transform(&Part::value) | std::ranges::to<std::vector>();
-    }
-    if (const auto* call = std::get_if<CallInstr>(&data)) {
-        return call->arguments | std::views::filter([](const Argument& argument) {
-                   return argument.mode == ArgumentMode::take;
-               }) |
-               std::views::transform(&Argument::value) | std::ranges::to<std::vector>();
-    }
-    if (const auto* read = std::get_if<Read>(&data)) {
+        if (init->value) {
+            temps.push_back(*init->value);
+        }
+    } else if (const auto* store = std::get_if<Store>(&data)) {
+        temps.push_back(store->value);
+    } else if (const auto* test = std::get_if<FailTest>(&data)) {
+        temps.push_back(test->error);
+    } else if (const auto* made = std::get_if<Aggregate>(&data)) {
+        temps.append_range(made->parts |
+                           std::views::filter([](const Part& part) { return !part.spread; }) |
+                           std::views::transform(&Part::value));
+    } else if (const auto* call = std::get_if<CallInstr>(&data)) {
+        temps.append_range(call->arguments | std::views::filter([](const Argument& argument) {
+                               return argument.mode == ArgumentMode::take;
+                           }) |
+                           std::views::transform(&Argument::value));
+    } else if (const auto* read = std::get_if<Read>(&data)) {
         const bool leaves = read->access == Access::move || read->access == Access::transfer_open;
         const auto* temp = std::get_if<TempId>(&read->place.root);
         if (leaves && temp != nullptr && read->place.projections.empty()) {
-            return {*temp};
+            temps.push_back(*temp);
         }
     }
-    return {};
+}
+
+std::vector<TempId> consumed(const Instruction& instruction) {
+    std::vector<TempId> temps;
+    consumed_into(instruction, temps);
+    return temps;
 }
 
 std::vector<bool> reachable(const Graph& graph) {
     std::vector<bool> reached(graph.blocks.size());
     std::vector<BlockId> waiting;
+    waiting.reserve(graph.blocks.size());
     const auto reach = [&reached, &waiting](BlockId block) {
         if (!reached[block.index]) {
             reached[block.index] = true;
@@ -134,7 +138,7 @@ std::vector<bool> reachable(const Graph& graph) {
     while (!waiting.empty()) {
         const Terminator& end = graph.blocks[waiting.back().index].terminator;
         waiting.pop_back();
-        std::ranges::for_each(detail::successors(end), reach);
+        std::ranges::for_each(detail::targets(end), reach);
     }
     return reached;
 }

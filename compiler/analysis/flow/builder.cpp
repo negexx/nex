@@ -5,18 +5,31 @@
 #include "analysis/flow/builder.hpp"
 
 #include "analysis/analysis.hpp"
+#include "analysis/flat_map.hpp"
 #include "analysis/flow/graph.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
 namespace nex::analysis::flow::detail {
+namespace {
+
+// Room for the instructions of a block, and for the temporaries and locals of a graph, that have
+// one, so that most allocate once. A graph is dropped once it is checked, so the room that is left
+// over does not add up.
+constexpr std::size_t kFirstInstructions = 2;
+constexpr std::size_t kFirstTemps = 16;
+constexpr std::size_t kFirstLocals = 8;
+
+}  // namespace
 
 GraphBuilder::GraphBuilder(Graph& graph) : graph_{graph} {}
 
@@ -32,23 +45,53 @@ std::optional<BlockId> GraphBuilder::current() const noexcept { return current_;
 
 TempId GraphBuilder::temp(TypeRef type, Span span, TempKind kind, bool owned) {
     std::vector<Temp>& temps = graph_.get().temps;
+    if (temps.empty()) {
+        temps.reserve(kFirstTemps);
+    }
     temps.push_back({.type = type, .span = span, .kind = kind, .owned = owned});
     return {.index = static_cast<std::uint32_t>(temps.size() - 1)};
 }
 
 LocalId GraphBuilder::local(Local local) {
     std::vector<Local>& locals = graph_.get().locals;
+    if (locals.empty()) {
+        locals.reserve(kFirstLocals);
+    }
     locals.push_back(local);
     return {.index = static_cast<std::uint32_t>(locals.size() - 1)};
 }
 
 void GraphBuilder::emit(InstructionData data, Span span) {
-    block(here()).instructions.push_back({.data = std::move(data), .span = span});
+    std::vector<Instruction>& instructions = block(here()).instructions;
+    if (instructions.empty()) {
+        instructions.reserve(kFirstInstructions);
+    }
+    instructions.push_back({.data = std::move(data), .span = span});
+}
+
+CalleeId GraphBuilder::add_callee(const Callee& callee) {
+    std::vector<Callee>& callees = graph_.get().callees;
+    callees.push_back(callee);
+    return {.index = static_cast<std::uint32_t>(callees.size() - 1)};
+}
+
+std::uint32_t GraphBuilder::add_open_name(std::string_view name) {
+    std::vector<std::string_view>& names = graph_.get().open_names;
+    names.push_back(name);
+    return static_cast<std::uint32_t>(names.size() - 1);
+}
+
+CaseTest GraphBuilder::case_test(CaseSubject subject, BlockId on_match, BlockId on_other) {
+    std::vector<CaseSubject>& subjects = graph_.get().case_subjects;
+    subjects.push_back(std::move(subject));
+    return {.subject = static_cast<std::uint32_t>(subjects.size() - 1),
+            .on_match = on_match,
+            .on_other = on_other};
 }
 
 void GraphBuilder::terminate(Terminator terminator, Span span) {
     Block& ended = block(here());
-    ended.terminator = std::move(terminator);
+    ended.terminator = terminator;
     ended.terminator_span = span;
     current_.reset();
 }
@@ -69,11 +112,13 @@ void GraphBuilder::begin_owned(TempId temp, Span span) { hold(temp, span); }
 
 void GraphBuilder::begin_join(LocalId local, Span span) { hold(local, span); }
 
-void GraphBuilder::begin_statement() { statements_.emplace_back(); }
+void GraphBuilder::begin_statement() { statements_.push_back({.first = held_.size()}); }
 
 void GraphBuilder::end_statement(Span span) {
-    for (const Item& item : statements_.back().items | std::views::reverse) {
-        end(item, span);
+    const std::size_t first = statements_.back().first;
+    while (held_.size() > first) {
+        end(held_.back(), span);
+        held_.pop_back();
     }
     statements_.pop_back();
 }
@@ -137,8 +182,8 @@ void GraphBuilder::write_begin(BlockId at, const Item& item, Span span) {
 }
 
 void GraphBuilder::hold(const Item& item, Span span) {
-    Statement& statement = statements_.back();
-    statement.items.push_back(item);
+    const Statement& statement = statements_.back();
+    held_.push_back(item);
     if (statement.open == 0) {
         begin(item, span);
         return;
@@ -158,12 +203,15 @@ void GraphBuilder::push(const Item& item) {
 }
 
 GraphBuilder::NodeId GraphBuilder::settled_push(NodeId below, const Item& item) {
-    const auto [found, added] =
-        settled_.try_emplace({below, item}, static_cast<NodeId>(nodes_.size()));
-    if (added) {
-        nodes_.push_back({.below = below, .top = item, .settled = found->second});
+    const FlatMap<3, NodeId>::Key key{below, static_cast<std::uint32_t>(item.index()),
+                                      std::visit([](const auto& id) { return id.index; }, item)};
+    if (const std::optional<NodeId> found = settled_.find(key)) {
+        return *found;
     }
-    return found->second;
+    const auto made = static_cast<NodeId>(nodes_.size());
+    settled_.insert(key, made);
+    nodes_.push_back({.below = below, .top = item, .settled = made});
+    return made;
 }
 
 GraphBuilder::NodeId GraphBuilder::settle(NodeId node) {

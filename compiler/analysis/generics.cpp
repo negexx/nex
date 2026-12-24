@@ -951,9 +951,9 @@ void Walker::resume_use(Suspended& use, const Filling& part, std::vector<Filling
     if (const auto* call = std::get_if<Call>(&syntax().expr(part.expr).data);
         call != nullptr && target && target->kind == TargetKind::enum_case) {
         set_callee_type(call->callee, type_of(part.expr));
-    } else if (const auto found = tables().paths.find(part.expr.index);
-               found != tables().paths.end()) {
-        found->second.back().type = type_of(part.expr);
+    } else if (const std::span<SegmentInfo> found = tables().paths.find(part.expr.index);
+               !found.empty()) {
+        found.back().type = type_of(part.expr);
     }
 }
 
@@ -1392,9 +1392,9 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
     } else if (std::holds_alternative<ContextCase>(data) ||
                std::holds_alternative<PathExpr>(data)) {
         record_instance(part.expr, type);
-        if (const auto found = tables().paths.find(part.expr.index);
-            holed && found != tables().paths.end()) {
-            found->second.back().type = type;
+        if (const std::span<SegmentInfo> found = tables().paths.find(part.expr.index);
+            holed && !found.empty()) {
+            found.back().type = type;
         }
     } else if (holed) {
         fill_operator(part, parts);
@@ -1501,7 +1501,7 @@ void Walker::type_again(const Filling& part) {
     ExprId at = part.expr;
     const auto take_back = [this](ExprId expr) {
         tables().expressions[expr.index].reset();
-        tables().targets[expr.index].reset();
+        tables().targets.reset(expr.index);
         tables().paths.erase(expr.index);
     };
     take_back(at);
@@ -1631,13 +1631,13 @@ void Walker::close_records(std::size_t since) {
         if (std::optional<ExprInfo>& info = records.expressions[expr.index]) {
             close(info->type);
             if (info->converted) {
-                close(*info->converted);
+                TypeRef converted = *info->converted;
+                close(converted);
+                info->converted = converted;
             }
         }
-        if (const auto path = records.paths.find(expr.index); path != records.paths.end()) {
-            for (SegmentInfo& segment : path->second) {
-                close(segment.type);
-            }
+        for (SegmentInfo& segment : records.paths.find(expr.index)) {
+            close(segment.type);
         }
         if (const auto use = records.generic_uses.find(expr.index);
             use != records.generic_uses.end()) {

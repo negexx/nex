@@ -3,8 +3,11 @@
 #include "analysis/flow/graph.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory_resource>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -18,16 +21,28 @@ namespace {
 // The reached blocks, numbered from the entry in the order of a depth-first walk, and the tree of
 // that walk. A number stands for a block in all that follows.
 struct DepthFirst {
-    std::vector<BlockId> blocks;                           // by number
-    std::vector<std::uint32_t> parent;                     // by number; 0 for the entry
-    std::vector<std::vector<std::uint32_t>> predecessors;  // by number
+    std::pmr::vector<BlockId> blocks;        // by number
+    std::pmr::vector<std::uint32_t> parent;  // by number; 0 for the entry
+    // The predecessors of number n are predecessors[first[n]] up to predecessors[first[n + 1]],
+    // in the order of the numbers that lead to it.
+    std::pmr::vector<std::uint32_t> first;  // by number, and one past the last
+    std::pmr::vector<std::uint32_t> predecessors;
 };
 
-[[nodiscard]] DepthFirst depth_first(const Graph& graph) {
-    DepthFirst walk;
-    std::vector<std::optional<std::uint32_t>> numbers(graph.blocks.size());
+// The bytes that the scratch of one tree may take from the stack.
+constexpr std::size_t kScratchBytes = 4096;
+
+[[nodiscard]] DepthFirst depth_first(const Graph& graph, std::pmr::memory_resource* memory) {
+    DepthFirst walk{.blocks = std::pmr::vector<BlockId>{memory},
+                    .parent = std::pmr::vector<std::uint32_t>{memory},
+                    .first = std::pmr::vector<std::uint32_t>{memory},
+                    .predecessors = std::pmr::vector<std::uint32_t>{memory}};
+    std::pmr::vector<std::optional<std::uint32_t>> numbers(graph.blocks.size(), memory);
     // Each block that is waiting, with the number of the block that led to it.
-    std::vector<std::pair<BlockId, std::uint32_t>> waiting;
+    std::pmr::vector<std::pair<BlockId, std::uint32_t>> waiting{memory};
+    waiting.reserve(graph.blocks.size() + 1);
+    walk.blocks.reserve(graph.blocks.size());
+    walk.parent.reserve(graph.blocks.size());
     if (!graph.blocks.empty()) {
         waiting.emplace_back(BlockId{.index = 0}, 0U);
     }
@@ -41,16 +56,27 @@ struct DepthFirst {
         numbers[block.index] = number;
         walk.blocks.push_back(block);
         walk.parent.push_back(from);
-        const std::vector<BlockId> next = successors(graph.blocks[block.index].terminator);
+        const Targets next = targets(graph.blocks[block.index].terminator);
         for (const BlockId target : next | std::views::reverse) {
             waiting.emplace_back(target, number);
         }
     }
-    walk.predecessors.resize(walk.blocks.size());
-    for (std::uint32_t from = 0; from < walk.blocks.size(); ++from) {
-        for (const BlockId target : successors(graph.blocks[walk.blocks[from].index].terminator)) {
+    // Counted, then summed to where each list ends, then filled from the back.
+    walk.first.resize(walk.blocks.size() + 1);
+    for (const BlockId block : walk.blocks) {
+        for (const BlockId target : targets(graph.blocks[block.index].terminator)) {
             if (const std::optional<std::uint32_t> to = numbers[target.index]) {
-                walk.predecessors[*to].push_back(from);
+                ++walk.first[*to];
+            }
+        }
+    }
+    std::partial_sum(walk.first.begin(), walk.first.end(), walk.first.begin());
+    walk.predecessors.resize(walk.first.back());
+    for (auto from = static_cast<std::uint32_t>(walk.blocks.size()); from-- > 0;) {
+        const Targets next = targets(graph.blocks[walk.blocks[from].index].terminator);
+        for (const BlockId target : next | std::views::reverse) {
+            if (const std::optional<std::uint32_t> to = numbers[target.index]) {
+                walk.predecessors[--walk.first[*to]] = from;
             }
         }
     }
@@ -61,7 +87,8 @@ struct DepthFirst {
 // root the one with the smallest semidominator. Each path that is walked is shortened.
 class Forest {
 public:
-    explicit Forest(std::size_t size) : semi_(size), best_(size), ancestor_(size) {
+    Forest(std::size_t size, std::pmr::memory_resource* memory)
+        : semi_(size, memory), best_(size, memory), ancestor_(size, memory), path_{memory} {
         for (std::uint32_t at = 0; at < size; ++at) {
             semi_[at] = at;
             best_[at] = at;
@@ -102,30 +129,35 @@ private:
         return ancestor_[number].value_or(number);
     }
 
-    std::vector<std::uint32_t> semi_;
-    std::vector<std::uint32_t> best_;
-    std::vector<std::optional<std::uint32_t>> ancestor_;
-    std::vector<std::uint32_t> path_;
+    std::pmr::vector<std::uint32_t> semi_;
+    std::pmr::vector<std::uint32_t> best_;
+    std::pmr::vector<std::optional<std::uint32_t>> ancestor_;
+    std::pmr::vector<std::uint32_t> path_;
 };
 
 // The immediate dominator of each number; that of the entry is the entry itself.
-[[nodiscard]] std::vector<std::uint32_t> immediate_dominators(const DepthFirst& walk) {
+[[nodiscard]] std::pmr::vector<std::uint32_t>
+immediate_dominators(const DepthFirst& walk, std::pmr::memory_resource* memory) {
     const auto size = static_cast<std::uint32_t>(walk.blocks.size());
-    Forest forest{size};
-    std::vector<std::uint32_t> immediate(size);
-    std::vector<std::vector<std::uint32_t>> bucket(size);  // by semidominator
+    Forest forest{size, memory};
+    std::pmr::vector<std::uint32_t> immediate(size, memory);
+    // The numbers that wait for each semidominator, as lists: 0 ends one, as the entry never waits.
+    std::pmr::vector<std::uint32_t> waits(size, memory);  // by semidominator: the first
+    std::pmr::vector<std::uint32_t> next(size, memory);   // by number: the one after it
     for (std::uint32_t at = size; at-- > 1;) {
-        for (const std::uint32_t from : walk.predecessors[at]) {
+        for (std::uint32_t edge = walk.first[at]; edge < walk.first[at + 1]; ++edge) {
+            const std::uint32_t from = walk.predecessors[edge];
             forest.lower_semi(at, forest.semi(forest.evaluate(from)));
         }
-        bucket[forest.semi(at)].push_back(at);
+        next[at] = waits[forest.semi(at)];
+        waits[forest.semi(at)] = at;
         const std::uint32_t parent = walk.parent[at];
         forest.link(parent, at);
-        for (const std::uint32_t waiting : bucket[parent]) {
+        for (std::uint32_t waiting = waits[parent]; waiting != 0; waiting = next[waiting]) {
             const std::uint32_t least = forest.evaluate(waiting);
             immediate[waiting] = forest.semi(least) < forest.semi(waiting) ? least : parent;
         }
-        bucket[parent].clear();
+        waits[parent] = 0;
     }
     for (std::uint32_t at = 1; at < size; ++at) {
         if (immediate[at] != forest.semi(at)) {
@@ -137,9 +169,9 @@ private:
 
 }  // namespace
 
-std::vector<BlockId> successors(const Terminator& end) {
+Targets targets(const Terminator& end) noexcept {
     if (const auto* jump = std::get_if<Jump>(&end)) {
-        return {jump->target};
+        return Targets{jump->target};
     }
     if (const auto* branch = std::get_if<Branch>(&end)) {
         return {branch->on_true, branch->on_false};
@@ -150,16 +182,31 @@ std::vector<BlockId> successors(const Terminator& end) {
     return {};
 }
 
+std::vector<BlockId> successors(const Terminator& end) {
+    const Targets next = targets(end);
+    return {next.begin(), next.end()};
+}
+
 Dominators::Dominators(const Graph& graph)
-    : immediate_(graph.blocks.size()), children_(graph.blocks.size()), pre_(graph.blocks.size()),
-      post_(graph.blocks.size()) {
-    const DepthFirst walk = depth_first(graph);
-    const std::vector<std::uint32_t> immediate = immediate_dominators(walk);
+    : immediate_(graph.blocks.size()), first_child_(graph.blocks.size() + 1),
+      pre_(graph.blocks.size()), post_(graph.blocks.size()) {
+    // What only the making of the tree needs: on the stack for a small graph, else one block.
+    std::array<std::byte, kScratchBytes> buffer{};
+    std::pmr::monotonic_buffer_resource memory{buffer.data(), buffer.size()};
+    const DepthFirst walk = depth_first(graph, &memory);
+    const std::pmr::vector<std::uint32_t> immediate = immediate_dominators(walk, &memory);
     for (std::size_t at = 1; at < walk.blocks.size(); ++at) {
         const BlockId block = walk.blocks[at];
         const BlockId above = walk.blocks[immediate[at]];
         immediate_[block.index] = above;
-        children_[above.index].push_back(block);
+        ++first_child_[above.index];
+    }
+    std::partial_sum(first_child_.begin(), first_child_.end(), first_child_.begin());
+    children_.resize(first_child_.back());
+    // From the back, so that the children of each are in the order of their numbers.
+    for (std::size_t at = walk.blocks.size(); at-- > 1;) {
+        const BlockId block = walk.blocks[at];
+        children_[--first_child_[walk.blocks[immediate[at]].index]] = block;
     }
     number();
 }
@@ -171,6 +218,8 @@ void Dominators::number() {
     std::uint32_t clock = 0;
     // A block that is waiting, and whether its children are done.
     std::vector<std::pair<BlockId, bool>> waiting{{BlockId{.index = 0}, false}};
+    preorder_.reserve(children_.size() + 1);
+    waiting.reserve(children_.size() + 2);
     while (!waiting.empty()) {
         const auto [block, done] = waiting.back();
         waiting.pop_back();
@@ -181,7 +230,7 @@ void Dominators::number() {
         pre_[block.index] = ++clock;
         preorder_.push_back(block);
         waiting.emplace_back(block, true);
-        for (const BlockId child : children_[block.index] | std::views::reverse) {
+        for (const BlockId child : children(block) | std::views::reverse) {
             waiting.emplace_back(child, false);
         }
     }
@@ -200,7 +249,8 @@ std::optional<BlockId> Dominators::immediate(BlockId block) const noexcept {
 std::span<const BlockId> Dominators::preorder() const noexcept { return preorder_; }
 
 std::span<const BlockId> Dominators::children(BlockId block) const noexcept {
-    return children_[block.index];
+    return std::span{children_}.subspan(first_child_[block.index],
+                                        first_child_[block.index + 1] - first_child_[block.index]);
 }
 
 }  // namespace nex::analysis::flow::detail

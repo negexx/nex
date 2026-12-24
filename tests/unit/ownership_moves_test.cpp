@@ -788,14 +788,16 @@ using Messages = std::vector<std::string>;
                       .projections = {{.kind = flow::ProjectionKind::payload, .name = "ok"}}}};
 }
 
-[[nodiscard]] flow::CallInstr taking_call(flow::TempId value) {
-    return {.callee = {.kind = flow::CalleeKind::builtin_function, .owner = {}, .name = "keep"},
+[[nodiscard]] flow::CallInstr taking_call(Draft& draft, flow::TempId value) {
+    return {.callee = draft.callee(
+                {.kind = flow::CalleeKind::builtin_function, .owner = {}, .name = "keep"}),
             .arguments = {{.value = value, .mode = flow::ArgumentMode::take}}};
 }
 
-[[nodiscard]] flow::CallInstr making_call(flow::TempId result) {
+[[nodiscard]] flow::CallInstr making_call(Draft& draft, flow::TempId result) {
     return {.result = result,
-            .callee = {.kind = flow::CalleeKind::builtin_function, .owner = {}, .name = "make"},
+            .callee = draft.callee(
+                {.kind = flow::CalleeKind::builtin_function, .owner = {}, .name = "make"}),
             .arguments = {}};
 }
 
@@ -807,9 +809,9 @@ TEST(OwnershipMoves, ATemporaryMadeBeforeALoopIsConsumedOnce) {
         const flow::BlockId entry = draft.add_block();
         const flow::BlockId body = draft.add_block();
         const flow::BlockId done = draft.add_block();
-        draft.emit(made_inside ? body : entry, making_call(value));
+        draft.emit(made_inside ? body : entry, making_call(draft, value));
         draft.end(entry, flow::Jump{.target = body});
-        draft.emit(body, taking_call(value));
+        draft.emit(body, taking_call(draft, value));
         draft.emit(body, flow::Const{.result = go_on, .value = true});
         draft.end(body, flow::Branch{.condition = go_on, .on_true = body, .on_false = done});
         draft.end(done, flow::ReturnTerminator{});
@@ -829,7 +831,7 @@ TEST(OwnershipMoves, APayloadIsMovedOnceInARow) {
     const flow::TempId first = draft.add_temp({}, true);
     const flow::TempId second = draft.add_temp({}, true);
     const flow::BlockId entry = draft.add_block();
-    draft.emit(entry, making_call(whole));
+    draft.emit(entry, making_call(draft, whole));
     draft.emit(entry, payload_move(first, whole));
     draft.emit(entry, payload_move(second, whole));
     draft.end(entry, flow::ReturnTerminator{});
@@ -853,7 +855,7 @@ TEST(OwnershipMoves, APayloadMovedOnABranchIsMovedAfterTheJoin) {
         draft.end(entry, flow::Branch{.condition = flag, .on_true = branch, .on_false = join});
         draft.emit(branch, payload_move(first, whole));
         if (restored) {
-            draft.emit(branch, making_call(other));
+            draft.emit(branch, making_call(draft, other));
             draft.emit(branch, flow::Init{.local = whole, .value = other});
         }
         draft.end(branch, flow::Jump{.target = join});
@@ -876,12 +878,10 @@ TEST(OwnershipMoves, APayloadIsMovedOnceInALoop) {
     const flow::BlockId head = draft.add_block();
     const flow::BlockId body = draft.add_block();
     const flow::BlockId done = draft.add_block();
-    draft.emit(entry, making_call(whole));
+    draft.emit(entry, making_call(draft, whole));
     draft.end(entry, flow::Jump{.target = head});
-    draft.end(head, flow::CaseTest{.place = {.root = whole, .projections = {}},
-                                   .name = "ok",
-                                   .on_match = body,
-                                   .on_other = done});
+    draft.end(head, draft.case_test({.place = {.root = whole, .projections = {}}, .name = "ok"},
+                                    body, done));
     draft.emit(body, payload_move(part, whole));
     draft.end(body, flow::Jump{.target = head});
     draft.end(done, flow::ReturnTerminator{});

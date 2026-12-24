@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -110,11 +111,11 @@ bool Lowerer::is_bare_binding(ExprId expr) const {
     if (path == nullptr || tree().list(path->path.segments).size() != 1) {
         return false;
     }
-    const auto found = tables().paths.find(expr.index);
-    if (found == tables().paths.end()) {
+    const std::span<const SegmentInfo> found = tables().paths.find(expr.index);
+    if (found.empty()) {
         return false;
     }
-    const std::optional<Target>& target = found->second.front().target;
+    const std::optional<Target>& target = found.front().target;
     return target && target->kind == TargetKind::binding && !is_local_const(given(target->symbol));
 }
 
@@ -198,7 +199,7 @@ TempId Lowerer::read(Access access, Place place, TypeRef type, Span span, bool p
                       access == Access::view_read || access == Access::view_edit;
     const TempId result = temporary(type, span, loan ? TempKind::loan : TempKind::value);
     builder_.emit(
-        Read{.result = result, .access = access, .place = std::move(place), .pattern = pattern},
+        Read{.result = result, .access = access, .pattern = pattern, .place = std::move(place)},
         span);
     return result;
 }
@@ -242,11 +243,10 @@ void Lowerer::depend_on_constants(ExprId expr) {
 // ----- Places -----
 
 Value Lowerer::path_value(ExprId path, std::size_t end) {
-    const auto found = tables().paths.find(path.index);
-    if (found == tables().paths.end()) {
+    const std::span<const SegmentInfo> infos = tables().paths.find(path.index);
+    if (infos.empty()) {
         return {};
     }
-    const std::vector<SegmentInfo>& infos = found->second;
     const auto segments = tree().list(std::get<PathExpr>(tree().expr(path).data).path.segments);
     // What stands before the value, such as a module, has no target.
     std::size_t head = 0;
@@ -458,15 +458,13 @@ Lowerer::Receiving Lowerer::receiving(ExprId callee) const {
     if (const auto* member = std::get_if<Member>(&data)) {
         return {.base = member->base};
     }
-    const auto found = tables().paths.find(callee.index);
-    if (std::holds_alternative<PathExpr>(data) && found != tables().paths.end()) {
-        // A value before the name is called on. A module or a type has no target.
-        const auto before =
-            found->second | std::views::take(static_cast<std::ptrdiff_t>(found->second.size() - 1));
-        if (std::ranges::any_of(
-                before, [](const SegmentInfo& segment) { return segment.target.has_value(); })) {
-            return {.segments = found->second.size() - 1};
-        }
+    const std::span<const SegmentInfo> found = tables().paths.find(callee.index);
+    // A value before the name is called on. A module or a type has no target.
+    if (std::holds_alternative<PathExpr>(data) && !found.empty() &&
+        std::ranges::any_of(found.first(found.size() - 1), [](const SegmentInfo& segment) {
+            return segment.target.has_value();
+        })) {
+        return {.segments = found.size() - 1};
     }
     return {};
 }
@@ -501,7 +499,7 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
         work_.emplace_back(ExprFrame{.expr = *from.base, .site = site});
     } else if (from.segments != 0) {
         // The segments of a path are no expression, so its receiver is read here, first.
-        const TypeRef type = tables().paths.at(callee.index)[from.segments - 1].type;
+        const TypeRef type = tables().paths.find(callee.index)[from.segments - 1].type;
         values_.push_back(
             value_of(take(path_value(callee, from.segments), type, site, span_of(callee))));
     }
@@ -522,9 +520,10 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
 
     // A void argument gives no value, and so no operand.
     const std::vector<std::optional<TempId>> taken = pop_temps(tree().list(call.args).size());
-    CallInstr instruction{.callee = callee_of(target, callee, from), .arguments = {}};
+    const Callee named = callee_of(target, callee, from);
+    CallInstr instruction{.arguments = {}};
     const std::optional<CallModes> modes =
-        target ? modes_.call_modes(*target, instruction.callee.owner) : std::nullopt;
+        target ? modes_.call_modes(*target, named.owner) : std::nullopt;
     const Span span = span_of(frame.expr);
     const TypeRef type = info(frame.expr).type;
     // Only a built-in method has one with no view in the result, as get of a Buffer does.
@@ -552,7 +551,8 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
         instruction.result = temporary(type, span);
     }
     const std::optional<TempId> result = instruction.result;
-    const std::optional<names::SymbolId> called = instruction.callee.symbol;
+    const std::optional<names::SymbolId> called = named.symbol;
+    instruction.callee = builder_.add_callee(named);
     builder_.emit(std::move(instruction), span);
     if (called && names::symbol(resolution_.get(), *called).module) {
         depend(DependencyKind::function, *called);
@@ -584,7 +584,7 @@ Callee Lowerer::callee_of(const std::optional<Target>& target, ExprId callee,
     std::string_view owner;
     if (from.base || from.segments != 0) {
         const TypeRef type = from.base ? info(*from.base).type
-                                       : tables().paths.at(callee.index)[from.segments - 1].type;
+                                       : tables().paths.find(callee.index)[from.segments - 1].type;
         owner = builtin_type_name(analysis_.get().types.get(type).kind);
     } else {
         // A static member or one of expect: the owner of what the name resolved to.

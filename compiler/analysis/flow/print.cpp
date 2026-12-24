@@ -387,7 +387,7 @@ private:
 
     [[nodiscard]] std::string spelled(const CallInstr& call) const {
         std::string out = call.result ? defines(*call.result) : std::string{};
-        const Callee& callee = call.callee;
+        const Callee& callee = graph_.get().callees[call.callee.index];
         using enum CalleeKind;
         switch (callee.kind) {
             case function:
@@ -433,7 +433,7 @@ private:
     // A built-in case is named by its name alone.
     [[nodiscard]] std::string case_name(const Aggregate& made) const {
         if (!made.symbol) {
-            return std::format(".{}", made.name);
+            return std::format(".{}", graph_.get().open_names[made.open_name]);
         }
         const names::Symbol& named = names::symbol(resolution_.get(), *made.symbol);
         return named.module ? qualified(made.symbol) : std::format(".{}", named.name);
@@ -458,7 +458,7 @@ private:
                 out += payload;
                 break;
             case open_case:
-                out += std::format("case? .{}{}", made.name, payload);
+                out += std::format("case? .{}{}", graph_.get().open_names[made.open_name], payload);
                 break;
         }
         return out;
@@ -518,7 +518,8 @@ private:
                                blocks_[branch->on_false.index], fact_text(block, Edge::on_false));
         }
         if (const auto* test = std::get_if<CaseTest>(&end)) {
-            return std::format("case {} .{} -> {}, {}", place_name(test->place), test->name,
+            const CaseSubject& asked = graph_.get().case_subjects[test->subject];
+            return std::format("case {} .{} -> {}, {}", place_name(asked.place), asked.name,
                                blocks_[test->on_match.index], blocks_[test->on_other.index]);
         }
         if (std::holds_alternative<ReturnTerminator>(end)) {

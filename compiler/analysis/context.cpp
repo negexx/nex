@@ -1,6 +1,7 @@
 #include "analysis/context.hpp"
 
 #include "analysis/analysis.hpp"
+#include "analysis/sparse_runs.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/syntax.hpp"
@@ -112,9 +113,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
     for (const names::ParsedModule& parsed : package.modules) {
         context.result.modules.push_back(ModuleTypes{
             .expressions = std::vector<std::optional<ExprInfo>>(parsed.tree.expr_count()),
-            .targets = std::vector<std::optional<Target>>(parsed.tree.expr_count()),
+            .targets = TargetTable{parsed.tree.expr_count()},
             .patterns = std::vector<std::optional<Target>>(parsed.tree.pattern_count()),
-            .paths = {},
+            .paths = SparseRuns<SegmentInfo>{parsed.tree.expr_count()},
             .bindings = {},
             .generic_uses = {},
             .generic_types = {}});

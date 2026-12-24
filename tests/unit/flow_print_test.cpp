@@ -42,7 +42,6 @@ using nex::analysis::flow::BlockId;
 using nex::analysis::flow::Branch;
 using nex::analysis::flow::CalleeKind;
 using nex::analysis::flow::CallInstr;
-using nex::analysis::flow::CaseTest;
 using nex::analysis::flow::CheckIndex;
 using nex::analysis::flow::CheckRange;
 using nex::analysis::flow::Const;
@@ -275,33 +274,36 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
 
     const TempId t37 = temp(u8);
     draft.emit(b0, CallInstr{.result = t37,
-                             .callee = {.kind = CalleeKind::function,
-                                        .symbol = named(resolution, SymbolKind::function, "f"),
-                                        .owner = {},
-                                        .name = {}},
+                             .callee = draft.callee(
+                                 {.kind = CalleeKind::function,
+                                  .symbol = named(resolution, SymbolKind::function, "f"),
+                                  .owner = {},
+                                  .name = {}}),
                              .arguments = {{.value = t1, .mode = ArgumentMode::read},
                                            {.value = t2, .mode = ArgumentMode::take}}});
-    draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::method,
-                                        .symbol = named(resolution, SymbolKind::method, "bump"),
-                                        .owner = {},
-                                        .name = {}},
+    draft.emit(b0, CallInstr{.callee = draft.callee(
+                                 {.kind = CalleeKind::method,
+                                  .symbol = named(resolution, SymbolKind::method, "bump"),
+                                  .owner = {},
+                                  .name = {}}),
                              .arguments = {{.value = t5, .mode = ArgumentMode::read}},
                              .receiver = true});
+    draft.emit(b0,
+               CallInstr{.callee = draft.callee(
+                             {.kind = CalleeKind::builtin_function, .owner = {}, .name = "print"}),
+                         .arguments = {{.value = t4, .mode = ArgumentMode::read}}});
     draft.emit(
-        b0,
-        CallInstr{.callee = {.kind = CalleeKind::builtin_function, .owner = {}, .name = "print"},
-                  .arguments = {{.value = t4, .mode = ArgumentMode::read}}});
+        b0, CallInstr{.callee = draft.callee(
+                          {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"}),
+                      .arguments = {{.value = t5, .mode = ArgumentMode::read}},
+                      .receiver = true});
     draft.emit(
-        b0, CallInstr{
-                .callee = {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"},
-                .arguments = {{.value = t5, .mode = ArgumentMode::read}},
-                .receiver = true});
-    draft.emit(
-        b0, CallInstr{
-                .callee = {.kind = CalleeKind::builtin_member, .owner = "expect", .name = "equal"},
-                .arguments = {{.value = t1, .mode = ArgumentMode::read},
-                              {.value = t1, .mode = ArgumentMode::read}}});
-    draft.emit(b0, CallInstr{.callee = {.kind = CalleeKind::open, .owner = {}, .name = "grow"},
+        b0, CallInstr{.callee = draft.callee(
+                          {.kind = CalleeKind::builtin_member, .owner = "expect", .name = "equal"}),
+                      .arguments = {{.value = t1, .mode = ArgumentMode::read},
+                                    {.value = t1, .mode = ArgumentMode::read}}});
+    draft.emit(b0, CallInstr{.callee = draft.callee(
+                                 {.kind = CalleeKind::open, .owner = {}, .name = "grow"}),
                              .arguments = {{.value = t8, .mode = ArgumentMode::open}}});
 
     const auto aggregate = [&](TypeRef type, Aggregate made) {
@@ -313,25 +315,22 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const TempId t38 =
         aggregate(point, {.kind = AggregateKind::structure,
                           .symbol = named(resolution, SymbolKind::struct_type, "Point"),
-                          .name = {},
                           .parts = {{.value = t1, .name = "x"}, {.value = t9, .name = "y"}}});
     static_cast<void>(aggregate(buffer, {.kind = AggregateKind::array,
-                                         .name = {},
                                          .parts = {{.value = t1, .name = {}},
                                                    {.value = t20, .spread = true, .name = {}}}}));
     const auto case_of = [&](std::string_view name, std::string_view type,
                              std::vector<nex::analysis::flow::Part> parts) {
         return Aggregate{.kind = AggregateKind::enum_case,
                          .symbol = named(resolution, SymbolKind::enum_case, name, type),
-                         .name = {},
                          .parts = std::move(parts)};
     };
     static_cast<void>(aggregate(outcome, case_of("some", "Option", {{.value = t1, .name = {}}})));
     static_cast<void>(aggregate(e, case_of("worse", "E", {{.value = t1, .name = {}}})));
     static_cast<void>(aggregate(outcome, case_of("none", "Option", {})));
-    static_cast<void>(aggregate(
-        open,
-        {.kind = AggregateKind::open_case, .name = "name", .parts = {{.value = t1, .name = {}}}}));
+    static_cast<void>(aggregate(open, {.kind = AggregateKind::open_case,
+                                       .open_name = draft.open_name("name"),
+                                       .parts = {{.value = t1, .name = {}}}}));
 
     const TempId t44 = temp(u8);
     draft.emit(b0, DefaultValue{.result = t44,
@@ -352,12 +351,11 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     draft.end(b0, Branch{.condition = same, .on_true = b1, .on_false = b2});
     draft.end(b1, Branch{.condition = t19, .on_true = b3, .on_false = b4});
     // A test is by name: of a built-in case, which has no symbol, or of a user case.
-    draft.end(b2, CaseTest{.place = place(t3), .name = "ok", .on_match = b3, .on_other = b4});
-    draft.end(b3, CaseTest{.place = place(t5),
-                           .symbol = named(resolution, SymbolKind::enum_case, "worse", "E"),
-                           .name = "worse",
-                           .on_match = b4,
-                           .on_other = b5});
+    draft.end(b2, draft.case_test({.place = place(t3), .name = "ok"}, b3, b4));
+    draft.end(b3, draft.case_test({.place = place(t5),
+                                   .symbol = named(resolution, SymbolKind::enum_case, "worse", "E"),
+                                   .name = "worse"},
+                                  b4, b5));
     draft.end(b4, Jump{.target = c1});
     draft.end(b6, Unreachable{});
     draft.end(c1, Jump{.target = b6});
@@ -764,14 +762,13 @@ TEST(FlowPrint, EmptyAggregatesAndOpenCases) {
     };
     aggregate({.kind = AggregateKind::structure,
                .symbol = named(resolution, SymbolKind::struct_type, "Unit"),
-               .name = {},
                .parts = {}});
-    aggregate({.kind = AggregateKind::array, .name = {}, .parts = {}});
+    aggregate({.kind = AggregateKind::array, .parts = {}});
     aggregate({.kind = AggregateKind::enum_case,
                .symbol = named(resolution, SymbolKind::enum_case, "bad", "E"),
-               .name = {},
                .parts = {}});
-    aggregate({.kind = AggregateKind::open_case, .name = "name", .parts = {}});
+    aggregate(
+        {.kind = AggregateKind::open_case, .open_name = draft.open_name("name"), .parts = {}});
     const auto read = [&draft, entry, u8, x](std::string_view name, std::uint32_t position) {
         const TempId result = draft.add_temp(u8, false);
         draft.emit(
@@ -810,14 +807,14 @@ TEST(FlowPrint, WhatIsNotThereIsAQuestionMark) {
     draft.emit(entry, Read{.result = value,
                            .access = Access::copy,
                            .place = place(x, {{.kind = ProjectionKind::element, .name = {}}})});
-    draft.emit(entry, CallInstr{.callee = {.kind = CalleeKind::function, .owner = {}, .name = {}},
+    draft.emit(entry, CallInstr{.callee = draft.callee(
+                                    {.kind = CalleeKind::function, .owner = {}, .name = {}}),
                                 .arguments = {}});
-    draft.emit(
-        entry,
-        Aggregate{.result = value, .kind = AggregateKind::structure, .name = {}, .parts = {}});
-    draft.emit(
-        entry,
-        Aggregate{.result = value, .kind = AggregateKind::enum_case, .name = "a", .parts = {}});
+    draft.emit(entry, Aggregate{.result = value, .kind = AggregateKind::structure, .parts = {}});
+    draft.emit(entry, Aggregate{.result = value,
+                                .kind = AggregateKind::enum_case,
+                                .open_name = draft.open_name("a"),
+                                .parts = {}});
     draft.end(entry, ReturnTerminator{});
     EXPECT_EQ(print(draft.take(), checked.map, checked.resolution, types, kBare),
               "fn ?\n"

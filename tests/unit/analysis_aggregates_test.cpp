@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -366,9 +367,9 @@ TEST(AnalysisAggregates, PathSegmentsAreRecorded) {
                                              "    _ = p.x\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    const auto& paths = typed.analysis.modules.front().paths;
+    const auto paths = analysis_fixture::paths_of(typed.analysis.modules.front());
     ASSERT_EQ(paths.size(), 1U);
-    const std::vector<nex::analysis::SegmentInfo>& segments = paths.begin()->second;
+    const std::span<const nex::analysis::SegmentInfo> segments = paths.front().second;
     ASSERT_EQ(segments.size(), 2U);
     const auto kind_of_target = [](const nex::analysis::Target& target) { return target.kind; };
     EXPECT_EQ(segments[0].target.transform(kind_of_target), TargetKind::binding);

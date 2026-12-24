@@ -5,6 +5,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/integer.hpp"
+#include "analysis/sparse_runs.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 
@@ -122,6 +123,8 @@ private:
         std::optional<Definition> definition = std::nullopt;  // of a constant
     };
 
+    // That of the symbol, made where it has none. It stays where it is while others are made.
+    [[nodiscard]] Slot& slot_at(names::SymbolId symbol);
     // Evaluates from root on. False: it failed, and what was being defined has no value.
     [[nodiscard]] bool run(const Frame& root);
     // Whether the value is of the kind that is expected, where that is a bool or an integer.
@@ -142,7 +145,7 @@ private:
     // Whether the node may stand in a constant; adds to parts those of it that must too.
     [[nodiscard]] bool is_constant_form(names::ModuleId module, ExprId expr,
                                         std::vector<ExprId>& parts) const;
-    [[nodiscard]] bool is_constant_path(const std::vector<SegmentInfo>& segments) const noexcept;
+    [[nodiscard]] bool is_constant_path(std::span<const SegmentInfo> segments) const noexcept;
     // Whether the symbol is a module constant or a const of a block.
     [[nodiscard]] bool names_constant(names::SymbolId symbol) const noexcept;
     void path(const Frame& frame);
@@ -195,8 +198,9 @@ private:
 
     std::reference_wrapper<Context> context_;
     std::deque<Value> values_;
-    std::vector<Slot> slots_;             // by SymbolId: of constants and of fields with defaults
-    std::map<std::uint32_t, bool> wide_;  // by ValueId, of is_wide
+    // By SymbolId: of constants and of fields with defaults, which are few of the symbols.
+    SparseRuns<Slot> slots_;
+    std::map<std::uint32_t, bool> wide_;                      // by ValueId, of is_wide
     using FitKey = std::tuple<std::uint32_t, TypeRef, bool>;  // ValueId, type and spliced
     std::map<FitKey, bool> fits_;
     // Whether the value of the key fits as far as it alone says; adds to parts what it holds.

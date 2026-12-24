@@ -29,6 +29,8 @@
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "support/compact_optional.hpp"
+#include "support/rows.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -90,13 +92,13 @@ class Liveness {
 public:
     explicit Liveness(const Edges& edges) : edges_{edges}, blocks_(edges.successors.size()) {}
 
-    void run(std::span<const std::reference_wrapper<const Track>> batch) {
+    void run(std::span<const Track> batch) {
         for (const std::uint32_t block : touched_) {
             blocks_[block] = {};
         }
         touched_.clear();
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            for (const Point def : batch[at].get().defs) {
+            for (const Point def : batch[at].defs) {
                 state_of(def.block).defines |= bit(at);
             }
         }
@@ -174,11 +176,13 @@ private:
 // By BlockId: the blocks where what the block decides meets what another way decides. A walk up
 // from each predecessor stops where the one from an earlier predecessor passed, so the time is the
 // size of the result.
-[[nodiscard]] std::vector<std::vector<BlockId>>
-frontiers_of(const Edges& edges, const flow::detail::Dominators& dominators) {
-    std::vector<std::vector<BlockId>> frontiers(edges.successors.size());
+[[nodiscard]] Rows<BlockId> frontiers_of(const Edges& edges,
+                                         const flow::detail::Dominators& dominators) {
+    const std::size_t count = edges.successors.size();
+    std::vector<std::pair<std::uint32_t, BlockId>> found;
+    std::vector<CompactOptional<BlockId>> last(count);  // by BlockId: of those found for it
     for (const BlockId block : edges.blocks) {
-        const std::vector<BlockId>& before = edges.predecessors[block.index];
+        const std::span<const BlockId> before = edges.predecessors[block.index];
         const std::optional<BlockId> top = dominators.immediate(block);
         if (before.size() < 2) {
             continue;
@@ -186,16 +190,16 @@ frontiers_of(const Edges& edges, const flow::detail::Dominators& dominators) {
         for (const BlockId from : before) {
             std::optional<BlockId> at = from;
             while (at && at != top) {
-                std::vector<BlockId>& frontier = frontiers[at->index];
-                if (!frontier.empty() && frontier.back() == block) {
+                if (last[at->index] == block) {
                     break;
                 }
-                frontier.push_back(block);
+                last[at->index] = block;
+                found.emplace_back(at->index, block);
                 at = dominators.immediate(*at);
             }
         }
     }
-    return frontiers;
+    return {count, found};
 }
 
 // A local that may hold views is given a value.
@@ -215,8 +219,7 @@ public:
     Maker(const flow::Graph& graph, const Roots& roots, const Edges& edges)
         : graph_{graph}, roots_{roots}, edges_{edges},
           caller_{.index = static_cast<std::uint32_t>(graph.locals.size())},
-          followed_(graph.locals.size() + 1), tracks_(graph.locals.size() + 1),
-          changed_(graph.locals.size() + 1), of_temp_(graph.temps.size()),
+          followed_(graph.locals.size() + 1), of_temp_(graph.temps.size()),
           current_(graph.locals.size() + 1), given_(graph.locals.size()),
           meeting_(graph.blocks.size()) {
         for (std::size_t at = 0; at < graph.locals.size(); ++at) {
@@ -227,10 +230,16 @@ public:
         // With no local that holds a view there is no named one, and nothing outlives an owner.
         if (std::ranges::contains(followed_, true) ||
             (graph.result && roots.has_view(graph.locals[graph.result->index].type))) {
+            // About one entry for each value: enough to spare most of the growing.
+            const std::size_t values = graph.temps.size() + graph.locals.size();
+            used_.reserve(values);
+            defined_.reserve(values);
+            linked_.reserve(values);
             note_locals();
             const flow::detail::Dominators dominators{graph};
             place_meetings(dominators);
             walk(dominators);
+            from_ = {holders_.size(), linked_};
             for (const Replaced& replaced : replaced_) {
                 release(replaced);
             }
@@ -238,21 +247,33 @@ public:
         }
     }
 
-    [[nodiscard]] std::vector<Holder> take_holders() { return std::move(holders_); }
+    [[nodiscard]] HolderGraph take_nodes() {
+        holders_.shrink_to_fit();
+        return {.holders = std::move(holders_),
+                .from = std::move(from_),
+                .uses = std::move(uses_),
+                .defs = std::move(defs_)};
+    }
 
-    [[nodiscard]] std::vector<std::optional<std::uint32_t>> take_temps() {
+    [[nodiscard]] std::vector<CompactOptional<std::uint32_t>> take_temps() {
         return std::move(of_temp_);
     }
 
-    [[nodiscard]] std::map<TempId, std::uint32_t> take_stored() { return std::move(of_stored_); }
+    [[nodiscard]] std::vector<std::pair<TempId, std::uint32_t>> take_stored() {
+        std::ranges::stable_sort(of_stored_, {}, &std::pair<TempId, std::uint32_t>::first);
+        return std::move(of_stored_);
+    }
 
-    [[nodiscard]] std::vector<Track> take_tracks() { return std::move(tracks_); }
+    [[nodiscard]] LocalTracks take_tracks() { return std::move(tracks_); }
 
     [[nodiscard]] std::vector<std::optional<std::uint32_t>> take_given() {
         return std::move(given_);
     }
 
 private:
+    // What is found of a holder, or of a local, with its number.
+    using Points = std::vector<std::pair<std::uint32_t, Point>>;
+
     // A version that goes into another one at a point, which is no use of it by itself.
     struct Passed {
         std::uint32_t from{};
@@ -334,54 +355,71 @@ private:
 
     // ----- The locals -----
 
+    // Where each local is used, given a value, and given a view.
+    struct Noted {
+        Points uses;
+        Points defs;
+        std::vector<std::pair<std::uint32_t, BlockId>> changed;
+    };
+
     void note_locals() {
+        Noted noted;
         for (const LocalId parameter : graph_.get().parameters) {
             if (followed_[parameter.index]) {
-                tracks_[parameter.index].defs.push_back({.block = 0, .at = 0});
-                changed_[parameter.index].push_back({.index = 0});
+                noted.defs.emplace_back(parameter.index, Point{.block = 0, .at = 0});
+                noted.changed.emplace_back(parameter.index, BlockId{.index = 0});
             }
         }
-        changed_[caller_.index].push_back({.index = 0});
+        noted.changed.emplace_back(caller_.index, BlockId{.index = 0});
         for (std::uint32_t block = 0; block < graph_.get().blocks.size(); ++block) {
             if (block == 0 || !edges_.get().predecessors[block].empty()) {
-                note_locals(block);
+                note_locals(block, noted);
             }
         }
-        for (std::uint32_t at = 0; at < tracks_.size(); ++at) {
+        const std::size_t count = followed_.size();
+        tracks_ = {.uses = {count, noted.uses}, .defs = {count, noted.defs}};
+        changed_ = {count, noted.changed};
+        for (std::uint32_t at = 0; at < count; ++at) {
             if (followed_[at] && passes_on({.index = at})) {
                 const std::uint32_t holder = add(LocalId{.index = at});
-                holders_[holder].track = tracks_[at];
+                const Track track = track_in(tracks_, {.index = at});
+                for (const Point use : track.uses) {
+                    used_.emplace_back(holder, use);
+                }
+                for (const Point def : track.defs) {
+                    defined_.emplace_back(holder, def);
+                }
                 current_[at] = holder;
             }
         }
     }
 
-    void note_locals(std::uint32_t block) {
+    void note_locals(std::uint32_t block, Noted& noted) {
         const flow::Block& from = graph_.get().blocks[block];
         Point point{.block = block, .at = 1};
         for (const Instruction& instruction : from.instructions) {
             const auto* read = std::get_if<flow::Read>(&instruction.data);
             if (const auto used = read != nullptr ? followed(read->place.root) : std::nullopt) {
-                tracks_[used->index].uses.push_back(point);
+                noted.uses.emplace_back(used->index, point);
             }
             if (const std::optional<Change> change = change_of(instruction)) {
-                changed_[change->local.index].push_back({.index = block});
-                tracks_[change->local.index].defs.push_back(point);
+                noted.changed.emplace_back(change->local.index, BlockId{.index = block});
+                noted.defs.emplace_back(change->local.index, point);
             }
             const std::vector<Stored> stores = stores_of(instruction);
             for (const Stored& stored : stores) {
-                changed_[stored.binding.index].push_back({.index = block});
+                noted.changed.emplace_back(stored.binding.index, BlockId{.index = block});
             }
             if (!stores.empty()) {
-                changed_[caller_.index].push_back({.index = block});
+                noted.changed.emplace_back(caller_.index, BlockId{.index = block});
             }
             ++point.at;
         }
-        for (const LocalId used : flow::detail::mentions_of(from.terminator).locals) {
-            tracks_[used.index].uses.push_back(point);
+        for (const LocalId used : flow::detail::mentions_of(graph_.get(), from.terminator).locals) {
+            noted.uses.emplace_back(used.index, point);
         }
         if (is_exit(from)) {
-            tracks_[caller_.index].uses.push_back(point);
+            noted.uses.emplace_back(caller_.index, point);
         }
     }
 
@@ -398,12 +436,12 @@ private:
         if (changing.empty()) {
             return;
         }
-        const std::vector<std::vector<BlockId>> frontiers = frontiers_of(edges_, dominators);
+        const Rows<BlockId> frontiers = frontiers_of(edges_, dominators);
         Liveness liveness{edges_};
         std::vector<std::optional<LocalId>> placed(graph_.get().blocks.size());  // the last there
         for (const std::span<const LocalId> batch : changing | std::views::chunk(kBatch)) {
             liveness.run(batch | std::views::transform([this](LocalId id) {
-                             return std::cref(tracks_[id.index]);
+                             return track_in(tracks_, id);
                          }) |
                          std::ranges::to<std::vector>());
             for (std::size_t at = 0; at < batch.size(); ++at) {
@@ -414,9 +452,9 @@ private:
         }
     }
 
-    void place_meetings(LocalId id, std::span<const std::vector<BlockId>> frontiers,
+    void place_meetings(LocalId id, const Rows<BlockId>& frontiers,
                         std::vector<std::optional<LocalId>>& placed, const auto& is_live) {
-        std::vector<BlockId> waiting = changed_[id.index];
+        std::vector<BlockId> waiting{std::from_range, changed_[id.index]};
         while (!waiting.empty()) {
             const BlockId from = waiting.back();
             waiting.pop_back();
@@ -432,7 +470,7 @@ private:
 
     void meet(BlockId block, LocalId id) {
         const std::uint32_t version = add(id);
-        holders_[version].track.defs.push_back({.block = block.index, .at = 0});
+        defined_.emplace_back(version, Point{.block = block.index, .at = 0});
         meeting_[block.index].push_back(version);
     }
 
@@ -440,13 +478,8 @@ private:
 
     std::uint32_t add(flow::Root of) {
         const auto id = static_cast<std::uint32_t>(holders_.size());
-        Holder& made = holders_.emplace_back(Holder{.of = of,
-                                                    .formed = {},
-                                                    .from = {},
-                                                    .stored = std::nullopt,
-                                                    .track = {},
-                                                    .released = std::nullopt});
-        passed_.emplace_back();
+        Holder& made = holders_.emplace_back(
+            Holder{.of = of, .formed = {}, .stored = std::nullopt, .released = std::nullopt});
         if (const auto* temp = std::get_if<TempId>(&of)) {
             const TypeKind kind =
                 roots_.get().unwrapped_kind_of(graph_.get().temps[temp->index].type);
@@ -468,7 +501,7 @@ private:
         for (const LocalId parameter : graph_.get().parameters) {
             if (followed_[parameter.index]) {
                 const std::uint32_t version = add(parameter);
-                holders_[version].track.defs.push_back({.block = 0, .at = 0});
+                defined_.emplace_back(version, Point{.block = 0, .at = 0});
                 current_[parameter.index] = version;
                 given_[parameter.index] = version;
             }
@@ -518,10 +551,10 @@ private:
             store(instruction, point);
             ++point.at;
         }
-        use(flow::detail::mentions_of(from.terminator).read, point);
+        use(flow::detail::mentions_of(graph_.get(), from.terminator).read, point);
         if (const std::optional<std::uint32_t> version = current_[caller_.index];
             version && is_exit(from)) {
-            holders_[*version].track.uses.push_back(point);
+            used_.emplace_back(*version, point);
         }
         for (const BlockId next : edges_.get().successors[block]) {
             for (const std::uint32_t version : meeting_[next.index]) {
@@ -533,7 +566,7 @@ private:
     void use(std::span<const TempId> temps, Point point) {
         for (const TempId temp : temps) {
             if (const std::optional<std::uint32_t> holder = of_temp_[temp.index]) {
-                holders_[*holder].track.uses.push_back(point);
+                used_.emplace_back(*holder, point);
             }
         }
     }
@@ -541,10 +574,13 @@ private:
     // The version goes into the other, once that is used itself.
     void pass(std::optional<std::uint32_t> from, std::uint32_t into, Point point) {
         if (from) {
-            holders_[into].from.push_back(*from);
-            passed_[into].push_back({.from = *from, .point = point});
+            link(into, *from);
+            passed_.emplace_back(into, Passed{.from = *from, .point = point});
         }
     }
+
+    // The holder has the views of the other too.
+    void link(std::uint32_t holder, std::uint32_t from) { linked_.emplace_back(holder, from); }
 
     // The holder of what is read. A read of any part of a binding uses the version that it has. The
     // uses of a temporary, and of a local that passes a value on, are noted already.
@@ -555,7 +591,7 @@ private:
         const LocalId id = std::get<LocalId>(root);
         const std::optional<std::uint32_t> version = current_[id.index];
         if (version && !is_passing(local(id).kind)) {
-            holders_[*version].track.uses.push_back(point);
+            used_.emplace_back(*version, point);
         }
         return version;
     }
@@ -570,7 +606,7 @@ private:
                 const std::uint32_t holder = add(read->result, point);
                 holders_[holder].shared = read->access == flow::Access::borrow_read;
                 if (from) {
-                    holders_[holder].from.push_back(*from);
+                    link(holder, *from);
                 }
             }
         } else if (const auto* range = std::get_if<flow::Subview>(&instruction.data)) {
@@ -589,7 +625,7 @@ private:
             const std::uint32_t holder = add(made->result, point);
             for (const flow::Part& part : made->parts) {
                 if (const std::optional<std::uint32_t> from = of_temp_[part.value.index]) {
-                    holders_[holder].from.push_back(*from);
+                    link(holder, *from);
                 }
             }
         }
@@ -606,13 +642,13 @@ private:
             from = of_temp_[source.through->index];
         }
         if (from && (source.carried || source.through)) {
-            holders_[holder].from.push_back(*from);
+            link(holder, *from);
         }
     }
 
     std::uint32_t add(TempId temp, Point point) {
         const std::uint32_t holder = add(flow::Root{temp});
-        holders_[holder].track.defs.push_back(point);
+        defined_.emplace_back(holder, point);
         of_temp_[temp.index] = holder;
         return holder;
     }
@@ -624,7 +660,7 @@ private:
         const bool passing = is_passing(local(change.local).kind);
         const std::uint32_t into = passing && before ? *before : add(flow::Root{change.local});
         if (value) {
-            holders_[into].from.push_back(*value);
+            link(into, *value);
         }
         if (passing) {
             return;
@@ -633,7 +669,7 @@ private:
             roots_.get().kind_of(local(change.local).type) == TypeKind::view_mut) {
             replaced_.push_back({.version = into, .value = *value});
         }
-        holders_[into].track.defs.push_back(point);
+        defined_.emplace_back(into, point);
         set_current(change.local, into);
     }
 
@@ -654,7 +690,7 @@ private:
                 made.push_back(at);
                 known.insert(at);
             }
-            for (const std::uint32_t from : holders_[at].from) {
+            for (const std::uint32_t from : from_[at]) {
                 if (holders_[from].binding) {
                     continue;
                 }
@@ -682,20 +718,20 @@ private:
         std::map<std::uint32_t, std::uint32_t> copies;
         for (const std::uint32_t at : made_through(binding, replaced.value)) {
             copies.emplace(at, static_cast<std::uint32_t>(holders_.size()));
+            // It is never used or made by itself.
             Holder copy = holders_[at];
-            copy.track = {};
             copy.released = binding;
-            holders_.push_back(std::move(copy));
-            passed_.emplace_back();
+            holders_.push_back(copy);
+            from_.add_copy_of(at);
         }
         const auto to_copy = [&copies](std::uint32_t& from) {
             const auto copy = copies.find(from);
             from = copy != copies.end() ? copy->second : from;
         };
         for (const std::uint32_t copy : copies | std::views::values) {
-            std::ranges::for_each(holders_[copy].from, to_copy);
+            std::ranges::for_each(from_[copy], to_copy);
         }
-        std::ranges::for_each(holders_[replaced.version].from, to_copy);
+        std::ranges::for_each(from_[replaced.version], to_copy);
     }
 
     // ----- What is stored through a ViewMut -----
@@ -706,7 +742,8 @@ private:
         holders_[both].binding = false;
         holders_[both].shared = false;
         holders_[both].exclusive = false;
-        holders_[both].from = {one, other};
+        link(both, one);
+        link(both, other);
         return both;
     }
 
@@ -725,15 +762,16 @@ private:
         holders_[given].exclusive = exclusive;
         holders_[given].formed = roots_.get().storing(argument).formed;
         if (const std::optional<std::uint32_t> own = of_temp_[argument.index]) {
-            holders_[given].from.push_back(*own);
+            link(given, *own);
         }
-        of_stored_.try_emplace(argument, given);
+        of_stored_.emplace_back(argument, given);
         return given;
     }
 
     // Finds what the call may store in each of its arguments: all of the others. The targets that
     // can hold a ViewMut are apart, as what they have is exclusive.
     void gather(const flow::CallInstr& call) {
+        in_target_.clear();
         for (const bool exclusive : {false, true}) {
             const auto is_target = [this, exclusive](const flow::Argument& argument) {
                 const Storing storing = roots_.get().storing(argument.value);
@@ -761,26 +799,33 @@ private:
         for (std::size_t at = 0; at < given.size(); ++at) {
             if (is_target(arguments[at])) {
                 if (const std::optional<std::uint32_t> others = join(before, after[at + 1])) {
-                    in_target_.emplace(arguments[at].value, *others);
+                    in_target_.emplace_back(arguments[at].value, *others);
                 }
             }
             before = join(before, given[at]);
         }
     }
 
-    // What the call may store in the argument.
+    // What the call that is walked may store in the argument.
     [[nodiscard]] std::optional<std::uint32_t> stored_in(TempId argument) const {
-        const auto found = in_target_.find(argument);
+        const auto found =
+            std::ranges::find(in_target_, argument, &std::pair<TempId, std::uint32_t>::first);
         return found == in_target_.end() ? std::nullopt : std::optional{found->second};
     }
 
     // Each binding has the value beside what it has already, and so has the caller. All that one
     // instruction stores makes one version of each.
     void store(const Instruction& instruction, Point point) {
+        const std::vector<Stored> stores = stores_of(instruction);
+        // Few instructions store, and even an empty map takes an allocation.
+        if (stores.empty()) {
+            return;
+        }
         const bool called = std::holds_alternative<flow::CallInstr>(instruction.data);
         std::map<LocalId, std::uint32_t> values;
-        for (const auto& [binding, temp] : stores_of(instruction)) {
-            if (const auto value = called ? stored_in(temp) : of_temp_[temp.index]) {
+        for (const auto& [binding, temp] : stores) {
+            const std::optional<std::uint32_t> own = of_temp_[temp.index];
+            if (const auto value = called ? stored_in(temp) : own) {
                 const auto [known, added] = values.try_emplace(binding, *value);
                 if (!added) {
                     known->second = join(known->second, *value);
@@ -793,7 +838,7 @@ private:
         for (const auto [binding, value] : values) {
             const std::uint32_t into = add(flow::Root{binding});
             holders_[into].stored = value;
-            holders_[into].track.defs.push_back(point);
+            defined_.emplace_back(into, point);
             pass(current_[binding.index], into, point);
             set_current(binding, into);
         }
@@ -807,19 +852,22 @@ private:
         for (const auto [binding, value] : values) {
             const std::uint32_t named = add(flow::Root{binding});
             holders_[named].stored = value;
-            holders_[left].from.push_back(named);
+            link(left, named);
         }
-        holders_[left].track.defs.push_back(point);
+        defined_.emplace_back(left, point);
         pass(current_[caller_.index], left, point);
         set_current(caller_, left);
     }
 
     // A version is live up to where it goes into another one, if that is ever used.
     void keep_passed() {
-        std::vector<std::uint32_t> waiting;
+        const Rows<Passed> passed_into{holders_.size(), passed_};
         std::vector<bool> used(holders_.size());
+        for (const auto& [holder, point] : used_) {
+            used[holder] = true;
+        }
+        std::vector<std::uint32_t> waiting;
         for (std::uint32_t at = 0; at < holders_.size(); ++at) {
-            used[at] = !holders_[at].track.uses.empty();
             if (used[at]) {
                 waiting.push_back(at);
             }
@@ -827,17 +875,19 @@ private:
         while (!waiting.empty()) {
             const std::uint32_t into = waiting.back();
             waiting.pop_back();
-            for (const Passed& passed : passed_[into]) {
-                holders_[passed.from].track.uses.push_back(passed.point);
+            for (const Passed& passed : passed_into[into]) {
+                used_.emplace_back(passed.from, passed.point);
                 if (!used[passed.from]) {
                     used[passed.from] = true;
                     waiting.push_back(passed.from);
                 }
             }
         }
-        for (Holder& holder : holders_) {
-            std::ranges::sort(holder.track.uses, {}, order_of);
+        uses_ = {holders_.size(), used_};
+        for (std::size_t at = 0; at < uses_.size(); ++at) {
+            std::ranges::sort(uses_[at], {}, order_of);
         }
+        defs_ = {holders_.size(), defined_};
     }
 
     std::reference_wrapper<const flow::Graph> graph_;
@@ -846,19 +896,91 @@ private:
     // Stands after the locals for what the caller has: all that was stored through a ViewMut. The
     // exit of the function is its use. A graph has one exit, or none where it never returns.
     LocalId caller_;
-    std::vector<bool> followed_;                 // by LocalId: it may hold views
-    std::vector<Track> tracks_;                  // by LocalId
-    std::vector<std::vector<BlockId>> changed_;  // by LocalId: where it is given a view
+    std::vector<bool> followed_;  // by LocalId: it may hold views
+    LocalTracks tracks_;
+    Rows<BlockId> changed_;  // by LocalId: where it is given a view
     std::vector<Holder> holders_;
     std::vector<Replaced> replaced_;
-    std::vector<std::vector<Passed>> passed_;            // by holder: what goes into it
-    std::vector<std::optional<std::uint32_t>> of_temp_;  // by TempId
-    std::map<TempId, std::uint32_t> of_stored_;          // by argument: what it gives to be stored
-    std::map<TempId, std::uint32_t> in_target_;          // by argument: what is stored in it
+    // By holder, as they are found: what goes into it, where it is used and made, and whose views
+    // it has.
+    std::vector<std::pair<std::uint32_t, Passed>> passed_;
+    Points used_;
+    Points defined_;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> linked_;
+    Rows<std::uint32_t> from_;  // of linked_, once the walk is done
+    Rows<Point> uses_;
+    Rows<Point> defs_;
+    std::vector<CompactOptional<std::uint32_t>> of_temp_;  // by TempId
+    // By argument: what it gives to be stored, and of the call that is walked what is stored in it.
+    std::vector<std::pair<TempId, std::uint32_t>> of_stored_;
+    std::vector<std::pair<TempId, std::uint32_t>> in_target_;
     std::vector<std::optional<std::uint32_t>> current_;  // by LocalId: its holder at the walk
     std::vector<std::optional<std::uint32_t>> given_;    // by LocalId: that of a parameter first
     std::vector<std::pair<LocalId, std::optional<std::uint32_t>>> undo_;
     std::vector<std::vector<std::uint32_t>> meeting_;  // by BlockId: the versions that start it
+};
+
+// ----- The order of a spread -----
+
+// What holders have to spread goes along edges, a batch of bits at a time. Taken in this order,
+// each holder before those that it leads to, cycles apart, what comes to a holder has mostly
+// gathered there before it goes on. Were the last to wait taken first, each bit of a batch would go
+// round a cycle on its own.
+class SpreadOrder {
+public:
+    // Of no holder, until one of holders is assigned.
+    SpreadOrder() = default;
+
+    // Of the holders that a walk from the roots reaches, a root being one that root() takes.
+    // next(holder, visit) calls visit with each holder that the holder leads to.
+    SpreadOrder(std::size_t count, const auto& root, const auto& next) : rank_(count) {
+        std::vector<bool> seen(count);
+        // A holder that is waiting, and whether what it leads to is done.
+        std::vector<std::pair<std::uint32_t, bool>> walk;
+        const auto visit = [&seen, &walk](std::uint32_t holder) {
+            if (!seen[holder]) {
+                walk.emplace_back(holder, false);
+            }
+        };
+        for (std::uint32_t at = 0; at < count; ++at) {
+            if (!root(at)) {
+                continue;
+            }
+            visit(at);
+            while (!walk.empty()) {
+                const auto [holder, done] = walk.back();
+                walk.pop_back();
+                if (done) {
+                    order_.push_back(holder);
+                } else if (!seen[holder]) {
+                    seen[holder] = true;
+                    walk.emplace_back(holder, true);
+                    next(holder, visit);
+                }
+            }
+        }
+        std::ranges::reverse(order_);
+        for (std::uint32_t rank = 0; rank < order_.size(); ++rank) {
+            rank_[order_[rank]] = rank;
+        }
+    }
+
+    // Adds a holder that the walk reached, which does not wait already.
+    void push(std::uint32_t holder) { waiting_.push(rank_[holder]); }
+
+    [[nodiscard]] bool empty() const noexcept { return waiting_.empty(); }
+
+    // Takes the first of those that wait.
+    [[nodiscard]] std::uint32_t pop() {
+        const std::uint32_t holder = order_[waiting_.top()];
+        waiting_.pop();
+        return holder;
+    }
+
+private:
+    std::vector<std::uint32_t> order_;  // the holders, by rank
+    std::vector<std::uint32_t> rank_;   // by holder: its place in order_
+    std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> waiting_;
 };
 
 // ----- What each holder has a view of -----
@@ -891,14 +1013,29 @@ struct Reach {
 
 class Matching {
 public:
-    Matching(std::span<const Holder> holders, std::span<const std::optional<std::uint32_t>> of_temp,
+    Matching(const HolderGraph& nodes, std::span<const CompactOptional<std::uint32_t>> of_temp,
              const Roots& roots, const Edges& edges, std::span<const Access> accesses,
              std::optional<PathId> overlapping)
-        : holders_{holders}, of_temp_{of_temp}, roots_{roots}, accesses_{accesses},
-          overlapping_{overlapping}, leads_(holders.size()), reach_(holders.size()),
-          fresh_(holders.size()), held_(roots.count()), owned_(roots.count()),
-          first_(edges.successors.size() + 1), found_(accesses.size()), liveness_{edges} {
+        : nodes_{nodes}, holders_{nodes.holders}, of_temp_{of_temp}, roots_{roots},
+          accesses_{accesses}, overlapping_{overlapping}, leads_(holders_.size()),
+          reach_(holders_.size()), slot_(holders_.size()), held_(roots.count()),
+          owned_(roots.count()), first_(edges.successors.size() + 1), found_(accesses.size()),
+          liveness_{edges} {
         note_accesses(lead());
+        // Back from a holder to those whose views it has: of the views that it holds, only those
+        // of one that leads somewhere, and always what is stored.
+        order_ = SpreadOrder{
+            holders_.size(), [this](std::uint32_t at) { return leads_[at] != Lead::none; },
+            [this](std::uint32_t at, const auto& visit) {
+                for (const std::uint32_t from : nodes_.get().from[at]) {
+                    if (leads_[from] != Lead::none) {
+                        visit(from);
+                    }
+                }
+                if (const std::optional<std::uint32_t> stored = holders_[at].stored) {
+                    visit(*stored);
+                }
+            }};
     }
 
     [[nodiscard]] std::vector<LiveView> run() {
@@ -907,9 +1044,11 @@ public:
             match(batch);
         }
         std::vector<LiveView> live;
+        live.reserve(static_cast<std::size_t>(
+            std::ranges::count_if(found_, &CompactOptional<std::uint32_t>::has_value)));
         for (std::size_t at = 0; at < found_.size(); ++at) {
-            if (const std::optional<std::uint32_t> holder = found_[at]) {
-                live.push_back({.access = at, .holder = *holder});
+            if (const CompactOptional<std::uint32_t> holder = found_[at]) {
+                live.push_back({.access = static_cast<std::uint32_t>(at), .holder = *holder});
             }
         }
         return live;
@@ -939,15 +1078,15 @@ private:
         for (const Access& access : accesses_) {
             (access.kind == AccessKind::read ? read : changed)[access.root.index] = true;
         }
-        std::vector<std::vector<std::uint32_t>> into(holders_.size());
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> leading;
         std::vector<std::uint32_t> waiting;
         std::vector<bool> viewed(held_.size());
         for (std::uint32_t at = 0; at < holders_.size(); ++at) {
-            for (const std::uint32_t from : holders_[at].from) {
-                into[from].push_back(at);
+            for (const std::uint32_t from : nodes_.get().from[at]) {
+                leading.emplace_back(from, at);
             }
             if (const std::optional<std::uint32_t> stored = holders_[at].stored) {
-                into[*stored].push_back(at);
+                leading.emplace_back(*stored, at);
             }
             for (const Hold& hold : roots_.get().holds(holders_[at].formed)) {
                 if (keeps(holders_[at], hold) && counts(hold) &&
@@ -958,6 +1097,7 @@ private:
                 }
             }
         }
+        const Rows<std::uint32_t> into{holders_.size(), leading};
         while (!waiting.empty()) {
             const std::uint32_t at = waiting.back();
             waiting.pop_back();
@@ -1001,7 +1141,8 @@ private:
         for (std::uint32_t at = 0; at < holders_.size(); ++at) {
             const bool unnamed = ends && leads_[at] == Lead::plain &&
                                  std::holds_alternative<LocalId>(holders_[at].of);
-            if ((leads_[at] == Lead::named || unnamed) && meets_access(holders_[at].track)) {
+            if ((leads_[at] == Lead::named || unnamed) &&
+                meets_access(track_in(nodes_.get(), at))) {
                 all.push_back(at);
             }
         }
@@ -1012,7 +1153,7 @@ private:
 
     // Whether an access may come between where it is made and its last use. Most temporaries are
     // made and used in one block, with nothing between.
-    [[nodiscard]] bool meets_access(const Track& track) const {
+    [[nodiscard]] bool meets_access(Track track) const {
         if (track.uses.empty()) {
             return false;
         }
@@ -1036,7 +1177,7 @@ private:
 
     void match(std::span<const std::uint32_t> batch) {
         liveness_.run(batch | std::views::transform([this](std::uint32_t holder) {
-                          return std::cref(holders_[holder].track);
+                          return track_in(nodes_.get(), holder);
                       }) |
                       std::ranges::to<std::vector>());
         find_roots(batch);
@@ -1056,25 +1197,23 @@ private:
     }
 
     void find_roots(std::span<const std::uint32_t> batch) {
-        std::vector<std::uint32_t> waiting;
         std::vector<std::uint32_t> reached;
         for (std::size_t at = 0; at < batch.size(); ++at) {
             const Reach itself{
                 .named = {}, .plain = {.all = bit(at), .exclusive = bit(at)}, .direct = bit(at)};
-            reach(batch[at], itself, waiting, reached);
+            reach(batch[at], itself, reached);
         }
-        while (!waiting.empty()) {
-            const std::uint32_t holder = waiting.back();
-            waiting.pop_back();
-            Reach spread = std::exchange(fresh_[holder], {});
-            for (const std::uint32_t from : holders_[holder].from) {
+        while (!order_.empty()) {
+            const std::uint32_t holder = order_.pop();
+            Reach spread = take_fresh(holder);
+            for (const std::uint32_t from : nodes_.get().from[holder]) {
                 if (leads_[from] != Lead::none) {
-                    reach(from, spread, waiting, reached);
+                    reach(from, spread, reached);
                 }
             }
             if (const std::optional<std::uint32_t> stored = holders_[holder].stored) {
                 spread.direct = 0;
-                reach(*stored, spread, waiting, reached);
+                reach(*stored, spread, reached);
             }
         }
         for (const std::uint32_t holder : reached) {
@@ -1101,8 +1240,7 @@ private:
     }
 
     // Gives the holder what reaches it. What is new to it waits to be spread.
-    void reach(std::uint32_t holder, Reach more, std::vector<std::uint32_t>& waiting,
-               std::vector<std::uint32_t>& reached) {
+    void reach(std::uint32_t holder, Reach more, std::vector<std::uint32_t>& reached) {
         if (holders_[holder].binding) {
             add(more.named, std::exchange(more.plain, {}));
         }
@@ -1120,21 +1258,43 @@ private:
         if (known == Reach{}) {
             reached.push_back(holder);
         }
-        if (fresh_[holder] == Reach{}) {
-            waiting.push_back(holder);
+        add_reach(known, added);
+        if (slot_[holder] == 0) {
+            order_.push(holder);
+            wait(holder);
         }
-        for (Reach* const to : {&known, &fresh_[holder]}) {
-            add(to->named, added.named);
-            add(to->plain, added.plain);
-            to->direct |= added.direct;
+        add_reach(fresh_[slot_[holder] - 1], added);
+    }
+
+    static constexpr void add_reach(Reach& to, const Reach& more) noexcept {
+        add(to.named, more.named);
+        add(to.plain, more.plain);
+        to.direct |= more.direct;
+    }
+
+    // Gives the holder a place in fresh_, which holds nothing yet.
+    void wait(std::uint32_t holder) {
+        if (free_.empty()) {
+            fresh_.emplace_back();
+            slot_[holder] = static_cast<std::uint32_t>(fresh_.size());
+        } else {
+            slot_[holder] = free_.back();
+            free_.pop_back();
         }
+    }
+
+    // What waits to be spread from the holder, which waits no more.
+    [[nodiscard]] Reach take_fresh(std::uint32_t holder) {
+        const std::uint32_t slot = std::exchange(slot_[holder], 0);
+        free_.push_back(slot);
+        return std::exchange(fresh_[slot - 1], {});
     }
 
     // In order, and one for each point.
     [[nodiscard]] std::vector<Event> events_of(std::span<const std::uint32_t> batch) const {
         std::vector<Event> events;
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            const Track& track = holders_[batch[at]].track;
+            const Track track = track_in(nodes_.get(), batch[at]);
             for (const Point use : track.uses) {
                 events.push_back({.point = use, .uses = bit(at)});
             }
@@ -1202,22 +1362,28 @@ private:
         }
     }
 
+    std::reference_wrapper<const HolderGraph> nodes_;
     std::span<const Holder> holders_;
-    std::span<const std::optional<std::uint32_t>> of_temp_;
+    std::span<const CompactOptional<std::uint32_t>> of_temp_;
     std::reference_wrapper<const Roots> roots_;
     std::span<const Access> accesses_;
     std::optional<PathId> overlapping_;
     std::vector<Lead> leads_;   // by holder
     std::vector<Reach> reach_;  // by holder
-    std::vector<Reach> fresh_;  // by holder: what is not spread yet
-    std::vector<Bits> held_;    // by RootId: the holders of the batch
+    // What is not spread yet, of the holders that wait: few of them at a time, so each takes a
+    // place while it does. By holder: that place and one, or 0.
+    std::vector<std::uint32_t> slot_;
+    std::vector<Reach> fresh_;
+    std::vector<std::uint32_t> free_;  // the places that none has, each and one
+    std::vector<Bits> held_;           // by RootId: the holders of the batch
     // By RootId: the same, named or not, where the root owns what is viewed and no store through a
     // ViewMut is on the way.
     std::vector<std::uint64_t> owned_;
-    std::vector<RootId> rooted_;                       // where held_ may not be empty
-    std::vector<std::size_t> wanted_;                  // the accesses of a root with a view
-    std::vector<std::size_t> first_;                   // by block, and one more: in wanted_
-    std::vector<std::optional<std::uint32_t>> found_;  // by access
+    std::vector<RootId> rooted_;                         // where held_ may not be empty
+    std::vector<std::size_t> wanted_;                    // the accesses of a root with a view
+    std::vector<std::size_t> first_;                     // by block, and one more: in wanted_
+    std::vector<CompactOptional<std::uint32_t>> found_;  // by access
+    SpreadOrder order_;  // made once it is known what leads somewhere
     Liveness liveness_;
 };
 
@@ -1226,8 +1392,14 @@ private:
 // From where the next use of a track is wanted.
 struct Start {
     Point from;
-    std::reference_wrapper<const Track> track;
+    Track track;
 };
+
+// Whether they are the lists of one holder or local, or both empty.
+[[nodiscard]] bool is_same(const Track& a, const Track& b) noexcept {
+    return a.uses.data() == b.uses.data() && a.uses.size() == b.uses.size() &&
+           a.defs.data() == b.defs.data() && a.defs.size() == b.defs.size();
+}
 
 // Walks forward from up to kBatch starts at a time, each of them up to the first use or new value
 // on each way. The state is kept from batch to batch, as that of Liveness is.
@@ -1245,9 +1417,8 @@ public:
         touched_.clear();
         const std::vector<Group> groups = groups_of(batch);
         for (const Group& group : groups) {
-            for (const std::vector<Point>* const points :
-                 {&group.track.get().uses, &group.track.get().defs}) {
-                for (const Point point : *points) {
+            for (const std::span<const Point> points : {group.track.uses, group.track.defs}) {
+                for (const Point point : points) {
                     state_of(point.block).stops |= group.starts;
                 }
             }
@@ -1282,7 +1453,7 @@ private:
     };
 
     struct Group {
-        std::reference_wrapper<const Track> track;
+        Track track;
         std::uint64_t starts{};
     };
 
@@ -1294,8 +1465,8 @@ private:
     [[nodiscard]] static std::vector<Group> groups_of(std::span<const Start> batch) {
         std::vector<Group> groups;
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            const Track& track = batch[at].track;
-            if (groups.empty() || &groups.back().track.get() != &track) {
+            const Track track = batch[at].track;
+            if (groups.empty() || !is_same(groups.back().track, track)) {
                 groups.push_back({.track = track});
             }
             groups.back().starts |= bit(at);
@@ -1325,13 +1496,13 @@ private:
         }
     }
 
-    [[nodiscard]] static bool has_def_after(const Track& track, Point from) {
+    [[nodiscard]] static bool has_def_after(Track track, Point from) {
         const std::span<const Point> defs = in_block(track.defs, from.block);
         return !defs.empty() && defs.back().at > from.at;
     }
 
     // The next use in the block, with no new value before it.
-    [[nodiscard]] static std::optional<Point> first_use(const Track& track, Point from) {
+    [[nodiscard]] static std::optional<Point> first_use(Track track, Point from) {
         const std::span<const Point> uses = in_block(track.uses, from.block);
         const std::span<const Point> defs = in_block(track.defs, from.block);
         const auto use = std::ranges::upper_bound(uses, from.at, {}, &Point::at);
@@ -1345,7 +1516,7 @@ private:
     // The first use of each block that the starts of the group enter.
     void note_entered(const Group& group, std::vector<Next>& found) const {
         std::optional<std::uint32_t> last;
-        for (const Point use : group.track.get().uses) {
+        for (const Point use : group.track.uses) {
             if (last == use.block) {
                 continue;
             }
@@ -1395,22 +1566,28 @@ private:
 class Spreading {
 public:
     // With the holder of each handover.
-    Spreading(std::span<const Holder> holders, const Roots& roots,
-              std::span<const Handover> handovers,
+    Spreading(const HolderGraph& nodes, const Roots& roots, std::span<const Handover> handovers,
               std::span<const std::optional<std::uint32_t>> handed)
-        : holders_{holders}, roots_{roots}, handovers_{handovers}, into_(holders.size()),
-          handed_(holders.size()), known_(holders.size()), fresh_(holders.size()),
-          found_(handovers.size()) {
-        for (std::uint32_t at = 0; at < holders.size(); ++at) {
-            for (const std::uint32_t from : holders[at].from) {
-                into_[from].push_back(at);
+        : holders_{nodes.holders}, roots_{roots}, handovers_{handovers}, known_(holders_.size()),
+          fresh_(holders_.size()), found_(handovers.size()) {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> leading;
+        for (std::uint32_t at = 0; at < holders_.size(); ++at) {
+            for (const std::uint32_t from : nodes.from[at]) {
+                leading.emplace_back(from, at);
             }
         }
+        into_ = {holders_.size(), leading};
+        std::vector<std::pair<std::uint32_t, std::size_t>> taking;
         for (std::size_t at = 0; at < handovers.size(); ++at) {
             if (const std::optional<std::uint32_t> holder = handed[at]) {
-                handed_[*holder].push_back(at);
+                taking.emplace_back(*holder, at);
             }
         }
+        handed_ = {holders_.size(), taking};
+        order_ = SpreadOrder{holders_.size(), [](std::uint32_t) { return true; },
+                             [this](std::uint32_t at, const auto& visit) {
+                                 std::ranges::for_each(into_[at], visit);
+                             }};
     }
 
     [[nodiscard]] std::vector<Outlived> run() {
@@ -1487,7 +1664,7 @@ private:
             reached_.push_back(holder);
         }
         if (fresh_[holder] == 0) {
-            waiting_.push_back(holder);
+            order_.push(holder);
         }
         known_[holder] |= added;
         fresh_[holder] |= added;
@@ -1505,9 +1682,8 @@ private:
             }
             arrive(view.holder, bit(owner));
         }
-        while (!waiting_.empty()) {
-            const std::uint32_t holder = waiting_.back();
-            waiting_.pop_back();
+        while (!order_.empty()) {
+            const std::uint32_t holder = order_.pop();
             const std::uint64_t owners = std::exchange(fresh_[holder], 0);
             for (const std::uint32_t next : into_[holder]) {
                 arrive(next, owners);
@@ -1533,25 +1709,16 @@ private:
     std::span<const Holder> holders_;
     std::reference_wrapper<const Roots> roots_;
     std::span<const Handover> handovers_;
-    std::vector<std::vector<std::uint32_t>> into_;  // by holder: those that hold what it does
-    std::vector<std::vector<std::size_t>> handed_;  // by holder: where its value is handed over
-    std::vector<std::uint64_t> known_;              // by holder: the owners of the batch
-    std::vector<std::uint64_t> fresh_;              // by holder: what is not spread yet
-    std::vector<std::optional<RootId>> found_;      // by handover
+    Rows<std::uint32_t> into_;                  // by holder: those that hold what it does
+    Rows<std::size_t> handed_;                  // by holder: where its value is handed over
+    std::vector<std::uint64_t> known_;          // by holder: the owners of the batch
+    std::vector<std::uint64_t> fresh_;          // by holder: what is not spread yet
+    std::vector<std::optional<RootId>> found_;  // by handover
     std::vector<std::uint32_t> reached_;
-    std::vector<std::uint32_t> waiting_;
+    SpreadOrder order_;           // made once the edges are
     std::vector<RootId> owners_;  // of the batch, in the order of their begins
     std::uint64_t temporaries_{};
 };
-
-// The holders whose views the holder has, where they block the end of an owner or another access.
-[[nodiscard]] std::vector<std::uint32_t> sources_of(const Holder& holder, bool ends) {
-    std::vector<std::uint32_t> sources = holder.from;
-    if (holder.stored && !ends) {
-        sources.push_back(*holder.stored);
-    }
-    return sources;
-}
 
 }  // namespace
 
@@ -1560,7 +1727,7 @@ private:
 Holders::Holders(const flow::Graph& graph, const Roots& roots, const Edges& edges)
     : graph_{graph}, roots_{roots}, edges_{edges} {
     Maker maker{graph, roots, edges};
-    holders_ = maker.take_holders();
+    nodes_ = maker.take_nodes();
     of_temp_ = maker.take_temps();
     of_stored_ = maker.take_stored();
     tracks_ = maker.take_tracks();
@@ -1571,32 +1738,38 @@ std::optional<std::uint32_t> Holders::holder_of(const Handover& handover) const 
     if (!handover.stored) {
         return of_temp_[handover.value.index];
     }
-    const auto found = of_stored_.find(handover.value);
-    return found == of_stored_.end() ? std::nullopt : std::optional{found->second};
+    const auto found = std::ranges::lower_bound(of_stored_, handover.value, {},
+                                                &std::pair<TempId, std::uint32_t>::first);
+    return found == of_stored_.end() || found->first != handover.value
+               ? std::nullopt
+               : std::optional{found->second};
 }
 
 std::vector<LiveView> Holders::live_at(std::span<const Access> accesses,
                                        std::optional<PathId> overlapping) const {
-    if (holders_.empty() || accesses.empty()) {
+    if (nodes_.holders.empty() || accesses.empty()) {
         return {};
     }
-    return Matching{holders_, of_temp_, roots_, edges_, accesses, overlapping}.run();
+    return Matching{nodes_, of_temp_, roots_, edges_, accesses, overlapping}.run();
 }
 
 std::vector<Span> Holders::next_uses(std::span<const Access> accesses,
                                      std::span<const LiveView> live) const {
     std::vector<Span> uses(live.size());
+    // Those of one track are walked together: all the versions of a local have that of the local.
     const auto track = [this, live](std::size_t at) {
-        return &track_of(holders_[live[at].holder]);
+        const std::uint32_t holder = live[at].holder;
+        const auto* local = std::get_if<LocalId>(&nodes_.holders[holder].of);
+        return local != nullptr ? std::pair{false, local->index} : std::pair{true, holder};
     };
     std::vector<std::size_t> sorted{std::from_range, std::views::iota(std::size_t{0}, live.size())};
-    std::ranges::stable_sort(sorted, std::less{}, track);
+    std::ranges::stable_sort(sorted, {}, track);
     NextUses next{graph_, edges_};
     for (const std::span<const std::size_t> batch : sorted | std::views::chunk(kBatch)) {
         const std::vector<std::optional<Point>> found =
             next.run(batch | std::views::transform([&](std::size_t at) {
                          return Start{.from = in_track(accesses[live[at].access].point),
-                                      .track = *track(at)};
+                                      .track = track_of(live[at].holder)};
                      }) |
                      std::ranges::to<std::vector>());
         for (const auto [at, use] : std::views::zip(batch, found)) {
@@ -1607,14 +1780,14 @@ std::vector<Span> Holders::next_uses(std::span<const Access> accesses,
 }
 
 std::vector<Outlived> Holders::outlived(std::span<const Handover> handovers) const {
-    if (holders_.empty() || handovers.empty()) {
+    if (nodes_.holders.empty() || handovers.empty()) {
         return {};
     }
     const std::vector<std::optional<std::uint32_t>> handed =
         handovers |
         std::views::transform([this](const Handover& handover) { return holder_of(handover); }) |
         std::ranges::to<std::vector>();
-    return Spreading{holders_, roots_, handovers, handed}.run();
+    return Spreading{nodes_, roots_, handovers, handed}.run();
 }
 
 // Each holder is given the first of the parameters that reaches it, so it is passed once.
@@ -1623,19 +1796,22 @@ std::vector<Borrowed> Holders::borrowed_from(std::span<const LocalId> parameters
     if (parameters.empty() || std::ranges::none_of(handovers, &Handover::returned)) {
         return {};
     }
-    std::vector<std::vector<std::uint32_t>> into(holders_.size());
-    std::vector<std::vector<std::uint32_t>> formed(graph_.get().locals.size());
-    for (std::uint32_t at = 0; at < holders_.size(); ++at) {
-        for (const std::uint32_t from : holders_[at].from) {
-            into[from].push_back(at);
+    const std::size_t count = nodes_.holders.size();
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> leading;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> forming;  // by the parameter lent from
+    for (std::uint32_t at = 0; at < count; ++at) {
+        for (const std::uint32_t from : nodes_.from[at]) {
+            leading.emplace_back(from, at);
         }
-        for (const Hold& hold : roots_.get().holds(holders_[at].formed)) {
+        for (const Hold& hold : roots_.get().holds(nodes_.holders[at].formed)) {
             if (roots_.get().is_lent(hold.root)) {
-                formed[roots_.get().root(hold.root).index].push_back(at);
+                forming.emplace_back(roots_.get().root(hold.root).index, at);
             }
         }
     }
-    std::vector<std::optional<LocalId>> first(holders_.size());
+    const Rows<std::uint32_t> into{count, leading};
+    const Rows<std::uint32_t> formed{graph_.get().locals.size(), forming};
+    std::vector<std::optional<LocalId>> first(count);
     std::vector<std::uint32_t> waiting;
     for (const LocalId parameter : parameters) {
         const auto arrive = [&](std::uint32_t holder) {
@@ -1666,7 +1842,7 @@ std::vector<Borrowed> Holders::borrowed_from(std::span<const LocalId> parameters
 }
 
 std::optional<Span> Holders::formed_at(const Handover& handover, RootId owner) const {
-    std::vector<bool> passed(holders_.size());
+    std::vector<bool> passed(nodes_.holders.size());
     std::queue<std::uint32_t> waiting;
     const auto go_on = [&](std::uint32_t holder) {
         if (!passed[holder]) {
@@ -1678,21 +1854,22 @@ std::optional<Span> Holders::formed_at(const Handover& handover, RootId owner) c
         go_on(*holder);
     }
     while (!waiting.empty()) {
-        const Holder& at = holders_[waiting.front()];
+        const std::uint32_t index = waiting.front();
+        const Holder& at = nodes_.holders[index];
         waiting.pop();
         const auto* temp = std::get_if<TempId>(&at.of);
         if (temp != nullptr &&
             std::ranges::contains(roots_.get().holds(at.formed), owner, &Hold::root)) {
             return graph_.get().temps[temp->index].span;
         }
-        std::ranges::for_each(at.from, go_on);
+        std::ranges::for_each(nodes_.from[index], go_on);
     }
     return std::nullopt;
 }
 
-const Track& Holders::track_of(const Holder& holder) const {
-    const auto* local = std::get_if<LocalId>(&holder.of);
-    return local != nullptr ? tracks_[local->index] : holder.track;
+Track Holders::track_of(std::uint32_t holder) const {
+    const auto* local = std::get_if<LocalId>(&nodes_.holders[holder].of);
+    return local != nullptr ? track_in(tracks_, *local) : track_in(nodes_, holder);
 }
 
 bool Holders::blocked_by(const Holder& holder, const Access& access, bool exclusive) const {
@@ -1706,39 +1883,65 @@ bool Holders::blocked_by(const Holder& holder, const Access& access, bool exclus
         });
 }
 
-// The nearest view of the root that the holder has, through a binding.
-Evidence Holders::evidence(const Access& access, std::uint32_t holder) const {
-    struct Way {
-        std::uint32_t at{};
-        std::optional<LocalId> binding;  // the first on the way
-        bool exclusive{true};
-    };
+namespace {
 
-    Evidence evidence;
-    const bool ends = access.kind == AccessKind::end;
-    const std::optional<LocalId> holding =
-        holders_[holder].binding ? std::optional{std::get<LocalId>(holders_[holder].of)}
-                                 : std::nullopt;
-    // By whether a binding is on the way, and whether all of it is exclusive, then by holder.
-    std::vector passed(2, std::vector(2, std::vector<bool>(holders_.size())));
-    std::queue<Way> waiting;
-    const auto go_on = [&](Way way) {
+// A way from a holder to one whose views it has.
+struct Way {
+    std::uint32_t at{};
+    std::optional<LocalId> binding;  // the first on the way
+    bool exclusive{true};
+};
+
+// The ways that are still to be followed, the nearest first. Each holder is entered once for each
+// of whether a binding is on the way and whether all of it is exclusive.
+class Ways {
+public:
+    // The holders must outlive it.
+    explicit Ways(std::span<const Holder> holders)
+        : holders_{holders}, passed_(2, std::vector(2, std::vector<bool>(holders.size()))) {}
+
+    // Takes the way on to its holder.
+    void go_on(Way way) {
         const Holder& to = holders_[way.at];
         if (to.binding && !way.binding) {
             way.binding = std::get<LocalId>(to.of);
         }
         way.exclusive = way.exclusive && !to.shared;
-        std::vector<bool>& known = passed[way.binding.has_value() ? 1 : 0][way.exclusive ? 1 : 0];
+        std::vector<bool>& known = passed_[way.binding.has_value() ? 1 : 0][way.exclusive ? 1 : 0];
         if (!known[way.at]) {
             known[way.at] = true;
-            waiting.push(way);
+            waiting_.push(way);
         }
-    };
-    go_on({.at = holder, .binding = std::nullopt});
-    while (!waiting.empty() && !evidence.formed) {
-        const Way way = waiting.front();
-        waiting.pop();
-        const Holder& at = holders_[way.at];
+    }
+
+    [[nodiscard]] bool empty() const noexcept { return waiting_.empty(); }
+
+    [[nodiscard]] Way take() {
+        const Way way = waiting_.front();
+        waiting_.pop();
+        return way;
+    }
+
+private:
+    std::span<const Holder> holders_;
+    std::vector<std::vector<std::vector<bool>>> passed_;
+    std::queue<Way> waiting_;
+};
+
+}  // namespace
+
+// The nearest view of the root that the holder has, through a binding.
+Evidence Holders::evidence(const Access& access, std::uint32_t holder) const {
+    Evidence evidence;
+    const bool ends = access.kind == AccessKind::end;
+    const std::optional<LocalId> holding =
+        nodes_.holders[holder].binding ? std::optional{std::get<LocalId>(nodes_.holders[holder].of)}
+                                       : std::nullopt;
+    Ways ways{nodes_.holders};
+    ways.go_on({.at = holder, .binding = std::nullopt});
+    while (!ways.empty() && !evidence.formed) {
+        const Way way = ways.take();
+        const Holder& at = nodes_.holders[way.at];
         // What outlives an owner need not be named, and what it came through may have ended too.
         const std::optional<LocalId> name = ends ? holding : way.binding;
         if ((name || ends) && blocked_by(at, access, way.exclusive)) {
@@ -1746,11 +1949,15 @@ Evidence Holders::evidence(const Access& access, std::uint32_t holder) const {
             evidence.binding = name;
             evidence.formed = graph_.get().temps[std::get<TempId>(at.of).index].span;
         }
-        for (const std::uint32_t from : sources_of(at, ends)) {
-            go_on({.at = from, .binding = way.binding, .exclusive = way.exclusive});
+        // The holders whose views it has, where they block the end of an owner or another access.
+        for (const std::uint32_t from : nodes_.from[way.at]) {
+            ways.go_on({.at = from, .binding = way.binding, .exclusive = way.exclusive});
+        }
+        if (at.stored && !ends) {
+            ways.go_on({.at = *at.stored, .binding = way.binding, .exclusive = way.exclusive});
         }
     }
-    evidence.last = last_use(holders_[holder], access);
+    evidence.last = last_use(holder, access);
     evidence.on_later_pass = evidence.last && evidence.last->end <= access.span.begin;
     return evidence;
 }
@@ -1758,9 +1965,9 @@ Evidence Holders::evidence(const Access& access, std::uint32_t holder) const {
 // The one that ends last in the source, of the uses that a way from the access leads to with no
 // new value between. A binding is followed under its name, whatever versions of it meet. The exit
 // of the function stands for what the caller does later, and has no place of its own.
-std::optional<Span> Holders::last_use(const Holder& holder, const Access& access) const {
-    const auto* temp = std::get_if<TempId>(&holder.of);
-    const Track& track = track_of(holder);
+std::optional<Span> Holders::last_use(std::uint32_t holder, const Access& access) const {
+    const auto* temp = std::get_if<TempId>(&nodes_.holders[holder].of);
+    const Track track = track_of(holder);
     const Point from = in_track(access.point);
     // An operand of the access itself, which the call has until it returns.
     std::optional<Span> last;

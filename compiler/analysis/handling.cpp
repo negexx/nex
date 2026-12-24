@@ -796,6 +796,10 @@ void Collector::check(const FnBody& body, std::span<const Owned> owned,
         then(*value);
     }
     then(FlowKind::leave, 0, 0, end);
+    // Room for a small body, so that these do not grow one element at a time.
+    steps_.reserve(32);
+    next_.reserve(16);
+    ops_.reserve(64);
     schedule();
     while (!steps_.empty()) {
         const Step step = steps_.back();
@@ -808,6 +812,11 @@ void Collector::check(const FnBody& body, std::span<const Owned> owned,
             emit(*op);
         }
         schedule();
+    }
+
+    // Every finding is of a variable, so without one there is nothing to follow.
+    if (variables_.empty()) {
+        return;
     }
 
     Unhandled unhandled{variables_, loops_};
@@ -1070,12 +1079,9 @@ void Collector::read_path(ExprId expr, const PathExpr& path) {
     }
     // A field that holds a result, by the types of the segments.
     const auto& paths = context.result.modules[module_.index].paths;
-    const auto found = paths.find(expr.index);
-    if (found == paths.end()) {
-        return;
-    }
-    for (std::size_t at = 1; at < found->second.size(); ++at) {
-        const SegmentInfo& before = found->second[at - 1];
+    const std::span<const SegmentInfo> found = paths.find(expr.index);
+    for (std::size_t at = 1; at < found.size(); ++at) {
+        const SegmentInfo& before = found[at - 1];
         if (before.target && kind_of(before.type) == TypeKind::result) {
             report_member(segments[static_cast<std::ptrdiff_t>(at)]);
             return;

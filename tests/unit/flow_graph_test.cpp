@@ -29,7 +29,6 @@ using nex::analysis::flow::BinaryInstr;
 using nex::analysis::flow::BlockId;
 using nex::analysis::flow::Branch;
 using nex::analysis::flow::CallInstr;
-using nex::analysis::flow::CaseTest;
 using nex::analysis::flow::CheckIndex;
 using nex::analysis::flow::CheckRange;
 using nex::analysis::flow::Const;
@@ -224,7 +223,6 @@ TEST(FlowGraph, ConsumedFollowsTheTable) {
         {.what = "aggregate with a spread",
          .data = Aggregate{.result = temp(3),
                            .kind = AggregateKind::array,
-                           .name = {},
                            .parts = {{.value = temp(0), .name = {}},
                                      {.value = temp(1), .spread = true, .name = {}},
                                      {.value = temp(2), .name = {}}}},
@@ -303,10 +301,8 @@ TEST(FlowGraph, ReachableIgnoresBlocksWithNoPathFromTheEntry) {
     }
     draft.end(b[0], Branch{.condition = condition, .on_true = b[1], .on_false = b[2]});
     draft.end(b[1], Jump{.target = b[0]});
-    draft.end(b[2], CaseTest{.place = {.root = local, .projections = {}},
-                             .name = "ok",
-                             .on_match = b[3],
-                             .on_other = b[4]});
+    draft.end(b[2], draft.case_test({.place = {.root = local, .projections = {}}, .name = "ok"},
+                                    b[3], b[4]));
     draft.end(b[3], ReturnTerminator{});
     draft.end(b[4], Unreachable{});
     // No edge leads to b5, and b6 is led to from b5 alone.

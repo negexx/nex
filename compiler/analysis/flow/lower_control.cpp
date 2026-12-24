@@ -421,12 +421,10 @@ void Lowerer::step(const PatternFrame& frame) {
     if (frame.on_other) {
         const Span at = tree().span(pattern.span);
         const BlockId on_match = builder_.new_block(at);
-        builder_.terminate(CaseTest{.place = frame.place,
-                                    .symbol = symbol,
-                                    .name = name,
-                                    .on_match = on_match,
-                                    .on_other = *frame.on_other},
-                           at);
+        builder_.terminate(
+            builder_.case_test({.place = frame.place, .symbol = symbol, .name = name}, on_match,
+                               *frame.on_other),
+            at);
         builder_.switch_to(on_match);
     }
     const auto payload = tree().list(named->payload);
@@ -506,8 +504,7 @@ void Lowerer::finish_propagate(const ExprFrame& frame, ExprId operand) {
     const TypeRef failure = result_part(info(operand).type, 1);
     const BlockId on_ok = builder_.new_block(span);
     const BlockId on_err = builder_.new_block(span);
-    builder_.terminate(
-        CaseTest{.place = result, .name = "ok", .on_match = on_ok, .on_other = on_err}, span);
+    builder_.terminate(builder_.case_test({.place = result, .name = "ok"}, on_ok, on_err), span);
     // The value is numbered first, and begun on its own edge: the error leaves without it.
     std::optional<TempId> value;
     if (analysis_.get().types.get(success).kind != TypeKind::void_type) {
@@ -577,8 +574,7 @@ void Lowerer::start_handler(const ExprFrame& frame, const CatchExpr& node) {
     const BlockId on_ok = builder_.new_block(span);
     const BlockId on_err = builder_.new_block(span_of(node.handler));
     next.join = builder_.new_block(span);
-    builder_.terminate(
-        CaseTest{.place = result, .name = "ok", .on_match = on_ok, .on_other = on_err}, span);
+    builder_.terminate(builder_.case_test({.place = result, .name = "ok"}, on_ok, on_err), span);
 
     builder_.switch_to(on_ok);
     if (next.result) {

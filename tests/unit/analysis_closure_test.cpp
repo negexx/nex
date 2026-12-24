@@ -67,11 +67,9 @@ using nex::analysis::TypeKind;
         if (segment.begin == lookup.name.begin) {
             // A type parameter names no declaration: its segment has the type, which is it.
             const bool parameter =
-                lookup.reason == nex::names::DeferReason::generic_type &&
-                found != tables.paths.end() &&
-                typed.analysis.types.get(found->second[at].type).kind == TypeKind::generic_param;
-            return parameter ||
-                   (found != tables.paths.end() && found->second[at].target.has_value());
+                lookup.reason == nex::names::DeferReason::generic_type && !found.empty() &&
+                typed.analysis.types.get(found[at].type).kind == TypeKind::generic_param;
+            return parameter || (!found.empty() && found[at].target.has_value());
         }
         ++at;
     }

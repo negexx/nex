@@ -147,7 +147,6 @@ void Lowerer::expression(const ExprFrame& frame, const StructLiteral& literal) {
     builder_.emit(Aggregate{.result = result,
                             .kind = AggregateKind::structure,
                             .symbol = structure,
-                            .name = {},
                             .parts = std::move(parts)},
                   span);
     leave(frame, result);
@@ -176,9 +175,7 @@ void Lowerer::expression(const ExprFrame& frame, const ArrayLiteral& literal) {
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
     builder_.emit(
-        Aggregate{
-            .result = result, .kind = AggregateKind::array, .name = {}, .parts = std::move(parts)},
-        span);
+        Aggregate{.result = result, .kind = AggregateKind::array, .parts = std::move(parts)}, span);
     leave(frame, result);
 }
 
@@ -232,13 +229,13 @@ bool Lowerer::builds_case(ExprId call, ExprId callee) const {
 TempId Lowerer::emit_case(const std::optional<Target>& target, Span name, std::vector<Part> parts,
                           TypeRef type, Span span) {
     const TempId result = temporary(type, span);
-    Aggregate made{.result = result, .name = {}, .parts = std::move(parts)};
+    Aggregate made{.result = result, .parts = std::move(parts)};
     if (target) {
         made.kind = AggregateKind::enum_case;
         made.symbol = target->symbol;
     } else {
         made.kind = AggregateKind::open_case;
-        made.name = spelled(name);
+        made.open_name = builder_.add_open_name(spelled(name));
     }
     builder_.emit(std::move(made), span);
     return result;

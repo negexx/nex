@@ -2,37 +2,39 @@
 
 #include "names/resolution.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <string_view>
 
 namespace nex::names::detail {
 
-void LocalScopes::open() { marks_.push_back(declared_.size()); }
+void LocalScopes::open() { marks_.push_back(bindings_.size()); }
 
 void LocalScopes::close() {
-    while (declared_.size() > marks_.back()) {
-        bindings_[declared_.back()].pop_back();
-        declared_.pop_back();
+    while (bindings_.size() > marks_.back()) {
+        innermost_[bindings_.back().name] = bindings_.back().hidden;
+        bindings_.pop_back();
     }
     marks_.pop_back();
 }
 
 std::optional<SymbolId> LocalScopes::declare(std::string_view name, SymbolId symbol) {
-    auto& bound = bindings_[name];
-    if (!bound.empty() && bound.back().depth == marks_.size()) {
-        return bound.back().symbol;
+    std::size_t& innermost = innermost_[name];
+    if (innermost != 0 && bindings_[innermost - 1].depth == marks_.size()) {
+        return bindings_[innermost - 1].symbol;
     }
-    bound.push_back(Binding{.symbol = symbol, .depth = marks_.size()});
-    declared_.push_back(name);
+    bindings_.push_back(
+        {.name = name, .symbol = symbol, .depth = marks_.size(), .hidden = innermost});
+    innermost = bindings_.size();
     return std::nullopt;
 }
 
 std::optional<SymbolId> LocalScopes::find(std::string_view name) const {
-    const auto found = bindings_.find(name);
-    if (found == bindings_.end() || found->second.empty()) {
+    const auto found = innermost_.find(name);
+    if (found == innermost_.end() || found->second == 0) {
         return std::nullopt;
     }
-    return found->second.back().symbol;
+    return bindings_[found->second - 1].symbol;
 }
 
 }  // namespace nex::names::detail

@@ -14,6 +14,7 @@
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
+#include "support/rows.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -64,7 +65,7 @@ struct Event {
     return event.moves || event.writes;
 }
 
-using Events = std::vector<Event>;  // of one value, in block order
+using Events = std::span<const Event>;  // of one value, in block order
 
 [[nodiscard]] bool is_payload_move(const flow::Read& read) noexcept {
     return read.access == flow::Access::move && !read.place.projections.empty() &&
@@ -82,18 +83,20 @@ using Events = std::vector<Event>;  // of one value, in block order
 class EventLog {
 public:
     EventLog(const Graph& graph, const std::vector<bool>& reached, std::optional<ViewTypes> views)
-        : graph_{graph}, rules_{graph}, events_(graph.locals.size() + graph.temps.size()) {
+        : graph_{graph}, rules_{graph}, last_(graph.locals.size() + graph.temps.size()) {
         for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
             if (reached[block]) {
                 read(block);
             }
         }
+        events_ = {last_.size(), found_};
         if (views) {
             std::ranges::move(held_views(graph, *views, reached), std::back_inserter(rejected_));
         }
     }
 
-    [[nodiscard]] std::span<const Events> all() const noexcept { return events_; }
+    // By the slot of each value.
+    [[nodiscard]] const Rows<Event>& all() const noexcept { return events_; }
 
     // What is refused where it stands, in source order. A ? takes the success and the error in one
     // place, which counts once, and a move that may not be made (NX0210, NX0211) comes before a
@@ -128,16 +131,19 @@ private:
         return graph_.get().locals.size() + temp.index;
     }
 
-    [[nodiscard]] static Event& event_in(Events& events, Point point) {
-        if (events.empty() || events.back().point != point) {
-            events.push_back({.point = point});
+    // The event of the value at the point, which is its last one or new.
+    [[nodiscard]] Event& event_in(std::size_t slot, Point point) {
+        std::size_t& last = last_[slot];
+        if (last == 0 || found_[last - 1].second.point != point) {
+            found_.emplace_back(static_cast<std::uint32_t>(slot), Event{.point = point});
+            last = found_.size();
         }
-        return events.back();
+        return found_[last - 1].second;
     }
 
     void mark(auto value, Point point, bool Event::* what) {
         if (followed(value)) {
-            event_in(events_[slot(value)], point).*what = true;
+            event_in(slot(value), point).*what = true;
         }
     }
 
@@ -148,7 +154,8 @@ private:
             read(instruction, point);
             ++point.at;
         }
-        const flow::detail::Mentions mentions = flow::detail::mentions_of(from.terminator);
+        const flow::detail::Mentions mentions =
+            flow::detail::mentions_of(graph_.get(), from.terminator);
         mark_all(mentions.read, point, &Event::uses);
         mark_all(mentions.locals, point, &Event::uses);
     }
@@ -161,7 +168,9 @@ private:
                            (store != nullptr && store->place.projections.empty());
         mark_all(mentions.read, point, &Event::uses);
         mark_all(mentions.locals, point, whole ? &Event::writes : &Event::uses);
-        mark_all(flow::consumed(instruction), point, &Event::moves);
+        consumed_.clear();
+        flow::consumed_into(instruction, consumed_);
+        mark_all(consumed_, point, &Event::moves);
         if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
             const bool bare = read->access == flow::Access::move &&
                               read->place.projections.empty() &&
@@ -195,13 +204,17 @@ private:
 
     std::reference_wrapper<const Graph> graph_;
     MoveRules rules_;
-    std::vector<Events> events_;
+    // What is found, in block order, and by value: its last one and one in found_, or 0.
+    std::vector<std::pair<std::uint32_t, Event>> found_;
+    std::vector<std::size_t> last_;
+    Rows<Event> events_;
     std::vector<Violation> rejected_;
+    std::vector<TempId> consumed_;  // by the instruction that is read
 };
 
 // Whether a move of the value may reach a use of it. Most temporaries are made and consumed once in
 // one block, and need no analysis.
-[[nodiscard]] bool may_be_misused(const Events& events) {
+[[nodiscard]] bool may_be_misused(Events events) {
     if (std::ranges::none_of(events, &Event::moves)) {
         return false;
     }
@@ -217,7 +230,7 @@ private:
 
 // A value with a use that a move may reach.
 struct Misused {
-    std::reference_wrapper<const Events> events;
+    Events events;
     std::size_t item{};             // the place of the value in the log
     std::vector<std::size_t> uses;  // such uses, by their place in the events
 };
@@ -231,12 +244,11 @@ public:
     explicit MovedAnalysis(const Edges& edges) : edges_{edges}, blocks_(edges.successors.size()) {}
 
     // At most kBatch values; the bad uses of each, none for most.
-    [[nodiscard]] std::vector<std::vector<std::size_t>>
-    run(std::span<const std::reference_wrapper<const Events>> batch) {
+    [[nodiscard]] std::vector<std::vector<std::size_t>> run(std::span<const Events> batch) {
         std::vector<std::uint32_t> written;
         for (std::size_t at = 0; at < batch.size(); ++at) {
             const std::uint64_t bit = std::uint64_t{1} << at;
-            for (const Event& event : batch[at].get()) {
+            for (const Event& event : batch[at]) {
                 if (!decides(event)) {
                     continue;
                 }
@@ -303,7 +315,7 @@ private:
         }
     }
 
-    [[nodiscard]] std::vector<std::size_t> bad_uses(const Events& events, std::uint64_t bit) const {
+    [[nodiscard]] std::vector<std::size_t> bad_uses(Events events, std::uint64_t bit) const {
         std::vector<std::size_t> found;
         bool moved = false;
         for (std::size_t at = 0; at < events.size(); ++at) {
@@ -334,7 +346,7 @@ private:
 // the events that only use the value, and no block is passed twice: a move that an earlier walk
 // found has its use already.
 [[nodiscard]] std::vector<std::optional<std::size_t>>
-first_uses(const Edges& edges, const Events& events, std::span<const std::size_t> uses) {
+first_uses(const Edges& edges, Events events, std::span<const std::size_t> uses) {
     // The last move or write of each block, and the one above each event in its block.
     std::vector<std::optional<std::size_t>> last(edges.successors.size());  // by BlockId
     std::vector<std::optional<std::size_t>> above(events.size());
@@ -383,7 +395,7 @@ first_uses(const Edges& edges, const Events& events, std::span<const std::size_t
 // for all its uses together.
 class WriteFreeCycles {
 public:
-    WriteFreeCycles(const Edges& edges, const Events& events) : cycle_(edges.successors.size()) {
+    WriteFreeCycles(const Edges& edges, Events events) : cycle_(edges.successors.size()) {
         analysis::detail::Graph arcs(edges.successors.size());
         for (std::uint32_t block = 0; block < arcs.size(); ++block) {
             arcs[block] = edges.successors[block] | std::views::transform(&BlockId::index) |
@@ -428,7 +440,8 @@ public:
                 ++point.at;
             }
             if (const auto* test = std::get_if<flow::CaseTest>(&graph.blocks[block].terminator)) {
-                if (const auto* temp = std::get_if<TempId>(&test->place.root)) {
+                if (const auto* temp =
+                        std::get_if<TempId>(&graph.case_subjects[test->subject].place.root)) {
                     consume(*temp, point);
                 }
             }
@@ -469,7 +482,8 @@ private:
     [[nodiscard]] RelatedLocation taken_by(const Instruction& instruction, TempId temp,
                                            Span move) const {
         if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
-            const std::string_view name = callee_name(call->callee, resolution_);
+            const std::string_view name =
+                callee_name(graph_.get().callees[call->callee.index], resolution_);
             const bool receiver = call->receiver && call->arguments.front().value == temp;
             return {.span = instruction.span,
                     .message = receiver ? std::format("moved here: `{}` takes its receiver", name)
@@ -524,7 +538,7 @@ private:
 // repeat the place of an earlier one.
 [[nodiscard]] std::vector<Violation> violations_of(const Graph& graph, const Edges& edges,
                                                    const Reasons& reasons, const Misused& value) {
-    const Events& events = value.events;
+    const Events events = value.events;
     const auto in_source = [&graph, &events](std::size_t at) {
         return source_order(graph, events[at].point);
     };
@@ -577,7 +591,7 @@ private:
 
 // Every value with a bad use, its uses in source order, by the first of them.
 [[nodiscard]] std::vector<Misused> misused_values(const Graph& graph, const Edges& edges,
-                                                  std::span<const Events> log,
+                                                  const Rows<Event>& log,
                                                   std::span<const std::size_t> items) {
     std::vector<Misused> misused;
     MovedAnalysis analysis{edges};
@@ -585,8 +599,7 @@ private:
         const std::span<const std::size_t> batch =
             items.subspan(from, std::min(MovedAnalysis::kBatch, items.size() - from));
         const std::vector<std::vector<std::size_t>> found = analysis.run(
-            batch |
-            std::views::transform([log](std::size_t item) { return std::cref(log[item]); }) |
+            batch | std::views::transform([&log](std::size_t item) { return log[item]; }) |
             std::ranges::to<std::vector>());
         for (std::size_t at = 0; at < batch.size(); ++at) {
             if (!found[at].empty()) {
@@ -595,7 +608,7 @@ private:
         }
     }
     const auto order_of = [&graph](const Misused& value, std::size_t use) {
-        return source_order(graph, value.events.get()[use].point);
+        return source_order(graph, value.events[use].point);
     };
     for (Misused& value : misused) {
         std::ranges::sort(value.uses, {}, [&](std::size_t use) { return order_of(value, use); });
@@ -606,7 +619,7 @@ private:
 }
 
 // The values that have a move and a use, which alone can be misused.
-[[nodiscard]] std::vector<std::size_t> items_to_check(std::span<const Events> log) {
+[[nodiscard]] std::vector<std::size_t> items_to_check(const Rows<Event>& log) {
     std::vector<std::size_t> items;
     for (std::size_t item = 0; item < log.size(); ++item) {
         if (may_be_misused(log[item])) {
@@ -647,10 +660,9 @@ Findings check_moves(const Graph& graph, const names::Resolution& resolution, st
     std::span<const Violation> moves{rejected};
     for (std::size_t taken = 0; !values.empty() || !moves.empty(); ++taken) {
         const std::optional<Span> use =
-            values.empty()
-                ? std::nullopt
-                : std::optional{span_at(
-                      graph, values.front().events.get()[values.front().uses.front()].point)};
+            values.empty() ? std::nullopt
+                           : std::optional{span_at(
+                                 graph, values.front().events[values.front().uses.front()].point)};
         if (!use || (!moves.empty() && moves.front().at.begin < use->begin)) {
             if (taken < limit) {
                 findings.kept.push_back(moves.front());

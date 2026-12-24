@@ -7,6 +7,8 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "analysis/storage.hpp"
+#include "support/compact_optional.hpp"
+#include "support/rows.hpp"
 #include "support/source_map.hpp"
 
 #include <compare>
@@ -109,7 +111,7 @@ struct Source {
     // Whether they are also those of what it reads or is a range of, or of the origin argument.
     bool carried{};
     // The view that leads to the place, where that is inside an element of one.
-    std::optional<flow::TempId> through = std::nullopt;
+    CompactOptional<flow::TempId> through = std::nullopt;
 };
 
 // What a call may store of one of its arguments, or in it: after the call, each edit argument that
@@ -155,6 +157,7 @@ public:
         return found == storing_.end() ? Storing{} : found->second;
     }
 
+    // Valid until a set is made, and so for as long as it is asked for from outside.
     [[nodiscard]] std::span<const Hold> holds(HoldSet set) const { return sets_[set.index]; }
 
     [[nodiscard]] const Paths& paths() const noexcept { return paths_; }
@@ -216,6 +219,8 @@ private:
     [[nodiscard]] HoldSet views_at(const flow::Place& place, bool exclusive, Span at);
 
     [[nodiscard]] HoldSet add(Hold hold);
+    // The one that was added to sets_ last.
+    [[nodiscard]] HoldSet last_set() const noexcept;
     // The same, as a call that edits them gives them back.
     [[nodiscard]] HoldSet edited(HoldSet set);
     [[nodiscard]] HoldSet unite(std::vector<HoldSet> sets);
@@ -223,7 +228,7 @@ private:
     std::reference_wrapper<const flow::Graph> graph_;
     std::reference_wrapper<const Analysis> analysis_;
     analysis::detail::StorageFacts facts_;
-    std::vector<std::vector<Hold>> sets_;       // by HoldSet
+    Rows<Hold> sets_;                           // by HoldSet
     std::vector<Held> held_;                    // by TempId
     std::vector<Source> sources_;               // by TempId
     std::vector<bool> static_;                  // by TempId: the value of a named constant

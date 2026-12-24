@@ -4,9 +4,9 @@
 #include "names/resolution.hpp"
 
 #include <cstddef>
-#include <map>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace nex::names::detail {
@@ -26,13 +26,16 @@ public:
 
 private:
     struct Binding {
+        std::string_view name;
         SymbolId symbol;
         std::size_t depth{};
+        std::size_t hidden{};  // one more than the number of the binding it hides, or 0
     };
 
-    std::map<std::string_view, std::vector<Binding>> bindings_;  // innermost last
-    std::vector<std::string_view> declared_;                     // in the order bound
-    std::vector<std::size_t> marks_;  // the size of declared_ at each open
+    // Of a name, one more than the number of its innermost binding, or 0. It is never iterated.
+    std::unordered_map<std::string_view, std::size_t> innermost_;
+    std::vector<Binding> bindings_;   // those in scope, in the order bound
+    std::vector<std::size_t> marks_;  // the size of bindings_ at each open
 };
 
 }  // namespace nex::names::detail

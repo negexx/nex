@@ -330,8 +330,8 @@ TEST(OwnershipPlaces, ALoanOfALoanIsFollowedToItsPlace) {
                                      .place = {.root = outer, .projections = {}}});
         draft.emit(entry, flow::Read{.result = moved,
                                      .access = flow::Access::move,
-                                     .place = {.root = inner, .projections = {}},
-                                     .pattern = true});
+                                     .pattern = true,
+                                     .place = {.root = inner, .projections = {}}});
         draft.end(entry, flow::ReturnTerminator{});
         const nex::names::Resolution resolution{};
         const ownership::detail::Findings findings =

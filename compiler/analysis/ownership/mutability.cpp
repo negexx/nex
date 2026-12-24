@@ -90,7 +90,7 @@ public:
                 note_uses(instruction);
             }
             if (const auto* test = std::get_if<flow::CaseTest>(&blocks[block].terminator)) {
-                note_place(test->place);
+                note_place(graph_.get().case_subjects[test->subject].place);
             }
         }
         report_parts();

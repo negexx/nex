@@ -4,10 +4,12 @@
 #pragma once
 
 #include "analysis/persistent_arrays.hpp"
+#include "analysis/sparse_runs.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
+#include "support/compact_optional.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -288,7 +290,7 @@ private:
 
 struct ExprInfo {
     TypeRef type;
-    std::optional<TypeRef> converted;
+    CompactOptional<TypeRef> converted;
 };
 
 enum class TargetKind : std::uint8_t {
@@ -305,9 +307,9 @@ enum class TargetKind : std::uint8_t {
 
 struct Target {
     TargetKind kind{};
-    std::optional<names::SymbolId> symbol;  // none for a built-in member or a conversion
-    std::string_view builtin_member;        // views the built-in table
-    TypeRef type;                           // of a conversion: the target type
+    CompactOptional<names::SymbolId> symbol;  // none for a built-in member or a conversion
+    std::string_view builtin_member;          // views the built-in table
+    TypeRef type;                             // of a conversion: the target type
 };
 
 struct ParameterSite {
@@ -334,13 +336,41 @@ struct GenericUse {
     ListRef arguments;       // the declaration's own, in the order of its <...>
 };
 
+// The targets of the expressions of a module, by ExprId.index. Most expressions have none.
+class TargetTable {
+public:
+    TargetTable() = default;
+
+    explicit TargetTable(std::size_t expressions) : runs_(expressions) {}
+
+    // The target of the expression, or none. It stays where it is while others are set.
+    [[nodiscard]] const std::optional<Target>& operator[](std::size_t expr) const noexcept {
+        const std::span<const std::optional<Target>> found = runs_.find(expr);
+        return found.empty() ? kNone : found.front();
+    }
+
+    void set(std::size_t expr, const Target& target) {
+        runs_.claim(expr, 1, std::nullopt).front() = target;
+    }
+
+    void reset(std::size_t expr) noexcept { runs_.erase(expr); }
+
+    // A bound of the expressions that have a target: none is at it or above.
+    [[nodiscard]] std::size_t size() const noexcept { return runs_.keys(); }
+
+private:
+    static constexpr std::optional<Target> kNone = std::nullopt;
+
+    SparseRuns<std::optional<Target>> runs_;
+};
+
 // The tables of one module.
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct ModuleTypes {
-    std::vector<std::optional<ExprInfo>> expressions;         // by ExprId.index
-    std::vector<std::optional<Target>> targets;               // calls, members, cases, literals
-    std::vector<std::optional<Target>> patterns;              // by PatternId.index: the case named
-    std::map<std::uint32_t, std::vector<SegmentInfo>> paths;  // by ExprId.index of a PathExpr
+    std::vector<std::optional<ExprInfo>> expressions;  // by ExprId.index
+    TargetTable targets;                               // calls, members, cases, literals
+    std::vector<std::optional<Target>> patterns;       // by PatternId.index: the case named
+    SparseRuns<SegmentInfo> paths;                     // by ExprId.index of a PathExpr
     std::map<BindingSite, TypeRef> bindings;
     // By ExprId.index: a call, a struct literal, a case.
     std::map<std::uint32_t, GenericUse> generic_uses;

@@ -817,6 +817,8 @@ private:
                                                                  const SegmentList& segments,
                                                                  std::size_t head,
                                                                  std::optional<TypeRef> expected);
+    // Records the segments of a path in ModuleTypes::paths. A path has as many at every record.
+    void keep_path(ExprId expr, std::span<const SegmentInfo> segments);
     // What a path that did not resolve gives: NX0301 for a member of a built-in type name that the
     // appendix does not describe (R13).
     [[nodiscard]] TypeRef unresolved_path(const SegmentList& segments);
