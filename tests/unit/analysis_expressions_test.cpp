@@ -363,12 +363,12 @@ TEST(AnalysisExpressions, TheTablesRecordTypesBindingsAndTargets) {
     EXPECT_EQ(expression_types(typed), (std::vector<std::string>{"u8", "u8", "u8"}));
     EXPECT_EQ(binding_types(typed), (std::vector<std::string>{"u8"}));
     const nex::analysis::ModuleTypes& module = typed.analysis.modules.front();
-    const auto functions = std::ranges::count_if(module.targets, [](const auto& target) {
-        return target && target->kind == TargetKind::function;
-    });
+    const auto functions = std::ranges::count(analysis_fixture::targets_of(module),
+                                              TargetKind::function, &nex::analysis::Target::kind);
     EXPECT_EQ(functions, 2);  // the call and its callee
-    ASSERT_EQ(module.paths.size(), 2U);
-    EXPECT_EQ(module.paths.begin()->second.size(), 1U);
+    const auto paths = analysis_fixture::paths_of(module);
+    ASSERT_EQ(paths.size(), 2U);
+    EXPECT_EQ(paths.front().second.size(), 1U);
 }
 
 // The identity T(x) holds for bool as for every scalar, through an alias too. Nothing else
@@ -392,10 +392,11 @@ TEST(AnalysisExpressions, ABoolConvertsOnlyFromABool) {
     const Typed typed =
         type_check({{.path = "main", .text = "fn f(a: bool) {\n    let x = bool(a)\n}\n"}});
     const nex::analysis::ModuleTypes& module = typed.analysis.modules.front();
-    const auto conversions = std::ranges::count_if(module.targets, [&](const auto& target) {
-        return target && target->kind == TargetKind::conversion &&
-               typed.analysis.types.spell(target->type, typed.checked.resolution) == "bool";
-    });
+    const auto conversions = std::ranges::count_if(
+        analysis_fixture::targets_of(module), [&](const nex::analysis::Target& target) {
+            return target.kind == TargetKind::conversion &&
+                   typed.analysis.types.spell(target.type, typed.checked.resolution) == "bool";
+        });
     EXPECT_EQ(conversions, 2);
     EXPECT_EQ(expression_types(typed), (std::vector<std::string>{"bool", "bool"}));
     EXPECT_EQ(binding_types(typed), (std::vector<std::string>{"bool"}));

@@ -59,12 +59,32 @@ public:
         return block;
     }
 
+    // What a graph keeps beside its instructions and blocks.
+    nex::analysis::flow::CalleeId callee(const nex::analysis::flow::Callee& callee) {
+        graph_.callees.push_back(callee);
+        return {.index = last(graph_.callees.size())};
+    }
+
+    std::uint32_t open_name(std::string_view name) {
+        graph_.open_names.push_back(name);
+        return last(graph_.open_names.size());
+    }
+
+    nex::analysis::flow::CaseTest case_test(nex::analysis::flow::CaseSubject subject,
+                                            nex::analysis::flow::BlockId on_match,
+                                            nex::analysis::flow::BlockId on_other) {
+        graph_.case_subjects.push_back(std::move(subject));
+        return {.subject = last(graph_.case_subjects.size()),
+                .on_match = on_match,
+                .on_other = on_other};
+    }
+
     void emit(nex::analysis::flow::BlockId block, nex::analysis::flow::InstructionData data) {
         graph_.blocks[block.index].instructions.push_back({.data = std::move(data), .span = kSpan});
     }
 
     void end(nex::analysis::flow::BlockId block, nex::analysis::flow::Terminator terminator) {
-        graph_.blocks[block.index].terminator = std::move(terminator);
+        graph_.blocks[block.index].terminator = terminator;
         graph_.blocks[block.index].terminator_span = kSpan;
     }
 

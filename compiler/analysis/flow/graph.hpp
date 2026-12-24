@@ -6,6 +6,7 @@
 #include "analysis/analysis.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
+#include "support/compact_optional.hpp"
 #include "support/source_map.hpp"
 
 #include <compare>
@@ -65,10 +66,10 @@ enum class ProjectionKind : std::uint8_t { field, open_field, element, payload }
 
 struct Projection {
     ProjectionKind kind{};
-    std::optional<names::SymbolId> symbol = std::nullopt;  // field; payload: the case
-    std::string_view name;                                 // field, open field and payload names
-    std::optional<TempId> index = std::nullopt;            // element
-    std::uint32_t position{};                              // payload of a user case
+    CompactOptional<names::SymbolId> symbol = std::nullopt;  // field; payload: the case
+    std::string_view name;                                   // field, open field and payload names
+    CompactOptional<TempId> index = std::nullopt;            // element
+    std::uint32_t position{};                                // payload of a user case
 
     friend bool operator==(const Projection&, const Projection&) = default;
 };
@@ -95,8 +96,8 @@ enum class Access : std::uint8_t {
 struct Read {
     TempId result{};
     Access access{};
-    Place place{};
     bool pattern{};  // a match pattern made it
+    Place place{};
 };
 
 // A literal by its source span, a named constant, or a synthesized bool or integer.
@@ -157,9 +158,15 @@ enum class CalleeKind : std::uint8_t { function, method, builtin_function, built
 
 struct Callee {
     CalleeKind kind{};
-    std::optional<names::SymbolId> symbol = std::nullopt;  // function and method
+    CompactOptional<names::SymbolId> symbol = std::nullopt;  // function and method
     std::string_view owner;  // built-in member: its type's name, as the table has it
     std::string_view name;   // built-ins and open callees
+};
+
+// A place in Graph::callees. A callee is beside its instruction, not in it, so that not every
+// instruction takes the room of one.
+struct CalleeId {
+    std::uint32_t index{};
 };
 
 enum class ArgumentMode : std::uint8_t { take, read, edit, open };
@@ -170,13 +177,13 @@ struct Argument {
 };
 
 struct CallInstr {
-    std::optional<TempId> result = std::nullopt;  // none for void
-    Callee callee{};
+    CompactOptional<TempId> result = std::nullopt;  // none for void
+    CalleeId callee{};
     std::vector<Argument> arguments;  // the receiver first; a void argument has no operand
     bool receiver{};
     // The one of the arguments that the views in the result are borrowed from. None where the
     // result holds no view, or static data only.
-    std::optional<std::uint32_t> origin = std::nullopt;
+    CompactOptional<std::uint32_t> origin = std::nullopt;
 };
 
 enum class AggregateKind : std::uint8_t { structure, array, enum_case, open_case };
@@ -185,15 +192,15 @@ enum class AggregateKind : std::uint8_t { structure, array, enum_case, open_case
 struct Part {
     TempId value{};
     bool spread{};
-    std::optional<names::SymbolId> field = std::nullopt;
+    CompactOptional<names::SymbolId> field = std::nullopt;
     std::string_view name;  // a field's name
 };
 
 struct Aggregate {
     TempId result{};
     AggregateKind kind{};
-    std::optional<names::SymbolId> symbol = std::nullopt;  // the struct or the case
-    std::string_view name;                                 // an open case's name
+    CompactOptional<names::SymbolId> symbol = std::nullopt;  // the struct or the case
+    std::uint32_t open_name{};  // open_case: the place of its name in Graph::open_names
     std::vector<Part> parts;
 };
 
@@ -215,7 +222,7 @@ enum class Wrap : std::uint8_t { none, ok, err };
 
 struct Init {
     LocalId local{};
-    std::optional<TempId> value = std::nullopt;  // none for .ok of void
+    CompactOptional<TempId> value = std::nullopt;  // none for .ok of void
     Wrap wrap{};
 };
 
@@ -262,12 +269,18 @@ struct Branch {
     BlockId on_false{};
 };
 
-// Whether the place is that case.
-struct CaseTest {
+// What a CaseTest asks: whether the place is that case.
+struct CaseSubject {
     Place place{};
     // A user case; none for a built-in case. The test is by name, so it is never open.
-    std::optional<names::SymbolId> symbol = std::nullopt;
+    CompactOptional<names::SymbolId> symbol = std::nullopt;
     std::string_view name;
+};
+
+// Its subject is in Graph::case_subjects, beside the blocks, so that not every block takes the
+// room of one.
+struct CaseTest {
+    std::uint32_t subject{};
     BlockId on_match{};
     BlockId on_other{};
 };
@@ -322,11 +335,21 @@ struct Graph {
     std::vector<Block> blocks;  // the entry is blocks[0]
     WorkCounts work{};
     std::vector<Dependency> dependencies;  // first reference order, no repeats
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::vector<Callee> callees{};  // by CalleeId
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::vector<CaseSubject> case_subjects{};  // by CaseTest::subject
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::vector<std::string_view> open_names{};  // by Aggregate::open_name
 };
 
 // Module path order, then source order.
 struct GraphSet {
     std::vector<Graph> graphs;
 };
+
+// A large function is mostly these.
+static_assert(sizeof(void*) != 8 || sizeof(Instruction) <= 64);
+static_assert(sizeof(void*) != 8 || sizeof(Block) <= 80);
 
 }  // namespace nex::analysis::flow

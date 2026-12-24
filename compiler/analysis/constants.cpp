@@ -133,7 +133,11 @@ using names::SymbolKind;
 }  // namespace
 
 Evaluator::Evaluator(Context& context)
-    : context_{context}, slots_(context.resolution.get().symbols.size()) {}
+    : context_{context}, slots_{context.resolution.get().symbols.size()} {}
+
+Evaluator::Slot& Evaluator::slot_at(SymbolId symbol) {
+    return slots_.claim(symbol.index, 1, Slot{}).front();
+}
 
 std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, TypeRef expected) {
     if (!run(Frame{.module = module, .expr = expr})) {
@@ -166,7 +170,7 @@ bool Evaluator::run(const Frame& root) {
     // What was on the way has no value, and is not reported again.
     for (const Frame& frame : frames_) {
         if (frame.defines) {
-            slots_[frame.defines->index] =
+            slot_at(*frame.defines) =
                 Slot{.value = std::nullopt, .state = State::done, .left_open = left_open_};
         }
     }
@@ -208,11 +212,11 @@ void Evaluator::declare(SymbolId constant, names::ModuleId module, std::optional
     } else {
         slot.state = State::done;
     }
-    slots_[constant.index] = slot;
+    slot_at(constant) = slot;
 }
 
 void Evaluator::force(SymbolId constant) {
-    Slot& slot = slots_[constant.index];
+    Slot& slot = slot_at(constant);
     if (slot.state != State::untried || !slot.definition) {
         return;
     }
@@ -222,7 +226,7 @@ void Evaluator::force(SymbolId constant) {
     static_cast<void>(run(Frame{.module = at.module, .expr = at.init, .defines = constant}));
 }
 
-void Evaluator::forget(SymbolId symbol) noexcept { slots_[symbol.index] = Slot{}; }
+void Evaluator::forget(SymbolId symbol) noexcept { slots_.erase(symbol.index); }
 
 // A field has a slot too, for its default: it is no constant.
 std::optional<ValueId> Evaluator::value_of(SymbolId constant) {
@@ -230,7 +234,7 @@ std::optional<ValueId> Evaluator::value_of(SymbolId constant) {
         return std::nullopt;
     }
     force(constant);
-    const Slot& slot = slots_[constant.index];
+    const Slot& slot = slot_at(constant);
     Context& context = context_;
     if (slot.state == State::untried && context.early.pending[constant.index] != 0) {
         context.early.types.push_back(constant);  // typed first in the next try
@@ -564,8 +568,8 @@ bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
         parts.push_back(operation->lhs);
         parts.push_back(operation->rhs);
     } else if (std::holds_alternative<PathExpr>(data)) {
-        const auto found = tables.paths.find(expr.index);
-        return found == tables.paths.end() || is_constant_path(found->second);
+        const std::span<const SegmentInfo> found = tables.paths.find(expr.index);
+        return found.empty() || is_constant_path(found);
     } else if (const auto* access = std::get_if<Member>(&data)) {
         parts.push_back(access->base);
         return !target || is_constant_member(*target);
@@ -598,7 +602,7 @@ bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
 }
 
 // A case, or a constant and its members.
-bool Evaluator::is_constant_path(const std::vector<SegmentInfo>& segments) const noexcept {
+bool Evaluator::is_constant_path(std::span<const SegmentInfo> segments) const noexcept {
     const auto head = std::ranges::find_if(
         segments, [](const SegmentInfo& segment) { return segment.target.has_value(); });
     if (head == segments.end()) {
@@ -689,12 +693,11 @@ std::optional<ValueId> Evaluator::integer_operation(const Frame& frame, const Bi
 void Evaluator::path(const Frame& frame) {
     const Context& context = context_;
     const ModuleTypes& tables = context.result.modules[frame.module.index];
-    const auto found = tables.paths.find(frame.expr.index);
-    if (found == tables.paths.end()) {
+    const std::span<const SegmentInfo> segments = tables.paths.find(frame.expr.index);
+    if (segments.empty()) {
         fail();
         return;
     }
-    const std::vector<SegmentInfo>& segments = found->second;
     const auto head = std::ranges::find_if(
         segments, [](const SegmentInfo& segment) { return segment.target.has_value(); });
     const std::optional<Target> named = head == segments.end() ? std::nullopt : head->target;
@@ -739,7 +742,7 @@ std::optional<ValueId> Evaluator::named_value(const Target& target) {
         not_constant();
         return std::nullopt;
     }
-    Slot& slot = slots_[target.symbol->index];
+    Slot& slot = slot_at(*target.symbol);
     if (slot.state == State::evaluating) {
         in_cycle(*target.symbol);
         return std::nullopt;
@@ -841,7 +844,7 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
         fail();
         return std::nullopt;
     }
-    const Slot& slot = slots_[field.index];
+    const Slot& slot = slot_at(field);
     if (slot.state == State::evaluating) {
         in_cycle(field);
         return std::nullopt;
@@ -863,7 +866,7 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
     }
     Context& writable = context_;
     writable.written.defaults.push_back(field);
-    slots_[field.index].state = State::evaluating;
+    slot_at(field).state = State::evaluating;
     frames_.push_back(Frame{.module = *home, .expr = *initial, .defines = field});
     return std::nullopt;
 }
@@ -1090,7 +1093,7 @@ void Evaluator::finish(const Frame& frame, ValueId value, std::size_t children) 
     results_.resize(results_.size() - children);
     frames_.pop_back();
     if (frame.defines) {
-        Slot& slot = slots_[frame.defines->index];
+        Slot& slot = slot_at(*frame.defines);
         std::optional<ValueId> kept = value;
         if (slot.definition && !is_of(value, slot.definition->expected)) {
             kept.reset();  // a mistake that typing reports

@@ -79,9 +79,10 @@ bool Paths::disjoint(PathId a, PathId b) const {
 
 Roots::Roots(const flow::Graph& graph, const Analysis& analysis, const Edges& edges,
              Classify classify)
-    : graph_{graph}, analysis_{analysis}, facts_{analysis}, sets_(1), held_(graph.temps.size()),
+    : graph_{graph}, analysis_{analysis}, facts_{analysis}, held_(graph.temps.size()),
       sources_(graph.temps.size()), static_(graph.temps.size()), joined_(graph.locals.size()),
       begins_(count()), classify_{classify} {
+    sets_.add({});
     // Of two begins on one way, the first comes first in this order too.
     std::uint32_t at = 0;
     for (const flow::BlockId block : edges.blocks) {
@@ -226,7 +227,7 @@ Held Roots::read(const flow::Read& read, Span at) {
     source.carried = true;
     if (const auto* temp = std::get_if<TempId>(&read.place.root)) {
         const std::optional<TempId> through = viewed_by(read.place);
-        source.through = through ? through : sources_[temp->index].through;
+        source.through = through ? through : std::optional<TempId>{sources_[temp->index].through};
     }
     switch (read.access) {
         case Access::copy:
@@ -395,7 +396,11 @@ HoldSet Roots::views_at(const Place& place, bool exclusive, Span at) {
 // ----- The sets -----
 
 HoldSet Roots::add(Hold hold) {
-    sets_.push_back({hold});
+    sets_.add({&hold, 1});
+    return last_set();
+}
+
+HoldSet Roots::last_set() const noexcept {
     return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
 }
 
@@ -403,12 +408,11 @@ HoldSet Roots::edited(HoldSet set) {
     if (std::ranges::all_of(sets_[set.index], &Hold::edited)) {
         return set;
     }
-    std::vector<Hold> holds = sets_[set.index];
-    for (Hold& hold : holds) {
+    sets_.add_copy_of(set.index);
+    for (Hold& hold : sets_[sets_.size() - 1]) {
         hold.edited = true;
     }
-    sets_.push_back(std::move(holds));
-    return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
+    return last_set();
 }
 
 HoldSet Roots::unite(std::vector<HoldSet> sets) {
@@ -438,8 +442,8 @@ HoldSet Roots::unite(std::vector<HoldSet> sets) {
             united.back().edited = united.back().edited && hold.edited;
         }
     }
-    sets_.push_back(std::move(united));
-    return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
+    sets_.add(united);
+    return last_set();
 }
 
 }  // namespace nex::analysis::ownership::detail

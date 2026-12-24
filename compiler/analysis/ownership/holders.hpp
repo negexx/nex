@@ -6,15 +6,17 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "support/compact_optional.hpp"
+#include "support/rows.hpp"
 #include "support/source_map.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
@@ -28,15 +30,16 @@ struct Access {
     RootId root;
     AccessKind kind{};
     Span span{};
-    std::optional<flow::TempId> by = std::nullopt;  // the operand that edits
-    PathId path{};                                  // the fields of the root that are accessed
+    CompactOptional<flow::TempId> by = std::nullopt;  // the operand that edits
+    PathId path{};                                    // the fields of the root that are accessed
 };
 
-// Where a value is used and where it is made or replaced as a whole. In these points the first
-// instruction of a block is 1, and 0 is the start of the block.
+// Where a value is used and where it is made or replaced as a whole, each in the order of the
+// blocks and in each. In these points the first instruction of a block is 1, and 0 is the start of
+// the block.
 struct Track {
-    std::vector<Point> uses;
-    std::vector<Point> defs;  // in the order of the blocks and in each
+    std::span<const Point> uses;
+    std::span<const Point> defs;
 };
 
 // What may hold views: a temporary, a local that passes the value of an expression on, or one
@@ -55,16 +58,37 @@ struct Holder {
     bool shared{};
     bool exclusive{};  // what is formed there is a ViewMut, or an Option or a Result of one
     HoldSet formed;    // the storage that a view is formed of there
-    std::vector<std::uint32_t> from;  // the holders whose views it has too
-    // One more of these, whose value is stored through a ViewMut in the binding, or by a call. What
-    // ends before the place that it is stored in is refused at the store, and a view of it is not
-    // held here.
-    std::optional<std::uint32_t> stored = std::nullopt;
-    Track track;
+    // One more holder whose views it has, whose value is stored through a ViewMut in the binding,
+    // or by a call. What ends before the place that it is stored in is refused at the store, and a
+    // view of it is not held here.
+    CompactOptional<std::uint32_t> stored = std::nullopt;
     // The binding of a ViewMut that is given a value made through the one it held. That one is gone
     // then, so the new version does not hold this root where it is formed here.
-    std::optional<RootId> released = std::nullopt;
+    CompactOptional<RootId> released = std::nullopt;
 };
+
+// The holders of a graph, and their lists, by their places. A list of its own for each would be
+// most of what a large function takes.
+struct HolderGraph {
+    std::vector<Holder> holders;
+    Rows<std::uint32_t> from;  // the holders whose views it has too
+    Rows<Point> uses;
+    Rows<Point> defs;
+};
+
+[[nodiscard]] inline Track track_in(const HolderGraph& nodes, std::uint32_t holder) noexcept {
+    return {.uses = nodes.uses[holder], .defs = nodes.defs[holder]};
+}
+
+// Those of the locals, by LocalId, with one more for what the caller has.
+struct LocalTracks {
+    Rows<Point> uses;
+    Rows<Point> defs;
+};
+
+[[nodiscard]] inline Track track_in(const LocalTracks& tracks, flow::LocalId local) noexcept {
+    return {.uses = tracks.uses[local.index], .defs = tracks.defs[local.index]};
+}
 
 // Whether the holder has the root of the hold, which is one of what is formed there.
 [[nodiscard]] inline bool keeps(const Holder& holder, const Hold& hold) noexcept {
@@ -73,7 +97,7 @@ struct Holder {
 
 // An access, and a holder that is live there and has a view of its root, by their places.
 struct LiveView {
-    std::size_t access{};
+    std::uint32_t access{};  // no graph has more accesses than it has places
     std::uint32_t holder{};
 };
 
@@ -153,20 +177,20 @@ private:
     // The holder of what is handed over, if that has views.
     [[nodiscard]] std::optional<std::uint32_t> holder_of(const Handover& handover) const;
     // Where the holder is used and made; of a binding, all its versions.
-    [[nodiscard]] const Track& track_of(const Holder& holder) const;
+    [[nodiscard]] Track track_of(std::uint32_t holder) const;
     // Whether what the holder forms has a view that blocks the access. A read is blocked only where
     // all of the way to the holder is exclusive.
     [[nodiscard]] bool blocked_by(const Holder& holder, const Access& access, bool exclusive) const;
-    [[nodiscard]] std::optional<Span> last_use(const Holder& holder, const Access& access) const;
+    [[nodiscard]] std::optional<Span> last_use(std::uint32_t holder, const Access& access) const;
 
     std::reference_wrapper<const flow::Graph> graph_;
     std::reference_wrapper<const Roots> roots_;
     std::reference_wrapper<const Edges> edges_;
-    std::vector<Holder> holders_;
-    std::vector<std::optional<std::uint32_t>> of_temp_;  // by TempId: its holder
-    // Of an argument that its call may store: the holder of what is stored.
-    std::map<flow::TempId, std::uint32_t> of_stored_;
-    std::vector<Track> tracks_;  // by LocalId
+    HolderGraph nodes_;
+    std::vector<CompactOptional<std::uint32_t>> of_temp_;  // by TempId: its holder
+    // Of each argument that its call may store: the holder of what is stored, by TempId.
+    std::vector<std::pair<flow::TempId, std::uint32_t>> of_stored_;
+    LocalTracks tracks_;
     // By LocalId: the version that a parameter starts with, if it may hold views.
     std::vector<std::optional<std::uint32_t>> given_;
 };

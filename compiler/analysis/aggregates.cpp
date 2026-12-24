@@ -379,7 +379,7 @@ void Walker::expression(const ExprWork& work, const Member& access) {
         set_type(work.expr, found.error());
         return;
     }
-    tables().targets[work.expr.index] = found->target;
+    tables().targets.set(work.expr.index, found->target);
     if (found->method) {
         report(kTypeMismatch, span_of(work.expr), "a method can only be called");
         set_type(work.expr, of(TypeKind::error));
@@ -593,8 +593,9 @@ void Walker::case_value(const ExprWork& work, const std::expected<CaseUse, TypeR
         note_unnamed(expr, use.error());
         return;
     }
-    tables().targets[expr.index] = Target{
-        .kind = TargetKind::enum_case, .symbol = use->symbol, .builtin_member = {}, .type = {}};
+    tables().targets.set(
+        expr.index,
+        {.kind = TargetKind::enum_case, .symbol = use->symbol, .builtin_member = {}, .type = {}});
     if (use->generic && declares_no_payload(use->symbol)) {
         infer_case(work, *use);
         return;

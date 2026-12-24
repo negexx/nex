@@ -74,6 +74,12 @@ gtest_discover_tests(analysis_expressions_test TEST_FILTER "-${nex_slow_expressi
 nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 # The arrays that hold type arguments, and the lists of a TypeTable that are made of them.
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
+# The sparse tables of the checker.
+nex_add_analysis_test(sparse_runs_test sparse_runs_test.cpp)
+# The IDs that records keep without the room of a std::optional.
+nex_add_analysis_test(compact_optional_test compact_optional_test.cpp)
+# Many short lists that share one array.
+nex_add_analysis_test(rows_test rows_test.cpp)
 # Generic calls: what their arguments fix, and what nothing fixes (slice 5, task 7).
 nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 # The recorded type arguments of generic uses (slice 6, task 2).

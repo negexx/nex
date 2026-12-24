@@ -184,7 +184,7 @@ void Walker::begin_value_path_call(const ExprWork& work, const Call& call,
         set_callee_type(call.callee, found.error());
         skip_call(work, call, found.error());
     } else if (found->method) {
-        begin_method_call(work, call, tables().paths.at(named.index)[segments.size() - 2].type,
+        begin_method_call(work, call, tables().paths.find(named.index)[segments.size() - 2].type,
                           *found);
     } else {
         set_callee_type(call.callee, found->type);
@@ -202,7 +202,7 @@ void Walker::begin_member_call(const ExprWork& work, const Call& call, const Mem
     } else if (found->method) {
         begin_method_call(work, call, receiver, *found);
     } else {
-        tables().targets[without_parentheses(call.callee).index] = found->target;
+        tables().targets.set(without_parentheses(call.callee).index, found->target);
         set_callee_type(call.callee, found->type);
         report(kTypeMismatch, span_of(work.expr), "only a function can be called");
         skip_call(work, call, of(TypeKind::error));
@@ -267,9 +267,10 @@ void Walker::begin_constraint_static_call(const ExprWork& work, const Call& call
     }
     name_callee(work, call, found->target);
     // The segment of the type parameter has that type, and no declaration to name.
-    if (const auto at = tables().paths.find(without_parentheses(call.callee).index);
-        at != tables().paths.end()) {
-        at->second.front().type = parameter;
+    if (const std::span<SegmentInfo> segments =
+            tables().paths.find(without_parentheses(call.callee).index);
+        !segments.empty()) {
+        segments.front().type = parameter;
     }
     mark_constrained(work, *symbol, parameter, *callee);
     begin_checked_call(work, call, *callee, spelling(context, name));
@@ -483,14 +484,14 @@ void Walker::finish_expect(const Call& call, CallForm form) {
 
 void Walker::name_callee(const ExprWork& work, const Call& call, const Target& target) {
     const ExprId named = without_parentheses(call.callee);
-    tables().targets[work.expr.index] = target;
-    tables().targets[named.index] = target;
+    tables().targets.set(work.expr.index, target);
+    tables().targets.set(named.index, target);
     if (const auto* path = std::get_if<PathExpr>(&syntax().expr(named).data)) {
         // A path of a value is recorded already.
-        const auto [at, added] = tables().paths.try_emplace(
-            named.index, syntax().list(path->path.segments).size(),
-            SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-        at->second.back().target = target;
+        const std::span<SegmentInfo> segments =
+            tables().paths.claim(named.index, syntax().list(path->path.segments).size(),
+                                 SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
+        segments.back().target = target;
     }
 }
 
@@ -500,8 +501,8 @@ void Walker::set_callee_type(ExprId callee, TypeRef type) {
         callee = paren->inner;
     }
     set_type(callee, type);
-    if (const auto found = tables().paths.find(callee.index); found != tables().paths.end()) {
-        found->second.back().type = type;
+    if (const std::span<SegmentInfo> found = tables().paths.find(callee.index); !found.empty()) {
+        found.back().type = type;
     }
 }
 

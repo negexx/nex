@@ -13,6 +13,7 @@
 #include <format>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -79,6 +80,31 @@ inline void note_list(OpenScan& scan, nex::analysis::ListRef found, std::string_
     }
 }
 
+// The segments of each path that has any, in ExprId order.
+[[nodiscard]] inline std::vector<
+    std::pair<std::uint32_t, std::span<const nex::analysis::SegmentInfo>>>
+paths_of(const nex::analysis::ModuleTypes& module) {
+    std::vector<std::pair<std::uint32_t, std::span<const nex::analysis::SegmentInfo>>> paths;
+    for (std::uint32_t at = 0; at < module.paths.keys(); ++at) {
+        if (const auto segments = module.paths.find(at); !segments.empty()) {
+            paths.emplace_back(at, segments);
+        }
+    }
+    return paths;
+}
+
+// The targets that the module has, in ExprId order.
+[[nodiscard]] inline std::vector<nex::analysis::Target>
+targets_of(const nex::analysis::ModuleTypes& module) {
+    std::vector<nex::analysis::Target> targets;
+    for (std::uint32_t at = 0; at < module.targets.size(); ++at) {
+        if (const auto& target = module.targets[at]) {
+            targets.push_back(*target);
+        }
+    }
+    return targets;
+}
+
 // The expressions (as typed and as converted), the segments of the paths, the bindings and the
 // type arguments of the generic uses of one module.
 inline void scan_module(OpenScan& scan, const nex::analysis::ModuleTypes& module) {
@@ -88,7 +114,7 @@ inline void scan_module(OpenScan& scan, const nex::analysis::ModuleTypes& module
             note_type(scan, info->converted.value_or(info->type), "converted", at);
         }
     }
-    for (const auto& [at, segments] : module.paths) {
+    for (const auto& [at, segments] : paths_of(module)) {
         for (const nex::analysis::SegmentInfo& segment : segments) {
             note_type(scan, segment.type, "path", at);
         }

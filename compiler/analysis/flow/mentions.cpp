@@ -24,121 +24,113 @@ void add_place(Mentions& mentions, const Place& place) {
     }
 }
 
-[[nodiscard]] Mentions names_of(const Read& read) {
-    Mentions mentions{.defined = read.result, .read = {}, .locals = {}};
+// Each name_in adds to mentions that are empty.
+void name_in(const Read& read, Mentions& mentions) {
+    mentions.defined = read.result;
     add_place(mentions, read.place);
-    return mentions;
 }
 
-[[nodiscard]] Mentions names_of(const Const& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
+void name_in(const Const& made, Mentions& mentions) { mentions.defined = made.result; }
+
+void name_in(const Static& made, Mentions& mentions) { mentions.defined = made.result; }
+
+void name_in(const DefaultValue& made, Mentions& mentions) { mentions.defined = made.result; }
+
+void name_in(const OpenValue& made, Mentions& mentions) { mentions.defined = made.result; }
+
+void name_in(const UnaryInstr& unary, Mentions& mentions) {
+    mentions.defined = unary.result;
+    mentions.read.assign({unary.operand});
 }
 
-[[nodiscard]] Mentions names_of(const Static& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
+void name_in(const BinaryInstr& binary, Mentions& mentions) {
+    mentions.defined = binary.result;
+    mentions.read.assign({binary.lhs, binary.rhs});
 }
 
-[[nodiscard]] Mentions names_of(const DefaultValue& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
+void name_in(const Convert& convert, Mentions& mentions) {
+    mentions.defined = convert.result;
+    mentions.read.assign({convert.operand});
 }
 
-[[nodiscard]] Mentions names_of(const OpenValue& made) {
-    return {.defined = made.result, .read = {}, .locals = {}};
+void name_in(const Len& len, Mentions& mentions) {
+    mentions.defined = len.result;
+    mentions.read.assign({len.base});
 }
 
-[[nodiscard]] Mentions names_of(const UnaryInstr& unary) {
-    return {.defined = unary.result, .read = {unary.operand}, .locals = {}};
+void name_in(const CheckIndex& check, Mentions& mentions) {
+    mentions.read.assign({check.index, check.length});
 }
 
-[[nodiscard]] Mentions names_of(const BinaryInstr& binary) {
-    return {.defined = binary.result, .read = {binary.lhs, binary.rhs}, .locals = {}};
+void name_in(const CheckRange& check, Mentions& mentions) {
+    mentions.read.assign({check.lower, check.upper, check.length});
 }
 
-[[nodiscard]] Mentions names_of(const Convert& convert) {
-    return {.defined = convert.result, .read = {convert.operand}, .locals = {}};
+void name_in(const Subview& view, Mentions& mentions) {
+    mentions.defined = view.result;
+    mentions.read.assign({view.base, view.lower, view.upper});
 }
 
-[[nodiscard]] Mentions names_of(const Len& len) {
-    return {.defined = len.result, .read = {len.base}, .locals = {}};
+void name_in(const CallInstr& call, Mentions& mentions) {
+    mentions.defined = call.result;
+    mentions.read.append_range(call.arguments | std::views::transform(&Argument::value));
 }
 
-[[nodiscard]] Mentions names_of(const CheckIndex& check) {
-    return {.read = {check.index, check.length}, .locals = {}};
+void name_in(const Aggregate& made, Mentions& mentions) {
+    mentions.defined = made.result;
+    mentions.read.append_range(made.parts | std::views::transform(&Part::value));
 }
 
-[[nodiscard]] Mentions names_of(const CheckRange& check) {
-    return {.read = {check.lower, check.upper, check.length}, .locals = {}};
-}
-
-[[nodiscard]] Mentions names_of(const Subview& view) {
-    return {.defined = view.result, .read = {view.base, view.lower, view.upper}, .locals = {}};
-}
-
-[[nodiscard]] Mentions names_of(const CallInstr& call) {
-    return {.defined = call.result,
-            .read = call.arguments | std::views::transform(&Argument::value) |
-                    std::ranges::to<std::vector>(),
-            .locals = {}};
-}
-
-[[nodiscard]] Mentions names_of(const Aggregate& made) {
-    return {.defined = made.result,
-            .read =
-                made.parts | std::views::transform(&Part::value) | std::ranges::to<std::vector>(),
-            .locals = {}};
-}
-
-[[nodiscard]] Mentions names_of(const Init& init) {
-    Mentions mentions{.read = {}, .locals = {init.local}};
+void name_in(const Init& init, Mentions& mentions) {
+    mentions.locals.assign({init.local});
     if (init.value) {
-        mentions.read.push_back(*init.value);
+        mentions.read.assign({*init.value});
     }
-    return mentions;
 }
 
-[[nodiscard]] Mentions names_of(const Store& store) {
-    Mentions mentions{.read = {store.value}, .locals = {}};
+void name_in(const Store& store, Mentions& mentions) {
+    mentions.read.assign({store.value});
     add_place(mentions, store.place);
-    return mentions;
 }
 
-[[nodiscard]] Mentions names_of(const FailTest& fail) {
-    return {.read = {fail.error}, .locals = {}};
-}
+void name_in(const FailTest& fail, Mentions& mentions) { mentions.read.assign({fail.error}); }
 
-[[nodiscard]] Mentions names_of(const Begin& /*begin*/) { return {}; }
+void name_in(const Begin& /*begin*/, Mentions& /*mentions*/) {}
 
-[[nodiscard]] Mentions names_of(const EndScope& /*end*/) { return {}; }
+void name_in(const EndScope& /*end*/, Mentions& /*mentions*/) {}
 
-[[nodiscard]] Mentions names_of(const Terminator& end) {
-    Mentions mentions;
-    if (const auto* branch = std::get_if<Branch>(&end)) {
-        mentions.read.push_back(branch->condition);
-    } else if (const auto* test = std::get_if<CaseTest>(&end)) {
-        add_place(mentions, test->place);
-    }
-    return mentions;
+void clear(Mentions& mentions) noexcept {
+    mentions.defined.reset();
+    mentions.read.clear();
+    mentions.locals.clear();
 }
 
 }  // namespace
 
-Mentions mentions_of(const Instruction& instruction) {
-    return std::visit([](const auto& data) { return names_of(data); }, instruction.data);
+void mentions_into(const Instruction& instruction, Mentions& mentions) {
+    clear(mentions);
+    std::visit([&mentions](const auto& data) { name_in(data, mentions); }, instruction.data);
 }
 
-Mentions mentions_of(const Terminator& terminator) { return names_of(terminator); }
-
-std::vector<std::vector<Mentions>> mentions_in(const Graph& graph) {
-    std::vector<std::vector<Mentions>> mentions;
-    mentions.reserve(graph.blocks.size());
-    for (const Block& block : graph.blocks) {
-        std::vector<Mentions>& of_block = mentions.emplace_back();
-        of_block.reserve(block.instructions.size() + 1);
-        for (const Instruction& instruction : block.instructions) {
-            of_block.push_back(mentions_of(instruction));
-        }
-        of_block.push_back(mentions_of(block.terminator));
+void mentions_into(const Graph& graph, const Terminator& terminator, Mentions& mentions) {
+    clear(mentions);
+    if (const auto* branch = std::get_if<Branch>(&terminator)) {
+        mentions.read.push_back(branch->condition);
+    } else if (const auto* test = std::get_if<CaseTest>(&terminator);
+               test != nullptr && test->subject < graph.case_subjects.size()) {
+        add_place(mentions, graph.case_subjects[test->subject].place);
     }
+}
+
+Mentions mentions_of(const Instruction& instruction) {
+    Mentions mentions;
+    mentions_into(instruction, mentions);
+    return mentions;
+}
+
+Mentions mentions_of(const Graph& graph, const Terminator& terminator) {
+    Mentions mentions;
+    mentions_into(graph, terminator, mentions);
     return mentions;
 }
 

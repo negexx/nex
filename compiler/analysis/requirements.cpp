@@ -548,7 +548,7 @@ void Walker::forget(std::span<const NeedNode> members) {
     for (const auto& [module, expr] : context.written.expressions) {
         ModuleTypes& found = context.result.modules[module.index];
         found.expressions[expr.index].reset();
-        found.targets[expr.index].reset();
+        found.targets.reset(expr.index);
         found.paths.erase(expr.index);
         found.generic_uses.erase(expr.index);
         sources_[module.index][expr.index] = {};

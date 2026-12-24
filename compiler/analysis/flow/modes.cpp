@@ -28,6 +28,10 @@ namespace {
 template <class Value, class Leaf, class Join>
 [[nodiscard]] Value from_parts(const TypeTable& types, std::map<TypeRef, Value>& known,
                                TypeRef type, Value empty, Leaf leaf, Join join) {
+    // Most types are asked for again and again, and then nothing has to wait.
+    if (const auto found = known.find(type); found != known.end()) {
+        return found->second;
+    }
     std::vector<TypeRef> waiting{type};
     while (!waiting.empty()) {
         const TypeRef at = waiting.back();

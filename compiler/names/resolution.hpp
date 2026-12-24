@@ -5,6 +5,7 @@
 #pragma once
 
 #include "frontend/syntax.hpp"
+#include "support/compact_optional.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -67,18 +68,18 @@ using SymbolSite = std::variant<std::monostate, DeclId, FnId, StructId, EnumId, 
 
 struct Symbol {
     SymbolKind kind{SymbolKind::module};
-    std::string name;                // the spelling; a module's dotted path
-    std::optional<ModuleId> module;  // the declaring module; nullopt for built-ins and std.fs
-    std::optional<Span> name_span;   // nullopt for built-ins, package modules and self
-    bool is_pub{};                   // built-ins: true
-    bool is_static{};                // a method with no receiver
+    std::string name;                  // the spelling; a module's dotted path
+    CompactOptional<ModuleId> module;  // the declaring module; nullopt for built-ins and std.fs
+    std::optional<Span> name_span;     // nullopt for built-ins, package modules and self
+    bool is_pub{};                     // built-ins: true
+    bool is_static{};                  // a method with no receiver
     // The type of a field, method or case; the function, method, struct or enum of a parameter or a
     // generic parameter; the method of a self; std.fs for File and IoError.
-    std::optional<SymbolId> parent;
+    CompactOptional<SymbolId> parent;
     SymbolSite site;        // monostate for modules and built-ins
     std::uint32_t index{};  // position in its list (parameter, generic, case, import item)
     // import_binding: the declaration bound, chains followed; nullopt: poisoned.
-    std::optional<SymbolId> target;
+    CompactOptional<SymbolId> target;
 };
 
 // Why a name was left to a later slice.

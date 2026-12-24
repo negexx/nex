@@ -19,6 +19,8 @@ namespace nex::names::detail {
 
 BodyWalker::BodyWalker(Context& context, BodyContext body, BodyFacts& facts)
     : context_{context}, body_{body}, facts_{facts} {
+    // Room for a small body, so that the stack does not grow one frame at a time.
+    work_.reserve(32);
     scopes_.open();
 }
 

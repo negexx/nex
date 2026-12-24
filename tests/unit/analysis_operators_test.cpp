@@ -257,10 +257,11 @@ TEST(AnalysisOperators, AConversionTypesItsArgument) {
     const Typed typed =
         type_check({{.path = "main", .text = "fn f(a: u8) {\n    let x = usize(a)\n}\n"}});
     const nex::analysis::ModuleTypes& module = typed.analysis.modules.front();
-    const auto conversions = std::ranges::count_if(module.targets, [&](const auto& target) {
-        return target && target->kind == TargetKind::conversion &&
-               typed.analysis.types.spell(target->type, typed.checked.resolution) == "usize";
-    });
+    const auto conversions = std::ranges::count_if(
+        analysis_fixture::targets_of(module), [&](const nex::analysis::Target& target) {
+            return target.kind == TargetKind::conversion &&
+                   typed.analysis.types.spell(target.type, typed.checked.resolution) == "usize";
+        });
     EXPECT_EQ(conversions, 2);  // the call and its callee
     EXPECT_EQ(binding_types(typed), (std::vector<std::string>{"usize"}));
 }

@@ -213,6 +213,10 @@ bool Walker::literals_give(ExprId expr) {
 }
 
 Source Walker::source_of(ExprRef root) {
+    // Most expressions are asked for more than once, and then nothing has to be walked.
+    if (const std::optional<Source> known = sources_[root.module.index][root.expr.index].source) {
+        return *known;
+    }
     std::vector<ExprRef> stack{root};
     static_cast<void>(find_sources(stack, false));  // with no wait, nothing is given back
     return sources_[root.module.index][root.expr.index].source.value_or(Source::itself);

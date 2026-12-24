@@ -4,14 +4,14 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/flat_map.hpp"
 #include "analysis/flow/graph.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <optional>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -39,6 +39,11 @@ public:
     // must be the last that is open. With no current block, end pops and emits nothing.
     void begin(Item item, Span span);
     void end(Item item, Span span);
+
+    // What the graph keeps beside its instructions and blocks (see graph.hpp).
+    [[nodiscard]] CalleeId add_callee(const Callee& callee);
+    [[nodiscard]] std::uint32_t add_open_name(std::string_view name);
+    [[nodiscard]] CaseTest case_test(CaseSubject subject, BlockId on_match, BlockId on_other);
 
     // An owned temporary, or a hidden local such as a join local, of the current statement: it ends
     // with the statement. It is begun here, or, while a region of the statement is open, in the
@@ -90,9 +95,9 @@ private:
     };
 
     struct Statement {
-        std::vector<Item> items;  // of the statement's lifetime, in the order they began
-        std::uint32_t open{};     // the regions of this statement that are open
-        std::uint32_t region{};   // the outermost of them
+        std::size_t first{};     // where its items start in held_
+        std::uint32_t open{};    // the regions of this statement that are open
+        std::uint32_t region{};  // the outermost of them
     };
 
     // An exit that was taken while a region was open.
@@ -121,9 +126,12 @@ private:
     std::reference_wrapper<Graph> graph_;
     std::optional<BlockId> current_;
     std::vector<Node> nodes_{Node{.top = {}, .settled = kRoot}};
-    std::map<std::pair<NodeId, Item>, NodeId> settled_;
+    FlatMap<3, NodeId> settled_;  // by the node below, the kind of the item and its ID
     NodeId top_{kRoot};
     std::vector<Statement> statements_;
+    // Of the lifetimes of the statements that are open, in the order they began. Only the
+    // innermost statement takes one, so those of each lie together.
+    std::vector<Item> held_;
     std::vector<Region> regions_;
     std::uint32_t open_regions_{};  // of every statement
     std::vector<Exit> exits_;

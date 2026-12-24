@@ -647,4 +647,22 @@ TEST(OwnershipScaling, UnnamedViewMutCallChainsToTheDepthLimit) {
     expect_growth(unnamed_chains_of_view_mut_calls, 100, kLinear);
 }
 
+// Each var view is given the next one in a loop, so every view has, in the end, what each other has
+// and there is one cycle through them all. A batch must spread what its views have gathered
+// together: were each to go round the cycle on its own, this would take minutes.
+TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
+    constexpr std::size_t kViewCount = 32'000;
+    std::string text = "fn look(v: View<u8>) { }\nfn g(take p: Buffer<u8>, m: usize) {\n";
+    for (std::size_t at = 0; at < kViewCount; ++at) {
+        std::format_to(std::back_inserter(text), "    var v{} = p[..]\n", at);
+    }
+    text += "    for _ in 0..m {\n";
+    for (std::size_t at = 0; at < kViewCount; ++at) {
+        std::format_to(std::back_inserter(text), "        look(v{0})\n        v{0} = v{1}[..]\n",
+                       at, (at + 1) % kViewCount);
+    }
+    text += "    }\n    consume(p)\n}\n";
+    EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
+}
+
 }  // namespace
