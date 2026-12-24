@@ -25,6 +25,12 @@ target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohma
 nex_add_unit_test(package_load_parallel_test package_load_parallel_test.cpp)
 target_link_libraries(package_load_parallel_test PRIVATE nex_cli)
 
+# The IR (slice 9) on hand-built modules (ir_fixture.hpp).
+nex_add_unit_test(ir_print_test ir_print_test.cpp)
+target_link_libraries(ir_print_test PRIVATE nex_ir)
+nex_add_unit_test(ir_verify_test ir_verify_test.cpp)
+target_link_libraries(ir_verify_test PRIVATE nex_ir)
+
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
 # repo_root.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
 # makes CMake write its discovery JSON into that directory, the source tree.
