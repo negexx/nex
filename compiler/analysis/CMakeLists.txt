@@ -35,6 +35,7 @@ add_library(nex_analysis STATIC
     literals.cpp
     needs.cpp
     operators.cpp
+    ownership/events.cpp
     ownership/holders.cpp
     ownership/loans.cpp
     ownership/moves.cpp

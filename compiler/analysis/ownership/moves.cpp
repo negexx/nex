@@ -1,16 +1,14 @@
-// Three passes. A scan lists what happens to each local and owned temporary, in block order. Then a
+// Three passes. A scan (events.hpp) lists what happens to each value, in block order. Then a
 // forward analysis finds the uses that a move may reach, one bit for each value that is moved, 64
 // values at a time and only over the blocks that a moved value reaches. Last, for a value with such
-// a use, a walk back from each use finds the moves that reach it first. The scan also finds the
-// moves that the rules of places.hpp reject, which are uses and move nothing.
+// a use, a walk back from each use finds the moves that reach it first.
 #include "analysis/ownership/moves.hpp"
 
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/flow/mentions.hpp"
-#include "analysis/ownership/places.hpp"
+#include "analysis/ownership/events.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
@@ -30,7 +28,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -47,30 +44,23 @@ using flow::TempId;
 
 // ----- What happens to each value -----
 
-// What one point does to one value: it uses it, then moves it, then writes the whole of it.
-struct Event {
-    Point point;
-    bool uses{};
-    bool moves{};
-    bool writes{};
-};
+// Whether the event leaves nothing of what the value was, so that no earlier move matters after it.
+// The begin and the end of its storage do so as much as a whole write.
+[[nodiscard]] constexpr bool writes(const ValueEvent& event) noexcept {
+    return event.initialises || event.begins || event.ends;
+}
 
 // Whether the value is gone after the event.
-[[nodiscard]] constexpr bool leaves_moved(const Event& event) noexcept {
-    return event.moves && !event.writes;
+[[nodiscard]] constexpr bool leaves_moved(const ValueEvent& event) noexcept {
+    return event.moves && !writes(event);
 }
 
 // Whether the event changes whether the value is gone. A use alone does not.
-[[nodiscard]] constexpr bool decides(const Event& event) noexcept {
-    return event.moves || event.writes;
+[[nodiscard]] constexpr bool decides(const ValueEvent& event) noexcept {
+    return event.moves || writes(event);
 }
 
-using Events = std::span<const Event>;  // of one value, in block order
-
-[[nodiscard]] bool is_payload_move(const flow::Read& read) noexcept {
-    return read.access == flow::Access::move && !read.place.projections.empty() &&
-           read.place.projections.back().kind == flow::ProjectionKind::payload;
-}
+using Events = std::span<const ValueEvent>;  // of one value, in block order
 
 [[nodiscard]] std::string_view callee_name(const flow::Callee& callee,
                                            const names::Resolution& resolution) {
@@ -78,151 +68,17 @@ using Events = std::span<const Event>;  // of one value, in block order
                          : callee.name;
 }
 
-// The events of each local, then of each owned temporary, in the blocks that are reached. A value
-// that is no owned temporary is Copy or a loan, and is never moved.
-class EventLog {
-public:
-    EventLog(const Graph& graph, const std::vector<bool>& reached, std::optional<ViewTypes> views)
-        : graph_{graph}, rules_{graph}, last_(graph.locals.size() + graph.temps.size()) {
-        for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
-            if (reached[block]) {
-                read(block);
-            }
-        }
-        events_ = {last_.size(), found_};
-        if (views) {
-            std::ranges::move(held_views(graph, *views, reached), std::back_inserter(rejected_));
-        }
-    }
-
-    // By the slot of each value.
-    [[nodiscard]] const Rows<Event>& all() const noexcept { return events_; }
-
-    // What is refused where it stands, in source order. A ? takes the success and the error in one
-    // place, which counts once, and a move that may not be made (NX0210, NX0211) comes before a
-    // view that is held there.
-    [[nodiscard]] std::vector<Violation> rejected() const {
-        const auto held = [](const Violation& violation) {
-            return violation.code == analysis::detail::kHeldView;
-        };
-        std::vector<Violation> moves = rejected_;
-        std::ranges::stable_sort(moves, {}, [&held](const Violation& violation) {
-            return std::tuple{violation.at.begin, violation.at.end, held(violation),
-                              violation.code};
-        });
-        const auto repeated =
-            std::ranges::unique(moves, [&held](const Violation& first, const Violation& next) {
-                return first.at.begin == next.at.begin && first.at.end == next.at.end &&
-                       (first.code == next.code || held(next));
-            });
-        moves.erase(repeated.begin(), repeated.end());
-        return moves;
-    }
-
-private:
-    // A temporary that is not owned is not followed.
-    [[nodiscard]] static constexpr bool followed(LocalId /*local*/) noexcept { return true; }
-
-    [[nodiscard]] bool followed(TempId temp) const { return graph_.get().temps[temp.index].owned; }
-
-    [[nodiscard]] static constexpr std::size_t slot(LocalId local) noexcept { return local.index; }
-
-    [[nodiscard]] std::size_t slot(TempId temp) const noexcept {
-        return graph_.get().locals.size() + temp.index;
-    }
-
-    // The event of the value at the point, which is its last one or new.
-    [[nodiscard]] Event& event_in(std::size_t slot, Point point) {
-        std::size_t& last = last_[slot];
-        if (last == 0 || found_[last - 1].second.point != point) {
-            found_.emplace_back(static_cast<std::uint32_t>(slot), Event{.point = point});
-            last = found_.size();
-        }
-        return found_[last - 1].second;
-    }
-
-    void mark(auto value, Point point, bool Event::* what) {
-        if (followed(value)) {
-            event_in(slot(value), point).*what = true;
-        }
-    }
-
-    void read(std::uint32_t block) {
-        const flow::Block& from = graph_.get().blocks[block];
-        Point point{.block = block, .at = 0};
-        for (const Instruction& instruction : from.instructions) {
-            read(instruction, point);
-            ++point.at;
-        }
-        const flow::detail::Mentions mentions =
-            flow::detail::mentions_of(graph_.get(), from.terminator);
-        mark_all(mentions.read, point, &Event::uses);
-        mark_all(mentions.locals, point, &Event::uses);
-    }
-
-    void read(const Instruction& instruction, Point point) {
-        const flow::detail::Mentions mentions = flow::detail::mentions_of(instruction);
-        // Init and a store to a bare local name one local, which they write.
-        const auto* store = std::get_if<flow::Store>(&instruction.data);
-        const bool whole = std::holds_alternative<flow::Init>(instruction.data) ||
-                           (store != nullptr && store->place.projections.empty());
-        mark_all(mentions.read, point, &Event::uses);
-        mark_all(mentions.locals, point, whole ? &Event::writes : &Event::uses);
-        consumed_.clear();
-        flow::consumed_into(instruction, consumed_);
-        mark_all(consumed_, point, &Event::moves);
-        if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
-            const bool bare = read->access == flow::Access::move &&
-                              read->place.projections.empty() &&
-                              std::holds_alternative<LocalId>(read->place.root);
-            if (std::optional<Violation> broken = rules_.rejected(*read, instruction.span)) {
-                rejected_.push_back(std::move(*broken));
-            } else if (bare || is_payload_move(*read)) {
-                mark_item(read->place.root, point, &Event::moves);
-            }
-        }
-        if (mentions.defined) {
-            mark(*mentions.defined, point, &Event::writes);
-        }
-        if (const auto* begin = std::get_if<flow::Begin>(&instruction.data)) {
-            mark_item(begin->item, point, &Event::writes);
-        }
-        if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
-            mark_item(end->item, point, &Event::writes);
-        }
-    }
-
-    void mark_all(const auto& values, Point point, bool Event::* what) {
-        for (const auto value : values) {
-            mark(value, point, what);
-        }
-    }
-
-    void mark_item(const flow::Item& item, Point point, bool Event::* what) {
-        std::visit([this, point, what](auto value) { mark(value, point, what); }, item);
-    }
-
-    std::reference_wrapper<const Graph> graph_;
-    MoveRules rules_;
-    // What is found, in block order, and by value: its last one and one in found_, or 0.
-    std::vector<std::pair<std::uint32_t, Event>> found_;
-    std::vector<std::size_t> last_;
-    Rows<Event> events_;
-    std::vector<Violation> rejected_;
-    std::vector<TempId> consumed_;  // by the instruction that is read
-};
-
 // Whether a move of the value may reach a use of it. Most temporaries are made and consumed once in
 // one block, and need no analysis.
 [[nodiscard]] bool may_be_misused(Events events) {
-    if (std::ranges::none_of(events, &Event::moves)) {
+    if (std::ranges::none_of(events, &ValueEvent::moves)) {
         return false;
     }
-    if (std::ranges::count_if(events, &Event::uses) > 1) {
+    if (std::ranges::count_if(events, &ValueEvent::uses) > 1) {
         return true;
     }
-    const auto use = std::ranges::find_if(events, &Event::uses);
-    return use == events.begin() || !std::prev(use)->writes ||
+    const auto use = std::ranges::find_if(events, &ValueEvent::uses);
+    return use == events.begin() || !writes(*std::prev(use)) ||
            std::prev(use)->point.block != use->point.block;
 }
 
@@ -248,7 +104,7 @@ public:
         std::vector<std::uint32_t> written;
         for (std::size_t at = 0; at < batch.size(); ++at) {
             const std::uint64_t bit = std::uint64_t{1} << at;
-            for (const Event& event : batch[at]) {
+            for (const ValueEvent& event : batch[at]) {
                 if (!decides(event)) {
                     continue;
                 }
@@ -401,8 +257,8 @@ public:
             arcs[block] = edges.successors[block] | std::views::transform(&BlockId::index) |
                           std::ranges::to<std::vector>();
         }
-        for (const Event& event : events) {
-            if (event.writes) {
+        for (const ValueEvent& event : events) {
+            if (writes(event)) {
                 arcs[event.point.block].clear();
             }
         }
@@ -591,7 +447,7 @@ private:
 
 // Every value with a bad use, its uses in source order, by the first of them.
 [[nodiscard]] std::vector<Misused> misused_values(const Graph& graph, const Edges& edges,
-                                                  const Rows<Event>& log,
+                                                  const Rows<ValueEvent>& log,
                                                   std::span<const std::size_t> items) {
     std::vector<Misused> misused;
     MovedAnalysis analysis{edges};
@@ -619,7 +475,7 @@ private:
 }
 
 // The values that have a move and a use, which alone can be misused.
-[[nodiscard]] std::vector<std::size_t> items_to_check(const Rows<Event>& log) {
+[[nodiscard]] std::vector<std::size_t> items_to_check(const Rows<ValueEvent>& log) {
     std::vector<std::size_t> items;
     for (std::size_t item = 0; item < log.size(); ++item) {
         if (may_be_misused(log[item])) {
@@ -642,7 +498,7 @@ void leave_out(Findings& findings, Span at) {
 Findings check_moves(const Graph& graph, const names::Resolution& resolution, std::size_t limit,
                      std::optional<ViewTypes> views) {
     const std::vector<bool> reached = flow::reachable(graph);
-    const EventLog log{graph, reached, views};
+    const ValueEvents log{graph, reached, views};
     const std::vector<std::size_t> items = items_to_check(log.all());
     const std::vector<Violation> rejected = log.rejected();
     if (items.empty() && rejected.empty()) {
