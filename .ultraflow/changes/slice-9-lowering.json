@@ -1,0 +1,540 @@
+{
+  "schema": 1,
+  "id": "slice-9-lowering",
+  "title": "Slice 9: cleanup, lowering and reference interpreter",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "tests",
+      "text": "Full tests pass",
+      "check": "ctest --preset clang-cl-release -j 6"
+    },
+    {
+      "id": "format",
+      "text": "Format check passes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target format-check"
+    },
+    {
+      "id": "tidy",
+      "text": "clang-tidy passes",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s1",
+      "title": "IR data model, printer and verifier",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^Ir(Print|Verify)\\.\"",
+      "after": [],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir/CMakeLists.txt",
+        "compiler/ir/ir.hpp",
+        "compiler/ir/types.cpp",
+        "compiler/ir/print.cpp",
+        "compiler/ir/verify.cpp",
+        "tests/unit/ir_fixture.hpp",
+        "tests/unit/ir_print_test.cpp",
+        "tests/unit/ir_verify_test.cpp",
+        "CMakeLists.txt",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "281d4ee2-6fb0-4091-bce3-f69a21166932",
+      "evidence": "base 2e62989 plus s3 and s1 patches, uncommitted: build and format-check pass in main checkout, Ir tests pass, reviewer a6ffb88: pass after two majors fixed"
+    },
+    {
+      "id": "s2",
+      "title": "Interpreter and fakes, on hand-built IR",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^IrEval\\.\"",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/ir/CMakeLists.txt",
+        "tests/ir/eval.hpp",
+        "tests/ir/eval.cpp",
+        "tests/ir/fakes.hpp",
+        "tests/ir/fakes.cpp",
+        "tests/unit/ir_eval_test.cpp",
+        "tests/CMakeLists.txt",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "active",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "startedAt": "2026-12-24T22:53:01.674Z"
+    },
+    {
+      "id": "s3",
+      "title": "Prefactor: one shared event scanner, no behaviour change",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership\"",
+      "after": [],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/events.hpp",
+        "compiler/analysis/ownership/events.cpp",
+        "compiler/analysis/ownership/moves.cpp",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "29c75525-f00e-4701-b8fa-9e78885ab2fd",
+      "evidence": "base 2e62989 plus s3 patch, uncommitted: build and format-check pass in main checkout, ctest -R ^Ownership 190/190 pass, reviewer a002cf49: pass, no findings"
+    },
+    {
+      "id": "s4",
+      "title": "Export constant values, literals and payload types from the analysis",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^(ConstantTable|AnalysisConstants|AnalysisClosure|Flow)\"",
+      "after": [],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/constant_table.hpp",
+        "compiler/analysis/constant_table.cpp",
+        "tests/unit/constant_table_test.cpp",
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/analyze.cpp",
+        "compiler/analysis/context.cpp",
+        "compiler/analysis/constants.hpp",
+        "compiler/analysis/constants.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/flow/graph.hpp",
+        "compiler/analysis/flow/lower_aggregates.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s5",
+      "title": "Cleanup plan, tested on graphs",
+      "check": "ctest --preset clang-cl-release -j 6 -R \"^Ownership(Cleanup|Scaling|Moves)\"",
+      "after": [
+        "s3",
+        "s4"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership/cleanup.hpp",
+        "compiler/analysis/ownership/cleanup.cpp",
+        "tests/unit/ownership_cleanup_test.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "tests/unit/CMakeLists.txt",
+        "tests/unit/ownership_scaling_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "extreme",
+      "failureCost": "high"
+    },
+    {
+      "id": "s6",
+      "title": "`nex_lower`: scalars, control flow, views, traps, scope check",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^LowerScalars\\.\"",
+      "after": [
+        "s2",
+        "s4"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower/CMakeLists.txt",
+        "compiler/lower/lower.hpp",
+        "compiler/lower/codes.hpp",
+        "compiler/lower/lowerer.hpp",
+        "compiler/lower/lower.cpp",
+        "compiler/lower/types.cpp",
+        "compiler/lower/scope.cpp",
+        "compiler/lower/values.cpp",
+        "tests/unit/lower_fixture.hpp",
+        "tests/unit/lower_scalars_test.cpp",
+        "CMakeLists.txt",
+        "tests/unit/CMakeLists.txt",
+        "docs/contracts/diagnostic-codes.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "s7",
+      "title": "Aggregates, `Option`, `Result`, `?`, `catch`, `match`, field defaults, methods, test block",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^Lower(Scalars|Aggregates)\\.\"",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower/aggregates.cpp",
+        "tests/unit/lower_aggregates_test.cpp",
+        "compiler/lower/lowerer.hpp",
+        "compiler/lower/lower.cpp",
+        "compiler/lower/types.cpp",
+        "compiler/lower/scope.cpp",
+        "compiler/lower/values.cpp",
+        "compiler/lower/CMakeLists.txt",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "s8",
+      "title": "Drops, flags, stores and `File`",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^(Lower|IrEval|OwnershipCleanup)\"",
+      "after": [
+        "s5",
+        "s7"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower/cleanup.cpp",
+        "compiler/lower/builtins.cpp",
+        "tests/unit/lower_cleanup_test.cpp",
+        "compiler/lower/lowerer.hpp",
+        "compiler/lower/lower.cpp",
+        "compiler/lower/scope.cpp",
+        "compiler/lower/values.cpp",
+        "compiler/lower/CMakeLists.txt",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "extreme",
+      "failureCost": "high"
+    },
+    {
+      "id": "s9",
+      "title": "`Buffer`, `get`, `expect`",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^(Lower|IrEval)\"",
+      "after": [
+        "s8"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/lower_builtins_test.cpp",
+        "compiler/lower/builtins.cpp",
+        "compiler/lower/scope.cpp",
+        "tests/ir/fakes.hpp",
+        "tests/ir/fakes.cpp",
+        "tests/ir/eval.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s10",
+      "title": "`nex check --emit=ir`",
+      "check": "ctest --preset clang-cl-release -j 6 -LE slow -R \"^CheckCommand|nex_emit\"",
+      "after": [
+        "s9"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/e2e/fixtures/emit/ir_sample.nex",
+        "tests/e2e/fixtures/emit/ir_sample.ir.txt",
+        "tools/nex/check.cpp",
+        "tools/nex/CMakeLists.txt",
+        "tests/unit/check_command_test.cpp",
+        "tests/e2e/CMakeLists.txt",
+        "docs/contracts/diagnostics-json.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s11",
+      "title": "Corpus",
+      "check": "ctest --preset clang-cl-release -j 6 -R nex_corpus",
+      "after": [
+        "s9"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/lower_corpus_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s12",
+      "title": "ADRs, reference, docs, full gate",
+      "check": "ctest --preset clang-cl-release -j 6",
+      "after": [
+        "s10",
+        "s11"
+      ],
+      "covers": [
+        "tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0024-cleanup-plan.md",
+        "docs/decisions/0025-ir-form-and-interpreter.md",
+        "docs/decisions/0026-cleanup-and-division-rulings.md",
+        "docs/language/reference.md",
+        "docs/language/features.md",
+        "docs/architecture.md",
+        "docs/roadmap.md",
+        "docs/backlog.md",
+        "docs/contracts/cpp-style.md",
+        "docs/changes/slice-9-lowering.md",
+        ".claude/CLAUDE.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s13",
+      "title": "Final format and clang-tidy gate",
+      "check": "cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0",
+      "after": [
+        "s12"
+      ],
+      "covers": [
+        "format",
+        "tidy"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler",
+        "tests",
+        "tools"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-24T21:38:47.716Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-24T21:38:47.724Z",
+      "action": "criterion",
+      "key": "tests"
+    },
+    {
+      "at": "2026-12-24T21:38:47.725Z",
+      "action": "criterion",
+      "key": "format"
+    },
+    {
+      "at": "2026-12-24T21:38:47.725Z",
+      "action": "criterion",
+      "key": "tidy"
+    },
+    {
+      "at": "2026-12-24T21:38:47.726Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-24T21:38:47.726Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-24T21:38:47.726Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-24T21:38:47.727Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-24T21:38:47.727Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-24T21:38:47.728Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-24T21:38:47.728Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-24T21:38:47.729Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-24T21:38:47.729Z",
+      "action": "task",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-24T21:38:47.730Z",
+      "action": "task",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-24T21:38:47.730Z",
+      "action": "task",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-24T21:38:47.731Z",
+      "action": "task",
+      "key": "s12"
+    },
+    {
+      "at": "2026-12-24T21:40:01.429Z",
+      "action": "task",
+      "key": "s13"
+    },
+    {
+      "at": "2026-12-24T21:40:01.628Z",
+      "action": "approve",
+      "note": "Owner approved the 12-step plan in docs/plans/slice-9-lowering.md on 24 December 2026: build once the existing tests pass. NX1001 and from-end trap kinds accepted. s13 is the plan's own final gate, split out so the record maps format and tidy."
+    },
+    {
+      "at": "2026-12-24T22:08:08.104Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-24T22:08:08.251Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-24T22:39:49.524Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-24T22:39:58.279Z",
+      "action": "done",
+      "key": "s3",
+      "note": "base 2e62989 plus s3 patch, uncommitted: build and format-check pass in main checkout, ctest -R ^Ownership 190/190 pass, reviewer a002cf49: pass, no findings"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-24T22:53:01.361Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-24T22:53:01.536Z",
+      "action": "done",
+      "key": "s1",
+      "note": "base 2e62989 plus s3 and s1 patches, uncommitted: build and format-check pass in main checkout, Ir tests pass, reviewer a6ffb88: pass after two majors fixed"
+    },
+    {
+      "at": "2026-12-24T22:53:01.675Z",
+      "action": "start",
+      "key": "s2"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner approved the 12-step plan in docs/plans/slice-9-lowering.md on 24 December 2026: build once the existing tests pass. NX1001 and from-end trap kinds accepted. s13 is the plan's own final gate, split out so the record maps format and tidy."
+}
