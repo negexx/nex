@@ -94,11 +94,12 @@
         "tests/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-26T19:31:57.206Z"
     },
     {
       "id": "t2",
@@ -146,11 +147,12 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-26T19:31:57.345Z"
     },
     {
       "id": "t3",
@@ -974,6 +976,16 @@
       "at": "2026-12-26T19:31:44.810Z",
       "action": "approve",
       "note": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26"
+    },
+    {
+      "at": "2026-12-26T19:31:57.207Z",
+      "action": "start",
+      "key": "t1"
+    },
+    {
+      "at": "2026-12-26T19:31:57.345Z",
+      "action": "start",
+      "key": "t7"
     }
   ],
   "challengeRequired": true,

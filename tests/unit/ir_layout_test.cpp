@@ -114,7 +114,7 @@ TEST(IrLayout, ScalarsHaveTheirWidth) {
     }
     const Layouts layouts = lay_out(b);
     for (const Row& row : rows) {
-        EXPECT_EQ(show(layouts, b.type(row.kind)), row.expected) << static_cast<int>(row.kind);
+        EXPECT_EQ(show(layouts, b.type(row.kind)), row.expected) << +std::to_underlying(row.kind);
     }
 }
 
@@ -195,8 +195,8 @@ TEST(IrLayout, EachCaseIsAStructAfterTheTag) {
     const TypeId option = enum_of(b, {{u32}, {}});
     // The struct of case 0 starts at 8 and not at 1, as it has a u64.
     const TypeId several = enum_of(b, {{u8, u64}, {u16, u8, u16}, {}, {nothing}});
-    // The case that ends last is not the one that is aligned most: 1 + 9 rounds up to 16.
-    const TypeId longest = enum_of(b, {{u64}, {b.array(u8, 9)}});
+    // The case that ends last is not the one that is aligned most: 1 + 17 rounds up to 24.
+    const TypeId longest = enum_of(b, {{u64}, {b.array(u8, 17)}});
     const TypeId outer = enum_of(b, {{option}, {u8}});
     const Layouts layouts = lay_out(b);
     EXPECT_EQ(show(layouts, bare), sized(1, 1));
@@ -206,7 +206,7 @@ TEST(IrLayout, EachCaseIsAStructAfterTheTag) {
     EXPECT_EQ(payload_offsets(b, layouts, several, 0), (Offsets{8, 16}));
     EXPECT_EQ(payload_offsets(b, layouts, several, 1), (Offsets{2, 4, 6}));
     EXPECT_EQ(payload_offsets(b, layouts, several, 3), Offsets{1});
-    EXPECT_EQ(show(layouts, longest), sized(16, 8));
+    EXPECT_EQ(show(layouts, longest), sized(24, 8));
     EXPECT_EQ(payload_offsets(b, layouts, longest, 1), Offsets{1});
     EXPECT_EQ(show(layouts, outer), sized(12, 4));
     EXPECT_EQ(payload_offsets(b, layouts, outer, 0), Offsets{4});
