@@ -18,7 +18,19 @@ endif()
 # The package loader reads files on threads (ADR 0016).
 find_package(Threads REQUIRED)
 
-add_library(nex_cli STATIC check.cpp package_load.cpp package_root.cpp source_input.cpp ${nex_native_path})
+# The native backend is picked here too: backend_llvm.cpp with NEX_ENABLE_LLVM=ON, which links
+# nex_llvm, else backend_none.cpp (backend.hpp).
+if(NEX_ENABLE_LLVM)
+    set(nex_backend backend_llvm.cpp)
+else()
+    set(nex_backend backend_none.cpp)
+endif()
+
+add_library(nex_cli STATIC build.cpp check.cpp package_load.cpp package_root.cpp source_input.cpp
+    ${nex_backend} ${nex_native_path})
+if(NEX_ENABLE_LLVM)
+    target_link_libraries(nex_cli PRIVATE nex_llvm)
+endif()
 target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_cli PUBLIC nex_support nex_options)
 target_link_libraries(nex_cli PRIVATE nex_frontend nex_names nex_analysis nex_lower nex_ir

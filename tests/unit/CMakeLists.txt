@@ -21,6 +21,31 @@ target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann
 # check_command_test.
 nex_add_unit_test(package_command_test package_command_test.cpp)
 target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
+# nex build (slice 10). What it says depends on whether the native backend is built in, so CMake
+# writes that into a header for the test.
+if(NEX_ENABLE_LLVM)
+    set(nex_built_with_llvm true)
+    set(nex_build_refusal "nex: build is not available yet")
+else()
+    set(nex_built_with_llvm false)
+    set(nex_build_refusal "nex: build needs the native backend")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_build_config.hpp" @ONLY CONTENT
+"#pragma once
+
+namespace nex_test {
+inline constexpr bool kBuiltWithLlvm = @nex_built_with_llvm@;
+}  // namespace nex_test
+")
+nex_add_unit_test(build_command_test build_command_test.cpp)
+target_include_directories(build_command_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(build_command_test PRIVATE nex_cli)
+# The driver hands the build command to run_build, which only the nex binary itself shows.
+add_test(NAME BuildCommand.TheNexBinaryRunsBuild COMMAND ${CMAKE_COMMAND}
+    "-DNEX=$<TARGET_FILE:nex>" -DVALIDATOR= -DSCHEMA= -DNEX_ARGS=build -DEXPECT_STATUS=2
+    -DEXPECT_STDOUT=empty "-DEXPECT_STDERR=${nex_build_refusal}"
+    "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/nex_build_refusal"
+    -P "${PROJECT_SOURCE_DIR}/tests/e2e/run_nex_check.cmake")
 # Reading the files of a package one by one or ahead by other threads (ADR 0016).
 nex_add_unit_test(package_load_parallel_test package_load_parallel_test.cpp)
 target_link_libraries(package_load_parallel_test PRIVATE nex_cli)
