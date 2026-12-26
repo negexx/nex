@@ -126,12 +126,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-26T21:39:21.711Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "88f6dd20-0057-4a99-8c99-870e4331b2f7",
+      "evidence": "8921229: declared check passed (10/10); reviewer pass, minors carried into T9"
     },
     {
       "id": "t7",
@@ -186,11 +189,12 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-26T22:15:12.269Z"
     },
     {
       "id": "t4",
@@ -278,12 +282,15 @@
         "docs/contracts/diagnostic-codes.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T21:39:21.867Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "c3938afa-ae52-445c-9cf2-7a22be74e096",
+      "evidence": "bd0e894: declared check passed (169/169); reviewer pass, minors fixed in bd0e894"
     },
     {
       "id": "t8",
@@ -308,11 +315,12 @@
         "docs/backlog.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-26T22:15:12.385Z"
     },
     {
       "id": "t9",
@@ -1049,6 +1057,46 @@
       "at": "2026-12-26T21:39:21.867Z",
       "action": "start",
       "key": "t6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:10:00.513Z",
+      "key": "t2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:11:40.344Z",
+      "key": "t6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:15:08.740Z",
+      "key": "t6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T22:15:11.756Z",
+      "action": "done",
+      "key": "t2",
+      "note": "8921229: declared check passed (10/10); reviewer pass, minors carried into T9"
+    },
+    {
+      "at": "2026-12-26T22:15:11.929Z",
+      "action": "done",
+      "key": "t6",
+      "note": "bd0e894: declared check passed (169/169); reviewer pass, minors fixed in bd0e894"
+    },
+    {
+      "at": "2026-12-26T22:15:12.271Z",
+      "action": "start",
+      "key": "t3"
+    },
+    {
+      "at": "2026-12-26T22:15:12.385Z",
+      "action": "start",
+      "key": "t8"
     }
   ],
   "challengeRequired": true,
