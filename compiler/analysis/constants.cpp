@@ -4,6 +4,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
+#include "analysis/constant_table.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/integer.hpp"
@@ -128,6 +129,16 @@ using names::SymbolKind;
         default:
             return left.subtract(right);
     }
+}
+
+[[nodiscard]] ConstantValue exported_integer(const ExactInteger& value) {
+    if (const std::optional<std::uint64_t> magnitude = value.as_unsigned()) {
+        return ConstantInteger{.magnitude = *magnitude};
+    }
+    if (const std::optional<std::uint64_t> magnitude = value.negated().as_unsigned()) {
+        return ConstantInteger{.magnitude = *magnitude, .negative = true};
+    }
+    return ConstantUnsupported{};
 }
 
 }  // namespace
@@ -425,7 +436,7 @@ void Evaluator::literal(const Frame& frame, const Literal& node) {
             finish(frame, Value{float_value(text, kind == TypeKind::f32)});
             return;
         case LiteralKind::string:
-            finish(frame, Value{std::monostate{}});
+            finish(frame, Value{Text{.module = frame.module, .literal = frame.expr}});
             return;
         case LiteralKind::boolean_true:
         case LiteralKind::boolean_false:
@@ -833,10 +844,9 @@ std::optional<ValueId> Evaluator::field_value(ValueId base, SymbolId field) {
         fail();
         return std::nullopt;
     }
-    const auto found =
-        std::ranges::lower_bound(fields->given, field, {}, &std::pair<SymbolId, ValueId>::first);
-    if (found != fields->given.end() && found->first == field) {
-        return found->second;
+    const auto found = std::ranges::lower_bound(fields->given, field, {}, &Given::field);
+    if (found != fields->given.end() && found->field == field) {
+        return found->value;
     }
     const Context& context = context_;
     if (context.early.unchecked[field.index]) {
@@ -1037,11 +1047,13 @@ void Evaluator::structure(const Frame& frame, const StructLiteral& node) {
     for (const FieldInit field : fields) {
         if (const auto symbol =
                 context.queries.member_of(*structure, spelling(context, field.name))) {
-            result.given.emplace_back(*symbol, results_[at]);
+            result.given.push_back({.field = *symbol,
+                                    .value = results_[at],
+                                    .written = static_cast<std::uint32_t>(result.given.size())});
         }
         ++at;
     }
-    std::ranges::sort(result.given, {}, &std::pair<SymbolId, ValueId>::first);
+    std::ranges::sort(result.given, {}, &Given::field);
     finish(frame, Value{std::move(result)}, fields.size());
 }
 
@@ -1111,6 +1123,86 @@ void Evaluator::finish(const Frame& frame, Value value, std::size_t children) {
 ValueId Evaluator::add(Value value) {
     values_.push_back(std::move(value));
     return ValueId{.index = static_cast<std::uint32_t>(values_.size() - 1)};
+}
+
+void Evaluator::reach_parts(const Value& value, std::span<std::uint8_t> reached) noexcept {
+    const auto reach = [reached](ValueId part) { reached[part.index] = 1; };
+    if (const auto* elements = std::get_if<Elements>(&value)) {
+        std::ranges::for_each(elements->parts, reach, &Part::value);
+    } else if (const auto* fields = std::get_if<Fields>(&value)) {
+        std::ranges::for_each(fields->given, reach, &Given::value);
+    } else if (const auto* enum_case = std::get_if<Case>(&value)) {
+        std::ranges::for_each(enum_case->payload, reach);
+    }
+}
+
+ConstantValue Evaluator::exported(const Value& value, std::span<const ConstantId> ids) const {
+    const auto id_of = [ids](ValueId part) { return ids[part.index]; };
+    if (const auto* text = std::get_if<Text>(&value)) {
+        return text_literal(spelling(context_, span_of(text->module, text->literal)));
+    }
+    if (const auto* integer = std::get_if<ExactInteger>(&value)) {
+        return exported_integer(*integer);
+    }
+    if (const auto* boolean = std::get_if<bool>(&value)) {
+        return *boolean;
+    }
+    if (const auto* elements = std::get_if<Elements>(&value)) {
+        ConstantArray array;
+        array.parts.reserve(elements->parts.size());
+        for (const Part& part : elements->parts) {
+            array.parts.push_back({.value = id_of(part.value), .spread = part.spread});
+        }
+        return array;
+    }
+    if (const auto* fields = std::get_if<Fields>(&value)) {
+        ConstantStruct structure;
+        structure.given.resize(fields->given.size());
+        for (const Given& given : fields->given) {
+            structure.given[given.written] = {.field = given.field, .value = id_of(given.value)};
+        }
+        return structure;
+    }
+    if (const auto* enum_case = std::get_if<Case>(&value)) {
+        ConstantCase made{.symbol = enum_case->symbol, .payload = {}};
+        made.payload.reserve(enum_case->payload.size());
+        std::ranges::transform(enum_case->payload, std::back_inserter(made.payload), id_of);
+        return made;
+    }
+    return ConstantUnsupported{};  // a float
+}
+
+// A value is added after those that it holds, so one pass down the values finds all that the
+// constants reach, and one pass up gives each its new ID after those of its parts.
+ConstantTable Evaluator::table() const {
+    std::vector<std::pair<SymbolId, ValueId>> roots;
+    std::vector<std::uint8_t> reached(values_.size());  // bytes, as those of TypeTable
+    for (std::size_t at = 0; at < slots_.keys(); ++at) {
+        const std::span<const Slot> slot = slots_.find(at);
+        const SymbolId symbol{.index = static_cast<std::uint32_t>(at)};
+        if (!slot.empty() && slot.front().value && names_constant(symbol)) {
+            roots.emplace_back(symbol, *slot.front().value);
+            reached[slot.front().value->index] = 1;
+        }
+    }
+    for (std::size_t at = values_.size(); at-- > 0;) {
+        if (reached[at] != 0) {
+            reach_parts(values_[at], reached);
+        }
+    }
+    ConstantTable made;
+    made.values.reserve(static_cast<std::size_t>(std::ranges::count(reached, std::uint8_t{1})));
+    std::vector<ConstantId> ids(values_.size());  // by ValueId, of those that are reached
+    for (std::size_t at = 0; at < values_.size(); ++at) {
+        if (reached[at] != 0) {
+            ids[at] = ConstantId{.index = static_cast<std::uint32_t>(made.values.size())};
+            made.values.push_back(exported(values_[at], ids));
+        }
+    }
+    for (const auto& [symbol, value] : roots) {
+        made.constants.emplace_hint(made.constants.end(), symbol, ids[value.index]);
+    }
+    return made;
 }
 
 // Said at the initializer of the constant that is being evaluated, or else at what was asked for.

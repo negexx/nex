@@ -1,0 +1,23 @@
+# 0026. Rulings on the order of cleanup and on division
+
+- Status: proposed
+- Date: 2026-12-26
+
+## Context
+
+The reference did not say in which order the parts of one value are cleaned, where a reassigned `var` stands in the cleanup order, or what `/` and `%` do for a signed minimum and `-1`. Lowering needs each answer. The owner decided the first three rows below on 24 December 2026 ([spec](../changes/slice-9-lowering.md#spec)).
+
+## Decision
+
+| Question | Ruling | By |
+|---|---|---|
+| Parts of one value | Cleaned in reverse: fields in reverse declaration order, elements from the last to the first | owner (decision 4) |
+| A reassigned `var` | Keeps the cleanup position of its first initialization | owner (decision 5) |
+| A signed minimum divided by `-1` | `/` traps; `%` of that pair is `0` | owner (decision 6) |
+| A case with more than one payload | The payloads are cleaned from the last to the first | assumption: decision 4 names no payloads, and the owner has not ruled on it |
+
+A `Buffer` is cleaned after its elements. The [reference](../language/reference.md#cleanup-order) and its [trap table](../language/reference.md#traps-and-runtime-failure) say all four.
+
+## Consequences
+
+One order for every kind of part, and no hardware division fault is visible as anything but a specified trap or result. A backend must test for the pair `minimum`, `-1` before it divides. If the owner rules otherwise on payloads, only the interpreter's drop order, the cleanup of the native backend and one line of the reference change.

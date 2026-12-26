@@ -32,10 +32,11 @@ struct CheckRun {
 // uses kSourceSizeLimit; tests pass a small limit.
 // --max-errors=<n> is the most diagnostics to report (0: all), in place of kDefaultMaxDiagnostics:
 // lexical and syntax diagnostics per file, and the diagnostics of name resolution, then of type
-// checking and then of ownership for the whole package. --emit=interface|deps|cfg|instances puts
-// that printed form in out when no diagnostic is an error. cfg is the control-flow graphs. A graph
-// that does not verify, in any run, is kInternalStatus, with the problem in err. instances is the
-// generic instances that the package reaches, one line each.
+// checking and then of ownership for the whole package. --emit=interface|deps|cfg|instances|ir
+// puts that printed form in out when no diagnostic is an error. cfg is the control-flow graphs. A
+// graph that does not verify, in any run, is kInternalStatus, with the problem in err. instances is
+// the generic instances that the package reaches, one line each. ir is the typed IR of what is
+// lowered: each function that is not lowered yet is an error, and the others are printed beside it.
 [[nodiscard]] CheckRun run_check(std::span<const std::string_view> args,
                                  std::uintmax_t limit = kSourceSizeLimit);
 

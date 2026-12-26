@@ -4,6 +4,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/constant_table.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/sparse_runs.hpp"
 #include "frontend/syntax.hpp"
@@ -65,6 +66,10 @@ public:
     // Whether every number in the value fits what it has there in a value of the type.
     [[nodiscard]] bool fits(ValueId value, TypeRef type);
 
+    // The constants that have a value by now, and all that those hold. It evaluates nothing, and
+    // takes time linear in the values that have been evaluated.
+    [[nodiscard]] ConstantTable table() const;
+
 private:
     // A part of an array: an element, or a spread array, and the number of elements up to and
     // including it.
@@ -87,8 +92,14 @@ private:
     };
 
     // The fields that a struct literal gives, by symbol. The others have their defaults.
+    struct Given {
+        names::SymbolId field;
+        ValueId value;
+        std::uint32_t written{};  // its place among those that the literal gives
+    };
+
     struct Fields {
-        std::vector<std::pair<names::SymbolId, ValueId>> given;
+        std::vector<Given> given;
     };
 
     struct Case {
@@ -96,8 +107,13 @@ private:
         std::vector<ValueId> payload;
     };
 
-    // monostate: a string, which no operator takes.
-    using Value = std::variant<std::monostate, ExactInteger, double, bool, Elements, Fields, Case>;
+    // A string, by its literal: no operator takes one, so its text is not read here.
+    struct Text {
+        names::ModuleId module;
+        ExprId literal;
+    };
+
+    using Value = std::variant<Text, ExactInteger, double, bool, Elements, Fields, Case>;
 
     // An expression that is being evaluated. step counts what is done of it. defines is set for the
     // initializer of a constant and for the default of a field, whose value it gives.
@@ -179,6 +195,11 @@ private:
     void finish(const Frame& frame, ValueId value, std::size_t children = 0);
     void finish(const Frame& frame, Value value, std::size_t children = 0);
     [[nodiscard]] ValueId add(Value value);
+
+    // Sets the byte of each value that the value holds; reached is by ValueId.
+    static void reach_parts(const Value& value, std::span<std::uint8_t> reached) noexcept;
+    // The value for a table where each value that it holds has the ID that ids gives, by ValueId.
+    [[nodiscard]] ConstantValue exported(const Value& value, std::span<const ConstantId> ids) const;
 
     [[nodiscard]] const Value& get(ValueId value) const noexcept { return values_[value.index]; }
 

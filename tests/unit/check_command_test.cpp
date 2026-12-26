@@ -46,7 +46,8 @@ namespace fs = std::filesystem;
 
 // The line that every usage error ends with.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances|ir] "
+    "<path>\n"};
 
 // The document for a valid file: no diagnostics.
 constexpr std::string_view kEmptyDocument{
@@ -503,6 +504,8 @@ TEST(CheckCommand, UsageErrorsWriteOnlyTheReasonAndTheUsageLine) {
          .reason = "--emit cannot be used with --json"},
         {.arguments = {"check", "--emit=interface", "--json", "f.nex"},
          .reason = "--emit cannot be used with --json"},
+        {.arguments = {"check", "--json", "--emit=ir", "f.nex"},
+         .reason = "--emit cannot be used with --json"},
         {.arguments = {"check", "--emit=ast", "f.nex"},
          .reason = "invalid value for --emit: 'ast'"},
         {.arguments = {"check", "--emit=", "f.nex"}, .reason = "invalid value for --emit: ''"},
@@ -875,13 +878,127 @@ TEST(CheckCommand, UseAfterMoveIsReportedInPlaceOfAnEmittedForm) {
     const TempDirectory dir;
     write_bytes(dir.file("t.nex"), kMovedTwice);
 
-    for (const std::string_view form : {"--emit=interface", "--emit=cfg"}) {
+    for (const std::string_view form : {"--emit=interface", "--emit=cfg", "--emit=ir"}) {
         const nex::CheckRun emit = run({"check", form, dir.file("t.nex")});
 
         EXPECT_EQ(emit.status, 1) << form;
         EXPECT_EQ(emit.out, "") << form;
         EXPECT_TRUE(emit.err.starts_with("error[NX0203]: ")) << form << "\n" << emit.err;
     }
+}
+
+// The whole text, worked out by hand. The value of the constant is there only because this form
+// asks the analysis to keep it.
+TEST(CheckCommand, EmitsTheIr) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "const limit: u8 = 7\nfn one() -> u8 {\n    return limit\n}\n");
+
+    const nex::CheckRun first = run({"check", "--emit=ir", dir.file("t.nex")});
+    const nex::CheckRun second = run({"check", "--emit=ir", dir.file("t.nex")});
+
+    EXPECT_EQ(first.status, 0);
+    EXPECT_EQ(first.err, "");
+    EXPECT_EQ(first.out, "fn t.one() -> u8\n"
+                         "  result %0: u8\n"
+                         "  slot %1: u8\n"
+                         "b0:\n"
+                         "  %1 = const 7\n"
+                         "  %0 = copy %1\n"
+                         "  jump b1\n"
+                         "b1:\n"
+                         "  return\n");
+    EXPECT_EQ(second.status, first.status);
+    EXPECT_EQ(second.out, first.out);
+    EXPECT_EQ(second.err, first.err);
+}
+
+TEST(CheckCommand, APackageWithAnErrorPrintsNoIr) {
+    struct Row {
+        std::string_view source;
+        std::string_view error;
+    };
+
+    const TempDirectory dir;
+    for (const Row& row : std::vector<Row>{
+             {.source = "fn good() { }\nfn bad( {\n", .error = "error[NX0102]: "},
+             {.source = "fn good() { }\nfn bad() { missing() }\n", .error = "error[NX0301]: "},
+             {.source = "fn good() { }\nfn bad() -> u8 { return true }\n",
+              .error = "error[NX0504]: "},
+             {.source = kMovedTwice, .error = "error[NX0203]: "},
+         }) {
+        write_bytes(dir.file("t.nex"), row.source);
+        const nex::CheckRun emit = run({"check", "--emit=ir", dir.file("t.nex")});
+        EXPECT_EQ(emit.status, 1) << row.source;
+        EXPECT_EQ(emit.out, "") << row.source;
+        EXPECT_TRUE(emit.err.starts_with(row.error)) << emit.err;
+    }
+}
+
+// Programs that the check accepts, each with something that the lowering once had no answer for.
+TEST(CheckCommand, EmitIrTakesWhatThePlainCheckAccepts) {
+    const TempDirectory dir;
+    for (const std::string_view source : {
+             "test \"void error\" {\n    let r: Result<u8, void> = .ok(1)\n    let v = r?\n}\n",
+             "fn f(a: View<u8>, x: Option<u8>) {\n"
+             "    match x { _ => {}, .none => { a[0] = 3 } }\n}\n",
+             "fn f(a: View<u8>) {\n    return\n    a[0] = 3\n}\n",
+             "interface I { fn v() }\nimpl I for void { fn v() {} }\n"
+             "fn f() { assert(true).v() }\n",
+         }) {
+        write_bytes(dir.file("t.nex"), std::format("{}fn quiet() {{ }}\n", source));
+        const nex::CheckRun plain = run({"check", dir.file("t.nex")});
+        EXPECT_EQ(plain.status, 0) << source << plain.err;
+        const nex::CheckRun emit = run({"check", "--emit=ir", dir.file("t.nex")});
+        EXPECT_EQ(emit.status, 0) << source;
+        EXPECT_EQ(emit.err, "") << source;
+        EXPECT_TRUE(emit.out.contains("fn t.quiet() -> void\nb0:\n")) << emit.out;
+    }
+}
+
+// What has an IR is printed, and what has none is an error of --emit=ir alone.
+TEST(CheckCommand, EmitIrReportsWhatIsNotLowered) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "fn same<T>(take value: T) -> T {\n"
+                                   "    return value\n"
+                                   "}\n"
+                                   "fn shout() {\n"
+                                   "    print(\"hi\")\n"
+                                   "}\n"
+                                   "fn quiet() { }\n");
+
+    const nex::CheckRun plain = run({"check", dir.file("t.nex")});
+    const nex::CheckRun json = run({"check", "--json", dir.file("t.nex")});
+    const nex::CheckRun emit = run({"check", "--emit=ir", dir.file("t.nex")});
+    const nex::CheckRun limited = run({"check", "--max-errors=1", "--emit=ir", dir.file("t.nex")});
+
+    EXPECT_EQ(plain.status, 0);
+    EXPECT_EQ(plain.out, "");
+    EXPECT_EQ(plain.err, "");
+    EXPECT_EQ(json.status, 0);
+    EXPECT_EQ(json.out, kEmptyDocument);
+
+    constexpr std::string_view kShout{
+        "error[NX1001]: a call of print is not lowered yet: a limit of this compiler, not a rule "
+        "of the language\n"};
+    EXPECT_EQ(emit.status, 1);
+    EXPECT_EQ(emit.out, "fn t.shout() -> void (no body)\n"
+                        "fn t.quiet() -> void\n"
+                        "b0:\n"
+                        "  jump b1\n"
+                        "b1:\n"
+                        "  return\n");
+    EXPECT_TRUE(emit.err.starts_with("error[NX1001]: a generic function is not lowered yet"))
+        << emit.err;
+    EXPECT_NE(emit.err.find("t.nex:1:4\n"), std::string::npos) << emit.err;
+    EXPECT_NE(emit.err.find(kShout), std::string::npos) << emit.err;
+    EXPECT_NE(emit.err.find("t.nex:5:5\n"), std::string::npos) << emit.err;
+
+    // The limit counts these errors too, and leaves the IR as it is.
+    EXPECT_EQ(limited.status, 1);
+    EXPECT_EQ(limited.out, emit.out);
+    EXPECT_EQ(limited.err.find(kShout), std::string::npos) << limited.err;
+    EXPECT_NE(limited.err.find("note[NX0105]: 1 further error was not reported"), std::string::npos)
+        << limited.err;
 }
 
 // The fixture of the instance listing, as the two modules of a package: written in the order given.

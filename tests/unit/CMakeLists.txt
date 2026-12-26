@@ -25,6 +25,38 @@ target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohma
 nex_add_unit_test(package_load_parallel_test package_load_parallel_test.cpp)
 target_link_libraries(package_load_parallel_test PRIVATE nex_cli)
 
+# The IR (slice 9) on hand-built modules (ir_fixture.hpp).
+nex_add_unit_test(ir_print_test ir_print_test.cpp)
+target_link_libraries(ir_print_test PRIVATE nex_ir)
+nex_add_unit_test(ir_verify_test ir_verify_test.cpp)
+target_link_libraries(ir_verify_test PRIVATE nex_ir)
+# The test interpreter (tests/ir/). A run that did not stop would run past the timeout.
+add_executable(ir_eval_test ir_eval_test.cpp)
+target_link_libraries(ir_eval_test PRIVATE nex_ir_eval nex_options GTest::gtest_main)
+gtest_discover_tests(ir_eval_test PROPERTIES TIMEOUT 60)
+# The lowering of checked bodies (slice 9), run in the interpreter (lower_fixture.hpp).
+add_executable(lower_scalars_test lower_scalars_test.cpp)
+target_link_libraries(lower_scalars_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_scalars_test PROPERTIES TIMEOUT 60)
+add_executable(lower_aggregates_test lower_aggregates_test.cpp)
+target_link_libraries(lower_aggregates_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_aggregates_test PROPERTIES TIMEOUT 60)
+add_executable(lower_cleanup_test lower_cleanup_test.cpp)
+target_link_libraries(lower_cleanup_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_cleanup_test PROPERTIES TIMEOUT 60)
+add_executable(lower_builtins_test lower_builtins_test.cpp)
+target_link_libraries(lower_builtins_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_builtins_test PROPERTIES TIMEOUT 60)
+# The corpus in the IR. It links nex_cli for the package loader.
+add_executable(lower_corpus_test lower_corpus_test.cpp)
+target_link_libraries(lower_corpus_test PRIVATE nex_lower nex_ir_eval nex_cli
+    nex_syntax_test_support nex_options GTest::gtest_main)
+gtest_discover_tests(lower_corpus_test PROPERTIES TIMEOUT 60)
+
 # Front end tests link nex_frontend. They find docs/ and tests/conformance/ through repo_root() in
 # repo_root.hpp, not through the working directory: a WORKING_DIRECTORY on gtest_discover_tests
 # makes CMake write its discovery JSON into that directory, the source tree.
@@ -137,6 +169,10 @@ nex_add_analysis_test(ownership_loans_test ownership_loans_test.cpp)
 # The counter of conservative rejections, over the corpus too (slice 8, part 2, step 10).
 nex_add_analysis_test(ownership_corpus_test ownership_corpus_test.cpp)
 target_link_libraries(ownership_corpus_test PRIVATE nex_cli nex_syntax_test_support)
+# The cleanup plan (slice 9, step 5), followed along the paths of graphs, those of every accepted
+# program among them.
+nex_add_analysis_test(ownership_cleanup_test ownership_cleanup_test.cpp)
+target_link_libraries(ownership_cleanup_test PRIVATE nex_cli nex_syntax_test_support)
 # throws, ?, throw, catch and the return forms (slice 5, task 10).
 nex_add_analysis_test(analysis_results_test analysis_results_test.cpp)
 # Every Result is handled, and has no members (slice 5, task 11). Loops that were walked again for
@@ -182,6 +218,12 @@ gtest_discover_tests(analysis_constants_test TEST_FILTER "${nex_slow_constants}"
     PROPERTIES LABELS slow TIMEOUT 60)
 gtest_discover_tests(analysis_constants_test TEST_FILTER "-${nex_slow_constants}"
     PROPERTIES TIMEOUT 60)
+
+# The values of constants and literals that lowering reads. Expanding a spread in its shared chains
+# would take more memory than there is, or run past the timeout.
+add_executable(constant_table_test constant_table_test.cpp)
+target_link_libraries(constant_table_test PRIVATE nex_analysis nex_options GTest::gtest_main)
+gtest_discover_tests(constant_table_test PROPERTIES TIMEOUT 60)
 
 # The closure of the tables, their determinism (slice 5, task 13). The corpus is read as the
 # driver reads it, so it links nex_cli for the package loader.

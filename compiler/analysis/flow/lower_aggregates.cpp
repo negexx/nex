@@ -183,8 +183,8 @@ void Lowerer::expression(const ExprFrame& frame, const ArrayLiteral& literal) {
 // none of its elements is evaluated. A ViewMut is formed of a place, so it is never one of these.
 bool Lowerer::static_view(const ExprFrame& frame) {
     // Only an array literal is static data, so no other expression is asked for its types.
-    const auto* literal =
-        std::get_if<ArrayLiteral>(&tree().expr(without_parentheses(tree(), frame.expr)).data);
+    const ExprId inner = without_parentheses(tree(), frame.expr);
+    const auto* literal = std::get_if<ArrayLiteral>(&tree().expr(inner).data);
     if (literal == nullptr) {
         return false;
     }
@@ -201,7 +201,7 @@ bool Lowerer::static_view(const ExprFrame& frame) {
     const Span span = value_span(frame.expr);
     const TempId result = temporary(*converted, span, TempKind::static_view);
     const auto elements = static_cast<std::uint32_t>(tree().list(literal->elements).size());
-    builder_.emit(Static{.result = result, .elements = elements}, span);
+    builder_.emit(Static{.result = result, .elements = elements, .literal = inner}, span);
     values_.emplace_back(result);
     return true;
 }

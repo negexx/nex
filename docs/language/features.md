@@ -10,6 +10,8 @@ The [owner decisions of 23 December 2026](../reviews/feature-audit.md#owner-deci
 
 ## Sources and scope
 
+Of the pipeline after checking, a subset is lowered to a typed Nex IR, printed by `nex check --emit=ir` and run by a test interpreter ([ADR 0025](../decisions/0025-ir-form-and-interpreter.md), proposed). There is no code generation.
+
 The compiler implementation remains [C++23](../decisions/0002-cpp23-compiler.md). These sources describe the inspirations. The proposed Nex rules and tests below are independent design choices.
 
 | Source | Ideas adapted for Nex |

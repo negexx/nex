@@ -110,6 +110,7 @@ struct Const {
 struct Static {
     TempId result{};
     std::uint32_t elements{};
+    ExprId literal{};  // the array literal, in the module of the graph
 };
 
 struct UnaryInstr {
@@ -180,7 +181,7 @@ struct CallInstr {
     CompactOptional<TempId> result = std::nullopt;  // none for void
     CalleeId callee{};
     std::vector<Argument> arguments;  // the receiver first; a void argument has no operand
-    bool receiver{};
+    bool receiver{};                  // whether the first argument is one
     // The one of the arguments that the views in the result are borrowed from. None where the
     // result holds no view, or static data only.
     CompactOptional<std::uint32_t> origin = std::nullopt;

@@ -3,6 +3,7 @@
 // The tables are keyed by syntax IDs, and the trees are not changed.
 #pragma once
 
+#include "analysis/constant_table.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "analysis/sparse_runs.hpp"
 #include "frontend/diagnostic_list.hpp"
@@ -434,6 +435,12 @@ struct Analysis {
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
     // reported before the step, or the package has no generic use.
     std::vector<Instance> instances;
+    // The values of the constants, module constants and those of blocks. One that has no value, as
+    // it is reported or depends on what is, has no entry. Empty without Options::keep_constants.
+    ConstantTable constants;
+    // By enum case, the types of its values as declared, in order: those of a generic enum over its
+    // own parameters. A built-in case has no entry.
+    std::map<names::SymbolId, std::vector<TypeRef>> payloads;
     std::vector<Diagnostic> diagnostics;  // ordered and limited
 };
 
@@ -442,6 +449,7 @@ inline constexpr std::uint64_t kMatchWorkLimit = 100'000;
 struct Options {
     std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
     std::uint64_t match_work_limit{kMatchWorkLimit};
+    bool keep_constants{};  // fills Analysis::constants, which only lowering reads
 };
 
 // Types the package. The resolution must be one of this package with no error diagnostic. When a

@@ -55,6 +55,9 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
             detail::report(context, module, detail::kNotConstant, at,
                            "this length cannot be evaluated");
         }
+        if (options.keep_constants) {
+            context.result.constants = walker.constants();
+        }
         return detail::finish(std::move(context));
     }
 }

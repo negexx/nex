@@ -1,6 +1,6 @@
 # Diagnostic codes
 
-Status: registry for slices 1 to 6. The group 00 rows NX0001 and NX0002 were added in slice 2, NX0003 and NX0306 in slice 4, NX0408 in slice 5, and NX0603 to NX0605 in slice 6, and NX0606 with the view cuts. Each rejection rule in the language reference has a row.
+Status: registry for slices 1 to 6. The group 00 rows NX0001 and NX0002 were added in slice 2, NX0003 and NX0306 in slice 4, NX0408 in slice 5, and NX0603 to NX0605 in slice 6, and NX0606 with the view cuts. Slice 9 added group 10 and NX1001. Each rejection rule in the language reference has a row.
 
 ## Scheme
 
@@ -22,6 +22,7 @@ A code is never reused. A retired code keeps its row, and its Meaning starts wit
 | 07 | constants and compile-time |
 | 08 | attributes and foreign layout |
 | 09 | tests |
+| 10 | lowering |
 
 ## Registry
 
@@ -77,3 +78,4 @@ A row means the rule is defined. It does not mean that it is implemented: there 
 | NX0701 | 07 constants and compile-time | A `const` initializer, an array length or the condition of a `comptime assert` is not a compile-time expression, or constants or lengths need each other in a cycle | [Objects](../language/reference.md#objects), [Overflow and constants](../language/reference.md#overflow-and-constants), [Compile-time assertions](../language/reference.md#compile-time-assertions) |
 | NX0702 | 07 constants and compile-time | Constant evaluation fails: integer overflow or integer division by zero in a `const` initializer, an array length or a `comptime assert` condition, a computed length that does not fit `usize`, or an integer of over 4,096 bits (a limit of this compiler) | [Overflow and constants](../language/reference.md#overflow-and-constants), [Traps and runtime failure](../language/reference.md#traps-and-runtime-failure) |
 | NX0703 | 07 constants and compile-time | A `comptime assert` whose condition is false | [Compile-time assertions](../language/reference.md#compile-time-assertions), [Traps and runtime failure](../language/reference.md#traps-and-runtime-failure) |
+| NX1001 | 10 lowering | Not lowered yet: a construct that has no typed IR, such as a float, a generic function or a call of one, or a built-in outside the scope of slice 9. It is a limit of this compiler, not a rule of the language. Reported once for each function, at the first such construct, and only where a package is lowered: `nex check` alone does not report it | [Slice 9 scope](../changes/slice-9-lowering.md#spec) |

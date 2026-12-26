@@ -3,6 +3,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(nlohmann_json_schema_validator CONFIG REQUIRED)
 include(GoogleTest)
 
+# The test interpreter of the IR, which the unit tests link.
+add_subdirectory(ir)
 add_subdirectory(unit)
 # End-to-end tests of the built nex binary.
 add_subdirectory(e2e)
