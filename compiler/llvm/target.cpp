@@ -23,6 +23,7 @@ void register_target() {
         LLVMInitializeX86TargetInfo();
         LLVMInitializeX86Target();
         LLVMInitializeX86TargetMC();
+        LLVMInitializeX86AsmPrinter();
         return true;
     }();
 }
