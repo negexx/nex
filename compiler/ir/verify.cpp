@@ -575,6 +575,11 @@ private:
         require_sizes("check_bound", {check.offset, check.length});
     }
 
+    void check(const CheckBoundary& check) {
+        require_slot(check.text, TypeKind::str, "check_boundary", "the text is not a str");
+        require_sizes("check_boundary", {check.offset});
+    }
+
     void check(const CheckAssert& check) {
         require_slot(check.condition, TypeKind::boolean, "check_assert",
                      "the condition is not a bool");

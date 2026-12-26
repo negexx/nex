@@ -158,6 +158,11 @@ template <typename Predicate>
     return parts_of(value).size();
 }
 
+// Whether a byte of UTF-8 is inside a character and not its first: 10xxxxxx.
+[[nodiscard]] constexpr bool is_continuation(char byte) noexcept {
+    return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
+}
+
 // ----- Constants -----
 
 // The parts of a constant, without the way they are spread.
@@ -1097,6 +1102,20 @@ private:
         const std::optional<std::uint64_t> length = size_in(check.length);
         if (offset && length && *offset > *length) {
             trap(check.kind);
+        }
+    }
+
+    void execute(const CheckBoundary& check) {
+        const std::optional<std::uint64_t> offset = size_in(check.offset);
+        const Value* value = read(check.text);
+        if (!offset || value == nullptr) {
+            return;
+        }
+        const std::string_view bytes = bytes_of(std::get<Text>(value->data));
+        if (*offset > bytes.size()) {
+            fault(std::format("{} has no offset {}", name_of(check.text), *offset));
+        } else if (*offset < bytes.size() && is_continuation(bytes[*offset])) {
+            trap(TrapKind::range);
         }
     }
 

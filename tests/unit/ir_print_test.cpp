@@ -57,6 +57,7 @@ b0:
   jump b1
 b1:
   %9 = const "a\"b\\\n\x01"
+  check_boundary %9, %5
   %10 = call_builtin file_open(%9)
   case_test %10 .ok, b2, b3
 b2:
