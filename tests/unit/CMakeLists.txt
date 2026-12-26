@@ -53,6 +53,11 @@ add_executable(lower_builtins_test lower_builtins_test.cpp)
 target_link_libraries(lower_builtins_test PRIVATE nex_lower nex_ir_eval nex_options
     GTest::gtest_main)
 gtest_discover_tests(lower_builtins_test PROPERTIES TIMEOUT 60)
+# What a lowering for nex build does more: it finds main and leaves the test blocks out.
+add_executable(lower_entry_test lower_entry_test.cpp)
+target_link_libraries(lower_entry_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_entry_test PROPERTIES TIMEOUT 60)
 # The corpus in the IR. It links nex_cli for the package loader.
 add_executable(lower_corpus_test lower_corpus_test.cpp)
 target_link_libraries(lower_corpus_test PRIVATE nex_lower nex_ir_eval nex_cli

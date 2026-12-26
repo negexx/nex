@@ -538,6 +538,8 @@ struct Module {
     std::vector<Constant> constants;
     std::vector<Global> globals;
     std::vector<Function> functions;
+    // The main of a program that is built; none in a library, and in a module made only to be read.
+    std::optional<FunctionId> entry = std::nullopt;
 };
 
 // Whether a value of a type has something to clean up: a Buffer, String or File, or a type that

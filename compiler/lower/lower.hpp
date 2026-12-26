@@ -19,14 +19,18 @@ namespace nex::lower {
 
 struct Options {
     std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
+    // Lowers what nex build makes code of: the test blocks are left out, and main is found and
+    // checked.
+    bool for_build{};
 };
 
 // NOLINTNEXTLINE(bugprone-exception-escape): an ir::Module holds a std::map
 struct Lowered {
     // Every function whose signature has an IR type, those that are not lowered without a body.
     ir::Module module;
-    // One kNotLowered for each function with a construct that is not lowered yet, at the first one
-    // in the source, and a note where the limit left some out.
+    // With for_build, first a kInvalidMain for each main that is wrong, and then module.entry is
+    // not set. One kNotLowered for each function with a construct that is not lowered yet, at the
+    // first one in the source, and a note where the limit left some out.
     std::vector<Diagnostic> diagnostics;
 };
 

@@ -331,6 +331,39 @@ void check_signature(const Module& module, FunctionId id, std::vector<Problem>& 
     }
 }
 
+// A program starts with the entry, which takes nothing and gives nothing, an i32 or a Result with
+// no value. The signatures must be sound.
+void check_entry(const Module& module, std::vector<Problem>& problems) {
+    if (!module.entry) {
+        return;
+    }
+    const FunctionId id = *module.entry;
+    if (id.index >= module.functions.size()) {
+        problems.push_back({.message = "the entry is not there"});
+        return;
+    }
+    const Function& function = module.functions[id.index];
+    const auto fail = [&](std::string_view why) {
+        problems.push_back({.function = id, .message = std::format("{}: {}", function.name, why)});
+    };
+    if (function.test) {
+        fail("the entry is a test");
+    }
+    if (!function.parameters.empty()) {
+        fail("the entry has a parameter");
+    }
+    const Type& result = module.types.get(function.result_type);
+    const auto no_value = [&module](EnumId id_of) {
+        const std::vector<Case>& cases = module.enums[id_of.index].cases;
+        return cases.size() == 2 && cases[kResultOk].payloads.empty() &&
+               cases[kResultErr].payloads.size() <= 1;  // none for an error of void
+    };
+    if (result.kind != TypeKind::void_type && result.kind != TypeKind::i32 &&
+        (result.kind != TypeKind::enumeration || !no_value(result.enumeration))) {
+        fail("the entry gives no status");
+    }
+}
+
 // The blocks of one function. Each instruction reports its first fault only.
 class Body {
 public:
@@ -863,6 +896,9 @@ std::vector<Problem> verify(const Module& module) {
     }
     for (std::uint32_t at = 0; at < module.functions.size(); ++at) {
         check_signature(module, {at}, problems);
+    }
+    if (problems.empty()) {
+        check_entry(module, problems);
     }
     if (!problems.empty()) {
         return problems;
