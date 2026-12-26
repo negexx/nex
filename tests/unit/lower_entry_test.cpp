@@ -94,6 +94,25 @@ TEST(LowerEntry, APackageWithoutMainIsALibrary) {
     EXPECT_EQ(function_names(made), Strings{"lib.f"});
 }
 
+TEST(LowerEntry, AWrittenVoidIsNoResult) {
+    for (const std::string_view text :
+         {"fn main() -> void {}\n", "enum E { bad }\nfn main() -> void throws(E) { throw E.bad }\n",
+          "type Nothing = void\nfn main() -> Nothing {}\n"}) {
+        const Made made = built_one(std::string{text});
+        EXPECT_EQ(reports(made), Strings{}) << text;
+        EXPECT_EQ(entry_of(made), "main.main") << text;
+    }
+}
+
+// The body reports what has no IR, and no entry is set.
+TEST(LowerEntry, AnErrorTypeWithNoIrLeavesNoEntry) {
+    const Made made = built_one("enum E { bad(f64) }\nfn main() throws(E) { throw E.bad(1.0) }\n");
+    EXPECT_FALSE(reports(made).empty());
+    EXPECT_EQ(entry_of(made), "none");
+}
+
+// ----- A main that is wrong -----
+
 TEST(LowerEntry, AMethodNamedMainIsNoMain) {
     const std::string method = "struct S {\n    a: u8\n    fn main(x: u8) -> u8 { return x }\n}\n";
     const Made without = built_one(method);

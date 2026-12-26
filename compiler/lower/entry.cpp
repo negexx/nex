@@ -49,14 +49,23 @@ bool Lowerer::starts_program(const MainFunction& main) const {
     if (!written.result) {
         return true;
     }
-    // The type and not its spelling: an alias of i32 is i32.
+    // The type and not its spelling: an alias of i32 is i32, and a written `-> void` is no result.
     const std::optional<names::Signature> resolved = queries_.function(main.module, main.fn);
-    if (written.throws || !resolved) {
+    if (!resolved) {
         return false;
     }
     const std::map<names::SymbolId, analysis::TypeRef>& returned = analysis_.get().returned;
     const auto result = returned.find(resolved->symbol);
-    return result != returned.end() && kind_of(result->second) == analysis::TypeKind::i32;
+    if (result == returned.end()) {
+        return false;
+    }
+    if (written.throws) {
+        // What is returned is a Result, whose value here must be void.
+        return kind_of(analysis_.get().types.argument(result->second, 0)) ==
+               analysis::TypeKind::void_type;
+    }
+    const analysis::TypeKind kind = kind_of(result->second);
+    return kind == analysis::TypeKind::void_type || kind == analysis::TypeKind::i32;
 }
 
 void Lowerer::find_entry() {

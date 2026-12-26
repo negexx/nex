@@ -353,6 +353,7 @@ void check_entry(const Module& module, std::vector<Problem>& problems) {
         fail("the entry has a parameter");
     }
     const Type& result = module.types.get(function.result_type);
+    // The IR does not mark a Result, so this goes by its shape; lowering lets no other enum here.
     const auto no_value = [&module](EnumId id_of) {
         const std::vector<Case>& cases = module.enums[id_of.index].cases;
         return cases.size() == 2 && cases[kResultOk].payloads.empty() &&
