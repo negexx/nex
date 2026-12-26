@@ -1,0 +1,981 @@
+{
+  "schema": 1,
+  "id": "slice-10-native-backend",
+  "title": "Slice 10: native backend for Windows x86-64",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "nat-build",
+      "text": "Native preset finds LLVM 23.1.7 and links",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\""
+    },
+    {
+      "id": "nat-free",
+      "text": "LLVM-free presets build and pass without LLVM",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\""
+    },
+    {
+      "id": "nat-add",
+      "text": "Checked addition runs from a C host and traps on overflow",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\""
+    },
+    {
+      "id": "nat-cmd",
+      "text": "nex build links an exe or lib",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Build|Link)\\.\""
+    },
+    {
+      "id": "nat-tests",
+      "text": "Package with test blocks builds",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeBuild\\.\""
+    },
+    {
+      "id": "nat-emit",
+      "text": "Emit forms print deterministically",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeForms\\.\""
+    },
+    {
+      "id": "nat-mode",
+      "text": "Debug and release behave alike",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Agree|Main)\\.\""
+    },
+    {
+      "id": "nat-layout",
+      "text": "Layout matches LLVM and C",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLayout\\.\""
+    },
+    {
+      "id": "nat-agree",
+      "text": "Native runs agree with the interpreter",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\""
+    },
+    {
+      "id": "nat-str",
+      "text": "Bad str boundary traps range",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\""
+    },
+    {
+      "id": "nat-main",
+      "text": "Hosted main statuses and cleanup",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\""
+    },
+    {
+      "id": "nat-scope",
+      "text": "Buffer and String reported as unsupported",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Unsupported|Build)\\.\""
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Native preset and nex_llvm links",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\"",
+      "after": [],
+      "covers": [
+        "nat-build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "cmake/NexLlvm.cmake",
+        "compiler/llvm/CMakeLists.txt",
+        "compiler/llvm/native.hpp",
+        "compiler/llvm/target.hpp",
+        "compiler/llvm/target.cpp",
+        "tests/native/CMakeLists.txt",
+        "tests/native/target_test.cpp",
+        "tests/native/wrong_llvm/CMakeLists.txt",
+        "tests/native/wrong_llvm/LLVMConfig.cmake",
+        "tests/native/wrong_llvm/LLVMConfigVersion.cmake",
+        "CMakeLists.txt",
+        "CMakePresets.json",
+        "vcpkg.json",
+        "cmake/NexQuality.cmake",
+        "tests/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t2",
+      "title": "Checked addition with a C host",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\"",
+      "after": [
+        "t1"
+      ],
+      "covers": [
+        "nat-add"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/native.hpp",
+        "compiler/llvm/CMakeLists.txt",
+        "runtime/nex_rt.hpp",
+        "tests/native/emit_add.cpp",
+        "tests/native/add_host.c",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t7",
+      "title": "Type layout in nex_ir",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^IrLayout\\.\"",
+      "after": [],
+      "covers": [
+        "nat-layout"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir/layout.hpp",
+        "compiler/ir/layout.cpp",
+        "compiler/ir/CMakeLists.txt",
+        "tests/unit/ir_layout_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t3",
+      "title": "nex build driver seam",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(BuildCommand|CheckCommand)\\.|nex_usage\" && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^BuildCommand\\.\"",
+      "after": [
+        "t2",
+        "t7"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/backend.hpp",
+        "tools/nex/backend_llvm.cpp",
+        "tools/nex/backend_none.cpp",
+        "tools/nex/build.hpp",
+        "tools/nex/build.cpp",
+        "tools/nex/main.cpp",
+        "tools/nex/CMakeLists.txt",
+        "tests/unit/build_command_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t4",
+      "title": "ADR 0027 and PR 1 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0",
+      "after": [
+        "t3"
+      ],
+      "covers": [
+        "nat-build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0027-native-toolchain.md",
+        "docs/architecture.md",
+        ".claude/CLAUDE.md",
+        "docs/changes/slice-10-native-backend.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t5",
+      "title": "check_boundary IR instruction",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(Ir(Print|Verify|Eval)|Lower.*)\\.|nex_emit_ir\"",
+      "after": [],
+      "covers": [
+        "nat-str"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir/ir.hpp",
+        "compiler/ir/print.cpp",
+        "compiler/ir/verify.cpp",
+        "compiler/lower/values.cpp",
+        "tests/ir/eval.cpp",
+        "tests/unit/ir_fixture.hpp",
+        "tests/unit/ir_print_test.cpp",
+        "tests/unit/ir_verify_test.cpp",
+        "tests/unit/ir_eval_test.cpp",
+        "tests/unit/lower_scalars_test.cpp",
+        "docs/language/reference.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6",
+      "title": "Entry point and skipped tests",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^Lower.*\\.|nex_emit_ir|corpus_lint\"",
+      "after": [
+        "t5",
+        "t7"
+      ],
+      "covers": [
+        "nat-tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower/entry.cpp",
+        "compiler/lower/lower.hpp",
+        "compiler/lower/lower.cpp",
+        "compiler/lower/lowerer.hpp",
+        "compiler/lower/codes.hpp",
+        "compiler/lower/CMakeLists.txt",
+        "compiler/ir/ir.hpp",
+        "compiler/ir/verify.cpp",
+        "tests/unit/lower_entry_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "docs/contracts/diagnostic-codes.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t8",
+      "title": "ADRs and PR 2 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0",
+      "after": [
+        "t5",
+        "t6",
+        "t7"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0028-native-code.md",
+        "docs/decisions/0024-cleanup-plan.md",
+        "docs/decisions/0025-ir-form-and-interpreter.md",
+        "docs/decisions/0026-cleanup-and-division-rulings.md",
+        "docs/architecture.md",
+        "docs/backlog.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t9",
+      "title": "Codegen: scalars, control flow, checks, calls",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Codegen|Symbols)\\.|nex_native_add\"",
+      "after": [
+        "t4",
+        "t8"
+      ],
+      "covers": [
+        "nat-add",
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/function.cpp",
+        "compiler/llvm/values.cpp",
+        "compiler/llvm/traps.cpp",
+        "compiler/llvm/symbols.hpp",
+        "compiler/llvm/symbols.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/symbols_test.cpp",
+        "tests/native/codegen_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t10",
+      "title": "Differential runner",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Image|Agree)\\.\"",
+      "after": [
+        "t9"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native/image.hpp",
+        "tests/native/image.cpp",
+        "tests/native/runner.cpp",
+        "tests/native/scripted_rt.cpp",
+        "tests/native/harness.hpp",
+        "tests/native/harness.cpp",
+        "tests/native/agree_cases.hpp",
+        "tests/native/agree_test.cpp",
+        "tests/native/CMakeLists.txt",
+        "compiler/llvm/emit.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t11",
+      "title": "Aggregates, views, str, constants",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Layout|Agree)\\.\"",
+      "after": [
+        "t10"
+      ],
+      "covers": [
+        "nat-layout",
+        "nat-str"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/aggregates.cpp",
+        "compiler/llvm/constants.cpp",
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/values.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/layout_test.cpp",
+        "tests/native/layout_host.c",
+        "tests/native/agree_cases.hpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t12",
+      "title": "Drops, File and events",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\"",
+      "after": [
+        "t11"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/cleanup.cpp",
+        "compiler/llvm/builtins.cpp",
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/scripted_rt.cpp",
+        "tests/native/agree_cases.hpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t13",
+      "title": "Report unsupported constructs",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeUnsupported\\.\"",
+      "after": [
+        "t12"
+      ],
+      "covers": [
+        "nat-scope",
+        "nat-layout"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/unsupported.cpp",
+        "compiler/llvm/native.hpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/unsupported_test.cpp",
+        "tests/native/CMakeLists.txt",
+        "docs/contracts/diagnostic-codes.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t14",
+      "title": "ADR 0028 and PR 3 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0",
+      "after": [
+        "t13"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0028-native-code.md",
+        "docs/architecture.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t15",
+      "title": "Runtime library nex_rt",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeRuntime\\.|nex_native_rt\"",
+      "after": [
+        "t14"
+      ],
+      "covers": [
+        "nat-main"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "runtime/CMakeLists.txt",
+        "runtime/nex_rt.cpp",
+        "tests/native/runtime_test.cpp",
+        "tests/native/runtime_trap.cpp",
+        "tests/native/CMakeLists.txt",
+        "CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t16",
+      "title": "Extract the check pipeline",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(Check|Package)Command\\.|nex_check|nex_emit|nex_usage|nex_corpus\"",
+      "after": [
+        "t14"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/pipeline.hpp",
+        "tools/nex/pipeline.cpp",
+        "tools/nex/check.cpp",
+        "tools/nex/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t17",
+      "title": "Child process and linker",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLink\\.\"",
+      "after": [
+        "t16"
+      ],
+      "covers": [
+        "nat-cmd"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/process.hpp",
+        "tools/nex/process_windows.cpp",
+        "tools/nex/link.hpp",
+        "tools/nex/link.cpp",
+        "tools/nex/CMakeLists.txt",
+        "tests/native/link_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t18",
+      "title": "Hosted main adapter",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\"",
+      "after": [
+        "t15",
+        "t17"
+      ],
+      "covers": [
+        "nat-main"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/entry.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/main_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t19",
+      "title": "nex build command",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^(NativeBuild|BuildCommand)\\.\" && cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(BuildCommand|PackageCommand)\\.\"",
+      "after": [
+        "t18"
+      ],
+      "covers": [
+        "nat-cmd",
+        "nat-tests",
+        "nat-scope"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/build.hpp",
+        "tools/nex/build.cpp",
+        "tools/nex/backend.hpp",
+        "tools/nex/backend_llvm.cpp",
+        "tools/nex/backend_none.cpp",
+        "tools/nex/package_load.hpp",
+        "tools/nex/package_load.cpp",
+        "tests/native/build_test.cpp",
+        "tests/native/lib_host.c",
+        "tests/native/CMakeLists.txt",
+        "tests/unit/build_command_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t20",
+      "title": "ADR 0029 and PR 4 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0",
+      "after": [
+        "t19"
+      ],
+      "covers": [
+        "nat-cmd"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0029-native-runtime.md",
+        "docs/architecture.md",
+        "docs/language/reference.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t21",
+      "title": "Release mode",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^(Native(Agree|Main|Codegen)|BuildCommand)\\.\"",
+      "after": [
+        "t20"
+      ],
+      "covers": [
+        "nat-mode"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/optimize.hpp",
+        "compiler/llvm/optimize.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tools/nex/build.cpp",
+        "tests/unit/build_command_test.cpp",
+        "tests/native/agree_test.cpp",
+        "tests/native/main_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t22",
+      "title": "Emit forms",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^(NativeForms|BuildCommand)\\.\"",
+      "after": [
+        "t21"
+      ],
+      "covers": [
+        "nat-emit"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native/emit_forms_test.cpp",
+        "tests/native/CMakeLists.txt",
+        "tools/nex/build.cpp",
+        "tests/unit/build_command_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "t23",
+      "title": "Debug line tables",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Lines|Link|Agree)\\.\"",
+      "after": [
+        "t22"
+      ],
+      "covers": [
+        "nat-mode"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/lines.hpp",
+        "compiler/llvm/lines.cpp",
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/function.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tools/nex/link.hpp",
+        "tools/nex/link.cpp",
+        "tests/native/lines_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "low"
+    },
+    {
+      "id": "t24",
+      "title": "Corpus sweep",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\"",
+      "after": [
+        "t23"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native/corpus_test.cpp",
+        "tests/native/corpus_list.hpp",
+        "tests/native/agree_cases.hpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t25",
+      "title": "Docs and full gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0 && cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEX_BUILD_TESTS=OFF && cmake --build build/lib -j 4",
+      "after": [
+        "t24"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/roadmap.md",
+        "docs/backlog.md",
+        "docs/language/features.md",
+        "docs/contracts/cpp-style.md",
+        "docs/contracts/diagnostics-json.md",
+        "docs/changes/slice-10-native-backend.md",
+        ".claude/CLAUDE.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-26T19:22:13.791Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-26T19:22:13.793Z",
+      "action": "criterion",
+      "key": "nat-build"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-free"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-add"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-cmd"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-tests"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-emit"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-mode"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-layout"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-agree"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-str"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-main"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-scope"
+    },
+    {
+      "at": "2026-12-26T19:22:13.797Z",
+      "action": "task",
+      "key": "t1"
+    },
+    {
+      "at": "2026-12-26T19:22:13.797Z",
+      "action": "task",
+      "key": "t2"
+    },
+    {
+      "at": "2026-12-26T19:22:13.798Z",
+      "action": "task",
+      "key": "t7"
+    },
+    {
+      "at": "2026-12-26T19:22:13.799Z",
+      "action": "task",
+      "key": "t3"
+    },
+    {
+      "at": "2026-12-26T19:22:13.799Z",
+      "action": "task",
+      "key": "t4"
+    },
+    {
+      "at": "2026-12-26T19:22:13.801Z",
+      "action": "task",
+      "key": "t5"
+    },
+    {
+      "at": "2026-12-26T19:22:13.801Z",
+      "action": "task",
+      "key": "t6"
+    },
+    {
+      "at": "2026-12-26T19:22:13.802Z",
+      "action": "task",
+      "key": "t8"
+    },
+    {
+      "at": "2026-12-26T19:22:13.804Z",
+      "action": "task",
+      "key": "t9"
+    },
+    {
+      "at": "2026-12-26T19:22:13.805Z",
+      "action": "task",
+      "key": "t10"
+    },
+    {
+      "at": "2026-12-26T19:22:13.806Z",
+      "action": "task",
+      "key": "t11"
+    },
+    {
+      "at": "2026-12-26T19:22:13.807Z",
+      "action": "task",
+      "key": "t12"
+    },
+    {
+      "at": "2026-12-26T19:22:13.808Z",
+      "action": "task",
+      "key": "t13"
+    },
+    {
+      "at": "2026-12-26T19:22:13.809Z",
+      "action": "task",
+      "key": "t14"
+    },
+    {
+      "at": "2026-12-26T19:22:13.810Z",
+      "action": "task",
+      "key": "t15"
+    },
+    {
+      "at": "2026-12-26T19:22:13.811Z",
+      "action": "task",
+      "key": "t16"
+    },
+    {
+      "at": "2026-12-26T19:22:13.812Z",
+      "action": "task",
+      "key": "t17"
+    },
+    {
+      "at": "2026-12-26T19:22:13.813Z",
+      "action": "task",
+      "key": "t18"
+    },
+    {
+      "at": "2026-12-26T19:22:13.814Z",
+      "action": "task",
+      "key": "t19"
+    },
+    {
+      "at": "2026-12-26T19:22:13.816Z",
+      "action": "task",
+      "key": "t20"
+    },
+    {
+      "at": "2026-12-26T19:22:13.818Z",
+      "action": "task",
+      "key": "t21"
+    },
+    {
+      "at": "2026-12-26T19:22:13.820Z",
+      "action": "task",
+      "key": "t22"
+    },
+    {
+      "at": "2026-12-26T19:22:13.822Z",
+      "action": "task",
+      "key": "t23"
+    },
+    {
+      "at": "2026-12-26T19:22:13.823Z",
+      "action": "task",
+      "key": "t24"
+    },
+    {
+      "at": "2026-12-26T19:22:13.824Z",
+      "action": "task",
+      "key": "t25"
+    },
+    {
+      "at": "2026-12-26T19:31:44.810Z",
+      "action": "approve",
+      "note": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26"
+}
