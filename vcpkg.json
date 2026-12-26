@@ -14,8 +14,7 @@
       "description": "Libraries that the LLVM development package links (slice 10). Not needed by the LLVM-free checker build.",
       "dependencies": [
         "zlib",
-        "zstd",
-        "libxml2"
+        "zstd"
       ]
     }
   },
@@ -24,7 +23,6 @@
     { "name": "nlohmann-json", "version-semver": "3.12.0", "port-version": 2 },
     { "name": "json-schema-validator", "version": "2.4.0" },
     { "name": "zlib", "version": "1.3.2", "port-version": 1 },
-    { "name": "zstd", "version": "1.5.7" },
-    { "name": "libxml2", "version": "2.15.3" }
+    { "name": "zstd", "version": "1.5.7" }
   ]
 }

@@ -31,6 +31,20 @@
       "cacheVariables": { "CMAKE_CXX_COMPILER": "clang-cl", "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "clang-cl-native",
+      "displayName": "clang-cl, Release, native backend (LLVM, static CRT)",
+      "inherits": "windows-msvc-abi",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
+        "VCPKG_MANIFEST_FEATURES": "native",
+        "NEX_ENABLE_LLVM": "ON",
+        "LLVM_DIR": "$env{NEX_LLVM_DIR}"
+      }
+    },
+    {
       "name": "msvc-debug",
       "displayName": "MSVC cl, Debug",
       "inherits": "windows-msvc-abi",
@@ -68,6 +82,7 @@
   "buildPresets": [
     { "name": "clang-cl-debug", "configurePreset": "clang-cl-debug" },
     { "name": "clang-cl-release", "configurePreset": "clang-cl-release" },
+    { "name": "clang-cl-native", "configurePreset": "clang-cl-native" },
     { "name": "msvc-debug", "configurePreset": "msvc-debug" },
     { "name": "msvc-release", "configurePreset": "msvc-release" },
     { "name": "gcc-debug", "configurePreset": "gcc-debug" },
@@ -82,6 +97,7 @@
     },
     { "name": "clang-cl-debug", "inherits": "base", "configurePreset": "clang-cl-debug" },
     { "name": "clang-cl-release", "inherits": "base", "configurePreset": "clang-cl-release" },
+    { "name": "clang-cl-native", "inherits": "base", "configurePreset": "clang-cl-native" },
     { "name": "msvc-debug", "inherits": "base", "configurePreset": "msvc-debug" },
     { "name": "msvc-release", "inherits": "base", "configurePreset": "msvc-release" },
     { "name": "gcc-debug", "inherits": "base", "configurePreset": "gcc-debug" },
