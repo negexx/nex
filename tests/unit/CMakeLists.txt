@@ -30,6 +30,8 @@ nex_add_unit_test(ir_print_test ir_print_test.cpp)
 target_link_libraries(ir_print_test PRIVATE nex_ir)
 nex_add_unit_test(ir_verify_test ir_verify_test.cpp)
 target_link_libraries(ir_verify_test PRIVATE nex_ir)
+nex_add_unit_test(ir_layout_test ir_layout_test.cpp)
+target_link_libraries(ir_layout_test PRIVATE nex_ir)
 # The test interpreter (tests/ir/). A run that did not stop would run past the timeout.
 add_executable(ir_eval_test ir_eval_test.cpp)
 target_link_libraries(ir_eval_test PRIVATE nex_ir_eval nex_options GTest::gtest_main)
