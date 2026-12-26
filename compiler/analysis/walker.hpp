@@ -16,6 +16,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/constant_table.hpp"
 #include "analysis/constants.hpp"
 #include "analysis/context.hpp"
 #include "analysis/exhaustiveness.hpp"
@@ -642,6 +643,9 @@ public:
 
     // Whether the type is Copy (is_copy), for what the declarations are checked against.
     [[nodiscard]] bool copyable(TypeRef type) { return is_copy(type); }
+
+    // The values of the constants, once all are checked.
+    [[nodiscard]] ConstantTable constants() const { return evaluator_.table(); }
 
 private:
     // The bodies (walker.cpp).

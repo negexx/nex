@@ -1,6 +1,7 @@
 // What happens to each local and owned temporary of a graph, in block order: the one scan that the
 // analyses of what a value holds share. The scan also finds what may not be moved or held where it
-// stands (places.hpp): such a move is a use and moves nothing. Internal to nex_analysis.
+// stands (places.hpp): such a move is a use and moves nothing. Internal to nex_analysis and to
+// nex_lower, whose drop flags follow the same events.
 #pragma once
 
 #include "analysis/flow/graph.hpp"

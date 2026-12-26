@@ -255,6 +255,7 @@ struct Move {
 
 enum class UnaryOp : std::uint8_t { neg, logical_not };
 
+// neg, on a signed integer, traps overflow by itself where the operand is the minimum of its type.
 struct Unary {
     UnaryOp op{};
     SlotId dst{};
@@ -263,6 +264,9 @@ struct Unary {
 
 enum class BinaryOp : std::uint8_t { add, sub, mul, div, rem };
 
+// On two integers of the type of dst. It traps by itself, with no check instruction before it: add,
+// sub and mul trap overflow where the type does not hold the result; div and rem trap zero_divisor
+// where rhs is zero; and div traps overflow for a signed minimum by -1, of which rem gives 0.
 struct Binary {
     BinaryOp op{};
     SlotId dst{};
@@ -316,7 +320,7 @@ struct Compare {
     SlotId rhs{};
 };
 
-// To the type of dst, which holds every value of the source's type.
+// To the type of dst, which holds every value of the source's type, so it never traps.
 struct Convert {
     SlotId dst{};
     SlotId operand{};
@@ -346,6 +350,9 @@ struct Len {
     Place source;
 };
 
+// The checks of a subscript, of a range and of an assert are instructions of their own: a step to
+// an element and a Subview do not trap, and need the check before them.
+//
 // Traps index unless index < length.
 struct CheckIndex {
     SlotId index{};
@@ -392,7 +399,9 @@ struct Call {
 };
 
 // A receiver is the first argument. buffer_* take a reference to the Buffer and file_close takes
-// the File itself. get takes a view. expect_error takes the Result and the expected error.
+// the File itself. get takes a view. expect_error takes a reference to the Result and one to the
+// expected error: it reads both, and takes and cleans up neither. buffer_push_reserved traps
+// no_capacity by itself.
 enum class Builtin : std::uint8_t {
     file_open,
     file_close,
@@ -446,9 +455,11 @@ struct Drop {
     Place place;
 };
 
-// The failure of a test, which takes the error value.
+// The failure of a test by an error that is passed on, which takes the error value. What it reports
+// of the error is found here, before that is cleaned up, but the failure is recorded only when the
+// function returns, after its drops; a trap on the way leaves it out.
 struct FailTest {
-    SlotId error{};
+    std::optional<SlotId> error = std::nullopt;  // none for an error of void
 };
 
 using InstructionData = std::variant<Const, Copy, Move, Unary, Binary, Compare, Convert, Ref, View,
@@ -507,7 +518,9 @@ struct Function {
     Span span{};
 };
 
-// Each list is in module and then source order.
+// Structs, enums and functions are in module and then source order, with the built-in enums, such
+// as an Option, after those of the package and in the order in which they were found. Constants and
+// globals are in the order of their first use.
 // NOLINTNEXTLINE(bugprone-exception-escape): it holds a TypeTable, which has a std::map
 struct Module {
     TypeTable types;

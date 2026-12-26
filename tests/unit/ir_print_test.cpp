@@ -129,6 +129,22 @@ TEST(IrPrint, ASharedConstantIsWrittenOnce) {
     EXPECT_LT(text.size(), 2000U);
 }
 
+TEST(IrPrint, ASharedTextIsWrittenOnce) {
+    Builder b;
+    const TypeId str = b.type(TypeKind::str);
+    const ConstantId word = b.constant({.value = std::string{"word"}});
+    const ConstantId alone = b.constant({.value = std::string{"alone"}});
+    const ConstantId both =
+        b.constant({.value = ArrayConstant{{{.value = word}, {.value = word}}}});
+    b.global("m.alone", str, alone);
+    b.global("m.both", b.array(str, 2), both);
+    b.global("m.word", str, word);
+    EXPECT_EQ(print(b.module()), "const #0 = \"word\"\n"
+                                 "global @m.alone: str = \"alone\"\n"
+                                 "global @m.both: [str; 2] = [#0, #0]\n"
+                                 "global @m.word: str = #0\n");
+}
+
 // The IDs of types and of constants follow the order in which they were made.
 TEST(IrPrint, TheOrderOfMakingDoesNotShow) {
     const auto module_of = [](bool wide_first) {
@@ -151,6 +167,19 @@ TEST(IrPrint, TheOrderOfMakingDoesNotShow) {
                                 "b0:\n"
                                 "  return\n");
     EXPECT_EQ(module_of(true), module_of(false));
+}
+
+// The end of a test that fails with an error of void has no operand.
+TEST(IrPrint, AFailTestWithoutAnError) {
+    Builder b;
+    const FunctionId f = b.function("m.f", b.type(TypeKind::void_type));
+    const BlockId only = b.block(f);
+    b.emit(f, only, FailTest{});
+    b.end(f, only, Return{});
+    EXPECT_EQ(print(b.module()), "fn m.f() -> void\n"
+                                 "b0:\n"
+                                 "  fail_test\n"
+                                 "  return\n");
 }
 
 TEST(IrPrint, TheRemainingTypesAndWords) {

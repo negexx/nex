@@ -6,6 +6,9 @@
 // whole graph, so some of its families are quadratic by design, with a small constant. Each of them
 // is checked at a size and at twice that size, and the second time is held to a multiple of the
 // first.
+#include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
+#include "analysis/ownership/cleanup.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
@@ -663,6 +666,194 @@ TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
     }
     text += "    }\n    consume(p)\n}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
+}
+
+// ----- The cleanup plan -----
+
+// Before each program of its families, after the lines of kHelpers.
+constexpr std::string_view kMade{"enum Fault { bad }\n"
+                                 "enum Side { left, right }\n"
+                                 "fn fresh() -> Buffer<u8> => fresh()\n"
+                                 "fn open() -> Buffer<u8> throws(Fault) { return fresh() }\n"
+                                 "enum Lost { lost(Buffer<u8>) }\n"
+                                 "fn risky() -> Buffer<u8> throws(Lost) { return fresh() }\n"
+                                 "fn pass(take x: Buffer<u8>) -> Buffer<u8> => x\n"
+                                 "fn pick(x: Buffer<u8>, take y: Buffer<u8>) -> Buffer<u8> => y\n"};
+
+// The shortest of a few runs that plan every graph of the program, which must have as many flags
+// as it says.
+[[nodiscard]] double seconds_to_plan(const Program& program, std::size_t flags) {
+    const Typed typed = type_check(
+        {{.path = "main", .text = std::format("{}{}{}", kHelpers, kMade, program.text())}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              std::vector<Reported>{});
+    if (!typed.analysis.diagnostics.empty()) {
+        return 0;
+    }
+    const nex::analysis::flow::GraphSet set = nex::analysis::flow::build_graphs(
+        typed.checked.map, typed.checked.package, typed.checked.resolution, typed.analysis);
+    double shortest = std::numeric_limits<double>::max();
+    for (int run = 0; run < kRuns; ++run) {
+        const auto before = std::chrono::steady_clock::now();
+        ownership::CleanupTypes types{typed.checked.resolution, typed.analysis};
+        std::size_t found = 0;
+        for (const nex::analysis::flow::Graph& graph : set.graphs) {
+            found += ownership::plan_cleanup(graph, types).flagged().size();
+        }
+        const std::chrono::duration<double> taken = std::chrono::steady_clock::now() - before;
+        shortest = std::min(shortest, taken.count());
+        EXPECT_EQ(found, flags);
+    }
+    return shortest;
+}
+
+// The flags of a program of a family: so many for each unit of its size, and so many more.
+struct Flags {
+    std::size_t each{};
+    std::size_t more{};
+};
+
+// Plans a family at the size and at twice the size.
+void expect_plan_growth(const std::function<Program(std::size_t)>& family, std::size_t size,
+                        Flags flags, double most) {
+    const double once = seconds_to_plan(family(size), (size * flags.each) + flags.more);
+    const double twice = seconds_to_plan(family(2 * size), (2 * size * flags.each) + flags.more);
+    const double ratio = twice / std::max(once, kShortest);
+    testing::Test::RecordProperty("plan_seconds", std::format("{:.3f} {:.3f}", once, twice));
+    std::println("plan: {:.3f} s at {}, {:.3f} s at {}, ratio {:.2f}", once, size, twice, 2 * size,
+                 ratio);
+    EXPECT_LE(ratio, most);
+}
+
+// Each level joins what the level inside it gives, so the storage of all the joined values begins
+// in the order opposite to the one they are made in: the first scope end is of the first one made,
+// and all the others come before it. The size is the depth, up to the most that the parser takes.
+constexpr std::size_t kJoinDepth = (nex::kMaxDepth - 8) / 2;
+constexpr std::size_t kNests = 200;
+
+[[nodiscard]] Program nested_joins(std::size_t depth) {
+    std::string joined = "fresh()";
+    for (std::size_t at = 0; at < depth; ++at) {
+        joined = std::format("open() catch pick(fresh(), {})", joined);
+    }
+    Program program;
+    program.add("fn g() {{\n");
+    for (std::size_t at = 0; at < kNests; ++at) {
+        program.add("    peek({})\n", joined);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+// For each level: the result of open, which is moved on one way only, and what fresh makes for
+// pick on the other.
+TEST(OwnershipScaling, PlanOfJoinsNestedToTheDepthLimit) {
+    expect_plan_growth(nested_joins, kJoinDepth / 2, {.each = 2 * kNests}, kLinear);
+}
+
+// One statement with a joined value for each argument, held past the ways that make all the others:
+// quadratic by design, as parameters are below.
+[[nodiscard]] Program many_joined_arguments(std::size_t arguments) {
+    Program program;
+    program.add("fn eat(");
+    for (std::size_t at = 0; at < arguments; ++at) {
+        program.add("{}p{}: Buffer<u8>", at == 0 ? "" : ", ", at);
+    }
+    program.add(") {{ }}\nfn g() {{\n    eat(");
+    for (std::size_t at = 0; at < arguments; ++at) {
+        program.add("{}open() catch fresh()", at == 0 ? "" : ", ");
+    }
+    program.add(")\n}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, PlanOfManyJoinedArguments) {
+    expect_plan_growth(many_joined_arguments, 4'000, {.each = 1}, kQuadratic);
+}
+
+// Many exits from inside a statement that makes many values after them, whose storage begins
+// before. None of the exits may look at each of those, though no binding ends in between.
+[[nodiscard]] Program many_exits_before_many_temporaries(std::size_t count) {
+    Program program;
+    program.add("fn eat(");
+    for (std::size_t at = 0; at <= count; ++at) {
+        program.add("{}p{}: Buffer<u8>", at == 0 ? "" : ", ", at);
+    }
+    program.add(") -> Buffer<u8> => fresh()\n"
+                "fn g(side: Side) throws(Fault) {{\n    peek(match side {{\n"
+                "        .left => eat(open() catch {{\n");
+    for (std::size_t at = 0; at < count; ++at) {
+        program.add("            peek(open()?)\n");
+    }
+    program.add("            return\n        }}");
+    for (std::size_t at = 0; at < count; ++at) {
+        program.add(", fresh()");
+    }
+    program.add("),\n        .right => fresh(),\n    }})\n}}\n");
+    return program;
+}
+
+// What eat is lent, the joined value and one for each fresh, is made in one arm only.
+TEST(OwnershipScaling, PlanOfManyExitsBeforeManyTemporaries) {
+    expect_plan_growth(many_exits_before_many_temporaries, 10'000, {.each = 1, .more = 1}, kLinear);
+}
+
+// Every arm has a binding and an exit, and what all the arms make begins in one block. Each binding
+// is dropped after what its own arm has made, and may not look at what the others make.
+[[nodiscard]] Program many_arms_with_bindings_and_exits(std::size_t arms) {
+    Program program;
+    program.add("enum K {{ c0");
+    for (std::size_t at = 1; at < arms; ++at) {
+        program.add(", c{}", at);
+    }
+    program.add(" }}\nfn g(k: K) throws(Fault) {{\n    peek(match k {{\n");
+    for (std::size_t at = 0; at < arms; ++at) {
+        program.add("        .c{} => risky() catch |e| pass(open()?),\n", at);
+    }
+    program.add("    }})\n}}\n");
+    return program;
+}
+
+// Every value is moved on, or dropped on the one way that still holds it.
+TEST(OwnershipScaling, PlanOfManyArmsWithBindingsAndExits) {
+    expect_plan_growth(many_arms_with_bindings_and_exits, 8'000, {}, kLinear);
+}
+
+// Every parameter may be held to the end, past the branches of all the others, so each batch of
+// them walks the blocks of all: quadratic by design, as the loan checker is.
+[[nodiscard]] Program many_parameters_moved_on_branches(std::size_t parameters) {
+    Program program;
+    program.add("fn g(flag: bool");
+    add_parameters(program, parameters, "take ");
+    program.add(") {{\n");
+    for (std::size_t at = 0; at < parameters; ++at) {
+        program.add("    if flag {{\n        consume(p{})\n    }}\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, PlanOfManyParametersMovedOnBranches) {
+    expect_plan_growth(many_parameters_moved_on_branches, 4'000, {.each = 1}, kQuadratic);
+}
+
+// Each struct holds the one before, so that a walk that recursed would leave the stack.
+[[nodiscard]] Program chain_of_structs(std::size_t structs) {
+    Program program;
+    program.add("struct S0 {{ item: Buffer<u8> }}\n");
+    for (std::size_t at = 1; at <= structs; ++at) {
+        program.add("struct S{} {{ n: u8, item: S{} }}\n", at, at - 1);
+    }
+    program.add(
+        "fn g(flag: bool, take last: S{0}) {{\n    if flag {{\n        h(last)\n    }}\n}}\n"
+        "fn h(take last: S{0}) {{ }}\n",
+        structs);
+    return program;
+}
+
+TEST(OwnershipScaling, PlanOfAChainOfStructs) {
+    constexpr std::size_t kStructs = 50'000;
+    std::println("plan: {} s", seconds_to_plan(chain_of_structs(kStructs), 1));
 }
 
 }  // namespace

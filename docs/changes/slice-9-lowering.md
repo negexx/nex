@@ -87,3 +87,7 @@ ADRs to write: the cleanup plan and flags; the IR form and interpreter contract;
 ## Open questions
 
 None.
+
+## Results
+
+Built on branch `claude/slice-9-lowering`, not merged. The [plan](../plans/slice-9-lowering.md) records what changed while building. The decisions are in ADRs [0024](../decisions/0024-cleanup-plan.md) (cleanup plan and flags), [0025](../decisions/0025-ir-form-and-interpreter.md) (IR, traps, NX1001 and the interpreter) and [0026](../decisions/0026-cleanup-and-division-rulings.md) (decisions 4 to 6), all proposed. The reference has the new cleanup rules and the trap of a signed minimum divided by `-1`. No native code is generated and nothing was measured.

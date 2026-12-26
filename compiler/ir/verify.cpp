@@ -731,9 +731,12 @@ private:
                 return of[0] == of[1] &&
                        (is_integer(kind(of[0])) || kind(of[0]) == TypeKind::boolean);
             case expect_error: {
-                const Enum* result = two_cases(of[0]);
+                if (kind(of[0]) != TypeKind::reference || kind(of[1]) != TypeKind::reference) {
+                    return false;
+                }
+                const Enum* result = two_cases(data(of[0]).element);
                 return result != nullptr &&
-                       result->cases[kResultErr].payloads == std::vector{of[1]};
+                       result->cases[kResultErr].payloads == std::vector{data(of[1]).element};
             }
         }
         std::unreachable();
@@ -808,7 +811,8 @@ private:
 
     void check(const FailTest& failure) {
         require(function_->test, "fail_test", "this is not a test");
-        require(slot("fail_test", failure.error).has_value(), "fail_test", "no such slot");
+        require(!failure.error || slot("fail_test", *failure.error).has_value(), "fail_test",
+                "no such slot");
     }
 
     void require_block(std::string_view word, BlockId target) {

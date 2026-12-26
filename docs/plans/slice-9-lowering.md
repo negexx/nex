@@ -1,6 +1,6 @@
 # Plan: slice-9-lowering
 
-Every path is under `C:\Users\dagda\Downloads\Nex\nex\`. I only read the code. I ran no build or test, so test names and expected results are predictions from reading.
+Every path is relative to the repository root. I only read the code. I ran no build or test, so test names and expected results are predictions from reading.
 
 ## Open questions
 None block the work. Two points for the owner to confirm. The plan proceeds on these choices, and both are cheap to change.
@@ -77,7 +77,7 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 - Interface, in `nex::ir::eval`:
   - `Script{std::set<std::uint32_t> failing_opens, failing_closes, failing_allocations}` (0-based call counts)
   - `Limits{std::uint64_t steps = 1'000'000; std::uint32_t depth = 1'000}`
-  - `Outcome{std::variant<Value, Trap, Fault, LimitReached> end; std::vector<Event> events; std::uint32_t failed_expectations}`
+  - `Outcome{std::variant<Value, Trap, Fault, LimitReached> end; std::vector<Event> events; std::vector<Failure> failures}` (a count until the final review; `Failure{Span site; std::vector<Value> values}`)
   - `Trap{TrapKind, Span}`
   - `Event{EventKind opened|closed|cleaned|allocated|called, std::uint32_t resource, std::string name}`; `called` records entry to a user function
   - `Outcome run(const Module&, FunctionId, std::vector<Value> arguments, const Script&, const Limits& = {})`
@@ -112,6 +112,7 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 - Reuse: `ExactInteger::parse`, `literals.hpp`; no string decoder found after searching escape, unescape, decode
 - Exclusive resources: build directory; `compiler/analysis/CMakeLists.txt`; `tests/unit/CMakeLists.txt`
 - Blocked by: none
+- Changed while building: `Analysis::constants` is filled only with `analysis::Options{.keep_constants = true}`, so plain `nex check` pays nothing. Steps 6 and 10 (and the lowering fixture) set it, and lowering treats a constant with no table entry as a compiler fault. Struct field defaults are not exported.
 - Rating: hard, medium failure cost
 - Check: BUILD, then TEST(`^(ConstantTable|AnalysisConstants|AnalysisClosure|Flow)`). Includes the `i64` minimum literal and a shared spread chain that stays small
 
@@ -121,10 +122,13 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 - **Bindings** drop in `EndScope` order.
 - **Statement items** drop in descending creation order. The key of a temporary is its ID. The key of a join or scrutinee is the largest ID among its `Init` values, ranked just after that temporary.
 - At `EndScope(i)`, first plan every not-yet-dropped item of the same run (up to the next binding or parameter) with a larger key, in descending order, then `i`.
+- Changed while building: a run holds only items whose storage begins in the same block. Items that begin in different blocks are already in creation order, and without this condition many exits inside one statement cost quadratic work.
+- Changed after review: the key of a binding is that of its `Init` value. On an exit chain only, `EndScope` of a `match` or `catch` binding first plans the temporaries of its statement that were made after it, in descending order, and then the binding. So `touch(risky() catch |e| pick(two(), open()?))` with a failing `open` drops the result of `two` before `e`. On the normal path the binding still ends with its arm, before those temporaries.
+- Changed while building: `CleanupTypes` takes no `names::Package`, as the resolution and the analysis have all it reads.
 - Files: Create `compiler/analysis/ownership/cleanup.hpp`, `compiler/analysis/ownership/cleanup.cpp`, `tests/unit/ownership_cleanup_test.cpp`; Modify `compiler/analysis/CMakeLists.txt`, `tests/unit/CMakeLists.txt`, `tests/unit/ownership_scaling_test.cpp`
 - Interface, in `nex::analysis::ownership`:
   - `enum class Held { held, empty, maybe }`; `struct PlannedDrop{flow::Item item; Held held;}` (empty ones are left out)
-  - `class CleanupTypes` with constructor `(const names::Package&, const names::Resolution&, const Analysis&)` and `bool needs(TypeRef)`
+  - `class CleanupTypes` with constructor `(const names::Resolution&, const Analysis&)` and `bool needs(TypeRef)`
   - `class CleanupPlan` with `std::span<const PlannedDrop> before(Point) const`, `Held old_value(Point) const` (whole-value stores, after the right side is consumed), `std::span<const flow::Item> flagged() const`
   - `CleanupPlan plan_cleanup(const flow::Graph&, CleanupTypes&)`
 - Reuse: `ValueEvents`, `walk.hpp` (`Point`, `edges_of`), `flow::reachable`, `Rows`; `Draft` and `lowered` in `flow_fixture.hpp`
@@ -155,6 +159,8 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 **7. Aggregates, `Option`, `Result`, `?`, `catch`, `match`, field defaults, methods, test blocks, return destinations.**
 - `return` of a call or aggregate written there builds in `$ret`, or in its `ok` payload followed by `set_case`: this applies when `Init $ret` consumes the temporary that the instruction just before it defines. A named local is relocated by `move`.
 - Struct constants take omitted fields from the field's default function.
+- Changed after review: only the part of a constant that is read is made (up to the first index), so reading a field that the literal gives runs no default. `ConstantStruct::given` is in written order, and the defaults run in the order of the reference.
+- Changed while building: a constant part that takes a default is made where it is used and is not static data, so a view of it is `NX1001`. So is a constant whose omitted default leads back to a use of that constant.
 - Files: Create `compiler/lower/aggregates.cpp`, `tests/unit/lower_aggregates_test.cpp`; Modify `compiler/lower/lowerer.hpp`, `compiler/lower/lower.cpp`, `compiler/lower/types.cpp`, `compiler/lower/scope.cpp`, `compiler/lower/values.cpp`, `compiler/lower/CMakeLists.txt`, `tests/unit/CMakeLists.txt`
 - Interface: `Lowerer::aggregate`, `Lowerer::case_test`, `Lowerer::init`, `Lowerer::return_destination`, each taking the graph instruction or terminator and its `Point` and returning `void`, except `return_destination`, which returns `std::optional<ir::Place>`
 - Reuse: `Analysis::payloads`, `Queries::member_of`; the decoder source in `tests/conformance/pass/payload_decoder.nex`
@@ -169,6 +175,7 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 - Stores: a whole-value store uses `old_value`. Field and element stores always drop the old value. The new value is always complete before the drop.
 - `File.open` and `close` become `call_builtin`. `close` consumes on failure too and records `closed`, never `cleaned`.
 - Files: Create `compiler/lower/cleanup.cpp`, `compiler/lower/builtins.cpp`, `tests/unit/lower_cleanup_test.cpp`; Modify `compiler/lower/lowerer.hpp`, `compiler/lower/lower.cpp`, `compiler/lower/scope.cpp`, `compiler/lower/values.cpp`, `compiler/lower/CMakeLists.txt`, `tests/unit/CMakeLists.txt`
+- Changed while building: a constant of a type with cleanup, such as `const empty: Option<File> = .none`, is `NX1001`, because each use would need a value of its own to clean up and the IR copies none.
 - Interface: `Lowerer::emit_drops(Point)`, `Lowerer::store(const flow::Store&, Point)`, `Lowerer::set_flag(flow::Item, bool)`, `Lowerer::builtin(const flow::CallInstr&, Point)`, all `void`
 - Reuse: `plan_cleanup`, `CleanupTypes`; the step 2 fakes
 - Exclusive resources: build directory; `compiler/lower/`; `tests/unit/CMakeLists.txt`
@@ -177,6 +184,7 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 - Check: BUILD, then TEST(`^(Lower|IrEval|OwnershipCleanup)`). Covers IR-ORDER, IR-MOVED, IR-TEMP, IR-STORE, IR-ERROR, IR-RESULT cleanup, and IR-PARTS for struct, array and enum. Expected event orders are written by hand from the reference
 
 **9. `Buffer`, `get`, `expect`.** Lower `clear`, `try_push`, `try_reserve`, `push_reserved`, `get`, `expect.equal`, `expect.error`.
+- Changed while building: `expect.error` on a `Result` whose error type is `void` is NX1001 (the IR has no value to refer to). The step also touched `lowerer.hpp`, `cleanup.cpp` and `lower_cleanup_test.cpp` (declarations and step 8 review follow-ups); the fakes needed no change.
 - A failed `try_push` cleans its value once.
 - `clear` and a Buffer drop clean elements last to first.
 - `push_reserved` without capacity traps `no_capacity`.
@@ -208,7 +216,7 @@ Tests come first in each step. Register new test files in `tests/unit/CMakeLists
 - Rating: medium, high failure cost
 - Check: BUILD, then TEST(`^LowerCorpus\.`), then `ctest --preset clang-cl-release -j 6 -R nex_corpus`
 
-**12. ADRs, reference, docs, full gate.** Add minimum / -1 to the trap table, decisions 4 and 5 to "Cleanup order", and the payload order for enums. The ADRs stay `proposed` until the owner accepts them.
+**12. ADRs, reference, docs, full gate.** In "Cleanup order", say that on an early exit temporaries and `match` or `catch` bindings of the statement drop in reverse creation order (a temporary made before an arm's binding drops after it). Add minimum / -1 to the trap table, decisions 4 and 5 to "Cleanup order", and the payload order for enums. The ADRs stay `proposed` until the owner accepts them.
 - Files: Create `docs/decisions/0024-cleanup-plan.md`, `docs/decisions/0025-ir-form-and-interpreter.md`, `docs/decisions/0026-cleanup-and-division-rulings.md`; Modify `docs/language/reference.md`, `docs/language/features.md`, `docs/architecture.md`, `docs/roadmap.md`, `docs/backlog.md`, `docs/contracts/cpp-style.md`, `docs/changes/slice-9-lowering.md`. If `.claude/CLAUDE.md` needs a line on `--emit=ir`, propose it to the owner
 - Interface: none
 - Reuse: `docs/decisions/0001-template.md`
@@ -257,8 +265,10 @@ Add each as a test in the owning step.
 
 ## ADRs
 - **0024:** the cleanup plan, flags and shared scanner.
-- **0025:** IR form, trap kinds, `NX1001`, the interpreter contract.
+- **0025:** IR form, trap kinds, `NX1001`, the interpreter contract. From the step 2 review: the interpreter judges "held" by value, not by type, so a drop missing only where the active case owns nothing (`.err` of `Result<File, E>`) is not reported. Step 8 tests therefore need an owning value on each path that must drop. `expect_error` takes two references: lowering emits a `ref` for each argument and drops them by the cleanup plan.
 - **0026:** owner's decisions 4, 5 and 6, plus the assumption on multi-payload cases, marked as an assumption.
+
+Open for the owner before slice 10: the reference says `str` slices start and end on character boundaries, but its trap table has no row for it and lowering only checks the range.
 
 ## Missing evidence
 - `sizeof(flow::Instruction) <= 64` should still hold after `Static` gains an `ExprId`. The static assert in `graph.hpp` will tell.

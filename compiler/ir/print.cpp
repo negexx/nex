@@ -300,8 +300,8 @@ private:
         return out;
     }
 
-    // The constants that have parts and are used more than once, in the order in which a walk over
-    // the globals leaves them, so that each comes after those that it uses.
+    // The texts, and the constants that have parts, that are used more than once, in the order in
+    // which a walk over the globals leaves them, so that each comes after those that it uses.
     [[nodiscard]] std::vector<Typed> shared_constants() const {
         std::map<ConstantId, std::uint32_t> uses;
         std::vector<Typed> left_order;
@@ -327,7 +327,8 @@ private:
                 continue;
             }
             const Cut made = cut(visit.of);
-            if (made.parts.empty()) {
+            const Constant& constant = module_->constants[visit.of.constant.index];
+            if (made.parts.empty() && !std::holds_alternative<std::string>(constant.value)) {
                 continue;
             }
             stack.push_back({.of = visit.of, .leaving = true});
@@ -529,7 +530,8 @@ private:
     }
 
     [[nodiscard]] static std::string text_of(const FailTest& fail) {
-        return std::format("fail_test {}", slot_name(fail.error));
+        return fail.error ? std::format("fail_test {}", slot_name(*fail.error))
+                          : std::string{"fail_test"};
     }
 
     [[nodiscard]] std::string terminator_text(const Terminator& end) const {

@@ -1,5 +1,5 @@
 // The strongly connected components of a graph: the cycles of declarations and of constants.
-// Internal to nex_analysis.
+// Internal to nex_analysis and nex_lower.
 #pragma once
 
 #include <cstdint>

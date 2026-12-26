@@ -1,0 +1,22 @@
+import std.fs.{File, IoError}
+
+const limits: [u8; 2] = [3, 9]
+
+fn limit_at(i: usize) -> u8 {
+    return limits[i]
+}
+
+fn named(take file: File) -> File {
+    return file
+}
+
+fn direct(take file: File) -> File throws(IoError) {
+    return named(file)
+}
+
+fn maybe_close(flag: bool, name: str) throws(IoError) {
+    let file = File.open(name)?
+    if flag {
+        file.close()?
+    }
+}

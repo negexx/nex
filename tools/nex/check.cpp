@@ -7,6 +7,8 @@
 #include "frontend/detail/syntax_ids.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/parser.hpp"
+#include "ir/ir.hpp"
+#include "lower/lower.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/render.hpp"
@@ -51,7 +53,8 @@ constexpr int kUsageStatus = 2;
 
 // The last line of every usage error.
 constexpr std::string_view kUsageLine{
-    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances] <path>\n"};
+    "usage: nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances|ir] "
+    "<path>\n"};
 
 // The options. The two that take a value are written up to it.
 constexpr std::string_view kJsonOption{"--json"};
@@ -64,6 +67,7 @@ enum class Emit : std::uint8_t {
     deps,
     cfg,
     instances,
+    ir,
 };
 
 // The arguments of one check: the path, whether the JSON document is wanted, the most diagnostics
@@ -102,6 +106,9 @@ static_assert(count_of("42") == 42U && !count_of("4x") && !count_of(""));
     }
     if (text == "instances") {
         return Emit::instances;
+    }
+    if (text == "ir") {
+        return Emit::ir;
     }
     return std::nullopt;
 }
@@ -273,6 +280,21 @@ struct ParsedPackage {
     return printed(std::move(*text));
 }
 
+// The typed IR of what is lowered. Each function that is not lowered yet is an error, and the IR of
+// the others is printed beside the errors.
+[[nodiscard]] CheckRun emit_ir(const SourceMap& map, const names::Package& package,
+                               const names::Resolution& resolution,
+                               const analysis::Analysis& analysis, std::size_t max_errors) {
+    const std::expected<lower::Lowered, std::string> lowered =
+        lower::lower(map, package, resolution, analysis, {.max_diagnostics = max_errors});
+    if (!lowered) {
+        return internal_error(lowered.error());
+    }
+    CheckRun run = finish(map, lowered->diagnostics, false);
+    run.out = ir::print(lowered->module);
+    return run;
+}
+
 // The declared interface, where each signature says the origin that was checked, written or not.
 [[nodiscard]] CheckRun emit_interface(const SourceMap& map, const names::Package& package,
                                       const names::Resolution& resolution,
@@ -301,7 +323,7 @@ struct ParsedPackage {
 // The printed form that --emit asks for, of a package with no error.
 [[nodiscard]] CheckRun emit_form(Emit form, const SourceMap& map, const names::Package& package,
                                  const names::Resolution& resolution,
-                                 const analysis::Analysis& analysis) {
+                                 const analysis::Analysis& analysis, std::size_t max_errors) {
     switch (form) {
         case Emit::interface:
             return emit_interface(map, package, resolution, analysis);
@@ -311,6 +333,8 @@ struct ParsedPackage {
             return emit_graphs(map, package, resolution, analysis);
         case Emit::instances:
             return printed(analysis::render_instances(analysis, resolution));
+        case Emit::ir:
+            return emit_ir(map, package, resolution, analysis, max_errors);
     }
     std::unreachable();
 }
@@ -328,6 +352,7 @@ struct ParsedPackage {
     }
     analysis::Options options;
     options.max_diagnostics = max_errors;
+    options.keep_constants = request.emit == Emit::ir;
     const analysis::Analysis analysis = analysis::analyze(loaded.map, package, resolution, options);
     if (has_error(analysis.diagnostics)) {
         return finish(loaded.map, analysis.diagnostics, request.json);
@@ -341,7 +366,7 @@ struct ParsedPackage {
         return finish(loaded.map, *owned, request.json);
     }
     if (request.emit) {
-        return emit_form(*request.emit, loaded.map, package, resolution, analysis);
+        return emit_form(*request.emit, loaded.map, package, resolution, analysis, max_errors);
     }
     return finish(loaded.map, analysis.diagnostics, request.json);
 }

@@ -1344,9 +1344,10 @@ fn store_match(edit files: Buffer<File>, take file: File) {
 - A binding that holds a value with cleanup (a `Buffer`, a `String`, a `File` or a type that contains one) is cleaned up when its scope ends, in the reverse of the order in which the bindings were initialized. A function's `take` parameters were initialized before its locals, so they are cleaned up last, in reverse parameter order.
 - On `return`, `throw` and a failing `?`, every such binding initialized so far in every enclosing scope is cleaned up, innermost scope first and in reverse initialization order, before the function returns. A binding not yet initialized is not cleaned up.
 - A moved value is not cleaned up at its old place. A value moved on only some paths is cleaned up only on the paths where it is still held. **Draft.** `?`, `catch` and `_ =` move a bare operand binding, so the `r` of `r?` is not cleaned up at its old place either.
-- **Draft.** A temporary owner (see [temporary owners](#temporary-owners)) is cleaned up at the end of the statement that creates it, in the reverse of the order in which the temporaries were created. If `return`, `throw` or a failing `?` leaves the statement early, the temporaries created so far are cleaned up before the bindings.
+- **Draft.** A temporary owner (see [temporary owners](#temporary-owners)) is cleaned up at the end of the statement that creates it, in the reverse of the order in which the temporaries were created. If `return`, `throw` or a failing `?` leaves the statement early, the temporaries of the statement and the bindings of its `match` arms and `catch` blocks are cleaned up in the reverse of the order in which they were created, before the bindings outside the statement. So a temporary created before an arm's binding is cleaned up after that binding.
 - Arguments and field initializers are evaluated left to right. If a later one fails, the earlier results are cleaned up before the error propagates. A struct or array under construction cleans up only the parts already built.
-- **Draft.** Assigning to a `var` that still holds a value evaluates the new value, cleans up the old value and then stores the new one.
+- **Draft.** Assigning to a `var` that still holds a value evaluates the new value, cleans up the old value and then stores the new one. The `var` keeps the place in the cleanup order that its first initialization gave it.
+- **Draft.** The parts of one value are cleaned up in reverse: the fields of a struct in reverse declaration order, and the elements of an array or a `Buffer` from the last to the first, a `Buffer` after its elements. An enum cleans up the payloads of the case that it holds, from the last to the first.
 - A fatal trap carries no promise of cleanup.
 
 ```nex
@@ -2509,7 +2510,7 @@ match take slot {
 | `i64` | `i8`, `i16`, `i32`, `u8`, `u16`, `u32` |
 | `isize` | `i8`, `i16`, `i32`, `u8`, `u16` |
 
-Ordinary `+`, `-`, `*` and unary `-` trap on overflow in every build mode. `/` and `%` trap on a zero divisor. See [traps](#traps-and-runtime-failure).
+Ordinary `+`, `-`, `*` and unary `-` trap on overflow in every build mode. `/` and `%` trap on a zero divisor. The minimum of a signed type divided by `-1` traps with `/`, and `%` of the same two values is `0`. See [traps](#traps-and-runtime-failure).
 
 ```nex
 fn widen(input: View<u8>) -> usize {
@@ -3067,6 +3068,7 @@ unsafe fn first(p: Ptr<u8>) -> u8 {
 |---|---|
 | Ordinary `+`, `-`, `*` or unary `-` overflows at run time | Trap, in every build mode |
 | `/` or `%` with a zero divisor | Trap |
+| The minimum of a signed type divided by `-1` with `/` | Trap. `%` of the same two values is `0` |
 | A dynamic index past the length, or a range with `a > b` or `b > len` | Trap |
 | `assert(condition)` with a false condition | Trap |
 | `push_reserved` with no spare capacity, a violated precondition | Trap |

@@ -10,6 +10,7 @@ add_library(nex_analysis STATIC
     components.cpp
     conditions.cpp
     conformance.cpp
+    constant_table.cpp
     constants.cpp
     constraints.cpp
     context.cpp
@@ -35,6 +36,7 @@ add_library(nex_analysis STATIC
     literals.cpp
     needs.cpp
     operators.cpp
+    ownership/cleanup.cpp
     ownership/events.cpp
     ownership/holders.cpp
     ownership/loans.cpp

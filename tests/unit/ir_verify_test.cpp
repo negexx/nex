@@ -377,6 +377,31 @@ TEST(IrVerify, BuiltinCalls) {
           [](Tiny& t) { return CallBuiltin{.arguments = {t.byte, t.wide}}; });
 }
 
+// It reads the Result and the error, so it takes a reference to each.
+TEST(IrVerify, AnExpectedErrorTakesReferences) {
+    enum class Pass : std::uint8_t { by_reference, by_value };
+    const auto problems = [](Pass result, Pass wanted, bool same_error) {
+        Tiny t;
+        const TypeId error = t.b.enumeration("E", {{.name = "e", .payloads = {}}});
+        const TypeId done =
+            t.b.enumeration("Result<void, E>",
+                            {{.name = "ok", .payloads = {}}, {.name = "err", .payloads = {error}}});
+        const auto argument = [&t](TypeId type, Pass pass) {
+            return t.b.slot(t.f, pass == Pass::by_reference ? t.b.reference(type) : type);
+        };
+        const SlotId actual = argument(done, result);
+        const SlotId expected = argument(same_error ? error : t.u8_type, wanted);
+        emit(t, CallBuiltin{.builtin = Builtin::expect_error, .arguments = {actual, expected}});
+        return check(t).size();
+    };
+    using enum Pass;
+    EXPECT_EQ(problems(by_reference, by_reference, true), 0U);
+    EXPECT_EQ(problems(by_value, by_value, true), 1U);
+    EXPECT_EQ(problems(by_value, by_reference, true), 1U);
+    EXPECT_EQ(problems(by_reference, by_value, true), 1U);
+    EXPECT_EQ(problems(by_reference, by_reference, false), 1U);
+}
+
 // Each built-in as it is meant to be called.
 TEST(IrVerify, BuiltinCallsThatFit) {
     Tiny t;
@@ -392,7 +417,8 @@ TEST(IrVerify, BuiltinCallsThatFit) {
     const SlotId path = t.b.slot(t.f, str);
     const SlotId open_result = t.b.slot(t.f, opened);
     const SlotId done_result = t.b.slot(t.f, done);
-    const SlotId expected = t.b.slot(t.f, error);
+    const SlotId actual = t.b.slot(t.f, t.b.reference(done));
+    const SlotId expected = t.b.slot(t.f, t.b.reference(error));
     const SlotId borrowed = t.b.slot(t.f, t.b.reference(t.b.buffer(t.u8_type)));
     const SlotId count = t.b.slot(t.f, size);
     const auto call = [&t](Builtin builtin, std::optional<SlotId> dst,
@@ -409,7 +435,7 @@ TEST(IrVerify, BuiltinCallsThatFit) {
     call(Builtin::buffer_push_reserved, std::nullopt, {borrowed, t.byte});
     call(Builtin::get, t.option, {t.window, count});
     call(Builtin::expect_equal, std::nullopt, {t.byte, t.byte});
-    call(Builtin::expect_error, std::nullopt, {done_result, expected});
+    call(Builtin::expect_error, std::nullopt, {actual, expected});
 
     const std::vector<Problem> found = check(t);
     EXPECT_TRUE(found.empty()) << all(found);

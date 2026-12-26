@@ -533,9 +533,14 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
         if (origin && origin->self) {
             instruction.origin = 0;
         }
-        instruction.arguments.push_back({.value = needed(pop_temp(), from.base.value_or(callee)),
-                                         .mode = argument_mode(receiver_of(modes))});
-        instruction.receiver = true;
+        const std::optional<TempId> receiver = pop_temp();
+        // One of void gives no operand either, and the method has no use for it.
+        if (receiver || !from.base ||
+            analysis_.get().types.get(info(*from.base).type).kind != TypeKind::void_type) {
+            instruction.arguments.push_back({.value = needed(receiver, from.base.value_or(callee)),
+                                             .mode = argument_mode(receiver_of(modes))});
+            instruction.receiver = true;
+        }
     }
     for (std::size_t index = 0; index < taken.size(); ++index) {
         if (const std::optional<TempId> argument = taken[index]) {

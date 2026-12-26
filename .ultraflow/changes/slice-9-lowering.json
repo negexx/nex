@@ -77,12 +77,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "high",
-      "startedAt": "2026-12-24T22:53:01.674Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b9f29f04-a9a3-4f05-aed9-8d67fc5fe012",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2: build and format-check pass, IrEval 79/79, Ir(Print|Verify) 41/41, reviewer ae9f58d1: pass on re-review"
     },
     {
       "id": "s3",
@@ -137,11 +140,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "534bc276-8d24-4685-84bb-5b63a8813f92",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2 and s4: build and format-check pass, step tests 254/254, corpus 162/162, reviewer a3ad749f: pass"
     },
     {
       "id": "s5",
@@ -165,11 +172,15 @@
         "tests/unit/ownership_scaling_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "extreme",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "993ee8d0-062c-4da7-89b8-9ac32e1d4dc4",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4, s5: build, format-check, tidy on new files pass, step tests pass, reviewer a0742433: pass on re-review"
     },
     {
       "id": "s6",
@@ -200,11 +211,15 @@
         "docs/contracts/diagnostic-codes.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "d80c5388-6050-49c7-bafe-56562e4c6c65",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4-s6: build, format-check, tidy on new files pass, LowerScalars 37/37, affected 417/417, reviewer a94fe18a: pass"
     },
     {
       "id": "s7",
@@ -230,11 +245,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "7ef508e7-eb9d-43fc-a360-4e3375a5e058",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4-s7: build, format-check, tidy on changed files pass, 1446 affected tests pass, reviewer a7525dc0: pass on re-review"
     },
     {
       "id": "s8",
@@ -261,11 +280,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "extreme",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2fc88037-7455-4790-a947-7dced5b466cb",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4-s8: build, format-check, tidy on changed files pass, 785 affected tests pass, reviewer a47a4301: pass"
     },
     {
       "id": "s9",
@@ -289,11 +312,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3e86abce-5b5e-4494-802e-2ac9ec18c1b0",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4-s9: build, format-check pass, 806 affected tests pass, reviewer a6b99bf4: pass"
     },
     {
       "id": "s10",
@@ -317,11 +344,15 @@
         "docs/contracts/diagnostics-json.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "cd787d0e-aa6e-4608-af37-8606ba42ceab",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4-s11: build, format-check pass, 816 affected tests pass, reviewer a53eb764: pass"
     },
     {
       "id": "s11",
@@ -340,11 +371,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "a92dc598-67b4-4485-8e21-ce6646ff9bb7",
+      "evidence": "HEAD 1d12a88 plus uncommitted s2, s4-s11: build, format-check pass, 816 affected tests pass, reviewer a53eb764: pass"
     },
     {
       "id": "s12",
@@ -373,11 +408,12 @@
         ".claude/CLAUDE.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-26T13:22:11.749Z"
     },
     {
       "id": "s13",
@@ -533,6 +569,159 @@
       "at": "2026-12-24T22:53:01.675Z",
       "action": "start",
       "key": "s2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-25T23:57:45.443Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-25T23:57:45.642Z",
+      "action": "done",
+      "key": "s2",
+      "note": "HEAD 1d12a88 plus uncommitted s2: build and format-check pass, IrEval 79/79, Ir(Print|Verify) 41/41, reviewer ae9f58d1: pass on re-review"
+    },
+    {
+      "at": "2026-12-25T23:57:45.936Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T00:26:25.134Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T00:26:25.339Z",
+      "action": "done",
+      "key": "s4",
+      "note": "HEAD 1d12a88 plus uncommitted s2 and s4: build and format-check pass, step tests 254/254, corpus 162/162, reviewer a3ad749f: pass"
+    },
+    {
+      "at": "2026-12-26T00:26:25.627Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T10:29:38.178Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T10:29:38.385Z",
+      "action": "done",
+      "key": "s5",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4, s5: build, format-check, tidy on new files pass, step tests pass, reviewer a0742433: pass on re-review"
+    },
+    {
+      "at": "2026-12-26T10:29:38.689Z",
+      "action": "start",
+      "key": "s6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T10:58:21.509Z",
+      "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T10:58:21.686Z",
+      "action": "done",
+      "key": "s6",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4-s6: build, format-check, tidy on new files pass, LowerScalars 37/37, affected 417/417, reviewer a94fe18a: pass"
+    },
+    {
+      "at": "2026-12-26T10:58:21.961Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T11:59:26.312Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T11:59:26.502Z",
+      "action": "done",
+      "key": "s7",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4-s7: build, format-check, tidy on changed files pass, 1446 affected tests pass, reviewer a7525dc0: pass on re-review"
+    },
+    {
+      "at": "2026-12-26T11:59:26.777Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T12:41:10.467Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T12:41:10.660Z",
+      "action": "done",
+      "key": "s8",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4-s8: build, format-check, tidy on changed files pass, 785 affected tests pass, reviewer a47a4301: pass"
+    },
+    {
+      "at": "2026-12-26T12:41:10.962Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T13:01:42.898Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T13:01:43.090Z",
+      "action": "done",
+      "key": "s9",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4-s9: build, format-check pass, 806 affected tests pass, reviewer a6b99bf4: pass"
+    },
+    {
+      "at": "2026-12-26T13:01:43.387Z",
+      "action": "start",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-26T13:01:43.655Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T13:22:04.604Z",
+      "key": "s10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T13:22:04.796Z",
+      "action": "done",
+      "key": "s10",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4-s11: build, format-check pass, 816 affected tests pass, reviewer a53eb764: pass"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T13:22:11.253Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T13:22:11.432Z",
+      "action": "done",
+      "key": "s11",
+      "note": "HEAD 1d12a88 plus uncommitted s2, s4-s11: build, format-check pass, 816 affected tests pass, reviewer a53eb764: pass"
+    },
+    {
+      "at": "2026-12-26T13:22:11.750Z",
+      "action": "start",
+      "key": "s12"
     }
   ],
   "challengeRequired": true,

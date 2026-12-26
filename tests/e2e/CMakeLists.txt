@@ -207,6 +207,16 @@ add_test(NAME nex_emit_cfg_sample COMMAND ${CMAKE_COMMAND}
     "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/nex_emit_cfg_sample"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_nex_emit.cmake")
 
+# The typed IR of a file (slice 9), checked by hand against "Cleanup order" of the reference: a
+# value that an exit may find moved is dropped behind a flag, ? leaves early, and a call written in
+# a return builds in the result.
+add_test(NAME nex_emit_ir_sample COMMAND ${CMAKE_COMMAND}
+    "-DNEX=$<TARGET_FILE:nex>"
+    "-DNEX_ARGS=check|--emit=ir|${nex_e2e_fixtures}/emit/ir_sample.nex"
+    "-DEXPECT_FILE=${nex_e2e_fixtures}/emit/ir_sample.ir.txt"
+    "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/nex_emit_ir_sample"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_nex_emit.cmake")
+
 # A null path with a range breaks the location rule, so the schema must reject it.
 add_test(NAME nex_json_validate_rejects_null_path_with_range COMMAND
     $<TARGET_FILE:nex_json_validate> --expect-invalid "${nex_e2e_schema}"

@@ -1,0 +1,40 @@
+// Lowers the bodies of a package to the typed Nex IR (slice 9). nex check does it for --emit=ir
+// only.
+#pragma once
+
+#include "analysis/analysis.hpp"
+#include "frontend/diagnostic_list.hpp"
+#include "ir/ir.hpp"
+#include "names/package.hpp"
+#include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
+#include "support/source_map.hpp"
+
+#include <cstddef>
+#include <expected>
+#include <string>
+#include <vector>
+
+namespace nex::lower {
+
+struct Options {
+    std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
+};
+
+// NOLINTNEXTLINE(bugprone-exception-escape): an ir::Module holds a std::map
+struct Lowered {
+    // Every function whose signature has an IR type, those that are not lowered without a body.
+    ir::Module module;
+    // One kNotLowered for each function with a construct that is not lowered yet, at the first one
+    // in the source, and a note where the limit left some out.
+    std::vector<Diagnostic> diagnostics;
+};
+
+// The package must have passed the ownership check, and the analysis must be one that was made
+// with Options::keep_constants. The error is a fault of the compiler, and no fault of the program:
+// a value that the analysis lacks, or IR that does not verify.
+[[nodiscard]] std::expected<Lowered, std::string>
+lower(const SourceMap& map, const names::Package& package, const names::Resolution& resolution,
+      const analysis::Analysis& analysis, const Options& options = {});
+
+}  // namespace nex::lower

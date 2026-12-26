@@ -38,7 +38,6 @@ namespace {
 using flow::BlockId;
 using flow::Graph;
 using flow::Instruction;
-using flow::LocalId;
 using flow::LocalKind;
 using flow::TempId;
 
