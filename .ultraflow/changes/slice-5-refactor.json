@@ -1,0 +1,533 @@
+{
+  "schema": 1,
+  "id": "slice-5-refactor",
+  "title": "Slice 5 refactor: type checking",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "same-output",
+      "text": "Same bytes as the baseline",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py compare"
+    },
+    {
+      "id": "gate",
+      "text": "Release build, tests and format-check",
+      "check": "ctest --preset clang-cl-release -j 2"
+    },
+    {
+      "id": "faster",
+      "text": "Goals measured by contract M",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py measure"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s0",
+      "title": "Freeze baseline, build harness, find causes",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py selfcheck",
+      "after": [],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s1",
+      "title": "Tests first",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s0"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/analysis_types_test.cpp",
+        "tests/unit/analysis_alloc_test.cpp",
+        "tests/unit/analysis_handling_test.cpp",
+        "tests/unit/analysis_declarations_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s2",
+      "title": "The interner",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/types.cpp",
+        "tests/unit/analysis_alloc_test.cpp",
+        "docs/contracts/cpp-style.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s3",
+      "title": "Written types and declarations",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/context.hpp",
+        "compiler/analysis/context.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s4",
+      "title": "Paths and names",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/expressions.cpp",
+        "compiler/analysis/calls.cpp",
+        "compiler/analysis/statements.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s5",
+      "title": "Sources of expressions",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s4"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/sources.cpp",
+        "compiler/analysis/walker.hpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s6",
+      "title": "Result handling",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s5"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/handling.hpp",
+        "compiler/analysis/handling.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s7",
+      "title": "Bindings and signatures",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s3",
+        "s6"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/binding_table.hpp",
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/context.cpp",
+        "compiler/analysis/declarations.hpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/statements.cpp",
+        "compiler/analysis/patterns.cpp",
+        "compiler/analysis/results.cpp",
+        "compiler/analysis/handling.cpp",
+        "docs/decisions/0031-type-checking-tables.md",
+        "tests/unit/binding_table_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "tests/unit/analysis_dump.hpp",
+        "tests/unit/analysis_fixture.hpp",
+        "tests/unit/analysis_constraints_test.cpp",
+        "tests/unit/analysis_declarations_test.cpp",
+        "tests/unit/analysis_expressions_test.cpp",
+        "tests/unit/analysis_generics_test.cpp",
+        "tests/unit/analysis_match_test.cpp",
+        "tests/unit/analysis_operators_test.cpp",
+        "tests/unit/analysis_results_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "s8",
+      "title": "State of each expression",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/sources.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "high"
+    },
+    {
+      "id": "s9",
+      "title": "Facts on views",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/view_headers.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s10",
+      "title": "Work items, the hook and node kinds",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s2",
+        "s3",
+        "s7",
+        "s8",
+        "s9"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/work.hpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/context.hpp",
+        "compiler/analysis/context.cpp",
+        "compiler/analysis/analyze.cpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/conformance.cpp",
+        "compiler/analysis/constraints.cpp",
+        "docs/decisions/0030-type-checker-structure.md",
+        "docs/contracts/cpp-style.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "s11",
+      "title": "Classes for rules that need no walk",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s10"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/block_endings.hpp",
+        "compiler/analysis/block_endings.cpp",
+        "compiler/analysis/copy_types.hpp",
+        "compiler/analysis/copy_types.cpp",
+        "compiler/analysis/member_tables.hpp",
+        "compiler/analysis/member_tables.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/results.cpp",
+        "compiler/analysis/arrays.cpp",
+        "compiler/analysis/calls.cpp",
+        "compiler/analysis/aggregates.cpp",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s12",
+      "title": "Split of the declarations",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s10"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/written_types.cpp",
+        "compiler/analysis/containment.hpp",
+        "compiler/analysis/containment.cpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/declarations.hpp",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s13",
+      "title": "Close and branch review",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s11",
+        "s12"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/contracts/cpp-style.md",
+        "docs/reviews/nex-check-performance.md",
+        "docs/decisions/0030-type-checker-structure.md",
+        "docs/decisions/0031-type-checking-tables.md",
+        "docs/plans/2026-12-26-slice-5-refactor.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-26T19:43:32.706Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-26T19:43:32.717Z",
+      "action": "criterion",
+      "key": "same-output"
+    },
+    {
+      "at": "2026-12-26T19:43:32.717Z",
+      "action": "criterion",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-26T19:43:32.717Z",
+      "action": "criterion",
+      "key": "faster"
+    },
+    {
+      "at": "2026-12-26T19:43:32.718Z",
+      "action": "task",
+      "key": "s0"
+    },
+    {
+      "at": "2026-12-26T19:43:32.721Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-26T19:43:32.722Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-26T19:43:32.722Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-26T19:43:32.723Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-26T19:43:32.724Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-26T19:43:32.725Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-26T19:43:32.726Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-26T19:43:32.727Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-26T19:43:32.728Z",
+      "action": "task",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-26T19:43:32.730Z",
+      "action": "task",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-26T19:43:32.731Z",
+      "action": "task",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-26T19:43:32.732Z",
+      "action": "task",
+      "key": "s12"
+    },
+    {
+      "at": "2026-12-26T19:43:32.733Z",
+      "action": "task",
+      "key": "s13"
+    },
+    {
+      "at": "2026-12-26T19:43:33.017Z",
+      "action": "approve",
+      "note": "Owner in chat, 2026-12-26: 'Approve plan', with the recommended answers, including a local commit for each accepted step."
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner in chat, 2026-12-26: 'Approve plan', with the recommended answers, including a local commit for each accepted step."
+}
