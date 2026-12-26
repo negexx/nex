@@ -131,6 +131,7 @@ public:
 - Interface: `[[nodiscard]] std::string symbol_of(std::string_view qualified);` gives `nex$`, `.` as `$`, any other non-identifier byte as `$$xx`; a repeated name takes a numbered suffix in module order.
 - One entry-block `alloca` per slot. No `nsw`, `nuw`, `nonnull` or `noalias`. `div` tests zero, then minimum by -1. `rem` replaces a divisor of -1 with 1. IR `unreachable` is `llvm.trap` and `unreachable`. All three forms work. C calling convention.
 - Tests: `NativeCodegen.*` reads LLVM IR for the absence of those flags, the site range of each trap, and equal bytes from two runs.
+- From the review of T2: put `llvm.trap` before `unreachable` at each trap site and test for `ud2`; turn an LLVM error diagnostic into an error of `emit`, not `exit(1)`; `static_assert` the layout of `RtSite` and that `RtTrap` matches `ir::TrapKind`; give functions `uwtable`; test that the trap declaration is `noreturn`.
 - Check: NATIVE, TN(`^Native(Codegen|Symbols)\.|nex_native_add`).
 
 **T10. Differential runner.** hard / high. After T9.
