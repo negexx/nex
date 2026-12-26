@@ -94,12 +94,15 @@
         "tests/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "high",
-      "startedAt": "2026-12-26T19:31:57.206Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6398a50a-1789-4ad3-a8c1-25fb75219499",
+      "evidence": "ed24422: declared check passed (5/5); reviewer pass, no blockers or majors"
     },
     {
       "id": "t2",
@@ -123,11 +126,12 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-26T21:39:21.711Z"
     },
     {
       "id": "t7",
@@ -147,12 +151,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-26T19:31:57.345Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2b492b75-c5ec-410c-a36b-d2b8d88764f3",
+      "evidence": "ed24422: declared check passed (12/12); reviewer pass, two minors fixed in fbd614d"
     },
     {
       "id": "t3",
@@ -234,11 +241,15 @@
         "docs/language/reference.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "e4aae526-534c-473c-9e62-1376d770b58a",
+      "evidence": "ed24422: declared check passed (285/285); reviewer pass, no findings"
     },
     {
       "id": "t6",
@@ -267,11 +278,12 @@
         "docs/contracts/diagnostic-codes.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-26T21:39:21.867Z"
     },
     {
       "id": "t8",
@@ -986,6 +998,57 @@
       "at": "2026-12-26T19:31:57.345Z",
       "action": "start",
       "key": "t7"
+    },
+    {
+      "at": "2026-12-26T20:54:55.977Z",
+      "action": "start",
+      "key": "t5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T21:37:22.135Z",
+      "key": "t1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T21:38:54.069Z",
+      "key": "t7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T21:39:13.084Z",
+      "key": "t5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T21:39:20.686Z",
+      "action": "done",
+      "key": "t1",
+      "note": "ed24422: declared check passed (5/5); reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-26T21:39:20.944Z",
+      "action": "done",
+      "key": "t7",
+      "note": "ed24422: declared check passed (12/12); reviewer pass, two minors fixed in fbd614d"
+    },
+    {
+      "at": "2026-12-26T21:39:21.200Z",
+      "action": "done",
+      "key": "t5",
+      "note": "ed24422: declared check passed (285/285); reviewer pass, no findings"
+    },
+    {
+      "at": "2026-12-26T21:39:21.712Z",
+      "action": "start",
+      "key": "t2"
+    },
+    {
+      "at": "2026-12-26T21:39:21.867Z",
+      "action": "start",
+      "key": "t6"
     }
   ],
   "challengeRequired": true,
