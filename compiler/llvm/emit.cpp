@@ -5,12 +5,20 @@
 #include "support/source_map.hpp"
 
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/IR/Argument.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/DiagnosticHandler.h>
 #include <llvm/IR/DiagnosticInfo.h>
 #include <llvm/IR/DiagnosticPrinter.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Value.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/CodeGen.h>
 #include <llvm/Support/ErrorHandling.h>
@@ -84,6 +92,69 @@ private:
     return {};
 }
 
+// ----- For the tests -----
+
+// Reports each function to nex_rt_called of runtime/nex_rt.hpp when it is entered.
+void trace_calls(const Program& program) {
+    llvm::Module& out = *program.out;
+    llvm::IRBuilder<> builder(out.getContext());
+    const llvm::FunctionCallee called = out.getOrInsertFunction(
+        "nex_rt_called", builder.getVoidTy(), builder.getPtrTy(), builder.getInt64Ty());
+    for (const auto& [function, into] :
+         std::views::zip(program.module->functions, program.functions)) {
+        llvm::BasicBlock& entry = into->getEntryBlock();
+        builder.SetInsertPoint(&entry, entry.getFirstNonPHIOrDbgOrAlloca());
+        llvm::Value* const name =
+            builder.CreateGlobalString(function.name, "name", 0, nullptr, false);
+        builder.CreateCall(called, {name, builder.getInt64(function.name.size())});
+    }
+}
+
+// Defines void symbol(void* result, void* const* arguments), which calls the function of the probe
+// with the values that the arguments point to and stores what it returns.
+[[nodiscard]] Done add_probe(const Program& program, const Probe& probe) {
+    llvm::Module& out = *program.out;
+    if (probe.function.index >= program.functions.size()) {
+        return std::unexpected("the probe " + probe.symbol + " is of no function");
+    }
+    if (out.getNamedValue(probe.symbol) != nullptr) {
+        return std::unexpected("the symbol " + probe.symbol + " of a probe is taken");
+    }
+    llvm::Function* const probed = program.functions[probe.function.index];
+    llvm::IRBuilder<> builder(out.getContext());
+    llvm::Function* const thunk = llvm::Function::Create(
+        llvm::FunctionType::get(builder.getVoidTy(), {builder.getPtrTy(), builder.getPtrTy()},
+                                false),
+        llvm::GlobalValue::ExternalLinkage, probe.symbol, out);
+    thunk->setUWTableKind(llvm::UWTableKind::Default);
+    builder.SetInsertPoint(llvm::BasicBlock::Create(out.getContext(), "entry", thunk));
+    llvm::SmallVector<llvm::Value*> arguments;
+    for (const llvm::Argument& parameter : probed->args()) {
+        llvm::Value* const from = builder.CreateLoad(
+            builder.getPtrTy(), builder.CreateConstInBoundsGEP1_64(
+                                    builder.getPtrTy(), thunk->getArg(1), parameter.getArgNo()));
+        arguments.push_back(builder.CreateLoad(parameter.getType(), from));
+    }
+    llvm::Value* const result = builder.CreateCall(probed, arguments);
+    if (!result->getType()->isVoidTy()) {
+        builder.CreateStore(result, thunk->getArg(0));
+    }
+    builder.CreateRetVoid();
+    return {};
+}
+
+[[nodiscard]] Done add_test_code(const Program& program, const Options& options) {
+    if (options.trace_calls) {
+        trace_calls(program);
+    }
+    for (const Probe& probe : options.probes) {
+        if (Done done = add_probe(program, probe); !done) {
+            return done;
+        }
+    }
+    return {};
+}
+
 [[nodiscard]] Done verify(const llvm::Module& module) {
     std::string problems;
     llvm::raw_string_ostream out(problems);
@@ -106,8 +177,8 @@ void collect_errors(llvm::LLVMContext& context, std::string& errors) {
 std::expected<std::vector<std::byte>, std::string>
 emit(const ir::Module& module, const SourceMap& sources, const Options& options) {
     install_fatal_handler();
-    if (options.entry || options.trace_calls || !options.probes.empty()) {
-        return std::unexpected("the native backend has no entry point, probes or call trace yet");
+    if (options.entry) {
+        return std::unexpected("the native backend has no entry point yet");
     }
     const auto machine = make_target_machine(options.profile);
     if (!machine) {
@@ -126,6 +197,9 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
                     .functions = {}};
     if (const Done built = build(program); !built) {
         return std::unexpected(built.error());
+    }
+    if (const Done added = add_test_code(program, options); !added) {
+        return std::unexpected(added.error());
     }
     if (const Done verified = verify(out); !verified) {
         return std::unexpected(verified.error());
