@@ -665,6 +665,14 @@ TEST(NativeCodegen, AConstantThatIsTooLargeIsRefused) {
     EXPECT_EQ(doubled(60), "error: main.big: a constant is larger than 67108864 bytes");
 }
 
+// LLVM reserves some names that start with "llvm.", and a module of Nex may be called that.
+TEST(NativeCodegen, AConstantOfAModuleCalledLlvmIsNoNameOfLlvm) {
+    const Made of = made({{.path = "llvm",
+                           .text = "const used: [u8; 2] = [1, 2]\n"
+                                   "fn f() -> View<u8> { return used }\n"}});
+    EXPECT_TRUE(has(emitted(of, options_for(Form::llvm_ir)), "@\"const$llvm.used\""));
+}
+
 TEST(NativeCodegen, AValueThatIsTooLargeIsRefused) {
     Builder b;
     const FunctionId f = b.function("main.f", b.type(TypeKind::void_type));

@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -189,7 +190,7 @@ private:
     [[nodiscard]] llvm::Type* tag_type(ir::EnumId of);
     void store_tag(llvm::Value* address, ir::EnumId of, std::uint32_t case_index);
     [[nodiscard]] Done lower(const ir::Aggregate& made);
-    [[nodiscard]] Done build_array(llvm::Value* into, const std::vector<ir::Operand>& parts);
+    [[nodiscard]] Done build_array(llvm::Value* into, std::span<const ir::Operand> parts);
     [[nodiscard]] Done lower(const ir::SetCase& set);
     [[nodiscard]] Done lower(const ir::Ref& ref);
     [[nodiscard]] Done lower(const ir::View& view);

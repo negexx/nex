@@ -78,7 +78,8 @@ private:
         }
     }
 
-    // What takes no space is left out, so the work is bounded by the bytes of the constant.
+    // What takes no space is not queued. A spread of an empty array inside a part that is
+    // expanded often is still looked at each time.
     void add(const Item& item) {
         const bool has_elements = !item.spread || lengths_[item.value.index] != 0;
         if (has_elements && program_->layouts.of(item.type).size != 0) {
@@ -208,7 +209,7 @@ Done define_globals(Program& program) {
                                                global.name, kMostConstantBytes));
         }
         program.globals.push_back(
-            add_data(program, writer.write(global), global.name, layout.align));
+            add_data(program, writer.write(global), "const$" + global.name, layout.align));
     }
     return {};
 }

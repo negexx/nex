@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -131,7 +132,7 @@ Done FunctionEmitter::lower(const ir::Aggregate& made) {
 }
 
 // Each part is an element or, spread, an array of them, whose size is that of all it holds.
-Done FunctionEmitter::build_array(llvm::Value* into, const std::vector<ir::Operand>& parts) {
+Done FunctionEmitter::build_array(llvm::Value* into, std::span<const ir::Operand> parts) {
     std::uint64_t offset = 0;
     for (const ir::Operand& part : parts) {
         const ir::TypeId type = type_of(part.value);
