@@ -234,6 +234,14 @@ TEST(AnalysisTypes, AnArrayOrAnOptionOfLiteralsIsUntyped) {
     }
     // A bare type name names no argument, so it wraps nothing.
     EXPECT_EQ(flags(types, types.intern(of_list(TypeKind::option, {}))), "");
+    // The checker closes a list as the arguments of an Option, however many they are. The first one
+    // says whether that is untyped.
+    const TypeRef byte = types.of(TypeKind::u8);
+    const TypeRef literal = types.of(TypeKind::untyped_integer);
+    const ListRef last = types.list(std::vector{byte, literal});
+    const ListRef first = types.list(std::vector{literal, byte});
+    EXPECT_EQ(flags(types, types.intern(of_list(TypeKind::option, last))), "l");
+    EXPECT_EQ(flags(types, types.intern(of_list(TypeKind::option, first))), "lu");
 }
 
 TEST(AnalysisTypes, AnArrayOfAnyLengthIsOpenToAnExpectedType) {

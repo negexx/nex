@@ -4,11 +4,12 @@
 // them (alloc_counter.cpp). What is counted is the call of analyze alone: the package is parsed and
 // resolved before it, and the Analysis that it returns is alive when the count is read.
 //
-// The limits are the counts of the baseline, 765a180. Each performance step of
+// The limits began as the counts of the baseline, 765a180. Each performance step of
 // docs/plans/2026-12-26-slice-5-refactor.md lowers the limits to its own counts, and none of them
 // may raise one.
 #include "alloc_counter.hpp"
 #include "analysis/analysis.hpp"
+#include "analysis/persistent_arrays.hpp"
 #include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -20,6 +21,7 @@
 #include <format>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,12 +136,30 @@ void expect_at_most(const std::string& source, std::uint64_t limit) {
     EXPECT_LE(first, limit);
 }
 
-TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 20000); }
+TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 18720); }
 
-TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 13975); }
+TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 13932); }
 
-TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 25167); }
+TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 24019); }
 
-TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 5595); }
+TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 5056); }
+
+// A list of one node is looked up from the stack. That the list is known leaves only what the
+// lookup itself would allocate.
+TEST(AnalysisAllocations, AKnownListOfOneNode) {
+    nex::analysis::TypeTable types;
+    const std::vector<nex::analysis::TypeRef> all(nex::analysis::kFanout,
+                                                  types.of(nex::analysis::TypeKind::u8));
+    for (const std::size_t count : {0U, 1U, 2U, 16U}) {
+        SCOPED_TRACE(count);
+        const std::span arguments = std::span{all}.first(count);
+        const nex::analysis::ListRef made = types.list(arguments);
+        const std::uint64_t before = nex_test::alloc_stats().allocations;
+        const nex::analysis::ListRef again = types.list(arguments);
+        const std::uint64_t after = nex_test::alloc_stats().allocations;
+        EXPECT_EQ(again, made);
+        EXPECT_EQ(after - before, 0U);
+    }
+}
 
 }  // namespace

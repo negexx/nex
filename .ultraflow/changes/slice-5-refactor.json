@@ -66,14 +66,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T23:28:35.982Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "82fa1d32-f180-4063-a484-1758e5703b64",
+      "evidence": "8d3a597: ctest clang-cl-release -LE slow exit 0; format of 368 files clean; interning-order change failed 4 tests; reviewer pass"
     },
     {
       "id": "s2",
@@ -96,11 +97,14 @@
         "docs/contracts/cpp-style.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T00:06:25.421Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s3",
@@ -566,6 +570,23 @@
       "action": "check",
       "at": "2026-12-27T00:05:32.764Z",
       "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T00:06:24.988Z",
+      "action": "done",
+      "key": "s1",
+      "note": "8d3a597: ctest clang-cl-release -LE slow exit 0; format of 368 files clean; interning-order change failed 4 tests; reviewer pass"
+    },
+    {
+      "at": "2026-12-27T00:06:25.422Z",
+      "action": "start",
+      "key": "s2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T00:41:02.242Z",
+      "key": "s2",
       "note": "passed (exit 0)"
     }
   ],
