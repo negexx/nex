@@ -644,11 +644,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3f2360e3-e292-4255-b71a-0fb8fe286560",
+      "evidence": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
     },
     {
       "id": "t19",
@@ -1385,6 +1389,29 @@
       "action": "done",
       "key": "t17",
       "note": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "at": "2026-12-27T18:05:52.511Z",
+      "action": "start",
+      "key": "t18"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:46:15.619Z",
+      "key": "t18",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:49:29.030Z",
+      "key": "t18",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T18:49:34.296Z",
+      "action": "done",
+      "key": "t18",
+      "note": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
     }
   ],
   "challengeRequired": true,
