@@ -239,7 +239,13 @@ TEST_F(NativeLink, AllOfALongOutputIsRead) {
     const auto ended = run_as(L"print", folder("in"));
     ASSERT_TRUE(ended.has_value()) << ended.error();
     EXPECT_EQ(ended->status, 0U);
-    EXPECT_EQ(std::ranges::count(ended->output, 'x'), std::ptrdiff_t{99} * kLines);
+    // Whole lines, as the test library prints around them.
+    std::size_t whole = 0;
+    for (std::size_t at = ended->output.find(line); at != std::string::npos;
+         at = ended->output.find(line, at + line.size())) {
+        ++whole;
+    }
+    EXPECT_EQ(whole, kLines);
 }
 
 // The first copy is ended while it runs the second. The second has the pipe of this process too, so
@@ -255,7 +261,9 @@ TEST_F(NativeLink, AProcessEndsWithTheOneThatRunsIt) {
     }
     if (role == L"run") {
         const std::jthread end{[] {
-            while (!fs::exists("started")) {
+            // Ends also where the second copy never starts, so that the test fails.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+            while (!fs::exists("started") && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{10});
             }
             TerminateProcess(GetCurrentProcess(), kEndStatus);

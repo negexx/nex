@@ -613,11 +613,12 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-27T17:21:50.549Z"
     },
     {
       "id": "t18",
@@ -1364,6 +1365,11 @@
       "action": "done",
       "key": "t16",
       "note": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
+    },
+    {
+      "at": "2026-12-27T17:21:50.550Z",
+      "action": "start",
+      "key": "t17"
     }
   ],
   "challengeRequired": true,

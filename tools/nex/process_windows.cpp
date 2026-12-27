@@ -160,10 +160,17 @@ run_process(const fs::path& program, std::span<const std::wstring> arguments,
     if (!equal_ignoring_case(program.extension().native(), L".exe")) {
         return Fault(utf8_path_text(program) + " is not an .exe");
     }
+    // Each is checked before the next call, which would replace its error.
     std::optional<std::wstring> environment = environment_without(removed_variables);
+    if (!environment) {
+        return cannot_run(program, GetLastError());
+    }
     const Handle job = make_job();
+    if (!job) {
+        return cannot_run(program, GetLastError());
+    }
     std::optional<Pipe> pipe = make_pipe();
-    if (!environment || !job || !pipe) {
+    if (!pipe) {
         return cannot_run(program, GetLastError());
     }
     std::wstring line = quote_argument(program.native());
