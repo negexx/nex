@@ -7,12 +7,12 @@ Workflow: ultraflow. Choose a mode before any change:
 
 ## Project
 
-Nex is a proposed native systems language: ahead-of-time compiled, declared access modes and implicit ownership transfers, no mandatory runtime or GC. Source of truth: `Nex.md` (design overview, Draft 0.2), a design proposal. Of the planned `nex check|build|run|test|fmt|bench` only `nex check` exists: there is no code generation and no benchmark result, so don't claim either.
+Nex is a proposed native systems language: ahead-of-time compiled, declared access modes and implicit ownership transfers, no mandatory runtime or GC. Source of truth: `Nex.md` (design overview, Draft 0.2), a design proposal. Of the planned `nex check|build|run|test|fmt|bench` only `nex check` works and `nex build` only refuses: no package compiles to native code yet and there is no benchmark result, so don't claim either.
 
 - The language must answer at a glance: who owns the data, what can change, what work a call might perform.
 - Long-term, production-grade, high-performance intent. Schedule is not a constraint, so prefer verified, pinned and reproducible foundations over shortcuts.
 - First prototype goal: a safe zero-copy record decoder, callable from C.
-- Keep the frontend independent of LLVM. Only the native backend uses LLVM's C++ API, linked with the dynamic release CRT. First target is Windows x86-64, then Linux x86-64.
+- Keep the frontend independent of LLVM. Only the native backend uses LLVM's C++ API. The pinned LLVM package uses the static release CRT, so the native build tree does too ([ADR 0027](../docs/decisions/0027-native-toolchain.md)). First target is Windows x86-64, then Linux x86-64.
 - Edits to `Nex.md` keep its labels: "Core" is a commitment, "prototype" is a hypothesis, "later" is out of scope for the first implementation.
 - Only ADRs in `docs/decisions/` with status accepted bind the project.
 
@@ -34,7 +34,7 @@ cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0
 - Use the Release presets: a Debug preset takes far longer. Ask before Debug, GCC or a run across every preset (about an hour).
 - Builds, tidy and tests use at most half the CPU, counting every session and subagent together: 6 jobs on this 12-thread machine. The presets and Ninja default to more, so always pass `-j`.
 - `ctest -R nex_corpus` runs the corpus alone. A narrower `nex_corpus_*` filter fails `nex_corpus_executed` on purpose.
-- Without vcpkg, `-DNEX_BUILD_TESTS=OFF` builds the libraries and driver only. `NEX_ENABLE_LLVM=ON` stops at configure until slice 10.
+- Without vcpkg, `-DNEX_BUILD_TESTS=OFF` builds the libraries and driver only. The native backend has its own preset, `clang-cl-native` (`NEX_ENABLE_LLVM=ON`, pinned LLVM from `NEX_LLVM_DIR` or beside `clang-cl`).
 
 ## Testing and scope
 

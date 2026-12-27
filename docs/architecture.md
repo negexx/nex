@@ -5,7 +5,8 @@
 - **Implemented (slices 2 to 8).** Slice 2: the build, the source map, diagnostics and the `nex check` driver shell. Slice 3: the lexer and the parser, so `nex check` reports lexical and syntax errors (NX0101 to NX0105); the tree, recovery and limits are described below and in [ADR 0010](decisions/0010-syntax-tree-and-recovery.md). Slice 4: `nex check` takes a file or a package directory, reads its manifest and source files (NX0001 to NX0003, NX0306), parses them, resolves their names in `nex_names` (NX0301 to NX0305) and can print the interface and the dependency graph of the package (`--emit=interface` and `--emit=deps`) ([ADR 0011](decisions/0011-names-and-modules.md), proposed). Slice 5: after a resolution with no error, `nex check` types signatures, constants and bodies in `nex_analysis`, evaluates required constants, and checks patterns and result handling (NX0401 to NX0408, NX0501 to NX0504, NX0701 to NX0703). It records the types in side tables for slice 7 ([ADR 0012](decisions/0012-type-checking.md)). Slice 6: it types generic structs, enums and impls with their arguments, checks constraints at every use, declared conformances, generic bodies against their constraints and results that pass through type parameters (NX0601 to NX0605, and the widened NX0302, NX0303, NX0401, NX0404, NX0405 and NX0501), and lists the instances that a package reaches (`--emit=instances`) ([ADR 0014](decisions/0014-generics.md)). Slice 7: `nex_analysis` builds a [control-flow graph](#control-flow-graphs) of every body, verifies it, and prints it with `--emit=cfg` ([ADR 0015](decisions/0015-control-flow-form.md)). Slice 8, first part: after a type check with no error, `nex check` builds the graphs for every check and reports moves and use after move on them (NX0203 without loans, NX0210 and NX0211; [ADR 0018](decisions/0018-move-checking.md)). Slice 8, part 2a: the view headers (NX0206 for a `ViewMut` result, NX0208) and mutable places (NX0207) are checked too ([ADR 0019](decisions/0019-loan-rulings.md)). Slice 8, part 2b: loans and view lifetimes inside one function are checked on the same graphs (NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209; [ADR 0020](decisions/0020-loan-checking.md), proposed). Slice 8, part 3a: every signature has at most one origin, inferred only from what visibly holds data or named by `from` (the rest of NX0206); returns are checked against it (NX0205), conformance compares it (NX0603) and `--emit=interface` prints it ([ADR 0023](decisions/0023-call-loans.md), proposed). Slice 8, part 3b: the result of a call holds what its origin argument holds or lends, and a call given a `ViewMut` of views may store its other arguments there, both from the signature alone, across modules too. The view cuts ([ADR 0022](decisions/0022-view-cuts.md), proposed): the header pass rejects every struct field that holds a view and every view parameter in a wrong mode, so no accepted body holds a view in a struct and the body checkers have no code for that; storage of a named constant is static data. No `impl` has a target with type arguments or an array (NX0606), so methods are found on a type's own symbol only.
 - **Implemented (slice 9, in part).** `nex check --emit=ir` lowers a package that passed the check to a typed Nex IR with explicit cleanup and traps and prints it ([ADR 0024](decisions/0024-cleanup-plan.md), [ADR 0025](decisions/0025-ir-form-and-interpreter.md), both accepted). A `str` slice bound inside a character traps `range` through `check_boundary`, and `nex_ir` gives the layout of each type for a 64-bit target ([ADR 0028](decisions/0028-native-code.md), proposed). A test interpreter runs the IR with fake `File`, `Buffer` and `String`. Only a subset is lowered: no floating point, no generic bodies or instances of the package's generic types and only the built-ins of the [slice scope](changes/slice-9-lowering.md#spec). Anything else is NX1001, a limit of this compiler.
 - **Decided, not implemented.** The [owner decisions of 23 December 2026](reviews/feature-audit.md#owner-decisions) change the language; apart from the view cuts and the inference of origins above, neither the parser nor the checker reflects them yet.
-- **Not implemented.** There is no native backend or code generation, no `nex run` and no benchmark; the interpreter is test code only. Every other stage, target and mode below describes the plan, and the [roadmap](roadmap.md) identifies which slice introduces each one.
+- **Implemented (slice 10, in part).** With `NEX_ENABLE_LLVM=ON`, `nex_llvm` turns a hand-built checked addition into verified LLVM IR, assembly or a COFF object, which tests link into a C host ([ADR 0027](decisions/0027-native-toolchain.md), proposed). Other instructions are refused. `nex build` exists and only refuses.
+- **Not implemented.** No package is compiled to native code, and there is no linking by `nex`, no `nex run` and no benchmark; the interpreter is test code only. Every other stage, target and mode below describes the plan, and the [roadmap](roadmap.md) identifies which slice introduces each one.
 
 The compiler runs on the **host**. It checks Nex source and emits code for a **target**. The first pair is a Windows x86-64 host and target, followed by Linux x86-64. The host's C++ standard library, exceptions and allocator policy are implementation details. Nex has its own ownership checker, error model, layouts and public C interface.
 
@@ -31,7 +32,7 @@ Reading is adaptive ([ADR 0016](decisions/0016-adaptive-source-loading.md)). A p
 
 ### Planned complete pipeline
 
-Of the stages after type checking, the control-flow graphs, the ownership checks inside one function (moves, mutable places, view headers, loans and view lifetimes), cleanup and lowering of a subset and the test interpreter exist. LLVM IR, objects and linking do not.
+Of the stages after type checking, the control-flow graphs, the ownership checks inside one function (moves, mutable places, view headers, loans and view lifetimes), cleanup and lowering of a subset and the test interpreter exist. LLVM IR and objects exist only for a checked addition; linking by `nex` does not.
 
 ```text
 Nex files → source snapshots → tokens → syntax trees → declarations and imports
@@ -69,7 +70,7 @@ For the [checked guarantees and explanation prototype](plans/safety-and-effects.
 
 ## CMake targets and data flow
 
-Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` (with the tests) and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_llvm` is planned and has no directory yet. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
+Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` (with the tests) and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_llvm` is in `compiler/llvm/`, built only with `NEX_ENABLE_LLVM=ON`. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
 
 | Target and location | Direct project dependencies | Input and output |
 |---|---|---|
@@ -186,40 +187,40 @@ Recorded 12 December 2026 on Windows 11 x86-64. A throwaway probe outside the re
 
 | Component | Version | Notes |
 |---|---|---|
-| LLVM development package | 23.1.7, the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc` archive. Its SHA-256 matched the digest published with the release | The standard Windows installer ships only the C API and tools, so it cannot serve `nex_llvm`. The package is a Release build with assertions, RTTI and exceptions off, static libraries and the dynamic release CRT |
+| LLVM development package | 23.1.7, the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc` archive. Its SHA-256 matched the digest published with the release | The standard Windows installer ships only the C API and tools, so it cannot serve `nex_llvm`. The package is a Release build with assertions, RTTI and exceptions off, static libraries and the static release CRT (`libcmt`) |
 | Clang, `clang-cl`, LLD, clang-tidy, clang-format | 23.1.7 | From the official installer |
-| MSVC | 19.51 (toolset 14.51), with 14.52 also present. Windows SDK 10.0.26100 | Visual Studio Build Tools 2026 18.9 with the C++ workload. The first install had no C++ tools component or `vcvarsall.bat`, which also stopped vcpkg |
+| MSVC | 19.51 (toolset 14.51), with 14.52 also present. Windows SDK 10.0.26100 | Visual Studio Build Tools 2026 18.9 with the C++ workload. On 26 December 2026 toolset 14.50.35717 also compiled and linked `nex_llvm`. The first install had no C++ tools component or `vcvarsall.bat`, which also stopped vcpkg |
 | CMake and Ninja | 4.3.3 and 1.13.2 | |
-| vcpkg | 2026-07-13 | zlib 1.3.2, zstd 1.5.7 and libxml2 2.15.3 for the `x64-windows-static-md` triplet |
+| vcpkg | 2026-07-13 | zlib 1.3.2 and zstd 1.5.7 for the `x64-windows-static-release` triplet, through the manifest feature `native` |
 | MinGW `g++` | 15.2.0 | Compiles a C++23 check using `std::expected`, `std::variant`, `std::span` and `std::pmr`. It cannot link the MSVC-built LLVM libraries, so use it only as a third compiler for the LLVM-free checker |
 
 `cl`, `clang-cl` and `g++` all compiled and ran that C++23 check.
 
 The native-backend CMake must handle these findings:
 
-- **Dependencies.** LLVM's exported targets require `ZLIB::ZLIB`, `zstd::libzstd_static`, `LibXml2::LibXml2` and `DIASDK::Diaguids`. Provide the first three from vcpkg. The vcpkg static zlib is named `zs.lib`, which CMake's `FindZLIB` does not search for, so pass `ZLIB_LIBRARY` and `ZLIB_INCLUDE_DIR`. vcpkg names its zstd target `zstd::libzstd`, so define an interface target called `zstd::libzstd_static` before `find_package(LLVM)`. Pass `DIASDK_INCLUDE_DIR` and `DIASDK_LIBRARIES` from the Build Tools `DIA SDK` folder (`diaguids.lib`).
-- **C runtime.** Set `CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreadedDLL` in every configuration that links the LLVM libraries, Debug included.
+- **Dependencies.** LLVM's exported targets link `ZLIB::ZLIB` and `zstd::libzstd_static`. vcpkg provides both, and `cmake/NexLlvm.cmake` takes them from their own packages. libxml2 is not needed by the components that Nex links, and the preset passes nothing for the DIA SDK.
+- **C runtime.** `CMAKE_MSVC_RUNTIME_LIBRARY` is `MultiThreaded` in the tree that links the LLVM libraries ([ADR 0027](decisions/0027-native-toolchain.md), proposed).
 - **RTTI and exceptions.** The package was built without them. Do not derive from LLVM polymorphic classes in `nex_llvm` with RTTI enabled.
-- **Assertions.** They are off, so misuse of the LLVM API can fail silently in this package. Slice 10 decides whether to add an assertion-enabled LLVM build for Debug.
+- **Assertions.** They are off, so misuse of the LLVM API can fail silently in this package. Slice 10 builds no assertion-enabled LLVM.
 - **Data layout.** For `x86_64-pc-windows-msvc` LLVM reports `e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128`. Test the Nex target description against it.
 
 Keep machine-specific paths out of tracked files. Express the setup as a vcpkg manifest and CMake presets.
 
 ### Native build
 
-From slice 10, use a separate build tree. Resolve [LLVM's CMake package](https://llvm.org/docs/CMake.html) with `find_package(LLVM REQUIRED CONFIG)` only when native support is on. If necessary, pass `-DLLVM_DIR=<directory-containing-LLVMConfig.cmake>` to the configure command. Check the selected release, host ABI, runtime library, debug settings and available targets before linking.
+From slice 10, the preset `clang-cl-native` has a separate build tree. [LLVM's CMake package](https://llvm.org/docs/CMake.html) is looked for only when native support is on, at exactly 23.1.7: in the directory that the environment variable `NEX_LLVM_DIR` names, or else beside the `clang-cl` on `PATH`.
 
 ```sh
-cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEX_ENABLE_LLVM=ON
-cmake --build build/native
-ctest --test-dir build/native --output-on-failure --no-tests=error
+cmake --preset clang-cl-native
+cmake --build --preset clang-cl-native
+ctest --preset clang-cl-native
 ```
 
 First emit a checked addition function, run the LLVM verifier, produce a Windows COFF object and call it from an independently compiled C program. Run a successful input and a trapping overflow in separate processes. Then test the decoder with generated C headers, including the zero-length input contract. Validate pointer identity and length inside Nex as well as the C return status. Linux adds ELF and System V calling-convention tests.
 
 ## Nex modes and cache boundaries
 
-The table is the plan. The only driver command today is `nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances|ir] <path>`, and it runs these stages of the check below it: reading, parsing, names, types and ownership inside one function. `build`, `run`, `test`, `fmt` and `bench` do not exist, and neither do the `debug`, `release` and `size` modes. Nothing is cached: every run reads and checks the whole package again.
+The table is the plan. The only driver command today is `nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances|ir] <path>`, and it runs these stages of the check below it: reading, parsing, names, types and ownership inside one function. `build` only refuses (slice 10, in progress), `run`, `test`, `fmt` and `bench` do not exist, and neither do the `debug`, `release` and `size` modes. Nothing is cached: every run reads and checks the whole package again.
 
 | Mode | Planned work | Today |
 |---|---|---|

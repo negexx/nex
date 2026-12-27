@@ -218,11 +218,12 @@
         "docs/changes/slice-10-native-backend.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-27T04:06:59.161Z"
     },
     {
       "id": "t5",
@@ -1139,6 +1140,11 @@
       "action": "done",
       "key": "t8",
       "note": "11afeb4; official check t8 exit 0 (build, format-check, ctest 3099 tests with 0 failed, tidy clean); reviewer pass on the docs, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T04:06:59.163Z",
+      "action": "start",
+      "key": "t4"
     }
   ],
   "challengeRequired": true,

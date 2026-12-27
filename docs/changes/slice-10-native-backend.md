@@ -48,7 +48,7 @@ Mode: critical. Status: spec approved by the owner on 26 December 2026; plan app
 - `expect`, `test` blocks and `fail_test` wait for `nex test`.
 - The `str` check is a new IR instruction, `check_boundary` (the `str` and one offset), placed after `check_range` so that it never reads out of bounds. It amends ADR 0025's list of checks, recorded in ADR 0028.
 
-**Toolchain.** The installed LLVM package uses the **static** release CRT (`MultiThreaded`; its libraries name `libcmt`), not the dynamic one that [architecture](../architecture.md#verified-local-toolchain) and the project instructions state. A new `clang-cl-native` preset with its own build tree would use `/MT` and the `x64-windows-static-release` triplet. The LLVM-free presets keep `/MD`. libxml2 is left out of the `native` feature, as the targets used do not need it.
+**Toolchain.** The installed LLVM package uses the **static** release CRT (`MultiThreaded`; its libraries name `libcmt`), not the dynamic one that [architecture](../architecture.md#verified-local-toolchain) and the project instructions stated until this change. The `clang-cl-native` preset, with its own build tree, uses `/MT` and the `x64-windows-static-release` triplet. The LLVM-free presets keep `/MD`. libxml2 is left out of the `native` feature, as the targets used do not need it.
 
 **Risks.**
 
@@ -100,4 +100,4 @@ None.
 
 ## Results
 
-Nothing built.
+Pull request 1 (not opened): the native preset builds and links with MSVC toolset 14.50.35717, `nex_llvm` emits a checked addition that a C host runs, and `nex build` refuses. Nothing else is compiled to native code.
