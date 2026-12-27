@@ -218,14 +218,15 @@
         "docs/changes/slice-10-native-backend.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-27T04:06:59.161Z",
-      "lastCheck": "pending",
-      "checkId": "371a00f4-a558-4cee-921c-c1b832ddab66"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "c8888477-7a24-4dc3-92cb-2a4536694cc5",
+      "evidence": "8507588; official check t4 exit 0 (both presets build and format-check, ctest 3099 and 3114 tests with 0 failed, tidy of both); reviewer pass, minor notes applied"
     },
     {
       "id": "t5",
@@ -1147,6 +1148,18 @@
       "at": "2026-12-27T04:06:59.163Z",
       "action": "start",
       "key": "t4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T08:29:54.061Z",
+      "key": "t4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T08:30:09.349Z",
+      "action": "done",
+      "key": "t4",
+      "note": "8507588; official check t4 exit 0 (both presets build and format-check, ctest 3099 and 3114 tests with 0 failed, tidy of both); reviewer pass, minor notes applied"
     }
   ],
   "challengeRequired": true,
