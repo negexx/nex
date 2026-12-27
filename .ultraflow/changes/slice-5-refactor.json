@@ -411,14 +411,15 @@
         "compiler/analysis/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "medium",
-      "startedAt": "2026-12-27T15:19:12.544Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "14b49226-81b7-4d53-86ee-7cb5798c974d",
+      "evidence": "commit d34ec27; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bcf4372 mixed +0.31%, functions -0.03%, types -0.04%, modules +0.51%, within the 2% rule; tidy and msvc objects clean; reviewer pass, 2 stale comments fixed"
     },
     {
       "id": "s12",
@@ -442,11 +443,14 @@
         "compiler/analysis/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-27T16:49:26.506Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s13",
@@ -806,6 +810,35 @@
       "action": "check",
       "at": "2026-12-27T16:49:20.282Z",
       "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T16:49:25.815Z",
+      "action": "done",
+      "key": "s11",
+      "note": "commit d34ec27; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bcf4372 mixed +0.31%, functions -0.03%, types -0.04%, modules +0.51%, within the 2% rule; tidy and msvc objects clean; reviewer pass, 2 stale comments fixed"
+    },
+    {
+      "at": "2026-12-27T16:49:26.509Z",
+      "action": "start",
+      "key": "s12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:47:09.432Z",
+      "key": "s12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:50:23.983Z",
+      "key": "s12",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:51:37.581Z",
+      "key": "s12",
       "note": "passed (exit 0)"
     }
   ],

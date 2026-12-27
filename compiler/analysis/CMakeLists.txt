@@ -14,6 +14,7 @@ add_library(nex_analysis STATIC
     constant_table.cpp
     constants.cpp
     constraints.cpp
+    containment.cpp
     context.cpp
     copy_types.cpp
     declarations.cpp
@@ -60,6 +61,7 @@ add_library(nex_analysis STATIC
     types.cpp
     units.cpp
     view_headers.cpp
-    walker.cpp)
+    walker.cpp
+    written_types.cpp)
 target_include_directories(nex_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_analysis PUBLIC nex_names nex_frontend nex_support nex_options)
