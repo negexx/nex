@@ -462,11 +462,15 @@
         "tests/native/agree_cases.hpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "111a28be-6f85-4196-b3bf-1486dce49402",
+      "evidence": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
     },
     {
       "id": "t13",
@@ -1247,6 +1251,29 @@
       "action": "done",
       "key": "t11",
       "note": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T12:39:23.054Z",
+      "action": "start",
+      "key": "t12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:18:31.561Z",
+      "key": "t12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:20:38.683Z",
+      "key": "t12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T13:20:43.109Z",
+      "action": "done",
+      "key": "t12",
+      "note": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
     }
   ],
   "challengeRequired": true,
