@@ -220,7 +220,7 @@ First emit a checked addition function, run the LLVM verifier, produce a Windows
 
 ## Nex modes and cache boundaries
 
-The table is the plan. The only driver command today is `nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances|ir] <path>`, and it runs these stages of the check below it: reading, parsing, names, types and ownership inside one function. `build` only refuses (slice 10, in progress), `run`, `test`, `fmt` and `bench` do not exist, and neither do the `debug`, `release` and `size` modes. Nothing is cached: every run reads and checks the whole package again.
+The table is the plan. The driver commands today are `nex build [-o <path>] <path>`, with a `nex` built with `NEX_ENABLE_LLVM=ON`, and `nex check [--json] [--max-errors=<n>] [--emit=interface|deps|cfg|instances|ir] <path>`, and it runs these stages of the check below it: reading, parsing, names, types and ownership inside one function. Without LLVM `build` only refuses. `run`, `test`, `fmt` and `bench` do not exist, and neither do the `release` and `size` modes; `build` has no `debug` information yet. Nothing is cached: every run reads and checks the whole package again.
 
 | Mode | Planned work | Today |
 |---|---|---|
