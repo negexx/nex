@@ -32,7 +32,7 @@ Reading is adaptive ([ADR 0016](decisions/0016-adaptive-source-loading.md)). A p
 
 ### Planned complete pipeline
 
-Of the stages after type checking, the control-flow graphs, the ownership checks inside one function (moves, mutable places, view headers, loans and view lifetimes), cleanup and lowering of a subset and the test interpreter exist. LLVM IR and objects exist for the lowered subset without `Buffer` and `String`; linking by `nex` does not.
+Of the stages after type checking, the control-flow graphs, the ownership checks inside one function (moves, mutable places, view headers, loans and view lifetimes), cleanup and lowering of a subset and the test interpreter exist. LLVM IR and objects exist for the lowered subset without `Buffer`, `String` and the test built-ins; linking by `nex` does not.
 
 ```text
 Nex files → source snapshots → tokens → syntax trees → declarations and imports

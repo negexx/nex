@@ -45,14 +45,14 @@ Lowering emits two, for the lower and then the upper bound, just before each `Su
 ### Traps and cleanup
 
 - A failed check calls `nex_rt_trap(kind, site)` in a cold block; the site is the source path and range. `llvm.trap` and `unreachable` follow. A trap runs no cleanup.
-- Each type that owns something, other than `File`, has one internal function that cleans it up: fields, payloads and elements from the last to the first, and of an enum those of its active case ([ADR 0026](0026-cleanup-and-division-rulings.md)). A `File` is dropped or closed through the runtime; a failed close still consumes it.
+- Each struct, enum and array type that owns a `File` and is dropped has one internal function that cleans it up: fields, payloads and elements from the last to the first, and of an enum those of its active case ([ADR 0026](0026-cleanup-and-division-rulings.md)). A `File` is dropped or closed through the runtime; a failed close still consumes it.
 
 ### What is not supported
 
-`nex::native::unsupported` reports, as NX1002 and once for each function, what `emit` would refuse in a lowered module: `Buffer`, `String`, a built-in that waits for a later slice, a value over 2^31-1 bytes, a constant over 64 MiB and, only here, more than 512 MiB of slots in one function. It does not expand a constant to measure it.
+`nex::native::unsupported` reports, as NX1002 and once for each function, what `emit` cannot build from a lowered module: `Buffer`, `String`, the test built-ins and a failing test, a value over 2^31-1 bytes and a constant over 64 MiB. It is stricter than `emit` in two ways: it also reports such a type where only a reference or a view leads to it, and a function with more than 512 MiB of slots. It does not expand a constant to measure it.
 
 ## Consequences
 
-Layout has one source that tests can read without LLVM. It is compared with values written by hand, with LLVM's data layout and with a C compiler (`tests/native/layout_test.cpp`). The layout is internal to the compiler and is not a stable ABI. Tests run native code against the slice 9 interpreter; the optimizer does not run yet, so agreement in the release profile says nothing about optimized code. A frame larger than the stack is a crash and not a Nex trap.
+Layout has one source that tests can read without LLVM. It is compared with values written by hand, with LLVM's data layout and with a C compiler (`tests/native/layout_test.cpp`). The layout is internal to the compiler and is not a stable ABI. Tests run native code against the slice 9 interpreter; no LLVM IR optimization pass runs yet (the release profile raises only the code generator's level), so agreement says nothing about optimized IR. A frame larger than the stack is a crash and not a Nex trap.
 
 Each bound of a `str` slice costs one more check in the IR. No cost has been measured.
