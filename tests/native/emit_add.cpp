@@ -2,7 +2,6 @@
 //
 //   emit_add object <file>        writes the object file
 //   emit_add assembly | llvm-ir   prints that form
-//   emit_add subtraction          tries an operator that is not lowered yet
 //   emit_add fatal                meets a fatal error inside LLVM
 #include "ir/ir.hpp"
 #include "ir_fixture.hpp"
@@ -34,8 +33,8 @@ constexpr std::string_view kSum = "a + b";
 
 using Emitted = std::expected<std::vector<std::byte>, std::string>;
 
-// fn demo.add(a: i32, b: i32) -> i32, with the operator in place of the addition.
-[[nodiscard]] Emitted emit_binary(ir::BinaryOp op, Form form) {
+// fn demo.add(a: i32, b: i32) -> i32.
+[[nodiscard]] Emitted emit_checked_add(Form form) {
     SourceMap sources;
     const auto file = sources.add("C:/work/demo/add.nex", std::string(kSource));
     if (!file) {
@@ -50,7 +49,7 @@ using Emitted = std::expected<std::vector<std::byte>, std::string>;
     b.get(add).parameters = {lhs, rhs};
     b.get(add).result = result;
     const ir::BlockId body = b.block(add);
-    b.emit(add, body, ir::Binary{.op = op, .dst = result, .lhs = lhs, .rhs = rhs});
+    b.emit(add, body, ir::Binary{.op = ir::BinaryOp::add, .dst = result, .lhs = lhs, .rhs = rhs});
     b.end(add, body, ir::Return{});
     const auto begin = static_cast<std::uint32_t>(kSource.find(kSum));
     b.get(add).blocks[body.index].instructions.back().span = {
@@ -73,15 +72,12 @@ using Emitted = std::expected<std::vector<std::byte>, std::string>;
 
 [[nodiscard]] Emitted emit_mode(std::string_view mode) {
     if (mode == "assembly") {
-        return emit_binary(ir::BinaryOp::add, Form::assembly);
+        return emit_checked_add(Form::assembly);
     }
     if (mode == "llvm-ir") {
-        return emit_binary(ir::BinaryOp::add, Form::llvm_ir);
+        return emit_checked_add(Form::llvm_ir);
     }
-    if (mode == "subtraction") {
-        return emit_binary(ir::BinaryOp::sub, Form::object);
-    }
-    return emit_binary(ir::BinaryOp::add, Form::object);
+    return emit_checked_add(Form::object);
 }
 
 [[nodiscard]] int run(std::span<char* const> arguments) {

@@ -225,6 +225,7 @@ struct LinkJob { std::filesystem::path object, runtime, output; bool executable{
 - Create: `compiler/llvm/{optimize.hpp,optimize.cpp}`. Modify: `compiler/llvm/{emit.cpp,CMakeLists.txt}`, `tools/nex/build.cpp`, `tests/unit/build_command_test.cpp`, `tests/native/{agree_test.cpp,main_test.cpp}`
 - O0 or O2 pipeline, verified before and after. Every agreement and `main` case runs in both.
 - Check: NATIVE, TN(`^(Native(Agree|Main|Codegen)|BuildCommand)\.`). NAT-MODE.
+- From the review of T9: after O2, LLVM is expected to delete the `llvm.trap` that follows the `noreturn` call to `nex_rt_trap`, so the release half of the `ud2` test would fail. Decide between the runtime's `noreturn` contract and `TargetOptions::TrapUnreachable`.
 
 **T22. Emit forms.** easy / low. After T21.
 - Create: `tests/native/emit_forms_test.cpp`. Modify: `tools/nex/build.cpp`, `tests/unit/build_command_test.cpp`, `tests/native/CMakeLists.txt`
