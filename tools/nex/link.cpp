@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -30,6 +31,8 @@ using Fault = std::unexpected<std::string>;
 
 constexpr std::string_view kLinkerName{"lld-link.exe"};
 constexpr std::wstring_view kLinkerVariable{L"NEX_LINKER"};
+// What lld-link reads besides its arguments and LIB. Options from there could change the output.
+constexpr std::array<std::wstring_view, 3> kOptionVariables{L"LINK", L"_LINK_", L"LLD_REPRODUCE"};
 
 [[nodiscard]] bool is_file(const fs::path& path) {
     std::error_code ignored;
@@ -87,8 +90,9 @@ private:
 }
 
 // In UTF-16 with a byte order mark, which LLVM reads as such. So a path goes there as Windows has
-// it, whatever the code page is.
-[[nodiscard]] bool write_response(const fs::path& path, std::span<const std::wstring> options) {
+// it, whatever the code page is. The error is the reason that the C library gives.
+[[nodiscard]] std::expected<void, std::error_code>
+write_response(const fs::path& path, std::span<const std::wstring> options) {
     std::wstring text{L'\uFEFF'};
     for (const std::wstring& option : options) {
         text += quote_argument(option);
@@ -97,10 +101,18 @@ private:
     std::string bytes(text.size() * sizeof(wchar_t), '\0');
     std::ranges::copy(std::as_bytes(std::span{text}),
                       std::as_writable_bytes(std::span{bytes}).begin());
+    errno = 0;
     std::ofstream file(path, std::ios::binary);
     file << bytes;
+    file.flush();
+    if (const int code = errno; file.fail() && code != 0) {
+        return std::unexpected(std::error_code{code, std::generic_category()});
+    }
     file.close();
-    return !file.fail();
+    if (file.fail()) {
+        return std::unexpected(std::make_error_code(std::errc::io_error));
+    }
+    return {};
 }
 
 // What a linker that does not find the system's libraries leaves out.
@@ -167,8 +179,10 @@ std::expected<void, std::string> link(const LinkJob& job) {
     const TemporaryFile response{folder / (name + ".rsp")};
     const TemporaryFile output{folder / (name + ".tmp")};
     const std::string shown = utf8_path_text(full->output);
-    if (!write_response(response.path(), options_of(*full, output.path()))) {
-        return Fault(std::format("{} cannot be written: its folder takes no file", shown));
+    if (const auto written = write_response(response.path(), options_of(*full, output.path()));
+        !written) {
+        return Fault(std::format("{} cannot be written: its folder takes no file: {}", shown,
+                                 written.error().message()));
     }
     std::vector<std::wstring> arguments;
     if (!full->executable) {
@@ -176,7 +190,7 @@ std::expected<void, std::string> link(const LinkJob& job) {
     }
     arguments.push_back(L"@" + response.path().native());
     const std::expected<Ended, std::string> ended =
-        run_process(*linker, arguments, full->object.parent_path());
+        run_process(*linker, arguments, full->object.parent_path(), kOptionVariables);
     if (!ended) {
         return Fault(ended.error());
     }

@@ -11,9 +11,11 @@
 
 #include <gtest/gtest.h>
 #include <processenv.h>
+#include <processthreadsapi.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -23,6 +25,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <set>
 #include <span>
@@ -30,6 +33,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -107,6 +111,21 @@ void write_text(const fs::path& path, std::string_view text) {
 // The path as text, as the printer of the test library throws for a letter outside the code page.
 [[nodiscard]] std::string found_linker() {
     return find_linker().transform(utf8_path_text).value_or("none");
+}
+
+// What a copy of this process has to do instead of the test that starts it.
+constexpr const wchar_t* kRole{L"NEX_TEST_ROLE"};
+
+// This program with the running test alone, in the role.
+[[nodiscard]] std::expected<Ended, std::string> run_as(const std::wstring& role,
+                                                       const fs::path& directory) {
+    SetEnvironmentVariableW(kRole, role.c_str());
+    const std::string test = testing::UnitTest::GetInstance()->current_test_info()->name();
+    const std::vector<std::wstring> arguments{L"--gtest_filter=NativeLink." +
+                                              std::wstring{test.begin(), test.end()}};
+    auto ended = run_process(program_folder() / "native_link_test.exe", arguments, directory);
+    SetEnvironmentVariableW(kRole, nullptr);
+    return ended;
 }
 
 class NativeLink : public testing::Test {
@@ -204,6 +223,67 @@ TEST_F(NativeLink, AProcessThatDoesNotStartIsAnError) {
         const auto ended = run_process(in / name, {}, in);
         ASSERT_FALSE(ended.has_value());
         EXPECT_TRUE(ended.error().contains(name)) << ended.error();
+    }
+}
+
+// More than a pipe holds, so the child waits until it is read.
+TEST_F(NativeLink, AllOfALongOutputIsRead) {
+    constexpr std::size_t kLines = 20'000;
+    const std::string line(99, 'x');
+    if (environment_variable(kRole)) {
+        for (std::size_t at = 0; at < kLines; ++at) {
+            std::println("{}", line);
+        }
+        return;
+    }
+    const auto ended = run_as(L"print", folder("in"));
+    ASSERT_TRUE(ended.has_value()) << ended.error();
+    EXPECT_EQ(ended->status, 0U);
+    EXPECT_EQ(std::ranges::count(ended->output, 'x'), std::ptrdiff_t{99} * kLines);
+}
+
+// The first copy is ended while it runs the second. The second has the pipe of this process too, so
+// without a job this process would wait for the file that it writes at its end.
+TEST_F(NativeLink, AProcessEndsWithTheOneThatRunsIt) {
+    constexpr std::uint32_t kEndStatus = 7;
+    const std::wstring role = environment_variable(kRole).value_or(L"");
+    if (role == L"sleep") {
+        write_text("started", "");
+        std::this_thread::sleep_for(std::chrono::seconds{10});
+        write_text("ended", "");
+        return;
+    }
+    if (role == L"run") {
+        const std::jthread end{[] {
+            while (!fs::exists("started")) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
+            }
+            TerminateProcess(GetCurrentProcess(), kEndStatus);
+        }};
+        std::ignore = run_as(L"sleep", fs::current_path());
+        return;
+    }
+    const fs::path in = folder("in");
+    const auto ended = run_as(L"run", in);
+    ASSERT_TRUE(ended.has_value()) << ended.error();
+    EXPECT_EQ(ended->status, kEndStatus);
+    EXPECT_EQ(names_in(in), std::set<fs::path>{"started"});
+}
+
+// Windows takes a directory of at most 258 units, also where a longer one exists.
+TEST_F(NativeLink, ADirectoryThatIsTooLongIsNamed) {
+    const std::vector<std::wstring> arguments{L"/lib", L"none.obj"};
+    const fs::path in = fs::path{folder("in")}.make_preferred();
+    for (const std::size_t length : {258UZ, 259UZ}) {
+        const fs::path directory = in / std::wstring(length - in.native().size() - 1, L'd');
+        // Without the prefix a directory of such a name cannot be made.
+        const fs::path prefixed{LR"(\\?\)" + directory.native()};
+        ASSERT_TRUE(fs::create_directory(prefixed));
+        const auto ended = run_process(fs::path{NEX_NATIVE_LINKER}, arguments, directory);
+        EXPECT_EQ(ended.has_value(), length == 258);
+        EXPECT_TRUE(ended || ended.error().contains("d cannot be the directory"))
+            << (ended ? "" : ended.error());
+        fs::remove(prefixed);
     }
 }
 
@@ -345,6 +425,26 @@ TEST_F(NativeLink, TheSameObjectGivesTheSameBytes) {
     }
 }
 
+// lld-link adds what LINK and _LINK_ hold to its options, and writes the archive that LLD_REPRODUCE
+// names. Windows does not look at the case of a name.
+TEST_F(NativeLink, TheEnvironmentAddsNoOptions) {
+    const LinkJob made = job(true);
+    EXPECT_EQ(error_of(link(made)), "");
+    const std::string bytes = read_text(made.output);
+    const std::wstring archive = made.output.parent_path().native() + L"/reproduce.tar";
+    for (const auto& [name, value] :
+         std::vector<std::pair<std::wstring, std::wstring>>{{L"LINK", L"/debug"},
+                                                            {L"Link", L"/dll"},
+                                                            {L"_LINK_", L"/entry:none"},
+                                                            {L"LLD_REPRODUCE", archive}}) {
+        set(name, value);
+        EXPECT_EQ(error_of(link(made)), "");
+        EXPECT_TRUE(read_text(made.output) == bytes);
+        EXPECT_EQ(names_in(made.output.parent_path()), std::set{made.output.filename()});
+        set(name, std::nullopt);
+    }
+}
+
 TEST_F(NativeLink, AnEarlierOutputIsReplaced) {
     const LinkJob made = job(true);
     write_text(made.output, "before");
@@ -391,6 +491,12 @@ TEST_F(NativeLink, WhatTheLinkerSaysIsInTheError) {
     expect_no_link(made, {"program.exe", "program.obj"});
 }
 
+TEST_F(NativeLink, AMissingFolderOfTheObjectIsNamed) {
+    LinkJob made = job(true);
+    made.object = made.object.parent_path() / "none" / "program.obj";
+    expect_no_link(made, {"in/none cannot be the directory"});
+}
+
 TEST_F(NativeLink, ALibraryOfNoObjectIsAnError) {
     const LinkJob made = job(false);
     fs::remove(made.object);
@@ -405,8 +511,11 @@ TEST_F(NativeLink, AnOutputThatCannotBeWrittenIsAnError) {
     EXPECT_EQ(names_in(out), std::set<fs::path>{"program.exe"});
     EXPECT_TRUE(fs::is_directory(made.output));
 
+    // The reason is the C library's own text, which no language setting changes.
     made.output = out / "none" / "program.exe";
-    EXPECT_TRUE(error_of(link(made)).contains("none"));
+    const std::string error = error_of(link(made));
+    EXPECT_TRUE(error.contains("none")) << error;
+    EXPECT_TRUE(error.contains("no such file or directory")) << error;
     EXPECT_EQ(names_in(out), std::set<fs::path>{"program.exe"});
 }
 

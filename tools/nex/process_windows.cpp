@@ -5,6 +5,7 @@
 #include <errhandlingapi.h>
 #include <fileapi.h>
 #include <handleapi.h>
+#include <jobapi2.h>
 #include <libloaderapi.h>
 #include <minwinbase.h>
 #include <minwindef.h>
@@ -14,14 +15,17 @@
 #include <stringapiset.h>
 #include <synchapi.h>
 #include <winbase.h>
+#include <winerror.h>
 #include <winnls.h>
 #include <winnt.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -49,9 +53,8 @@ struct Pipe {
     Handle write;
 };
 
-// The reason of the last failed Windows API call on this thread.
-[[nodiscard]] Fault cannot_run(const fs::path& program) {
-    const DWORD error = GetLastError();
+// With the reason of a failed call.
+[[nodiscard]] Fault cannot_run(const fs::path& program, DWORD error) {
     return Fault(
         std::format("{} cannot be run (Windows error {})", utf8_path_text(program), error));
 }
@@ -71,15 +74,66 @@ struct Pipe {
     return pipe;
 }
 
-// All that is written until the last write end is closed.
-[[nodiscard]] std::string read_all(HANDLE pipe) {
+// All that is written until the last write end is closed, which Windows reports as a broken pipe.
+// Another failure is the error.
+[[nodiscard]] std::expected<std::string, DWORD> read_all(HANDLE pipe) {
     std::string text;
     std::array<char, 4096> buffer{};
     DWORD count = 0;
     while (ReadFile(pipe, buffer.data(), DWORD{buffer.size()}, &count, nullptr) != 0) {
         text.append(buffer.data(), count);
     }
+    if (const DWORD error = GetLastError(); error != ERROR_BROKEN_PIPE) {
+        return std::unexpected(error);
+    }
     return text;
+}
+
+[[nodiscard]] bool equal_ignoring_case(std::wstring_view a, std::wstring_view b) {
+    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
+                                static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+struct FreeEnvironment {
+    void operator()(wchar_t* strings) const noexcept { FreeEnvironmentStringsW(strings); }
+};
+
+// The environment of this process without the variables: "name=value", each with a NUL after it,
+// and one more NUL at the end. None where the system does not give it.
+[[nodiscard]] std::optional<std::wstring>
+environment_without(std::span<const std::wstring_view> removed) {
+    const std::unique_ptr<wchar_t, FreeEnvironment> strings{GetEnvironmentStringsW()};
+    if (!strings) {
+        return std::nullopt;
+    }
+    std::wstring block;
+    const wchar_t* at = strings.get();
+    while (*at != L'\0') {
+        const std::wstring_view entry{at};
+        // Windows keeps the directory of each drive in a variable whose name starts with '='.
+        const std::wstring_view name = entry.substr(0, entry.find(L'=', 1));
+        if (std::ranges::none_of(removed, [name](std::wstring_view other) {
+                return equal_ignoring_case(name, other);
+            })) {
+            block += entry;
+            block.push_back(L'\0');
+        }
+        at = std::next(at, static_cast<std::ptrdiff_t>(entry.size()) + 1);
+    }
+    block.push_back(L'\0');
+    return block;
+}
+
+// A job whose processes end with its handle, so also when this process is ended from outside.
+[[nodiscard]] Handle make_job() {
+    Handle job{CreateJobObjectW(nullptr, nullptr)};
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job && SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits,
+                                       sizeof limits) == 0) {
+        return nullptr;
+    }
+    return job;
 }
 
 }  // namespace
@@ -100,15 +154,17 @@ std::wstring quote_argument(std::wstring_view argument) {
     return text;
 }
 
-std::expected<Ended, std::string> run_process(const fs::path& program,
-                                              std::span<const std::wstring> arguments,
-                                              const fs::path& directory) {
-    if (CompareStringOrdinal(program.extension().c_str(), -1, L".exe", -1, TRUE) != CSTR_EQUAL) {
+std::expected<Ended, std::string>
+run_process(const fs::path& program, std::span<const std::wstring> arguments,
+            const fs::path& directory, std::span<const std::wstring_view> removed_variables) {
+    if (!equal_ignoring_case(program.extension().native(), L".exe")) {
         return Fault(utf8_path_text(program) + " is not an .exe");
     }
+    std::optional<std::wstring> environment = environment_without(removed_variables);
+    const Handle job = make_job();
     std::optional<Pipe> pipe = make_pipe();
-    if (!pipe) {
-        return cannot_run(program);
+    if (!environment || !job || !pipe) {
+        return cannot_run(program, GetLastError());
     }
     std::wstring line = quote_argument(program.native());
     for (const std::wstring& argument : arguments) {
@@ -121,22 +177,40 @@ std::expected<Ended, std::string> run_process(const fs::path& program,
     startup.hStdOutput = pipe->write.get();
     startup.hStdError = pipe->write.get();
     PROCESS_INFORMATION made{};
-    if (CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                       nullptr, directory.c_str(), &startup, &made) == 0) {
-        return cannot_run(program);
+    // It is suspended until it is in the job, so that nothing of it can run outside.
+    if (CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE,
+                       CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                       environment->data(), directory.c_str(), &startup, &made) == 0) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_DIRECTORY) {
+            return Fault(std::format("{} cannot be the directory of a process: it is missing, no "
+                                     "folder or too long",
+                                     utf8_path_text(directory)));
+        }
+        return cannot_run(program, error);
     }
     const Handle process{made.hProcess};
     const Handle thread{made.hThread};
+    if (AssignProcessToJobObject(job.get(), process.get()) == 0 ||
+        ResumeThread(thread.get()) == static_cast<DWORD>(-1)) {
+        const DWORD error = GetLastError();
+        TerminateProcess(process.get(), 1);
+        return cannot_run(program, error);
+    }
     // The child has its own, and the reading ends when that one is closed. It comes before the
-    // wait, as a child stops at a full pipe.
+    // wait, as a child stops at a full pipe. After a failure the job ends the child.
     pipe->write.reset();
-    std::string output = read_all(pipe->read.get());
+    std::expected<std::string, DWORD> output = read_all(pipe->read.get());
+    if (!output) {
+        return Fault(std::format("the output of {} cannot be read (Windows error {})",
+                                 utf8_path_text(program), output.error()));
+    }
     DWORD status = 0;
     if (WaitForSingleObject(process.get(), INFINITE) != WAIT_OBJECT_0 ||
         GetExitCodeProcess(process.get(), &status) == 0) {
-        return cannot_run(program);
+        return cannot_run(program, GetLastError());
     }
-    return Ended{.status = status, .output = std::move(output)};
+    return Ended{.status = status, .output = *std::move(output)};
 }
 
 std::optional<std::wstring> environment_variable(const std::wstring& name) {
