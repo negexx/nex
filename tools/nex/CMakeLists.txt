@@ -19,9 +19,14 @@ endif()
 find_package(Threads REQUIRED)
 
 # The native backend is picked here too: backend_llvm.cpp with NEX_ENABLE_LLVM=ON, which links
-# nex_llvm, else backend_none.cpp (backend.hpp).
+# nex_llvm, else backend_none.cpp (backend.hpp). Only the first has the linker step, link.cpp with
+# the child process that it runs.
 if(NEX_ENABLE_LLVM)
-    set(nex_backend backend_llvm.cpp)
+    set(nex_backend backend_llvm.cpp link.cpp process_windows.cpp)
+    # The Windows headers that the file includes for what it uses do not compile without windows.h,
+    # of which it uses nothing itself.
+    set_source_files_properties(process_windows.cpp PROPERTIES
+        COMPILE_OPTIONS /FIwindows.h COMPILE_DEFINITIONS "NOMINMAX;WIN32_LEAN_AND_MEAN")
 else()
     set(nex_backend backend_none.cpp)
 endif()

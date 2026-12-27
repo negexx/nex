@@ -201,3 +201,16 @@ add_test(NAME nex_native_rt_directives
 set_tests_properties(nex_native_rt_directives PROPERTIES
     PASS_REGULAR_EXPRESSION "Format: COFF-x86-64"
     FAIL_REGULAR_EXPRESSION "[Dd][Ee][Ff][Aa][Uu][Ll][Tt][Ll][Ii][Bb];FAILIFMISMATCH")
+
+# The linker step of nex build, with the pinned linker and the real nex_rt.
+add_executable(native_link_test link_test.cpp)
+target_include_directories(native_link_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_link_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_link_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_RUNTIME=\"$<TARGET_FILE:nex_rt>\"")
+target_link_libraries(native_link_test PRIVATE nex_cli nex_llvm nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+add_dependencies(native_link_test nex_rt)
+gtest_discover_tests(native_link_test)
