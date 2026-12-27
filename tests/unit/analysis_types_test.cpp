@@ -45,6 +45,7 @@ using nex::names::SymbolId;
 [[nodiscard]] std::vector<TypeRef> byte_arrays(TypeTable& types, std::size_t count) {
     const TypeRef byte = types.of(TypeKind::u8);
     std::vector<TypeRef> made;
+    made.reserve(count);
     for (std::size_t length = 0; length < count; ++length) {
         made.push_back(types.intern(array_of(types, byte, length)));
     }
@@ -52,34 +53,48 @@ using nex::names::SymbolId;
 }
 
 [[nodiscard]] std::vector<TypeRef> first_of(const std::vector<TypeRef>& all, std::size_t count) {
-    return std::vector<TypeRef>(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(count));
+    return {all.begin(), all.begin() + static_cast<std::ptrdiff_t>(count)};
+}
+
+// The numbers of the kinds, made in this order.
+[[nodiscard]] std::vector<std::uint32_t> numbers_of(TypeTable& types,
+                                                    const std::vector<TypeKind>& kinds) {
+    std::vector<std::uint32_t> numbers;
+    numbers.reserve(kinds.size());
+    for (const TypeKind kind : kinds) {
+        numbers.push_back(types.of(kind).index);
+    }
+    return numbers;
+}
+
+void expect_sizes(const TypeTable& types, std::size_t size, std::size_t lists) {
+    EXPECT_EQ(types.size(), size);
+    EXPECT_EQ(types.lists(), lists);
 }
 
 // ----- Numbers -----
 
 TEST(AnalysisTypes, NumbersFollowTheFirstInterning) {
     TypeTable types;
-    EXPECT_EQ(types.size(), 0U);
-    EXPECT_EQ(types.lists(), 1U);  // that of the empty list
-    EXPECT_EQ(types.of(TypeKind::i32).index, 0U);
-    EXPECT_EQ(types.of(TypeKind::boolean).index, 1U);
-    EXPECT_EQ(types.of(TypeKind::error).index, 2U);
-    EXPECT_EQ(types.of(TypeKind::i32).index, 0U);
-    EXPECT_EQ(types.of(TypeKind::usize).index, 3U);
-    EXPECT_EQ(types.size(), 4U);
+    using enum TypeKind;
+    expect_sizes(types, 0, 1);  // the one list is the empty one
+    EXPECT_EQ(numbers_of(types, {i32, boolean, error, i32, usize}),
+              (std::vector<std::uint32_t>{0, 1, 2, 0, 3}));
+    expect_sizes(types, 4, 1);
 
     // u8 is 4, and [u8; n] is 5 + n. The one list made for them is [u8].
     const std::vector<TypeRef> arrays = byte_arrays(types, 1000);
-    ASSERT_EQ(types.size(), 1005U);
-    for (std::size_t at = 0; at < arrays.size(); ++at) {
-        ASSERT_EQ(arrays[at].index, 5U + at);
+    std::vector<TypeRef> expected;
+    expected.reserve(1000);
+    for (std::uint32_t index = 5; index < 1005; ++index) {
+        expected.push_back(TypeRef{.index = index});
     }
-    EXPECT_EQ(types.lists(), 2U);
+    EXPECT_EQ(arrays, expected);
+    expect_sizes(types, 1005, 2);
     // All again, so nothing is new.
     EXPECT_EQ(byte_arrays(types, 1000), arrays);
-    EXPECT_EQ(types.of(TypeKind::boolean).index, 1U);
-    EXPECT_EQ(types.size(), 1005U);
-    EXPECT_EQ(types.lists(), 2U);
+    EXPECT_EQ(types.of(boolean).index, 1U);
+    expect_sizes(types, 1005, 2);
 }
 
 TEST(AnalysisTypes, ListsOfEveryShapeGetTheirNumbers) {
@@ -105,21 +120,25 @@ TEST(AnalysisTypes, ListsOfEveryShapeGetTheirNumbers) {
     EXPECT_EQ(types.size(), 258U);  // a list makes no type
 }
 
+void expect_read_back(TypeTable& types, const std::vector<TypeRef>& expected) {
+    const std::size_t count = expected.size();
+    SCOPED_TRACE(count);
+    const ListRef list = types.list(expected);
+    const TypeRef made = types.intern(of_list(TypeKind::structure, list, SymbolId{.index = 0}));
+    EXPECT_EQ(types.arity(made), count);
+    EXPECT_EQ(types.arguments(made), expected);
+    EXPECT_EQ(analysis_fixture::elements(types, list), expected);
+    for (std::size_t at = 0; at < count; ++at) {
+        ASSERT_EQ(types.argument(made, at), expected[at]);
+        ASSERT_EQ(types.element(list, at), expected[at]);
+    }
+}
+
 TEST(AnalysisTypes, TheArgumentsOfAListOfAnyLengthAreReadBack) {
     TypeTable types;
     const std::vector<TypeRef> all = byte_arrays(types, 257);
     for (const std::size_t count : {0U, 1U, 16U, 17U, 257U}) {
-        SCOPED_TRACE(count);
-        const std::vector<TypeRef> expected = first_of(all, count);
-        const ListRef list = types.list(expected);
-        const TypeRef made = types.intern(of_list(TypeKind::structure, list, SymbolId{.index = 0}));
-        EXPECT_EQ(types.arity(made), count);
-        EXPECT_EQ(types.arguments(made), expected);
-        EXPECT_EQ(analysis_fixture::elements(types, list), expected);
-        for (std::size_t at = 0; at < count; ++at) {
-            ASSERT_EQ(types.argument(made, at), expected[at]);
-            ASSERT_EQ(types.element(list, at), expected[at]);
-        }
+        expect_read_back(types, first_of(all, count));
     }
 }
 
@@ -133,6 +152,7 @@ TEST(AnalysisTypes, AReferenceOutlivesLaterInterning) {
 
     static_cast<void>(byte_arrays(types, 5000));
     std::vector<TypeRef> many;
+    many.reserve(5000);
     for (std::uint32_t at = 0; at < 5000; ++at) {
         many.push_back(types.intern(of_list(TypeKind::structure, {}, SymbolId{.index = at})));
     }
@@ -173,6 +193,17 @@ TEST(AnalysisTypes, AReferenceOutlivesLaterInterning) {
     return found;
 }
 
+// A struct of the arguments has the flags, and so has their list.
+void expect_passed_up(TypeTable& types, const std::vector<TypeRef>& items, std::string_view passed,
+                      SymbolId symbol) {
+    SCOPED_TRACE(items.size());
+    const ListRef list = types.list(items);
+    EXPECT_EQ(flags(types, types.intern(of_list(TypeKind::structure, list, symbol))), passed);
+    EXPECT_EQ(types.mentions_generic(list), passed == "g");
+    EXPECT_EQ(types.has_handed_off(list), passed == "h");
+    EXPECT_EQ(types.has_error(list), passed == "e");
+}
+
 TEST(AnalysisTypes, AFlagIsPassedUpThroughAListOfAnyLength) {
     TypeTable types;
     const std::vector<TypeRef> plain = byte_arrays(types, 257);
@@ -205,33 +236,27 @@ TEST(AnalysisTypes, AFlagIsPassedUpThroughAListOfAnyLength) {
         SCOPED_TRACE(row.name);
         EXPECT_EQ(flags(types, row.odd), row.flags);
         for (const std::size_t count : {1U, 16U, 17U, 257U}) {
-            SCOPED_TRACE(count);
             std::vector<TypeRef> items = first_of(plain, count);
             items.back() = row.odd;
-            const ListRef list = types.list(items);
-            const TypeRef holder =
-                types.intern(of_list(TypeKind::structure, list, SymbolId{.index = ++symbol}));
-            EXPECT_EQ(flags(types, holder), row.flags);
-            EXPECT_EQ(types.mentions_generic(list), row.flags == "g");
-            EXPECT_EQ(types.has_handed_off(list), row.flags == "h");
-            EXPECT_EQ(types.has_error(list), row.flags == "e");
+            expect_passed_up(types, items, row.flags, SymbolId{.index = ++symbol});
         }
     }
 }
 
+// The flags of the literals of the kind, an array of them, an Option of that and a view of them.
+[[nodiscard]] std::vector<std::string> flags_of_literals(TypeTable& types, TypeKind kind) {
+    const TypeRef leaf = types.of(kind);
+    const TypeRef array = types.intern(array_of(types, leaf, 2));
+    const TypeRef option = types.intern(of_list(TypeKind::option, types.list(std::vector{array})));
+    const TypeRef view = types.intern(of_list(TypeKind::view, types.list(std::vector{leaf})));
+    return {flags(types, leaf), flags(types, array), flags(types, option), flags(types, view)};
+}
+
 TEST(AnalysisTypes, AnArrayOrAnOptionOfLiteralsIsUntyped) {
     TypeTable types;
-    for (const TypeKind kind : {TypeKind::untyped_integer, TypeKind::untyped_float}) {
-        const TypeRef leaf = types.of(kind);
-        const TypeRef array = types.intern(array_of(types, leaf, 2));
-        const TypeRef option =
-            types.intern(of_list(TypeKind::option, types.list(std::vector{array})));
-        const TypeRef view = types.intern(of_list(TypeKind::view, types.list(std::vector{leaf})));
-        EXPECT_EQ(flags(types, leaf), "lu");
-        EXPECT_EQ(flags(types, array), "lu");
-        EXPECT_EQ(flags(types, option), "lu");
-        EXPECT_EQ(flags(types, view), "l");
-    }
+    const std::vector<std::string> expected{"lu", "lu", "lu", "l"};
+    EXPECT_EQ(flags_of_literals(types, TypeKind::untyped_integer), expected);
+    EXPECT_EQ(flags_of_literals(types, TypeKind::untyped_float), expected);
     // A bare type name names no argument, so it wraps nothing.
     EXPECT_EQ(flags(types, types.intern(of_list(TypeKind::option, {}))), "");
     // The checker closes a list as the arguments of an Option, however many they are. The first one
@@ -291,19 +316,25 @@ TEST(AnalysisTypes, TypesAreSpelledAsTheyAreWritten) {
         return types.spell(made, checked.resolution);
     };
 
-    EXPECT_EQ(types.spell(three, checked.resolution), "[u8; 3]");
-    EXPECT_EQ(types.spell(types.intern(array_of(types, three, std::nullopt)), checked.resolution),
-              "[[u8; 3]; _]");
-    EXPECT_EQ(spell(TypeKind::view, {byte}), "View<u8>");
-    EXPECT_EQ(spell(TypeKind::view_mut, {byte}), "ViewMut<u8>");
-    EXPECT_EQ(spell(TypeKind::buffer, {byte}), "Buffer<u8>");
-    EXPECT_EQ(spell(TypeKind::option, {three}), "Option<[u8; 3]>");
-    EXPECT_EQ(spell(TypeKind::result, {byte, flag}), "Result<u8, bool>");
-    EXPECT_EQ(spell(TypeKind::structure, {}, pair), "Pair");
-    EXPECT_EQ(spell(TypeKind::structure, {byte, three}, pair), "Pair<u8, [u8; 3]>");
+    const TypeRef unsized_array = types.intern(array_of(types, three, std::nullopt));
+    EXPECT_EQ(
+        (std::vector{types.spell(three, checked.resolution),
+                     types.spell(unsized_array, checked.resolution), spell(TypeKind::view, {byte}),
+                     spell(TypeKind::view_mut, {byte}), spell(TypeKind::buffer, {byte}),
+                     spell(TypeKind::option, {three}), spell(TypeKind::result, {byte, flag}),
+                     spell(TypeKind::structure, {}, pair),
+                     spell(TypeKind::structure, {byte, three}, pair)}),
+        (std::vector<std::string>{"[u8; 3]", "[[u8; 3]; _]", "View<u8>", "ViewMut<u8>",
+                                  "Buffer<u8>", "Option<[u8; 3]>", "Result<u8, bool>", "Pair",
+                                  "Pair<u8, [u8; 3]>"}));
     EXPECT_EQ(types.spell_arguments(types.list({}), checked.resolution), "");
     EXPECT_EQ(types.spell_arguments(types.list(std::vector{byte, flag}), checked.resolution),
               "<u8, bool>");
+}
+
+// The text, cut to 200 bytes where it is to be.
+[[nodiscard]] std::string shown(const std::string& text, bool cut) {
+    return cut ? text.substr(0, 197) + "..." : text;
 }
 
 TEST(AnalysisTypes, ALongSpellingIsCut) {
@@ -321,14 +352,11 @@ TEST(AnalysisTypes, ALongSpellingIsCut) {
         // 16 and 17 of these are under the limit of 200 bytes, and 257 are over it.
         const bool cut = count == 257U;
         ASSERT_EQ(whole.size() > 200U, cut);
-        const std::string expected = cut ? whole.substr(0, 197) + "..." : whole;
         const ListRef list = types.list(first_of(all, count));
         const TypeRef made =
             types.intern(of_list(TypeKind::structure, list, struct_named(checked, "Pair")));
-        EXPECT_EQ(types.spell(made, checked.resolution), expected);
-        const std::string arguments = whole.substr(4);
-        EXPECT_EQ(types.spell_arguments(list, checked.resolution),
-                  cut ? arguments.substr(0, 197) + "..." : arguments);
+        EXPECT_EQ(types.spell(made, checked.resolution), shown(whole, cut));
+        EXPECT_EQ(types.spell_arguments(list, checked.resolution), shown(whole.substr(4), cut));
     }
 }
 
@@ -336,6 +364,7 @@ TEST(AnalysisTypes, ALongSpellingIsCut) {
 
 [[nodiscard]] std::vector<TypeKind> kinds_of(const TypeTable& types) {
     std::vector<TypeKind> kinds;
+    kinds.reserve(types.size());
     for (std::uint32_t at = 0; at < types.size(); ++at) {
         kinds.push_back(types.get(TypeRef{.index = at}).kind);
     }

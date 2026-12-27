@@ -135,13 +135,13 @@ void expect_at_most(const std::string& source, std::uint64_t limit) {
     EXPECT_LE(first, limit);
 }
 
-TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 14437); }
+TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 12962); }
 
-TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 7687); }
+TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 6245); }
 
-TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 14343); }
+TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 13226); }
 
-TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 4315); }
+TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 1378); }
 
 // How many more allocations analyze makes for the second program than for the first.
 [[nodiscard]] std::uint64_t added_allocations(const std::string& smaller,
@@ -260,6 +260,40 @@ TEST(AnalysisAllocations, TheSourcesOfOperands) {
         EXPECT_LE(added_allocations(repeated(kBefore, statement, kSmaller),
                                     repeated(kBefore, statement, 2 * kSmaller)),
                   (literals * kSmaller) + kGrowth);
+    }
+}
+
+// The bodies of tests, whose handling is read one after another in storage that is kept: what each
+// adds is its bindings, the exact values of its literals and nothing for its handling.
+TEST(AnalysisAllocations, TheHandlingOfABodyLikeTheOneBefore) {
+    struct Case {
+        std::string_view body;
+        std::size_t others{};  // the bindings and the literals
+    };
+
+    const auto tests = [](std::string_view body, std::size_t count) {
+        std::string text{"enum E { bad }\nfn g() -> u8 throws(E) { return 0 }\n"};
+        for (std::size_t k = 0; k < count; ++k) {
+            text += std::format("test \"t{}\" {{\n{}}}\n", k, body);
+        }
+        return text;
+    };
+    for (const auto& [body, others] : {
+             Case{.body = "", .others = 0},
+             Case{.body = "    let a = true\n    if a {\n        _ = a\n    }\n", .others = 1},
+             Case{.body = "    let r = g()\n    _ = r\n", .others = 1},
+             Case{.body = "    let r = g()\n    if true {\n        let s = r\n        _ = s\n"
+                          "    } else {\n        _ = r\n    }\n",
+                  .others = 2},
+             Case{.body = "    var r = g()\n    var s = g()\n    for i in 0..1 {\n"
+                          "        for k in 0..1 {\n            _ = r\n            r = g()\n"
+                          "        }\n        _ = s\n        s = g()\n    }\n"
+                          "    _ = r\n    _ = s\n",
+                  .others = 8},
+         }) {
+        SCOPED_TRACE(body);
+        EXPECT_LE(added_allocations(tests(body, kSmaller), tests(body, 2 * kSmaller)),
+                  (others * kSmaller) + kGrowth);
     }
 }
 

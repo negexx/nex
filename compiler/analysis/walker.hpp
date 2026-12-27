@@ -21,6 +21,7 @@
 #include "analysis/context.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/flat_map.hpp"
+#include "analysis/handling.hpp"
 #include "analysis/needs.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "frontend/syntax.hpp"
@@ -1450,6 +1451,11 @@ private:
     std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
     SourceSearch search_;
     Evaluator evaluator_;
+    HandlingChecker handling_;
+    // Of the function that is checked, for handling_: its take parameters that hold a Result or a
+    // conditional value, and the type parameters whose values count as results, sorted.
+    std::vector<Owned> owned_;
+    std::vector<TypeRef> conditional_;
     Needs needs_;
     std::set<NeedNode> typed_;
     std::reference_wrapper<Learned> learned_;

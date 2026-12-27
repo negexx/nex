@@ -306,6 +306,38 @@ TEST(AnalysisHandling, AMemberOfAResultIsReportedInEachBody) {
     expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kHandles, kReads), {6});
 }
 
+// The same with loops, branches, arms that no value reaches and members, whatever is kept of them.
+TEST(AnalysisHandling, ABodyKeepsNothingOfTheLoopsAndBranchesBeforeIt) {
+    constexpr std::string_view kHandles{"var r = g()\nfor i in 0..2 {\nfor k in 0..2 {\n_ = r\n"
+                                        "r = g()\n}\n}\n_ = r\n"
+                                        "_ = match m {\n_ => 0,\n.a => match g() { _ => 1 }\n}\n"
+                                        "if c {\nreturn\n}\n"};
+    // Reported: the assignment in the loop, the access of s, and t where a path drops it.
+    constexpr std::string_view kDrops{"var r = g()\nfor i in 0..2 {\nr = g()\n}\n_ = r\n"
+                                      "let s = g()\n_ = s.value\n"
+                                      "let t = g()\nif c {\n_ = t\n}\n"};
+    expect_functions(std::format("fn one(c: bool, m: M) {{\n{}}}\nfn two(c: bool, m: M) {{\n{}}}",
+                                 kHandles, kDrops),
+                     {20, 24, 25});
+    expect_functions(std::format("fn two(c: bool, m: M) {{\n{}}}\nfn one(c: bool, m: M) {{\n{}}}",
+                                 kDrops, kHandles),
+                     {3, 7, 8});
+}
+
+// The blocks inside a block come before the bindings that follow them, and names are found all the
+// same.
+TEST(AnalysisHandling, BindingsBeforeInAndAfterNestedBlocks) {
+    expect_rows({
+        {.lines = {"let a = g()", "if c {", "let b = g()", "_ = b", "}", "let d = g()", "if c {",
+                   "let e = g()", "}", "_ = d", "_ = a"},
+         .reported = {7}},
+        {.lines = {"let r = g()", "if c {", "let r = g()", "}", "_ = r"}, .reported = {2}},
+        {.lines = {"let r = g()", "match m {", ".a => {", "_ = r", "}", ".b => {", "let t = r", "}",
+                   "}", "let s = g()", "_ = s"},
+         .reported = {6}},
+    });
+}
+
 // ----- A member of a Result (R11) -----
 
 TEST(AnalysisHandling, AResultHasNoMember) {

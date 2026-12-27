@@ -41,8 +41,8 @@ using names::SymbolKind;
 }  // namespace
 
 Walker::Walker(Context& context, Learned& learned)
-    : context_{context}, evaluator_{context}, needs_{context}, learned_{learned},
-      payload_free_(context.resolution.get().symbols.size()),
+    : context_{context}, evaluator_{context}, handling_{context}, needs_{context},
+      learned_{learned}, payload_free_(context.resolution.get().symbols.size()),
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
@@ -137,32 +137,32 @@ void Walker::check_function(ModuleId module, FnId fn) {
     }
     // The type parameters of the function and of its struct that count as results: a value of one
     // is handled as a Result, and what that would report is a condition on it (S9).
-    std::vector<TypeRef> conditional;
+    conditional_.clear();
     if (const auto generic = generic_signature(signature->symbol)) {
-        const auto add = [this, &conditional](const GenericSignature& from) {
+        const auto add = [this](const GenericSignature& from) {
             std::ranges::copy_if(
-                from.own, std::back_inserter(conditional),
+                from.own, std::back_inserter(conditional_),
                 [this](TypeRef parameter) { return counts_as_result(context_, parameter); });
         };
         if (generic->get().owner) {
             add(generic->get().owner->get());
         }
         add(generic->get());
-        std::ranges::sort(conditional);
+        std::ranges::sort(conditional_);
     }
-    std::vector<Owned> owned;  // the take parameters that hold a Result, or a conditional value
+    owned_.clear();
     for (std::size_t at = 0; at < signature->params.size(); ++at) {
         const TypeRef parameter = types->get().params[at];
         if (types->get().modes[at] != AccessMode::take) {
             continue;
         }
         if (kind_of(parameter) == TypeKind::result) {
-            owned.push_back(Owned{.symbol = signature->params[at], .condition = std::nullopt});
-        } else if (std::ranges::binary_search(conditional, parameter)) {
-            owned.push_back(Owned{.symbol = signature->params[at], .condition = parameter});
+            owned_.push_back(Owned{.symbol = signature->params[at], .condition = std::nullopt});
+        } else if (std::ranges::binary_search(conditional_, parameter)) {
+            owned_.push_back(Owned{.symbol = signature->params[at], .condition = parameter});
         }
     }
-    check_handling(context_, module, body, owned, conditional);
+    handling_.check(module, body, owned_, conditional_);
 }
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).
@@ -190,7 +190,7 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     push(value, expected);
     run();
     require(type_of(value), expected, span_of(value), kTypeMismatch);
-    check_handling(context_, module, FnBody{value});
+    handling_.check(module, FnBody{value});
 }
 
 void Walker::check_test(ModuleId module, StmtId body) {
@@ -200,7 +200,7 @@ void Walker::check_test(ModuleId module, StmtId body) {
                  .kind = BodyKind::test};
     push(body);
     run();
-    check_handling(context_, module, FnBody{body});
+    handling_.check(module, FnBody{body});
 }
 
 void Walker::run() {
