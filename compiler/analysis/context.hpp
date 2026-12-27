@@ -169,7 +169,7 @@ struct Context {
     std::vector<LengthUnit> units;
     std::set<std::pair<std::uint32_t, std::uint32_t>> pending;
     // The arms of a match that no value reaches, by module and the ExprId of their body: they are
-    // on no path (results.cpp, handling.cpp). An arm of a match that is not judged is none of them.
+    // on no path (block_endings.cpp, handling.cpp). An arm of a match that is not judged is none of them.
     // finish moves them to Analysis.
     std::set<std::pair<std::uint32_t, std::uint32_t>> unreached_arms;
     // The lengths that a body typed with a mistake, by module and ExprId: they are not evaluated.

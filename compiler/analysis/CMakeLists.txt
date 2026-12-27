@@ -6,6 +6,7 @@ add_library(nex_analysis STATIC
     aggregates.cpp
     analyze.cpp
     arrays.cpp
+    block_endings.cpp
     calls.cpp
     components.cpp
     conditions.cpp
@@ -14,6 +15,7 @@ add_library(nex_analysis STATIC
     constants.cpp
     constraints.cpp
     context.cpp
+    copy_types.cpp
     declarations.cpp
     exhaustiveness.cpp
     expressions.cpp
@@ -34,6 +36,7 @@ add_library(nex_analysis STATIC
     instances.cpp
     integer.cpp
     literals.cpp
+    member_tables.cpp
     needs.cpp
     operators.cpp
     ownership/cleanup.cpp

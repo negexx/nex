@@ -411,11 +411,14 @@
         "compiler/analysis/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-27T15:19:12.544Z",
+      "lastCheck": "failed",
+      "failures": 1
     },
     {
       "id": "s12",
@@ -781,6 +784,23 @@
       "action": "done",
       "key": "s10",
       "note": "commit 286fa76; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bde6a62 mixed -0.79%, functions +0.61% pass; types (-1.7%, -2.2%) and modules (-0.4%, +0.1%) UNDECIDED on a busy machine, every upper bound under 2%, to be confirmed in s13; tidy clean for this step; msvc-release does not build, in files this step does not change; reviewer: no code defect, major was missing evidence, given here"
+    },
+    {
+      "at": "2026-12-27T15:19:12.557Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:37:02.109Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:47:02.107Z",
+      "key": "s11",
+      "note": "failed (exit 8)"
     }
   ],
   "challengeRequired": true,

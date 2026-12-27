@@ -9,6 +9,7 @@
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
 #include "analysis/literals.hpp"
+#include "analysis/member_tables.hpp"
 #include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -41,12 +42,11 @@ using names::SymbolKind;
 }  // namespace
 
 Walker::Walker(Context& context, Learned& learned)
-    : context_{context}, evaluator_{context}, handling_{context}, needs_{context},
-      learned_{learned}, payload_free_(context.resolution.get().symbols.size()),
+    : context_{context}, evaluator_{context}, handling_{context}, endings_{context},
+      copies_{context}, members_{context}, needs_{context}, learned_{learned},
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
-        completes_.emplace_back(parsed.tree.stmt_count());
     }
     await_constants();
     context.walker = *this;
@@ -176,7 +176,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).
 void Walker::check_closing_brace(StmtId block) {
-    if (kind_of(body_.result) == TypeKind::void_type || !completes_normally(body_.module, block)) {
+    if (kind_of(body_.result) == TypeKind::void_type || !endings_.completes(body_.module, block)) {
         return;
     }
     const Span braces = syntax().span(syntax().stmt(block).span);
@@ -581,15 +581,7 @@ TypeTable& Walker::type_table() const noexcept {
 }
 
 TypeRef Walker::result_type(TypeRef success, TypeRef failure) {
-    if (kind_of(success) == TypeKind::error || kind_of(failure) == TypeKind::error) {
-        return of(TypeKind::error);
-    }
-    Context& context = context_;
-    return context.result.types.intern(
-        TypeData{.kind = TypeKind::result,
-                 .arguments = context.result.types.list(std::array{success, failure}),
-                 .length = {},
-                 .symbol = {}});
+    return detail::result_type(type_table(), success, failure);
 }
 
 FoundName Walker::look_up(Span name) const noexcept {

@@ -13,22 +13,25 @@
 // the instance step that follows the bodies. Every node kind has an overload of expression() or
 // statement(), so a new kind does not compile until it has one. Once a body is typed, handling.cpp
 // checks that its results are handled. work.hpp has the items of the stack that stand for a node.
-// Internal to nex_analysis.
+// The rules that need no walk keep their own answers: block_endings.hpp, copy_types.hpp and
+// member_tables.hpp. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/block_endings.hpp"
 #include "analysis/constant_table.hpp"
 #include "analysis/constants.hpp"
 #include "analysis/context.hpp"
+#include "analysis/copy_types.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/flat_map.hpp"
 #include "analysis/handling.hpp"
+#include "analysis/member_tables.hpp"
 #include "analysis/needs.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "analysis/work.hpp"  // IWYU pragma: export
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
-#include "names/builtins.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -491,25 +494,6 @@ struct FoundMember {
     bool method{};
 };
 
-// The method of one name that the constraints of a type parameter give: none, one (the first where
-// the constraints give it with one signature), or two with different signatures.
-struct ConstraintLookup {
-    std::optional<names::SymbolId> found;
-    bool conflict{};
-};
-
-// The methods that the constraints of one type parameter give, by name and whether the method is
-// static.
-using ConstraintMethods = std::map<std::pair<std::string_view, bool>, ConstraintLookup>;
-
-// What the lookups of one type parameter have cost, against what its constraints have (see
-// Walker::constraint_lookup).
-struct ConstraintScans {
-    std::size_t scanned{};  // constraints looked at, for the names asked so far
-    std::size_t methods{};  // that its constraints have in all
-    std::optional<ConstraintMethods> listed;
-};
-
 // What the fill of a solved use takes to an expression: the type that it has there.
 struct Filling {
     ExprId expr;
@@ -547,12 +531,6 @@ struct CaseUse {
     // Of a case of a generic enum with no type arguments to take, which the use infers: type and
     // payload are then as declared.
     std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
-};
-
-// The parameters and the result of a built-in member, for one receiver type.
-struct BuiltinSignature {
-    std::vector<TypeRef> params;
-    TypeRef result;
 };
 
 // A part of a component of needs that is typed together: a member, or those on a cycle of what
@@ -870,8 +848,10 @@ private:
     // The value of a bound that is constant: an integer literal or a constant name.
     [[nodiscard]] std::optional<std::uint64_t> constant_bound(std::optional<ExprId> bound,
                                                               bool from_end);
-    // Reference, Copy types. What is not known here counts as Copy. Iterative.
-    [[nodiscard]] bool is_copy(TypeRef type);
+
+    // Whether the type is Copy (copy_types.hpp).
+    [[nodiscard]] bool is_copy(TypeRef type) { return copies_.is_copy(type); }
+
     // get needs a Copy element (NX0401); a type parameter is Copy where it declares it.
     void require_copy_element(TypeRef receiver, ExprId call);
     // A spread copies the elements of its source, so they are Copy (NX0401).
@@ -944,8 +924,6 @@ private:
     // The function or method that the symbol declares; nullopt for one with no signature.
     [[nodiscard]] std::optional<Callee> callee_of(names::SymbolId function);
     [[nodiscard]] bool printable(TypeRef type);
-    // Whether no case of the enum has a payload. Found once for each enum.
-    [[nodiscard]] bool payload_free(names::SymbolId enumeration);
 
     // Generic calls (generics.cpp).
     // The generic parameters that a type mentions, sorted. Found once for each type.
@@ -1204,9 +1182,6 @@ private:
     [[nodiscard]] std::optional<FoundMember>
     constraint_member(TypeRef parameter, std::string_view name, bool is_static,
                       std::optional<Span> at = std::nullopt);
-    // The method of the name that the constraints of the parameter give, or none, or a conflict.
-    [[nodiscard]] ConstraintLookup constraint_lookup(names::SymbolId parameter,
-                                                     std::string_view name, bool is_static);
     // The type parameter that a name in the body stands for: one of the function, or of the struct
     // that declares it.
     [[nodiscard]] std::optional<TypeRef> generic_named(Span name);
@@ -1225,8 +1200,6 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
     // A generic struct or enum that is not the one of its own declaration.
     [[nodiscard]] bool substitutes(TypeRef type) const;
-    [[nodiscard]] const BuiltinSignature& builtin_signature(TypeRef receiver,
-                                                            const names::BuiltinMember& member);
     // NX0301, once for each module, type and name, at the first in the source order.
     void missing_member(TypeRef type, Span name);
     // Whether this use of a missing member is the one to report. The caller then reports it at
@@ -1321,10 +1294,6 @@ private:
     void expression(const ExprWork& work, const CatchExpr& node);
     void statement(const StmtWork& work, const Throw& node);
     void statement(const StmtWork& work, const Return& value);
-    // False where every way through the block ends in return or throw: a block with such a
-    // statement, an if with an else or a match statement whose branches all do. A for can be
-    // passed. It asks nothing of the types, and is found once for each statement.
-    [[nodiscard]] bool completes_normally(names::ModuleId module, StmtId block);
     // .name, or a path whose last segment names a case, one that its enum does not have included.
     [[nodiscard]] bool writes_case(names::ModuleId module, ExprId named) const;
     // A call, through parentheses, of no case.
@@ -1391,6 +1360,9 @@ private:
     SourceSearch search_;
     Evaluator evaluator_;
     HandlingChecker handling_;
+    BlockEndings endings_;
+    CopyTypes copies_;
+    MemberTables members_;
     // Of the function that is checked, for handling_: its take parameters that hold a Result or a
     // conditional value, and the type parameters whose values count as results, sorted.
     std::vector<Owned> owned_;
@@ -1399,8 +1371,6 @@ private:
     std::set<NeedNode> typed_;
     std::reference_wrapper<Learned> learned_;
     bool missed_{};
-    std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
-    std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
     // The report of each missing member, by module, type and name.
     std::map<std::tuple<std::uint32_t, TypeKind, std::optional<names::SymbolId>, std::string_view>,
@@ -1446,13 +1416,6 @@ private:
     // Of case_payload. The payload of a CaseUse views it too.
     std::map<std::pair<names::SymbolId, TypeRef>, std::vector<TypeRef>> case_payloads_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
-    std::map<TypeRef, bool> copy_;                          // of is_copy
-    // Of constraint_lookup: the names looked for in the constraints of a type parameter, by it,
-    // name and whether the method is static, what that has cost each, and the methods of each
-    // interface.
-    std::map<std::tuple<names::SymbolId, std::string_view, bool>, ConstraintLookup> constrained_;
-    std::map<names::SymbolId, ConstraintScans> constraint_scans_;
-    std::map<names::SymbolId, std::size_t> interface_sizes_;
     // The type parameters that generic_named looks in: those of this function or struct, by name.
     std::optional<names::SymbolId> scope_function_;
     std::map<std::string_view, TypeRef> scope_names_;
@@ -1465,8 +1428,6 @@ private:
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
-    // By module and StmtId, of completes_normally.
-    std::vector<std::vector<std::optional<bool>>> completes_;
     TypeRef boolean_;  // the parameter list of assert
 };
 

@@ -117,7 +117,7 @@ struct Lookup {
 
 // The signature of a built-in member for one receiver type, in the terms of FnTypes. "T" is the
 // element of the receiver, and a result with an element is made of it (see
-// Walker::builtin_signature).
+// MemberTables::builtin_signature).
 [[nodiscard]] Method built_in_method(Context& context, TypeRef receiver,
                                      const names::BuiltinMember& member) {
     TypeTable& types = context.result.types;
