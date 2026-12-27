@@ -58,6 +58,10 @@ public:
     void record(std::string_view line) {
         events_ << line << '\n';
         events_.flush();
+        // A lost event would be read as one that did not happen.
+        if (!events_) {
+            std::_Exit(kRunnerFault);
+        }
     }
 
     // A null pointer where the open fails.

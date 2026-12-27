@@ -192,6 +192,9 @@ run_process(Command command, const fs::path& directory, std::chrono::millisecond
         if (WaitForSingleObject(process, kEndLimit) != WAIT_OBJECT_0) {
             return Fault("a process does not end");
         }
+        if (waited == WAIT_FAILED) {
+            return Fault("a process cannot be waited for");
+        }
         return std::nullopt;
     }
     DWORD status = 0;
@@ -438,8 +441,12 @@ NativeOutcome NativeProgram::run(const Case& of, std::chrono::milliseconds limit
     // What an earlier run left must not be read as this one's.
     const fs::path directory = this->directory();
     std::error_code error;
-    fs::remove(directory / kDumpFile, error);
-    fs::remove(directory / kEventsFile, error);
+    for (const auto name : {kDumpFile, kEventsFile}) {
+        fs::remove(directory / name, error);
+        if (error) {
+            return ended("a file of an earlier run cannot be removed: " + error.message());
+        }
+    }
     if (const auto written = write_text(directory / kImageFile, text_of(encode(call->image)));
         !written) {
         return ended(written.error());

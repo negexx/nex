@@ -159,6 +159,7 @@ struct Case { std::string_view name, source, function; Arguments arguments;
 - Cases: the decoder's table rows and all 256 first bytes with view identity; `x = f(x)`; swapped fields; spreads; `get`; `str` cuts; a view of a global; nested `Result`.
 - `NativeLayout.*`: `Layouts` against LLVM's data layout and `layout_host.c`.
 - Check: NATIVE, TN(`^Native(Layout|Agree)\.`). NAT-LAYOUT, NAT-STR (native).
+- From the review of T10: the probe thunk loads each argument by its LLVM parameter type; an aggregate passed by pointer needs the argument's address instead, and so does a result through a pointer. `check_index`, `check_range` and `check_bound` have no agreement case yet.
 
 **T12. Drops, `File`, events.** hard / high. After T11.
 - Create: `compiler/llvm/{cleanup.cpp,builtins.cpp}`. Modify: `compiler/llvm/{function.hpp,CMakeLists.txt}`, `tests/native/{scripted_rt.cpp,agree_cases.hpp}`

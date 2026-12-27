@@ -591,6 +591,11 @@ private:
         if (each != 0 && count > std::numeric_limits<std::uint64_t>::max() / each) {
             return Fault(std::format("a view has {} elements", count));
         }
+        // Elements of no size take no memory, so nothing else limits their count.
+        constexpr std::uint64_t kMostEmpty = 1ULL << 16U;
+        if (each == 0 && count > kMostEmpty) {
+            return Fault(std::format("a view has {} elements", count));
+        }
         return bytes_at(address, each * count).transform([&](View /*bytes*/) {
             return node_of(std::move(open), elements_of(*types_, type, count), address, "]");
         });
