@@ -1081,6 +1081,54 @@ TEST(IrEval, AStrIsCut) {
     EXPECT_EQ(bytes_of(std::get<eval::Text>(value->data)), "c");
 }
 
+// The check of one offset into a text of m.f. A trap must have the span of the check.
+Outcome boundary(std::string of, std::uint64_t offset) {
+    Body body;
+    const SlotId text = body.parameter(body.str, "text");
+    const SlotId at = body.parameter(body.usize);
+    const SlotId unused = body.slot(body.boolean);
+    body.emit(Const{.dst = unused, .value = true});
+    body.emit(CheckBoundary{.text = text, .offset = at});
+    Outcome outcome = body.run({eval::text(std::move(of)), plus(offset)});
+    if (const auto* trap = std::get_if<eval::Trap>(&outcome.end)) {
+        EXPECT_EQ(trap->span.begin, 2U);
+    }
+    return outcome;
+}
+
+// The bytes 0x80 and 0xBF are the least and the greatest inside a character; 0x7F, 0xC2 and 0xF4
+// start one.
+TEST(IrEval, ABoundaryCheckTrapsRangeInsideACharacter) {
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 0)), "nothing");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 1)), "nothing");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 2)), "trap range");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 3)), "nothing");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 4)), "trap range");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 5)), "trap range");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 6)), "trap range");
+    EXPECT_EQ(summary(boundary("\x7F\xC2\x80\xF4\x8F\xBF\xBF", 7)), "nothing");
+    EXPECT_EQ(summary(boundary("", 0)), "nothing");
+}
+
+// check_range comes first, so an offset past the length is a mistake of the lowering.
+TEST(IrEval, ABoundaryCheckPastTheLengthFaults) {
+    expect_fault(boundary("ab", 3), "text has no offset 3");
+    expect_fault(boundary("", 1), "text has no offset 1");
+}
+
+// The text is the first byte of two: its end is a boundary, whatever byte its storage has next.
+TEST(IrEval, ABoundaryCheckReadsNothingAtTheLength) {
+    Body body;
+    const SlotId text = body.parameter(body.str);
+    const SlotId none = body.slot(body.usize);
+    const SlotId one = body.slot(body.usize);
+    body.emit(Const{.dst = none, .value = number(0)});
+    body.emit(Const{.dst = one, .value = number(1)});
+    body.emit(Subview{.dst = text, .base = text, .lower = none, .upper = one});
+    body.emit(CheckBoundary{.text = text, .offset = one});
+    EXPECT_EQ(summary(body.run({eval::text("\xC3\xA9")})), "nothing");
+}
+
 // ----- Globals -----
 
 // {1, 2} spread twice, then 7.

@@ -472,6 +472,10 @@ private:
                            slot_name(check.offset), slot_name(check.length));
     }
 
+    [[nodiscard]] static std::string text_of(const CheckBoundary& check) {
+        return std::format("check_boundary {}, {}", slot_name(check.text), slot_name(check.offset));
+    }
+
     [[nodiscard]] static std::string text_of(const CheckAssert& check) {
         return std::format("check_assert {}", slot_name(check.condition));
     }

@@ -45,7 +45,7 @@ Checks: >
   -readability-trailing-comma
 WarningsAsErrors: '*'
 # Only this repository's headers. Third-party and LLVM headers are system headers.
-HeaderFilterRegex: '^(.*[/\\])?(compiler|tools|tests)[/\\].*\.(h|hpp)$'
+HeaderFilterRegex: '^(.*[/\\])?(compiler|runtime|tools|tests)[/\\].*\.(h|hpp)$'
 FormatStyle: file
 CheckOptions:
   # main of a tool catches std::exception and reports it. The check still follows a throw from

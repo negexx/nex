@@ -1,5 +1,7 @@
-// The nex command-line driver. main is the process boundary: it passes the arguments to run_check,
-// writes its bytes unchanged, and turns an exception into a message and an exit status.
+// The nex command-line driver. main is the process boundary: it passes the arguments to run_build
+// for the build command and else to run_check, writes the bytes unchanged, and turns an exception
+// into a message and an exit status.
+#include "nex/build.hpp"
 #include "nex/check.hpp"
 #include "nex/stdio_mode.hpp"
 
@@ -39,7 +41,9 @@ int main(int argc, char** argv) {
         const std::span<char*> raw{argv, static_cast<std::size_t>(argc)};
         const auto arguments =
             raw | std::views::drop(1) | std::ranges::to<std::vector<std::string_view>>();
-        const nex::CheckRun run = nex::run_check(arguments);
+        // run_check reports a missing and an unknown command.
+        const bool build = !arguments.empty() && arguments.front() == "build";
+        const nex::CheckRun run = build ? nex::run_build(arguments) : nex::run_check(arguments);
         // Each stream is set to binary mode only when this run writes to it. A text run writes
         // standard error alone, so a closed standard output does not fail it.
         if ((!run.out.empty() && !nex::use_binary_mode(nex::StandardStream::output)) ||

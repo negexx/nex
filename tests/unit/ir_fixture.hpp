@@ -203,6 +203,7 @@ private:
     b.end(f, blocks[0], Jump{blocks[1]});
 
     in(1, Const{.dst = path, .value = std::string{"a\"b\\\n\x01"}});
+    in(1, CheckBoundary{.text = path, .offset = n});
     in(1, CallBuiltin{.dst = at(result), .builtin = Builtin::file_open, .arguments = {path}});
     b.end(f, blocks[1],
           CaseTest{.place = at(result),

@@ -1,6 +1,6 @@
 # 0024. The cleanup plan, drop flags and the shared event scanner
 
-- Status: proposed
+- Status: accepted (by the owner on 26 December 2026)
 - Date: 2026-12-26
 
 ## Context
