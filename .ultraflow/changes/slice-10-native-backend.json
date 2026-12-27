@@ -494,11 +494,15 @@
         "docs/contracts/diagnostic-codes.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "77e017cd-b912-4255-bfa1-4d3acd17e3ee",
+      "evidence": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
     },
     {
       "id": "t14",
@@ -1274,6 +1278,29 @@
       "action": "done",
       "key": "t12",
       "note": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
+    },
+    {
+      "at": "2026-12-27T13:20:44.035Z",
+      "action": "start",
+      "key": "t13"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:56:27.368Z",
+      "key": "t13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T14:06:02.890Z",
+      "key": "t13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T14:06:03.102Z",
+      "action": "done",
+      "key": "t13",
+      "note": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
     }
   ],
   "challengeRequired": true,
