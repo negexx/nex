@@ -431,11 +431,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0d371a81-7089-41f2-bb50-7a3700fd5f2c",
+      "evidence": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
     },
     {
       "id": "t12",
@@ -1220,6 +1224,29 @@
       "action": "done",
       "key": "t10",
       "note": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T11:48:36.494Z",
+      "action": "start",
+      "key": "t11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:33:19.873Z",
+      "key": "t11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:39:17.909Z",
+      "key": "t11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:39:22.409Z",
+      "action": "done",
+      "key": "t11",
+      "note": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
     }
   ],
   "challengeRequired": true,
