@@ -552,12 +552,15 @@
         "CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T16:38:37.919Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0b49b839-3a9e-475a-a4ef-988875eb742a",
+      "evidence": "1d67604+0bbe4e0: official check 24/24 with native build and format-check; tidy of new files clean; reviewer pass, minors only"
     },
     {
       "id": "t16",
@@ -578,12 +581,15 @@
         "tools/nex/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T16:38:37.804Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ca96f853-3778-4401-9802-08049d07e216",
+      "evidence": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
     },
     {
       "id": "t17",
@@ -1334,6 +1340,30 @@
       "at": "2026-12-27T16:38:37.919Z",
       "action": "start",
       "key": "t15"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:21:06.669Z",
+      "key": "t15",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:21:40.895Z",
+      "key": "t16",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T17:21:49.749Z",
+      "action": "done",
+      "key": "t15",
+      "note": "1d67604+0bbe4e0: official check 24/24 with native build and format-check; tidy of new files clean; reviewer pass, minors only"
+    },
+    {
+      "at": "2026-12-27T17:21:49.940Z",
+      "action": "done",
+      "key": "t16",
+      "note": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
     }
   ],
   "challengeRequired": true,
