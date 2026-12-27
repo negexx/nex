@@ -360,11 +360,12 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T10:22:03.785Z"
     },
     {
       "id": "t10",
@@ -1160,6 +1161,11 @@
       "action": "done",
       "key": "t4",
       "note": "8507588; official check t4 exit 0 (both presets build and format-check, ctest 3099 and 3114 tests with 0 failed, tidy of both); reviewer pass, minor notes applied"
+    },
+    {
+      "at": "2026-12-27T10:22:03.798Z",
+      "action": "start",
+      "key": "t9"
     }
   ],
   "challengeRequired": true,
