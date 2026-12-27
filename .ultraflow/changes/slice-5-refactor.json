@@ -35,11 +35,15 @@
       "refs": [],
       "files": [],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3a76976d-509a-4486-aa2d-4eea4a1b7dd2",
+      "evidence": "f35a5c0 (compiler 765a180); harness selfcheck exit 0; review by opus reviewer: 6 majors and minors fixed by the implementer; no repo code changed"
     },
     {
       "id": "s1",
@@ -62,11 +66,14 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-26T23:28:35.982Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s2",
@@ -526,6 +533,40 @@
       "at": "2026-12-26T19:43:33.017Z",
       "action": "approve",
       "note": "Owner in chat, 2026-12-26: 'Approve plan', with the recommended answers, including a local commit for each accepted step."
+    },
+    {
+      "at": "2026-12-26T19:43:38.597Z",
+      "action": "start",
+      "key": "s0"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T23:07:13.777Z",
+      "key": "s0",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T23:28:35.454Z",
+      "key": "s0",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T23:28:35.655Z",
+      "action": "done",
+      "key": "s0",
+      "note": "f35a5c0 (compiler 765a180); harness selfcheck exit 0; review by opus reviewer: 6 majors and minors fixed by the implementer; no repo code changed"
+    },
+    {
+      "at": "2026-12-26T23:28:35.983Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T00:05:32.764Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
     }
   ],
   "challengeRequired": true,

@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ostream>
+#include <print>
 #include <set>
 #include <string>
 #include <string_view>
@@ -457,6 +459,158 @@ TEST(AnalysisDeclarations, ATypeThatSharesItsPartsIsAskedOnce) {
     EXPECT_TRUE(facts.holds_storage(type));
     EXPECT_TRUE(facts.visibly_holds(type));
     EXPECT_FALSE(facts.holds_parameter(type));
+}
+
+// ----- What the refactor of slice 5 must keep: bindings, shared types and type numbers -----
+
+// The bindings of the module "main" in the order of their sites: the kind of the site (0 statement,
+// 1 pattern, 2 catch, 3 parameter), and the number and the spelling of the type.
+struct Bound {
+    std::size_t site{};
+    std::uint32_t type{};
+    std::string spelled;
+
+    friend bool operator==(const Bound&, const Bound&) = default;
+
+    friend std::ostream& operator<<(std::ostream& out, const Bound& bound) {
+        std::print(out, "{{{}, {}, {}}}", bound.site, bound.type, bound.spelled);
+        return out;
+    }
+};
+
+[[nodiscard]] std::vector<Bound> bindings_of(const Typed& typed) {
+    std::vector<Bound> all;
+    for (const auto& [site, type] : typed.analysis.modules.front().bindings) {
+        all.push_back({.site = site.index(),
+                       .type = type.index,
+                       .spelled = typed.analysis.types.spell(type, typed.checked.resolution)});
+    }
+    return all;
+}
+
+[[nodiscard]] std::vector<std::string> types_of(const Typed& typed) {
+    std::vector<std::string> all;
+    for (std::uint32_t at = 0; at < typed.analysis.types.size(); ++at) {
+        all.push_back(typed.analysis.types.spell(TypeRef{.index = at}, typed.checked.resolution));
+    }
+    return all;
+}
+
+TEST(AnalysisDeclarations, ABindingAtEachKindOfSite) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = "enum E { bad(u8) }\n"
+                             "fn g() -> u8 throws(E) { return 0 }\n"
+                             "fn f(c: bool) {\n"
+                             "    let x = g() catch |e| {\n"
+                             "        return\n"
+                             "    }\n"
+                             "    for i in 0..2 {}\n"
+                             "    match Option.some(x) { .some(v) => {}, .none => {} }\n"
+                             "}\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{{.site = 0, .type = 5, .spelled = "u8"},
+                                                      {.site = 0, .type = 1, .spelled = "usize"},
+                                                      {.site = 1, .type = 5, .spelled = "u8"},
+                                                      {.site = 2, .type = 3, .spelled = "E"},
+                                                      {.site = 3, .type = 2, .spelled = "bool"}}));
+}
+
+TEST(AnalysisDeclarations, ATypeNamedBeforeAndAfterItsDeclarationIsOneType) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "fn early(a: S, b: A) {}\n"
+                                             "struct S { x: u8 }\n"
+                                             "type A = [S; 2]\n"
+                                             "fn late(a: S, b: A) {}\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    const Bound s{.site = 3, .type = 4, .spelled = "S"};
+    const Bound a{.site = 3, .type = 5, .spelled = "[S; 2]"};
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{s, a, s, a}));
+}
+
+TEST(AnalysisDeclarations, AnErroneousAliasUsedTwiceIsReportedOnce) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "type B = View\n"
+                                             "fn f(a: B) {}\n"
+                                             "fn g(a: B) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
+    const Bound error{.site = 3, .type = 3, .spelled = "<error>"};
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{error, error}));
+    EXPECT_TRUE(typed.analysis.signatures_rejected);
+}
+
+TEST(AnalysisDeclarations, AnErrorWrittenTwiceIsReportedTwice) {
+    const Typed typed = type_check({{.path = "main", .text = "fn f(a: View, b: View) {}\n"}});
+    const Reported report{.code = "NX0401", .module = "main", .line = 1};
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{report, report}));
+    const Bound error{.site = 3, .type = 4, .spelled = "<error>"};
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{error, error}));
+}
+
+// The length is typed while the written type of the parameter is, and the annotated let in it types
+// a written type of its own.
+TEST(AnalysisDeclarations, AMatchInALengthTypesItsAnnotatedLet) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum E { a, b }\n"
+                                             "const C: E = .a\n"
+                                             "fn f(x: [u8; match C { .a => 2, .b => {\n"
+                                             "    let k: u16 = 1\n"
+                                             "} }]) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+    EXPECT_EQ(types_of(typed), (std::vector<std::string>{"<handed off>", "usize", "bool", "E",
+                                                         "void", "<error>", "u8", "u16"}));
+    EXPECT_EQ(bindings_of(typed),
+              (std::vector<Bound>{{.site = 0, .type = 7, .spelled = "u16"},
+                                  {.site = 3, .type = 5, .spelled = "<error>"}}));
+}
+
+TEST(AnalysisDeclarations, ACatchOfACallInALengthTypesItsAnnotatedLet) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum E { a }\n"
+                                             "fn g() -> usize throws(E) { return 1 }\n"
+                                             "fn f(x: [u8; g() catch {\n"
+                                             "    let k: u16 = 1\n"
+                                             "}]) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+    EXPECT_EQ(
+        types_of(typed),
+        (std::vector<std::string>{"<handed off>", "usize", "bool", "E", "void", "<error>",
+                                  "Result<usize, E>", "u8", "Result<usize, <handed off>>", "u16"}));
+    EXPECT_EQ(bindings_of(typed),
+              (std::vector<Bound>{{.site = 0, .type = 9, .spelled = "u16"},
+                                  {.site = 3, .type = 5, .spelled = "<error>"}}));
+}
+
+TEST(AnalysisDeclarations, ACatchOfAConstantInALengthTypesItsAnnotatedLet) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const R: Result<usize, bool> = .ok(1)\n"
+                                             "fn f(x: [u8; R catch {\n"
+                                             "    let k: u16 = 1\n"
+                                             "}], y: u16) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));
+    EXPECT_EQ(types_of(typed),
+              (std::vector<std::string>{"<handed off>", "usize", "bool", "void", "<error>", "u16",
+                                        "Result<usize, bool>", "u8"}));
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{{.site = 0, .type = 5, .spelled = "u16"},
+                                                      {.site = 3, .type = 4, .spelled = "<error>"},
+                                                      {.site = 3, .type = 5, .spelled = "u16"}}));
+}
+
+TEST(AnalysisDeclarations, ALengthThatIsAConstantExpressionGivesTheParameterItsType) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const N: usize = 2\n"
+                                             "fn f(a: [u8; N + 1]) {}\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(bindings_of(typed),
+              (std::vector<Bound>{{.site = 3, .type = 6, .spelled = "[u8; 3]"}}));
+    EXPECT_EQ(types_of(typed), (std::vector<std::string>{"<handed off>", "usize", "bool", "void",
+                                                         "<error>", "u8", "[u8; 3]"}));
+    EXPECT_EQ(declared(typed, SymbolKind::constant, "N"), "usize");
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

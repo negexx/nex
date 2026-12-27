@@ -286,6 +286,26 @@ TEST(AnalysisHandling, ATestBlockHandlesItsResults) {
     expect_functions("test \"t\" {\nlet r = g()\nexpect.error(r, .bad)\n}", {});
 }
 
+// ----- One body after another -----
+
+// Two bodies with the same names: what one leaves behind is nothing to the next.
+TEST(AnalysisHandling, ABodyKeepsNothingOfTheBodyBeforeIt) {
+    constexpr std::string_view kHandles{"let r = g()\nvar s = g()\n_ = s\n_ = r\ns = r\n_ = s\n"};
+    constexpr std::string_view kDrops{"let r = g()\nvar s = g()\ns = g()\n_ = s\n"};
+    // kDrops: s is assigned over on its third line, and r is dropped at its first.
+    expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kHandles, kDrops),
+                     {9, 11});
+    expect_functions(std::format("fn two() {{\n{}}}\nfn one() {{\n{}}}", kDrops, kHandles), {1, 3});
+}
+
+TEST(AnalysisHandling, AMemberOfAResultIsReportedInEachBody) {
+    constexpr std::string_view kReads{"let r = g()\n_ = r.value\n"};
+    constexpr std::string_view kHandles{"let r = g()\n_ = r\n"};
+    expect_functions(std::format("fn one() {{\n{0}}}\nfn two() {{\n{0}}}", kReads), {2, 6});
+    expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kReads, kHandles), {2});
+    expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kHandles, kReads), {6});
+}
+
 // ----- A member of a Result (R11) -----
 
 TEST(AnalysisHandling, AResultHasNoMember) {
