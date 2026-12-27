@@ -3,6 +3,7 @@
 // The tables are keyed by syntax IDs, and the trees are not changed.
 #pragma once
 
+#include "analysis/binding_table.hpp"  // IWYU pragma: export
 #include "analysis/constant_table.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "analysis/sparse_runs.hpp"
@@ -27,7 +28,6 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace nex::analysis {
@@ -74,13 +74,6 @@ enum class TypeKind : std::uint8_t {
 
 // The most bytes of a type that spell writes before it cuts the text with "...".
 inline constexpr std::size_t kMaxSpelledLength = 200;
-
-// An index into a TypeTable.
-struct TypeRef {
-    std::uint32_t index{};
-
-    friend auto operator<=>(const TypeRef&, const TypeRef&) = default;
-};
 
 // The type arguments of a type: a list in its TypeTable. Equal lists have one handle, and the
 // default is the empty one.
@@ -328,15 +321,6 @@ struct Target {
     TypeRef type;                             // of a conversion: the target type
 };
 
-struct ParameterSite {
-    FnId fn;
-    std::uint32_t index{};
-
-    friend auto operator<=>(const ParameterSite&, const ParameterSite&) = default;
-};
-
-using BindingSite = std::variant<StmtId, PatternId, ExprId, ParameterSite>;
-
 struct SegmentInfo {
     std::optional<Target> target;
     TypeRef type;
@@ -387,7 +371,7 @@ struct ModuleTypes {
     TargetTable targets;                               // calls, members, cases, literals
     std::vector<std::optional<Target>> patterns;       // by PatternId.index: the case named
     SparseRuns<SegmentInfo> paths;                     // by ExprId.index of a PathExpr
-    std::map<BindingSite, TypeRef> bindings;
+    BindingTable bindings;
     // By ExprId.index: a call, a struct literal, a case.
     std::map<std::uint32_t, GenericUse> generic_uses;
     // By TypeId.index: a written type of a generic struct or enum, aliases included.

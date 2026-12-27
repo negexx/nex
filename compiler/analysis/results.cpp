@@ -462,7 +462,7 @@ std::pair<TypeRef, TypeRef> Walker::caught_types(ExprId caught) {
 
 void Walker::bind_error(ExprId expr, TypeRef type) {
     Context& context = context_;
-    tables().bindings.insert_or_assign(expr, type);
+    tables().bindings.set(expr, type);
     if (const auto local = context.queries.declared(body_.module, SymbolKind::local, expr)) {
         context.declared.symbols[local->index] = type;
     }

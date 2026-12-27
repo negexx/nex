@@ -93,12 +93,14 @@ The engine stays: one iterative walk with one stack of work ([ADR 0010](../decis
   ```cpp
   [[nodiscard]] TypeRef at(BindingSite site) const;
   [[nodiscard]] std::optional<TypeRef> find(BindingSite site) const;
-  void set(BindingSite site, TypeRef type);                     // a statement, pattern or catch
+  void set(StmtId stmt, TypeRef type);                          // one overload for each of a
+  void set(PatternId pattern, TypeRef type);                    // statement, a pattern and a
+  void set(ExprId caught, TypeRef type);                        // catch
   void set_parameters(FnId fn, std::span<const TypeRef> types);
   [[nodiscard]] std::vector<std::pair<BindingSite, TypeRef>> entries() const;  // in site order
   ```
 
-- `DeclaredTypes::functions` becomes a `SparseRuns<FnTypes>` by `SymbolId`. Its elements do not move, so the spans that calls hold stay valid. `interface_methods` stays a map, because slice 6's files read it.
+- `DeclaredTypes::functions` becomes an `FnTable`, a vector sorted by `SymbolId` (ADR 0031). Its elements do not move, so the spans that calls hold stay valid. `interface_methods` stays a map, because slice 6's files read it.
 - A source mark takes at most 2 bytes. The log of typed expressions is emptied before each body.
 
 **Structure (ADR 0030)**

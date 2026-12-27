@@ -112,7 +112,7 @@ std::optional<names::SymbolId> Walker::local_of(StmtId stmt) const {
 
 void Walker::set_binding(StmtId stmt, std::optional<names::SymbolId> local, TypeRef type) {
     Context& context = context_;
-    tables().bindings.insert_or_assign(stmt, type);
+    tables().bindings.set(stmt, type);
     if (local) {
         context.declared.symbols[local->index] = type;
     }

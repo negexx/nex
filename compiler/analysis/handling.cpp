@@ -729,11 +729,10 @@ private:
     // parameter.
     [[nodiscard]] std::optional<TypeRef> bound_type(StmtId stmt) const {
         const Context& context = context_;
-        const auto& bindings = context.result.modules[module_.index].bindings;
-        const auto found = bindings.find(stmt);
-        return found != bindings.end() &&
-                       (kind_of(found->second) == TypeKind::result || condition_of(found->second))
-                   ? std::optional{found->second}
+        const std::optional<TypeRef> found =
+            context.result.modules[module_.index].bindings.find(stmt);
+        return found && (kind_of(*found) == TypeKind::result || condition_of(*found))
+                   ? found
                    : std::nullopt;
     }
 

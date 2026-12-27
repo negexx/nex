@@ -164,7 +164,8 @@ TEST(AnalysisConstraints, TheSignaturesOfAnInterfaceAreKept) {
     ASSERT_TRUE(interface.has_value());
     const std::vector<SymbolId> methods = context.queries.interface_methods(*interface);
     ASSERT_EQ(methods.size(), 2U);
-    EXPECT_TRUE(context.declared.functions.empty());
+    EXPECT_FALSE(context.declared.functions.find(methods[0]).has_value());
+    EXPECT_FALSE(context.declared.functions.find(methods[1]).has_value());
     ASSERT_EQ(context.declared.interface_methods.size(), 2U);
 
     const FnTypes& a = context.declared.interface_methods.at(methods[0]);

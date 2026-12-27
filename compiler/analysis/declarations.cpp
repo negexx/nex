@@ -414,9 +414,8 @@ void declare_function(Context& context, ModuleId module, FnId fn, std::optional<
     types.receiver = receiver;
     for (std::uint32_t index = 0; index < signature->params.size(); ++index) {
         set_type(context, signature->params[index], types.params[index]);
-        context.result.modules[module.index].bindings.insert_or_assign(
-            ParameterSite{.fn = fn, .index = index}, types.params[index]);
     }
+    context.result.modules[module.index].bindings.set_parameters(fn, types.params);
     if (self) {
         set_type(context, signature->self_value, *self);
     }
@@ -430,7 +429,7 @@ void declare_function(Context& context, ModuleId module, FnId fn, std::optional<
                                                  .symbol = {}});
     }
     context.result.returned.insert_or_assign(signature->symbol, returned);
-    context.declared.functions.insert_or_assign(signature->symbol, std::move(types));
+    context.declared.functions.set(signature->symbol, std::move(types));
 }
 
 // The type of a struct or enum in its own declaration: over its own generic parameters.
@@ -1043,18 +1042,18 @@ void resolve_unit(Context& context, const LengthUnit& unit) {
             break;
         case LengthUnit::Slot::param:
             set_type(context, unit.parameter, type);
-            if (function != context.declared.functions.end()) {
-                function->second.params[unit.index] = type;
+            if (function) {
+                function->get().params[unit.index] = type;
             }
             break;
         case LengthUnit::Slot::result:
-            if (function != context.declared.functions.end()) {
-                function->second.result = type;
+            if (function) {
+                function->get().result = type;
             }
             break;
         case LengthUnit::Slot::throws:
-            if (function != context.declared.functions.end()) {
-                function->second.throws = type;
+            if (function) {
+                function->get().throws = type;
             }
             break;
         case LengthUnit::Slot::other:
@@ -1144,11 +1143,7 @@ std::optional<TypeRef> declared_type(const Context& context, SymbolId symbol) {
 std::optional<std::reference_wrapper<const FnTypes>> fn_types(const Context& context,
                                                               SymbolId function) {
     note_read(context, function);
-    const auto found = context.declared.functions.find(function);
-    if (found == context.declared.functions.end()) {
-        return std::nullopt;
-    }
-    return std::cref(found->second);
+    return context.declared.functions.find(function);
 }
 
 std::span<const TypeRef> payload_types(const Context& context, SymbolId enum_case) {

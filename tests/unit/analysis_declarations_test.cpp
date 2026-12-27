@@ -20,8 +20,11 @@
 #include <ostream>
 #include <print>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -30,11 +33,14 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::BindingSite;
 using nex::analysis::ParameterSite;
+using nex::analysis::TypeKind;
 using nex::analysis::TypeRef;
 using nex::analysis::detail::Context;
 using nex::analysis::detail::declare_types;
+using nex::analysis::detail::fn_types;
+using nex::analysis::detail::FnTable;
+using nex::analysis::detail::FnTypes;
 using nex::analysis::detail::make_context;
 using nex::analysis::detail::StorageFacts;
 using nex::names::SymbolId;
@@ -45,15 +51,27 @@ using nex::names::SymbolKind;
                                               std::uint32_t count) {
     std::vector<TypeRef> types;
     for (std::uint32_t index = 0; index < count; ++index) {
-        const auto found = typed.analysis.modules.front().bindings.find(
-            BindingSite{ParameterSite{.fn = fn, .index = index}});
-        if (found == typed.analysis.modules.front().bindings.end()) {
+        const std::optional<TypeRef> found =
+            typed.analysis.modules.front().bindings.find(ParameterSite{.fn = fn, .index = index});
+        if (!found) {
             ADD_FAILURE() << "no binding for parameter " << index;
             continue;
         }
-        types.push_back(found->second);
+        types.push_back(*found);
     }
     return types;
+}
+
+// The signature kept for the function of the first module; an empty one, and a failure, for none.
+[[nodiscard]] FnTypes signature_of(const Context& context, std::uint32_t fn) {
+    const auto function = context.queries.function({.index = 0}, {.index = fn});
+    if (function) {
+        if (const auto types = fn_types(context, function->symbol)) {
+            return *types;
+        }
+    }
+    ADD_FAILURE() << "no signature for function " << fn;
+    return {};
 }
 
 [[nodiscard]] std::vector<std::string> spelled(const Typed& typed,
@@ -488,9 +506,9 @@ TEST(AnalysisDeclarations, WhatATypeHoldsThatCanBeBorrowed) {
     declare_types(context);
     ASSERT_TRUE(context.reports.empty());
 
-    ASSERT_EQ(context.declared.functions.size(), 1U);
     StorageFacts facts{context.result};
-    const std::vector<TypeRef>& types = context.declared.functions.begin()->second.params;
+    const std::vector<TypeRef> types = signature_of(context, 0).params;
+    ASSERT_EQ(types.size(), 26U);
     const auto storage =
         positions(types, [&facts](const TypeRef& type) { return facts.holds_storage(type); });
     const auto parameter =
@@ -513,12 +531,94 @@ TEST(AnalysisDeclarations, ATypeThatSharesItsPartsIsAskedOnce) {
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
     declare_types(context);
-    ASSERT_EQ(context.declared.functions.size(), 1U);
     StorageFacts facts{context.result};
-    const TypeRef type = context.declared.functions.begin()->second.params.front();
+    const std::vector<TypeRef> types = signature_of(context, 0).params;
+    ASSERT_EQ(types.size(), 1U);
+    const TypeRef type = types.front();
     EXPECT_TRUE(facts.holds_storage(type));
     EXPECT_TRUE(facts.visibly_holds(type));
     EXPECT_FALSE(facts.holds_parameter(type));
+}
+
+// ----- The table of signatures -----
+
+[[nodiscard]] FnTypes giving(std::uint32_t type) {
+    return FnTypes{.params = {TypeRef{.index = type}},
+                   .modes = {},
+                   .result = {.index = type},
+                   .throws = std::nullopt};
+}
+
+TEST(FnTable, ASignatureIsFoundOnceItIsSet) {
+    FnTable table{{{.index = 2}, {.index = 5}, {.index = 9}}};
+    // In another order than that of the symbols, as the methods of impls come.
+    table.set({.index = 9}, giving(90));
+    table.set({.index = 2}, giving(20));
+    const auto last = table.find({.index = 9});
+    ASSERT_TRUE(last.has_value());
+    EXPECT_EQ(last->get().result, TypeRef{.index = 90});
+    const auto first = table.find({.index = 2});
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(first->get().result, TypeRef{.index = 20});
+    // One that is not set yet, and symbols that are not functions.
+    for (const std::uint32_t symbol : {0U, 5U, 7U, 100U}) {
+        EXPECT_FALSE(table.find({.index = symbol}).has_value()) << symbol;
+    }
+    EXPECT_FALSE(FnTable{}.find({.index = 0}).has_value());
+}
+
+// Calls hold spans of the parameters while other functions are declared.
+TEST(FnTable, ASignatureStaysWhereItIsWhileOthersAreSet) {
+    constexpr std::uint32_t kCount = 1000;
+    std::vector<SymbolId> symbols;
+    symbols.reserve(kCount);
+    for (std::uint32_t at = 0; at < kCount; ++at) {
+        symbols.push_back({.index = 3 * at});
+    }
+    FnTable table{std::move(symbols)};
+    table.set({.index = 1500}, giving(7));
+    const auto held = table.find({.index = 1500});
+    ASSERT_TRUE(held.has_value());
+    const std::span<const TypeRef> params = held->get().params;
+    for (std::uint32_t at = 0; at < kCount; ++at) {
+        if (at != 500) {
+            table.set({.index = 3 * at}, giving(at));
+        }
+    }
+    const auto again = table.find({.index = 1500});
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(&held->get(), &again->get());
+    EXPECT_EQ(params.data(), again->get().params.data());
+    EXPECT_EQ(params.front(), TypeRef{.index = 7});
+}
+
+TEST(FnTable, ASymbolThatIsNotAFunctionCannotBeSet) {
+    FnTable table{{{.index = 2}, {.index = 5}}};
+    EXPECT_THROW(table.set({.index = 3}, giving(1)), std::out_of_range);
+    EXPECT_THROW(table.set({.index = 6}, giving(1)), std::out_of_range);
+    EXPECT_FALSE(table.find({.index = 5}).has_value());
+}
+
+// The methods of an impl get their symbols after those of all functions, so here the order of
+// declaration is not that of the symbols.
+TEST(AnalysisDeclarations, FunctionsAndMethodsInAnyOrderHaveTheirSignatures) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface I { fn m() -> u8 }\n"
+                                 "interface J { fn n() -> u16 }\n"
+                                 "struct S {\n    x: u8\n    fn own() -> u32 { return 1 }\n}\n"
+                                 "impl I for S { fn m() -> u8 { return 1 } }\n"
+                                 "fn f() -> u64 { return 1 }\n"
+                                 "impl J for S { fn n() -> u16 { return 1 } }\n"
+                                 "fn g() -> i8 { return 1 }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    std::set<TypeKind> results;
+    for (std::uint32_t fn = 0; fn < checked.package.modules.front().tree.fn_count(); ++fn) {
+        results.insert(context.result.types.get(signature_of(context, fn).result).kind);
+    }
+    EXPECT_EQ(results,
+              (std::set{TypeKind::u8, TypeKind::u16, TypeKind::u32, TypeKind::u64, TypeKind::i8}));
 }
 
 // ----- What the refactor of slice 5 must keep: bindings, shared types and type numbers -----
@@ -540,7 +640,7 @@ struct Bound {
 
 [[nodiscard]] std::vector<Bound> bindings_of(const Typed& typed) {
     std::vector<Bound> all;
-    for (const auto& [site, type] : typed.analysis.modules.front().bindings) {
+    for (const auto& [site, type] : typed.analysis.modules.front().bindings.entries()) {
         all.push_back({.site = site.index(),
                        .type = type.index,
                        .spelled = typed.analysis.types.spell(type, typed.checked.resolution)});

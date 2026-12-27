@@ -113,6 +113,8 @@ nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
 # The sparse tables of the checker.
 nex_add_analysis_test(sparse_runs_test sparse_runs_test.cpp)
+# The bindings of a module by their sites (slice 5 refactor, step 7).
+nex_add_analysis_test(binding_table_test binding_table_test.cpp)
 # The IDs that records keep without the room of a std::optional.
 nex_add_analysis_test(compact_optional_test compact_optional_test.cpp)
 # Many short lists that share one array.

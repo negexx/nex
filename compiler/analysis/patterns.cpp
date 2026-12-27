@@ -281,7 +281,7 @@ std::uint32_t Walker::type_pattern(PatternId pattern, TypeRef type, PatternTypin
 
 void Walker::bind_pattern(PatternId pattern, TypeRef type) {
     Context& context = context_;
-    tables().bindings.insert_or_assign(pattern, type);
+    tables().bindings.set(pattern, type);
     if (const auto local = context.queries.declared(body_.module, SymbolKind::local, pattern)) {
         context.declared.symbols[local->index] = type;
     }

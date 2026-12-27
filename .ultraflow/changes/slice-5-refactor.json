@@ -223,14 +223,15 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T08:36:38.797Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "1f9b990a-f2d5-4f7b-a6d6-0ae5203dd790",
+      "evidence": "9a7750d: gate exit 0; compare 32285 runs 0 different; mixed -5.4..-5.6% on a quiet machine (goal 2.5%); opus reviewer pass"
     },
     {
       "id": "s7",
@@ -271,11 +272,14 @@
         "tests/unit/analysis_results_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T09:19:05.937Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s8",
@@ -677,6 +681,29 @@
       "action": "check",
       "at": "2026-12-27T09:17:12.385Z",
       "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T09:19:05.619Z",
+      "action": "done",
+      "key": "s6",
+      "note": "9a7750d: gate exit 0; compare 32285 runs 0 different; mixed -5.4..-5.6% on a quiet machine (goal 2.5%); opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T09:19:05.938Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:00:22.799Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:12:16.211Z",
+      "key": "s7",
       "note": "passed (exit 0)"
     }
   ],
