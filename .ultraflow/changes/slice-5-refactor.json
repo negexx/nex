@@ -97,14 +97,15 @@
         "docs/contracts/cpp-style.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T00:06:25.421Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "84c15a8c-ed85-456e-8efd-338aded0e8a4",
+      "evidence": "9e81002: gate exit 0; harness compare 32251 runs 0 different; measure mixed -8.0% (CI -8.35..-7.75); opus reviewer pass"
     },
     {
       "id": "s3",
@@ -127,11 +128,14 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T00:42:06.188Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s4",
@@ -587,6 +591,23 @@
       "action": "check",
       "at": "2026-12-27T00:41:02.242Z",
       "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T00:42:05.743Z",
+      "action": "done",
+      "key": "s2",
+      "note": "9e81002: gate exit 0; harness compare 32251 runs 0 different; measure mixed -8.0% (CI -8.35..-7.75); opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T00:42:06.189Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T03:01:13.805Z",
+      "key": "s3",
       "note": "passed (exit 0)"
     }
   ],

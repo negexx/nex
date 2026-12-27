@@ -103,7 +103,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .conformances = {},
                     .uses = {},
                     .copyable = {},
-                    .drops = {}};
+                    .drops = {},
+                    .type_steps = {},
+                    .type_arguments = {}};
     // Who reads the finished tables cannot intern, and may have to name a type that they leave
     // open, or that of a length, which a range with no bound has nowhere else.
     static_cast<void>(context.result.types.of(TypeKind::handed_off));

@@ -21,6 +21,7 @@
 #include <format>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -136,13 +137,75 @@ void expect_at_most(const std::string& source, std::uint64_t limit) {
     EXPECT_LE(first, limit);
 }
 
-TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 18720); }
+TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 16192); }
 
-TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 13932); }
+TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 12644); }
 
-TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 24019); }
+TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 14823); }
 
-TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 5056); }
+TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 4954); }
+
+// How many more allocations analyze makes for the second program than for the first.
+[[nodiscard]] std::uint64_t added_allocations(const std::string& smaller,
+                                              const std::string& larger) {
+    std::array<std::uint64_t, 2> counts{};
+    for (const auto& [source, count] : std::views::zip(std::array{smaller, larger}, counts)) {
+        const names_fixture::Checked checked =
+            names_fixture::check({{.path = "main", .text = source}});
+        EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
+        static_cast<void>(allocations_of(checked));
+        count = allocations_of(checked);
+    }
+    std::println("{} allocations, then {}", counts.front(), counts.back());
+    return counts.back() - counts.front();
+}
+
+// The first of the two sizes that a growth test compares, and what the growth of the vectors of the
+// whole package may add from it to the second, twice as large.
+constexpr std::size_t kSmaller = 1000;
+constexpr std::uint64_t kGrowth = 64;
+// What the rules on views (view_headers.cpp) allocate for each written type that they ask about.
+constexpr std::uint64_t kForViews = 2;
+
+// A type with no parts, such as a scalar or a struct, is typed with nothing on the heap. There are
+// two fields for each of the count.
+TEST(AnalysisAllocations, AFieldOfATypeWithNoParts) {
+    const auto fields = [](std::size_t count) {
+        std::string text{"struct T { x: u8 }\nstruct S {\n"};
+        for (std::size_t k = 0; k < count; ++k) {
+            text += std::format("    a{0}: u32,\n    b{0}: T,\n", k);
+        }
+        return text + "}\n";
+    };
+    EXPECT_LE(added_allocations(fields(kSmaller), fields(2 * kSmaller)),
+              (2 * kSmaller * kForViews) + kGrowth);
+}
+
+// Nor does one with parts allocate once its parts and the type are known.
+TEST(AnalysisAllocations, AFieldOfAKnownTypeWithParts) {
+    const auto fields = [](std::size_t count) {
+        std::string text{"struct S {\n"};
+        for (std::size_t k = 0; k < count; ++k) {
+            text += std::format("    a{0}: Option<u64>,\n    b{0}: Result<Option<u8>, bool>,\n", k);
+        }
+        return text + "}\n";
+    };
+    EXPECT_LE(added_allocations(fields(kSmaller), fields(2 * kSmaller)),
+              (2 * kSmaller * kForViews) + kGrowth);
+}
+
+// The lists of a signature are made at their size: what each parameter adds is its binding.
+TEST(AnalysisAllocations, AParameterOfASignature) {
+    const auto function = [](std::size_t count) {
+        std::string text{"fn f("};
+        for (std::size_t k = 0; k < count; ++k) {
+            text += std::format("{}a{}: u32", k == 0 ? "" : ", ", k);
+        }
+        return text + ") {}\n";
+    };
+    EXPECT_LE(added_allocations(function(kSmaller), function(2 * kSmaller)),
+              (kSmaller * (1 + kForViews)) + kGrowth);
+}
 
 // A list of one node is looked up from the stack. That the list is known leaves only what the
 // lookup itself would allocate.

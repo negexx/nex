@@ -244,6 +244,35 @@ TEST(AnalysisDeclarations, AStructThatContainsItselfIsReportedOnce) {
     }
 }
 
+// A cycle is reported at its own first declaration: neither what leads to it nor what it leads to
+// is named, unless that is a cycle too.
+TEST(AnalysisDeclarations, EachCycleOfContainmentIsReportedAtItsFirstDeclaration) {
+    EXPECT_EQ(type_errors("struct Before { b: B }\n"
+                          "struct A { x: u8, b: Option<B> }\n"
+                          "struct B { d: D, a: [A; 2] }\n"
+                          "struct After { x: u8 }\n"
+                          "struct D { n: After, d: D }\n"
+                          "struct Twice { b: B, c: B, d: D }\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2},
+                                     {.code = "NX0401", .module = "main", .line = 5}}));
+}
+
+// More type arguments than one node of a list has.
+TEST(AnalysisDeclarations, ALongListOfTypeArgumentsHoldsWhatItsParametersAre) {
+    std::string parameters;
+    std::string scalars;
+    for (int k = 0; k < 40; ++k) {
+        parameters += std::format("T{}, ", k);
+        scalars += "u8, ";
+    }
+    const std::string wide = std::format("struct Wide<{}L> {{ v: L }}\n", parameters);
+    EXPECT_EQ(type_errors(wide + std::format("struct A {{ w: Wide<{}A> }}\n", scalars)),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));
+    EXPECT_EQ(type_errors(wide + std::format("struct A {{ w: Wide<A, {}> }}\n",
+                                             scalars.substr(0, scalars.size() - 2))),
+              std::vector<Reported>{});
+}
+
 TEST(AnalysisDeclarations, AnAliasCycleIsReportedOnce) {
     EXPECT_EQ(type_errors("type A = B\ntype B = [A; 1]\n"),
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
@@ -393,6 +422,37 @@ TEST(AnalysisDeclarations, TheHoldersOfBorrowableStorage) {
               (std::vector<std::string_view>{"OfArgument", "OfArguments", "OfArray", "OfBuffer",
                                              "OfEnum", "OfOption", "OfPayload", "OfResult", "OfStr",
                                              "OfString", "OfStruct", "OfView", "OfViewMut"}));
+}
+
+// A Buffer holds a view that is its element, though not by value, and a type argument counts only
+// where the struct or enum holds its parameter by value.
+TEST(AnalysisDeclarations, TheHoldersOfViewsAndTheParametersHeldByValue) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("struct Direct { v: str }\n"
+                                 "struct Through { d: Option<Direct> }\n"
+                                 "struct InBuffer { v: Buffer<Direct> }\n"
+                                 "struct Box<T> { v: T }\n"
+                                 "struct Tag<T> { n: u8 }\n"
+                                 "struct Row<T> { v: Buffer<T> }\n"
+                                 "struct Second<A, B> { t: Tag<A>, r: Row<A>, b: [Box<B>; 2] }\n"
+                                 "enum Either<A, B> { none, some(B), both(Second<B, A>) }\n"
+                                 "struct Held { v: Box<Direct> }\n"
+                                 "struct NotHeld { v: Tag<Direct>, w: Second<Direct, u8> }\n"
+                                 "struct Bytes { v: Buffer<u8> }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    EXPECT_EQ(named_in(checked, context.declared.view_holders),
+              (std::vector<std::string_view>{"Direct", "Held", "InBuffer", "Through"}));
+
+    std::vector<std::string> held;
+    held.reserve(context.result.storage.parameters.size());
+    for (const auto& [symbol, index] : context.result.storage.parameters) {
+        held.push_back(
+            std::format("{} {}", nex::names::symbol(checked.resolution, symbol).name, index));
+    }
+    std::ranges::sort(held);
+    EXPECT_EQ(held, (std::vector<std::string>{"Box 0", "Either 0", "Either 1", "Second 1"}));
 }
 
 // The positions of the types that hold in the sense asked.
@@ -611,6 +671,20 @@ TEST(AnalysisDeclarations, ALengthThatIsAConstantExpressionGivesTheParameterItsT
     EXPECT_EQ(types_of(typed), (std::vector<std::string>{"<handed off>", "usize", "bool", "void",
                                                          "<error>", "u8", "[u8; 3]"}));
     EXPECT_EQ(declared(typed, SymbolKind::constant, "N"), "usize");
+}
+
+// An alias whose length is evaluated has no parts where it is named, and waits for that length.
+TEST(AnalysisDeclarations, ANameOfAnAliasThatWaitsForItsLengthIsTypedWithIt) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const N: usize = 1 + 1\n"
+                                             "type Row = [u8; N + 1]\n"
+                                             "fn f(a: Row, b: Option<Row>) -> Row { return a }\n"
+                                             "struct S { r: Row }\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 2)),
+              (std::vector<std::string>{"[u8; 3]", "Option<[u8; 3]>"}));
+    EXPECT_EQ(returned(typed, SymbolKind::function, "f"), "[u8; 3]");
+    EXPECT_EQ(declared(typed, SymbolKind::field, "r"), "[u8; 3]");
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

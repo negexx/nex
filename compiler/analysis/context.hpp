@@ -101,6 +101,13 @@ struct Written {
     std::vector<names::SymbolId> defaults;                        // fields that are evaluated
 };
 
+// A written type that is to be typed: the first time with its parts still to do, and the second
+// time with them done (type_of_written).
+struct TypeStep {
+    TypeId type;
+    bool parts_done{};
+};
+
 // Where a body drops a value of a bare type parameter, as it would a Result that went unhandled
 // (slice 6, plan decision S9): a condition on the parameter, which is not reported there.
 struct Drop {
@@ -161,6 +168,10 @@ struct Context {
     std::function<bool(TypeRef)> copyable;
     // What the bodies of generic declarations drop, in the order found (conditions.hpp).
     std::vector<Drop> drops;
+    // Of type_of_written, kept so that a type does not allocate its own: the steps that are left,
+    // those of a call inside another one last, and the type arguments of the type being typed.
+    std::vector<TypeStep> type_steps;
+    std::vector<TypeRef> type_arguments;
 };
 
 // Notes a read of the type of the symbol. A constant that is being typed and has a type already, as
