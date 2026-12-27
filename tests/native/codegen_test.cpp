@@ -675,13 +675,19 @@ TEST(NativeCodegen, AConstantThatIsTooLargeIsRefused) {
             last = b.constant({.value = ir::ArrayConstant{{{.value = last, .spread = true},
                                                            {.value = last, .spread = true}}}});
         }
-        static_cast<void>(
-            b.global("main.big", b.array(b.type(TypeKind::u8), std::uint64_t{1} << times), last));
+        const TypeId bytes = b.array(b.type(TypeKind::u8), std::uint64_t{1} << times);
+        const ir::GlobalId big = b.global("main.big", bytes, last);
+        const FunctionId f = b.function("main.f", b.type(TypeKind::void_type));
+        const SlotId copy = b.slot(f, bytes);
+        const BlockId body = b.block(f);
+        b.emit(f, body, ir::Copy{.dst = at(copy), .source = at(big)});
+        b.end(f, body, ir::Return{});
         return emitted(b.module(), SourceMap{}, options_for(Form::llvm_ir));
     };
     EXPECT_TRUE(has(doubled(4), "[16 x i8] zeroinitializer, align 1"));
-    EXPECT_EQ(doubled(27), "error: main.big: a constant is larger than 67108864 bytes");
-    EXPECT_EQ(doubled(60), "error: main.big: a constant is larger than 67108864 bytes");
+    EXPECT_EQ(doubled(27), "error: main.f: main.big: a constant is larger than 67108864 bytes");
+    // The slot that would take it is refused first.
+    EXPECT_EQ(doubled(60), "error: main.f: a value is too large for the native backend");
 }
 
 // LLVM reserves some names that start with "llvm.", and a module of Nex may be called that.
@@ -690,6 +696,18 @@ TEST(NativeCodegen, AConstantOfAModuleCalledLlvmIsNoNameOfLlvm) {
                            .text = "const used: [u8; 2] = [1, 2]\n"
                                    "fn f() -> View<u8> { return used }\n"}});
     EXPECT_TRUE(has(emitted(of, options_for(Form::llvm_ir)), "@\"const$llvm.used\""));
+}
+
+// Lowering makes a global as soon as a constant is named, so one that nothing reads may be there.
+TEST(NativeCodegen, ATooLargeConstantThatNothingReadsIsLeftOut) {
+    Builder b;
+    const ir::ConstantId zero = b.constant({.value = number(0)});
+    const ir::ConstantId one = b.constant({.value = ir::ArrayConstant{{{.value = zero}}}});
+    static_cast<void>(
+        b.global("main.big", b.array(b.type(TypeKind::u8), std::uint64_t{1} << 27U), one));
+    const std::string ir = emitted(b.module(), SourceMap{}, options_for(Form::llvm_ir));
+    EXPECT_FALSE(has(ir, "error:")) << ir;
+    EXPECT_FALSE(has(ir, "const$main.big")) << ir;
 }
 
 TEST(NativeCodegen, AValueThatIsTooLargeIsRefused) {

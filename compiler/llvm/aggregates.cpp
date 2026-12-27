@@ -31,6 +31,10 @@ FunctionEmitter::locate(const ir::Place& place) {
         const ir::GlobalId global = std::get<ir::GlobalId>(place.root);
         at = {.address = program_->globals[global.index],
               .type = program_->module->globals[global.index].type};
+        if (at.address == nullptr) {
+            return std::unexpected(
+                too_large_constant(program_->module->globals[global.index].name));
+        }
     }
     for (const ir::Step& step : place.steps) {
         const auto address = take_step(at, step);

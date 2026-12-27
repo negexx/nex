@@ -16,7 +16,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <format>
 #include <limits>
 #include <map>
@@ -205,13 +204,18 @@ Done define_globals(Program& program) {
     for (const ir::Global& global : program.module->globals) {
         const ir::TypeLayout layout = program.layouts.of(global.type);
         if (layout.too_large || layout.size > kMostConstantBytes) {
-            return std::unexpected(std::format("{}: a constant is larger than {} bytes",
-                                               global.name, kMostConstantBytes));
+            // An error only where something reads it: locate reports that.
+            program.globals.push_back(nullptr);
+            continue;
         }
         program.globals.push_back(
             add_data(program, writer.write(global), "const$" + global.name, layout.align));
     }
     return {};
+}
+
+std::string too_large_constant(std::string_view name) {
+    return std::format("{}: a constant is larger than {} bytes", name, kMostConstantBytes);
 }
 
 }  // namespace nex::native
