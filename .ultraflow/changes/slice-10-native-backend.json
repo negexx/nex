@@ -682,11 +682,15 @@
         "tests/unit/build_command_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ffb2a67f-0244-4cb1-9520-0b292bb6157c",
+      "evidence": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
     },
     {
       "id": "t20",
@@ -1412,6 +1416,23 @@
       "action": "done",
       "key": "t18",
       "note": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
+    },
+    {
+      "at": "2026-12-27T18:49:35.431Z",
+      "action": "start",
+      "key": "t19"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T19:57:29.058Z",
+      "key": "t19",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T19:57:35.955Z",
+      "action": "done",
+      "key": "t19",
+      "note": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
     }
   ],
   "challengeRequired": true,
