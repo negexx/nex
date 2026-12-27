@@ -613,12 +613,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "medium",
-      "startedAt": "2026-12-27T17:21:50.549Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0e444825-0f93-4e51-a752-3feed57c7d92",
+      "evidence": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
     },
     {
       "id": "t18",
@@ -1370,6 +1373,18 @@
       "at": "2026-12-27T17:21:50.550Z",
       "action": "start",
       "key": "t17"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:02:39.953Z",
+      "key": "t17",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T18:05:51.757Z",
+      "action": "done",
+      "key": "t17",
+      "note": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
     }
   ],
   "challengeRequired": true,
